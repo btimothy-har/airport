@@ -1,0 +1,3 @@
+# Read by each controller's omp through --config, which wins over the user's config.yml: the controller stays in the tower's folder, never in a session worktree.
+worktree:
+  onStart: "off"

@@ -1,0 +1,8 @@
+{
+	"name": "airport-ci",
+	"private": true,
+	"description": "The omp release the Containerfile installs for tests. Dependabot bumps it; see docs/refs/tests.md.",
+	"dependencies": {
+		"@oh-my-pi/pi-coding-agent": "19.4.1"
+	}
+}

@@ -1,0 +1,3 @@
+- Never merge a pull request, and never merge your branch into another: the user decides what is merged.
+- Never stop processes by name or pattern: other flights run on this machine.
+- Do not run the airport program, start agents with `hc`, or type into another terminal.

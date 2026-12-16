@@ -1,0 +1,10 @@
+# Read by each flight's omp through --config: the airport makes the flight's working copy and starts omp in it, so omp makes no worktree of its own,
+# whatever the person's own `worktree.onStart` says (a second one would sit inside the copy). No worktree is omp's, so `worktree.onExit` never applies.
+worktree:
+  onStart: "off"
+terminal:
+  # herdr-core shows an agent in a flight's terminal only while omp reports its status; the airport reads that to tell a live session from an ended one.
+  programStatus: true
+task:
+  # The flight plan's verdict reaches the pilot's session through a slot in the session's own process; omp runs the ninth concurrent subagent and each later one in a worker thread, where that slot is not reached and the verdict is lost.
+  workerThreads: 0

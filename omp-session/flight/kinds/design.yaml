@@ -1,0 +1,43 @@
+name: design
+start: |
+  Design step {{id}}. Goal: {{goal}}
+  Objectives of the plan:
+  {{objectives}}
+  Criteria of this step:
+  {{criteria}}
+  Write the design to `local://<slug>-design.md`, in the format of skill://planning-flights under The design file,
+  grounding every claim in the code. Every objective gets a part of the design. Make the design thorough: every later
+  step is held to it.
+  Name the steps that follow the design, as skill://planning-flights says. A spec is recommended before a build: for
+  each build the design names, name the spec step that precedes it, or say in one line under Steps why that build has
+  none.
+  Before the approach is fixed, ask once whether a materially smaller change meets the objectives (an existing helper,
+  one layer or file fewer, a value derived instead of stored), and say under Approach & decisions which shape you took
+  and why. Then answer one question in the file: does the change fit about three build steps of about 400 changed
+  lines each? Give each build an estimate of the changed lines, code and tests apart. When it does not fit, say under
+  Approach & decisions why it is as big as it is, or propose a smaller scope to the controller with `flight send`
+  (or with an `objective` or `drop` ask) before the first build starts.
+  For a large or risky design, an adversarial round is advised: dispatch one `{{advocate}}` task on the design file.
+  For each objection that would change a decision, change the design or write why not under Approach & decisions in
+  the file, naming the objection.
+  When the design is settled, reshape the steps that follow it with `add`, `drop` and `criteria` so they match the
+  design, then end this step. Each step you add gets criteria a checker can run.
+result: >-
+  The design file's path, the chosen approach in one sentence, the decisions that constrain later steps, the steps you
+  added, dropped or gave new criteria, and, after an adversarial round, each objection that would change a decision
+  with the decision that answers it.
+check: |
+  Judge the design file the pilot's result names, against the objectives. Fail only when:
+  - an objective has no part of the design;
+  - the design contradicts itself or the code;
+  - a path or symbol it cites as existing code does not exist (open each one with find, grep or read); what it says
+    the work will add is not checked for existence;
+  - an objection that the file or the result lists has no answer under Approach & decisions;
+  - the change does not fit about three build steps of about 400 changed lines each, and the design does not justify
+    why it is as big as it is. Fail with a finding that the change is too big, and ask the pilot to propose a smaller
+    scope to the controller (with `flight send`, or with an `objective` or `drop` ask) before any build starts;
+  - the steps that follow, listed below with their criteria, leave an objective with no step, or a step's criteria
+    are not something a checker can run.
+  The wording of the criteria is a correction, not a failure. So is a build the design names with neither a spec step
+  before it nor a line saying why it has none (Steps, or Approach & decisions): name it as a correction, never as a
+  failure. A spec is recommended, not required. A design without the estimate is a correction too.

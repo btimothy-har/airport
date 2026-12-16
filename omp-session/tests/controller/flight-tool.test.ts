@@ -1,0 +1,190 @@
+/**
+ * The controller's `flight` tool.
+ */
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { gitSandbox } from "../../../testing/world.ts";
+import { SPACE, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+
+gitSandbox();
+afterEach(closeRigs);
+afterAll(closeRigs);
+
+describe("flight", () => {
+	test("each flight operation runs the airport program once with its arguments, the text as one argument, and answers what it printed, with neither OMPCODE nor an input but a new flight's", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		// Inner blank lines and spaces stay; only the ends are trimmed.
+		controller.program({ out: "flight a\n\n  queue r  \nlast\n" });
+		const awkward = "  two words; $(not run) `x` 'q' \"d\"\nline two\t ";
+		// A field an operation does not use rides nowhere.
+		const asked: [object, string[]][] = [
+			[{ op: "new", flight: "a", title: "t", charter: "c", text: "x", ticket: 3 }, ["new"]],
+			[{ op: "start", flight: "a", ticket: 3, text: "x", title: "t" }, ["start", "a"]],
+			[{ op: "assign", flight: "a", ticket: 7, text: "x", title: "t" }, ["assign", "a", "7", "x"]],
+			[{ op: "assign", flight: "b-2", ticket: 0 }, ["assign", "b-2", "0"]],
+			[{ op: "assign", flight: "b-2", ticket: 5, text: awkward }, ["assign", "b-2", "5", awkward]],
+			[{ op: "assign", flight: "a", ticket: 4, text: "" }, ["assign", "a", "4"]],
+			[{ op: "send", flight: "a", text: awkward, ticket: 3, title: "t" }, ["send", "a", awkward]],
+			[{ op: "close", flight: "a", text: "ignored", ticket: 3, title: "t", charter: "c" }, ["close", "a"]],
+			[{ op: "status", flight: "ignored", ticket: 3, text: "x", title: "t" }, ["status"]],
+		];
+		for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "flight a\n\n  queue r  \nlast" });
+		const calls = controller.calls();
+		expect(calls.map(call => call.args)).toEqual(asked.map(([, args]) => args));
+		expect(calls.map(call => call.stdin !== "")).toEqual([true, ...asked.slice(1).map(() => false)]);
+		for (const call of calls) expect(call.env).toMatchObject({ OMPCODE: "unset", AIRPORT_HOME: controller.home, AIRPORT_ROLE: "controller" });
+	});
+
+	test("a new flight's id, title, charter and repo go to the program as JSON on its input, with repo left out when it is not given or empty", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const charter = "Everything about it:\n- \"quotes\", $HOME, `ticks`, ünïcode \\ and a trailing space ";
+		const base = { id: "parser", title: "Parser flight", charter };
+		for (const repo of [undefined, "", "~/some/where", BRAVO.main]) await controller.run("flight", { op: "new", flight: base.id, title: base.title, charter, ...(repo !== undefined && { repo }), text: "not sent", ticket: 4, seconds: 9 });
+		const calls = controller.calls();
+		expect(calls.map(call => call.args)).toEqual(Array(4).fill(["new"]));
+		const inputs = calls.map(call => JSON.parse(call.stdin));
+		expect(inputs).toEqual([base, base, { ...base, repo: "~/some/where" }, { ...base, repo: BRAVO.main }]);
+		expect(inputs.map(input => Object.keys(input).sort())).toEqual([["charter", "id", "title"], ["charter", "id", "title"], ["charter", "id", "repo", "title"], ["charter", "id", "repo", "title"]]);
+		for (const call of calls) expect(call.env.OMPCODE).toBe("unset");
+		// Values go as given, spaces included: a repo of spaces is given, not empty.
+		await controller.run("flight", { op: "new", flight: " a ", title: " t ", charter: " c ", repo: " ~/x " });
+		await controller.run("flight", { op: "new", flight: "a", title: "t", charter: "c", repo: "  " });
+		expect(controller.calls().slice(4).map(call => JSON.parse(call.stdin))).toEqual([{ id: " a ", title: " t ", charter: " c ", repo: " ~/x " }, { id: "a", title: "t", charter: "c", repo: "  " }]);
+	});
+
+	test("a new flight's effort goes to the program in the JSON as given, and is left out when it is not given", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		for (const effort of ["lo", "med", "hi", undefined]) await controller.run("flight", { op: "new", flight: "a", title: "t", charter: "c", ...(effort && { effort }) });
+		expect(controller.calls().map(call => JSON.parse(call.stdin))).toEqual([
+			{ id: "a", title: "t", charter: "c", effort: "lo" },
+			{ id: "a", title: "t", charter: "c", effort: "med" },
+			{ id: "a", title: "t", charter: "c", effort: "hi" },
+			{ id: "a", title: "t", charter: "c" },
+		]);
+	});
+
+	test("a new flight without a flight name goes to the program as JSON with no id, so the program gives it a callsign", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		for (const flight of [undefined, ""]) await controller.run("flight", { op: "new", title: "Ticket panel", charter: "c", ...(flight !== undefined && { flight }) });
+		expect(controller.calls().map(call => call.args)).toEqual([["new"], ["new"]]);
+		expect(controller.calls().map(call => JSON.parse(call.stdin))).toEqual([{ title: "Ticket panel", charter: "c" }, { title: "Ticket panel", charter: "c" }]);
+	});
+
+	test("the flight tool answers with what the program printed, output then error, each trimmed, and refuses when it exits with a code other than 0", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const cases: [{ out?: string; err?: string; exit?: number }, Outcome][] = [
+			[{ out: "hello\n  world\n" }, { text: "hello\n  world" }],
+			[{ out: "  \n flight a \n\n" }, { text: "flight a" }],
+			[{ err: "  note  \n" }, { text: "note" }],
+			[{ out: "a\n", err: "b\n" }, { text: "a\nb" }],
+			[{ out: " \n", err: "b" }, { text: "b" }],
+			[{ out: "a", err: " \n" }, { text: "a" }],
+			[{}, { text: "the airport program ended with 0" }],
+			[{ out: "\n\n", err: "\n" }, { text: "the airport program ended with 0" }],
+			[{ out: "a", err: "b", exit: 1 }, refused("a\nb")],
+			[{ exit: 3 }, refused("the airport program ended with 3")],
+			[{ err: "flight a is not ready", exit: 1 }, refused("flight a is not ready")],
+			[{ out: "partial", exit: 2 }, refused("partial")],
+			[{ out: "flight a\n\n  queue r  \nlast\n" }, { text: "flight a\n\n  queue r  \nlast" }],
+			[{ out: "x\n", err: "a\n\n  b  \n" }, { text: "x\na\n\n  b" }],
+			[{ err: "a\n\n  b  \n" }, { text: "a\n\n  b" }],
+		];
+		for (const [reply, outcome] of cases) {
+			controller.program(reply);
+			expect(await controller.run("flight", { op: "status" })).toEqual(outcome);
+		}
+		expect(controller.calls()).toHaveLength(cases.length);
+	});
+
+	test("a call that is already stopped still lets `new`, `start` and `close` run to their end and answers what the program printed, and the other operations are ended", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const tool = controller.tools.find(found => found.name === "flight")!;
+		const slept = path.join(controller.dir, "slept");
+		// The program sleeps a second and then leaves `slept`, which a killed one never does.
+		controller.program({ out: "launched a", sleep: 1 });
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }]) {
+			fs.rmSync(slept, { force: true });
+			const result = await tool.execute("call", params, AbortSignal.abort(), undefined, controller.ctx());
+			expect({ text: result.content[0].text, isError: result.isError }).toEqual({ text: "launched a", isError: undefined });
+			expect(fs.existsSync(slept)).toBe(true);
+		}
+		for (const params of [{ op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "status" }]) {
+			const stopped = await tool.execute("call", params, AbortSignal.abort(), undefined, controller.ctx());
+			expect(stopped.content[0].text).toMatch(/abort/i);
+			expect(stopped.isError).toBe(true);
+		}
+	}, 20_000);
+
+	test("a program that cannot be started is a refusal with a text, whichever operation runs it", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		fs.rmSync(path.join(controller.dir, "airport"));
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "close", flight: "a" }, { op: "status" }]) {
+			const outcome = await controller.run("flight", params);
+			expect(outcome.isError).toBe(true);
+			expect(outcome.text).not.toBe("");
+		}
+	});
+
+	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, replaces the timer by one at the new interval, and runs no program", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		controller.tickets.setWatch("sp2", 33);
+		await controller.fire("session_start");
+		const live = (): number[] => controller.timers.filter(timer => !timer.cleared).map(timer => timer.ms);
+		expect(live()).toEqual([30_000]);
+
+		expect(await controller.run("flight", { op: "watch", seconds: 7 })).toEqual({ text: "watching every 7 s" });
+		expect(live()).toEqual([7_000]);
+		expect(controller.timers[0].cleared).toBe(true);
+		expect(controller.tickets.watch(SPACE)).toBe(7);
+		for (const seconds of [4, 3, 1, -1, -5, 0.5, 4.99, 5.5, 7.5, 100.1, 86_401, 100_000]) {
+			expect(await controller.run("flight", { op: "watch", seconds })).toEqual(refused("watch needs 0 or 5 to 86400 seconds"));
+		}
+		expect(live()).toEqual([7_000]);
+		expect(controller.timers).toHaveLength(2);
+		expect(controller.tickets.watch(SPACE)).toBe(7);
+
+		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "the watch is off" });
+		expect(live()).toEqual([]);
+		expect(controller.tickets.watch(SPACE)).toBe(0);
+		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "watching every 5 s" });
+		expect(live()).toEqual([5_000]);
+		expect(await controller.run("flight", { op: "watch", seconds: 86_400 })).toEqual({ text: "watching every 86400 s" });
+		expect(live()).toEqual([86_400_000]);
+		expect(controller.tickets.watch(SPACE)).toBe(86_400);
+		expect(await controller.run("flight", { op: "watch", seconds: 120 })).toEqual({ text: "watching every 120 s" });
+		expect(live()).toEqual([120_000]);
+		expect(controller.tickets.watch(SPACE)).toBe(120);
+		// The same interval again still replaces the timer.
+		const started = controller.timers.length;
+		expect(await controller.run("flight", { op: "watch", seconds: 120 })).toEqual({ text: "watching every 120 s" });
+		expect(controller.timers).toHaveLength(started + 1);
+		expect(controller.timers[started - 1].cleared).toBe(true);
+		expect(live()).toEqual([120_000]);
+		expect(controller.tickets.watch("sp2")).toBe(33);
+		expect(controller.calls()).toEqual([]);
+	});
+
+	test("sessions runs the program with sessions, the flight when given and --limit when given, answers what it printed, and refuses with the program's text when it fails", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		controller.program({ out: "Earlier sessions of the alpha tower's folder\nf1 [listed]\n" });
+		const asked: [object, string[]][] = [
+			[{ op: "sessions" }, ["sessions"]],
+			[{ op: "sessions", limit: 1 }, ["sessions", "--limit", "1"]],
+			[{ op: "sessions", flight: "f1" }, ["sessions", "f1"]],
+			[{ op: "sessions", flight: "f1", limit: 50, text: "ignored", ticket: 3 }, ["sessions", "f1", "--limit", "50"]],
+			[{ op: "sessions", flight: "", limit: 7 }, ["sessions", "--limit", "7"]],
+			[{ op: "sessions", flight: "controller" }, ["sessions", "controller"]],
+		];
+		for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" });
+		const calls = controller.calls();
+		expect(calls.map(call => call.args)).toEqual(asked.map(([, args]) => args));
+		for (const call of calls) {
+			expect(call.stdin).toBe("");
+			expect(call.env).toMatchObject({ OMPCODE: "unset", AIRPORT_HOME: controller.home });
+		}
+		controller.program({ err: "sessions needs a limit of 1 to 50", exit: 1 });
+		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
+		expect(controller.calls().at(-1)?.args).toEqual(["sessions", "--limit", "0"]);
+	});
+});

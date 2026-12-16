@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # Opens a pull request for an omp release once it has been published for 7 days; CI's `check`
+  # then runs on it.
+  - package-ecosystem: bun
+    directory: /ci
+    schedule:
+      # `daily` skips weekends.
+      interval: cron
+      cronjob: "0 6 * * *"
+    # A release is not proposed until 7 days after it is published, so one pulled within that
+    # time is never proposed (one followed by a fix is still proposed, and the fix supersedes it
+    # 7 days after its own release). `cooldown` applies to version updates, not security updates,
+    # and the `bun` ecosystem supports `default-days`; `allow` limits updates to omp.
+    cooldown:
+      default-days: 7
+    allow:
+      - dependency-name: "@oh-my-pi/pi-coding-agent"
+    commit-message:
+      prefix: chore

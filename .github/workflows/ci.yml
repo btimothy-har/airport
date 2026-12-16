@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays 06:00 UTC, against the latest omp, to surface upstream drift.
+    - cron: "0 6 * * 1"
+
+concurrency:
+  # Keyed by event so a push to main and the weekly run never cancel each other.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      CONTAINER: docker
+      OMP_VERSION: ${{ github.event_name == 'schedule' && 'latest' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make typecheck check

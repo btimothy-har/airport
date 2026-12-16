@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Bun / Node
+node_modules/
+*.log
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Env
+.env
+.env.*
+
+# Herdr: written beside a mod's main.js when Herdr or `herdr-app check` runs it
+herdr-views/*/gpui-kit.d.ts
+herdr-views/*/jsconfig.json
+
+# The prompt templates: built by `make template`
+prompts/templates/FLIGHT_TEMPLATE.md

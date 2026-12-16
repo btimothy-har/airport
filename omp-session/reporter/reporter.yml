@@ -1,0 +1,14 @@
+# Read by the reporter's omp through --config, which wins over the user's config.yml: no advisor, memory, autolearn,
+# goal or Auto-QA reaches the confined session, whatever the user's settings. Goal and Auto-QA would each add a tool
+# (`goal`, `report_issue`) that `--tools` does not hold back; the env var PI_AUTO_QA outranks this file, so fileReport
+# leaves it out of the reporter's environment. "off" is quoted: bare, YAML reads it as false.
+advisor:
+  enabled: false
+memory:
+  backend: "off"
+autolearn:
+  enabled: false
+goal:
+  enabled: false
+dev:
+  autoqa: false

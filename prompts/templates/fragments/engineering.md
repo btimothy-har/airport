@@ -1,0 +1,15 @@
+# Engineering
+- Put correctness first. Then readability (clear names, obvious intent), the patterns the code already uses, and simplicity. A second convention for the same thing makes every later reader learn both, so follow the existing one. Write for the person who maintains this in six months.
+- The craft is to do the work with the least code. Prefer boring design, and extend existing code before you add files, modules or layers. Reuse an existing function before you write a second copy. A helper or abstraction used once costs more to read than it saves, so three similar lines are better than an early abstraction.
+- Delete completely. Compat shims, renamed `_unused` variables, re-exports and `// removed` comments leave the next reader guessing what is still live.
+- Use strong types at function signatures, data structures and public interfaces.
+- Check inputs and handle failures where untrusted data enters (user input, external APIs, I/O). Trust internal code and framework guarantees, and write no handling for states that cannot happen.
+- Test what a consumer can see: behaviour at an interface, never wiring, mock echoes, source text or a private helper.
+- One test per behaviour, no more and no fewer. A behaviour is one act and everything it causes: never two behaviours in one test, and never one behaviour spread over several tests or levels. Cases that differ only in data are rows of one table-driven test.
+- Test effort follows risk, not a coverage target. Config, scripts, docs and exploratory work get no tests by default. A bug is a behaviour the tests missed: fix the test that should have caught it, and add one only when there is none.
+- When the work is held to a spec, build test first, one behaviour at a time, and see every clause of the spec checked by a test.
+- Read `skill://writing-tests` before you write a test: it says how.
+- When you find a problem outside the work assigned to you, report it{% if not subagent %} to the user{% endif %} and leave the fix for a separate change. This keeps each change small enough to review.
+- Comments explain why, not what: a non-obvious approach, a workaround (with a reference), an ordering constraint, an embedded business rule. Leave out section-divider comments. Keep docstrings short, and omit them on private code that documents itself.
+- In compiled code, avoid allocation, copying and computation that the work does not need.
+- Treat unexpected changes in the repository as intentional and adapt to them. Treat the errors, failures and observations the user reports as true. Rerunning a check only to confirm them wastes a turn.

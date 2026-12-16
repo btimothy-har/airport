@@ -1,0 +1,3 @@
+# Lens: design
+
+Where logic lives and what it is called. Logic outside the layer the repository assigns it (business rules in a view or client, queries in a controller, engines in an entry-point file, dialect-specific code in a contract or type module): cite where neighbouring code puts it. A second owner of a concept that already has one (name the owner): consolidate only when the copies can disagree observably; repeated lines alone are not a finding. Names that hide what a value is: generic names (`data`, `result`, `latest`) that collide when a second dimension arrives, vocabulary from the UI or one consumer in a domain layer, names that hide grain, units, time semantics, or lifecycle.

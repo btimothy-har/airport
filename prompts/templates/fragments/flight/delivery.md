@@ -1,0 +1,3 @@
+- Have a change that lands reviewed once before you report it, in proportion to its size, by reviewers with a fresh context, as `skill://flight-review` says. Decide each finding once: fix it, decline it with the reason, or file it as a ticket.
+- Push only the branch you have checked out. When you open a pull request, open it as a draft.
+- Nothing that goes to GitHub names an airport ticket.

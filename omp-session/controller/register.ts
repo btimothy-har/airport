@@ -1,0 +1,70 @@
+/**
+ * What only a controller's session has: its tools, the prompt it is given and the agents it may send, wired in the order omp is told of them.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
+import { MAX_STANDING, openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../../core/store/scratchpad.ts";
+import { standingRulesBlock } from "./scratchpad-show.ts";
+import { type AirportSession, reportsOff } from "../shared/session.ts";
+import { registerLook } from "./look.ts";
+import { registerFlightTool } from "./flight-tool.ts";
+import { registerFlightplanTool } from "./flightplan-tool.ts";
+import { registerScratchpadTool } from "./scratchpad-tool.ts";
+import { registerScratchpadCommand } from "./scratchpad-command.ts";
+
+/** omp's closing block tells an agent to go on until the task is complete and to verify by running it; a controller ends its turn once its flights are started. */
+const OMP_CRITICAL = /\n*<critical>\n- Each response MUST advance the task[\s\S]*?<\/critical>/;
+/** How the description of omp's `task` tool marks an agent whose tools only read. */
+const READ_ONLY_AGENT = /`([\w-]+)` \(read-only, no edits\)/g;
+/** An agent the description of omp's `task` tool lists, read-only or not. */
+const LISTED_AGENT = /^- `([\w-]+)`/gm;
+/** Agents a controller may send though omp does not mark them read-only: they have a shell but no edit tool, and read and check a change without making one. */
+const CHECKING_AGENTS = ["flight-reviewer", "flight-validator"];
+
+/** The lines of this file that name the `report` tool, trimmed: what a prompt loses while reporting is off. */
+function reportLines(file: string): Set<string> {
+	const lines = fs.readFileSync(file, "utf8").split("\n");
+	return new Set(lines.filter(line => line.includes("`report`")).map(line => line.trim()));
+}
+
+function withoutLines(text: string, lines: Set<string>): string {
+	return text
+		.split("\n")
+		.filter(line => !lines.has(line.trim()))
+		.join("\n");
+}
+
+export function registerController(s: AirportSession): void {
+	const { pi, home, space, closeStore, reportable } = s;
+	let pad: Scratchpad | undefined;
+	const scratchpad = (): Scratchpad => (pad ??= openScratchpad(path.join(home, SCRATCHPAD_FILE)));
+	const look = registerLook(s);
+	registerFlightTool(s, look.startPoll);
+	registerFlightplanTool(s);
+	registerScratchpadTool(s, scratchpad);
+	pi.on("before_agent_start", (event, ctx) => {
+		if (ctx.agent.kind !== "main") return undefined;
+		const silent = !reportable || reportsOff(home, space) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
+		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
+		return { systemPrompt: [...mapped, standingRulesBlock(() => scratchpad().find(space, { limit: MAX_STANDING }).entries.toReversed())] };
+	});
+	registerScratchpadCommand(s, scratchpad);
+	// An agent that can edit would change the checkout the controller sits in, with no worktree, branch or place among the flights;
+	// the rule holds at every depth, so a controller's subagents send only these agents too.
+	pi.on("before_subagent_spawn", event => {
+		const described = pi.getAllTools().find(tool => tool.name === "task")?.description ?? "";
+		const readOnly = Array.from(described.matchAll(READ_ONLY_AGENT), match => match[1]);
+		const listed = Array.from(described.matchAll(LISTED_AGENT), match => match[1]);
+		const sendable = [...readOnly, ...CHECKING_AGENTS.filter(agent => listed.includes(agent) && !readOnly.includes(agent))];
+		if (sendable.includes(event.agent)) return undefined;
+		return { block: true, reason: `A controller sends only agents that change nothing (${sendable.join(", ") || "none are installed"}). Work that changes anything goes to a flight.` };
+	});
+	pi.on("session_shutdown", (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		look.stop(ctx);
+		closeStore();
+		pad?.dispose();
+		pad = undefined;
+	});
+}
