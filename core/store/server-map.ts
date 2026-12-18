@@ -7,13 +7,14 @@ import {
 	type SessionRecord,
 	type Ticket as ServerTicket,
 	type TicketState as ServerTicketState,
+	type TicketUpdate as ServerTicketUpdate,
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
 import type { Plan } from "./plans.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
-import type { ListedTicket, LogEntry, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
-
+import { isControllerName } from "./tickets/names.ts";
+import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
 export function asAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
 	throw error;
@@ -261,5 +262,28 @@ export function toPlan(p: ServerPlan): Plan {
 			...(entry.step ? { step: entry.step } : {}),
 			text: entry.text,
 		})),
+	};
+}
+
+/** Maps a server controller-news ticket update to a local `LogEntry` with its id. */
+export function toNewsEntry(u: ServerTicketUpdate): LogEntry & { id: number } {
+	const kind: LogKind =
+		u.state === "done"
+			? "done"
+			: u.state === "blocked"
+				? "blocked"
+				: u.state === "ready"
+					? isControllerName(u.author)
+						? "released"
+						: "let go"
+					: "filed";
+	return {
+		type: "log",
+		id: u.id,
+		ticket: u.ticket_id,
+		at: u.at,
+		author: u.author,
+		kind,
+		text: u.text,
 	};
 }

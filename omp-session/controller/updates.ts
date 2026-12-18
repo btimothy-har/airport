@@ -105,13 +105,12 @@ export const unreadIn = async (s: AirportSession, status: StatusJson | undefined
 		if (!terminals.has(id)) return `${id} (closed)`;
 		return terminals.get(id) === terminalOfSession(author) ? labelOf(id) : `${id} (an earlier session)`;
 	};
-	const postAuthorLabel = (author: string): string => {
-		if (store.mode === "server" && !author.includes("/")) {
-			if (!status) return author;
-			return terminals.has(author) ? labelOf(author) : `${author} (closed)`;
-		}
-		return authorLabel(author);
-	};
+	// Server board posts carry only the bare flight id (no terminal), so the earlier-session
+	// terminal check above cannot apply; label listed ids with their title and unlisted ones as closed.
+	const postAuthorLabel =
+		store.mode === "server"
+			? (id: string): string => (!status ? id : terminals.has(id) ? labelOf(id) : `${id} (closed)`)
+			: authorLabel;
 	const news: Unread["news"] = [];
 	for (const entry of heard.entries) {
 		const line = LOG_NEWS[entry.kind]?.(entry, authorLabel, space);

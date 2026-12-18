@@ -12,7 +12,7 @@ const BOARD_TOOL = `Reads and writes the tower's message board, where the contro
 
 - \`topics\` {ticket?}: lists this tower's topics, newest activity first; \`ticket\` filters to topics linked to that ticket.
 - \`read\` {topic}: reads one topic with its posts and subscribers.
-- \`post\` {topic?, title?, text, ticket?, mentions?}: with \`topic\`, posts a reply to that topic; without \`topic\`, starts a new topic (needs \`title\` and \`text\`, optional \`ticket\`). \`mentions\` names \`controller\` or flight callsigns to notify.
+- \`post\` {topic?, title?, text, ticket?, mentions?}: with \`topic\`, posts a reply to that topic; without \`topic\`, starts a new topic (needs \`title\` and \`text\`, optional \`ticket\`). \`mentions\` names \`controller\` or flight ids to notify.
 - \`subscribe\` {topic}: subscribes your session to posts on that topic.
 - \`unsubscribe\` {topic}: unsubscribes your session from that topic.`;
 
@@ -80,8 +80,7 @@ export function registerBoardTool(s: AirportSession): void {
 					...(ticket !== undefined ? { ticket_id: ticket } : {}),
 					...(mentions ? { mentions } : {}),
 				});
-				const first = created.posts[0]?.id;
-				return first !== undefined ? `created topic #${created.id} (post #${first})` : `created topic #${created.id}`;
+				return `created topic #${created.id} (post #${created.posts[0].id})`;
 			}
 			case "subscribe":
 				await store.subscribeBoardTopic(topic!);

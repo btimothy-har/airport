@@ -1,6 +1,7 @@
 /** Server implementation of the `news` and controller-watch domain over `client.agents`. */
-import type { AirportClient, TicketUpdate } from "../../../client/index.ts";
-import type { LogEntry, LogKind } from "../../../core/store/tickets/types.ts";
+import type { AirportClient } from "../../../client/index.ts";
+import { toNewsEntry } from "../../../core/store/server-map.ts";
+import { controllerName, sessionPrefix } from "../../../core/store/tickets/names.ts";
 import type { SessionStore } from "../store.ts";
 import { sessionAirportError } from "./index.ts";
 
@@ -9,37 +10,21 @@ type NewsDomain = Pick<
 	"news" | "readConditions" | "markRead" | "forgetConditions" | "watch" | "setWatch"
 >;
 
-function newsKindOf(u: TicketUpdate): LogKind {
-	if (u.state === "new") return "filed";
-	if (u.state === "blocked") return "blocked";
-	if (u.state === "done") return "done";
-	if (u.state === "ready") return u.author.startsWith("controller:") ? "released" : "let go";
-	return "filed";
-}
-
 export function serverNews(client: AirportClient): NewsDomain {
 	return {
 		async news(space) {
 			try {
 				const res = await client.agents.getControllerNews(space);
-				const entries: (LogEntry & { id: number })[] = res.updates.map(u => ({
-					type: "log",
-					id: u.id,
-					ticket: u.ticket_id,
-					kind: newsKindOf(u),
-					author: u.author,
-					text: u.text,
-					at: u.at,
-				}));
-				const posts = res.posts.map(p => ({
-					id: p.id,
-					author: p.author,
-					text: p.text,
-					at: p.at,
-				}));
+				const prefix = sessionPrefix(space);
+				const controller = controllerName(space);
+				// Match local news: foreign towers in the same place only surface `new` (filed),
+				// never done/blocked/ready worded as this tower's own flights.
+				const entries = res.updates
+					.filter(u => u.state === "new" || u.author.startsWith(prefix) || u.author === controller)
+					.map(toNewsEntry);
 				return {
 					entries,
-					posts,
+					posts: res.posts,
 					cursor: res.cursor,
 					post_cursor: res.post_cursor,
 					conditions: res.conditions,
@@ -59,25 +44,15 @@ export function serverNews(client: AirportClient): NewsDomain {
 
 		async markRead(space, input) {
 			try {
-				await client.agents.markControllerRead(space, {
-					cursor: input.cursor,
-					post_cursor: input.post_cursor,
-					conditions: input.conditions,
-					cleared_conditions: [],
-				});
+				await client.agents.markControllerRead(space, input);
 			} catch (error) {
 				sessionAirportError(error);
 			}
 		},
 
 		async forgetConditions(space, cleared) {
-			if (cleared.length === 0) return;
 			try {
-				await client.agents.markControllerRead(space, {
-					cursor: 0,
-					conditions: [],
-					cleared_conditions: [...cleared],
-				});
+				await client.agents.markControllerRead(space, { cursor: 0, cleared_conditions: cleared });
 			} catch (error) {
 				sessionAirportError(error);
 			}

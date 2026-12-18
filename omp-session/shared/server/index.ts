@@ -1,7 +1,7 @@
 /**
- * Server-backed `SessionStore` assembly: reads the server address and token file from `ServerConfig`, enforces a
- * per-request deadline on every HTTP call, maps server errors to fixed words by error code (never forwarding raw
- * server messages to a model), and composes the six per-domain modules.
+ * Server-backed `SessionStore`: opens one `AirportClient` from `ServerConfig`
+ * (re-reading the token file per request so `/new` or token rotation picks up
+ * fresh credentials) and composes the seven per-domain modules.
  */
 import { ClientError, createClient, type FetchLike, readUrlFile } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
