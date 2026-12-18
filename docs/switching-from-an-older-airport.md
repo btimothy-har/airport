@@ -60,14 +60,14 @@ bin/airport-migration-copy "$LEGACY_HOME" "$COPY"
 
 ### Build the server and run `migrate`
 
-Build the release server binary, then import `$COPY` directly into `<server home>/airport.db` (no `AIRPORT_SERVER_DB_PATH` is needed on the normal path):
+Import **before** starting `airport-server`: with no `--to`, `airport-server migrate --from "$COPY"` writes directly to `<server home>/airport.db`, where `<server home>` is resolved the same way `serve` resolves it (`AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `~/.local/state/airport-server`). No `AIRPORT_SERVER_DB_PATH` is needed on the normal path.
+
+If you use a non-default server home, export `AIRPORT_SERVER_HOME` now (and keep it set for `make airport SERVER=1`, `serve`, `status`, and `airport server-agent`). Then build the release server binary and run `migrate`:
 
 ```sh
 cargo build --release --manifest-path server/Cargo.toml
 server/target/release/airport-server migrate --from "$COPY"
 ```
-
-(If you use a non-default server home, prefix with `AIRPORT_SERVER_HOME=/path/to/server-home`.)
 
 **Expected:**
 - Exit `0`.
@@ -84,8 +84,8 @@ server/target/release/airport-server migrate --from "$COPY"
 | `claimed tickets must be drained before migration:` followed by `#<id> place="..." holder="..."` | One or more tickets are still in `claimed` state. | Finish or release every listed ticket in the older airport, stop writers, take a fresh copy with `bin/airport-migration-copy`, and re-run `migrate`. There is no override. |
 | `invalid ticket #<id>: history ends <state> but ticket is <state>` (or closed reason mismatch) | A ticket's replayed log entries do not end in its recorded state or close reason. | Inspect the ticket's `tickets` and `log` rows in `$COPY` (never edit the original older state folder). Repair the missing or mismatched entry in a working copy or fix the older data, take a fresh copy, and re-run `migrate`. |
 | `cannot rewrite legacy place identifiers: <kind>=<count>, …` | One or more legacy place keys cannot map cleanly to a canonical POSIX folder path (see the six kinds below). | Fix the conflicting or unmapped records in a copy (or in the older airport), take a fresh copy, and re-run `migrate`. Never edit the original state folder in place. |
-| `destination already exists` | `<server home>/airport.db` (or a `-wal`/`-shm`/`-journal` sidecar) already exists. | `migrate` never overwrites an existing database. Verify no server is running, inspect whether that database holds data you need, and move the old server home aside before retrying. |
-| Lock / server-running refusal on `<server home>` | A server is already running for `<server home>`. | Stop the running server (`airport server-agent off` if managed by launchd, or stop the process), verify `airport-server status` exits `1`, and re-run `migrate`. |
+| `destination already exists` | `<server home>/airport.db` (or a `-wal`/`-shm`/`-journal` sidecar) already exists in the server home. | `migrate` never overwrites an existing database. Verify no server is running, inspect whether that database holds data you need, and move the old server home aside before retrying. |
+| `server already running for this home` | A running `airport-server` already holds `<server home>/server.lock`. | Stop the running server (`airport server-agent off` if managed by launchd, or `Ctrl-C`/`SIGTERM` if started by hand), verify `airport-server status` exits `1`, and re-run `migrate`. |
 | `unprepared copy: …` or `unsafe copy: …` | `$COPY` is missing `.airport-import-copy`, has SQLite sidecars, or overlaps a live folder. | Take a fresh copy with `bin/airport-migration-copy` into a new directory outside both `~/.local/state/airport` and `~/.local/state/airport-server`. |
 
 The six place refusal kinds reported by `cannot rewrite legacy place identifiers:`:
