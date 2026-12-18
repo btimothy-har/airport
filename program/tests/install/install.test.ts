@@ -239,7 +239,7 @@ describe("install", () => {
 			...["board.ts"].map(name => `airport/program/board/${name}`),
 			...["cli.ts"].map(name => `airport/program/cli/${name}`),
 			...["close-flight.ts", "copies.ts", "flight-state.ts", "flightplan.ts", "guards.ts", "launch.ts", "messages.ts", "new-flight.ts", "ops.ts", "sessions.ts", "start-flight.ts", "status.ts", "ticket-views.ts"].map(name => `airport/program/flights/${name}`),
-			...["extras.ts", "install.ts", "keys.ts", "upgrade.ts"].map(name => `airport/program/install/${name}`),
+			...["extras.ts", "install.ts", "keys.ts", "server-agent.ts", "upgrade.ts"].map(name => `airport/program/install/${name}`),
 			...["choosers.ts", "controller-command.ts", "earlier-flights.ts", "give-tower.ts", "old-files.ts", "open.ts", "park.ts", "take-up.ts", "tick-lock.ts", "tick.ts", "tower-tab.ts", "types.ts", "controller.sh"].map(name => `airport/program/tower/${name}`),
 			...["devils-advocate.md", "flight-reviewer.md", "flight-validator.md"].map(name => `airport/prompts/agents/${name}`),
 			...["plugin.json"].map(name => `airport/prompts/commands/.claude-plugin/${name}`),
@@ -273,7 +273,7 @@ describe("install", () => {
 
 		const wrapper = path.join(home, "airport", "airport");
 		expect(fs.readFileSync(wrapper, "utf8")).toBe(
-			`#!/bin/sh\nexport HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' HC_SESSION='tbx'\nPATH='${PATH_DIRS}':"$PATH" exec '${process.execPath}' '${home}/airport/program/cli/cli.ts' "$@"\n`,
+			`#!/bin/sh\nunset AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_SERVER_HOME\nexport HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' HC_SESSION='tbx'\nPATH='${PATH_DIRS}':"$PATH" exec '${process.execPath}' '${home}/airport/program/cli/cli.ts' "$@"\n`,
 		);
 		expect(fs.statSync(wrapper).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(path.join(home, "airport", "program", "tower", "controller.sh")).mode & 0o777).toBe(0o755);
@@ -438,6 +438,7 @@ describe("install", () => {
 		const quoted = home.replace("'", "'\\''");
 		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")).toEqual([
 			"#!/bin/sh",
+			"unset AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_SERVER_HOME",
 			`export HERDR_APP_HOME='${quoted}' AIRPORT_HOME='${state}' HC_SOCKET='/s/core.sock'`,
 			`PATH='${PATH_DIRS}':"$PATH" exec '${process.execPath}' '${quoted}/airport/program/cli/cli.ts' "$@"`,
 			"",
@@ -473,7 +474,7 @@ describe("install", () => {
 			expect(fs.statSync(binary).mode & 0o777).toBe(0o755);
 		}
 		const quoted = home.replace("'", "'\\''");
-		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")[2]).toBe(`PATH='/opt/h/bin:/usr/bin:/nix/p/bin':"$PATH" exec '${quoted}/airport/bin/airport' "$@"`);
+		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")[3]).toBe(`PATH='/opt/h/bin:/usr/bin:/nix/p/bin':"$PATH" exec '${quoted}/airport/bin/airport' "$@"`);
 		expect(Bun.spawnSync([path.join(home, "airport", "airport"), "tick", "--boot"]).stdout.toString()).toBe("compiled tick --boot\n");
 		expect(fs.readdirSync(path.join(home, "airport", "bin"))).toEqual(["airport"]);
 

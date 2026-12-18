@@ -84,6 +84,7 @@ describe("airport install, upgrade and version", () => {
 		const program = path.join(s.home, "airport");
 		expect(s.out.join("\n").split("\n")).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
 			`Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
@@ -122,13 +123,14 @@ describe("airport install, upgrade and version", () => {
 		expect(await main(["install", s.home], s.io)).toBe(0);
 		const program = path.join(s.home, "airport");
 		const lines = s.out.join("\n").split("\n");
-		expect(lines.slice(0, 4)).toEqual([
+		expect(lines.slice(0, 5)).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
 			`Linked ${path.join(s.io.env.XDG_BIN_HOME as string, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
 			`Bound in ${keys} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-shift-t airport.tickets`,
 		]);
-		expect(lines.slice(4)).toEqual(RUNNING);
+		expect(lines.slice(5)).toEqual(RUNNING);
 	});
 
 	test("install that cannot list the live sessions prints a note for them and still ends 0", async () => {
@@ -148,7 +150,8 @@ describe("airport install, upgrade and version", () => {
 		const program = path.join(s.home, "airport");
 		const lines = s.out.join("\n").split("\n");
 		expect(lines[0]).toBe(`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`);
-		expect(lines.slice(1).sort()).toEqual([`${bin} is not on PATH: add it to your shell's PATH, or run ${path.join(program, "airport")}`, `Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`, NO_EXTRAS, NO_KEYS(s.home)].sort());
+		expect(lines[1]).toBe("Mode: local.");
+		expect(lines.slice(2).sort()).toEqual([`${bin} is not on PATH: add it to your shell's PATH, or run ${path.join(program, "airport")}`, `Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`, NO_EXTRAS, NO_KEYS(s.home)].sort());
 	});
 
 	test("an install over an earlier one that names no session still says to reopen an open board; the first install does not", async () => {
@@ -161,6 +164,146 @@ describe("airport install, upgrade and version", () => {
 		expect(await main(["install", s.home], s.io)).toBe(0);
 		expect(s.out.at(-1)).toBe(REOPEN);
 		expect(s.out.join("\n")).not.toContain("Running the files");
+	});
+
+	const MODE_ADVICE =
+		"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+
+	const modeSandbox = (failLs = false) => {
+		const s = installing(cmd => {
+			if (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "layout.switch") return json({ ok: true });
+			if (cmd[0] === "hc" && cmd[1] === "ls") {
+				return failLs ? { code: 1, stderr: "herdr is not running" } : json({ terminals: [{ address: "t1", state: "live", status: "idle" }] });
+			}
+			if (cmd[0] === "hc" && cmd[1] === "get" && cmd[2] === "t1") return json({ argv: ["omp", `--system-prompt-template=${paths(s.state, "sp1").role}`] });
+			return undefined;
+		});
+		const bin = path.join(path.dirname(s.home), "bin");
+		const srvHome = path.join(path.dirname(s.home), "srv-home");
+		const srvBin = path.join(path.dirname(s.home), "airport-server");
+		fs.writeFileSync(srvBin, "#!/bin/sh\necho server\n", { mode: 0o755 });
+		s.io.env.XDG_BIN_HOME = bin;
+		s.io.env.PATH = `/usr/bin:${bin}`;
+		s.io.env.AIRPORT_SERVER_HOME = srvHome;
+		const p = paths(s.state, "sp1");
+		fs.mkdirSync(p.dir, { recursive: true });
+		fs.writeFileSync(p.store, JSON.stringify({ version: 2, space: "sp1", label: "repo", folder: "/r", controller: { terminal: "t1", tab: "tb1", since: 0, launched: 0 }, flights: [] }));
+		return { s, srvHome, srvBin };
+	};
+
+	test("local -> server transition prints server mode and exact mode-change advice without /restart", async () => {
+		const { s, srvHome, srvBin } = modeSandbox();
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		s.out.length = 0;
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			`Mode: server (${path.join(srvHome, "server.url")}).`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			[`${MODE_ADVICE}:`, "- repo's controller (terminal t1)", REOPEN].join("\n"),
+		]);
+	});
+
+	test("server -> server plain install keeps server mode, prints kept line, lists via server store, and omits mode-change advice", async () => {
+		const { s, srvBin } = modeSandbox();
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		s.out.length = 0;
+		delete s.io.env.AIRPORT_SERVER_HOME;
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: server (kept; the server binary was not rebuilt).",
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			"Could not list the live sessions (AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
+			REOPEN,
+		]);
+	});
+
+	test("server -> server rebuild (--server) prints replaced-binary notice and omits mode-change advice", async () => {
+		const { s, srvHome, srvBin } = modeSandbox();
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		s.out.length = 0;
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			`Mode: server (${path.join(srvHome, "server.url")}).`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${path.join(program, "bin", "airport-server")} serve\`).`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			"Could not list the live sessions (AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
+			REOPEN,
+		]);
+	});
+
+	test("server -> server with a new AIRPORT_SERVER_HOME prints mode-change advice", async () => {
+		const { s, srvBin } = modeSandbox(true);
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		s.out.length = 0;
+		const nextHome = path.join(path.dirname(s.home), "srv-home-2");
+		s.io.env.AIRPORT_SERVER_HOME = nextHome;
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			`Mode: server (${path.join(nextHome, "server.url")}).`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${nextHome} ${path.join(program, "bin", "airport-server")} serve\`).`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			`Could not list the live sessions (hc ls failed: herdr is not running). ${MODE_ADVICE}.`,
+			REOPEN,
+		]);
+	});
+
+	test("server -> local (--local) prints local mode and mode-change advice without /restart when listing fails", async () => {
+		const { s, srvBin } = modeSandbox(true);
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		s.out.length = 0;
+		expect(await main(["install", s.home, "--local"], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			`Could not list the live sessions (hc ls failed: herdr is not running). ${MODE_ADVICE}.`,
+			REOPEN,
+		]);
+	});
+	test("install --server without a path refuses", async () => {
+		const s = installing();
+		expect(await main(["install", s.home, "--server"], s.io)).toBe(1);
+		expect(s.err).toEqual(["--server needs a value"]);
+	});
+
+	test("server-agent refuses missing, unknown, or extra arguments", async () => {
+		const bad = harness(() => ({}));
+		for (const args of [["server-agent"], ["server-agent", "restart"], ["server-agent", "on", "extra"]]) {
+			bad.err.length = 0;
+			expect(await main(args, bad.io)).toBe(1);
+			expect(bad.err).toEqual(["server-agent needs on | off | status"]);
+		}
+	});
+
+	test("server-agent on and off are refused inside a controller or flight session while status stays allowed", async () => {
+		for (const role of ["controller", "flight"]) {
+			for (const action of ["on", "off"]) {
+				const h = harness(() => ({ code: 0 }));
+				h.io.env.AIRPORT_ROLE = role;
+				expect(await main(["server-agent", action], h.io)).toBe(1);
+				expect(h.err).toEqual(["airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session"]);
+			}
+			const status = harness(() => ({ code: 1 }));
+			status.io.env.AIRPORT_ROLE = role;
+			status.io.env.AIRPORT_SERVER_AGENT_LABEL = "only-one-override";
+			expect(await main(["server-agent", "status"], status.io)).toBe(1);
+			// Reached serverAgent() rather than the session guard (refuses either off-macOS or partial overrides).
+			expect(status.err[0]).not.toContain("not in a controller's or flight's session");
+		}
 	});
 
 	test("run from a checkout, with no build of its own, install is the build dev at the commit git names for the product's folder, or unknown when git fails", async () => {
