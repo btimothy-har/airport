@@ -842,11 +842,16 @@ export interface components {
         ConditionEntry: {
             condition: components["schemas"]["FlightCondition"];
             flight_terminal: string;
+            /** Format: int64 */
+            hold_number?: number | null;
         };
         ControllerNewsResponse: {
             conditions: components["schemas"]["ConditionEntry"][];
             /** Format: int64 */
             cursor: number;
+            /** Format: int64 */
+            post_cursor: number;
+            posts: components["schemas"]["MessageBoardPost"][];
             updates: components["schemas"]["TicketUpdate"][];
         };
         ControllerRecord: {
@@ -861,6 +866,8 @@ export interface components {
             conditions: components["schemas"]["ConditionEntry"][];
             /** Format: int64 */
             log_cursor: number;
+            /** Format: int64 */
+            post_cursor: number;
             tower_id: string;
             /** Format: int64 */
             watch_seconds: number;
@@ -1028,6 +1035,8 @@ export interface components {
             conditions?: components["schemas"]["ConditionEntry"][];
             /** Format: int64 */
             cursor: number;
+            /** Format: int64 */
+            post_cursor?: number | null;
         };
         MarkWorkspaceSeenRequest: {
             message_ids: number[];
