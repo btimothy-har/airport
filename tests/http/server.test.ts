@@ -50,7 +50,10 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 			if (url) {
 				try {
 					const r = await fetch(`${url}/api/v1/health`);
-					if (r.ok) return { url, proc };
+					if (r.ok) {
+						const token = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
+						return { url, proc, token, auth: { authorization: `Bearer ${token}` } };
+					}
 				} catch {
 					// Server socket not accepting connections yet; retry until deadline.
 				}
@@ -63,10 +66,10 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
 }
 
-async function createTower(url: string, id: string): Promise<Tower> {
+async function createTower(url: string, auth: Record<string, string>, id: string): Promise<Tower> {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: { ...auth, "content-type": "application/json" },
 		body: JSON.stringify({ id, place_key: `repo-${id}`, place_path: `/tmp/${id}` }),
 	});
 	expect(res.status).toBe(201);
@@ -149,7 +152,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 1 });
+			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
 		} finally {
 			db.close();
 		}
@@ -199,17 +202,17 @@ describe("airport HTTP server", () => {
 	test("tower CRUD persists across restart and validates bad, duplicate, and missing requests", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
-		const created = await createTower(first.url, "tower-1");
+		const created = await createTower(first.url, first.auth, "tower-1");
 		expect(created.id).toBe("tower-1");
 		expect(created.reports_enabled).toBe(false);
 
-		const got = await fetch(`${first.url}/api/v1/towers/tower-1`);
+		const got = await fetch(`${first.url}/api/v1/towers/tower-1`, { headers: first.auth });
 		expect(got.status).toBe(200);
 		expect(await got.json()).toEqual(created);
 
 		const dup = await fetch(`${first.url}/api/v1/towers`, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: { ...first.auth, "content-type": "application/json" },
 			body: JSON.stringify({ id: "tower-1", place_key: "repo-a", place_path: "/tmp/a" }),
 		});
 		expect(dup.status).toBe(409);
@@ -222,13 +225,13 @@ describe("airport HTTP server", () => {
 		]) {
 			const bad = await fetch(`${first.url}/api/v1/towers`, {
 				method: "POST",
-				headers: { "content-type": contentType },
+				headers: { ...first.auth, "content-type": contentType },
 				body,
 			});
 			expect(bad.status).toBe(400);
 			expect(((await bad.json()) as ErrorResponse).error).toBe("bad_request");
 		}
-		const missing = await fetch(`${first.url}/api/v1/towers/nope`);
+		const missing = await fetch(`${first.url}/api/v1/towers/nope`, { headers: first.auth });
 		expect(missing.status).toBe(404);
 		expect(((await missing.json()) as ErrorResponse).error).toBe("not_found");
 
@@ -236,18 +239,18 @@ describe("airport HTTP server", () => {
 		await first.proc.exited;
 
 		const second = await startServer(home);
-		const list = await fetch(`${second.url}/api/v1/towers`);
+		const list = await fetch(`${second.url}/api/v1/towers`, { headers: second.auth });
 		expect(list.status).toBe(200);
 		expect((await list.json()) as { towers: Tower[] }).toEqual({ towers: [created] });
 	});
 
 	test("live and replayed SSE streams filter by tower_id and scope", async () => {
 		const home = mkHome();
-		const { url } = await startServer(home);
-		const sse = await openSse(`${url}/api/v1/events?tower_id=tower-1&scope=tower_created`);
+		const { url, auth } = await startServer(home);
+		const sse = await openSse(`${url}/api/v1/events?tower_id=tower-1&scope=tower_created`, auth);
 		try {
-			await createTower(url, "tower-2");
-			const t1 = await createTower(url, "tower-1");
+			await createTower(url, auth, "tower-2");
+			const t1 = await createTower(url, auth, "tower-1");
 			const ev = await sse.nextEvent();
 			expect(ev.id).toBe("2");
 			expect(ev.event).toBe("tower_created");
@@ -257,7 +260,7 @@ describe("airport HTTP server", () => {
 			sse.close();
 		}
 
-		const replay = await openSse(`${url}/api/v1/events?tower_id=tower-1`, { "Last-Event-ID": "0" });
+		const replay = await openSse(`${url}/api/v1/events?tower_id=tower-1`, { ...auth, "Last-Event-ID": "0" });
 		try {
 			const ev = await replay.nextEvent();
 			expect(ev.id).toBe("2");
@@ -270,8 +273,8 @@ describe("airport HTTP server", () => {
 	test("SSE replays missed events by Last-Event-ID across SIGKILL and restart then continues live", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
-		const sse1 = await openSse(`${first.url}/api/v1/events`);
-		await createTower(first.url, "tower-1");
+		const sse1 = await openSse(`${first.url}/api/v1/events`, first.auth);
+		await createTower(first.url, first.auth, "tower-1");
 		const ev1 = await sse1.nextEvent();
 		expect(ev1.id).toBe("1");
 		sse1.close();
@@ -280,10 +283,10 @@ describe("airport HTTP server", () => {
 		await first.proc.exited;
 
 		const second = await startServer(home);
-		await createTower(second.url, "tower-2");
-		await createTower(second.url, "tower-3");
+		await createTower(second.url, second.auth, "tower-2");
+		await createTower(second.url, second.auth, "tower-3");
 
-		const sse2 = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": "1" });
+		const sse2 = await openSse(`${second.url}/api/v1/events`, { ...second.auth, "Last-Event-ID": "1" });
 		try {
 			const ev2 = await sse2.nextEvent();
 			const ev3 = await sse2.nextEvent();
@@ -292,7 +295,7 @@ describe("airport HTTP server", () => {
 			expect(ev3.id).toBe("3");
 			expect(ev3.data?.tower_id).toBe("tower-3");
 
-			await createTower(second.url, "tower-4");
+			await createTower(second.url, second.auth, "tower-4");
 			const ev4 = await sse2.nextEvent();
 			expect(ev4.id).toBe("4");
 			expect(ev4.data?.tower_id).toBe("tower-4");
@@ -304,23 +307,23 @@ describe("airport HTTP server", () => {
 	test("SSE emits resync when Last-Event-ID is pruned, invalid, or ahead of head, and replays at pruned_through", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
-		await createTower(first.url, "tower-1");
-		await createTower(first.url, "tower-2");
-		await createTower(first.url, "tower-3");
+		await createTower(first.url, first.auth, "tower-1");
+		await createTower(first.url, first.auth, "tower-2");
+		await createTower(first.url, first.auth, "tower-3");
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
 
 		const second = await startServer(home, { AIRPORT_EVENT_MAX_ROWS: "1" });
 
 		// Cursor behind pruned_through (2) gets resync with history_pruned, then live events.
-		const pruned = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": "1" });
+		const pruned = await openSse(`${second.url}/api/v1/events`, { ...second.auth, "Last-Event-ID": "1" });
 		try {
 			const r = await pruned.nextEvent();
 			expect(r.event).toBe("resync");
 			expect(r.id).toBe("3");
 			expect(r.data?.data).toEqual({ reason: "history_pruned", latest_id: 3 });
 
-			await createTower(second.url, "tower-4");
+			await createTower(second.url, second.auth, "tower-4");
 			const live = await pruned.nextEvent();
 			expect(live.id).toBe("4");
 			expect(live.data?.tower_id).toBe("tower-4");
@@ -328,7 +331,7 @@ describe("airport HTTP server", () => {
 			pruned.close();
 		}
 		// Insert-time pruning moved pruned_through to 3 when tower-4 was created, so cursor 2 now gets history_pruned.
-		const insertPruned = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": "2" });
+		const insertPruned = await openSse(`${second.url}/api/v1/events`, { ...second.auth, "Last-Event-ID": "2" });
 		try {
 			const r = await insertPruned.nextEvent();
 			expect(r.event).toBe("resync");
@@ -339,7 +342,7 @@ describe("airport HTTP server", () => {
 		}
 
 		// Cursor equal to pruned_through (3) replays event 4 with no resync.
-		const boundary = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": "3" });
+		const boundary = await openSse(`${second.url}/api/v1/events`, { ...second.auth, "Last-Event-ID": "3" });
 		try {
 			const ev4 = await boundary.nextEvent();
 			expect(ev4.event).toBe("tower_created");
@@ -353,7 +356,7 @@ describe("airport HTTP server", () => {
 		await second.proc.exited;
 		await Bun.sleep(5); // Advance wall clock past event 4's timestamp before retention=0 startup prune.
 		const third = await startServer(home, { AIRPORT_EVENT_RETENTION_SECS: "0" });
-		const timePruned = await openSse(`${third.url}/api/v1/events`, { "Last-Event-ID": "3" });
+		const timePruned = await openSse(`${third.url}/api/v1/events`, { ...third.auth, "Last-Event-ID": "3" });
 		try {
 			const r = await timePruned.nextEvent();
 			expect(r.event).toBe("resync");
@@ -364,7 +367,7 @@ describe("airport HTTP server", () => {
 		}
 
 		for (const badCursor of ["abc", "99"]) {
-			const invalid = await openSse(`${third.url}/api/v1/events`, { "Last-Event-ID": badCursor });
+			const invalid = await openSse(`${third.url}/api/v1/events`, { ...third.auth, "Last-Event-ID": badCursor });
 			try {
 				const r = await invalid.nextEvent();
 				expect(r.event).toBe("resync");
@@ -378,8 +381,8 @@ describe("airport HTTP server", () => {
 
 	test("SIGTERM closes open SSE streams and exits cleanly", async () => {
 		const home = mkHome();
-		const { url, proc } = await startServer(home);
-		const sse = await openSse(`${url}/api/v1/events`);
+		const { url, proc, auth } = await startServer(home);
+		const sse = await openSse(`${url}/api/v1/events`, auth);
 		proc.kill("SIGTERM");
 		await sse.waitClosed();
 		expect(await proc.exited).toBe(0);
@@ -389,12 +392,6 @@ describe("airport HTTP server", () => {
 		const home = mkHome();
 		const { url } = await startServer(home);
 		const routes: [string, string][] = [
-			["GET", "/auth?t=tok"],
-			["GET", "/api/v1/auth/me"],
-			["POST", "/api/v1/auth/logout"],
-			["GET", "/api/v1/tokens"],
-			["POST", "/api/v1/tokens"],
-			["DELETE", "/api/v1/tokens/tok1"],
 			["GET", "/api/v1/deliveries?terminal_key=k"],
 			["POST", "/api/v1/deliveries"],
 			["GET", "/api/v1/deliveries/1"],

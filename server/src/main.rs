@@ -87,6 +87,7 @@ async fn serve() -> Result<(), String> {
 
     let store = Arc::new(Store::open(
         &db_path,
+        &home,
         StoreConfig {
             retention_secs,
             max_rows,
