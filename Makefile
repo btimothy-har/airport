@@ -2,6 +2,7 @@ HERDR_HOME ?= $(HOME)/.config/herdr-app
 CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
+TESTS ?=
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share
 # one. It does not cover what the build pulls: the base image, apt and npm packages, or what `latest` names.
@@ -27,7 +28,7 @@ image:
 # Tests and typecheck run only in the container: a host omp carries machine state
 # (settings, installed plugins, rewritten skill descriptions) that changes the results.
 check: image
-	$(RUN) bun test
+	$(RUN) bun test $(TESTS)
 
 typecheck: image
 	$(RUN) tsc -p .
