@@ -4068,12 +4068,6 @@
           "launched"
         ],
         "properties": {
-          "inbox_pane": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "launched": {
             "type": "integer",
             "format": "int64"
