@@ -227,11 +227,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_declared_openapi_operation_is_mounted_and_returns_501_in_contract_router() {
+    async fn every_unimplemented_stage1_operation_returns_501_in_stub_routes() {
         let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
-        let router = crate::contract_router();
+        let router: axum::Router = stub_routes();
+        let implemented = [
+            "/api/v1/health",
+            "/api/v1/towers",
+            "/api/v1/towers/{tower_id}",
+            "/api/v1/events",
+        ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
+            if implemented.contains(&template.as_str()) {
+                continue;
+            }
             let concrete = template
                 .replace("{tower_id}", "t1")
                 .replace("{token_id}", "tok1")
@@ -259,6 +268,6 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 26);
+        assert_eq!(tested, 21);
     }
 }
