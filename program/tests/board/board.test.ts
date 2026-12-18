@@ -4,10 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { type LabelColour, LABEL_COLOURS, type Tickets } from "../../../core/store/tickets/types.ts";
-import { type Badge, type Board, type BoardQuery, type Filter, type Page, type QueueId, NO_TICKETS_ANYWHERE, boardJson, buildBoard, buildPage, pageJson, pullText } from "../../board/board.ts";
-import { AirportError, paths, type Repo, type Tower } from "../../../core/store/store.ts";
-import { ago, since } from "../../../core/format/text.ts";
+import { controllerName } from "../../../core/store/tickets/names.ts";
+import { OPEN_STATES, type LabelColour, LABEL_COLOURS, type Tickets } from "../../../core/store/tickets/types.ts";
+import { type Badge, type Board, type BoardQuery, type Filter, type Page, type QueueId, NO_TICKETS_ANYWHERE, boardJson, formatBoard, formatPage, pageJson, pullText, resolveScope } from "../../board/board.ts";
+import { shownPlaces } from "../../flights/ticket-views.ts";
+import { AirportError, paths, reposOf, type Repo, type Tower } from "../../../core/store/store.ts";
+import { type TitledFlight, ago, since } from "../../../core/format/text.ts";
 import { addFlight, flight, gitSandbox, staffed } from "../../../testing/world.ts";
 
 gitSandbox();
@@ -68,6 +70,16 @@ const claim = (id: number, holder: string): void => {
 const noted = (id: number, holder: string, body: string): void => void store.note(id, holder, body, next());
 const finish = (id: number, holder: string, where: { pull?: string; branch?: string } = {}): void => void store.done([id], holder, "Finished", where, next());
 
+const buildBoard = (tickets: Tickets, tower: Tower, now: number, watch: Pick<Board, "watch" | "watchFile">, query: BoardQuery = {}): Board => {
+	const places = reposOf(tower, tickets.placesFiledBy(controllerName(tower.space)));
+	const towerRepos = shownPlaces(tower, places, tickets.list(places.map(repo => repo.key), OPEN_STATES));
+	const resolved = resolveScope(towerRepos, tickets.repos(), query);
+	return formatBoard(tower, resolved, tickets.list(resolved.repos.map(repo => repo.key)), now, watch, query);
+};
+const buildPage = (tickets: Tickets, id: number, space: string | undefined, now: number, flights: readonly TitledFlight[] = []): Page => {
+	const ticket = tickets.get(id);
+	return formatPage(ticket, ticket.children.map(({ id: child }) => tickets.get(child)), space, now, flights);
+};
 const build = (query: BoardQuery = {}, tower: Tower = TOWER): Board => buildBoard(store, tower, NOW, { watch: "/home", watchFile: `/home/${TICKET_FILE}` }, query);
 const rowsOf = (board: Board, id: QueueId) => board.queues.find(queue => queue.id === id)!.rows;
 const idsOf = (board: Board, id: QueueId): number[] => rowsOf(board, id).map(row => row.id);
