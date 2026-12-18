@@ -790,6 +790,7 @@ describe("airport migrate CLI", () => {
 			["a", { version: 2, space: "a", label: "A", folder: "/sample/a", spaceFolder: "/sample/a", repo: { key: "/sample/shared/.git", label: "A", main: "/sample/a" }, flights: [] }],
 			["b", { version: 2, space: "b", label: "B", folder: "/sample/b", spaceFolder: "/sample/b", repo: { key: "/sample/shared/.git", label: "B", main: "/sample/b" }, flights: [] }],
 			["bad", { version: 2, space: "bad", label: "Bad", folder: "relative/folder", spaceFolder: "relative/folder", flights: [] }],
+			["badrepo", { version: 2, space: "badrepo", label: "BadRepo", folder: "/sample/badrepo", spaceFolder: "/sample/badrepo", repo: { key: "/sample/x/.git", label: "BadRepo", main: "relative/main" }, flights: [] }],
 		] as const) {
 			const dir = path.join(copyDir, "spaces", id);
 			fs.mkdirSync(dir, { recursive: true });
@@ -799,8 +800,8 @@ describe("airport migrate CLI", () => {
 		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
 		expect(result.exitCode).toBe(1);
 		expect(result.stdout).toBe("");
-		expect(result.stderr).toContain("conflicting_tower_snapshot=1, invalid_tower_place=1");
-		for (const raw of ["/sample/a", "/sample/b", "relative/folder"]) {
+		expect(result.stderr).toContain("conflicting_tower_snapshot=1, invalid_tower_place=2");
+		for (const raw of ["/sample/a", "/sample/b", "relative/folder", "relative/main"]) {
 			expect(result.stderr).not.toContain(raw);
 		}
 		expect(fs.existsSync(targetDb)).toBe(false);

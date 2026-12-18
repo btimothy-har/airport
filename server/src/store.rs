@@ -262,7 +262,7 @@ impl Store {
         let place_path = req.place_path.trim().to_string();
         if id.is_empty() || place_path.is_empty() {
             return Err(StoreError::BadRequest(
-                "id, place_key, and place_path must be non-empty".into(),
+                "id and place_path must be non-empty".into(),
             ));
         }
         let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)

@@ -118,7 +118,7 @@ const FOLDER_PREFIX = folderKey("");
 // A repository's legacy key is `<main checkout>/.git`, a legacy folder place's key is `folder:<folder>`, and a server place's key is the folder itself.
 const folderOf = (key: string): string => (key.startsWith(FOLDER_PREFIX) ? key.slice(FOLDER_PREFIX.length) : key.endsWith("/.git") ? path.dirname(path.dirname(key)) : key);
 
-/** `repo` as it shows among `repos`: a label that another repository has too is followed by the folder holding the main checkout, so the rows differ. */
+/** `repo` as it shows among `repos`: a label that another place has too is followed by its folder (for a local repository key, the folder holding the main checkout), so the rows differ. */
 const labelAmong = ({ key, label }: RepoLabel, repos: RepoLabel[]): RepoLabel => ({ key, label: repos.some(other => other.key !== key && other.label === label) ? `${label} (${folderOf(key)})` : label });
 
 const scopeRepos = (scope: Scope, places: Places): RepoLabel[] => {

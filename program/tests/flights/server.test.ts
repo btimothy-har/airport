@@ -925,12 +925,14 @@ describe("program/flights server mode", () => {
 		await expect(runOp("new", { input: { id: f2.id, title: "Reuse name", charter: "Work" } }, ctx)).rejects.toThrow("still holds open tickets");
 	});
 
-	test("a tower in a nested git folder gets that folder as place_key on the server and passes it as AIRPORT_REPO on flight launch", async () => {
+	test("a tower opened via a symlink to a nested git folder gets the realpath folder as place_key and passes it as AIRPORT_REPO on flight launch", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const nested = path.join(f.repo, "packages", "app");
 		fs.mkdirSync(nested, { recursive: true });
-		const sp = f.world.space("sp1", nested);
+		const repoLink = path.join(path.dirname(f.repo), "repo-link");
+		fs.symlinkSync(f.repo, repoLink);
+		const sp = f.world.space("sp1", path.join(repoLink, "packages", "app"));
 		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
 		const baseCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp1" });
 		await giveTower(baseCtx, false);
@@ -938,8 +940,6 @@ describe("program/flights server mode", () => {
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.getTower("sp1");
 		expect(tower.place_key).toBe(nested);
-		expect(tower.place_key).not.toBe(f.repo);
-
 		const ctrlTerm = f.world.spaces[0].tabs[0].terminals[0];
 		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
 		const ctx: Context = {
@@ -966,5 +966,34 @@ describe("program/flights server mode", () => {
 		const { ctx } = await setupTower(srv);
 		const text = await runOp("status", {}, ctx);
 		expect(text).toContain("Queue of alpha\nready: none\nnew: none\ndone: none");
+	});
+
+	test("status in server mode uses the tower's immutable server place_key even when space_folder differs", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp-custom", f.repo);
+		f.world.shown = { space: "sp-custom", tab: sp.tabs[0].id };
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({
+			id: "sp-custom",
+			place_key: "/work/immutable-place",
+			place_path: "/work/immutable-place",
+			repo_label: "custom",
+			controller_terminal_key: "controller:sp-custom",
+		});
+		await admin.agents.updateTower("sp-custom", {
+			label: "custom",
+			folder: "/work/different-folder",
+			space_folder: "/work/different-folder",
+		});
+		await admin.tickets.create({
+			place_key: "/work/immutable-place",
+			place_label: "custom",
+			title: "Pinned place ticket",
+			body: "Body",
+		});
+		const customCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-custom", HC_TERMINAL_ID: sp.tabs[0].terminals[0] });
+		const text = await runOp("status", {}, customCtx);
+		expect(text).toContain("new: #1");
 	});
 });

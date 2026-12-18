@@ -1375,18 +1375,23 @@ describe("omp-session server mode", () => {
 		expect(controller.ghBody()).not.toContain("SecretHumanFolderTitle");
 	});
 
-	test("server-mode controller resolves an explicit repo path to its real folder key for file and list", async () => {
+	test("server-mode controller resolves a symlinked nested repo path without folding for file and list", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const other = makeRepo(controller.dir, "other").main;
-		const expectedKey = fs.realpathSync(other);
+		const sub = path.join(other, "packages", "app");
+		fs.mkdirSync(sub, { recursive: true });
+		const repoLink = path.join(controller.dir, "other-link");
+		fs.symlinkSync(other, repoLink);
+		const link = path.join(repoLink, "packages", "app");
+		const expectedKey = fs.realpathSync(sub);
 
-		expect(await controller.run("ticket", { op: "file", repo: other, title: "Explicit repo task", text: "Details" })).toEqual({
+		expect(await controller.run("ticket", { op: "file", repo: link, title: "ExplicitNestedTask", text: "Details" })).toEqual({
 			text: "filed #1",
 		});
 		const stored = await controller.server!.admin.tickets.get(1);
 		expect(stored.ticket.place_key).toBe(expectedKey);
 
-		const listed = await controller.run("ticket", { op: "list", repo: other });
-		expect(listed.text).toContain("#1 [new] Explicit repo task");
+		const listedExplicit = await controller.run("ticket", { op: "list", repo: link });
+		expect(listedExplicit.text).toContain("#1 [new] ExplicitNestedTask");
 	});
 });

@@ -61,11 +61,9 @@ impl PlaceMap {
             let old_key: String = row
                 .get(0)
                 .map_err(|e| format!("decode legacy ticket place: {e}"))?;
-            let raw_count: i64 = row
+            let count: usize = row
                 .get(1)
                 .map_err(|e| format!("decode legacy ticket place count: {e}"))?;
-            let count = usize::try_from(raw_count).unwrap_or(1);
-
             if conflicted_repo_keys.contains(&old_key) {
                 continue;
             }
