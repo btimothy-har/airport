@@ -624,10 +624,14 @@ describe("omp-session server mode", () => {
 		expect(afterDone.text).toContain("| all green");
 	});
 
-	test("promoting, claiming, and closing a ticket with no text shows no extra note in the ticket view", async () => {
+	test("promoting, re-ranking, claiming, re-claiming, returning from done, and closing with no text succeed without adding extra notes", async () => {
 		const { controller, flight } = await bootPair();
 		expect(await controller.run("ticket", { op: "file", title: "Plain claim", text: "Details" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		// Re-ranking an already-ready ticket with no text succeeds and leaves no empty note.
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		// Exact-holder re-claim with no text is a no-op and adds no note.
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 
 		const afterClaim = await controller.run("ticket", { op: "read", ticket: 1 });
@@ -635,11 +639,13 @@ describe("omp-session server mode", () => {
 		expect(afterClaim.text).toContain(`claimed by ${SESSION_NAME}`);
 		expect(afterClaim.text).not.toContain("note by");
 
+		// Controller returning a done ticket to ready with no text succeeds.
+		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "done work" })).toEqual({ text: "done: #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+
 		expect(await controller.run("ticket", { op: "close", ticket: 1, as: "completed" })).toEqual({ text: "closed #1 as completed" });
 		const afterClose = await controller.run("ticket", { op: "read", ticket: 1 });
-		expect(afterClose.text).toContain("closed as completed by controller:sp1");
-		expect(afterClose.text).not.toContain("| closed as completed");
-		expect(afterClose.text).not.toContain("note by");
+		expect(afterClose.text).toEndWith("closed as completed by controller:sp1");
 	});
 
 	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {

@@ -954,22 +954,23 @@ describe("tickets lifecycle HTTP behaviour", () => {
 	});
 
 	test.each([
-		["promote new->ready", "new", "ctrl", "ready", undefined, 201],
-		["claim ready->claimed", "ready", "pilot", "claimed", undefined, 201],
-		["unblock blocked->claimed", "blocked", "pilot", "claimed", undefined, 201],
-		["claim assigned done->claimed", "done_assigned", "pilot", "claimed", undefined, 201],
-		["close claimed->closed", "claimed", "ctrl", "closed", "merged", 201],
-		["same-state note on ready", "ready", "ctrl", "ready", undefined, 400],
-		["same-state note on claimed", "claimed", "pilot", "claimed", undefined, 400],
-		["same-state note on blocked", "blocked", "pilot", "blocked", undefined, 400],
-		["same-state note on done", "done", "ctrl", "done", undefined, 400],
-		["block claimed->blocked", "claimed", "pilot", "blocked", undefined, 400],
-		["done claimed->done", "claimed", "pilot", "done", undefined, 400],
-		["release claimed->ready", "claimed", "pilot", "ready", undefined, 400],
-		["return done->ready", "done", "ctrl", "ready", undefined, 400],
+		["promote new->ready", "new", "ctrl", "ready", undefined, undefined, 201],
+		["claim ready->claimed", "ready", "pilot", "claimed", undefined, undefined, 201],
+		["unblock blocked->claimed", "blocked", "pilot", "claimed", undefined, undefined, 201],
+		["claim assigned done->claimed", "done_assigned", "pilot", "claimed", undefined, undefined, 201],
+		["close claimed->closed", "claimed", "ctrl", "closed", "merged", undefined, 201],
+		["re-rank ready->ready with rank", "ready", "ctrl", "ready", undefined, 1, 201],
+		["return done->ready by controller", "done", "ctrl", "ready", undefined, undefined, 201],
+		["same-state note on ready without rank", "ready", "ctrl", "ready", undefined, undefined, 400],
+		["same-state note on claimed by controller", "claimed", "ctrl", "claimed", undefined, undefined, 400],
+		["same-state note on blocked", "blocked", "pilot", "blocked", undefined, undefined, 400],
+		["same-state note on done", "done", "ctrl", "done", undefined, undefined, 400],
+		["block claimed->blocked", "claimed", "pilot", "blocked", undefined, undefined, 400],
+		["done claimed->done", "claimed", "pilot", "done", undefined, undefined, 400],
+		["release claimed->ready by pilot", "claimed", "pilot", "ready", undefined, undefined, 400],
 	] as const)(
 		"empty update text on %s returns %d",
-		async (_label, startState, callerKind, nextState, closedAs, expectedStatus) => {
+		async (_label, startState, callerKind, nextState, closedAs, rank, expectedStatus) => {
 			const w = await setupWorld();
 			const t = await mkTicket(w.url, w.ctrl1, { title: "Empty text test" });
 			if (startState !== "new") {
@@ -994,6 +995,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 				state: nextState,
 				text: "   ",
 				...(closedAs ? { closed_as: closedAs } : {}),
+				...(rank !== undefined ? { rank } : {}),
 			});
 			expect(res.status).toBe(expectedStatus);
 			if (expectedStatus === 201) {
@@ -1001,6 +1003,24 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			}
 		},
 	);
+
+	test("exact-holder claimed->claimed with empty text is a no-op that returns the ticket without writing an update", async () => {
+		const w = await setupWorld();
+		const t = await mkTicket(w.url, w.ctrl1, { title: "No-op reclaim" });
+		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
+		const claimed = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "first claim" });
+		expect(claimed.status).toBe(201);
+		const before = await api<{ ticket: typeof claimed.body.ticket; updates: unknown[] }>(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl1));
+		expect(before.status).toBe(200);
+
+		const noop = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "  " });
+		expect(noop.status).toBe(201);
+		expect(noop.body.ticket).toEqual(before.body.ticket);
+		expect(noop.body.update.id).toBe(claimed.body.update.id);
+
+		const after = await api<{ ticket: typeof claimed.body.ticket; updates: unknown[] }>(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl1));
+		expect(after.body.updates).toHaveLength(before.body.updates.length);
+	});
 
 	test("blocked->done clears holder, claimed_at, and assigned_to, and list_tickets returns done_by ignoring controller notes", async () => {
 		const w = await setupWorld();
