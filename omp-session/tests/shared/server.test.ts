@@ -1270,8 +1270,9 @@ describe("omp-session server mode", () => {
 
 		controller.program({ out: statusJson(undefined, undefined, false) });
 		const pull = await controller.run("flight", { op: "updates" });
-		expect(pull.text).toContain("#1 went back to the queue: the session of flight controller:sp1 ended; assign it again, to a new flight or to its own once it is started again.");
-		expect(pull.text).toContain("#1 went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.");
+		const wentBack = "#1 went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.";
+		expect(pull.text.split(wentBack)).toHaveLength(3);
+		expect(pull.text).not.toContain("flight controller:");
 		expect(pull.text).not.toContain("let it go");
 	});
 
