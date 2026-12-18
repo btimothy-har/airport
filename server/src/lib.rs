@@ -3,6 +3,8 @@ pub mod auth;
 pub mod contract;
 pub mod deliveries;
 pub mod extract;
+#[cfg(all(test, unix))]
+mod import;
 pub mod message_board;
 pub mod openapi;
 pub mod plans;

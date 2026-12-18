@@ -169,6 +169,12 @@ fn apply_schema_steps(conn: &mut Connection, from_version: usize) -> Result<(), 
     Ok(())
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), String> {
+    let version = schema_version(conn)?;
+    apply_schema_steps(conn, version)
+}
+
 impl Store {
     pub fn open(path: &Path, home_dir: &Path, cfg: StoreConfig) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
