@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { ClientError, createClient, NotImplementedError, readUrlFile } from "../index.ts";
+import { mkHome, startServer } from "./helpers.ts";
+
+describe("http client", () => {
+	test("health, authMe, token mint/list/revoke, and tokenFile reading work against the real server", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+
+		const human = createClient({
+			baseUrl: readUrlFile(srv.urlFile),
+			tokenFile: srv.humanTokenFile,
+		});
+		expect(await human.http.health()).toEqual({ status: "ok" });
+
+		const me = await human.http.authMe();
+		expect(me.role).toBe("human");
+
+		const minted = await human.http.mintToken({
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "t1/f1@p1",
+		});
+		const pilotToken = fs.readFileSync(minted.token_file, "utf8").trim();
+		const pilot = createClient({ baseUrl: srv.url, tokenFile: minted.token_file });
+		const pilotHeld = createClient({ baseUrl: srv.url, token: pilotToken });
+		const pilotMe = await pilot.http.authMe();
+		expect(pilotMe).toEqual({
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "t1/f1@p1",
+		});
+
+		const listed = await human.http.listTokens();
+		expect(listed.tokens.some(t => t.token_id === minted.token_id)).toBe(true);
+
+		await human.http.revokeToken(minted.token_id);
+		await expect(pilotHeld.http.authMe()).rejects.toMatchObject({ status: 401, code: "unauthorized" });
+		await expect(pilot.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+	});
+
+	test("tokenFile is re-read on demand so token rotation takes effect without recreating the client", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
+
+		const first = await human.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const second = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+
+		const sharedTokenFile = path.join(home, "rotating-token");
+		fs.writeFileSync(sharedTokenFile, fs.readFileSync(first.token_file, "utf8"));
+
+		const client = createClient({ baseUrl: srv.url, tokenFile: sharedTokenFile });
+		expect((await client.http.authMe()).role).toBe("controller");
+
+		fs.writeFileSync(sharedTokenFile, fs.readFileSync(second.token_file, "utf8"));
+		expect((await client.http.authMe()).role).toBe("pilot");
+	});
+
+	test("missing or empty tokenFile fails with token_unavailable", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+
+		const missing = createClient({ baseUrl: srv.url, tokenFile: path.join(home, "does-not-exist") });
+		await expect(missing.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+
+		const emptyFile = path.join(home, "empty-token");
+		fs.writeFileSync(emptyFile, "   \n");
+		const empty = createClient({ baseUrl: srv.url, tokenFile: emptyFile });
+		await expect(empty.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+	});
+
+	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const client = createClient({ baseUrl: srv.url, token: srv.humanToken });
+
+		let caught: unknown;
+		try {
+			await client.agents.listFlights("t1");
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(NotImplementedError);
+		expect(caught).toBeInstanceOf(ClientError);
+		const err = caught as NotImplementedError;
+		expect(err.status).toBe(501);
+		expect(err.code).toBe("not_implemented");
+		expect(err.method).toBe("GET");
+		expect(err.path).toBe("/api/v1/towers/t1/flights");
+	});
+
+	test("non-JSON error responses and network failures map to ClientError", async () => {
+		const badJson = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => new Response("bad gateway", { status: 502, statusText: "Bad Gateway" }),
+		});
+		await expect(badJson.http.health()).rejects.toMatchObject({
+			status: 502,
+			code: "http_error",
+			message: "bad gateway",
+		});
+
+		const networkFail = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => {
+				throw new TypeError("connection refused");
+			},
+		});
+		await expect(networkFail.http.health()).rejects.toMatchObject({
+			status: 0,
+			code: "network_error",
+			message: "connection refused",
+		});
+	});
+});
