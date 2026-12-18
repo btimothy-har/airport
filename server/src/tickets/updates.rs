@@ -694,7 +694,7 @@ mod tests {
         env.archived_done(9);
         let pilot = pilot_west_fern();
 
-        let view = get_ticket(&env.store, &pilot, 9).expect("read ticket");
+        let view = get_ticket(&env.store, 9).expect("read ticket");
         assert_eq!(view.ticket.holder.as_deref(), Some(HOLDER));
 
         for (label, state, expected) in [
@@ -717,6 +717,16 @@ mod tests {
         env.archived_done(10);
         env.seed(11, "ready", None, None, None, Some(10));
         let (controller, pilot) = (controller_west(), pilot_west_fern());
+        crate::auth::store::mint_token(
+            &env.store,
+            crate::auth::contract::MintTokenRequest {
+                role: TokenRole::Pilot,
+                tower_id: Some("west".into()),
+                flight_id: Some("fern".into()),
+                terminal_key: Some("seat1".into()),
+            },
+        )
+        .expect("register pilot terminal");
 
         let assigned = record_assignment(
             &env.store,
@@ -787,7 +797,7 @@ mod tests {
         assert!(env.update(&pilot, 1, TicketState::Ready, None).is_ok());
         assert!(env.update(&controller, 2, TicketState::Ready, None).is_ok());
 
-        let closed_view = get_ticket(&env.store, &controller, 3).expect("read closed ticket");
+        let closed_view = get_ticket(&env.store, 3).expect("read closed ticket");
         assert_eq!(closed_view.ticket.holder.as_deref(), Some(HOLDER));
         assert_err(
             "reopen archived closed",
