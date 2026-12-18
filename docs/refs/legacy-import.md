@@ -4,7 +4,7 @@ Use `bin/airport-migration-copy` to prepare a private migration copy, and run th
 
 Migration and `bin/airport-migration-copy` are supported on Unix only, with `sqlite3` on `PATH`.
 
-Set `LEGACY_HOME` to the absolute path of the quiescent legacy state, `COPY` to a caller-selected path that does not yet exist (not even as a dangling link) whose parent directory already exists, `SERVER_BIN` to the absolute path of the built Rust server binary, and `DEST` to an explicit, permanent, private directory you choose for the final durable database. Keep both `COPY` and `DEST` separate from each other and outside the live legacy state directories (`AIRPORT_HOME`, `$XDG_STATE_HOME/airport`, `$HOME/.local/state/airport`), the server home directory (`AIRPORT_SERVER_HOME`, `$XDG_STATE_HOME/airport-server`, `$HOME/.local/state/airport-server`), and `AIRPORT_SERVER_DB_PATH`. `COPY` must not end in `/`, `/.`, or `/..`, and after resolving symlinks it must not be `LEGACY_HOME` or below it. Do not use a temporary directory such as `mktemp -d` for `DEST`. Keep the server stopped against `$DEST/airport.db` until migration exits.
+Set `LEGACY_HOME` to the absolute path of the quiescent legacy state, `COPY` to a caller-selected path that does not yet exist (not even as a dangling link) whose parent directory already exists, and `SERVER_BIN` to the absolute path of the built Rust server binary. Keep `COPY` outside the live legacy state directories (`AIRPORT_HOME`, `$XDG_STATE_HOME/airport`, `$HOME/.local/state/airport`), the server home directory (`AIRPORT_SERVER_HOME`, `$XDG_STATE_HOME/airport-server`, `$HOME/.local/state/airport-server`), and `AIRPORT_SERVER_DB_PATH`. `COPY` must not end in `/`, `/.`, or `/..`, and after resolving symlinks it must not be `LEGACY_HOME` or below it. Keep the server stopped on the target server home until migration exits.
 
 ```sh
 bin/airport-migration-copy "$LEGACY_HOME" "$COPY"
@@ -19,11 +19,10 @@ Before backing up either database, `bin/airport-migration-copy` warns on stderr 
 
 On failure the script names the failed step and does not print a success command. If it already created `$COPY` but did not finish, the partial directory has no `.airport-import-copy`, so `migrate` refuses it. Retry with a fresh, unused `$COPY` path.
 
-On success (exit 0), `bin/airport-migration-copy` prints the absolute physical copy path and a shell-quoted `"$SERVER_BIN" migrate --from <copy> --to "$DEST/airport.db"` command. Do not use bare `airport` for migration; it may be the old installed program. The script runs neither migration nor a server. Run migration separately once `$DEST` exists (the importer still validates supported versions—`airport.db` version 3, `scratchpad.db` version 1, and JSON snapshot version 2—and record contents):
+On success (exit 0), `bin/airport-migration-copy` prints the absolute physical copy path and a shell-quoted `"$SERVER_BIN" migrate --from <copy>` command. Do not use bare `airport` for migration; it may be the old installed program. The script runs neither migration nor a server. Run migration separately (the importer still validates supported versions—`airport.db` version 3, `scratchpad.db` version 1, and JSON snapshot version 2—and record contents):
 
 ```sh
-mkdir -p "$DEST" || exit 1
-"$SERVER_BIN" migrate --from "$COPY" --to "$DEST/airport.db"
+"$SERVER_BIN" migrate --from "$COPY"
 ```
 
 The destination filename must not exist, even as a dangling link, and no SQLite sidecars (`-wal`, `-shm`, `-journal`) may exist beside it; `migrate` never overwrites an existing database. Migration replays legacy notes and log entries into ticket updates, whose text may be empty. It publishes the database only after replay succeeds and counts, maximum IDs, and fingerprints of ordered pairs match the source, and the SQLite integrity and foreign-key checks pass. The fingerprints cover update counts by ticket, ticket–label pairs, ticket–wait pairs, and ticket–parent pairs. Migration does not bootstrap credentials or start the server. Keep the copy and the proof output for verification. The proof lists operational state intentionally left behind, including inbox threads, deliveries, and live flights and sessions.
@@ -36,23 +35,31 @@ The summary’s `pending_handover_tickets` field lists the IDs of tickets whose 
 
 The importer scans for claimed tickets only after the destination passes its safety checks. If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override. Although importer diagnostics and proof output otherwise avoid echoing legacy record content (such as ticket titles, bodies, or notes), this refusal is a deliberate exception: it prints each claimed ticket’s `#<id>`, `place` (the legacy `repo`, which may be a local folder path for folder places), and `holder` (or `null`, with terminal control and escape characters quoted and escaped) so you can identify and drain every active claim in the old airport.
 
-### Final database location (`AIRPORT_SERVER_DB_PATH`)
+### Final database location (server home and `AIRPORT_SERVER_DB_PATH`)
 
-By default, `airport-server serve` opens `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`, `server.lock`). The single-instance lock `server.lock` lives in `<server-home>`, so it stops a second `serve` of the same home but not a `serve` of another home pointed at the same `AIRPORT_SERVER_DB_PATH`.
+By default, both `airport-server migrate --from "$COPY"` (with `--to` omitted) and `airport-server serve` use `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`.
 
-After migration exits, start the server pointing at the imported database:
+When the destination is inside `<server-home>`, `migrate` checks these conditions before writing anything:
+
+- It creates `<server-home>` with mode `0700` when missing.
+- It acquires the exclusive `<server-home>/server.lock` (the same lock `serve` takes) and holds it until `airport.db` is published; if a server is already running for that home, `migrate` refuses with `server already running for this home`. If `migrate` created `server.lock` and then fails before publishing, it removes that lock file.
+- `<server-home>` holds no `airport.db` and none of its SQLite sidecars (`-wal`, `-shm`, `-journal`).
+
+After migration exits, start the server normally with no extra environment variable (either by hand or via the login agent):
 
 ```sh
-AIRPORT_SERVER_DB_PATH="$DEST/airport.db" "$SERVER_BIN" serve
+"$SERVER_BIN" serve
 ```
 
-Why this placement: `migrate` refuses destinations inside live legacy or server-home directories so an import cannot collide with a live state folder, and refuses to overwrite an existing file or SQLite sidecars. Importing directly into an explicit, permanent user-selected directory outside `<server-home>` and pointing `AIRPORT_SERVER_DB_PATH` at it keeps the database durable without using an ephemeral temp directory or manually copying/moving files into `<server-home>` (where an existing database could be overwritten or sidecars left behind). Keep `AIRPORT_SERVER_DB_PATH` outside `$COPY` as well—`migrate` refuses a copy that contains the configured server database path.
+The older airport’s live directories (`AIRPORT_HOME`, `$XDG_STATE_HOME/airport`, `$HOME/.local/state/airport`) remain forbidden for both `$COPY` and the destination, and `$COPY` still cannot overlap `<server-home>` or contain `AIRPORT_SERVER_DB_PATH`.
+
+**Exception (`--to` and `AIRPORT_SERVER_DB_PATH`):** Passing `--to "$DEST/airport.db"` writes the database to an explicit, permanent, private directory outside `<server-home>` (do not use a temporary directory such as `mktemp -d`). Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`, `server.lock`). **Warning:** if you use `--to` outside `<server-home>`, every `airport-server serve`, the login agent (`airport server-agent on`), and `airport-server status` would have to carry `AIRPORT_SERVER_DB_PATH`—and the login agent, installed wrapper, and `status` do not carry it today, so starting the server without it opens a new empty database in `<server-home>` instead. The single-instance lock `server.lock` also lives in `<server-home>`, so it stops a second `serve` of the same home but not a `serve` of another home pointed at the same `AIRPORT_SERVER_DB_PATH`.
 
 ### Staging cleanup
 
-Migration stages the new database inside a private `$DEST/.airport-import-*` directory beside the destination before hard-linking it into place and removing the staging directory. The importer warns about leftover staging directories on success or refusal when it can inspect the destination directory. It names the exact path if post-publication cleanup fails.
+Migration stages the new database inside a private `.airport-import-*` directory beside the destination (`<server-home>` or `$DEST`) before hard-linking it into place and removing the staging directory. The importer warns about leftover staging directories on success or refusal when it can inspect the destination directory. It names the exact path if post-publication cleanup fails.
 
-- Confirm no `airport-server migrate` process is still running against `$DEST` before removing any leftover `.airport-import-*` directory (wait for any interrupted run to exit and verify with `pgrep -f 'airport-server.*migrate'` or your job controller).
-- Never open `<staging-dir>/database` in SQLite: after publication it may be a second hard link to `$DEST/airport.db`, and SQLite would use different journal/WAL filenames.
-- Once you have confirmed no importer is running, remove only the named leftover staging directory (for example `rm -rf "$DEST/.airport-import-<id>"`).
-- A cleanup warning after publication means `$DEST/airport.db` was already created; do not delete or overwrite it as part of a retry.
+- Confirm no `airport-server migrate` process is still running against that destination directory before removing any leftover `.airport-import-*` directory (wait for any interrupted run to exit and verify with `pgrep -f 'airport-server.*migrate'` or your job controller).
+- Never open `<staging-dir>/database` in SQLite: after publication it may be a second hard link to `airport.db`, and SQLite would use different journal/WAL filenames.
+- Once you have confirmed no importer is running, remove only the named leftover staging directory (for example `rm -rf "<dest-dir>/.airport-import-<id>"`).
+- A cleanup warning after publication means `airport.db` was already created; do not delete or overwrite it as part of a retry.

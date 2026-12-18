@@ -1,6 +1,6 @@
 use airport_server::routes::{AppState, build_router};
-use airport_server::store::{Store, StoreConfig, set_mode};
-use std::fs::{File, OpenOptions, TryLockError};
+use airport_server::store::{HomeLock, Store, StoreConfig, server_home, set_mode};
+use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -10,80 +10,6 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch};
-
-fn server_home() -> Result<PathBuf, String> {
-    if let Ok(v) = std::env::var("AIRPORT_SERVER_HOME")
-        && !v.trim().is_empty()
-    {
-        return Ok(PathBuf::from(v));
-    }
-    if let Ok(v) = std::env::var("XDG_STATE_HOME")
-        && !v.trim().is_empty()
-    {
-        return Ok(PathBuf::from(v).join("airport-server"));
-    }
-    let home = std::env::var("HOME")
-        .map_err(|_| "AIRPORT_SERVER_HOME, XDG_STATE_HOME, or HOME must be set")?;
-    Ok(PathBuf::from(home).join(".local/state/airport-server"))
-}
-
-struct HomeLock {
-    _file: File,
-    path: PathBuf,
-    remove_on_drop: bool,
-}
-
-impl HomeLock {
-    fn acquire(home: &Path) -> Result<Self, String> {
-        let path = home.join("server.lock");
-        let mut opts = OpenOptions::new();
-        opts.read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let (file, created) = match opts.create_new(true).open(&path) {
-            Ok(file) => (file, true),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let file = OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&path)
-                    .map_err(|e| format!("open server.lock: {e}"))?;
-                (file, false)
-            }
-            Err(e) => return Err(format!("create server.lock: {e}")),
-        };
-        for attempt in 0..5 {
-            match file.try_lock() {
-                Ok(()) => {
-                    return Ok(Self {
-                        _file: file,
-                        path,
-                        remove_on_drop: created,
-                    });
-                }
-                // Retry briefly so a momentary `status` shared-lock probe cannot falsely refuse `serve`.
-                Err(TryLockError::WouldBlock) if attempt < 4 => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    return Err("server already running for this home".into());
-                }
-                Err(TryLockError::Error(e)) => return Err(format!("lock server.lock: {e}")),
-            }
-        }
-        Err("server already running for this home".into())
-    }
-}
-impl Drop for HomeLock {
-    fn drop(&mut self) {
-        if self.remove_on_drop {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-}
 
 fn write_server_url(home: &Path, addr: SocketAddr) -> Result<String, String> {
     let url = if addr.is_ipv6() {
@@ -237,7 +163,7 @@ async fn serve() -> Result<(), String> {
         .local_addr()
         .map_err(|e| format!("local_addr: {e}"))?;
     let url_file_contents = write_server_url(&home, actual_addr)?;
-    home_lock.remove_on_drop = false;
+    home_lock.keep();
 
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
