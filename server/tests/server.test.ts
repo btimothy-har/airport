@@ -458,14 +458,6 @@ describe("airport HTTP server", () => {
 			["POST", "/api/v1/towers/t1/scratchpad"],
 			["POST", "/api/v1/towers/t1/scratchpad/1/strike"],
 			["POST", "/api/v1/towers/t1/scratchpad/take-up"],
-			// Flights, Sessions, Tower & Controller State
-			["PATCH", "/api/v1/towers/t1"],
-			["GET", "/api/v1/towers/t1/controller"],
-			["PATCH", "/api/v1/towers/t1/controller"],
-			["GET", "/api/v1/towers/t1/controller/news"],
-			["POST", "/api/v1/towers/t1/controller/read"],
-			["POST", "/api/v1/towers/t1/controller/take-up"],
-			["GET", "/api/v1/towers/t1/scrub-context"],
 			// Flight Plans
 			["POST", "/api/v1/plans"],
 			["GET", "/api/v1/plans/1"],

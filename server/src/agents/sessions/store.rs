@@ -2,11 +2,8 @@ use crate::agents::sessions::contract::{
     RegisterSessionRequest, SessionRecord, UpdateSessionRequest,
 };
 use crate::agents::tower_exists;
-use crate::store::{Store, StoreError};
+use crate::store::{Store, StoreError, internal};
 use rusqlite::params;
-fn internal(e: impl std::fmt::Display) -> StoreError {
-    StoreError::Internal(e.to_string())
-}
 
 fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {

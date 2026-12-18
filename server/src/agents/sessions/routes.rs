@@ -1,10 +1,11 @@
 use crate::agents::sessions::contract::{
-    RegisterSessionRequest, SessionListResponse, UpdateSessionRequest,
+    RegisterSessionRequest, SessionListResponse, TakeUpControllerRequest, UpdateSessionRequest,
 };
 use crate::agents::sessions::store;
+use crate::agents::towers::store::{self as towers_store, TakeUpOutcome};
 use crate::agents::{require_pilot_terminal, require_tower_access};
 use crate::auth::AuthUser;
-use crate::contract::{api_error, not_implemented};
+use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
@@ -29,7 +30,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/towers/{tower_id}/controller/take-up",
-            post(not_implemented),
+            post(take_up_controller),
         )
 }
 #[derive(Deserialize)]
@@ -131,6 +132,30 @@ pub async fn update_session(
             StatusCode::NOT_FOUND,
             "not_found",
             format!("session '{session_key}' for terminal not found in tower '{tower_id}'"),
+        ),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn take_up_controller(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    payload: Result<Json<TakeUpControllerRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match towers_store::take_up_controller(&state.store, &tower_id, &req.from_tower_id) {
+        Ok(TakeUpOutcome::Moved) => StatusCode::NO_CONTENT.into_response(),
+        Ok(TakeUpOutcome::Forbidden) => api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "cannot take up controller from that tower",
         ),
         Err(e) => map_err(e),
     }

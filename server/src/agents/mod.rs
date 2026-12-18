@@ -9,6 +9,8 @@ use axum::{http::StatusCode, response::Response};
 use rusqlite::{OptionalExtension, params};
 
 pub const AGENTS_DDL: &str = "
+ALTER TABLE towers ADD COLUMN label TEXT;
+ALTER TABLE towers ADD COLUMN folder TEXT;
 ALTER TABLE towers ADD COLUMN space_folder TEXT;
 ALTER TABLE towers ADD COLUMN repo_json TEXT;
 ALTER TABLE towers ADD COLUMN controller_json TEXT;

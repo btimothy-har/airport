@@ -3,15 +3,11 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::tower_exists;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use rusqlite::params;
 use tokio::sync::broadcast;
 
 const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
-
-fn internal(e: impl std::fmt::Display) -> StoreError {
-    StoreError::Internal(e.to_string())
-}
 
 fn is_valid_flight_id(id: &str) -> bool {
     let bytes = id.as_bytes();
