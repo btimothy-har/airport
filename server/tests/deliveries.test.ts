@@ -97,13 +97,13 @@ async function setupWorld() {
 		role: "pilot",
 		tower_id: "t1",
 		flight_id: "f1",
-		terminal_key: "t1/f1@p1",
+		terminal_key: "p1",
 	});
 	const pilot2 = await mintRole(srv.url, srv.human, {
 		role: "pilot",
 		tower_id: "t1",
 		flight_id: "f2",
-		terminal_key: "t1/f2@p2",
+		terminal_key: "p2",
 	});
 	return { home, ...srv, ctrl1, ctrl2, pilot1, pilot2 };
 }
@@ -124,12 +124,12 @@ describe("deliveries queue and CAS protocol", () => {
 
 		// Validation errors: empty fields, ttl_ms <= 0, wait=true ttl_ms > 60000, unknown id -> 404.
 		for (const [body, wait] of [
-			[{ tower_id: "", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {} }, false],
+			[{ tower_id: "", terminal_key: "p1", kind: "direct", sender: "controller", payload: {} }, false],
 			[{ tower_id: "t1", terminal_key: "", kind: "direct", sender: "controller", payload: {} }, false],
-			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "", payload: {} }, false],
-			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: 0 }, false],
-			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: -5 }, false],
-			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: 60001 }, true],
+			[{ tower_id: "t1", terminal_key: "p1", kind: "direct", sender: "", payload: {} }, false],
+			[{ tower_id: "t1", terminal_key: "p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: 0 }, false],
+			[{ tower_id: "t1", terminal_key: "p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: -5 }, false],
+			[{ tower_id: "t1", terminal_key: "p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: 60001 }, true],
 		] as const) {
 			const { res } = await postDelivery(url, ctrl1, body, wait);
 			expect(res.status, JSON.stringify(body)).toBe(400);
@@ -150,7 +150,7 @@ describe("deliveries queue and CAS protocol", () => {
 
 		const { res, data } = await postDelivery(url, ctrl1, {
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: { text: "hi" },
@@ -165,7 +165,7 @@ describe("deliveries queue and CAS protocol", () => {
 		expect(data.delivery.expect_report).toBe(true);
 
 		const list = (await (
-			await fetch(`${url}/api/v1/deliveries?terminal_key=t1/f1@p1&state=pending`, { headers: bearer(pilot1) })
+			await fetch(`${url}/api/v1/deliveries?terminal_key=p1&state=pending`, { headers: bearer(pilot1) })
 		).json()) as DeliveryListResponse;
 		expect(list.deliveries.map((d) => d.id)).toEqual([data.delivery.id]);
 
@@ -192,7 +192,7 @@ describe("deliveries queue and CAS protocol", () => {
 		] as const) {
 			const { data } = await postDelivery(url, ctrl1, {
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { mode },
@@ -236,7 +236,7 @@ describe("deliveries queue and CAS protocol", () => {
 		// Withdraw from pending succeeds, and subsequent claim returns 409.
 		const w = (await postDelivery(url, ctrl1, {
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: { text: "cancel" },
@@ -251,7 +251,7 @@ describe("deliveries queue and CAS protocol", () => {
 		// Expiry blocks claim, omits from state=pending listing, and GET by id stays pending.
 		const exp = (await postDelivery(url, ctrl1, {
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: { text: "expire" },
@@ -262,7 +262,7 @@ describe("deliveries queue and CAS protocol", () => {
 			(await fetch(`${url}/api/v1/deliveries/${exp.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status,
 		).toBe(409);
 		const pending = (await (
-			await fetch(`${url}/api/v1/deliveries?terminal_key=t1/f1@p1&state=pending`, { headers: bearer(pilot1) })
+			await fetch(`${url}/api/v1/deliveries?terminal_key=p1&state=pending`, { headers: bearer(pilot1) })
 		).json()) as DeliveryListResponse;
 		expect(pending.deliveries.map((d) => d.id)).not.toContain(exp.id);
 		const stillPending = (await (
@@ -276,7 +276,7 @@ describe("deliveries queue and CAS protocol", () => {
 		const settled = (
 			await postDelivery(url, ctrl1, {
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "done" },
@@ -296,7 +296,7 @@ describe("deliveries queue and CAS protocol", () => {
 		const expired = (
 			await postDelivery(url, ctrl1, {
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "expired" },
@@ -315,7 +315,7 @@ describe("deliveries queue and CAS protocol", () => {
 			["pilot with state=pending after TTL", pilot1, "&state=pending", false, false],
 		];
 		for (const [label, tok, stateQs, wantSettled, wantExpired] of cases) {
-			const res = await fetch(`${url}/api/v1/deliveries?terminal_key=t1/f1@p1${stateQs}`, {
+			const res = await fetch(`${url}/api/v1/deliveries?terminal_key=p1${stateQs}`, {
 				headers: bearer(tok),
 			});
 			expect(res.status, label).toBe(200);
@@ -338,7 +338,7 @@ describe("deliveries queue and CAS protocol", () => {
 				ctrl1,
 				{
 					tower_id: "t1",
-					terminal_key: "t1/f1@p1",
+					terminal_key: "p1",
 					kind: "direct",
 					sender: "controller",
 					payload: { mode },
@@ -374,7 +374,7 @@ describe("deliveries queue and CAS protocol", () => {
 			ctrl1,
 			{
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "nobody" },
@@ -399,7 +399,7 @@ describe("deliveries queue and CAS protocol", () => {
 			ctrl1,
 			{
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "hang" },
@@ -428,7 +428,7 @@ describe("deliveries queue and CAS protocol", () => {
 			headers: { ...bearer(ctrl1), "content-type": "application/json" },
 			body: JSON.stringify({
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "abort-me" },
@@ -462,7 +462,7 @@ describe("deliveries queue and CAS protocol", () => {
 			ctrl1,
 			{
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "shutdown" },
@@ -489,7 +489,7 @@ describe("deliveries queue and CAS protocol", () => {
 
 		const { data } = await postDelivery(url, ctrl1, {
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: { text: "once" },
@@ -511,7 +511,7 @@ describe("deliveries queue and CAS protocol", () => {
 		const claimedMid = (
 			await postDelivery(url, ctrl1, {
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "mid-flight" },
@@ -583,17 +583,17 @@ describe("deliveries queue and CAS protocol", () => {
 
 		// Refused POST /api/v1/deliveries cases across roles.
 		for (const [tok, body] of [
-			[human, { tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "human", payload: {} }],
+			[human, { tower_id: "t1", terminal_key: "p1", kind: "direct", sender: "human", payload: {} }],
 			[human, { tower_id: "t1", terminal_key: "controller:t1", kind: "workspace_send_now", sender: "controller", payload: {} }],
 			[ctrl1, { tower_id: "t2", terminal_key: "t2/f1@p1", kind: "direct", sender: "controller", payload: {} }],
-			[ctrl1, { tower_id: "t1", terminal_key: "t1/f1@p1", kind: "workspace_send_now", sender: "controller", payload: {} }],
-			[ctrl1, { tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "human", payload: {} }],
-			[pilot1, { tower_id: "t1", terminal_key: "t1/f2@p2", kind: "assignment", sender: "f1", payload: {} }],
+			[ctrl1, { tower_id: "t1", terminal_key: "p1", kind: "workspace_send_now", sender: "controller", payload: {} }],
+			[ctrl1, { tower_id: "t1", terminal_key: "p1", kind: "direct", sender: "human", payload: {} }],
+			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "assignment", sender: "f1", payload: {} }],
 			[pilot1, { tower_id: "t2", terminal_key: "t2/f2@p2", kind: "direct", sender: "f1", payload: {} }],
-			[pilot1, { tower_id: "t1", terminal_key: "t1/f2@p2", kind: "direct", sender: "controller", payload: {} }],
-			[human, { tower_id: "t1", terminal_key: "t1/f1@p1", kind: "board", sender: "human", payload: {} }],
-			[ctrl1, { tower_id: "t1", terminal_key: "t1/f1@p1", kind: "board", sender: "controller", payload: {} }],
-			[pilot1, { tower_id: "t1", terminal_key: "t1/f2@p2", kind: "board", sender: "f1", payload: {} }],
+			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "direct", sender: "controller", payload: {} }],
+			[human, { tower_id: "t1", terminal_key: "p1", kind: "board", sender: "human", payload: {} }],
+			[ctrl1, { tower_id: "t1", terminal_key: "p1", kind: "board", sender: "controller", payload: {} }],
+			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "board", sender: "f1", payload: {} }],
 		] as const) {
 			const { res } = await postDelivery(url, tok, body);
 			expect(res.status, JSON.stringify(body)).toBe(403);
@@ -605,14 +605,14 @@ describe("deliveries queue and CAS protocol", () => {
 		const reader = sse.body!.getReader();
 		const dOther = (await postDelivery(url, ctrl1, {
 			tower_id: "t1",
-			terminal_key: "t1/f2@p2",
+			terminal_key: "p2",
 			kind: "direct",
 			sender: "controller",
 			payload: {},
 		})).data.delivery;
 		const dOwn = (await postDelivery(url, ctrl1, {
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: {},
@@ -623,10 +623,10 @@ describe("deliveries queue and CAS protocol", () => {
 		expect(sseText).not.toContain(`"delivery_id":${dOther.id}`);
 
 		// Pilot and cross-tower Controller isolation on list, get, claim, ack, withdraw.
-		expect((await fetch(`${url}/api/v1/deliveries?terminal_key=t1/f2@p2`, { headers: bearer(pilot1) })).status).toBe(403);
+		expect((await fetch(`${url}/api/v1/deliveries?terminal_key=p2`, { headers: bearer(pilot1) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/deliveries?terminal_key=`, { headers: bearer(ctrl1) })).status).toBe(400);
 		const ctrl2List = (await (
-			await fetch(`${url}/api/v1/deliveries?terminal_key=t1/f2@p2`, { headers: bearer(ctrl2) })
+			await fetch(`${url}/api/v1/deliveries?terminal_key=p2`, { headers: bearer(ctrl2) })
 		).json()) as DeliveryListResponse;
 		expect(ctrl2List.deliveries).toEqual([]);
 		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}`, { headers: bearer(pilot1) })).status).toBe(403);
@@ -653,7 +653,7 @@ describe("deliveries queue and CAS protocol", () => {
 		// Pilot CAN create direct delivery (sender=f1) and withdraw its own sent delivery, but pilot2 cannot withdraw it.
 		const pSent = await postDelivery(url, pilot1, {
 			tower_id: "t1",
-			terminal_key: "t1/f2@p2",
+			terminal_key: "p2",
 			kind: "direct",
 			sender: "f1",
 			payload: { text: "ping" },
@@ -667,19 +667,19 @@ describe("deliveries queue and CAS protocol", () => {
 			role: "pilot",
 			tower_id: "t2",
 			flight_id: "f9",
-			terminal_key: "t2/f9@p9",
+			terminal_key: "p9",
 		});
 		const crossTower = (
 			await postDelivery(url, ctrl1, {
 				tower_id: "t1",
-				terminal_key: "t2/f9@p9",
+				terminal_key: "p9",
 				kind: "assignment",
 				sender: "controller",
 				payload: { text: "spoofed-cross-tower" },
 			})
 		).data.delivery;
 		const t2List = (await (
-			await fetch(`${url}/api/v1/deliveries?terminal_key=t2/f9@p9`, { headers: bearer(pilotT2) })
+			await fetch(`${url}/api/v1/deliveries?terminal_key=p9`, { headers: bearer(pilotT2) })
 		).json()) as DeliveryListResponse;
 		expect(t2List.deliveries).toEqual([]);
 		expect((await fetch(`${url}/api/v1/deliveries/${crossTower.id}`, { headers: bearer(pilotT2) })).status).toBe(403);

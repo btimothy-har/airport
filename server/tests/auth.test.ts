@@ -131,7 +131,7 @@ describe("server sign-in tokens and role auth", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 		expect(res.status).toBe(201);
 		expect(data.token_file.startsWith(path.join(home, "tokens"))).toBe(true);
@@ -161,7 +161,7 @@ describe("server sign-in tokens and role auth", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 
 		const del = await fetch(`${url}/api/v1/tokens/${data.token_id}`, {
@@ -243,7 +243,7 @@ describe("server sign-in tokens and role auth", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 		const pilotAuthTok = fs.readFileSync(pilotForAuth.token_file, "utf8").trim();
 		for (const badPath of ["/auth?t=", `/auth?t=${revokedTok}`, `/auth?t=${pilotAuthTok}`]) {
@@ -297,7 +297,7 @@ describe("server sign-in tokens and role auth", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 		const ctrlTok = fs.readFileSync(ctrlMint.data.token_file, "utf8").trim();
 		const pilotTok = fs.readFileSync(pilotMint.data.token_file, "utf8").trim();

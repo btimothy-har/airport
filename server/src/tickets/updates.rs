@@ -7,7 +7,7 @@ use crate::tickets::contract::{
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
-    insert_update_tx, require_ticket, row_to_stored_ticket,
+    holder_belongs_to_other_tower, insert_update_tx, require_ticket, row_to_stored_ticket,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -115,6 +115,15 @@ fn plan_transition(
         }
         Ok(())
     };
+    if matches!(
+        cur,
+        TicketState::Claimed | TicketState::Blocked | TicketState::Done
+    ) && holder_belongs_to_other_tower(caller, stored)
+    {
+        return Err(StoreError::Forbidden(format!(
+            "ticket #{ticket_id} is held by another tower's flight"
+        )));
+    }
 
     match (cur, next) {
         (TicketState::New, TicketState::New) => {
@@ -231,6 +240,7 @@ fn plan_transition(
                     "ticket #{ticket_id} is held by {holder_desc}"
                 )));
             }
+            // Cross-tower held tickets are already refused above.
             let open_children: Vec<i64> = tx
                 .prepare(
                     "SELECT id FROM tickets WHERE parent = ?1 AND state <> 'closed' ORDER BY id ASC",
@@ -466,25 +476,26 @@ pub fn release_all_tickets(
             .prepare(&format!(
                 "SELECT {TICKET_COLS} FROM tickets
                  WHERE holder = ?1 AND state IN ('claimed', 'blocked')
-                   AND (?2 IS NULL OR place_key = ?2)
                  ORDER BY id ASC"
             ))
             .map_err(internal)?
-            .query_map(params![holder, caller.place_key], row_to_stored_ticket)
+            .query_map(params![holder], row_to_stored_ticket)
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
 
+        let holder_terminal = holder.rsplit_once('@').map(|(_, tk)| tk);
         let mut released = Vec::with_capacity(held.len());
         let mut events = Vec::with_capacity(held.len());
         for stored in held {
             let tid = stored.ticket.id;
             tx.execute(
                 "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                        assigned_to = NULL, claimed_at = NULL, updated_at = ?1,
+                        assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END,
+                        claimed_at = NULL, updated_at = ?1,
                         rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
                  WHERE id = ?3",
-                params![now, stored.ticket.place_key, tid],
+                params![now, stored.ticket.place_key, tid, holder_terminal],
             )
             .map_err(internal)?;
             let update = insert_update_tx(

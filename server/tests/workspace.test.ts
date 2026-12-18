@@ -191,7 +191,7 @@ describe("workspace core API", () => {
 		await mkTower(url, humanToken, "t2");
 		const ctrl1 = await mintToken(url, humanToken, { role: "controller", tower_id: "t1", terminal_key: "controller:t1" });
 		const ctrl2 = await mintToken(url, humanToken, { role: "controller", tower_id: "t2", terminal_key: "controller:t2" });
-		const pilot1 = await mintToken(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@t1" });
+		const pilot1 = await mintToken(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 		const c1 = await mkChan(url, "t1", ctrl1, { subject: "One", text: "hi" });
 
 		const routes = (t: string, cid: number): [string, string, unknown?][] => [

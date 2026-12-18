@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import {
+	api,
+	bearer,
+	createTicketHarness,
+	mintToken,
+	mkTicket,
+	mkTower,
+	postUpdate,
+} from "./tickets-fixture.ts";
 
 type ErrBody = components["schemas"]["ErrorResponse"];
-type MintResp = components["schemas"]["MintTokenResponse"];
 type ServerEvent = components["schemas"]["ServerEvent"];
 type Ticket = components["schemas"]["Ticket"];
 type TicketListResponse = components["schemas"]["TicketListResponse"];
@@ -13,104 +18,10 @@ type TicketPlaceListResponse = components["schemas"]["TicketPlaceListResponse"];
 type TicketUpdatedEventData = components["schemas"]["TicketUpdatedEventData"];
 type TicketCreatedEventData = components["schemas"]["TicketCreatedEventData"];
 type TicketView = components["schemas"]["TicketView"];
-type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
 type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
-const temps: string[] = [];
-const procs: Bun.Subprocess[] = [];
-
-afterEach(async () => {
-	while (procs.length) {
-		const p = procs.pop()!;
-		try {
-			p.kill("SIGKILL");
-			await p.exited;
-		} catch {
-			// Best-effort cleanup: process may already have exited.
-		}
-	}
-	while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
-});
-
-async function startServer() {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "airport-tickets-"));
-	temps.push(home);
-	const urlFile = path.join(home, "server.url");
-	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	procs.push(proc);
-	const deadline = Date.now() + 5000;
-	while (Date.now() < deadline) {
-		if (fs.existsSync(urlFile)) {
-			const url = fs.readFileSync(urlFile, "utf8").trim();
-			if (url) {
-				try {
-					if ((await fetch(`${url}/api/v1/health`)).ok) {
-						const humanToken = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
-						return { url, proc, humanToken };
-					}
-				} catch {
-					// Server socket not accepting connections yet.
-				}
-			}
-		}
-		if (proc.exitCode !== null) break;
-		await Bun.sleep(20); // Poll subprocess startup until server.url and /health respond.
-	}
-	const stderr = await new Response(proc.stderr as ReadableStream).text().catch(() => "");
-	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
-}
-
-const bearer = (tok: string) => ({ "content-type": "application/json", authorization: `Bearer ${tok}` });
-
-async function api<T>(url: string, p: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) {
-	const res = await fetch(`${url}${p}`, {
-		method,
-		headers,
-		body: body === undefined ? undefined : JSON.stringify(body),
-	});
-	return { status: res.status, body: (res.status === 204 ? undefined : await res.json()) as T };
-}
-
-async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
-	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), body);
-	expect(r.status).toBe(201);
-	return fs.readFileSync(r.body.token_file, "utf8").trim();
-}
-
-async function mkTower(url: string, tok: string, id: string, placeKey = `repo-${id}`) {
-	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), {
-		id,
-		place_key: placeKey,
-		place_path: `/tmp/${id}`,
-	});
-	expect(r.status).toBe(201);
-}
-
-async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
-	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
-		place_key: "repo-t1",
-		place_label: "Repo T1",
-		title: "Work item",
-		body: "Details",
-		...overrides,
-	});
-	expect(r.status).toBe(201);
-	return r.body;
-}
-
-async function postUpdate(
-	url: string,
-	tok: string,
-	id: number,
-	body: Record<string, unknown>,
-): Promise<{ status: number; body: PostTicketUpdateResponse & ErrBody }> {
-	return api(url, `/api/v1/tickets/${id}/updates`, "POST", bearer(tok), body);
-}
+const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-");
+afterEach(cleanup);
 
 async function openSse(url: string, tok: string) {
 	const ac = new AbortController();
@@ -154,47 +65,6 @@ async function openSse(url: string, tok: string) {
 			});
 		},
 	};
-}
-
-async function setupWorld() {
-	const s = await startServer();
-	await mkTower(s.url, s.humanToken, "t1", "repo-t1");
-	await mkTower(s.url, s.humanToken, "t2", "repo-t2");
-	const ctrl1 = await mintToken(s.url, s.humanToken, {
-		role: "controller",
-		tower_id: "t1",
-		terminal_key: "ctrl1",
-	});
-	const pilot1a = await mintToken(s.url, s.humanToken, {
-		role: "pilot",
-		tower_id: "t1",
-		flight_id: "f1",
-		terminal_key: "term1",
-	});
-	const pilot1a2 = await mintToken(s.url, s.humanToken, {
-		role: "pilot",
-		tower_id: "t1",
-		flight_id: "f1",
-		terminal_key: "term1b",
-	});
-	const pilot1b = await mintToken(s.url, s.humanToken, {
-		role: "pilot",
-		tower_id: "t1",
-		flight_id: "f2",
-		terminal_key: "term2",
-	});
-	const ctrl2 = await mintToken(s.url, s.humanToken, {
-		role: "controller",
-		tower_id: "t2",
-		terminal_key: "ctrl2",
-	});
-	const pilot2 = await mintToken(s.url, s.humanToken, {
-		role: "pilot",
-		tower_id: "t2",
-		flight_id: "f9",
-		terminal_key: "term9",
-	});
-	return { ...s, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
 
 describe("tickets lifecycle HTTP behaviour", () => {
@@ -557,6 +427,71 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		}
 	});
 
+	test("release-all rejects another tower whose ID shares a prefix and releases only its own holder", async () => {
+		const s = await startServer();
+		await mkTower(s.url, s.humanToken, "a", "demo");
+		await mkTower(s.url, s.humanToken, "ab", "demo");
+		const ctrlA = await mintToken(s.url, s.humanToken, {
+			role: "controller",
+			tower_id: "a",
+			terminal_key: "ctrl-a",
+		});
+		const pilotA = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "a",
+			flight_id: "f1",
+			terminal_key: "p",
+		});
+		const pilotAB = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "ab",
+			flight_id: "f1",
+			terminal_key: "p",
+		});
+
+		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "demo", place_label: "Demo", title: "Tower a work" });
+		const ticketAB = await mkTicket(s.url, ctrlA, { place_key: "demo", place_label: "Demo", title: "Tower ab work" });
+		await postUpdate(s.url, ctrlA, ticketA.id, { state: "ready", text: "ready" });
+		await postUpdate(s.url, ctrlA, ticketAB.id, { state: "ready", text: "ready" });
+		await postUpdate(s.url, pilotA, ticketA.id, { state: "claimed", text: "claim a" });
+		await postUpdate(s.url, pilotAB, ticketAB.id, { state: "claimed", text: "claim ab" });
+
+		const crossRes = await api<ReleaseAllTicketsResponse & ErrBody>(
+			s.url,
+			"/api/v1/tickets/release-all",
+			"POST",
+			bearer(ctrlA),
+			{ holder: "ab/f1@p", reason: "cross-tower release" },
+		);
+		expect(crossRes.status).toBe(403);
+
+		const afterCrossA = await api<TicketView>(s.url, `/api/v1/tickets/${ticketA.id}`, "GET", bearer(ctrlA));
+		const afterCrossAB = await api<TicketView>(s.url, `/api/v1/tickets/${ticketAB.id}`, "GET", bearer(ctrlA));
+		expect(afterCrossA.body.ticket.state).toBe("claimed");
+		expect(afterCrossA.body.ticket.holder).toBe("a/f1@p");
+		expect(afterCrossAB.body.ticket.state).toBe("claimed");
+		expect(afterCrossAB.body.ticket.holder).toBe("ab/f1@p");
+
+		const ownRes = await api<ReleaseAllTicketsResponse>(
+			s.url,
+			"/api/v1/tickets/release-all",
+			"POST",
+			bearer(ctrlA),
+			{ holder: "a/f1@p", reason: "own release" },
+		);
+		expect(ownRes.status).toBe(200);
+		expect(ownRes.body.tickets.map(t => t.id)).toEqual([ticketA.id]);
+		expect(ownRes.body.tickets[0]?.state).toBe("ready");
+		expect(ownRes.body.tickets[0]?.holder).toBeNull();
+
+		const afterOwnA = await api<TicketView>(s.url, `/api/v1/tickets/${ticketA.id}`, "GET", bearer(ctrlA));
+		const afterOwnAB = await api<TicketView>(s.url, `/api/v1/tickets/${ticketAB.id}`, "GET", bearer(ctrlA));
+		expect(afterOwnA.body.ticket.state).toBe("ready");
+		expect(afterOwnA.body.ticket.holder).toBeNull();
+		expect(afterOwnAB.body.ticket.state).toBe("claimed");
+		expect(afterOwnAB.body.ticket.holder).toBe("ab/f1@p");
+	});
+
 	test("places endpoint returns newest label overall and earliest label per filed_by", async () => {
 		const w = await setupWorld();
 		await mkTicket(w.url, w.humanToken, { place_key: "repo-t1", place_label: "Old Label", title: "A" });
@@ -591,11 +526,12 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		] as const) {
 			expect((await api(w.url, route, method)).status, `401 ${method} ${route}`).toBe(401);
 		}
-		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl2))).status).toBe(403);
-		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.pilot2))).status).toBe(403);
-		expect((await postUpdate(w.url, w.ctrl2, t.id, { state: "ready", text: "cross" })).status).toBe(403);
+		// Reading any ticket by id is allowed for controllers and pilots (for cross-place waits_for).
+		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl2))).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.pilot2))).status).toBe(200);
+		// Pilots are still refused cross-place writes and cross-tower list; controllers are refused cross-tower list.
 		expect((await postUpdate(w.url, w.pilot2, t.id, { state: "claimed", text: "cross" })).status).toBe(403);
-		expect((await api(w.url, "/api/v1/tickets?place=repo-t1", "GET", bearer(w.ctrl2))).status).toBe(403);
+		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.ctrl2))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.pilot2))).status).toBe(403);
 		expect(
 			(
@@ -637,11 +573,11 @@ describe("tickets lifecycle HTTP behaviour", () => {
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
 					place_key: "repo-t1",
 					place_label: "Repo T1",
-					title: "Cross",
-					body: "No",
+					title: "Controller files in another place",
+					body: "Allowed",
 				})
 			).status,
-		).toBe(403);
+		).toBe(201);
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.pilot1a), {
@@ -664,10 +600,70 @@ describe("tickets lifecycle HTTP behaviour", () => {
 					place_key: "repo-t2",
 					place_label: "Repo T2",
 					title: "Cross waits_for",
-					body: "No",
+					body: "Allowed",
 					waits_for: [t.id],
 				})
 			).status,
-		).toBe(403);
+		).toBe(201);
+	});
+
+	test("release-all keeps an assignment to another terminal and clears one to the released holder's own terminal", async () => {
+		const w = await setupWorld();
+		const fileTicket = async (title: string): Promise<Ticket> => {
+			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
+				place_key: "repo-t1",
+				place_label: "Repo T1",
+				title,
+				body: "Body",
+			});
+			expect(res.status).toBe(201);
+			return res.body;
+		};
+
+		// Ticket 1: claimed by ended session pilot1a (term1), then reassigned to pilot1b (term2) before release-all.
+		const tReassigned = await fileTicket("Reassigned while ended");
+		expect((await postUpdate(w.url, w.ctrl1, tReassigned.id, { state: "ready", text: "go" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a, tReassigned.id, { state: "claimed", text: "start" })).status).toBe(201);
+
+		const assignRes = await api<{ recorded: boolean; ticket: Ticket }>(
+			w.url,
+			`/api/v1/tickets/${tReassigned.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{
+				terminal_key: "term2",
+				seen_holder: "t1/f1@term1",
+				text: "take over from ended session",
+			},
+		);
+		expect(assignRes.status).toBe(200);
+		expect(assignRes.body.recorded).toBe(true);
+
+		// Ticket 2: claimed by pilot1a (term1), then assigned to term1 itself so assigned_to is set before release-all.
+		const tOwn = await fileTicket("Assigned to own terminal");
+		expect((await postUpdate(w.url, w.ctrl1, tOwn.id, { state: "ready", text: "go" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a, tOwn.id, { state: "claimed", text: "start" })).status).toBe(201);
+		const assignOwn = await api<{ recorded: boolean; ticket: Ticket }>(
+			w.url,
+			`/api/v1/tickets/${tOwn.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term1" },
+		);
+		expect(assignOwn.status).toBe(200);
+		expect(assignOwn.body.ticket.assigned_to).toBe("term1");
+		// Release everything held by t1/f1@term1.
+		const relRes = await api<{ tickets: Ticket[] }>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+			holder: "t1/f1@term1",
+			reason: "session ended",
+		});
+		expect(relRes.status).toBe(200);
+		expect(relRes.body.tickets.find(t => t.id === tReassigned.id)?.assigned_to).toBe("term2");
+		expect(relRes.body.tickets.find(t => t.id === tOwn.id)?.assigned_to).toBeNull();
+
+		// Second flight (pilot1b on term2) can claim the reassigned ticket.
+		const claimRes = await postUpdate(w.url, w.pilot1b, tReassigned.id, { state: "claimed", text: "taking over" });
+		expect(claimRes.status).toBe(201);
+		expect(claimRes.body.ticket.holder).toBe("t1/f2@term2");
 	});
 });

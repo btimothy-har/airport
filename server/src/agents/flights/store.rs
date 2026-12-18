@@ -3,8 +3,9 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::identifiers::validate_tower_identifier;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
@@ -97,13 +98,42 @@ pub fn list_flights(store: &Store, tower_id: &str) -> Result<Vec<FlightRecord>, 
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ExpectedTerminal<'a> {
+    Any,
+    None,
+    Terminal(&'a str),
+}
+
+fn parse_expected_terminal(raw: Option<&str>) -> Result<ExpectedTerminal<'_>, StoreError> {
+    match raw {
+        None => Ok(ExpectedTerminal::Any),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Err(StoreError::BadRequest(
+                    "expected_terminal must be non-empty or 'none'".into(),
+                ));
+            }
+            if trimmed == "none" {
+                Ok(ExpectedTerminal::None)
+            } else {
+                Ok(ExpectedTerminal::Terminal(trimmed))
+            }
+        }
+    }
+}
+
 pub fn upsert_flight(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     flight_id: &str,
     req: FlightRecord,
+    expected_terminal: Option<&str>,
 ) -> Result<FlightRecord, StoreError> {
+    validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
+    let expected = parse_expected_terminal(expected_terminal)?;
     if req.id != flight_id {
         return Err(StoreError::BadRequest(
             "flight id in body must match path".into(),
@@ -154,8 +184,38 @@ pub fn upsert_flight(
     let at = now_ms();
 
     store.with_conn(|conn| {
-        require_tower(conn, tower_id)?;
-        let tx = conn.transaction().map_err(internal)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        require_tower(&tx, tower_id)?;
+        if expected != ExpectedTerminal::Any {
+            let current: Option<String> = tx
+                .query_row(
+                    "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
+                    params![tower_id, flight_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(internal)?;
+            match (expected, current.as_deref()) {
+                (ExpectedTerminal::None, Some(cur)) => {
+                    return Err(StoreError::Conflict(format!(
+                        "flight '{flight_id}' already exists on terminal '{cur}'"
+                    )));
+                }
+                (ExpectedTerminal::Terminal(exp), None) => {
+                    return Err(StoreError::Conflict(format!(
+                        "flight '{flight_id}' does not exist, expected terminal '{exp}'"
+                    )));
+                }
+                (ExpectedTerminal::Terminal(exp), Some(cur)) if cur != exp => {
+                    return Err(StoreError::Conflict(format!(
+                        "flight '{flight_id}' is on terminal '{cur}', expected '{exp}'"
+                    )));
+                }
+                _ => {}
+            }
+        }
         tx.execute(
             "INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -203,22 +263,46 @@ pub fn delete_flight(
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     flight_id: &str,
+    expected_terminal: Option<&str>,
 ) -> Result<(), StoreError> {
+    let expected = parse_expected_terminal(expected_terminal)?;
     let cfg = store.cfg();
     let at = now_ms();
     store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let changed = tx
-            .execute(
-                "DELETE FROM flights WHERE tower_id = ?1 AND id = ?2",
-                params![tower_id, flight_id],
-            )
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        if changed == 0 {
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
+                params![tower_id, flight_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some(cur) = current else {
             return Err(StoreError::NotFound(format!(
                 "flight '{flight_id}' not found in tower '{tower_id}'"
             )));
+        };
+        match expected {
+            ExpectedTerminal::None => {
+                return Err(StoreError::Conflict(format!(
+                    "flight '{flight_id}' exists on terminal '{cur}'"
+                )));
+            }
+            ExpectedTerminal::Terminal(exp) if cur != exp => {
+                return Err(StoreError::Conflict(format!(
+                    "flight '{flight_id}' is on terminal '{cur}', expected '{exp}'"
+                )));
+            }
+            _ => {}
         }
+        tx.execute(
+            "DELETE FROM flights WHERE tower_id = ?1 AND id = ?2",
+            params![tower_id, flight_id],
+        )
+        .map_err(internal)?;
         let event = insert_event_tx(
             &tx,
             cfg,

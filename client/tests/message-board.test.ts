@@ -10,7 +10,7 @@ describe("message-board client", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/places/t1" });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 		const board = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile }).messageBoard;
 
 		const topic = await board.createTopic("t1", { title: "Contract change", text: "Heads up", ticket_id: 7, mentions: ["f2"] });

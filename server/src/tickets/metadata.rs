@@ -8,7 +8,8 @@ use crate::tickets::contract::{
 };
 use crate::tickets::store::{
     CallerScope, build_ticket_view, check_place_access, event_tower_for_place, fetch_stored_ticket,
-    labels_of, require_ticket, set_labels_tx, set_waits_tx, validate_waits_for,
+    holder_belongs_to_other_tower, labels_of, require_ticket, set_labels_tx, set_waits_tx,
+    tower_place, validate_waits_for,
 };
 use crate::tickets::text::{
     MAX_ASSIGN_TEXT_LEN, colour_to_str, normalize_label_single, normalize_labels, str_to_colour,
@@ -38,6 +39,27 @@ fn holder_matches_terminal(holder: &str, terminal_key: &str) -> bool {
     holder
         .rsplit_once('@')
         .is_some_and(|(_, tk)| tk == terminal_key)
+}
+
+fn terminal_belongs_to_tower(
+    conn: &rusqlite::Connection,
+    tower_id: &str,
+    terminal_key: &str,
+) -> Result<bool, StoreError> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM tokens WHERE tower_id = ?1 AND terminal_key = ?2 AND revoked_at IS NULL
+             UNION ALL
+             SELECT 1 FROM sessions WHERE tower_id = ?1 AND terminal = ?2
+             UNION ALL
+             SELECT 1 FROM flights WHERE tower_id = ?1 AND terminal = ?2
+             LIMIT 1",
+            params![tower_id, terminal_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    Ok(found.is_some())
 }
 
 pub fn update_ticket_metadata(
@@ -129,7 +151,7 @@ pub fn update_ticket_metadata(
         }
 
         if let Some(raw_waits) = req.waits_for.as_deref() {
-            let new_waits = validate_waits_for(&tx, caller, Some(ticket_id), raw_waits)?;
+            let new_waits = validate_waits_for(&tx, Some(ticket_id), raw_waits)?;
             let cur_waits: Vec<i64> = tx
                 .prepare("SELECT waits_for FROM ticket_waits WHERE ticket_id = ?1 ORDER BY waits_for ASC")
                 .map_err(internal)?
@@ -224,6 +246,19 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is closed"
             )));
         }
+        if caller.role == TokenRole::Controller
+            && let Some(tid) = &caller.tower_id
+            && !terminal_belongs_to_tower(&tx, tid, &terminal_key)?
+        {
+            return Err(StoreError::Forbidden(
+                "cannot assign a ticket to a terminal outside your tower".into(),
+            ));
+        }
+        if holder_belongs_to_other_tower(caller, &stored) {
+            return Err(StoreError::Forbidden(format!(
+                "ticket #{ticket_id} is held by another tower's flight"
+            )));
+        }
         if let Some(holder) = &stored.ticket.holder
             && req.seen_holder.as_deref() != Some(holder.as_str())
             && !holder_matches_terminal(holder, &terminal_key)
@@ -238,7 +273,6 @@ pub fn record_assignment(
                 rollback: None,
             });
         }
-
         let delivery_tower_id = event_tower_for_place(&tx, caller, &stored.ticket.place_key)?;
         if wait && delivery_tower_id.is_none() {
             return Err(StoreError::BadRequest(
@@ -369,6 +403,11 @@ pub fn withdraw_assignment(
             .map_err(internal)?;
         let stored = require_ticket(&tx, ticket_id)?;
         check_place_access(caller, &stored.ticket.place_key)?;
+        if holder_belongs_to_other_tower(caller, &stored) {
+            return Err(StoreError::Forbidden(format!(
+                "ticket #{ticket_id} is held by another tower's flight"
+            )));
+        }
 
         let mut event = None;
         if let Some(prev_tk) = stored.ticket.assigned_to.as_deref() {
@@ -421,8 +460,18 @@ pub fn list_labels(
             "cannot list labels for another place".into(),
         ));
     }
-    let effective_place = caller.place_key.clone().or(place_param);
     store.with_conn(|conn| {
+        let allowed_place: Option<String> = match caller.role {
+            TokenRole::Pilot => caller.place_key.clone(),
+            TokenRole::Controller => match place_param {
+                Some(p) => Some(p),
+                None => {
+                    let tid = caller.tower_id.as_deref().expect("controller has tower_id");
+                    tower_place(conn, tid)?
+                }
+            },
+            TokenRole::Human => place_param,
+        };
         let mut stmt = conn
             .prepare(
                 "SELECT l.name, l.colour, COUNT(*) AS open
@@ -435,7 +484,7 @@ pub fn list_labels(
                  ORDER BY l.name ASC",
             )
             .map_err(internal)?;
-        stmt.query_map(params![effective_place], |r| {
+        stmt.query_map(params![allowed_place], |r| {
             Ok(LabelInUse {
                 name: LabelName(r.get(0)?),
                 colour: str_to_colour(&r.get::<_, String>(1)?)?,
@@ -473,23 +522,6 @@ pub fn update_label_colour(
         if exists.is_none() {
             // Never echo agent-written label text in error messages.
             return Err(StoreError::NotFound("no label by that name".into()));
-        }
-        if let Some(caller_place) = &caller.place_key {
-            let in_place: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM ticket_labels g
-                     JOIN tickets t ON t.id = g.ticket_id
-                     WHERE g.label = ?1 AND t.place_key = ?2 LIMIT 1",
-                    params![name, caller_place],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)?;
-            if in_place.is_none() {
-                return Err(StoreError::Forbidden(
-                    "label is not used in this tower's place".into(),
-                ));
-            }
         }
         tx.execute(
             "UPDATE labels SET colour = ?1 WHERE name = ?2",

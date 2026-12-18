@@ -66,7 +66,7 @@ describe("scratchpad client", () => {
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
 
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
