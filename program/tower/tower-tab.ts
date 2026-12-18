@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type Context, appJson, hcJson, real } from "../../core/host/run.ts";
-import { AirportError, type Controller, type Paths, type Tower, load, paths, update } from "../../core/store/store.ts";
+import { AirportError, type Controller, type Paths, type Tower, paths } from "../../core/store/store.ts";
+import { openProgramStore, type ProgramStore } from "../store.ts";
 import { controllerArgv, controllerFolder, shellLine, writeRole } from "./controller-command.ts";
 import { takeUpEarlier } from "./take-up.ts";
 import type { AppSpace } from "./types.ts";
@@ -10,18 +11,16 @@ import type { AppSpace } from "./types.ts";
 const RELAUNCH_AFTER_MS = 60_000;
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|ksh)$/;
 
-function saveController(p: Paths, base: Tower, controller: Controller): void {
-	update(p, current => ({ ...(current ?? base), controller }));
-}
-
-/** Opens the tower tab without showing it, records its terminal as the controller, and only then moves the tab first (a failed move must not lead to a second tab); its shell pane follows. */
-async function openController(ctx: Context, p: Paths, base: Tower): Promise<void> {
+async function openController(ctx: Context, store: ProgramStore, p: Paths, base: Tower, takenFrom?: string): Promise<void> {
 	writeRole(ctx, p, base);
-	const argv = controllerArgv(ctx.install, ctx.home, base.space, p, base.folder === real(ctx.userHome));
+	const tokenFile = await store.ensureControllerToken(base.space);
+	const serverEnv = tokenFile ? store.serverEnvForLaunch(tokenFile) : undefined;
+	const argv = controllerArgv(ctx.install, ctx.home, base.space, p, base.folder === real(ctx.userHome), serverEnv);
 	const made = await appJson<{ tab: string; terminal: string }>(ctx.run, ["do", "tab.new", JSON.stringify({ space: base.space, name: "tower", folder: base.folder, argv, focus: false })]);
 	const now = ctx.now();
 	const controller: Controller = { terminal: made.terminal, tab: made.tab, since: now, launched: now };
-	saveController(p, base, controller);
+	await store.saveController(base.space, base, controller);
+	if (store.mode === "server" && takenFrom) await store.takeUpTower(base.space, takenFrom);
 	// The launch is recorded, so the marker has done its work: removed before the split, so a failed split leaves none behind.
 	fs.rmSync(path.join(p.dir, "taken-from"), { force: true });
 	await appJson(ctx.run, ["do", "tab.move", JSON.stringify({ id: made.tab, index: 1 })]);
@@ -79,39 +78,46 @@ async function findControllerTab(ctx: Context, p: Paths, space: AppSpace): Promi
  * `listed`: the ids of every workspace Herdr lists. A tower made for an id with no store first takes up an earlier tower's conversation (`takeUpEarlier`), the one named by `earlier` first.
  * It makes a tower for any workspace it is given: whether a workspace is to have one is for `tick` (a proof), `choose` and `open` to decide.
  */
-export async function ensureController(ctx: Context, space: AppSpace, restore: boolean, listed: ReadonlySet<string>, earlier?: string): Promise<"created" | "pending" | "kept"> {
+export async function ensureController(ctx: Context, space: AppSpace, restore: boolean, listed: ReadonlySet<string>, earlier?: string, storeArg?: ProgramStore): Promise<"created" | "pending" | "kept"> {
 	const p = paths(ctx.home, space.id);
-	const store = load(p);
-	const controller = store?.controller;
-	const index = controller ? space.tabs.findIndex(tab => tab.terminals.some(entry => entry.terminal === controller.terminal)) : -1;
-	if (!store || !controller || index < 0) {
-		const found = await findControllerTab(ctx, p, space);
-		if (store && !restore && !found) return "kept";
-		const base: Tower = store ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
-		if (!found) {
-			if (!store) await takeUpEarlier(ctx, p, base, listed, earlier);
-			await openController(ctx, p, base);
-			return "created";
+	const store = storeArg ?? openProgramStore(ctx);
+	try {
+		const tower = await store.loadTower(space.id);
+		const controller = tower?.controller;
+		const index = controller ? space.tabs.findIndex(tab => tab.terminals.some(entry => entry.terminal === controller.terminal)) : -1;
+		if (!tower || !controller || index < 0) {
+			const found = await findControllerTab(ctx, p, space);
+			if (tower && !restore && !found) return "kept";
+			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
+			if (!found) {
+				const takenFrom = !tower ? await takeUpEarlier(ctx, p, base, listed, earlier, store) : undefined;
+				await openController(ctx, store, p, base, takenFrom);
+				return "created";
+			}
+			writeRole(ctx, p, base);
+			const now = ctx.now();
+			await store.saveController(space.id, base, { terminal: found.terminal, tab: found.tab.id, since: now, launched: now });
+			return "kept";
 		}
-		writeRole(ctx, p, base);
-		const now = ctx.now();
-		saveController(p, base, { terminal: found.terminal, tab: found.tab.id, since: now, launched: now });
-		return "kept";
+		if (!restore) return "kept";
+		const tab = space.tabs[index];
+		// Herdr's tab id can change under a stored controller (a tab closed and made again by hand); the tab holding its terminal is the tower's.
+		const current = tab.id === controller.tab ? controller : { ...controller, tab: tab.id };
+		if (current !== controller) await store.saveController(space.id, tower, current);
+		if (index > 0) await appJson(ctx.run, ["do", "tab.move", JSON.stringify({ id: current.tab, index: 1 })]);
+		const info = await hcJson<{ status: unknown; pid?: number; foreground?: { name?: string; pid?: number } }>(ctx.run, ["get", controller.terminal, "--json"]);
+		if (info.status !== null) return "kept";
+		// Only the terminal's own shell is typed into: a shell started inside it (su, sudo -s) can belong to another user.
+		const ownShell = SHELLS.test(info.foreground?.name ?? "") && info.pid !== undefined && info.foreground?.pid === info.pid;
+		if (ownShell && ctx.now() - controller.launched > RELAUNCH_AFTER_MS) {
+			writeRole(ctx, p, tower);
+			const tokenFile = await store.ensureControllerToken(space.id);
+			const serverEnv = tokenFile ? store.serverEnvForLaunch(tokenFile) : undefined;
+			await hcJson(ctx.run, ["send", "--json", controller.terminal, shellLine(controllerArgv(ctx.install, ctx.home, space.id, p, tower.folder === real(ctx.userHome), serverEnv))]);
+			await store.saveController(space.id, tower, { ...current, launched: ctx.now() });
+		}
+		return "pending";
+	} finally {
+		if (!storeArg) store.dispose();
 	}
-	if (!restore) return "kept";
-	const tab = space.tabs[index];
-	// Herdr's tab id can change under a stored controller (a tab closed and made again by hand); the tab holding its terminal is the tower's.
-	const current = tab.id === controller.tab ? controller : { ...controller, tab: tab.id };
-	if (current !== controller) saveController(p, store, current);
-	if (index > 0) await appJson(ctx.run, ["do", "tab.move", JSON.stringify({ id: current.tab, index: 1 })]);
-	const info = await hcJson<{ status: unknown; pid?: number; foreground?: { name?: string; pid?: number } }>(ctx.run, ["get", controller.terminal, "--json"]);
-	if (info.status !== null) return "kept";
-	// Only the terminal's own shell is typed into: a shell started inside it (su, sudo -s) can belong to another user.
-	const ownShell = SHELLS.test(info.foreground?.name ?? "") && info.pid !== undefined && info.foreground?.pid === info.pid;
-	if (ownShell && ctx.now() - controller.launched > RELAUNCH_AFTER_MS) {
-		writeRole(ctx, p, store);
-		await hcJson(ctx.run, ["send", "--json", controller.terminal, shellLine(controllerArgv(ctx.install, ctx.home, space.id, p, store.folder === real(ctx.userHome)))]);
-		saveController(p, store, { ...current, launched: ctx.now() });
-	}
-	return "pending";
 }

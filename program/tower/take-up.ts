@@ -1,10 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { openScratchpad, SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
-import { openTickets } from "../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { type Context, type Live, hcJson, liveTerminals } from "../../core/host/run.ts";
-import { AirportError, type Paths, type Tower, stores } from "../../core/store/store.ts";
+import { AirportError, type Paths, type Tower } from "../../core/store/store.ts";
+import { openProgramStore, type ProgramStore } from "../store.ts";
 import type { AppSpace } from "./types.ts";
 
 /**
@@ -17,27 +15,25 @@ import type { AppSpace } from "./types.ts";
  * run that fails leaves the tower holding something or the new one launched without a store, and the next run that makes this tower (a tick
  * does, for a workspace with the marker) finishes with that tower and takes no other.
  */
-export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed: ReadonlySet<string>, earlier?: string): Promise<void> {
+export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed: ReadonlySet<string>, earlier?: string, storeArg?: ProgramStore): Promise<string | undefined> {
 	const holds = (dir: string): boolean => fs.existsSync(dir) && fs.readdirSync(dir).length > 0;
 	const marker = path.join(p.dir, "taken-from");
 	const begun = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim() : undefined;
-	if (holds(p.ompSessions)) return;
+	if (holds(p.ompSessions)) return begun;
 	const rank = (tower: Tower): number => (tower.spaceFolder === base.spaceFolder ? 1 : 0);
 	const named = (id: string): number => (id === earlier ? 1 : 0);
-	const candidates = stores(ctx.home)
-		.flatMap(({ paths: from, tower }) => {
-			const id = path.basename(from.dir);
-			return tower && (begun ? id === begun : tower.folder === base.folder) && !listed.has(id) ? [{ id, from, tower }] : [];
-		})
-		.sort((a, b) => named(b.id) - named(a.id) || rank(b.tower) - rank(a.tower) || (b.tower.controller?.since ?? 0) - (a.tower.controller?.since ?? 0));
-	const padFile = path.join(ctx.home, SCRATCHPAD_FILE);
-	const ticketFile = path.join(ctx.home, TICKET_FILE);
-	const pad = candidates.length > 0 && fs.existsSync(padFile) ? openScratchpad(padFile) : undefined;
+	const store = storeArg ?? openProgramStore(ctx);
 	try {
+		const candidates = (await store.listTowers())
+			.flatMap(({ paths: from, tower }) => {
+				const id = path.basename(from.dir);
+				return tower && (begun ? id === begun : tower.folder === base.folder) && !listed.has(id) ? [{ id, from, tower }] : [];
+			})
+			.sort((a, b) => named(b.id) - named(a.id) || rank(b.tower) - rank(a.tower) || (b.tower.controller?.since ?? 0) - (a.tower.controller?.since ?? 0));
 		let live: Live | undefined;
 		for (const { id, from, tower } of candidates) {
 			const conversation = holds(from.ompSessions);
-			if (!conversation && !(pad && pad.all(id).length > 0)) continue;
+			if (!conversation && !(await store.hasScratchpadEntries(id))) continue;
 			if (tower.controller) {
 				live ??= await liveTerminals(ctx.run);
 				// A shell the core started again in the controller's terminal holds no session; an omp does, and shows a status.
@@ -46,22 +42,16 @@ export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed:
 			}
 			fs.mkdirSync(p.dir, { recursive: true, mode: 0o700 });
 			fs.writeFileSync(marker, id);
-			if (fs.existsSync(ticketFile)) {
-				const tickets = openTickets(ticketFile);
-				try {
-					tickets.moveController(id, base.space);
-				} finally {
-					tickets.dispose();
-				}
-			}
-			pad?.move(id, base.space);
+			// In server mode, defer takeUpTower until openController records the destination tower and controller so a launch failure leaves no controller-less tower on the server.
+			if (store.mode === "local") await store.takeUpTower(base.space, id);
 			// The tower's opt-in and opt-out of reports follow its conversation.
 			for (const name of ["reports", "no-reports"]) if (fs.existsSync(path.join(from.dir, name))) fs.copyFileSync(path.join(from.dir, name), path.join(p.dir, name));
 			if (conversation) fs.renameSync(from.ompSessions, p.ompSessions);
-			return;
+			return id;
 		}
+		return begun;
 	} finally {
-		pad?.dispose();
+		if (!storeArg) store.dispose();
 	}
 }
 
