@@ -4838,6 +4838,16 @@
               "format": "int64"
             }
           },
+          "previous_state": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TicketState"
+              }
+            ]
+          },
           "ticket": {
             "$ref": "#/components/schemas/Ticket"
           },

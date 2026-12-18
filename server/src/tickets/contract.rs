@@ -138,6 +138,7 @@ pub struct TicketUnderCount {
 pub struct ListedTicket {
     pub ticket: Ticket,
     pub latest_update: Option<TicketUpdate>,
+    pub previous_state: Option<TicketState>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
     pub labels: Vec<TicketLabel>,
