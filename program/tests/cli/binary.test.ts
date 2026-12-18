@@ -50,3 +50,44 @@ test("templates() answers the built flight template under the path install picks
 	expect(Object.keys(payload()).filter(file => file in built)).toEqual([]);
 	expect(payload()[CONTROLLER_TEMPLATE]?.split("\n")).toContain("⁂ Who you are");
 }, 60_000);
+
+test("a compiled program installs from its unpacked payload including client/", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-binary-install-"));
+	try {
+		const program = path.join(dir, "airport");
+		const built = await run([process.execPath, "build", "--compile", path.join(SOURCE_DIR, "binary.ts"), "--outfile", program], { ...process.env, AIRPORT_VERSION: "1.2.3", AIRPORT_COMMIT: "0123456789abcdef" });
+		if (built.code !== 0) throw new Error(`bun build --compile ended with ${built.code}: ${built.stderr}`);
+		const herdr = path.join(dir, "herdr");
+		const state = path.join(dir, "state");
+		const bin = path.join(dir, "bin");
+		const home = path.join(dir, "home");
+		const agent = path.join(dir, "agent");
+		const stub = path.join(dir, "stub");
+		const tmp = path.join(dir, "tmp");
+		for (const folder of [path.join(herdr, "layouts"), bin, home, agent, stub, tmp]) fs.mkdirSync(folder, { recursive: true });
+		fs.writeFileSync(path.join(herdr, "layouts", "main.json"), JSON.stringify({ id: "root", type: "row", children: [{ id: "work", type: "column", children: [] }] }));
+		fs.writeFileSync(path.join(stub, "hc"), '#!/bin/sh\necho \'{"terminals":[]}\'\n', { mode: 0o755 });
+		fs.writeFileSync(path.join(stub, "git"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		fs.writeFileSync(
+			path.join(stub, "herdr-app"),
+			'#!/bin/sh\nif [ "$1" = "status" ]; then echo \'{"layout":"main","space":null,"tab":null}\'; exit 0; fi\nif [ "$1" = "do" ] && [ "$2" = "layout.clone" ]; then cp "$HERDR_APP_HOME/layouts/main.json" "$HERDR_APP_HOME/layouts/airport.json"; echo \'{"ok":true}\'; exit 0; fi\necho \'{"ok":true}\'\n',
+			{ mode: 0o755 },
+		);
+		const ran = await run([program, "install", herdr], {
+			PATH: `${stub}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+			HOME: home,
+			TMPDIR: tmp,
+			AIRPORT_HOME: state,
+			XDG_BIN_HOME: bin,
+			PI_CODING_AGENT_DIR: agent,
+		});
+		expect(ran.stderr).toBe("");
+		expect(ran.code).toBe(0);
+		expect(fs.existsSync(path.join(herdr, "airport", "client", "index.ts"))).toBe(true);
+		expect(fs.existsSync(path.join(herdr, "airport", "client", "schema.d.ts"))).toBe(true);
+		expect(fs.existsSync(path.join(herdr, "airport", "bin", "airport"))).toBe(true);
+		expect(fs.readFileSync(path.join(herdr, "airport", "version"), "utf8")).toBe("1.2.3 0123456789abcdef\n");
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}, 60_000);

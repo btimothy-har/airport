@@ -11,10 +11,11 @@ import { extraFiles } from "./extras.ts";
 export function payload(): Record<string, string> {
 	const root = path.resolve(import.meta.dir, "..", "..");
 	const files: Record<string, string> = {};
-	for (const folder of ["core", "program", "omp-session", "herdr-views", "prompts"]) {
+	for (const folder of ["client", "core", "program", "omp-session", "herdr-views", "prompts"]) {
 		for (const entry of fs.readdirSync(path.join(root, folder), { recursive: true, withFileTypes: true })) {
 			const file = path.relative(root, path.join(entry.parentPath, entry.name));
-			if (entry.isFile() && !file.split(path.sep).includes("tests") && file !== FLIGHT_TEMPLATE) files[file] = fs.readFileSync(path.join(root, file), "utf8");
+			const parts = file.split(path.sep);
+			if (entry.isFile() && !parts.includes("tests") && !parts.includes("node_modules") && file !== FLIGHT_TEMPLATE) files[file] = fs.readFileSync(path.join(root, file), "utf8");
 		}
 	}
 	for (const { from } of extraFiles(root)) files[from] = fs.readFileSync(path.join(root, from), "utf8");
