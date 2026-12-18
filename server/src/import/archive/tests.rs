@@ -51,6 +51,16 @@ fn legacy_db() -> Connection {
     conn
 }
 
+fn copy_scan(
+    tx: &Connection,
+    legacy: &Connection,
+    scratch: &Connection,
+    scan: TowerScan,
+) -> Result<ImportSummary, String> {
+    let place_map = PlaceMap::for_towers(&scan.towers);
+    copy(tx, legacy, scratch, scan, &place_map)
+}
+
 fn scratch_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(

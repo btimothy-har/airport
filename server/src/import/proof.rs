@@ -1,9 +1,10 @@
 use super::archive::ImportSummary;
+use super::places::PlaceMap;
 use super::tickets::is_terminal_escape;
 use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 
 // Both sides are queried rather than counting successful insert calls.
@@ -151,6 +152,8 @@ struct Fingerprint {
 pub(super) struct Expected {
     rows: Vec<Metric>,
     fingerprints: Vec<Fingerprint>,
+    tickets_per_place: BTreeMap<String, i64>,
+    ticket_place_pairs: [u8; 32],
     active_plans: i64,
     held_plans: i64,
     pending_handover_tickets: Vec<i64>,
@@ -248,10 +251,49 @@ fn escape_json_terminal(raw: &str) -> String {
     out
 }
 
+fn legacy_ticket_places(
+    legacy: &Connection,
+    place_map: &PlaceMap,
+) -> Result<(BTreeMap<String, i64>, [u8; 32]), String> {
+    let err = |_| "cannot measure ticket places: invalid database schema or record".to_owned();
+    let mut stmt = legacy
+        .prepare("SELECT id, repo FROM tickets ORDER BY id ASC")
+        .map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    let mut per_place: BTreeMap<String, i64> = BTreeMap::new();
+    let mut hasher = Sha256::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let id: i64 = row.get(0).map_err(err)?;
+        let raw_place: String = row.get(1).map_err(err)?;
+        let mapped = place_map.ticket_place(&raw_place)?;
+        *per_place.entry(mapped.to_owned()).or_default() += 1;
+        hasher.update(id.to_be_bytes());
+        hasher.update((mapped.len() as u64).to_be_bytes());
+        hasher.update(mapped.as_bytes());
+    }
+    Ok((per_place, hasher.finalize().into()))
+}
+
+fn actual_tickets_per_place(conn: &Connection) -> Result<BTreeMap<String, i64>, String> {
+    let err = |_| "cannot measure tickets per place: invalid database schema or record".to_owned();
+    let mut stmt = conn
+        .prepare("SELECT place_key, count(*) FROM tickets GROUP BY place_key")
+        .map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    let mut per_place = BTreeMap::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let place: String = row.get(0).map_err(err)?;
+        let count: i64 = row.get(1).map_err(err)?;
+        per_place.insert(place, count);
+    }
+    Ok(per_place)
+}
+
 pub(super) fn expected(
     legacy: &Connection,
     scratch: &Connection,
     tower_ids: &[&str],
+    place_map: &PlaceMap,
 ) -> Result<Expected, String> {
     let imported: HashSet<&str> = tower_ids.iter().copied().collect();
     let mut rows = vec![
@@ -296,9 +338,12 @@ pub(super) fn expected(
             )
             .map_err(|_| "cannot measure excluded plans".to_owned())
     };
+    let (tickets_per_place, ticket_place_pairs) = legacy_ticket_places(legacy, place_map)?;
     Ok(Expected {
         rows,
         fingerprints,
+        tickets_per_place,
+        ticket_place_pairs,
         active_plans: plan_count("active")?,
         held_plans: plan_count("held")?,
         pending_handover_tickets: pending_handover_tickets(legacy)?,
@@ -330,6 +375,19 @@ pub(super) fn verify(
             return Err(format!("proof mismatch for {}", check.name));
         }
     }
+    let actual_per_place = actual_tickets_per_place(conn)?;
+    if actual_per_place != expected.tickets_per_place {
+        return Err("proof mismatch for tickets per place".into());
+    }
+    let actual_place_pairs = fingerprint_pairs(
+        conn,
+        "ticket place pairs",
+        PairKind::IntText,
+        "SELECT id, place_key FROM tickets ORDER BY id ASC",
+    )?;
+    if actual_place_pairs != expected.ticket_place_pairs {
+        return Err("proof mismatch for ticket place pairs".into());
+    }
     let mut integrity = conn
         .prepare("PRAGMA integrity_check")
         .map_err(|e| format!("integrity_check: {e}"))?;
@@ -351,6 +409,12 @@ pub(super) fn verify(
     ) {
         return Err("foreign_key_check failed".into());
     }
+    writeln!(
+        report,
+        "tickets per place: ok ({} places)",
+        actual_per_place.len()
+    )
+    .unwrap();
     report.push_str("integrity_check: ok\nforeign_key_check: ok\n");
     writeln!(report,
         "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); legacy conditions and cursors; assignment and withdrawal state; inbox pane; {} active and {} held flight plans.",

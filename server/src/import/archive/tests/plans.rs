@@ -38,7 +38,7 @@ fn plan_document_decode_errors_name_path_field_or_position_without_echoing_value
         insert_plan(&legacy, 4, "sess-4", "complete", 2, &doc);
         verify_decode_error(
             name,
-            copy(&target_db(), &legacy, &scratch_db(), TowerScan::default()).expect_err(name),
+            copy_scan(&target_db(), &legacy, &scratch_db(), TowerScan::default()).expect_err(name),
             must,
             forbid,
         );
@@ -59,7 +59,7 @@ fn copies_terminal_plans_transforms_json_and_preserves_sequence_past_open_plans(
     }
     let scratch = scratch_db();
     let target = target_db();
-    copy(&target, &legacy, &scratch, TowerScan::default()).unwrap();
+    copy_scan(&target, &legacy, &scratch, TowerScan::default()).unwrap();
 
     let rows = query_json_rows(
         &target,
@@ -112,7 +112,7 @@ fn copies_terminal_plans_transforms_json_and_preserves_sequence_past_open_plans(
     let open_only = legacy_db();
     insert_plan(&open_only, 8, "sess-8", "active", 0, &doc8);
     let target2 = target_db();
-    copy(&target2, &open_only, &scratch, TowerScan::default()).unwrap();
+    copy_scan(&target2, &open_only, &scratch, TowerScan::default()).unwrap();
     assert_eq!(scalar_i64(&target2, "SELECT COUNT(*) FROM flight_plans"), 0);
     assert_eq!(scalar_i64(&target2, next_sql), 9);
 }
@@ -156,7 +156,7 @@ fn recovers_plan_tower_owner_only_when_authoritative_sessions_agree() {
     }
 
     let target = target_db();
-    let summary = copy(&target, &legacy, &scratch_db(), parsed).unwrap();
+    let summary = copy_scan(&target, &legacy, &scratch_db(), parsed).unwrap();
     let rows = query_json_rows(
         &target,
         "SELECT json_array(id, omp_session_id, tower_id, flight_id, terminal_key) \
@@ -217,7 +217,7 @@ fn returns_complete_typed_import_and_loss_summary_without_leaking_values() {
         )
         .unwrap();
 
-    let summary = copy(&target_db(), &legacy, &scratch, parsed).unwrap();
+    let summary = copy_scan(&target_db(), &legacy, &scratch, parsed).unwrap();
     assert_eq!(
         summary,
         ImportSummary {
@@ -301,7 +301,7 @@ fn refuses_invalid_plans_unknown_states_mismatches_and_unsafe_ids() {
     let check = |name: &str, id: i64, state: &str, holds: i64, doc: &str, expected: &str| {
         let legacy = legacy_db();
         insert_plan(&legacy, id, &format!("sess-{id}"), state, holds, doc);
-        let err = copy(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err(name);
+        let err = copy_scan(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err(name);
         assert!(err.contains(expected), "case '{name}': got '{err}'");
         assert!(
             !err.contains(&MAX_IMPORT_ID.to_string()),
@@ -352,7 +352,7 @@ fn refuses_invalid_plans_unknown_states_mismatches_and_unsafe_ids() {
     let seq_sql = "INSERT INTO sqlite_sequence (name, seq) VALUES ('flight_plans', ?1)";
     legacy.execute(seq_sql, params![MAX_IMPORT_ID]).unwrap();
     let err =
-        copy(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err("sequence max");
+        copy_scan(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err("sequence max");
     verify_decode_error(
         "sequence max",
         err,
@@ -387,7 +387,7 @@ fn row_decode_errors_name_the_position_or_valid_id_without_echoing_the_value() {
         let legacy = legacy_db();
         legacy.execute_batch(sql).unwrap();
 
-        let err = copy(&target_db(), &legacy, &scratch_db(), TowerScan::default()).unwrap_err();
+        let err = copy_scan(&target_db(), &legacy, &scratch_db(), TowerScan::default()).unwrap_err();
 
         assert_eq!(err, expected, "{case}");
     }

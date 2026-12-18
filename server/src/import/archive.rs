@@ -1,3 +1,4 @@
+use super::places::PlaceMap;
 use crate::agents::flights::PlaceRef;
 use crate::agents::towers::ControllerRecord;
 use crate::identifiers::validate_tower_identifier;
@@ -154,6 +155,14 @@ pub(super) struct LegacyTower {
 impl LegacyTower {
     pub(super) fn id(&self) -> &str {
         &self.id
+    }
+
+    pub(super) fn repo(&self) -> Option<&PlaceRef> {
+        self.repo.as_ref()
+    }
+
+    pub(super) fn folder(&self) -> &str {
+        &self.folder
     }
 }
 
@@ -382,12 +391,13 @@ pub(super) fn copy(
     legacy: &Connection,
     scratch: &Connection,
     scan: TowerScan,
+    place_map: &PlaceMap,
 ) -> Result<ImportSummary, String> {
     let mut summary = ImportSummary {
         skipped_tower_directories: scan.skipped_tower_directories,
         ..ImportSummary::default()
     };
-    let tower_ids = copy_towers_and_watch(tx, legacy, &scan.towers, &mut summary)?;
+    let tower_ids = copy_towers_and_watch(tx, legacy, &scan.towers, place_map, &mut summary)?;
     copy_scratchpad(tx, scratch, &mut summary)?;
     copy_plans(tx, legacy, &tower_ids, &mut summary)?;
     Ok(summary)
@@ -397,6 +407,7 @@ fn copy_towers_and_watch<'a>(
     tx: &Connection,
     legacy: &Connection,
     towers: &'a [LegacyTower],
+    place_map: &PlaceMap,
     summary: &mut ImportSummary,
 ) -> Result<HashSet<&'a str>, String> {
     let mut insert_tower = tx
@@ -408,13 +419,11 @@ fn copy_towers_and_watch<'a>(
         .map_err(sql_err("preparing tower insert"))?;
     let mut tower_ids = HashSet::with_capacity(towers.len());
     for t in towers {
-        let (place_key, place_path, repo_label) = match &t.repo {
-            Some(r) => (r.key.clone(), r.main.as_str(), r.label.as_str()),
-            None => (
-                format!("folder:{}", t.folder),
-                t.folder.as_str(),
-                t.label.as_str(),
-            ),
+        let place_key = place_map.tower_place(&t.id)?;
+        let place_path = place_key;
+        let repo_label = match &t.repo {
+            Some(r) => r.label.as_str(),
+            None => t.label.as_str(),
         };
         let ctrl_term = t.controller.as_ref().map(|c| c.terminal.as_str());
         // Legacy towers store no creation time; use controller `since` when present, else 0.

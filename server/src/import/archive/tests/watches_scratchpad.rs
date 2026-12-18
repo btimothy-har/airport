@@ -15,14 +15,14 @@ fn copies_towers_and_watch_settings_without_synthetic_identity() {
         )
         .unwrap();
     let target = target_db();
-    copy(&target, &legacy, &scratch_db(), parsed).unwrap();
+    copy_scan(&target, &legacy, &scratch_db(), parsed).unwrap();
 
     let load = |id: &str| {
         let sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
         target.query_row(&sql, [id], row_to_tower).unwrap()
     };
     let west = load("west");
-    assert_eq!(west.place_key, "repo-west");
+    assert_eq!(west.place_key, "/sample/main");
     assert_eq!(west.place_path, "/sample/main");
     assert_eq!(west.repo_label.as_deref(), Some("West"));
     assert_eq!(west.controller_terminal_key.as_deref(), Some("seat1"));
@@ -34,7 +34,7 @@ fn copies_towers_and_watch_settings_without_synthetic_identity() {
     assert_eq!(west.controller.as_ref().unwrap().tab, "tab1");
 
     let east = load("east");
-    assert_eq!(east.place_key, "folder:/sample/east");
+    assert_eq!(east.place_key, "/sample/east");
     assert_eq!(east.place_path, "/sample/east");
     assert_eq!(east.repo_label.as_deref(), Some("East"));
     assert_eq!(east.created_at, 0);
@@ -78,7 +78,7 @@ fn clamps_watches_above_max_and_reports_orphan_watches() {
         )
         .unwrap();
     let target = target_db();
-    let summary = copy(&target, &legacy, &scratch_db(), parsed).unwrap();
+    let summary = copy_scan(&target, &legacy, &scratch_db(), parsed).unwrap();
     let watches = query_json_rows(
         &target,
         "SELECT json_array(tower_id, watch_seconds) FROM controller_state ORDER BY tower_id",
@@ -130,7 +130,7 @@ fn skips_malformed_watches_by_sorted_row_without_decoding_their_cursors() {
         .unwrap();
     let target = target_db();
 
-    let summary = copy(&target, &legacy, &scratch_db(), towers(tmp.path()).unwrap()).unwrap();
+    let summary = copy_scan(&target, &legacy, &scratch_db(), towers(tmp.path()).unwrap()).unwrap();
 
     assert_eq!(
         serde_json::to_value(&summary.malformed_watches).unwrap(),
@@ -172,7 +172,7 @@ fn controller_cursor_decode_error_names_the_row_without_echoing_the_value() {
         )
         .unwrap();
 
-    let err = copy(&target_db(), &legacy, &scratch_db(), TowerScan::default()).unwrap_err();
+    let err = copy_scan(&target_db(), &legacy, &scratch_db(), TowerScan::default()).unwrap_err();
 
     assert_eq!(
         err,
@@ -190,7 +190,7 @@ fn source_sql_failures_report_codes_without_raw_sqlite_text() {
         )
         .unwrap();
 
-    let err = copy(&target_db(), &legacy, &scratch_db(), TowerScan::default()).unwrap_err();
+    let err = copy_scan(&target_db(), &legacy, &scratch_db(), TowerScan::default()).unwrap_err();
 
     verify_decode_error(
         "unreadable controllers",
@@ -213,7 +213,7 @@ fn copies_scratchpad_rows_orphaned_owner_and_sequence_high_water() {
         )
         .unwrap();
     let target = target_db();
-    copy(&target, &legacy, &scratch, TowerScan::default()).unwrap();
+    copy_scan(&target, &legacy, &scratch, TowerScan::default()).unwrap();
 
     let rows = query_json_rows(
         &target,
@@ -236,7 +236,7 @@ fn copies_scratchpad_rows_orphaned_owner_and_sequence_high_water() {
         .execute_batch("INSERT INTO sqlite_sequence (name, seq) VALUES ('entries', 5);")
         .unwrap();
     let target2 = target_db();
-    copy(&target2, &legacy, &empty, TowerScan::default()).unwrap();
+    copy_scan(&target2, &legacy, &empty, TowerScan::default()).unwrap();
     assert_eq!(scalar_i64(&target2, next_sql), 6);
 }
 
@@ -246,7 +246,7 @@ fn refuses_invalid_scratchpad_flags_ids_and_sequences() {
     let check = |name: &str, sql: &str, expected: &[&str], forbid: &[&str]| {
         let scratch = scratch_db();
         scratch.execute_batch(sql).unwrap();
-        let err = copy(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err(name);
+        let err = copy_scan(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err(name);
         verify_decode_error(name, err, expected, forbid);
     };
     let ins = |id: i64, flag: i64| {
@@ -290,7 +290,7 @@ fn scratchpad_decode_error_names_the_valid_id_without_echoing_the_value() {
         )
         .unwrap();
 
-    let err = copy(&target_db(), &legacy_db(), &scratch, TowerScan::default()).unwrap_err();
+    let err = copy_scan(&target_db(), &legacy_db(), &scratch, TowerScan::default()).unwrap_err();
 
     assert_eq!(
         err,
@@ -315,7 +315,7 @@ fn rejects_invalid_scratchpad_owners_without_echoing_them() {
             )
             .unwrap();
 
-        let err = copy(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err(case);
+        let err = copy_scan(&target_db(), &legacy, &scratch, TowerScan::default()).expect_err(case);
         assert!(
             err.contains("scratchpad entry 7 has invalid space owner"),
             "{case}: {err}"
