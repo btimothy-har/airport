@@ -1,10 +1,10 @@
-use crate::contract::{
-    EventType, ServerEvent, ServerEventData, WorkspaceAsk, WorkspaceAuthor,
-    WorkspaceChannelSummary, WorkspaceChannelUpdatedData, WorkspaceChannelView,
-    WorkspaceLastMessage, WorkspaceMessage, WorkspaceMessageEventData, WorkspaceUnreadEventData,
-    WorkspaceUnreadResponse, WorkspaceUnseenItem,
-};
+use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use crate::workspace::contract::{
+    WorkspaceAsk, WorkspaceAuthor, WorkspaceChannelSummary, WorkspaceChannelUpdatedData,
+    WorkspaceChannelView, WorkspaceLastMessage, WorkspaceMessage, WorkspaceMessageEventData,
+    WorkspaceUnreadEventData, WorkspaceUnreadResponse, WorkspaceUnseenItem,
+};
 use crate::workspace::text::{clean_message_text, clean_subject, scrub_output, validate_word};
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use std::collections::{BTreeSet, HashMap, HashSet};

@@ -1,6 +1,18 @@
+use crate::agents::flights::FlightEventData;
+use crate::agents::towers::Tower;
+use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
+use crate::message_board::{MessageBoardPostEventData, MessageBoardTopicEventData};
+use crate::plans::PlanEventData;
+use crate::scratchpad::ScratchpadEventData;
+use crate::tickets::{
+    TicketAssignedEventData, TicketCreatedEventData, TicketMetadataUpdatedEventData,
+    TicketUpdatedEventData,
+};
+use crate::workspace::{
+    WorkspaceChannelUpdatedData, WorkspaceMessageEventData, WorkspaceUnreadEventData,
+};
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -37,34 +49,6 @@ pub struct HealthResponse {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Tower {
-    pub id: String,
-    pub place_key: String,
-    pub place_path: String,
-    pub repo_label: Option<String>,
-    pub controller_terminal_key: Option<String>,
-    pub taken_from: Option<String>,
-    pub reports_enabled: bool,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CreateTowerRequest {
-    pub id: String,
-    pub place_key: String,
-    pub place_path: String,
-    #[serde(default)]
-    pub repo_label: Option<String>,
-    #[serde(default)]
-    pub controller_terminal_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TowerListResponse {
-    pub towers: Vec<Tower>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
@@ -74,6 +58,15 @@ pub enum EventType {
     WorkspaceMessage,
     WorkspaceChannelUpdated,
     WorkspaceUnread,
+    TicketCreated,
+    TicketUpdated,
+    TicketMetadataUpdated,
+    TicketAssigned,
+    MessageBoardTopicCreated,
+    MessageBoardPostCreated,
+    ScratchpadUpdated,
+    FlightUpdated,
+    PlanUpdated,
     Resync,
 }
 
@@ -86,6 +79,15 @@ impl EventType {
             Self::WorkspaceMessage => "workspace_message",
             Self::WorkspaceChannelUpdated => "workspace_channel_updated",
             Self::WorkspaceUnread => "workspace_unread",
+            Self::TicketCreated => "ticket_created",
+            Self::TicketUpdated => "ticket_updated",
+            Self::TicketMetadataUpdated => "ticket_metadata_updated",
+            Self::TicketAssigned => "ticket_assigned",
+            Self::MessageBoardTopicCreated => "message_board_topic_created",
+            Self::MessageBoardPostCreated => "message_board_post_created",
+            Self::ScratchpadUpdated => "scratchpad_updated",
+            Self::FlightUpdated => "flight_updated",
+            Self::PlanUpdated => "plan_updated",
             Self::Resync => "resync",
         }
     }
@@ -106,40 +108,8 @@ pub struct ResyncData {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct DeliveryCreatedData {
-    pub delivery_id: i64,
-    pub terminal_key: String,
-    pub kind: DeliveryKind,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct DeliveryUpdatedData {
-    pub delivery_id: i64,
-    pub state: DeliveryState,
-    pub ack_mode: Option<AckMode>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceMessageEventData {
-    pub channel_id: i64,
-    pub message: WorkspaceMessage,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceChannelUpdatedData {
-    pub channel_id: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceUnreadEventData {
-    pub tower_id: String,
-    pub unread_messages: i64,
-    pub unread_channels: i64,
-    pub waiting_channels: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant)]
 pub enum ServerEventData {
     TowerCreated(Tower),
     DeliveryCreated(DeliveryCreatedData),
@@ -147,6 +117,15 @@ pub enum ServerEventData {
     WorkspaceMessage(WorkspaceMessageEventData),
     WorkspaceChannelUpdated(WorkspaceChannelUpdatedData),
     WorkspaceUnread(WorkspaceUnreadEventData),
+    TicketCreated(TicketCreatedEventData),
+    TicketUpdated(TicketUpdatedEventData),
+    TicketAssigned(TicketAssignedEventData),
+    TicketMetadataUpdated(TicketMetadataUpdatedEventData),
+    MessageBoardPostCreated(MessageBoardPostEventData),
+    MessageBoardTopicCreated(MessageBoardTopicEventData),
+    ScratchpadUpdated(ScratchpadEventData),
+    FlightUpdated(FlightEventData),
+    PlanUpdated(PlanEventData),
     Resync(ResyncData),
 }
 
@@ -160,290 +139,243 @@ pub struct ServerEvent {
     pub data: ServerEventData,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TokenRole {
-    Human,
-    Controller,
-    Pilot,
+/// Deserialize a stored `ServerEvent` by dispatching `data` on `event_type`
+/// rather than relying on untagged variant order.
+pub fn parse_server_event(raw: &str) -> Result<ServerEvent, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct RawServerEvent {
+        id: i64,
+        #[serde(rename = "type")]
+        event_type: EventType,
+        tower_id: Option<String>,
+        at: i64,
+        data: serde_json::Value,
+    }
+    let raw_ev: RawServerEvent = serde_json::from_str(raw)?;
+    let data = match raw_ev.event_type {
+        EventType::TowerCreated => {
+            ServerEventData::TowerCreated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::DeliveryCreated => {
+            ServerEventData::DeliveryCreated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::DeliveryUpdated => {
+            ServerEventData::DeliveryUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::WorkspaceMessage => {
+            ServerEventData::WorkspaceMessage(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::WorkspaceChannelUpdated => {
+            ServerEventData::WorkspaceChannelUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::WorkspaceUnread => {
+            ServerEventData::WorkspaceUnread(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::TicketCreated => {
+            ServerEventData::TicketCreated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::TicketUpdated => {
+            ServerEventData::TicketUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::TicketMetadataUpdated => {
+            ServerEventData::TicketMetadataUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::TicketAssigned => {
+            ServerEventData::TicketAssigned(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::MessageBoardTopicCreated => {
+            ServerEventData::MessageBoardTopicCreated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::MessageBoardPostCreated => {
+            ServerEventData::MessageBoardPostCreated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::ScratchpadUpdated => {
+            ServerEventData::ScratchpadUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::FlightUpdated => {
+            ServerEventData::FlightUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::PlanUpdated => {
+            ServerEventData::PlanUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::Resync => ServerEventData::Resync(serde_json::from_value(raw_ev.data)?),
+    };
+    Ok(ServerEvent {
+        id: raw_ev.id,
+        event_type: raw_ev.event_type,
+        tower_id: raw_ev.tower_id,
+        at: raw_ev.at,
+        data,
+    })
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct AuthIdentity {
-    pub role: TokenRole,
-    pub tower_id: Option<String>,
-    pub flight_id: Option<String>,
-    pub terminal_key: Option<String>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deliveries::{AckMode, DeliveryKind, DeliveryState};
+    use crate::plans::PlanState;
+    use crate::tickets::TicketState;
+    use crate::workspace::{WorkspaceAsk, WorkspaceAuthor, WorkspaceMessage};
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TokenRecord {
-    pub token_id: String,
-    pub role: TokenRole,
-    pub tower_id: Option<String>,
-    pub flight_id: Option<String>,
-    pub terminal_key: Option<String>,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TokenListResponse {
-    pub tokens: Vec<TokenRecord>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MintTokenRequest {
-    pub role: TokenRole,
-    pub tower_id: Option<String>,
-    pub flight_id: Option<String>,
-    pub terminal_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MintTokenResponse {
-    pub token_id: String,
-    pub token_file: String,
-    pub role: TokenRole,
-    pub terminal_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryKind {
-    Assignment,
-    Direct,
-    Board,
-    WorkspaceSendNow,
-    PlanHold,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryState {
-    Pending,
-    Claimed,
-    Delivered,
-    Failed,
-    Withdrawn,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AckMode {
-    IdleStarted,
-    QueuedAside,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WaitOutcome {
-    IdleStarted,
-    QueuedAside,
-    Unconfirmed,
-    Withdrawn,
-    Failed,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Delivery {
-    pub id: i64,
-    pub tower_id: String,
-    pub terminal_key: String,
-    pub kind: DeliveryKind,
-    pub sender: String,
-    pub nonce: String,
-    pub payload: Value,
-    pub state: DeliveryState,
-    pub ack_mode: Option<AckMode>,
-    pub expect_report: bool,
-    pub created_at: i64,
-    pub expires_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CreateDeliveryRequest {
-    pub tower_id: String,
-    pub terminal_key: String,
-    pub kind: DeliveryKind,
-    pub sender: String,
-    pub payload: Value,
-    pub ttl_ms: Option<i64>,
-    pub expect_report: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CreateDeliveryResponse {
-    pub delivery: Delivery,
-    pub outcome: Option<WaitOutcome>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct DeliveryListResponse {
-    pub deliveries: Vec<Delivery>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct AckDeliveryRequest {
-    pub mode: AckMode,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceAuthor {
-    Human,
-    Controller,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceAsk {
-    None,
-    Waits,
-    Answered,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceShowFilter {
-    Inbox,
-    Archived,
-    All,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceMovedFrom {
-    pub channel_id: i64,
-    pub subject: String,
-    pub by: WorkspaceAuthor,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceMovedOut {
-    pub message_id: i64,
-    pub to_channel_id: i64,
-    pub to_subject: String,
-    pub by: WorkspaceAuthor,
-    pub at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceMessage {
-    pub id: i64,
-    pub channel_id: i64,
-    pub author_kind: WorkspaceAuthor,
-    pub text: String,
-    pub at: i64,
-    pub ask: WorkspaceAsk,
-    pub sent_now: bool,
-    pub seen: bool,
-    pub moved_from: Option<WorkspaceMovedFrom>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceLastMessage {
-    pub author_kind: WorkspaceAuthor,
-    pub text: String,
-    pub at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceChannelSummary {
-    pub id: i64,
-    pub tower_id: String,
-    pub subject: String,
-    pub ticket_id: Option<i64>,
-    pub labels: Vec<String>,
-    pub count: i64,
-    pub last_message: WorkspaceLastMessage,
-    pub waits: bool,
-    pub unread_for_human: i64,
-    pub unread_for_controller: i64,
-    pub archived: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceChannelListResponse {
-    pub channels: Vec<WorkspaceChannelSummary>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceChannelView {
-    pub id: i64,
-    pub tower_id: String,
-    pub subject: String,
-    pub ticket_id: Option<i64>,
-    pub labels: Vec<String>,
-    pub waits: bool,
-    pub archived: bool,
-    pub messages: Vec<WorkspaceMessage>,
-    pub moved: Vec<WorkspaceMovedOut>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CreateWorkspaceChannelRequest {
-    pub subject: String,
-    pub text: String,
-    pub ticket_id: Option<i64>,
-    pub ask: Option<bool>,
-    pub sent_now: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct PostWorkspaceMessageRequest {
-    pub text: String,
-    pub ask: Option<bool>,
-    pub sent_now: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WriteWorkspaceMessageResponse {
-    pub channel_id: i64,
-    pub message: WorkspaceMessage,
-    pub delivery_id: Option<i64>,
-    pub delivery_outcome: Option<WaitOutcome>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct UpdateWorkspaceChannelRequest {
-    pub labels: Option<Vec<String>>,
-    pub archive_through: Option<i64>,
-    pub answered: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ArchiveWorkspaceChannelResponse {
-    pub through: i64,
-    pub stays: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MoveWorkspaceMessageRequest {
-    pub subject: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MoveWorkspaceMessageResponse {
-    pub channel_id: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MarkWorkspaceSeenRequest {
-    pub message_ids: Vec<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceUnseenItem {
-    pub id: i64,
-    pub channel_id: i64,
-    pub at: i64,
-    pub sent_now: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct WorkspaceUnreadResponse {
-    pub unread_messages: i64,
-    pub unread_channels: i64,
-    pub waiting_channels: i64,
-    pub items: Vec<WorkspaceUnseenItem>,
+    #[test]
+    fn every_server_event_variant_round_trips_losslessly() {
+        let samples: Vec<(EventType, ServerEventData)> = vec![
+            (
+                EventType::TowerCreated,
+                ServerEventData::TowerCreated(Tower {
+                    id: "t1".into(),
+                    place_key: "repo".into(),
+                    place_path: "/tmp/repo".into(),
+                    repo_label: None,
+                    controller_terminal_key: None,
+                    taken_from: None,
+                    reports_enabled: false,
+                    created_at: 1,
+                    label: None,
+                    folder: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
+                }),
+            ),
+            (
+                EventType::DeliveryCreated,
+                ServerEventData::DeliveryCreated(DeliveryCreatedData {
+                    delivery_id: 1,
+                    terminal_key: "pilot:falcon-1".into(),
+                    kind: DeliveryKind::Direct,
+                }),
+            ),
+            (
+                EventType::DeliveryUpdated,
+                ServerEventData::DeliveryUpdated(DeliveryUpdatedData {
+                    delivery_id: 1,
+                    state: DeliveryState::Delivered,
+                    ack_mode: Some(AckMode::IdleStarted),
+                }),
+            ),
+            (
+                EventType::WorkspaceMessage,
+                ServerEventData::WorkspaceMessage(WorkspaceMessageEventData {
+                    channel_id: 1,
+                    message: WorkspaceMessage {
+                        id: 1,
+                        channel_id: 1,
+                        author_kind: WorkspaceAuthor::Human,
+                        text: "hi".into(),
+                        ask: WorkspaceAsk::None,
+                        sent_now: false,
+                        seen: true,
+                        moved_from: None,
+                        at: 1,
+                    },
+                }),
+            ),
+            (
+                EventType::WorkspaceChannelUpdated,
+                ServerEventData::WorkspaceChannelUpdated(WorkspaceChannelUpdatedData {
+                    channel_id: 1,
+                }),
+            ),
+            (
+                EventType::WorkspaceUnread,
+                ServerEventData::WorkspaceUnread(WorkspaceUnreadEventData {
+                    tower_id: "t1".into(),
+                    unread_messages: 1,
+                    unread_channels: 1,
+                    waiting_channels: 0,
+                }),
+            ),
+            (
+                EventType::TicketCreated,
+                ServerEventData::TicketCreated(TicketCreatedEventData {
+                    ticket_id: 10,
+                    state: TicketState::New,
+                    place_key: "repo".into(),
+                }),
+            ),
+            (
+                EventType::TicketUpdated,
+                ServerEventData::TicketUpdated(TicketUpdatedEventData {
+                    ticket_id: 10,
+                    state: TicketState::Claimed,
+                    update_id: 2,
+                }),
+            ),
+            (
+                EventType::TicketMetadataUpdated,
+                ServerEventData::TicketMetadataUpdated(TicketMetadataUpdatedEventData {
+                    ticket_id: 10,
+                }),
+            ),
+            (
+                EventType::TicketAssigned,
+                ServerEventData::TicketAssigned(TicketAssignedEventData {
+                    ticket_id: 10,
+                    assigned_to: Some("falcon-1".into()),
+                }),
+            ),
+            (
+                EventType::MessageBoardTopicCreated,
+                ServerEventData::MessageBoardTopicCreated(MessageBoardTopicEventData {
+                    topic_id: 3,
+                    tower_id: "t1".into(),
+                }),
+            ),
+            (
+                EventType::MessageBoardPostCreated,
+                ServerEventData::MessageBoardPostCreated(MessageBoardPostEventData {
+                    tower_id: "t1".into(),
+                    topic_id: 3,
+                    post_id: 9,
+                    post_count: 4,
+                }),
+            ),
+            (
+                EventType::ScratchpadUpdated,
+                ServerEventData::ScratchpadUpdated(ScratchpadEventData {
+                    tower_id: "t1".into(),
+                    entry_id: 7,
+                }),
+            ),
+            (
+                EventType::FlightUpdated,
+                ServerEventData::FlightUpdated(FlightEventData {
+                    tower_id: "t1".into(),
+                    flight_id: "falcon-1".into(),
+                    removed: false,
+                }),
+            ),
+            (
+                EventType::PlanUpdated,
+                ServerEventData::PlanUpdated(PlanEventData {
+                    plan_id: 5,
+                    omp_session_id: "omp-1".into(),
+                    state: PlanState::Active,
+                    holds: 0,
+                }),
+            ),
+            (
+                EventType::Resync,
+                ServerEventData::Resync(ResyncData {
+                    reason: ResyncReason::Lagged,
+                    latest_id: 42,
+                }),
+            ),
+        ];
+        for (idx, (event_type, data)) in samples.into_iter().enumerate() {
+            let ev = ServerEvent {
+                id: (idx + 1) as i64,
+                event_type,
+                tower_id: Some("t1".into()),
+                at: 1000,
+                data,
+            };
+            let before = serde_json::to_value(&ev).expect("serialize before");
+            let raw = serde_json::to_string(&ev).expect("serialize raw");
+            let parsed = parse_server_event(&raw).expect("parse_server_event");
+            let after = serde_json::to_value(&parsed).expect("serialize after");
+            assert_eq!(after, before, "lossy round-trip for {:?}", event_type);
+        }
+    }
 }

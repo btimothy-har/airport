@@ -1,11 +1,12 @@
-use crate::auth::AuthUser;
-use crate::contract::{
-    CreateWorkspaceChannelRequest, MarkWorkspaceSeenRequest, PostWorkspaceMessageRequest,
-    TokenRole, WorkspaceAuthor, WorkspaceChannelListResponse, WorkspaceShowFilter,
-    WriteWorkspaceMessageResponse, api_error, not_implemented,
-};
+use crate::auth::{AuthUser, TokenRole};
+use crate::contract::{api_error, not_implemented};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
+use crate::workspace::contract::{
+    CreateWorkspaceChannelRequest, MarkWorkspaceSeenRequest, PostWorkspaceMessageRequest,
+    WorkspaceAuthor, WorkspaceChannelListResponse, WorkspaceShowFilter,
+    WriteWorkspaceMessageResponse,
+};
 use axum::{
     Json, Router,
     extract::{
@@ -135,6 +136,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
             post(post_message),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
+            post(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
+            post(not_implemented),
         )
         .route("/api/v1/towers/{tower_id}/workspace/seen", post(mark_seen))
         .route("/api/v1/towers/{tower_id}/workspace/unread", get(unread))
