@@ -74,6 +74,15 @@ pub enum EventType {
     WorkspaceMessage,
     WorkspaceChannelUpdated,
     WorkspaceUnread,
+    TicketCreated,
+    TicketUpdated,
+    TicketMetadataUpdated,
+    TicketAssigned,
+    BoardTopicCreated,
+    BoardPostCreated,
+    ScratchpadUpdated,
+    FlightUpdated,
+    PlanUpdated,
     Resync,
 }
 
@@ -86,6 +95,15 @@ impl EventType {
             Self::WorkspaceMessage => "workspace_message",
             Self::WorkspaceChannelUpdated => "workspace_channel_updated",
             Self::WorkspaceUnread => "workspace_unread",
+            Self::TicketCreated => "ticket_created",
+            Self::TicketUpdated => "ticket_updated",
+            Self::TicketMetadataUpdated => "ticket_metadata_updated",
+            Self::TicketAssigned => "ticket_assigned",
+            Self::BoardTopicCreated => "board_topic_created",
+            Self::BoardPostCreated => "board_post_created",
+            Self::ScratchpadUpdated => "scratchpad_updated",
+            Self::FlightUpdated => "flight_updated",
+            Self::PlanUpdated => "plan_updated",
             Self::Resync => "resync",
         }
     }
@@ -147,6 +165,15 @@ pub enum ServerEventData {
     WorkspaceMessage(WorkspaceMessageEventData),
     WorkspaceChannelUpdated(WorkspaceChannelUpdatedData),
     WorkspaceUnread(WorkspaceUnreadEventData),
+    TicketCreated(Ticket),
+    TicketUpdated(TicketUpdatedEventData),
+    TicketMetadataUpdated(TicketMetadataUpdatedEventData),
+    TicketAssigned(TicketAssignedEventData),
+    BoardTopicCreated(BoardTopicEventData),
+    BoardPostCreated(BoardPostEventData),
+    ScratchpadUpdated(ScratchpadEventData),
+    FlightUpdated(FlightEventData),
+    PlanUpdated(PlanEventData),
     Resync(ResyncData),
 }
 

@@ -7,7 +7,49 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-const SCHEMA_VERSION: i64 = 2;
+pub struct SchemaStep {
+    pub name: &'static str,
+    pub ddl: &'static [&'static str],
+}
+
+const CORE_DDL: &str = "
+CREATE TABLE towers (
+    id TEXT PRIMARY KEY,
+    place_key TEXT NOT NULL,
+    place_path TEXT NOT NULL,
+    repo_label TEXT,
+    controller_terminal_key TEXT,
+    taken_from TEXT,
+    reports_enabled INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    tower_id TEXT,
+    at INTEGER NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE INDEX idx_events_tower_id ON events (tower_id, id);
+CREATE TABLE server_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');
+";
+
+/// Ordered, append-only schema steps; `PRAGMA user_version` equals the count applied.
+/// Later pieces append one step here without touching any version number.
+pub const SCHEMA_STEPS: &[SchemaStep] = &[
+    SchemaStep {
+        name: "core",
+        ddl: &[CORE_DDL],
+    },
+    SchemaStep {
+        name: "auth_and_deliveries",
+        ddl: &[crate::auth::TOKENS_DDL, crate::deliveries::DELIVERIES_DDL],
+    },
+];
 
 #[derive(Debug, Clone, Copy)]
 pub struct StoreConfig {
@@ -69,9 +111,10 @@ impl Store {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| format!("read user_version: {e}"))?;
-        if version != 0 && version != SCHEMA_VERSION {
+        let max_version = SCHEMA_STEPS.len() as i64;
+        if version < 0 || version > max_version {
             return Err(format!(
-                "unsupported database user_version {version} (expected {SCHEMA_VERSION})"
+                "unsupported database user_version {version} (max supported {max_version})"
             ));
         }
         if version == 0 {
@@ -87,41 +130,19 @@ impl Store {
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )
         .map_err(|e| format!("pragmas: {e}"))?;
-        if version == 0 {
-            let tx = conn.transaction().map_err(|e| format!("init tx: {e}"))?;
-            tx.execute_batch(
-                "CREATE TABLE towers (
-                    id TEXT PRIMARY KEY,
-                    place_key TEXT NOT NULL,
-                    place_path TEXT NOT NULL,
-                    repo_label TEXT,
-                    controller_terminal_key TEXT,
-                    taken_from TEXT,
-                    reports_enabled INTEGER NOT NULL DEFAULT 0,
-                    created_at INTEGER NOT NULL
-                );
-                CREATE TABLE events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    event_type TEXT NOT NULL,
-                    tower_id TEXT,
-                    at INTEGER NOT NULL,
-                    payload_json TEXT NOT NULL
-                );
-                CREATE INDEX idx_events_tower_id ON events (tower_id, id);
-                CREATE TABLE server_meta (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                );
-                INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');",
-            )
-            .map_err(|e| format!("init schema: {e}"))?;
-            tx.execute_batch(crate::auth::TOKENS_DDL)
-                .map_err(|e| format!("init tokens schema: {e}"))?;
-            tx.execute_batch(crate::deliveries::DELIVERIES_DDL)
-                .map_err(|e| format!("init deliveries schema: {e}"))?;
-            tx.execute_batch("PRAGMA user_version = 2;")
-                .map_err(|e| format!("set user_version: {e}"))?;
-            tx.commit().map_err(|e| format!("init commit: {e}"))?;
+        for (idx, step) in SCHEMA_STEPS.iter().enumerate().skip(version as usize) {
+            let next_version = idx + 1;
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("schema step {} tx: {e}", step.name))?;
+            for sql in step.ddl {
+                tx.execute_batch(sql)
+                    .map_err(|e| format!("schema step {} ddl: {e}", step.name))?;
+            }
+            tx.execute_batch(&format!("PRAGMA user_version = {next_version};"))
+                .map_err(|e| format!("schema step {} user_version: {e}", step.name))?;
+            tx.commit()
+                .map_err(|e| format!("schema step {} commit: {e}", step.name))?;
         }
         crate::auth::ensure_bootstrap_human_token(&conn, home_dir)?;
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
@@ -447,4 +468,79 @@ fn prune_events_tx(
         .map_err(internal)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "airport-store-{label}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn older_schema_step_upgrades_in_place_and_keeps_existing_rows() {
+        let home = temp_dir("upgrade");
+        let db_path = home.join("airport.db");
+        {
+            let conn = Connection::open(&db_path).expect("open v1 db");
+            conn.execute_batch(CORE_DDL).expect("apply step 1");
+            conn.execute(
+                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params!["t1", "repo-1", "/tmp/r1", 1000_i64],
+            )
+            .expect("seed tower");
+            conn.execute_batch("PRAGMA user_version = 1;")
+                .expect("set v1");
+        }
+
+        let store = Store::open(&db_path, &home, StoreConfig::default()).expect("upgrade v1 -> v2");
+        let towers = store.list_towers().expect("list towers");
+        assert_eq!(towers.len(), 1);
+        assert_eq!(towers[0].id, "t1");
+        assert_eq!(towers[0].place_key, "repo-1");
+
+        let conn = Connection::open(&db_path).expect("reopen upgraded db");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("read user_version");
+        assert_eq!(version, SCHEMA_STEPS.len() as i64);
+        let has_deliveries: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'deliveries'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check deliveries table");
+        assert_eq!(has_deliveries, 1);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn higher_schema_version_is_refused_without_modifying_file() {
+        let home = temp_dir("future");
+        let db_path = home.join("airport.db");
+        let future_version = SCHEMA_STEPS.len() as i64 + 1;
+        {
+            let conn = Connection::open(&db_path).expect("open future db");
+            conn.execute_batch(&format!("PRAGMA user_version = {future_version};"))
+                .expect("set future version");
+        }
+        let before = fs::read(&db_path).expect("read before");
+        let err = match Store::open(&db_path, &home, StoreConfig::default()) {
+            Ok(_) => panic!("future schema version must be refused"),
+            Err(err) => err,
+        };
+        assert!(err.contains("unsupported database user_version"), "{err}");
+        let after = fs::read(&db_path).expect("read after");
+        assert_eq!(before, after);
+        let _ = fs::remove_dir_all(&home);
+    }
 }
