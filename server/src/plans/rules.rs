@@ -1,7 +1,7 @@
 use crate::plans::contract::{
     CreatePlanRequest, NewPlanStep, Plan, PlanAct, PlanActor, PlanAnswerAction, PlanCheck,
-    PlanEnded, PlanHold, PlanHoldReason, PlanLogEntry, PlanPriority, PlanState, PlanStep,
-    PlanStepKind, PlanStepState, PlanText, PlanVerdict,
+    PlanEnded, PlanHold, PlanHoldReason, PlanLogEntry, PlanLogWhat, PlanPriority, PlanState,
+    PlanStep, PlanStepKind, PlanStepState, PlanText, PlanVerdict,
 };
 use crate::store::StoreError;
 use std::collections::HashSet;
@@ -616,14 +616,28 @@ pub fn apply_act(
                 PlanVerdict::Pass => {
                     next.steps[idx].state = PlanStepState::Completed;
                     next.steps[idx].finished = Some(at);
-                    push_log(&mut next, at, by, "passed", Some(id), explanation);
+                    push_log(
+                        &mut next,
+                        at,
+                        by,
+                        PlanLogWhat::Passed,
+                        Some(id),
+                        explanation,
+                    );
                 }
                 PlanVerdict::Fail => {
                     next.steps[idx].state = PlanStepState::Open;
                     if consumes_try {
                         next.steps[idx].fails += 1;
                         if next.steps[idx].fails < next.steps[idx].holds_at {
-                            push_log(&mut next, at, by, "failed", Some(id), explanation);
+                            push_log(
+                                &mut next,
+                                at,
+                                by,
+                                PlanLogWhat::Failed,
+                                Some(id),
+                                explanation,
+                            );
                         } else {
                             hold_plan(
                                 &mut next,
@@ -636,7 +650,14 @@ pub fn apply_act(
                             push_log(&mut next, at, by, PlanLogWhat::Held, Some(id), explanation);
                         }
                     } else {
-                        push_log(&mut next, at, by, "failed", Some(id), explanation);
+                        push_log(
+                            &mut next,
+                            at,
+                            by,
+                            PlanLogWhat::Failed,
+                            Some(id),
+                            explanation,
+                        );
                     }
                 }
             }
@@ -680,7 +701,14 @@ pub fn apply_act(
             if !ends_in_review(&next.steps) {
                 return Err(not_ending_in_review(&next.steps));
             }
-            push_log(&mut next, at, by, "added", Some(added_id), reason);
+            push_log(
+                &mut next,
+                at,
+                by,
+                PlanLogWhat::Added,
+                Some(added_id),
+                reason,
+            );
         }
 
         PlanAct::Move { id, after, reason } => {
@@ -909,7 +937,14 @@ pub fn apply_act(
     if next.state == PlanState::Active && next.steps.iter().all(is_done) {
         next.state = PlanState::Complete;
         next.closed = Some(at);
-        push_log(&mut next, at, by, "completed", None, String::new());
+        push_log(
+            &mut next,
+            at,
+            by,
+            PlanLogWhat::Completed,
+            None,
+            String::new(),
+        );
     }
 
     Ok(ApplyOutcome {
