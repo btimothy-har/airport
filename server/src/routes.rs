@@ -61,6 +61,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
         .merge(crate::openapi::stub_routes())
+        .fallback(crate::web::serve_web)
         .layer(middleware::from_fn(check_host))
         .with_state(state)
 }
