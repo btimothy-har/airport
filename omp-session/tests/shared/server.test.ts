@@ -624,6 +624,24 @@ describe("omp-session server mode", () => {
 		expect(afterDone.text).toContain("| all green");
 	});
 
+	test("promoting, claiming, and closing a ticket with no text shows no extra note in the ticket view", async () => {
+		const { controller, flight } = await bootPair();
+		expect(await controller.run("ticket", { op: "file", title: "Plain claim", text: "Details" })).toEqual({ text: "filed #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+
+		const afterClaim = await controller.run("ticket", { op: "read", ticket: 1 });
+		expect(afterClaim.text).toContain("promoted into the queue by controller:sp1");
+		expect(afterClaim.text).toContain(`claimed by ${SESSION_NAME}`);
+		expect(afterClaim.text).not.toContain("note by");
+
+		expect(await controller.run("ticket", { op: "close", ticket: 1, as: "completed" })).toEqual({ text: "closed #1 as completed" });
+		const afterClose = await controller.run("ticket", { op: "read", ticket: 1 });
+		expect(afterClose.text).toContain("closed as completed by controller:sp1");
+		expect(afterClose.text).not.toContain("| closed as completed");
+		expect(afterClose.text).not.toContain("note by");
+	});
+
 	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });

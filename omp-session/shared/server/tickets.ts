@@ -89,7 +89,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			try {
 				const res = await client.tickets.postUpdate(id, {
 					state: "claimed",
-					text: text?.trim() ? text : "claimed",
+					text: text?.trim() ? text : "",
 				});
 				return toTicket(res.ticket);
 			} catch (error) {
@@ -181,7 +181,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 
 		async readyTickets(_space, _repo, ids, _by, _now, text) {
 			const unique = [...new Set(ids)];
-			const body = text?.trim() ? text : "ready";
+			const body = text?.trim() ? text : "";
 			return runBatch(unique, async (id, idx) => {
 				const res = await client.tickets.postUpdate(id, {
 					state: "ready",
@@ -233,7 +233,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 				const res = await client.tickets.postUpdate(id, {
 					state: "closed",
 					closed_as: as,
-					text: text?.trim() ? text : `closed as ${as}`,
+					text: text?.trim() ? text : "",
 				});
 				return toTicket(res.ticket);
 			} catch (error) {
