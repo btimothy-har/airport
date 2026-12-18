@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { type AirportClient, createClient, NotImplementedError } from "../index.ts";
-import { mkHome, recordFetch, startServer } from "./helpers.ts";
+import { cleanupTestServers, mkHome, recordFetch, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 describe("message-board client", () => {
 	test.each<[string, string, string, (c: AirportClient) => Promise<unknown>, unknown]>([
