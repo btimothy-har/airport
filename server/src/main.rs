@@ -55,7 +55,7 @@ async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
         _ = ctrl_c => {}
         _ = terminate => {}
     }
-    let _ = shutdown_tx.send(true);
+    let _ = shutdown_tx.send_replace(true);
 }
 
 async fn serve() -> Result<(), String> {
@@ -88,14 +88,14 @@ async fn serve() -> Result<(), String> {
 
     // Validate an existing database before touching the folder's permissions so a foreign state folder stays untouched.
     let store = if db_path.exists() {
-        let store = Store::open(&db_path, cfg)?;
+        let store = Store::open(&db_path, &home, cfg)?;
         std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
         set_mode(&home, 0o700)?;
         Arc::new(store)
     } else {
         std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
         set_mode(&home, 0o700)?;
-        Arc::new(Store::open(&db_path, cfg)?)
+        Arc::new(Store::open(&db_path, &home, cfg)?)
     };
     let listener = TcpListener::bind(bind_addr)
         .await

@@ -1,6 +1,7 @@
+use crate::auth::{self, AuthUser};
 use crate::contract::{
     CreateTowerRequest, EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent,
-    ServerEventData, TowerListResponse, api_error,
+    ServerEventData, TokenRole, TowerListResponse, api_error,
 };
 use crate::store::{Store, StoreError, now_ms};
 use axum::{
@@ -12,7 +13,7 @@ use axum::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::get,
+    routing::{delete, get, post},
 };
 use futures_util::stream;
 use serde::Deserialize;
@@ -57,6 +58,14 @@ async fn check_host(req: Request, next: Next) -> Response {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
+        .route("/auth", get(auth::auth_cookie))
+        .route("/api/v1/auth/me", get(auth::auth_me))
+        .route("/api/v1/auth/logout", post(auth::auth_logout))
+        .route(
+            "/api/v1/tokens",
+            get(auth::list_tokens).post(auth::mint_token),
+        )
+        .route("/api/v1/tokens/{token_id}", delete(auth::revoke_token))
         .route("/api/v1/towers", get(list_towers).post(create_tower))
         .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
@@ -81,7 +90,7 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
-async fn list_towers(State(state): State<AppState>) -> Response {
+async fn list_towers(State(state): State<AppState>, _auth: AuthUser) -> Response {
     match state.store.list_towers() {
         Ok(towers) => (StatusCode::OK, Json(TowerListResponse { towers })).into_response(),
         Err(e) => map_err(e),
@@ -90,8 +99,16 @@ async fn list_towers(State(state): State<AppState>) -> Response {
 
 async fn create_tower(
     State(state): State<AppState>,
+    auth: AuthUser,
     payload: Result<Json<CreateTowerRequest>, JsonRejection>,
 ) -> Response {
+    if auth.identity.role == TokenRole::Pilot {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots cannot create towers",
+        );
+    }
     let Json(req) = match payload {
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
@@ -102,7 +119,11 @@ async fn create_tower(
     }
 }
 
-async fn get_tower(State(state): State<AppState>, Path(tower_id): Path<String>) -> Response {
+async fn get_tower(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
     match state.store.get_tower(&tower_id) {
         Ok(Some(tower)) => (StatusCode::OK, Json(tower)).into_response(),
         Ok(None) => api_error(
@@ -159,9 +180,20 @@ fn resync_event(reason: ResyncReason, latest_id: i64) -> ServerEvent {
 
 async fn stream_events(
     State(state): State<AppState>,
+    auth: AuthUser,
     Query(query): Query<EventsQuery>,
     headers: HeaderMap,
 ) -> Response {
+    if auth.identity.role != TokenRole::Human
+        && let Some(tid) = &query.tower_id
+        && Some(tid.as_str()) != auth.identity.tower_id.as_deref()
+    {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "cannot subscribe to another tower's events",
+        );
+    }
     // Subscribe BEFORE reading replay rows so no event committed between replay and live is missed.
     let mut rx = state.events_tx.subscribe();
     let mut shutdown_rx = state.shutdown_tx.subscribe();
@@ -181,6 +213,7 @@ async fn stream_events(
         (!set.is_empty()).then_some(set)
     });
     let tower_id = query.tower_id;
+    let identity = auth.identity;
     let store = Arc::clone(&state.store);
     let (tx, mpsc_rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
@@ -212,7 +245,8 @@ async fn stream_events(
             }
         } else {
             for ev in plan.rows {
-                if matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
+                if auth::event_visible_to(&ev, &identity)
+                    && matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
                     && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                 {
                     return;
@@ -233,7 +267,8 @@ async fn stream_events(
                             continue;
                         }
                         last_sent_id = ev.id;
-                        if matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
+                        if auth::event_visible_to(&ev, &identity)
+                            && matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
                             && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                         {
                             break;
@@ -284,7 +319,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("airport.db");
         let _ = std::fs::remove_file(&db_path);
-        let store = Arc::new(Store::open(&db_path, StoreConfig::default()).unwrap());
+        let store = Arc::new(Store::open(&db_path, &dir, StoreConfig::default()).unwrap());
+        let token = std::fs::read_to_string(dir.join("human-token"))
+            .unwrap()
+            .trim()
+            .to_string();
         let (events_tx, _) = broadcast::channel(1);
         let (shutdown_tx, _) = watch::channel(false);
         let app = build_router(AppState {
@@ -295,6 +334,7 @@ mod tests {
 
         let req = Request::builder()
             .uri("/api/v1/events")
+            .header("authorization", format!("Bearer {token}"))
             .body(Body::empty())
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();

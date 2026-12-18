@@ -2,12 +2,12 @@ use crate::contract::{
     CreateTowerRequest, EventType, ResyncReason, ServerEvent, ServerEventData, Tower,
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct StoreConfig {
@@ -41,6 +41,7 @@ pub struct ReplayPlan {
 pub struct Store {
     conn: Mutex<Connection>,
     cfg: StoreConfig,
+    home_dir: PathBuf,
 }
 
 pub fn now_ms() -> i64 {
@@ -63,7 +64,7 @@ pub fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
 }
 
 impl Store {
-    pub fn open(path: &Path, cfg: StoreConfig) -> Result<Self, String> {
+    pub fn open(path: &Path, home_dir: &Path, cfg: StoreConfig) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -111,19 +112,39 @@ impl Store {
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
-                INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');
-                PRAGMA user_version = 1;",
+                INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');",
             )
             .map_err(|e| format!("init schema: {e}"))?;
+            tx.execute_batch(crate::auth::TOKENS_DDL)
+                .map_err(|e| format!("init tokens schema: {e}"))?;
+            tx.execute_batch("PRAGMA user_version = 2;")
+                .map_err(|e| format!("set user_version: {e}"))?;
             tx.commit().map_err(|e| format!("init commit: {e}"))?;
         }
+        crate::auth::ensure_bootstrap_human_token(&conn, home_dir)?;
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
         prune_events_tx(&tx, cfg, now_ms()).map_err(|e| format!("startup prune: {e:?}"))?;
         tx.commit().map_err(|e| format!("prune commit: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),
             cfg,
+            home_dir: home_dir.to_path_buf(),
         })
+    }
+
+    pub(crate) fn home_dir(&self) -> &Path {
+        &self.home_dir
+    }
+
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::Internal(e.to_string()))?;
+        f(&mut conn)
     }
 
     pub fn list_towers(&self) -> Result<Vec<Tower>, StoreError> {
@@ -344,7 +365,7 @@ fn read_pruned_through(conn: &Connection) -> Result<i64, StoreError> {
     Ok(raw.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0))
 }
 
-fn insert_event_tx(
+pub(crate) fn insert_event_tx(
     tx: &rusqlite::Transaction<'_>,
     cfg: StoreConfig,
     event_type: EventType,

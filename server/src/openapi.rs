@@ -142,13 +142,8 @@ pub fn openapi_json() -> String {
 }
 
 pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
-    use axum::routing::{delete, get, post};
+    use axum::routing::{get, post};
     axum::Router::new()
-        .route("/auth", get(not_implemented))
-        .route("/api/v1/auth/me", get(not_implemented))
-        .route("/api/v1/auth/logout", post(not_implemented))
-        .route("/api/v1/tokens", get(not_implemented).post(not_implemented))
-        .route("/api/v1/tokens/{token_id}", delete(not_implemented))
         .route(
             "/api/v1/deliveries",
             get(not_implemented).post(not_implemented),
@@ -235,6 +230,11 @@ mod tests {
             "/api/v1/towers",
             "/api/v1/towers/{tower_id}",
             "/api/v1/events",
+            "/auth",
+            "/api/v1/auth/me",
+            "/api/v1/auth/logout",
+            "/api/v1/tokens",
+            "/api/v1/tokens/{token_id}",
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -268,6 +268,6 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 21);
+        assert_eq!(tested, 15);
     }
 }
