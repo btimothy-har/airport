@@ -267,10 +267,19 @@ impl Staging {
     /// Opens the staged database for read-write access with `PRAGMA foreign_keys = ON`.
     pub(super) fn open_database(&self) -> Result<Connection, String> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let conn = Connection::open_with_flags(&self.database, flags)
-            .map_err(|e| format!("SQL failure opening staged database: {e}"))?;
+        let conn = Connection::open_with_flags(&self.database, flags).map_err(|e| {
+            format!(
+                "SQL failure opening staged database: {:?}",
+                e.sqlite_error_code()
+            )
+        })?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")
-            .map_err(|e| format!("SQL failure configuring staged database: {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "SQL failure configuring staged database: {:?}",
+                    e.sqlite_error_code()
+                )
+            })?;
         Ok(conn)
     }
 
