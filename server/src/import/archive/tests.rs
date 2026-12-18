@@ -15,11 +15,14 @@ impl TempDir {
             "airport-archive-test-{}-{label}-{n}",
             std::process::id()
         ));
-        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(dir.join("spaces")).unwrap();
         Self(dir)
     }
     fn path(&self) -> &Path {
         &self.0
+    }
+    fn spaces(&self) -> PathBuf {
+        self.0.join("spaces")
     }
 }
 impl Drop for TempDir {
@@ -39,6 +42,7 @@ fn legacy_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
         "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER, logCursor INTEGER, messageCursor INTEGER);
+         CREATE TABLE sessions (key TEXT PRIMARY KEY, terminal TEXT NOT NULL, worktree TEXT, omp TEXT);
          CREATE TABLE flight_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, state TEXT NOT NULL, holds INTEGER NOT NULL, doc TEXT NOT NULL);",
     )
     .unwrap();
@@ -90,16 +94,16 @@ fn west_repo_doc(label: &str, with_inbox_pane: bool) -> Value {
     doc
 }
 
-fn write_store(spaces: &Path, id: &str, json: &str) -> PathBuf {
-    let dir = spaces.join(id);
+fn write_store(copy_root: &Path, id: &str, json: &str) -> PathBuf {
+    let dir = copy_root.join("spaces").join(id);
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("store.json");
     fs::write(&file, json).unwrap();
     file
 }
 
-fn write_tower(spaces: &Path, id: &str, doc: Value) -> PathBuf {
-    write_store(spaces, id, &doc.to_string())
+fn write_tower(copy_root: &Path, id: &str, doc: Value) -> PathBuf {
+    write_store(copy_root, id, &doc.to_string())
 }
 
 fn sample_plan_doc(id: i64, session: &str, state: &str, holds: i64) -> String {
@@ -136,7 +140,7 @@ fn insert_plan(conn: &Connection, id: i64, session: &str, state: &str, holds: i6
 #[test]
 fn empty_spaces_and_dir_without_store_return_no_towers() {
     let tmp = TempDir::new("empty");
-    fs::create_dir_all(tmp.path().join("no-store")).unwrap();
+    fs::create_dir_all(tmp.spaces().join("no-store")).unwrap();
     assert!(towers(tmp.path()).unwrap().is_empty());
 }
 
@@ -198,29 +202,37 @@ fn refuses_symlinks_and_hard_links_under_spaces() {
         );
     };
     check("dir-link", &|p| {
-        symlink(outside.path(), p.join("west")).unwrap()
+        symlink(outside.path(), p.join("spaces/west")).unwrap()
     });
     check("file-link", &|p| {
-        fs::create_dir_all(p.join("west")).unwrap();
-        symlink(&out_store, p.join("west/store.json")).unwrap();
+        fs::create_dir_all(p.join("spaces/west")).unwrap();
+        symlink(&out_store, p.join("spaces/west/store.json")).unwrap();
     });
     check("broken-link", &|p| {
-        fs::create_dir_all(p.join("west")).unwrap();
+        fs::create_dir_all(p.join("spaces/west")).unwrap();
         symlink(
             outside.path().join("missing.json"),
-            p.join("west/store.json"),
+            p.join("spaces/west/store.json"),
         )
         .unwrap();
     });
     check("nested-link", &|p| {
         write_store(p, "west", &valid);
-        fs::create_dir_all(p.join("west/sessions")).unwrap();
-        symlink(&out_store, p.join("west/sessions/link")).unwrap();
+        fs::create_dir_all(p.join("spaces/west/sessions")).unwrap();
+        symlink(&out_store, p.join("spaces/west/sessions/link")).unwrap();
+    });
+    check("root-reports-link", &|p| {
+        write_store(p, "west", &valid);
+        symlink(&out_store, p.join("reports")).unwrap();
+    });
+    check("root-no-reports-link", &|p| {
+        write_store(p, "west", &valid);
+        symlink(&out_store, p.join("no-reports")).unwrap();
     });
 
     let hard_link = TempDir::new("hard-link");
     let store = write_store(hard_link.path(), "west", &valid);
-    fs::hard_link(&store, hard_link.path().join("alias.json")).unwrap();
+    fs::hard_link(&store, hard_link.spaces().join("alias.json")).unwrap();
     assert!(
         towers(hard_link.path())
             .unwrap_err()
@@ -290,7 +302,7 @@ fn refuses_unsupported_versions_and_invalid_tower_json() {
     bad(
         "missing flights",
         |v| rm(v, "flights"),
-        &[w, "invalid fields"],
+        &[w, "invalid fields", "flights"],
     );
 }
 
@@ -355,9 +367,10 @@ fn copies_towers_and_watch_settings_without_synthetic_identity() {
 }
 
 #[test]
-fn refuses_out_of_range_or_orphan_explicit_watch() {
-    let tmp = TempDir::new("bad-watch");
+fn clamps_watches_above_max_skips_orphan_watches_and_refuses_negative_watch() {
+    let tmp = TempDir::new("watch-rules");
     write_tower(tmp.path(), "east", tower_doc("east", "East"));
+    write_tower(tmp.path(), "west", tower_doc("west", "West"));
     let parsed = towers(tmp.path()).unwrap();
 
     for (name, space, watch, expected) in [
@@ -451,14 +464,7 @@ fn copies_terminal_plans_transforms_json_and_preserves_sequence_past_open_plans(
         (7, "sess-7", "held", 1),
         (8, "sess-8", "active", 0),
     ] {
-        insert_plan(
-            &legacy,
-            id,
-            sess,
-            state,
-            holds,
-            &sample_plan_doc(id, sess, state, holds),
-        );
+        insert_sample_plan(&legacy, id, sess, state, holds);
     }
     let scratch = scratch_db();
     let target = target_db();

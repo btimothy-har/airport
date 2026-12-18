@@ -249,6 +249,7 @@ impl Staging {
     }
 
     pub(super) fn publish(mut self, target: &Path) -> Result<Vec<String>, String> {
+        require_no_sidecars(&self.database, "unsafe staged database", "staged database")?;
         OpenOptions::new()
             .write(true)
             .open(&self.database)
@@ -582,6 +583,30 @@ mod tests {
         assert_eq!(fs::read(sidecar).unwrap(), b"keep");
         assert!(!f.target.exists());
         assert!(!staging_dir.exists());
+    }
+
+    #[test]
+    fn a_staged_sidecar_prevents_publication_and_cleans_up() {
+        for (case, suffix) in [
+            ("rollback journal", "-journal"),
+            ("WAL", "-wal"),
+            ("WAL shared memory", "-shm"),
+        ] {
+            let f = Fixture::new();
+            let (stage, staging_dir) = f.stage();
+            fs::write(stage.database(), b"staged output").unwrap();
+            let mut sidecar = stage.database().as_os_str().to_os_string();
+            sidecar.push(suffix);
+            fs::write(&sidecar, b"unmerged").unwrap();
+
+            let err = stage.publish(&f.target).unwrap_err();
+            assert!(
+                err.contains("staged database") && err.contains(suffix),
+                "{case}: {err}"
+            );
+            assert!(!f.target.exists(), "{case}");
+            assert!(!staging_dir.exists(), "{case}");
+        }
     }
 
     #[test]

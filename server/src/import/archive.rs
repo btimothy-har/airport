@@ -2,17 +2,97 @@ use crate::agents::flights::PlaceRef;
 use crate::agents::towers::ControllerRecord;
 use crate::plans::contract::{Plan, PlanState};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::de::{self, DeserializeOwned, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const MAX_WATCH_SECONDS: i64 = 86_400;
+const MAX_TOWER_ID_LEN: usize = 80;
+const TOWER_ROOT_KEYS: &[&str] = &[
+    "version",
+    "space",
+    "label",
+    "folder",
+    "spaceFolder",
+    "repo",
+    "controller",
+    "flights",
+];
+const REPO_KEYS: &[&str] = &["key", "label", "main", "folder"];
+const CONTROLLER_KEYS: &[&str] = &["terminal", "tab", "since", "launched"];
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct ImportedCounts {
+    pub towers: usize,
+    pub watches: usize,
+    pub scratchpad_entries: usize,
+    pub plans: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct SkippedPlan {
+    pub id: i64,
+    pub omp_session_id: String,
+    pub state: PlanState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct DroppedTowerFlights {
+    pub tower_id: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct DroppedCursor {
+    pub tower_id: String,
+    pub log_cursor: Option<i64>,
+    pub message_cursor: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct DroppedUnknownKeys {
+    pub source: String,
+    pub keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct AdjustedWatch {
+    pub tower_id: String,
+    pub from_seconds: i64,
+    pub to_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct SkippedWatch {
+    pub tower_id: String,
+    pub watch_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct UnownedPlan {
+    pub id: i64,
+    pub omp_session_id: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct ImportSummary {
+    pub imported: ImportedCounts,
+    pub skipped_plans: Vec<SkippedPlan>,
+    pub towers_with_flights: Vec<DroppedTowerFlights>,
+    pub dropped_cursors: Vec<DroppedCursor>,
+    pub dropped_unknown_keys: Vec<DroppedUnknownKeys>,
+    pub adjusted_watches: Vec<AdjustedWatch>,
+    pub skipped_watches: Vec<SkippedWatch>,
+    pub unowned_plans: Vec<UnownedPlan>,
+}
 
 #[derive(Debug, Deserialize)]
-pub(super) struct LegacyTower {
+struct ParsedTower {
     #[serde(rename = "space")]
     id: String,
     label: String,
@@ -23,17 +103,47 @@ pub(super) struct LegacyTower {
     repo: Option<PlaceRef>,
     #[serde(default)]
     controller: Option<ControllerRecord>,
-    #[serde(rename = "flights")]
-    _flights: Vec<Value>,
+    flights: Vec<Value>,
 }
 
-pub(super) fn towers(root: &Path) -> Result<Vec<LegacyTower>, String> {
+#[derive(Debug)]
+pub(super) struct LegacyTower {
+    id: String,
+    label: String,
+    folder: String,
+    space_folder: Option<String>,
+    repo: Option<PlaceRef>,
+    controller: Option<ControllerRecord>,
+    reports_enabled: bool,
+    dropped_flights: usize,
+    dropped_unknown_keys: Vec<String>,
+}
+
+pub(super) fn towers(copy_root: &Path) -> Result<Vec<LegacyTower>, String> {
+    let spaces = copy_root.join("spaces");
+    let spaces_ft = fs::symlink_metadata(&spaces)
+        .map_err(|e| format!("unprepared copy: spaces: {e}"))?
+        .file_type();
+    if spaces_ft.is_symlink() {
+        return Err("unsafe copy: symlink under spaces".to_owned());
+    }
+    if !spaces_ft.is_dir() {
+        return Err("unsafe copy: spaces must be a non-symlink directory".to_owned());
+    }
+
+    let root_on = marker_exists(copy_root, "reports", "reports")?;
+    let root_off = marker_exists(copy_root, "no-reports", "no-reports")?;
+
     let mut dirs = Vec::new();
-    visit_no_symlinks(root, Some(&mut dirs))?;
+    visit_no_symlinks(&spaces, Some(&mut dirs))?;
     dirs.sort();
 
     let mut parsed = Vec::new();
     for dir_path in dirs {
+        let dir_name = dir_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("visit_no_symlinks only collects valid ASCII tower dirs");
         let store_path = dir_path.join("store.json");
         match fs::symlink_metadata(&store_path) {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
@@ -41,15 +151,44 @@ pub(super) fn towers(root: &Path) -> Result<Vec<LegacyTower>, String> {
             Ok(_) => {}
         }
         super::files::regular_file(&store_path)?;
-        let dir_name = dir_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("invalid legacy record: non-UTF-8 tower directory name in spaces")?;
+        let tower_on = marker_exists(&dir_path, "reports", &format!("spaces/{dir_name}/reports"))?;
+        let tower_off = marker_exists(
+            &dir_path,
+            "no-reports",
+            &format!("spaces/{dir_name}/no-reports"),
+        )?;
+        // Legacy precedence (`omp-session/shared/session.ts::reportsOff`):
+        // off unless `reports` exists in root or tower, and always off if `no-reports` exists in either.
+        let reports_enabled = (root_on || tower_on) && !(root_off || tower_off);
         let raw_json = fs::read_to_string(&store_path)
             .map_err(|e| format!("I/O failure reading spaces/{dir_name}/store.json: {e}"))?;
-        parsed.push(parse_tower(dir_name, &raw_json)?);
+        parsed.push(parse_tower(dir_name, &raw_json, reports_enabled)?);
     }
     Ok(parsed)
+}
+
+/// Legacy workspace directory rule (`core/store/store.ts::SPACE_ID`): `/^[A-Za-z0-9_-]{1,80}$/`.
+/// Backup and non-tower directories (e.g. `west.bak`, `.backup`, `not.an.id`) fail this rule and are ignored.
+fn is_valid_tower_dir(name: &str) -> bool {
+    (1..=MAX_TOWER_ID_LEN).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn marker_exists(dir: &Path, name: &str, logical: &str) -> Result<bool, String> {
+    let path = dir.join(name);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("I/O failure inspecting {logical}: {e}")),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("unsafe copy: symlink at {logical}"));
+            }
+            super::files::regular_file(&path)?;
+            Ok(true)
+        }
+    }
 }
 
 fn visit_no_symlinks(dir: &Path, mut collect: Option<&mut Vec<PathBuf>>) -> Result<(), String> {
@@ -64,9 +203,18 @@ fn visit_no_symlinks(dir: &Path, mut collect: Option<&mut Vec<PathBuf>>) -> Resu
             return Err("unsafe copy: symlink under spaces".to_owned());
         }
         if ft.is_dir() {
-            visit_no_symlinks(&path, None)?;
             if let Some(dirs) = collect.as_deref_mut() {
+                if !path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_valid_tower_dir)
+                {
+                    continue;
+                }
+                visit_no_symlinks(&path, None)?;
                 dirs.push(path);
+            } else {
+                visit_no_symlinks(&path, None)?;
             }
         }
     }
@@ -76,7 +224,13 @@ fn visit_no_symlinks(dir: &Path, mut collect: Option<&mut Vec<PathBuf>>) -> Resu
 fn parse_tower(dir_name: &str, raw_json: &str) -> Result<LegacyTower, String> {
     let logical = format!("spaces/{dir_name}/store.json");
     let invalid = |msg: &str| format!("invalid legacy record: {logical} {msg}");
-    let value: Value = serde_json::from_str(raw_json).map_err(|_| invalid("is not valid JSON"))?;
+    let value: Value = serde_json::from_str(raw_json).map_err(|e| {
+        invalid(&format!(
+            "is not valid JSON at line {}, column {}",
+            e.line(),
+            e.column()
+        ))
+    })?;
     let obj = value
         .as_object()
         .ok_or_else(|| invalid("must be a JSON object"))?;
@@ -95,18 +249,18 @@ fn parse_tower(dir_name: &str, raw_json: &str) -> Result<LegacyTower, String> {
         ));
     }
 
-    let tower: LegacyTower =
-        serde_json::from_value(value).map_err(|_| invalid("has invalid fields"))?;
-    if is_blank(&tower.id) || tower.id != dir_name {
+    let parsed: ParsedTower = deserialize_value(&value)
+        .map_err(|err| invalid(&decode_failure_msg("has invalid fields", err)))?;
+    if is_blank(&parsed.id) || parsed.id != dir_name {
         return Err(invalid("space does not match directory"));
     }
-    if is_blank(&tower.label) || is_blank(&tower.folder) {
+    if is_blank(&parsed.label) || is_blank(&parsed.folder) {
         return Err(invalid("has blank label or folder"));
     }
-    if tower.space_folder.as_deref().is_some_and(is_blank) {
+    if parsed.space_folder.as_deref().is_some_and(is_blank) {
         return Err(invalid("has blank spaceFolder"));
     }
-    if let Some(repo) = &tower.repo {
+    if let Some(repo) = &parsed.repo {
         if repo.folder == Some(true) {
             return Err(invalid("tower repo cannot be a folder place"));
         }
@@ -114,7 +268,7 @@ fn parse_tower(dir_name: &str, raw_json: &str) -> Result<LegacyTower, String> {
             return Err(invalid("has blank repo fields"));
         }
     }
-    if let Some(ctrl) = &tower.controller {
+    if let Some(ctrl) = &parsed.controller {
         if is_blank(&ctrl.terminal) || is_blank(&ctrl.tab) {
             return Err(invalid("has blank controller fields"));
         }
@@ -122,7 +276,37 @@ fn parse_tower(dir_name: &str, raw_json: &str) -> Result<LegacyTower, String> {
             return Err(invalid("has negative controller timestamp"));
         }
     }
-    Ok(tower)
+    Ok(LegacyTower {
+        id: parsed.id,
+        label: parsed.label,
+        folder: parsed.folder,
+        space_folder: parsed.space_folder,
+        repo: parsed.repo,
+        controller: parsed.controller,
+        reports_enabled,
+        dropped_flights: parsed.flights.len(),
+        dropped_unknown_keys: collect_tower_unknown_keys(obj),
+    })
+}
+
+fn collect_tower_unknown_keys(obj: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut unknown = Vec::new();
+    for key in obj.keys() {
+        if !TOWER_ROOT_KEYS.contains(&key.as_str()) {
+            unknown.push(key.clone());
+        }
+    }
+    for (section, allowed) in [("repo", REPO_KEYS), ("controller", CONTROLLER_KEYS)] {
+        if let Some(sub) = obj.get(section).and_then(Value::as_object) {
+            for key in sub.keys() {
+                if !allowed.contains(&key.as_str()) {
+                    unknown.push(format!("{section}.{key}"));
+                }
+            }
+        }
+    }
+    unknown.sort();
+    unknown
 }
 
 pub(super) fn copy(
@@ -130,22 +314,25 @@ pub(super) fn copy(
     legacy: &Connection,
     scratch: &Connection,
     towers: &[LegacyTower],
-) -> Result<(), String> {
-    copy_towers_and_watch(tx, legacy, towers)?;
-    copy_scratchpad(tx, scratch)?;
-    copy_plans(tx, legacy)
+) -> Result<ImportSummary, String> {
+    let mut summary = ImportSummary::default();
+    let tower_ids = copy_towers_and_watch(tx, legacy, towers, &mut summary)?;
+    copy_scratchpad(tx, scratch, &mut summary)?;
+    copy_plans(tx, legacy, &tower_ids, &mut summary)?;
+    Ok(summary)
 }
 
-fn copy_towers_and_watch(
+fn copy_towers_and_watch<'a>(
     tx: &Connection,
     legacy: &Connection,
-    towers: &[LegacyTower],
-) -> Result<(), String> {
+    towers: &'a [LegacyTower],
+    summary: &mut ImportSummary,
+) -> Result<HashSet<&'a str>, String> {
     let mut insert_tower = tx
         .prepare(
             "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, \
              taken_from, reports_enabled, created_at, label, folder, space_folder, repo_json, \
-             controller_json) VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6, ?7, ?8, ?9, ?10, ?11)",
+             controller_json) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )
         .map_err(sql_err("preparing tower insert"))?;
     let mut tower_ids = HashSet::with_capacity(towers.len());
@@ -170,6 +357,7 @@ fn copy_towers_and_watch(
                 place_path,
                 repo_label,
                 ctrl_term,
+                i64::from(t.reports_enabled),
                 created_at,
                 t.label,
                 t.folder,
@@ -178,36 +366,81 @@ fn copy_towers_and_watch(
                 ctrl_json,
             ])
             .map_err(|e| format!("SQL failure inserting tower {}: {e}", t.id))?;
+        summary.imported.towers += 1;
+        if t.dropped_flights > 0 {
+            summary.towers_with_flights.push(DroppedTowerFlights {
+                tower_id: t.id.clone(),
+                count: t.dropped_flights,
+            });
+        }
+        if !t.dropped_unknown_keys.is_empty() {
+            summary.dropped_unknown_keys.push(DroppedUnknownKeys {
+                source: format!("spaces/{}/store.json", t.id),
+                keys: t.dropped_unknown_keys.clone(),
+            });
+        }
         tower_ids.insert(t.id.as_str());
     }
 
-    let mut select_watch = legacy
-        .prepare("SELECT space, watch FROM controllers WHERE watch IS NOT NULL ORDER BY space")
+    let mut select_controllers = legacy
+        .prepare("SELECT space, watch, logCursor, messageCursor FROM controllers ORDER BY space")
         .map_err(sql_err("reading controllers"))?;
-    let mut rows = select_watch
+    let mut rows = select_controllers
         .query([])
         .map_err(sql_err("querying controllers"))?;
     while let Some(r) = rows.next().map_err(sql_err("reading controllers"))? {
-        let decode = |e| format!("invalid legacy record: controllers watch row: {e}");
-        let (space, watch): (String, i64) = (r.get(0).map_err(decode)?, r.get(1).map_err(decode)?);
-        if !(0..=MAX_WATCH_SECONDS).contains(&watch) {
+        let decode = |e| format!("invalid legacy record: controllers row: {e}");
+        let space: String = r.get(0).map_err(decode)?;
+        let watch: Option<i64> = r.get(1).map_err(decode)?;
+        let log_cursor: Option<i64> = r.get(2).map_err(decode)?;
+        let message_cursor: Option<i64> = r.get(3).map_err(decode)?;
+        if log_cursor.is_some() || message_cursor.is_some() {
+            summary.dropped_cursors.push(DroppedCursor {
+                tower_id: space.clone(),
+                log_cursor,
+                message_cursor,
+            });
+        }
+        let Some(watch) = watch else {
+            continue;
+        };
+        if watch < 0 {
             return Err(format!(
                 "invalid legacy record: controllers watch {watch} outside 0..={MAX_WATCH_SECONDS}"
             ));
         }
         if !tower_ids.contains(space.as_str()) {
-            return Err("invalid legacy record: controllers watch references unknown tower".into());
+            summary.skipped_watches.push(SkippedWatch {
+                tower_id: space,
+                watch_seconds: watch,
+            });
+            continue;
         }
+        let effective = if watch > MAX_WATCH_SECONDS {
+            summary.adjusted_watches.push(AdjustedWatch {
+                tower_id: space.clone(),
+                from_seconds: watch,
+                to_seconds: MAX_WATCH_SECONDS,
+            });
+            MAX_WATCH_SECONDS
+        } else {
+            watch
+        };
         tx.execute(
             "INSERT INTO controller_state (tower_id, watch_seconds, log_cursor) VALUES (?1, ?2, NULL)",
-            params![space, watch],
+            params![space, effective],
         )
         .map_err(sql_err("inserting watch setting"))?;
+        summary.imported.watches += 1;
     }
-    Ok(())
+    Ok(tower_ids)
 }
 
-fn copy_scratchpad(tx: &Connection, scratch: &Connection) -> Result<(), String> {
+fn copy_scratchpad(
+    tx: &Connection,
+    scratch: &Connection,
+    summary: &mut ImportSummary,
+) -> Result<(), String> {
     let mut select = scratch
         .prepare("SELECT id, space, text, at, standingRule, struck, reason, evidence FROM entries ORDER BY id")
         .map_err(sql_err("reading scratchpad entries"))?;
@@ -246,6 +479,7 @@ fn copy_scratchpad(tx: &Connection, scratch: &Connection) -> Result<(), String> 
                 r.get::<_, Option<String>>(7).map_err(decode)?,
             ])
             .map_err(|e| format!("SQL failure inserting scratchpad entry {id}: {e}"))?;
+        summary.imported.scratchpad_entries += 1;
         max_id = max_id.max(Some(id));
     }
     sync_sequence(
@@ -257,14 +491,66 @@ fn copy_scratchpad(tx: &Connection, scratch: &Connection) -> Result<(), String> 
     )
 }
 
-fn copy_plans(tx: &Connection, legacy: &Connection) -> Result<(), String> {
+enum SessionOwner {
+    Known(String),
+    Ambiguous,
+}
+
+/// Authoritative mapping from legacy `sessions.omp` (`core/store/tickets/session-rows.ts::identify`)
+/// to an imported tower id. Maps only when every matching `sessions` row identifies the same
+/// imported tower; conflicting or non-imported rows stay unowned.
+fn session_owners(
+    legacy: &Connection,
+    tower_ids: &HashSet<&str>,
+) -> Result<HashMap<String, SessionOwner>, String> {
+    let mut select = legacy
+        .prepare("SELECT key, omp FROM sessions WHERE omp IS NOT NULL")
+        .map_err(sql_err("reading sessions"))?;
+    let mut rows = select.query([]).map_err(sql_err("querying sessions"))?;
+    let mut owners: HashMap<String, SessionOwner> = HashMap::new();
+    while let Some(r) = rows.next().map_err(sql_err("reading sessions"))? {
+        let decode = |e| format!("invalid legacy record: session row: {e}");
+        let key: String = r.get(0).map_err(decode)?;
+        let omp: String = r.get(1).map_err(decode)?;
+        if is_blank(&omp) {
+            continue;
+        }
+        let candidate = key
+            .split_once('/')
+            .filter(|(space, rest)| {
+                !space.is_empty() && !rest.is_empty() && tower_ids.contains(*space)
+            })
+            .map(|(space, _)| space);
+        match (owners.get_mut(&omp), candidate) {
+            (None, Some(space)) => {
+                owners.insert(omp, SessionOwner::Known(space.to_owned()));
+            }
+            (None, None) => {
+                owners.insert(omp, SessionOwner::Ambiguous);
+            }
+            (Some(SessionOwner::Known(existing)), Some(space)) if existing == space => {}
+            (Some(entry), _) => {
+                *entry = SessionOwner::Ambiguous;
+            }
+        }
+    }
+    Ok(owners)
+}
+
+fn copy_plans(
+    tx: &Connection,
+    legacy: &Connection,
+    tower_ids: &HashSet<&str>,
+    summary: &mut ImportSummary,
+) -> Result<(), String> {
+    let owners = session_owners(legacy, tower_ids)?;
     let mut select = legacy
         .prepare("SELECT id, session, state, holds, doc FROM flight_plans ORDER BY id")
         .map_err(sql_err("reading flight_plans"))?;
     let mut insert = tx
         .prepare(
             "INSERT INTO flight_plans (id, omp_session_id, tower_id, flight_id, terminal_key, \
-             state, holds, doc) VALUES (?1, ?2, NULL, NULL, NULL, ?3, ?4, ?5)",
+             state, holds, doc) VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?5, ?6)",
         )
         .map_err(sql_err("preparing flight_plans insert"))?;
     let mut rows = select.query([]).map_err(sql_err("querying flight_plans"))?;
@@ -280,7 +566,22 @@ fn copy_plans(tx: &Connection, legacy: &Connection) -> Result<(), String> {
         max_id = max_id.max(Some(id));
         let invalid = |msg: &str| format!("invalid legacy record: flight plan {id} {msg}");
         let expected_state = match state.as_str() {
-            "active" | "held" => continue,
+            "active" => {
+                summary.skipped_plans.push(SkippedPlan {
+                    id,
+                    omp_session_id: session,
+                    state: PlanState::Active,
+                });
+                continue;
+            }
+            "held" => {
+                summary.skipped_plans.push(SkippedPlan {
+                    id,
+                    omp_session_id: session,
+                    state: PlanState::Held,
+                });
+                continue;
+            }
             "complete" => PlanState::Complete,
             "ended" => PlanState::Ended,
             _ => return Err(invalid("has unknown state")),
@@ -292,9 +593,20 @@ fn copy_plans(tx: &Connection, legacy: &Connection) -> Result<(), String> {
             return Err(invalid("has negative holds"));
         }
         let doc_json = transform_plan_doc(id, &session, expected_state, holds, &raw_doc)?;
+        let tower_id = match owners.get(session.as_str()) {
+            Some(SessionOwner::Known(tower)) => Some(tower.as_str()),
+            _ => None,
+        };
         insert
-            .execute(params![id, session, state, holds, doc_json])
+            .execute(params![id, session, tower_id, state, holds, doc_json])
             .map_err(|e| format!("SQL failure inserting flight plan {id}: {e}"))?;
+        summary.imported.plans += 1;
+        if tower_id.is_none() {
+            summary.unowned_plans.push(UnownedPlan {
+                id,
+                omp_session_id: session,
+            });
+        }
     }
     sync_sequence(
         tx,
@@ -313,8 +625,13 @@ fn transform_plan_doc(
     raw_doc: &str,
 ) -> Result<String, String> {
     let invalid = |msg: &str| format!("invalid legacy record: flight plan {id} {msg}");
-    let mut value: Value =
-        serde_json::from_str(raw_doc).map_err(|_| invalid("document is not valid JSON"))?;
+    let mut value: Value = serde_json::from_str(raw_doc).map_err(|e| {
+        invalid(&format!(
+            "document is not valid JSON at line {}, column {}",
+            e.line(),
+            e.column()
+        ))
+    })?;
     let root = value
         .as_object_mut()
         .ok_or_else(|| invalid("document must be an object"))?;
@@ -328,9 +645,12 @@ fn transform_plan_doc(
     root.insert("omp_session_id".to_owned(), doc_session);
 
     if let Some(steps) = root.get_mut("steps").and_then(Value::as_array_mut) {
-        for step in steps.iter_mut().filter_map(Value::as_object_mut) {
+        for (idx, step) in steps.iter_mut().enumerate() {
+            let Some(step) = step.as_object_mut() else {
+                continue;
+            };
             if step.contains_key("holds_at") {
-                return Err(invalid("step already has holds_at"));
+                return Err(invalid(&format!("step {idx} already has holds_at")));
             }
             if let Some(holds_at) = step.remove("holdsAt") {
                 step.insert("holds_at".to_owned(), holds_at);
@@ -348,8 +668,6 @@ fn transform_plan_doc(
     // Store the transformed Value so archival keys survive, while validating against typed `Plan`.
     let doc_json = serde_json::to_string(&value)
         .map_err(|e| format!("serialize transformed flight plan {id}: {e}"))?;
-    let parsed: Plan = serde_json::from_str(&doc_json)
-        .map_err(|_| invalid("document failed schema validation"))?;
 
     for (matches, field) in [
         (parsed.id == id, "id"),
