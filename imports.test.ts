@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 const ROOT = import.meta.dir;
-// `core/` imports neither; `program/` and `omp-session/` each import `core/` and never one another.
+// `core/` imports neither; `program/` and `omp-session/` each import `core/` and never one another; `client/` imports none of them or `server/`.
 const FORBIDDEN: Record<string, string[]> = {
 	core: ["program", "omp-session"],
 	program: ["omp-session"],
@@ -13,7 +13,7 @@ const FORBIDDEN: Record<string, string[]> = {
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']*)["']/g;
 
 describe("import boundaries", () => {
-	test("non-test sources of core, program and omp-session never import a folder they must not", () => {
+	test("non-test sources of core, program, omp-session and client never import a folder they must not", () => {
 		const crossings: string[] = [];
 		for (const [folder, forbidden] of Object.entries(FORBIDDEN)) {
 			for (const entry of fs.readdirSync(path.join(ROOT, folder), { recursive: true, withFileTypes: true })) {

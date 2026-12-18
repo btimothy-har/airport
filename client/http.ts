@@ -23,10 +23,12 @@ export interface ClientOptions {
 	/** Optional fetch override (defaults to `globalThis.fetch`). */
 	fetch?: FetchLike;
 }
+export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
+
 export interface RequestOptions {
 	method: string;
 	path: string;
-	query?: Record<string, string | number | boolean | undefined>;
+	query?: Record<string, QueryValue>;
 	body?: unknown;
 	auth?: boolean;
 	errorClass?: ClientErrorConstructor;
@@ -51,11 +53,16 @@ export function encodeSegment(value: string | number): string {
 	return encodeURIComponent(String(value));
 }
 
-export function buildQuery(params?: Record<string, string | number | boolean | undefined>): string {
+export function buildQuery(params?: Record<string, QueryValue>): string {
 	if (!params) return "";
 	const search = new URLSearchParams();
 	for (const [key, value] of Object.entries(params)) {
-		if (value !== undefined) search.set(key, String(value));
+		if (value === undefined) continue;
+		if (Array.isArray(value)) {
+			for (const item of value) search.append(key, String(item));
+		} else {
+			search.set(key, String(value));
+		}
 	}
 	const str = search.toString();
 	return str ? `?${str}` : "";
