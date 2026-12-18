@@ -427,7 +427,7 @@ mod tests {
             PlanAct::End {
                 id: "build".into(),
                 result: "done".into(),
-                commits: vec!["c1".into()],
+                commits: vec![PlanText("c1".into())],
             },
             PlanActor::Pilot,
             102,

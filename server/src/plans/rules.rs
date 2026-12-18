@@ -251,7 +251,7 @@ fn push_log(
     plan: &mut Plan,
     at: i64,
     who: PlanActor,
-    what: &str,
+    what: PlanLogWhat,
     step: Option<String>,
     text: String,
 ) {
@@ -259,7 +259,7 @@ fn push_log(
         seq: (plan.log.len() as i64) + 1,
         at,
         who,
-        what: what.to_string(),
+        what,
         step,
         text,
     });
@@ -344,7 +344,7 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
         seq: 1,
         at,
         who: PlanActor::Pilot,
-        what: "filed".into(),
+        what: PlanLogWhat::Filed,
         step: None,
         text: headline(&objectives[0].0),
     }];
@@ -387,9 +387,7 @@ fn check_act_lengths(act: &PlanAct) -> Result<(), StoreError> {
         } => {
             check_len(id, "id")?;
             check_len(result, "result")?;
-            for c in commits {
-                check_len(c, "commits")?;
-            }
+            check_texts_len(commits, "commits")?;
         }
         PlanAct::Add {
             step,
@@ -517,7 +515,7 @@ pub fn apply_act(
             } else {
                 None
             };
-            push_log(&mut next, at, by, "started", Some(id), log_text);
+            push_log(&mut next, at, by, PlanLogWhat::Started, Some(id), log_text);
         }
 
         PlanAct::End {
@@ -532,7 +530,7 @@ pub fn apply_act(
             if result.trim().is_empty() {
                 return Err(StoreError::BadRequest("end needs result".into()));
             }
-            let commits = filled_strings(commits);
+            let commits = filled_strings(commits.into_iter().map(|c| c.0).collect());
             let kind = next.steps[idx].kind;
             if kind == PlanStepKind::Build && commits.is_empty() {
                 return Err(StoreError::BadRequest(
@@ -562,11 +560,11 @@ pub fn apply_act(
                     commands: Vec::new(),
                     checker: None,
                 });
-                push_log(&mut next, at, by, "checking", Some(id), result);
+                push_log(&mut next, at, by, PlanLogWhat::Checking, Some(id), result);
             } else {
                 step.state = PlanStepState::Completed;
                 step.finished = Some(at);
-                push_log(&mut next, at, by, "completed", Some(id), result);
+                push_log(&mut next, at, by, PlanLogWhat::Completed, Some(id), result);
             }
         }
 
@@ -599,7 +597,7 @@ pub fn apply_act(
                     check.n
                 )));
             }
-            let corrections = filled_texts(corrections);
+            let corrections = filled_strings(corrections);
             let checker = opt_non_blank(Some(checker));
             let consumes_try = commands.iter().any(|c| c.exit_code != 0)
                 || findings.is_empty()
@@ -635,7 +633,7 @@ pub fn apply_act(
                                 None,
                                 at,
                             );
-                            push_log(&mut next, at, by, "held", Some(id), explanation);
+                            push_log(&mut next, at, by, PlanLogWhat::Held, Some(id), explanation);
                         }
                     } else {
                         push_log(&mut next, at, by, "failed", Some(id), explanation);
@@ -708,7 +706,7 @@ pub fn apply_act(
             if !ends_in_review(&next.steps) {
                 return Err(not_ending_in_review(&next.steps));
             }
-            push_log(&mut next, at, by, "moved", Some(id), reason);
+            push_log(&mut next, at, by, PlanLogWhat::Moved, Some(id), reason);
         }
 
         PlanAct::Drop { id, reason } => {
@@ -746,7 +744,7 @@ pub fn apply_act(
                 next.steps[idx].state = PlanStepState::Dropped;
                 next.steps[idx].dropped = Some(reason.clone());
                 next.steps[idx].finished = Some(at);
-                push_log(&mut next, at, by, "dropped", Some(id), reason);
+                push_log(&mut next, at, by, PlanLogWhat::Dropped, Some(id), reason);
             } else {
                 hold_plan(
                     &mut next,
@@ -756,7 +754,7 @@ pub fn apply_act(
                     None,
                     at,
                 );
-                push_log(&mut next, at, by, "asked", Some(id), reason);
+                push_log(&mut next, at, by, PlanLogWhat::Asked, Some(id), reason);
             }
         }
 
@@ -782,7 +780,7 @@ pub fn apply_act(
             }
             if next.steps[idx].state == PlanStepState::Planned {
                 next.steps[idx].criteria = criteria;
-                push_log(&mut next, at, by, "changed", Some(id), reason);
+                push_log(&mut next, at, by, PlanLogWhat::Changed, Some(id), reason);
             } else {
                 hold_plan(
                     &mut next,
@@ -792,7 +790,7 @@ pub fn apply_act(
                     Some(criteria),
                     at,
                 );
-                push_log(&mut next, at, by, "asked", Some(id), reason);
+                push_log(&mut next, at, by, PlanLogWhat::Asked, Some(id), reason);
             }
         }
 
@@ -819,7 +817,7 @@ pub fn apply_act(
                 Some(objectives),
                 at,
             );
-            push_log(&mut next, at, by, "asked", None, reason);
+            push_log(&mut next, at, by, PlanLogWhat::Asked, None, reason);
         }
 
         PlanAct::Answer {
@@ -886,9 +884,9 @@ pub fn apply_act(
             next.state = PlanState::Active;
             next.hold = None;
             let what = match action {
-                PlanAnswerAction::Continue => "continued",
-                PlanAnswerAction::Approve => "approved",
-                PlanAnswerAction::Refuse => "refused",
+                PlanAnswerAction::Continue => PlanLogWhat::Continued,
+                PlanAnswerAction::Approve => PlanLogWhat::Approved,
+                PlanAnswerAction::Refuse => PlanLogWhat::Refused,
             };
             push_log(&mut next, at, by, what, asked.step, words);
         }
@@ -904,7 +902,7 @@ pub fn apply_act(
             });
             next.closed = Some(at);
             next.hold = None;
-            push_log(&mut next, at, by, "stopped", None, reason);
+            push_log(&mut next, at, by, PlanLogWhat::Stopped, None, reason);
         }
     }
 
