@@ -29,6 +29,9 @@ test("renders only https markdown and bare links as anchors", () => {
 	);
 	expect(out).toContain('<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">ok</a>');
 	expect(out).toContain('<a href="https://example.com/b" target="_blank" rel="noopener noreferrer">https://example.com/b</a>.');
+	expect(out).toContain("[bad](javascript:alert(1))");
+	expect(out).toContain("[http](http://example.com)");
+	expect(out).toContain("[file](file:///etc/hosts)");
 	expect(out.match(/<a\b/g)?.length).toBe(2);
 });
 

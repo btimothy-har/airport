@@ -115,4 +115,48 @@ describe("createEventBus", () => {
 		expect(fetches).toBe(1);
 		bus.stop();
 	});
+
+	test("resync SSE frame triggers onResync on both leader and follower", async () => {
+		const hub = createHub(), stream = sseStream();
+		let resyncA = 0, resyncB = 0;
+		const events: ServerEvent[] = [];
+		const fetchImpl = (async () => stream.response) as unknown as typeof fetch;
+		const a = createEventBus({ ...TIMERS, tabId: "tab-a", createChannel: hub, fetchImpl, onEvent: (e) => events.push(e), onStatus: () => {}, onResync: () => resyncA++ });
+		const b = createEventBus({ ...TIMERS, tabId: "tab-b", createChannel: hub, fetchImpl, onEvent: (e) => events.push(e), onStatus: () => {}, onResync: () => resyncB++ });
+		a.start(); b.start();
+		await waitFor(() => a.isLeader() || b.isLeader());
+		const resyncEv: ServerEvent = { id: 20, at: 1700000020, type: "resync", tower_id: null, data: { reason: "history_pruned", latest_id: 20 } };
+		stream.push(frame(resyncEv));
+		await waitFor(() => resyncA === 1 && resyncB === 1);
+		expect(events).toEqual([]);
+		a.stop(); b.stop();
+	});
+
+	test("default reconnect backoff starts at 500ms, doubles, and caps at 4000ms", async () => {
+		const delays: number[] = [];
+		const origSetTimeout = globalThis.setTimeout;
+		const done = Promise.withResolvers<void>();
+		let attempts = 0;
+		const bus = createEventBus({
+			createChannel: () => null,
+			fetchImpl: (async () => {
+				if (++attempts <= 5) throw new Error("offline");
+				done.resolve();
+				return sseStream().response;
+			}) as unknown as typeof fetch,
+			onEvent: () => {}, onStatus: () => {}, onResync: () => {},
+		});
+		globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+			delays.push(ms ?? 0);
+			return origSetTimeout(fn, 0);
+		}) as typeof setTimeout;
+		try {
+			bus.start();
+			await done.promise;
+			expect(delays).toEqual([500, 1000, 2000, 4000, 4000]);
+		} finally {
+			bus.stop();
+			globalThis.setTimeout = origSetTimeout;
+		}
+	});
 });
