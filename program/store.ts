@@ -75,6 +75,12 @@ export interface ProgramStore {
 		act: { action: "continue" | "approve" | "refuse"; words: string; holds: number },
 		now: number,
 	): Promise<{ plan: Plan } | { why: string }>;
+	actOnPlanAsPerson(
+		space: string,
+		ompSessionId: string,
+		act: { do: "answer"; action: "continue" | "refuse"; words: string; holds: number } | { do: "stop"; reason: string },
+		now: number,
+	): Promise<{ plan: Plan } | { why: string }>;
 
 	// Scratchpad
 	allScratchpad(space: string): Promise<ScratchpadEntry[]>;
@@ -331,6 +337,10 @@ function localStore(home: string): ProgramStore {
 
 		async actOnPlan(_space, ompSessionId, act, now) {
 			return tickets().plans.act(ompSessionId, { do: "answer", action: act.action, words: act.words, holds: act.holds }, "controller", now);
+		},
+
+		async actOnPlanAsPerson() {
+			throw new AirportError("flightplan resume and stop run through the airport program only in server mode");
 		},
 
 		async allScratchpad(space) {

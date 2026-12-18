@@ -2,6 +2,7 @@ import { sessionName } from "../../core/store/tickets/names.ts";
 import { DeliveryError } from "../../core/store/deliveries.ts";
 import { isOpen, nextText } from "../../core/store/plans.ts";
 import { type Context } from "../../core/host/run.ts";
+import { serverConfigOf } from "../../core/host/server-env.ts";
 import { type Tower, AirportError } from "../../core/store/store.ts";
 import { CONTROLLER_SENDER, continuedText, planShowText } from "../../core/format/text.ts";
 import type { ProgramStore } from "../store.ts";
@@ -34,4 +35,22 @@ export async function flightplan(ctx: Context, tower: Tower, store: ProgramStore
 		told = `answered, but flight ${id} did not take the message: tell it with flight send`;
 	}
 	return ask.op === "continue" ? `${told}\n${continuedText(answered.plan, plan.hold!.step!)}` : told;
+}
+
+export type PersonPlanAsk = { op: "resume"; session: string; holds: number; words: string } | { op: "stop"; session: string; reason: string };
+
+export async function flightplanPerson(ctx: Context, store: ProgramStore, space: string, ask: PersonPlanAsk): Promise<string> {
+	if (!serverConfigOf(ctx.env)) throw new AirportError("flightplan resume and stop run through the airport program only in server mode");
+	if (ask.op === "resume") {
+		const plan = await store.currentPlan(space, ask.session);
+		if (!isOpen(plan)) throw new AirportError("no open flight plan");
+		if (plan.state !== "held" || !plan.hold) throw new AirportError("the flight plan is not held");
+		const action = plan.hold.reason === "failed" ? "continue" : "refuse";
+		const answered = await store.actOnPlanAsPerson(space, ask.session, { do: "answer", action, words: ask.words, holds: ask.holds }, ctx.now());
+		if ("why" in answered) throw new AirportError(answered.why);
+		return nextText(answered.plan);
+	}
+	const stopped = await store.actOnPlanAsPerson(space, ask.session, { do: "stop", reason: ask.reason }, ctx.now());
+	if ("why" in stopped) throw new AirportError(stopped.why);
+	return "ended";
 }

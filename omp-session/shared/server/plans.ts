@@ -1,21 +1,47 @@
-/** Server implementation of the `plans` domain (stubbed until Part 2). */
-import type { AirportClient } from "../../../client/index.ts";
+/** Server implementation of the `plans` domain. */
+import { type AirportClient, ClientError } from "../../../client/index.ts";
+import { scrub } from "../../../core/format/text.ts";
 import { PlanError } from "../../../core/store/plan-store.ts";
+import { actOnServerPlan, toPlan } from "../../../core/store/server-map.ts";
 import type { SessionStore } from "../store.ts";
-import { notPorted } from "./index.ts";
+import { fixedServerErrorMessage } from "./index.ts";
 
 type PlansDomain = Pick<SessionStore, "planCurrent" | "planFile" | "planAct">;
 
-export function serverPlans(_client: AirportClient): PlansDomain {
+function throwPlanError(error: unknown): never {
+	if (error instanceof ClientError) throw new PlanError(fixedServerErrorMessage(error));
+	throw error;
+}
+
+export function serverPlans(client: AirportClient): PlansDomain {
 	return {
-		async planCurrent() {
-			notPorted("plans", PlanError);
+		async planCurrent(_space, ompSessionId) {
+			try {
+				const plan = await client.plans.getBySession(ompSessionId);
+				return plan ? toPlan(plan) : undefined;
+			} catch (error) {
+				throwPlanError(error);
+			}
 		},
-		async planFile() {
-			notPorted("plans", PlanError);
+		async planFile(_space, ompSessionId, input, _now) {
+			try {
+				const created = await client.plans.create({
+					omp_session_id: ompSessionId,
+					objectives: input.objectives,
+					tickets: input.tickets,
+					base: input.base,
+					steps: input.steps,
+				});
+				return { plan: toPlan(created) };
+			} catch (error) {
+				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
+					return { why: scrub(error.message) };
+				}
+				throwPlanError(error);
+			}
 		},
-		async planAct() {
-			notPorted("plans", PlanError);
+		planAct(_space, ompSessionId, act, who, _now) {
+			return actOnServerPlan(client, ompSessionId, who, act, { onError: throwPlanError });
 		},
 	};
 }

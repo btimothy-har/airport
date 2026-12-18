@@ -8,13 +8,15 @@ import { tick } from "../tower/tick.ts";
 import type { Interactive } from "../tower/types.ts";
 import { type Build, buildText, readBuild } from "../../core/host/build.ts";
 import { install } from "../install/install.ts";
-import { type PlanAsk } from "../flights/flightplan.ts";
+import { flightplanPerson, type PersonPlanAsk, type PlanAsk } from "../flights/flightplan.ts";
 import { refuseAsAgent, refuseChangeInAgentShell, refuseFromFlight, refuseInAgentShell, refuseInSession, refuseOutsideSession } from "../flights/guards.ts";
 import { type Args, runOp } from "../flights/ops.ts";
 import { listTickets, showScratchpad, showTicket } from "../flights/ticket-views.ts";
 import { park } from "../tower/park.ts";
-import { type Run, spawnRun } from "../../core/host/run.ts";
+import { type Run, spaceOf, spawnRun } from "../../core/host/run.ts";
+import { PlanError } from "../../core/store/plan-store.ts";
 import { AirportError, airportHome, type NewFlight } from "../../core/store/store.ts";
+import { openProgramStore } from "../store.ts";
 import { upgrade } from "../install/upgrade.ts";
 
 const FLIGHT_COMMANDS = ["new", "start", "assign", "send", "close", "status", "sessions", "flightplan"];
@@ -143,6 +145,28 @@ export async function main(
 		} else if (command === "scratchpad") {
 			refuseAsAgent(ctx, "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own");
 			io.out(await showScratchpad(ctx, optionOf(argv, "--space", 1), argv.includes("--struck"), io.columns));
+		} else if (command === "flightplan" && (argv[1] === "resume" || argv[1] === "stop")) {
+			refuseChangeInAgentShell("flightplan", ctx);
+			let ask: PersonPlanAsk;
+			if (argv[1] === "resume") {
+				const [, session, count, ...words] = argv.slice(1);
+				if (!session || !/^[1-9]\d*$/.test(count ?? "")) throw new AirportError("flightplan resume needs <session> <holds> [words...]");
+				ask = { op: "resume", session, holds: Number(count), words: words.join(" ") };
+			} else {
+				const [, session, ...words] = argv.slice(1);
+				const reason = words.join(" ");
+				if (!session || reason.trim() === "") throw new AirportError("flightplan stop needs <session> <reason...>");
+				ask = { op: "stop", session, reason };
+			}
+			const space = await spaceOf(ctx);
+			const store = openProgramStore(ctx);
+			try {
+				io.out(await flightplanPerson(ctx, store, space, ask));
+			} catch (error) {
+				throw error instanceof PlanError ? new AirportError(error.message) : error;
+			} finally {
+				store.dispose();
+			}
 		} else if (FLIGHT_COMMANDS.includes(command)) {
 			refuseFromFlight(command, ctx);
 			// A guard against mistakes and against a subagent's shell, not a barrier: it rests on OMPCODE, which a session can unset.

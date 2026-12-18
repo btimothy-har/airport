@@ -10,7 +10,8 @@ import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER } from "../../flight/checker.ts";
-import flightplanEntry, { flightplanEngine } from "../../flight/index.ts";
+import flightplanEntry, { flightplanEngine, sessionPlans } from "../../flight/index.ts";
+import { localSessionStore } from "../../shared/store.ts";
 import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 import type { ToolOut } from "../../flight/util.ts";
 
@@ -108,10 +109,11 @@ function world(steps?: NewStep[], objective = OBJECTIVE) {
 	stores.push(tickets);
 	const plans = tickets.plans;
 	if (steps !== undefined) plans.file(SESSION, { objectives: [objective], tickets: [1], base: "main", steps: [...steps, REVIEW] }, FILED);
-
+	const localStore = localSessionStore(dir);
+	stores.push(localStore as unknown as Tickets);
 	const pi = fakePi();
 	const shown: (Plan | undefined)[] = [];
-	flightplanEngine(pi.api, { plans: () => plans, kinds: loadKinds(KINDS_DIR), now: () => NOW, show: async (_ctx, read) => void shown.push(read()) });
+	flightplanEngine(pi.api, { plans: () => sessionPlans(localStore, "sp"), kinds: loadKinds(KINDS_DIR), now: () => NOW, show: async (_ctx, read) => void shown.push(await read()) });
 
 	const widgets: (string[] | undefined)[] = [];
 	const notices: { text: string; level: string }[] = [];

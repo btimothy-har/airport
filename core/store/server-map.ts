@@ -1,9 +1,13 @@
 import * as path from "node:path";
 import {
+	type AirportClient,
 	ClientError,
 	type FlightRecord,
 	type ListedTicket as ServerListedTicket,
 	type Plan as ServerPlan,
+	type PlanAct as ServerPlanAct,
+	type PlanActor,
+	type ScratchpadEntry as ServerScratchpadEntry,
 	type SessionRecord,
 	type Ticket as ServerTicket,
 	type TicketState as ServerTicketState,
@@ -11,7 +15,9 @@ import {
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
-import type { Plan } from "./plans.ts";
+import { scrub } from "../format/text.ts";
+import type { Act as PlanAct, Plan } from "./plans.ts";
+import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import { isControllerName } from "./tickets/names.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
@@ -272,6 +278,76 @@ export function toPlan(p: ServerPlan): Plan {
 			text: entry.text,
 		})),
 	};
+}
+
+export function toScratchpadEntry(entry: ServerScratchpadEntry): ScratchpadEntry {
+	return {
+		id: entry.id,
+		space: entry.tower_id,
+		text: entry.text,
+		at: entry.at,
+		standingRule: entry.standing_rule,
+		struck: entry.struck_at ?? null,
+		reason: entry.reason ?? null,
+		evidence: entry.evidence ?? null,
+	};
+}
+
+export function fromPlanAct(act: PlanAct): ServerPlanAct {
+	switch (act.do) {
+		case "start":
+			return { op: "start", id: act.id, spec: act.spec };
+		case "end":
+			return { op: "end", id: act.id, result: act.result, commits: act.commits };
+		case "add":
+			return { op: "add", step: act.step, after: act.after, reason: act.reason };
+		case "move":
+			return { op: "move", id: act.id, after: act.after, reason: act.reason };
+		case "drop":
+			return { op: "drop", id: act.id, reason: act.reason };
+		case "criteria":
+			return { op: "criteria", id: act.id, criteria: act.criteria, reason: act.reason };
+		case "objective":
+			return { op: "objective", objectives: act.objectives, reason: act.reason };
+		case "verdict":
+			return {
+				op: "verdict",
+				id: act.id,
+				n: act.n,
+				verdict: act.verdict,
+				explanation: act.explanation,
+				findings: act.findings,
+				corrections: act.corrections,
+				checker: act.checker,
+			};
+		case "answer":
+			return { op: "answer", action: act.action, words: act.words, holds: act.holds };
+		case "stop":
+			return { op: "stop", reason: act.reason };
+		case "file":
+			throw new AirportError("file is not a plan act");
+	}
+}
+
+/** Looks up the plan for `ompSessionId` (optionally through a tower-scoped `lookup` client), applies `act` as `by`, and maps 400/409 refusals to a scrubbed `{ why }`. */
+export async function actOnServerPlan(
+	client: AirportClient,
+	ompSessionId: string,
+	by: PlanActor,
+	act: PlanAct,
+	options: { lookup?: AirportClient; onError: (error: unknown) => never },
+): Promise<{ plan: Plan } | { why: string }> {
+	try {
+		const existing = await (options.lookup ?? client).plans.getBySession(ompSessionId);
+		if (!existing) return { why: "no open flight plan; file one" };
+		const updated = await client.plans.act(existing.id, { by, act: fromPlanAct(act) });
+		return { plan: toPlan(updated) };
+	} catch (error) {
+		if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
+			return { why: scrub(error.message) };
+		}
+		options.onError(error);
+	}
 }
 
 /** Maps a server controller-news ticket update to a local `LogEntry` with its id. */
