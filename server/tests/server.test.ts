@@ -446,13 +446,7 @@ describe("airport HTTP server", () => {
 			["DELETE", "/api/v1/tickets/1/assignment"],
 			["GET", "/api/v1/labels"],
 			["PATCH", "/api/v1/labels/bug"],
-			// Message Board
-			["GET", "/api/v1/towers/t1/message-board/topics"],
-			["POST", "/api/v1/towers/t1/message-board/topics"],
-			["GET", "/api/v1/message-board/topics/1"],
-			["POST", "/api/v1/message-board/topics/1/posts"],
-			["POST", "/api/v1/message-board/topics/1/subscribe"],
-			["DELETE", "/api/v1/message-board/topics/1/subscribe"],
+
 			// Flights, Sessions, Tower & Controller State
 			["PATCH", "/api/v1/towers/t1"],
 			["GET", "/api/v1/towers/t1/flights"],
