@@ -226,6 +226,13 @@ describe("agents flights endpoints", () => {
 			["path/body id mismatch", "falcon-10", sampleFlight("heron-20")],
 			["blank title", "falcon-10", sampleFlight("falcon-10", { title: "   " })],
 			["blank terminal", "falcon-10", sampleFlight("falcon-10", { terminal: "" })],
+			[
+				"blank copy.base",
+				"falcon-10",
+				sampleFlight("falcon-10", {
+					copy: { path: "/tmp/wt/f", branch: "wt/f", base: "   ", custom: null },
+				}),
+			],
 		];
 		for (const [label, pathId, body] of badCases) {
 			const res = await fetch(`${url}/api/v1/towers/t1/flights/${pathId}`, {
@@ -252,7 +259,8 @@ describe("agents flights endpoints", () => {
 describe("agents sessions endpoints", () => {
 	test("sessions enforce newest-first order, re-register reset, literal prefix matching, terminal-matched PATCH, and forget", async () => {
 		const home = mkHome();
-		const { url, auth } = await startServer(home);
+		const first = await startServer(home);
+		const { url, auth } = first;
 		await createTower(url, auth, "t1");
 
 		const register = async (key: string, terminal: string) => {
@@ -306,8 +314,16 @@ describe("agents sessions endpoints", () => {
 		});
 		expect(wrongTerm.status).toBe(404);
 
-		// Re-registering s1 clears fields and moves it to the front (newest registered first).
-		await register("t1/fix_build@s1", "s1");
+		// Set fields on s1, then re-register s1 to verify fields clear and s1 moves to the front.
+		const encKey1 = encodeURIComponent("t1/fix_build@s1");
+		const setS1 = await fetch(`${url}/api/v1/towers/t1/sessions/${encKey1}`, {
+			method: "PATCH",
+			headers: { ...auth, "content-type": "application/json" },
+			body: JSON.stringify({ terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" }),
+		});
+		expect(setS1.status).toBe(200);
+		const rereg = await register("t1/fix_build@s1", "s1");
+		expect(rereg).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: null, omp_session_id: null });
 
 		// Literal `_` prefix does not match `fixXbuild`.
 		const filtered = await fetch(
@@ -315,11 +331,13 @@ describe("agents sessions endpoints", () => {
 			{ headers: auth },
 		);
 		expect(filtered.status).toBe(200);
-		expect(((await filtered.json()) as SessionListResponse).sessions.map((s) => s.key)).toEqual([
+		const filteredRows = ((await filtered.json()) as SessionListResponse).sessions;
+		expect(filteredRows.map((s) => s.key)).toEqual([
 			"t1/fix_build@s1",
 			"t1/fix_build@s3",
 			"t1/fix_build@s2",
 		]);
+		expect(filteredRows[0]).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: null, omp_session_id: null });
 
 		// Forget removes only matching literal prefix.
 		const forgot = await fetch(
@@ -334,9 +352,37 @@ describe("agents sessions endpoints", () => {
 			"t1/fixXbuild@s5",
 		]);
 
-		// Missing prefix on DELETE returns 400.
-		const badDel = await fetch(`${url}/api/v1/towers/t1/sessions`, { method: "DELETE", headers: auth });
-		expect(badDel.status).toBe(400);
+		// Validation and not-found guards: missing prefix, blank register/update fields, missing tower.
+		expect((await fetch(`${url}/api/v1/towers/t1/sessions`, { method: "DELETE", headers: auth })).status).toBe(400);
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/t1/sessions`, {
+					method: "POST",
+					headers: { ...auth, "content-type": "application/json" },
+					body: JSON.stringify({ key: "   ", terminal: "s9" }),
+				})
+			).status,
+		).toBe(400);
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/fixXbuild@s5")}`, {
+					method: "PATCH",
+					headers: { ...auth, "content-type": "application/json" },
+					body: JSON.stringify({ terminal: "s5", worktree: "   " }),
+				})
+			).status,
+		).toBe(400);
+		expect((await fetch(`${url}/api/v1/towers/missing/sessions`, { headers: auth })).status).toBe(404);
+
+		// Sessions persist across SIGKILL and restart.
+		first.proc.kill("SIGKILL");
+		await first.proc.exited;
+		const second = await startServer(home);
+		const after = await fetch(`${second.url}/api/v1/towers/t1/sessions`, { headers: second.auth });
+		expect(after.status).toBe(200);
+		expect(((await after.json()) as SessionListResponse).sessions.map((s) => s.key)).toEqual([
+			"t1/fixXbuild@s5",
+		]);
 	});
 });
 

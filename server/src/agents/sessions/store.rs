@@ -1,22 +1,11 @@
 use crate::agents::sessions::contract::{
     RegisterSessionRequest, SessionRecord, UpdateSessionRequest,
 };
+use crate::agents::tower_exists;
 use crate::store::{Store, StoreError};
-use rusqlite::{OptionalExtension, params};
-
+use rusqlite::params;
 fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
-}
-
-fn tower_exists(conn: &rusqlite::Connection, tower_id: &str) -> Result<bool, StoreError> {
-    conn.query_row(
-        "SELECT 1 FROM towers WHERE id = ?1",
-        params![tower_id],
-        |r| r.get::<_, i64>(0),
-    )
-    .optional()
-    .map(|v| v.is_some())
-    .map_err(internal)
 }
 
 fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
@@ -37,33 +26,18 @@ pub fn list_sessions(
         if !tower_exists(conn, tower_id)? {
             return Ok(None);
         }
-        let rows = match prefix.filter(|p| !p.is_empty()) {
-            Some(p) => {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT key, terminal, worktree, omp_session_id
-                         FROM sessions WHERE tower_id = ?1 AND instr(key, ?2) = 1
-                         ORDER BY rowid DESC",
-                    )
-                    .map_err(internal)?;
-                stmt.query_map(params![tower_id, p], row_to_session)
-                    .map_err(internal)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(internal)?
-            }
-            None => {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT key, terminal, worktree, omp_session_id
-                         FROM sessions WHERE tower_id = ?1 ORDER BY rowid DESC",
-                    )
-                    .map_err(internal)?;
-                stmt.query_map(params![tower_id], row_to_session)
-                    .map_err(internal)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(internal)?
-            }
-        };
+        let mut stmt = conn
+            .prepare(
+                "SELECT key, terminal, worktree, omp_session_id
+                 FROM sessions WHERE tower_id = ?1 AND instr(key, ?2) = 1
+                 ORDER BY rowid DESC",
+            )
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![tower_id, prefix.unwrap_or("")], row_to_session)
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
         Ok(Some(rows))
     })
 }

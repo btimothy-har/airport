@@ -1,9 +1,10 @@
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
+use crate::agents::tower_exists;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, now_ms};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use tokio::sync::broadcast;
 
 const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
@@ -73,17 +74,6 @@ fn row_to_flight(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRecord> {
         launched: r.get(6)?,
         copy,
     })
-}
-
-fn tower_exists(conn: &rusqlite::Connection, tower_id: &str) -> Result<bool, StoreError> {
-    conn.query_row(
-        "SELECT 1 FROM towers WHERE id = ?1",
-        params![tower_id],
-        |r| r.get::<_, i64>(0),
-    )
-    .optional()
-    .map(|v| v.is_some())
-    .map_err(internal)
 }
 
 pub fn list_flights(

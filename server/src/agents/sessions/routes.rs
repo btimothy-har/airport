@@ -32,22 +32,15 @@ pub fn routes() -> Router<AppState> {
             post(not_implemented),
         )
 }
-
 #[derive(Deserialize)]
-pub struct ListSessionsQuery {
+pub struct SessionsPrefixQuery {
     prefix: Option<String>,
 }
-
-#[derive(Deserialize)]
-pub struct ForgetSessionsQuery {
-    prefix: Option<String>,
-}
-
 pub async fn list_sessions(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(tower_id): Path<String>,
-    Query(query): Query<ListSessionsQuery>,
+    Query(query): Query<SessionsPrefixQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
@@ -96,7 +89,7 @@ pub async fn forget_sessions(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(tower_id): Path<String>,
-    Query(query): Query<ForgetSessionsQuery>,
+    Query(query): Query<SessionsPrefixQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;

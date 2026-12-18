@@ -4,7 +4,9 @@ pub mod towers;
 
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::store::StoreError;
 use axum::{http::StatusCode, response::Response};
+use rusqlite::{OptionalExtension, params};
 
 pub const AGENTS_DDL: &str = "
 ALTER TABLE towers ADD COLUMN space_folder TEXT;
