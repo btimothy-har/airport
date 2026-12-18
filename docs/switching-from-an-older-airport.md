@@ -37,7 +37,7 @@ LEGACY_HOME="$(sed -n "s/.*AIRPORT_HOME='\([^']*\)'.*/\1/p" ~/.config/herdr-app/
 echo "$LEGACY_HOME"
 ```
 
-Write down the version and the `export` line if your older airport is a separate installation (you will need them if you go back in step 5).
+Write down the version and the `export` line if your older airport is a separate installation (you will need them if you go back in step 5). If `echo "$LEGACY_HOME"` prints nothing, or prints a folder that has no `airport.db`, read the `AIRPORT_HOME` path from the `grep` line by eye and set `LEGACY_HOME` by hand; stop if there is no `airport.db` in that folder.
 
 4. Check that zero tickets are claimed across the entire older database (read-only):
 
@@ -150,10 +150,13 @@ NEW_HOME="$HOME/.local/state/airport-next"
 [ "$NEW_HOME" != "$LEGACY_HOME" ] && [ "$(cd "$NEW_HOME" 2>/dev/null && pwd -P)" != "$(cd "$LEGACY_HOME" && pwd -P)" ] || echo "SAME FOLDER: stop"
 AIRPORT_HOME="$NEW_HOME" make airport SERVER=1
 ```
+If the check line prints `SAME FOLDER: stop`, do **not** run the `make airport SERVER=1` line below it—pick a different `NEW_HOME` that is distinct from `$LEGACY_HOME` first.
 
 **Expected:**
 - Prints `Installed the airport dev (<commit>) into <herdr home>/airport (<n> files).`
 - Prints `Mode: server (<server home>/server.url).`
+- Prints `State folder: <absolute path>.` matching the folder you passed (`$LEGACY_HOME` for Case (i), `$NEW_HOME` for Case (ii)).
+- **In Case (ii),** prints before `State folder:`: `State folder changed: was <old>, now <new>: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=<old> to keep it.` (with `<old>` = `$LEGACY_HOME`, `<new>` = `$NEW_HOME`). **In Case (i),** this `State folder changed:` line must **not** appear.
 - Prints ``Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again …`` (when this Herdr home already had an airport).
 - Lays the server binary at `<herdr home>/airport/bin/airport-server`.
 - If the install prints `… is not a link` or `… a link to <other>: left as it is; this airport runs as <wrapper>`, bare `airport` on your `PATH` is not this airport—always run `~/.config/herdr-app/airport/airport` by its full path below.
@@ -176,7 +179,7 @@ ls -l "$(dirname "$(sed -n "s/.*AIRPORT_SERVER_URL_FILE='\([^']*\)'.*/\1/p" ~/.c
 - `grep` prints one `export ...` line containing `AIRPORT_HOME='<the folder you chose>'` and `AIRPORT_SERVER_URL_FILE='<server home>/server.url'`.
 - `ls -l` shows `airport.db` with a timestamp matching your `migrate` run. **If the file is missing, stop:** do not run `serve`, which would create a new empty database on the wrong server home.
 
-(Later, re-run the install with the same folder: `AIRPORT_HOME="<the folder you chose>" make airport` keeps server mode without rebuilding the Rust binary and prints `Mode: server (kept; the server binary was not rebuilt).`. `AIRPORT_HOME="<the folder you chose>" make airport SERVER=1` replaces `bin/airport-server` and prints `Replaced bin/airport-server: a running server keeps the old build until restarted …`. Without `AIRPORT_HOME`, the install falls back to the default state folder and does not warn.)
+(Later, re-run the install with the same folder: `AIRPORT_HOME="<the folder you chose>" make airport` keeps server mode without rebuilding the Rust binary and prints `Mode: server (kept; the server binary was not rebuilt).` and `State folder: <your folder>.` with no `State folder changed:` line. `AIRPORT_HOME="<the folder you chose>" make airport SERVER=1` replaces `bin/airport-server` and prints `Replaced bin/airport-server: a running server keeps the old build until restarted …`. Without `AIRPORT_HOME`, the install falls back to the default state folder and prints `State folder changed: …`.)
 
 ### Start the server by hand first
 
@@ -284,7 +287,7 @@ Then follow the case that matches your older installation:
 AIRPORT_HOME="$LEGACY_HOME" make airport SERVER=0
 ```
 
-**Expected:** Prints `Mode: local.` and `Mode changed: …`, and removes `<herdr home>/airport/bin/airport-server`.
+**Expected:** Prints `Mode: local.`, `State folder: <$LEGACY_HOME>.` (with **no** `State folder changed:` line), and `Mode changed: …`, and removes `<herdr home>/airport/bin/airport-server`.
 
 **If `make airport SERVER=0` refuses with ``airport install: the server login agent is still installed: run `airport server-agent off` first``:** Run `~/.config/herdr-app/airport/airport server-agent off` and re-run `make airport SERVER=0`.
 
@@ -299,7 +302,7 @@ AIRPORT_HOME="$LEGACY_HOME" make airport SERVER=0
      curl -fsSL https://github.com/btimothy-har/airport/releases/download/airport-v<older version>/install.sh | AIRPORT_HOME="$LEGACY_HOME" sh
      ```
    - If the older program was installed from a checkout or another installer, run its own install command with `AIRPORT_HOME="$LEGACY_HOME"` (and your Herdr home if non-default).
-6. Check that the restored wrapper records `$LEGACY_HOME` again:
+6. Check the install output (if the older installer prints state-folder lines, `State folder changed: was <$NEW_HOME>, now <$LEGACY_HOME>: …` is expected here) and confirm the restored wrapper records `$LEGACY_HOME` again:
 
 ```sh
 grep '^export ' ~/.config/herdr-app/airport/airport
