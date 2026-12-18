@@ -55,7 +55,7 @@ async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
         _ = ctrl_c => {}
         _ = terminate => {}
     }
-    let _ = shutdown_tx.send(true);
+    let _ = shutdown_tx.send_replace(true);
 }
 
 async fn serve() -> Result<(), String> {
