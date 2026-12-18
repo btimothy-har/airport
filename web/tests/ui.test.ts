@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Window } from "happy-dom";
@@ -336,5 +336,67 @@ describe("App interactive behaviour", () => {
 		mount(h(App, { apiClient: makeApi({ listTowers: async () => { throw new ApiError(401, "unauthorized", "login"); } }), createBus }), root);
 		await flush();
 		expect(root.textContent).toContain("Sign in with airport web");
+	});
+
+	test("incoming workspace_message updates channel unread count, tower badge, and open channel, and clears unread once seen", async () => {
+		let unread = 0;
+		let view = aView({ id: 1, subject: "Quiet channel", messages: [{ id: 10, channel_id: 1, author_kind: "human", text: "Initial", ask: "none", sent_now: false, seen: true, at: 100 }], moved: [] });
+		const seenCalls: number[][] = [];
+		const apiClient = makeApi({
+			listChannels: async () => [aChannel(1, "Quiet channel", { unread_for_human: unread })],
+			getChannel: async () => view,
+			markSeen: async (_t, ids) => {
+				seenCalls.push(ids);
+				unread = 0;
+				view = { ...view, messages: view.messages.map((m) => (ids.includes(m.id) ? { ...m, seen: true } : m)) };
+				busOpts!.onEvent({ id: 52, at: 502, type: "workspace_channel_updated", tower_id: "atlas", data: { channel_id: 1 } });
+			},
+		});
+		mount(h(App, { apiClient, createBus }), root);
+		await flush();
+		expect(root.textContent).not.toContain("1 unread");
+
+		unread = 1;
+		const reply = { id: 51, channel_id: 1, author_kind: "controller" as const, text: "Live controller reply", ask: "none" as const, sent_now: false, seen: false, at: 501 };
+		view = { ...view, messages: [...view.messages, reply] };
+		busOpts!.onEvent({ id: 51, at: 501, type: "workspace_message", tower_id: "atlas", data: { channel_id: 1, message: reply } });
+		await flush();
+		expect(root.textContent).toContain("1 unread");
+
+		clickButton("Quiet channel");
+		await flush();
+		expect(root.textContent).toContain("Live controller reply");
+		expect(seenCalls).toEqual([[51]]);
+		expect(root.textContent).not.toContain("1 unread");
+
+		const second = { id: 53, channel_id: 1, author_kind: "controller" as const, text: "Second live reply", ask: "none" as const, sent_now: false, seen: false, at: 503 };
+		unread = 1;
+		view = { ...view, messages: [...view.messages, second] };
+		busOpts!.onEvent({ id: 53, at: 503, type: "workspace_message", tower_id: "atlas", data: { channel_id: 1, message: second } });
+		await flush();
+		expect(root.textContent).toContain("Second live reply");
+		expect(seenCalls).toEqual([[51], [53]]);
+		expect(root.textContent).not.toContain("1 unread");
+	});
+
+	test("makes no periodic listTowers or listChannels polling calls when idle", async () => {
+		let towerCalls = 0, channelCalls = 0;
+		const apiClient = makeApi({
+			listTowers: async () => { towerCalls++; return [aTower("atlas", "Atlas")]; },
+			listChannels: async () => { channelCalls++; return [aChannel(1, "Quiet channel")]; },
+		});
+		mount(h(App, { apiClient, createBus }), root);
+		await flush();
+		expect(towerCalls).toBe(1);
+		expect(channelCalls).toBe(1);
+
+		vi.useFakeTimers();
+		try {
+			vi.advanceTimersByTime(120_000);
+			expect(towerCalls).toBe(1);
+			expect(channelCalls).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
