@@ -475,7 +475,12 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
         )
         .expect("insert log");
     let dst = target_db();
-    let err = copy(&dst, &max_id_bad).expect_err("max import id");
+    let err = copy(
+        &dst,
+        &max_id_bad,
+        &PlaceMap::identity_for_legacy(&max_id_bad),
+    )
+    .expect_err("max import id");
     assert!(
         err.contains("no safe id or next-id headroom"),
         "max import id: {err}"
@@ -502,7 +507,8 @@ fn copy_preserves_nonempty_legacy_payloads_and_clears_closed_holder() {
     .expect("insert logs with nonempty payloads");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy closed ticket with payloads");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src))
+        .expect("copy closed ticket with payloads");
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
     assert_eq!(ticket.holder, None);
@@ -569,7 +575,8 @@ fn copy_allows_done_ticket_without_holder() {
     .expect("insert logs");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy done ticket without holder");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src))
+        .expect("copy done ticket without holder");
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
     assert_eq!(ticket.state, TicketState::Done);
