@@ -475,12 +475,24 @@ describe("airport HTTP server", () => {
 		const urlFile = path.join(home, "server.url");
 		const beforeDb = fs.readFileSync(dbPath);
 		const beforeUrl = fs.readFileSync(urlFile, "utf8");
-
 		expect(await runCli(["serve"], { AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" })).toEqual({
 			exitCode: 1,
 			stdout: "",
 			stderr: "airport-server serve: server already running for this home\n",
 		});
+		const untouchedDb = path.join(home, "should-not-be-created.db");
+		expect(
+			await runCli(["serve"], {
+				AIRPORT_SERVER_HOME: home,
+				AIRPORT_SERVER_DB_PATH: untouchedDb,
+				AIRPORT_BIND: "127.0.0.1:0",
+			}),
+		).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: "airport-server serve: server already running for this home\n",
+		});
+		expect(fs.existsSync(untouchedDb)).toBe(false);
 		expect(fs.readFileSync(dbPath).equals(beforeDb)).toBe(true);
 		expect(fs.readFileSync(urlFile, "utf8")).toBe(beforeUrl);
 		const health = await fetch(`${first.url}/api/v1/health`);
