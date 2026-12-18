@@ -32,7 +32,7 @@ impl Fixture {
     }
 
     fn admit(&self) -> Result<Inputs, String> {
-        admit(&self.copy, &self.target, &[], None)
+        admit(&self.copy, &self.target, &[], None, None)
     }
 
     fn stage(&self) -> (Staging, PathBuf) {
@@ -227,7 +227,7 @@ fn canonical_aliases_do_not_evade_offline_location_checks() {
             format!("unsafe destination: inside a live directory: {output:?}"),
         ),
     ] {
-        let err = admit(&copy, &target, &forbidden, server_db.as_deref())
+        let err = admit(&copy, &target, &forbidden, None, server_db.as_deref())
             .err()
             .expect(case);
         assert_eq!(err, expected, "{case}");
@@ -298,7 +298,7 @@ fn refusal_diagnostics_quote_and_escape_terminal_characters_in_refused_and_unres
             format!("unsafe copy: resolve configured server database {loop_db:?}: "),
         ),
     ] {
-        let err = admit(&copy, &target, &forbidden, server_db.as_deref())
+        let err = admit(&copy, &target, &forbidden, None, server_db.as_deref())
             .err()
             .expect(case);
         assert!(
@@ -514,4 +514,18 @@ fn publish_warns_about_leftover_staging_directories_beside_target_without_openin
     assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
     assert_eq!(fs::read(&stale_db).unwrap(), b"not-sqlite");
     assert!(!staging_dir.exists());
+}
+
+#[test]
+fn admitting_into_server_home_holds_home_lock_until_inputs_drop_and_removes_created_lock() {
+    let f = Fixture::new();
+    let home = f.root.join("server-home");
+    let inputs = admit(&f.copy, &home.join("airport.db"), &[], Some(&home), None).unwrap();
+
+    assert_eq!(
+        HomeLock::acquire(&home).err().as_deref(),
+        Some("server already running for this home")
+    );
+    drop(inputs);
+    assert!(!home.join("server.lock").exists());
 }

@@ -220,11 +220,13 @@ export interface ImportFixture {
 	serve(): Promise<ServedImport>;
 }
 
-async function startServed(env: Record<string, string>, home: string, targetDb: string): Promise<ServedImport> {
+export async function startServed(env: Record<string, string>, home: string, targetDb?: string): Promise<ServedImport> {
 	const deadline = AbortSignal.timeout(4000);
 	const stopWatching = new AbortController();
+	const serveEnv: Record<string, string> = { ...env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" };
+	if (targetDb !== undefined) serveEnv.AIRPORT_SERVER_DB_PATH = targetDb;
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...env, AIRPORT_SERVER_HOME: home, AIRPORT_SERVER_DB_PATH: targetDb, AIRPORT_BIND: "127.0.0.1:0" },
+		env: serveEnv,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
