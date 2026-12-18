@@ -1,0 +1,92 @@
+#!/bin/bash
+# Read-only SQLite leaves source main and WAL bytes unchanged, but may update the rebuildable SHM index.
+die() { printf 'airport-migration-copy: %s\n' "$1" >&2; exit 1; }
+
+[[ $# == 2 && -n $1 && -n $2 ]] || die 'usage: airport-migration-copy OLD_STATE COPY'
+
+physical_dir() (
+    case $1 in /*) dir=$1 ;; *) dir=./$1 ;; esac
+    CDPATH= cd -P -- "$dir" 2>/dev/null && pwd -P 2>/dev/null && printf .
+)
+
+name=${2##*/}
+case $name in ''|.|..) die 'destination validation: expected a new directory name' ;; esac
+case $2 in */*) parent=${2%/*}; parent=${parent:-/} ;; *) parent=. ;; esac
+source=$(physical_dir "$1") || die 'source validation: expected an existing directory'
+parent=$(physical_dir "$parent") || die 'destination validation: expected an existing parent directory'
+source=${source%$'\n.'} parent=${parent%$'\n.'}
+copy=${parent%/}/$name
+[[ ! -e $copy && ! -L $copy ]] || die 'destination validation: path already exists'
+
+# Compare identities too: physical path spelling can differ on case-insensitive volumes.
+ancestor=$parent
+while :; do
+    [[ ! $ancestor -ef $source ]] || die 'destination validation: cannot copy into the source directory'
+    [[ $ancestor != / ]] || break
+    ancestor=${ancestor%/*}; ancestor=${ancestor:-/}
+done
+
+umask 077
+export LC_ALL=C
+private_dir() { mkdir -m 700 "$1" 2>/dev/null && chmod 00700 "$1" 2>/dev/null; }
+private_dir "$copy" || die 'destination creation: could not reserve a private copy directory'
+cd -P -- "$copy" 2>/dev/null || die 'destination creation: could not enter the copy directory'
+printf 'Finish or let go of flights and stop writers before copying.\n' >&2
+
+exists() { [[ -e $1 || -L $1 ]]; }
+regular() {
+    local found
+    [[ -f $1 && ! -L $1 ]] && found=$(find "$1" -prune -type f -links 1 -print 2>/dev/null) && [[ -n $found ]]
+}
+
+sqlite() { sqlite3 -batch -bail -init /dev/null "$@" </dev/null 2>/dev/null; }
+for db in airport.db scratchpad.db; do
+    original=${source%/}/$db
+    regular "$original" || die "SQLite backup: $db (expected a single-link regular database)"
+    ! exists "$original-journal" || die "SQLite backup: $db (source rollback journal exists)"
+    for sidecar in "$original-wal" "$original-shm"; do
+        ! exists "$sidecar" || regular "$sidecar" || die "SQLite backup: $db (unsafe source sidecar)"
+    done
+    sqlite -readonly "$original" ".backup $db" >/dev/null || die "SQLite backup: $db"
+    chmod 600 "$db" 2>/dev/null || die "SQLite normalization: $db (permissions)"
+    mode=$(sqlite "$copy/$db" 'PRAGMA journal_mode=DELETE;') && [[ $mode == delete ]] || die "SQLite normalization: $db (journal mode)"
+    integrity=$(sqlite -readonly "$copy/$db" 'PRAGMA integrity_check;') && [[ $integrity == ok ]] || die "SQLite integrity check: $db"
+    ! exists "$db-wal" && ! exists "$db-journal" || die "SQLite normalization: $db (unexpected sidecar)"
+    rm -f "$db-shm" 2>/dev/null || die "SQLite normalization: $db (SHM cleanup)"
+done
+
+copy_file() {
+    regular "$1" && cp "$1" "$2" 2>/dev/null && chmod 600 "$2" 2>/dev/null || die "$3"
+}
+
+copy_markers() {
+    local marker
+    for marker in reports no-reports; do
+        exists "$1/$marker" || continue
+        copy_file "$1/$marker" "$2/$marker" "marker copying: $marker"
+    done
+}
+
+private_dir spaces || die 'snapshot copying: could not create spaces'
+spaces=${source%/}/spaces
+if exists "$spaces"; then
+    [[ ! -L $spaces && -d $spaces && -r $spaces && -x $spaces ]] || die 'snapshot copying: spaces must be a readable directory without links'
+fi
+for tower in "$spaces/"*; do
+    id=${tower##*/}
+    [[ $id =~ ^[A-Za-z0-9_-]{1,80}$ ]] || continue
+    [[ ! -L $tower ]] || die 'snapshot copying: tower directory is a symlink'
+    [[ -d $tower ]] || continue
+    [[ -x $tower ]] || die 'snapshot copying: tower directory is not searchable'
+    exists "$tower/store.json" || continue
+    target=spaces/$id
+    private_dir "$target" || die 'snapshot copying: could not create tower directory'
+    copy_file "$tower/store.json" "$target/store.json" 'snapshot copying: store.json'
+    copy_markers "$tower" "$target"
+done
+copy_markers "${source%/}" .
+
+{ printf 'airport-import-copy-v1\n' > .airport-import-copy.pending && mv .airport-import-copy.pending .airport-import-copy; } 2>/dev/null ||
+    die 'admission-marker publication: could not publish .airport-import-copy'
+printf '%s\n' 'Do not use bare airport for migration; it may be the old installed program.' >&2
+printf '%q\n"$SERVER_BIN" migrate --from %q --to "$DEST/airport.db"\n' "$copy" "$copy"
