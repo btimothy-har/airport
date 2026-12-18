@@ -102,6 +102,22 @@ describe("http client", () => {
 		await expect(empty.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
 	});
 
+	test("readUrlFile maps missing file to network_error and empty or unreadable file to url_unavailable", async () => {
+		const home = mkHome();
+		const missing = createClient({ baseUrl: readUrlFile(path.join(home, "server.url")) });
+		await expect(missing.http.health()).rejects.toMatchObject({ status: 0, code: "network_error" });
+
+		const emptyFile = path.join(home, "empty.url");
+		fs.writeFileSync(emptyFile, "  \n");
+		const empty = createClient({ baseUrl: readUrlFile(emptyFile) });
+		await expect(empty.http.health()).rejects.toMatchObject({ status: 0, code: "url_unavailable" });
+
+		const dirPath = path.join(home, "url-dir");
+		fs.mkdirSync(dirPath);
+		const unreadable = createClient({ baseUrl: readUrlFile(dirPath) });
+		await expect(unreadable.http.health()).rejects.toMatchObject({ status: 0, code: "url_unavailable" });
+	});
+
 	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
 		const client = createClient({
 			baseUrl: "http://127.0.0.1:1",

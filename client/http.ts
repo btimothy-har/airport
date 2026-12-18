@@ -46,6 +46,9 @@ export function readUrlFile(urlFile: string): () => string {
 			return url;
 		} catch (error) {
 			if (error instanceof ClientError) throw error;
+			if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+				throw new ClientError(`server URL file not found: ${urlFile}`, 0, "network_error", { cause: error });
+			}
 			throw new ClientError(`could not read server URL file: ${urlFile}`, 0, "url_unavailable", { cause: error });
 		}
 	};

@@ -6,9 +6,9 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createClient, type AirportClient } from "../../../client/index.ts";
+import { createClient, readUrlFile, type AirportClient } from "../../../client/index.ts";
 import { folderPlaceKey } from "../../../core/host/run.ts";
-import { SERVER_URL_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -140,7 +140,7 @@ async function startWorld(): Promise<TestWorld> {
 
 	const home = mkHome();
 	let server = await startServer(home);
-	const human = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
+	const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
 	await human.agents.createTower({
 		id: SPACE,
 		place_key: placeKey,
@@ -162,8 +162,8 @@ async function startWorld(): Promise<TestWorld> {
 	});
 	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: "t0" });
 	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
-	const controller = createClient({ baseUrl: server.url, tokenFile: controllerMint.tokenFile });
-	const pilot = createClient({ baseUrl: server.url, tokenFile: pilotMint.tokenFile });
+	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
+	const pilot = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: pilotMint.tokenFile });
 
 	return {
 		repo,
@@ -180,7 +180,7 @@ async function startWorld(): Promise<TestWorld> {
 			AIRPORT_ROLE: "controller",
 			AIRPORT_SPACE: SPACE,
 			AIRPORT_HOME: airportHome,
-			[SERVER_URL_ENV]: server.url,
+			[SERVER_URL_FILE_ENV]: server.urlFile,
 			[TOKEN_FILE_ENV]: controllerMint.tokenFile,
 		}),
 		pilotEnv: (providerUrl: string) => ({
@@ -193,12 +193,11 @@ async function startWorld(): Promise<TestWorld> {
 			AIRPORT_REPO_LABEL: TOWER_LABEL,
 			AIRPORT_MAIN: repo,
 			AIRPORT_HOME: airportHome,
-			[SERVER_URL_ENV]: server.url,
+			[SERVER_URL_FILE_ENV]: server.urlFile,
 			[TOKEN_FILE_ENV]: pilotMint.tokenFile,
 		}),
 		restartServer: async () => {
-			const bind = new URL(server.url).host;
-			server = await startServer(home, { AIRPORT_BIND: bind });
+			server = await startServer(home);
 		},
 	};
 }
@@ -416,14 +415,16 @@ describe("a real omp against the real Rust server", () => {
 		await waitForPilotRegistered(world);
 		// Give the SSE stream a moment to finish its initial open before stopping the server.
 		await Bun.sleep(400);
-
+		const beforeUrl = world.server.url;
 		await world.server.stop();
+		expect(fs.existsSync(world.server.urlFile)).toBe(false);
 		await until("pilot outage notice shown on screen", () => pilot.screen().includes(OUTAGE_NOTICE));
 		// Wait across several SSE retry backoffs (100ms, 200ms, 400ms) while still down: the notice must appear only once.
 		await Bun.sleep(800);
 		const outageCount = pilot.screen().split(OUTAGE_NOTICE).length - 1;
 
 		await world.restartServer();
+		expect(world.server.url).not.toBe(beforeUrl);
 		const afterRestart = await world.controller.deliveries.create({
 			tower_id: SPACE,
 			terminal_key: TERMINAL,
