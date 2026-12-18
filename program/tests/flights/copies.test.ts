@@ -97,6 +97,18 @@ test.each<[string, (dir: string, place: string, name: string) => void]>([
 	}
 });
 
+test("a folder claim error other than an occupied name is returned without a retry", async () => {
+	const w = await world();
+	const error = Object.assign(new Error("permission denied"), { code: "EACCES" });
+	const mkdirSync = fs.mkdirSync;
+	const mkdir = spyOn(fs, "mkdirSync").mockImplementationOnce(mkdirSync).mockImplementationOnce(() => { throw error; });
+	try {
+		await expect(w.copy()).rejects.toBe(error);
+	} finally {
+		mkdir.mockRestore();
+	}
+});
+
 test("closing a copy with nothing uncommitted removes it and leaves no patch, and its branch stays", async () => {
 	const w = await world();
 	const copy = await w.copy();

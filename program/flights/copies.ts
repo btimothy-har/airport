@@ -67,8 +67,8 @@ async function makeCustom(ctx: Context, place: Repo, flight: string, commands: C
 }
 
 /**
- * Makes a working copy of `place` at `<userHome>/.airport/wt/<place's name>/<stamp>-<uuid>` on the new branch `wt/<stamp>-<uuid>`,
- * cut from origin's default branch fetched just now. An already taken name resamples the suffix under the same timestamp.
+ * Makes a Git working copy at `<userHome>/.airport/wt/<place's name>/<stamp>` on `wt/<stamp>`, cut from the current base.
+ * The stamp pairs the local timestamp with a UUID; a taken name retries with a fresh suffix under the same timestamp.
  */
 export async function makeCopy(ctx: Context, place: Repo, flight: string): Promise<WorkingCopy> {
 	const custom = commandsFor(ctx.userHome, real(place.main));
@@ -77,11 +77,11 @@ export async function makeCopy(ctx: Context, place: Repo, flight: string): Promi
 	const base = await startPoint(ctx, git, place);
 	const dir = path.join(ctx.userHome, ".airport", "wt", folderName(place));
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const stamp = stampOf(ctx.now());
+	const timestamp = stampOf(ctx.now());
 	for (;;) {
-		const name = `${stamp}-${crypto.randomUUID()}`;
-		const folder = path.join(dir, name);
-		const branch = `wt/${name}`;
+		const stamp = `${timestamp}-${crypto.randomUUID()}`;
+		const folder = path.join(dir, stamp);
+		const branch = `wt/${stamp}`;
 		// Not recursive: the folder's creation is the claim, and only one of two copies made at once gets it.
 		if (fs.existsSync(`${folder}.patch`)) continue;
 		try {
