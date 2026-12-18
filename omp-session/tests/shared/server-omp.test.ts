@@ -422,8 +422,13 @@ describe("a real omp against the real Rust server", () => {
 		// Wait across several SSE retry backoffs (100ms, 200ms, 400ms) while still down: the notice must appear only once.
 		await Bun.sleep(800);
 		const outageCount = pilot.screen().split(OUTAGE_NOTICE).length - 1;
-
-		await world.restartServer();
+		// Hold the old port while restarting so the OS cannot hand the restarted server the same ephemeral port.
+		const hold = Bun.listen({ hostname: "127.0.0.1", port: Number(new URL(beforeUrl).port), socket: { data() {} } });
+		try {
+			await world.restartServer();
+		} finally {
+			hold.stop(true);
+		}
 		expect(world.server.url).not.toBe(beforeUrl);
 		const afterRestart = await world.controller.deliveries.create({
 			tower_id: SPACE,

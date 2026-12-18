@@ -851,13 +851,16 @@ describe("omp-session server mode", () => {
 		}
 	});
 
-	test("when the server is down, tools answer fixed network-error words, reportsOff fails closed, and lifecycle leaves the name unchanged", async () => {
+	test.each([
+		["graceful stop (SIGTERM)", "SIGTERM"],
+		["crash (SIGKILL)", "SIGKILL"],
+	] as const)("when the server is down (%s), tools answer fixed network-error words, reportsOff fails closed, and lifecycle leaves the name unchanged", async (_label, signal) => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.fire("session_start");
 		expect(controller.session.name).toBe(TOWER_NAME);
 		expect(controller.active).toContain("report");
 
-		await controller.server!.running.stop();
+		await controller.server!.running.stop(signal);
 
 		// Positive assertion on the exact fixed-word reply the session gets.
 		expect(await controller.run("flight", { op: "status" })).toEqual(
