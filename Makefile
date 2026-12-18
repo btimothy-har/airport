@@ -2,6 +2,7 @@ HERDR_HOME ?= $(HOME)/.config/herdr-app
 CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
+# Empty runs every test; CI passes one area's folders or files.
 TESTS ?=
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share

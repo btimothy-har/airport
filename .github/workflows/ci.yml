@@ -28,7 +28,6 @@ jobs:
       - run: make typecheck
 
   test:
-    name: test (${{ matrix.area }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -62,7 +61,7 @@ jobs:
 
   check:
     needs: [typecheck, test]
-    if: ${{ always() && !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require all checks to pass
