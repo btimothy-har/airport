@@ -429,10 +429,30 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			).status,
 		).toBe(200);
 		const otherRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tOtherTower.id}`, "GET", bearer(ctrl1b))).body.updates.at(-1)!.id;
+		// 6. Controller self-claims tSelf, assigns to term1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
+					terminal_key: "term1",
+					seen_holder: "controller:t1",
+				})
+			).status,
+		).toBe(200);
+		expect((await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "claimed", text: "takeover" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+					holder: "t1/f1@term1",
+					reason: "the flight was closed",
+				})
+			).status,
+		).toBe(200);
+		const takeoverRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tSelf.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
 
 		const newsT1 = await getNews(w.url, w.ctrl1, "t1");
 		expect(newsT1.status).toBe(200);
-		expect(newsT1.body.updates.map(u => u.id)).toEqual([ctrlRelId, blockHumanRel.body.update.id, humanRelId]);
+		expect(newsT1.body.updates.map(u => u.id)).toEqual([ctrlRelId, blockHumanRel.body.update.id, humanRelId, takeoverRelId]);
 
 		const newsT1b = await getNews(w.url, ctrl1b, "t1b");
 		expect(newsT1b.status).toBe(200);
