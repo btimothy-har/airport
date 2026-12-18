@@ -1,12 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { controllerName, sessionName } from "../../core/store/tickets/names.ts";
-import { type Tickets } from "../../core/store/tickets/types.ts";
 import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
 import { FLIGHT_TEMPLATE } from "../../core/host/templates.ts";
 import { type Tower, AirportError, type Effort, type Flight, type Paths, tryLock } from "../../core/store/store.ts";
 import { type Launch, flightCharter, flightRole } from "../../core/format/text.ts";
-import { change, endTerminal, isMain, othersInWorktree } from "./flight-state.ts";
+import { ADMIN_TOKEN_FILE_ENV, type ProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../store.ts";
+import { endTerminal, isMain, othersInWorktree } from "./flight-state.ts";
 
 // What a flight's effort starts omp with: its model role when omp's settings name it, else its thinking level; `med` starts omp as it starts on its own.
 const EFFORT_ROLES: Partial<Record<Effort, { role: string; thinking: string }>> = { lo: { role: "smol", thinking: "low" }, hi: { role: "slow", thinking: "high" } };
@@ -72,7 +72,15 @@ async function spaced<T>(ctx: Context, id: string, launch: () => Promise<T>): Pr
  * ended again, and what its session claimed meanwhile released, before the error is thrown; a terminal that could not be ended releases
  * nothing: the next `status` puts its tickets back once it is gone.
  */
-export async function launchFlight(ctx: Context, p: Paths, tower: Tower, flight: Flight, launch: Launch, tickets: Tickets, record: (store: Tower, next: Flight) => Tower): Promise<string> {
+export async function launchFlight(
+	ctx: Context,
+	p: Paths,
+	tower: Tower,
+	flight: Flight,
+	launch: Launch,
+	store: ProgramStore,
+	record: (next: Flight) => Promise<Tower>,
+): Promise<string> {
 	const { controller } = tower;
 	const nested = controller && (await liveTerminals(ctx.run)).get(controller.terminal)?.state === "live";
 	const rolePath = p.flightRole(flight.id);
@@ -84,8 +92,13 @@ export async function launchFlight(ctx: Context, p: Paths, tower: Tower, flight:
 	const pick = flight.effort && EFFORT_ROLES[flight.effort];
 	// The role is named only when omp's settings have it, as controller.sh does: omp stops on `--model=@<role>` when nobody set it.
 	const choose = pick ? `case "$(omp config get modelRoles --json 2> /dev/null)" in *'"${pick.role}":'*) effort_flag=--model=@${pick.role} ;; *) effort_flag=--thinking=${pick.thinking} ;; esac; ` : "";
+	await store.prepareFlightToken(tower.space, flight.id);
+	const serverEnv = store.mode === "server" ? store.serverEnvForLaunch(store.flightTokenPath(tower.space, flight.id)) : undefined;
+	const urlVar = serverEnv && SERVER_URL_FILE_ENV in serverEnv ? SERVER_URL_FILE_ENV : SERVER_URL_ENV;
+	const serverPrefix = serverEnv ? `unset ${ADMIN_TOKEN_FILE_ENV}; ${urlVar}="\${12}" ${TOKEN_FILE_ENV}="\${13}" ` : "";
+	const serverArgs = serverEnv ? [serverEnv[urlVar], serverEnv[TOKEN_FILE_ENV]] : [];
 	// `$$` is omp's pid only because this shell `exec`s omp: a launch that keeps the shell, or a launcher that spawns the real omp, makes every session of it do nothing (AIRPORT_PID in docs/refs/how-the-halves-meet.md).
-	const line = `${choose}AIRPORT_ROLE=flight AIRPORT_PID=$$ AIRPORT_HOME="$4" AIRPORT_SPACE="$5" AIRPORT_FLIGHT="$2" AIRPORT_REPO="$7" AIRPORT_REPO_LABEL="$8" AIRPORT_MAIN="$9" AIRPORT_FLIGHT_TITLE="\${11}" exec omp${launch.restart === "continued" ? " --continue" : ""}${pick ? ' "$effort_flag"' : ""} --config "$3" --system-prompt-template "\${10}" --extension "$6" --extension "\${6%/*/*}/flight/index.ts" --plugin-dir "\${6%/*/*/*}/prompts" "$1"`;
+	const line = `${choose}${serverPrefix}AIRPORT_ROLE=flight AIRPORT_PID=$$ AIRPORT_HOME="$4" AIRPORT_SPACE="$5" AIRPORT_FLIGHT="$2" AIRPORT_REPO="$7" AIRPORT_REPO_LABEL="$8" AIRPORT_MAIN="$9" AIRPORT_FLIGHT_TITLE="\${11}" exec omp${launch.restart === "continued" ? " --continue" : ""}${pick ? ' "$effort_flag"' : ""} --config "$3" --system-prompt-template "\${10}" --extension "$6" --extension "\${6%/*/*}/flight/index.ts" --plugin-dir "\${6%/*/*/*}/prompts" "$1"`;
 	const { address } = await spaced(ctx, flight.id, () =>
 		hcJson<{ address: string }>(ctx.run, [
 			"run", "--bg", "--json", "--outlive-parent", "--no-notify",
@@ -93,11 +106,13 @@ export async function launchFlight(ctx: Context, p: Paths, tower: Tower, flight:
 			"--name", name, "--cwd", launch.worktree ?? launch.main, "--label", `flight=${flight.id}`,
 			"--", ctx.shell, "-lic", line, "flight", flightCharter(flight, launch), flight.id, path.join(ctx.install, "omp-session", "flight", "flight.yml"),
 			ctx.home, tower.space, path.join(ctx.install, "omp-session", "shared", "extension.ts"), flight.repo.key, flight.repo.label, flight.repo.main, rolePath, flight.title,
+			...serverArgs,
 		]),
 	);
 	const session = sessionName(tower.space, flight.id, address);
 	let exited = false;
 	try {
+		await store.mintFlightToken(tower.space, flight.id, address);
 		const waited = await hcJson<{ reason?: string; exit_code?: number }>(ctx.run, ["wait", address, "--timeout", "5", "--json"]);
 		exited = waited.reason === "exit";
 		// The kind is the airport's own (hc's kinds use underscores), so a failing hc call is never taken for omp's early exit.
@@ -109,17 +124,18 @@ export async function launchFlight(ctx: Context, p: Paths, tower: Tower, flight:
 		// A continued session that has reported its worktree by now is checked here, one that reports it later when work is handed to it
 		// (`liveFlight`): another start may have gone into the same worktree since the check before the launch. A copy made for a launch is
 		// no other flight's.
-		const worktree = launch.restart === "continued" ? tickets.sessionRow(session)?.worktree : undefined;
+		const worktree = launch.restart === "continued" ? (await store.sessionRow(tower.space, session))?.worktree : undefined;
 		if (worktree && !isMain(flight, worktree)) {
-			const others = await othersInWorktree(ctx, tickets, tower, flight, worktree);
+			const others = await othersInWorktree(ctx, store, tower, flight, worktree);
 			if (others.length > 0) throw new AirportError(`flight ${flight.id} did not start: it went back into ${worktree}, the worktree of ${others.join(", ")}; bring it to the user`);
 		}
-		change(p, store => record(store, { ...flight, terminal: address, launched: ctx.now() }));
+		await record({ ...flight, terminal: address, launched: ctx.now() });
 	} catch (error) {
+		await store.revokeFlightToken(tower.space, flight.id);
 		const left = await endTerminal(ctx, address);
 		// A session that may still run can claim under its name after a release: nothing is released while its terminal could not be ended (the next `status` puts it back once the terminal is gone).
 		if (left && !exited) throw new AirportError(`${error instanceof Error ? error.message : String(error)}; terminal ${address} may still run: it could not be ended (${left}); end it in Herdr`, "still-running");
-		tickets.releaseAll(session, controllerName(tower.space), "the flight did not start", ctx.now());
+		await store.releaseAllTickets(tower.space, session, controllerName(tower.space), "the flight did not start", ctx.now());
 		throw error;
 	}
 	return address;

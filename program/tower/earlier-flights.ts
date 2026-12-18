@@ -1,8 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { openTickets } from "../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { TicketError, type Tickets } from "../../core/store/tickets/types.ts";
+import { TicketError } from "../../core/store/tickets/types.ts";
 import { closeGone } from "../flights/close-flight.ts";
 import { type Context, type Live, appJson, liveTerminals } from "../../core/host/run.ts";
 import { AirportError } from "../../core/store/store.ts";
@@ -33,17 +31,14 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 
 		let spaces: AppSpace[];
 		let live: Live;
-		let tickets: Tickets | undefined;
 		try {
 			spaces = (await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"])).spaces;
 			live = await liveTerminals(ctx.run);
-			if (store.mode === "local") tickets = openTickets(path.join(ctx.home, TICKET_FILE));
 		} catch (error) {
 			if (!(error instanceof AirportError || error instanceof TicketError)) throw error;
 			return [`closing earlier flights: ${error.message}`];
 		}
 		const errors: string[] = [];
-		try {
 			const listed = new Set(spaces.map(space => space.id));
 			const local = new Set(spaces.filter(space => space.machine === null).map(space => space.id));
 			const shown = new Set(spaces.flatMap(space => space.tabs.flatMap(tab => tab.terminals.map(terminal => terminal.terminal))));
@@ -86,15 +81,13 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 						started.add(successor);
 					}
 					const held = new Set(entries.filter(other => other.id !== entry.id).flatMap(other => (other.tower ? [...(other.tower.controller ? [other.tower.controller.terminal] : []), ...other.tower.flights.map(flight => flight.terminal)] : [])));
-					if (tickets) {
-						for (const flight of tower.flights) {
-							try {
-								await closeGone(ctx, entry.paths, tower, flight, successor, tickets, live, held);
-							} catch (error) {
-								if (!(error instanceof AirportError)) throw error;
-								// `closeGone`'s own messages already open with `flight <id>`; a budget or hc error does not.
-								errors.push(`${tower.label}: ${error.message.startsWith(`flight ${flight.id}`) ? "" : `flight ${flight.id}: `}${error.message}`);
-							}
+					for (const flight of tower.flights) {
+						try {
+							await closeGone(ctx, entry.paths, tower, flight, successor, store, live, held);
+						} catch (error) {
+							if (!(error instanceof AirportError)) throw error;
+							// `closeGone`'s own messages already open with `flight <id>`; a budget or hc error does not.
+							errors.push(`${tower.label}: ${error.message.startsWith(`flight ${flight.id}`) ? "" : `flight ${flight.id}: `}${error.message}`);
 						}
 					}
 					if (((await store.loadTower(entry.id))?.flights.length ?? 0) === 0) fs.rmSync(entry.marker, { force: true });
@@ -103,9 +96,6 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 					errors.push(`${tower?.label ?? entry.id}: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			}
-		} finally {
-			tickets?.dispose();
-		}
 		return errors;
 	} finally {
 		if (!storeArg) store.dispose();

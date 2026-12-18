@@ -3,11 +3,11 @@ import { controllerName } from "../../core/store/tickets/names.ts";
 import { openTickets } from "../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { AGENT_TEXT_MARK, OPEN_STATES, TicketError, type Tickets } from "../../core/store/tickets/types.ts";
-import { openScratchpad, SCRATCHPAD_FILE, ScratchpadError } from "../../core/store/scratchpad.ts";
+import { ScratchpadError } from "../../core/store/scratchpad.ts";
 import { type Context, spaceOf } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Repo, load, paths, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Repo, reposOf } from "../../core/store/store.ts";
 import { listingText, scratchpadText, ticketText } from "../../core/format/text.ts";
-import { flightsOf, loaded } from "./flight-state.ts";
+import { openProgramStore, type ProgramStore } from "../store.ts";
 
 /** Runs `read` on the ticket file, open for that call only. */
 export function readTickets<T>(ctx: Context, read: (tickets: Tickets) => T): T {
@@ -46,15 +46,23 @@ export function towerPlaces(tower: Tower, tickets: Tickets): Pick<Repo, "key" | 
 
 /** `airport tickets`: the workspace's tower's tickets as text, by `towerPlaces`. It reads no terminal list, so unlike `status` it puts back no ticket. */
 export async function listTickets(ctx: Context, closed: boolean, width?: number): Promise<string> {
-	const tower = loaded(paths(ctx.home, await spaceOf(ctx)));
-	return markedForModels(
-		ctx,
-		readTickets(ctx, tickets => {
-			const repos = towerPlaces(tower, tickets);
-			const listed = tickets.list(repos.map(repo => repo.key), closed ? undefined : OPEN_STATES);
-			return listingText({ label: tower.label, space: tower.space, flights: tower.flights, repos: repos.map(repo => ({ label: repo.label, tickets: listed.filter(ticket => ticket.repo === repo.key) })) }, width);
-		}),
-	);
+	const space = await spaceOf(ctx);
+	const store = openProgramStore(ctx);
+	try {
+		const tower = await store.loadTower(space);
+		if (!tower) throw new AirportError("this workspace has no tower yet");
+		const places = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
+		const repos = shownPlaces(tower, places, await store.listTickets(tower.space, places.map(repo => repo.key), OPEN_STATES));
+		const listed = await store.listTickets(tower.space, repos.map(repo => repo.key), closed ? undefined : OPEN_STATES);
+		return markedForModels(
+			ctx,
+			listingText({ label: tower.label, space: tower.space, flights: tower.flights, repos: repos.map(repo => ({ label: repo.label, tickets: listed.filter(ticket => ticket.repo === repo.key) })) }, width),
+		);
+	} catch (error) {
+		throw error instanceof TicketError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
+	}
 }
 
 /** `airport ticket <n>`: one ticket as text, from any workspace. It reads no terminal list, so unlike `status` it puts back no ticket. */
@@ -68,28 +76,33 @@ export async function showTicket(ctx: Context, id: number, width?: number): Prom
 			if (!(error instanceof AirportError)) throw error;
 		}
 	}
-	return markedForModels(ctx, readTickets(ctx, tickets => ticketText(tickets.get(id), space, width, flightsOf(ctx, space))));
+	const store = openProgramStore(ctx);
+	try {
+		const flights = space ? ((await store.loadTower(space).catch(() => undefined))?.flights ?? []) : [];
+		return markedForModels(ctx, ticketText(await store.getTicket(space, id), space, width, flights));
+	} catch (error) {
+		throw error instanceof TicketError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
+	}
 }
 
 /** `airport scratchpad`: the whole log of a tower as text, for a person; `space` is the one `--space` names, else the workspace of this terminal. */
 export async function showScratchpad(ctx: Context, space: string | undefined, struck: boolean, width?: number): Promise<string> {
 	const id = space ?? (await spaceOf(ctx));
-	const where = paths(ctx.home, id);
-	// A tower whose store is gone or cannot be read still has its entries: they show under the workspace's id.
-	let label: string | undefined;
+	const store = openProgramStore(ctx);
 	try {
-		label = load(where)?.label;
-	} catch (error) {
-		if (!(error instanceof AirportError)) throw error;
-	}
-	try {
-		const pad = openScratchpad(path.join(ctx.home, SCRATCHPAD_FILE));
+		// A tower whose store is gone or cannot be read still has its entries: they show under the workspace's id.
+		let label: string | undefined;
 		try {
-			return scratchpadText(id, label, pad.all(id), struck, width);
-		} finally {
-			pad.dispose();
+			label = (await store.loadTower(id))?.label;
+		} catch (error) {
+			if (!(error instanceof AirportError)) throw error;
 		}
+		return scratchpadText(id, label, await store.allScratchpad(id), struck, width);
 	} catch (error) {
 		throw error instanceof ScratchpadError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
 	}
 }

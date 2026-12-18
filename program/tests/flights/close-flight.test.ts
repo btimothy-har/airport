@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { controllerName } from "../../../core/store/tickets/names.ts";
 import { type Tickets } from "../../../core/store/tickets/types.ts";
 import { closeGone } from "../../flights/close-flight.ts";
+import { openProgramStore } from "../../store.ts";
 import { liveTerminals } from "../../../core/host/run.ts";
 import { AirportError, type Flight, load, paths } from "../../../core/store/store.ts";
 import { type Fixture, addFlight, asController, git, flight, giveTowers, register, runOp, staffed, ticketsOf, gitSandbox } from "../../../testing/world.ts";
@@ -237,7 +238,12 @@ describe("closeGone", () => {
 		const stored = earlierTower.flights.find(x => x.id === "a")!;
 		const live = await liveTerminals(s.f.ctx.run);
 		mid?.();
-		return closeGone(s.f.ctx, p, earlierTower, stored, SUCCESSOR, s.t, live, others);
+		const store = openProgramStore(s.f.ctx);
+		try {
+			return await closeGone(s.f.ctx, p, earlierTower, stored, SUCCESSOR, store, live, others);
+		} finally {
+			store.dispose();
+		}
 	};
 	const failureOf = async (promise: Promise<unknown>): Promise<string> => {
 		const error = await promise.then(

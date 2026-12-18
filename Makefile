@@ -43,4 +43,4 @@ server-check:
 	bun install --cwd client --frozen-lockfile
 	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
 	cd server && cargo build
-	bun test server/tests client/tests program/tests/tower/server.test.ts
+	bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts
