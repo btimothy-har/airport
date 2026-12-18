@@ -397,8 +397,9 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		).toBe(200);
 		const ctrlRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tCtrlRel.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
 
-		// 3. Pilot of t1 claims & blocks tHumanRel, then human calls release-all -> news for t1 (and not t1b).
+		// 3. Pilot of t1 claims tHumanRel, human posts a claimed note, pilot blocks it, then human calls release-all -> news for t1 (and not t1b).
 		expect((await postUpdate(w.url, w.pilot1a, tHumanRel.id, { state: "claimed", text: "claim" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.humanToken, tHumanRel.id, { state: "claimed", text: "human note" })).status).toBe(201);
 		const blockHumanRel = await postUpdate(w.url, w.pilot1a, tHumanRel.id, { state: "blocked", text: "blocked" });
 		expect(blockHumanRel.status).toBe(201);
 		expect(
@@ -418,6 +419,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "deliberate return" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "self release" })).status).toBe(201);
+
+		// 5. Pilot of t1b claims tOtherTower in shared place repo-t1, then human calls release-all -> news for t1b, silent for t1.
 		expect((await postUpdate(w.url, pilot1bOther, tOtherTower.id, { state: "claimed", text: "claim other" })).status).toBe(201);
 		expect(
 			(
