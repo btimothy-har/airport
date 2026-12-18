@@ -256,32 +256,38 @@ mod tests {
             .collect();
         assert_eq!(unread_ids, vec![m1.id]);
 
-        for (outcome, exp_id, exp_out) in [
+        for (outcome, exp_id, exp_out, exp_seen) in [
+            (
+                Ok((9, Some(WaitOutcome::QueuedAside))),
+                Some(9),
+                Some(WaitOutcome::QueuedAside),
+                true,
+            ),
             (
                 Ok((7, Some(WaitOutcome::Unconfirmed))),
                 Some(7),
                 Some(WaitOutcome::Unconfirmed),
+                false,
             ),
-            (Ok((8, None)), Some(8), None),
-            (Err(()), None, Some(WaitOutcome::Failed)),
+            (Ok((8, None)), Some(8), None, false),
+            (Err(()), None, Some(WaitOutcome::Failed), false),
         ] {
             let sink = Arc::new(MockSink {
                 outcome,
                 captured: Mutex::new(Vec::new()),
             });
-            let b = post_human(&store, &tx, &token, m1.channel_id, "not acked".into(), sink).await;
+            let b = post_human(&store, &tx, &token, m1.channel_id, "probe".into(), sink).await;
             assert_eq!(
                 (b.delivery_id, b.delivery_outcome, b.message.seen),
-                (exp_id, exp_out, false)
+                (exp_id, exp_out, exp_seen)
             );
-            assert!(
-                store
-                    .workspace_unread("t1", WorkspaceAuthor::Controller)
-                    .unwrap()
-                    .items
-                    .iter()
-                    .any(|i| i.id == b.message.id)
-            );
+            let is_unread = store
+                .workspace_unread("t1", WorkspaceAuthor::Controller)
+                .unwrap()
+                .items
+                .iter()
+                .any(|i| i.id == b.message.id);
+            assert_eq!(is_unread, !exp_seen);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
