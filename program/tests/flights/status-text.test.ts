@@ -31,7 +31,7 @@ describe("status: the text", () => {
 					"- a [live] Checkout flow",
 					`  repo alpha, terminal ${a.terminal} (working), worktree ${f.linked}`,
 					COPY_LINE,
-					"  holds: #3 claimed, #5 done",
+					"  holds: #3 claimed",
 					"- b [ended] Search",
 					`  repo alpha, terminal ${finished}`,
 					COPY_LINE,
@@ -223,7 +223,7 @@ describe("status: the text", () => {
 			expect(out.split("\n").slice(-3)).toEqual(["ready: #5, #1, #3", "new: #2", "done: #4 (long-flight), #6 (b)"]);
 		}));
 
-	test("a flight holds the tickets of any of its sessions that are claimed or done, by id, and not those of another flight", () =>
+	test("a flight holds the claimed tickets of any of its sessions, by id, and not done tickets or those of another flight", () =>
 		tower(async (f, t) => {
 			const a = addFlight(f, "a");
 			addFlight(f, "ab");
@@ -235,7 +235,8 @@ describe("status: the text", () => {
 			const closed = held(f, t, session);
 			t.closeTicket(closed, "controller:sp1", "merged", f.clock.now);
 			const out = await runOp("status", {}, f.ctx);
-			expect(out).toContain(`  holds: #${mine} claimed, #${earlier} done\n- ab [live] ab\n`);
+			expect(out).toContain(`  holds: #${mine} claimed\n- ab [live] ab\n`);
+			expect(out).toContain(`done: #${earlier} (a)`);
 		}));
 
 	test("a flight given a ticket it has not claimed shows it as assigned, not claimed yet, and holds it once its pilot claims it", () =>
@@ -291,13 +292,13 @@ describe("status: the text", () => {
 		tower(async (f, t) => {
 			const session = register(f, addFlight(f, "a"), f.linked);
 			const ids = Array.from({ length: 12 }, () => file(f, t));
-			t.ready(key(f), ids.slice(8, 11), "controller:sp1", f.clock.now);
-			for (const id of ids.slice(8, 11)) t.claim(id, session, f.clock.now);
+			t.ready(key(f), ids.slice(8, 12), "controller:sp1", f.clock.now);
+			for (const id of ids.slice(8, 12)) t.claim(id, session, f.clock.now);
 			t.done(ids.slice(8, 10), session, "finished", {}, f.clock.now);
 			const lines = (await runOp("status", {}, f.ctx)).split("\n");
-			expect(ids.slice(8, 11)).toEqual([9, 10, 11]);
-			expect(lines).toContain("  holds: #9 done, #10 done, #11 claimed");
-			expect(lines).toContain("new: #1, #2, #3, #4, #5, #6, #7, #8, #12");
+			expect(ids.slice(8, 12)).toEqual([9, 10, 11, 12]);
+			expect(lines).toContain("  holds: #11 claimed, #12 claimed");
+			expect(lines).toContain("new: #1, #2, #3, #4, #5, #6, #7, #8");
 			expect(lines).toContain("done: #9 (a), #10 (a)");
 		}));
 

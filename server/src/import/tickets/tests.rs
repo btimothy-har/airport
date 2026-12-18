@@ -188,8 +188,8 @@ fn copy_merges_timeline_in_log_id_order_and_preserves_snapshot_fields() {
         (
             "done".into(),
             Some(2),
-            Some("west/fern@seat1".into()),
-            Some(ARCHIVED_HOLDER_FLIGHT.into()),
+            None,
+            None,
             None,
             Some("work/fern".into()),
             Some("https://example.test/pull/9".into()),
@@ -408,11 +408,6 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
             "invalid ticket #1: ready ticket cannot have a holder",
         ),
         (
-            "missing holder on done ticket",
-            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'done', 'c', 1, 4); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2), (1, 'claimed', 'west/fern@seat1', '', 3), (1, 'done', 'west/fern@seat1', '', 4);",
-            "invalid ticket #1: done ticket missing holder",
-        ),
-        (
             "replay state mismatch for ready ticket",
             "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'ready', 'c', 1, 2); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1);",
             "invalid ticket #1: history ends new but ticket is ready",
@@ -488,7 +483,7 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
 }
 
 #[test]
-fn copy_preserves_nonempty_legacy_payloads_and_closed_holder() {
+fn copy_preserves_nonempty_legacy_payloads_and_clears_closed_holder() {
     let src = legacy_db();
     src.execute(
         "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, closedAs, created, updated)
@@ -510,7 +505,8 @@ fn copy_preserves_nonempty_legacy_payloads_and_closed_holder() {
     copy(&dst, &src).expect("copy closed ticket with payloads");
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
-    assert_eq!(ticket.holder.as_deref(), Some("west/fern@seat1"));
+    assert_eq!(ticket.holder, None);
+    assert_eq!(ticket.claimed_at, None);
     let view = build_ticket_view(&dst, ticket).expect("build ticket view");
     let updates: Vec<(String, TicketState, String, Option<CloseReason>)> = view
         .updates

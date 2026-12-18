@@ -14,7 +14,6 @@ use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, normalize_labels, state_to_str,
     str_to_close, str_to_colour, str_to_state, validate_body, validate_non_empty, validate_title,
 };
-use crate::tickets::updates::ARCHIVED_HOLDER_FLIGHT;
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeSet;
@@ -153,10 +152,6 @@ pub(crate) fn holder_belongs_to_other_tower(caller: &CallerScope, stored: &Store
     let Some(caller_tid) = &caller.tower_id else {
         return false;
     };
-    if stored.holder_flight.as_deref() == Some(ARCHIVED_HOLDER_FLIGHT) {
-        // Archived holders confer no authority, even if the tower still exists: no legacy session is live after migration.
-        return false;
-    }
     if let Some(hf) = &stored.holder_flight
         && let Some((holder_tid, _)) = hf.split_once('\0')
     {

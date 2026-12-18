@@ -870,4 +870,34 @@ describe("program/flights server mode", () => {
 		await expect(runOp("assign", { flight: f2.id, ticket: other.id, text: "nope" }, ctx)).rejects.toThrow("is in another place");
 		void own;
 	});
+
+	test("server-mode status reads done-by from the latest done update (not holder) and assign hands a done ticket to another flight or sends it back", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f1, f2, f1Token, f2Token, pilot1, pilot2, ctrl, key2, fileReady } = await setupTwoFlightsForAssign(srv);
+		const ticket = await fileReady("Done ticket in server mode");
+		await pilot1.tickets.postUpdate(ticket.id, { state: "claimed", text: "working" });
+		await pilot1.tickets.postUpdate(ticket.id, { state: "done", text: "finished" });
+		// A controller note after done must not hide who reported done.
+		await ctrl.tickets.postUpdate(ticket.id, { state: "done", text: "controller review note" });
+
+		const statusText = await runOp("status", {}, ctx);
+		expect(statusText).not.toContain(`holds: #${ticket.id} done`);
+		expect(statusText).toContain(`done: #${ticket.id} (${f1.id})`);
+
+		// Sending back to the reporting flight uses the done update author, and assigning to another flight works without closing f1.
+		const [sentBack] = await Promise.all([
+			runOp("assign", { flight: f1.id, ticket: ticket.id, text: "please tweak" }, ctx),
+			ackNextDelivery(srv, f1Token, f1.terminal, "idle_started"),
+		]);
+		expect(sentBack).toBe(`sent #${ticket.id} back to ${f1.id}`);
+		const [assignedOther] = await Promise.all([
+			runOp("assign", { flight: f2.id, ticket: ticket.id, text: "take over" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		expect(assignedOther).toBe(
+			`assigned #${ticket.id} to ${f2.id}; it was assigned to ${f1.id} too, which has not claimed it: tell its pilot with \`flight send\``,
+		);
+		const claimed = await pilot2.tickets.postUpdate(ticket.id, { state: "claimed", text: "picking up" });
+		expect(claimed.ticket.holder).toBe(key2);
+	});
 });

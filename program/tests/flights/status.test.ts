@@ -168,7 +168,6 @@ describe("settling an ended session", () => {
 					`  repo alpha, terminal ${a.terminal}`,
 					COPY_LINE,
 					"  condition: ended",
-					`  holds: #${reported} done`,
 					"",
 					"Queue of alpha",
 					`ready: #${claimed}`,

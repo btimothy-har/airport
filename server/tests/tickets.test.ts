@@ -309,9 +309,12 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(unblocked.status).toBe(201);
 		expect(unblocked.body.ticket.claimed_at).toBe(claimedAt);
 
-		// Done ticket keeps its holder: controller cannot move done -> ready (409).
-		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "finished" })).status).toBe(201);
-		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "take back" })).status).toBe(409);
+		// Done clears holder and claimed_at; controller can return done -> ready (201).
+		const done = await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "finished" });
+		expect(done.status).toBe(201);
+		expect(done.body.ticket.holder).toBeNull();
+		expect(done.body.ticket.claimed_at).toBeNull();
+		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "take back" })).status).toBe(201);
 	});
 
 	test("same-flight session takeover, blocked/done/release transitions, open-child close guard, and terminal closed state", async () => {
@@ -336,11 +339,22 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		});
 		expect(done.status).toBe(201);
 		expect(done.body.ticket.state).toBe("done");
+		expect(done.body.ticket.holder).toBeNull();
+		expect(done.body.ticket.claimed_at).toBeNull();
 		expect(done.body.ticket.pull).toBe("https://example.com/pr/1");
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "done", text: "not mine" })).status).toBe(403);
 
+		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "unassigned" })).status).toBe(409);
+		expect(
+			(
+				await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), {
+					terminal_key: "term1b",
+					sent_back: true,
+					text: "rework",
+				})
+			).status,
+		).toBe(200);
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "rework" })).status).toBe(201);
-		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "pause" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "blocked", text: "nope" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "claimed", text: "steal blocked" })).status).toBe(409);
 		const released = await postUpdate(w.url, w.pilot1a2, child.id, { state: "ready", text: "letting go" });
@@ -859,5 +873,66 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(await postUpdate(w.url, w.humanToken, tHumanHeld.id, { state: "closed", text: "done", closed_as: "completed" })).status,
 		).toBe(201);
+	});
+
+	test("done and close clear holder, claimed_at, and assigned_to; pilot claims done only when assigned, while controller/human may note, assign, return, or close", async () => {
+		const w = await setupWorld();
+		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Done lifecycle" });
+		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
+		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
+		await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term1b",
+			text: "handover",
+		});
+
+		const done = await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "shipped" });
+		expect(done.status).toBe(201);
+		expect(done.body.ticket).toMatchObject({
+			state: "done",
+			holder: null,
+			claimed_at: null,
+			assigned_to: null,
+		});
+
+		// Pilot writes nothing on a done ticket except claiming when assigned to its flight.
+		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "afterthought" })).status).toBe(403);
+		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "done", text: "other note" })).status).toBe(403);
+		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "ready", text: "release done" })).status).toBe(403);
+		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "self reclaim" })).status).toBe(409);
+		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "other claim" })).status).toBe(409);
+
+		// Controller and human may note on a done ticket; another tower's controller may also act on a done ticket.
+		expect((await postUpdate(w.url, w.ctrl1, t1.id, { state: "done", text: "controller note" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.humanToken, t1.id, { state: "done", text: "human note" })).status).toBe(201);
+
+		// Controller assigns done ticket to another flight without closing pilot1a; assigned pilot claims it.
+		const assigned = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term2",
+			text: "follow-up",
+		});
+		expect(assigned.status).toBe(200);
+		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "wrong flight" })).status).toBe(409);
+		const claimed = await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "taking over" });
+		expect(claimed.status).toBe(201);
+		expect(claimed.body.ticket.holder).toBe("t1/f2@term2");
+		expect(claimed.body.ticket.assigned_to).toBeNull();
+
+		// Closing a claimed ticket clears holder, claimed_at, and assigned_to.
+		await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term1a",
+			text: "queued handover",
+		});
+		const closed = await postUpdate(w.url, w.ctrl1, t1.id, {
+			state: "closed",
+			text: "merged",
+			closed_as: "merged",
+		});
+		expect(closed.status).toBe(201);
+		expect(closed.body.ticket).toMatchObject({
+			state: "closed",
+			holder: null,
+			claimed_at: null,
+			assigned_to: null,
+		});
 	});
 });

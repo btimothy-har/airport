@@ -432,14 +432,13 @@ describe("closeGone", () => {
 			expect(await runOp("assign", { flight: "n", ticket: s.done, text: "x" }, s.f.ctx)).toBe(`assigned #${s.done} to n`);
 		}));
 
-	test("a done ticket whose holder's terminal is live stays refused as a flight of another tower; once that terminal is ended it is assigned, and so is the released ticket", () =>
+	test("a claimed ticket whose holder's terminal is live stays refused as a flight of another tower while a done ticket it reported is assigned immediately; once ended the released ticket is assigned too", () =>
 		stranded(async s => {
 			await successorWithFlight(s.f);
 			const by = `sp1/a@${s.a.terminal}`;
-			expect(await fails(s.f, "assign", { flight: "n", ticket: s.done, text: "x" })).toBe(`ticket #${s.done} was reported done by ${by}, a flight of another tower: bring it to the user`);
-			expect(s.t.get(s.done)).toMatchObject({ state: "done", holder: s.session });
-			expect(await closeA(s)).toBe("closed");
+			expect(await fails(s.f, "assign", { flight: "n", ticket: s.claimed, text: "x" })).toBe(`ticket #${s.claimed} is held by ${by}, a flight of another tower: bring it to the user`);
 			expect(await runOp("assign", { flight: "n", ticket: s.done, text: "x" }, s.f.ctx)).toBe(`assigned #${s.done} to n`);
+			expect(await closeA(s)).toBe("closed");
 			expect(await runOp("assign", { flight: "n", ticket: s.claimed, text: "x" }, s.f.ctx)).toBe(`assigned #${s.claimed} to n`);
 		}));
 });

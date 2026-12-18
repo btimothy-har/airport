@@ -164,7 +164,7 @@ function fileTitle(file: string): string | undefined {
 async function heldBy(store: ProgramStore, space: string): Promise<Map<string, Held[]>> {
 	const held = new Map<string, Held[]>();
 	for (const { id, state, holder } of (await store.listAllOpenTickets(space)).sort((a, b) => a.id - b.id)) {
-		if (holder === null || (state !== "claimed" && state !== "done")) continue;
+		if (holder === null || (state !== "claimed" && state !== "blocked")) continue;
 		held.set(holder, [...(held.get(holder) ?? []), { id, state }]);
 	}
 	return held;

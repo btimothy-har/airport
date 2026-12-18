@@ -111,10 +111,21 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			return {
 				...view,
 				sessionFile: omp ? files.get(omp) : undefined,
-				holds: held.flatMap(({ id, state, holder }) => (holder?.startsWith(prefix) && (state === "claimed" || state === "blocked" || state === "done") ? [{ id, state }] : [])),
+				holds: held.flatMap(({ id, state, holder }) => (holder?.startsWith(prefix) && (state === "claimed" || state === "blocked") ? [{ id, state }] : [])),
 				given: await store.assignedTickets(tower.space, sessionName(tower.space, view.flight.id, view.flight.terminal), view.flight.terminal),
 			};
 		}),
+	);
+	const doneAuthors = new Map<number, string>(
+		await Promise.all(
+			held
+				.filter(ticket => ticket.state === "done")
+				.map(async ({ id }): Promise<[number, string]> => {
+					const view = await store.getTicket(tower.space, id);
+					const author = view.log.findLast(entry => entry.kind === "done")?.author;
+					return [id, author ? flightOfSession(author) : ""];
+				}),
+		),
 	);
 	const queues = shownPlaces(tower, repos, held).map(({ key, label }): QueueView => {
 		const mine = held.filter(ticket => ticket.repo === key);
@@ -122,7 +133,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			label,
 			ready: mine.filter(ticket => ticket.state === "ready").map(ticket => ticket.id),
 			fresh: mine.filter(ticket => ticket.state === "new").map(ticket => ticket.id),
-			done: mine.filter(ticket => ticket.state === "done").map(({ id, holder }) => ({ id, flight: flightOfSession(holder!) })),
+			done: mine.filter(ticket => ticket.state === "done").map(({ id }) => ({ id, flight: doneAuthors.get(id) ?? "" })),
 		};
 	});
 	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), flights, queues, unreadable: !live });
