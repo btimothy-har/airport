@@ -397,6 +397,13 @@ mod tests {
             ),
             ("post", "/api/v1/towers/{tower_id}/workspace/seen"),
             ("get", "/api/v1/towers/{tower_id}/workspace/unread"),
+            ("get", "/api/v1/towers/{tower_id}/scratchpad"),
+            ("post", "/api/v1/towers/{tower_id}/scratchpad"),
+            (
+                "post",
+                "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
+            ),
+            ("post", "/api/v1/towers/{tower_id}/scratchpad/take-up"),
             ("get", "/api/v1/tickets"),
             ("post", "/api/v1/tickets"),
             ("post", "/api/v1/tickets/release-all"),
@@ -449,7 +456,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 31);
+        assert_eq!(tested, 27);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

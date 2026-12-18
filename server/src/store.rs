@@ -53,6 +53,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::workspace::store::WORKSPACE_CORE_DDL],
     },
     SchemaStep {
+        name: "scratchpad",
+        ddl: &[crate::scratchpad::SCRATCHPAD_DDL],
+    },
+    SchemaStep {
         name: "tickets",
         ddl: &[crate::tickets::TICKETS_DDL],
     },

@@ -441,11 +441,6 @@ describe("airport HTTP server", () => {
 			["POST", "/api/v1/message-board/topics/1/posts"],
 			["POST", "/api/v1/message-board/topics/1/subscribe"],
 			["DELETE", "/api/v1/message-board/topics/1/subscribe"],
-			// Scratchpad
-			["GET", "/api/v1/towers/t1/scratchpad"],
-			["POST", "/api/v1/towers/t1/scratchpad"],
-			["POST", "/api/v1/towers/t1/scratchpad/1/strike"],
-			["POST", "/api/v1/towers/t1/scratchpad/take-up"],
 			// Flights, Sessions, Tower & Controller State
 			["PATCH", "/api/v1/towers/t1"],
 			["GET", "/api/v1/towers/t1/flights"],
