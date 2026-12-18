@@ -92,10 +92,10 @@ export const storeText = (f: Fixture): string => fs.readFileSync(paths(f.state, 
 export const flightsOf = (f: Fixture, space = "sp1"): Flight[] => load(paths(f.state, space))!.flights;
 /** Where flight `index` of the tower works: the working copy the airport made for it. */
 export const copyPath = (f: Fixture, index = 0, space = "sp1"): string => flightsOf(f, space)[index].copy.path;
-/** The copy `new` records for a flight in the repository whose folder is named `folder`: under the airport's own folder for that repository, named for the second it was cut, on a branch of that name cut from main. */
+/** The copy `new` records: under the place's folder, with the same timestamped name as its branch, cut from main. */
 export const expectCopy = (f: Fixture, copy: WorkingCopy, folder = "alpha"): void => {
 	const stamp = path.basename(copy.path);
-	expect(stamp).toMatch(/^\d{8}-\d{6}$/);
+	expect(stamp).toMatch(/^\d{8}-\d{6}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 	expect(copy).toEqual({ path: path.join(f.userHome, ".airport", "wt", folder, stamp), branch: `wt/${stamp}`, base: "refs/heads/main" });
 };
 /** The working copies the airport holds for the fixture's repository. */
