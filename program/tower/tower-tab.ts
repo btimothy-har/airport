@@ -22,11 +22,11 @@ async function openController(ctx: Context, p: Paths, base: Tower): Promise<void
 	const now = ctx.now();
 	const controller: Controller = { terminal: made.terminal, tab: made.tab, since: now, launched: now };
 	saveController(p, base, controller);
-	// The launch is recorded, so the marker has done its work: removed before the splits, a failure of one leaves none behind.
+	// The launch is recorded, so the marker has done its work: removed before the split, so a failed split leaves none behind.
 	fs.rmSync(path.join(p.dir, "taken-from"), { force: true });
 	await appJson(ctx.run, ["do", "tab.move", JSON.stringify({ id: made.tab, index: 1 })]);
 	const space = await freshSpace(ctx, base.space);
-	await ensureTowerPanes(ctx, controller, space, "none");
+	await ensureTowerPanes(ctx, controller, space);
 }
 
 export async function freshSpace(ctx: Context, id: string): Promise<AppSpace> {
@@ -49,10 +49,9 @@ export function towerTab(space: AppSpace, controller: Controller): { tab: AppSpa
  * Makes what is missing of a tower tab's panes, never touching the controller's: a shell below it when none is beside it.
  * Panes there are left as they are, so a person's sizes survive.
  */
-export async function ensureTowerPanes(ctx: Context, controller: Controller, space: AppSpace, focus: "none" | "controller"): Promise<void> {
+export async function ensureTowerPanes(ctx: Context, controller: Controller, space: AppSpace): Promise<void> {
 	const { tab, pane: controllerPane } = towerTab(space, controller);
 	if (!tab.terminals.some(entry => entry.terminal !== controller.terminal)) await appJson(ctx.run, ["do", "pane.split", JSON.stringify({ direction: "down", pane: controllerPane })]);
-	if (focus === "controller") await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane: controllerPane })]);
 }
 
 /**

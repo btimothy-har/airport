@@ -41,10 +41,7 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 		const controller = tower?.controller;
 		if (!tower || !controller) return;
 		// The tower tab is made without showing it, so the workspace shown is as it was. The tower was asked for: show it.
-		if (outcome !== "created" && restore) {
-			await ensureTowerPanes(ctx, controller, space, "controller");
-			return;
-		}
+		if (outcome !== "created" && restore) await ensureTowerPanes(ctx, controller, space);
 		const shown = outcome === "created" ? await freshSpace(ctx, space.id) : space;
 		const { pane } = towerTab(shown, controller);
 		await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);

@@ -79,7 +79,7 @@ export const emptyWindow = (userHome: () => string, controller: { app: string; s
 		if (program === "hc" && a === "get") return json({ cwd: userHome(), status: b === "t2" ? controller : null, foreground: { name: "zsh", cwd: userHome() }, labels: {} });
 		if (program === "herdr-app" && a === "ls") return json({ spaces: tabs.length > 0 ? [{ id: "sp1", folder: userHome(), machine: null, tabs }] : [] });
 		if (program === "herdr-app" && a === "do") {
-			const args = JSON.parse(c) as { id?: string; mod?: string; pane?: string };
+			const args = JSON.parse(c) as { id?: string; pane?: string };
 			if (b === "tab.new") {
 				tabs.push({ id: "tb2", name: "tower", terminals: [{ terminal: "t2", pane: "p2" }] });
 				return json({ space: "sp1", tab: "tb2", terminal: "t2" });
@@ -95,7 +95,6 @@ export const emptyWindow = (userHome: () => string, controller: { app: string; s
 			if (b === "pane.split") {
 				const id = ++nextPane;
 				const pane = `p${id}`;
-				if (args.mod) return json({ pane });
 				const terminal = `t${id}`;
 				tabs.find(tab => tab.terminals.some(entry => entry.pane === args.pane))?.terminals.push({ terminal, pane });
 				return json({ pane, terminal });

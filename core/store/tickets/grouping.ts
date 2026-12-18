@@ -1,4 +1,4 @@
-import { labelNames, ticketRefusal } from "./labels.ts";
+import { labelNames } from "./labels.ts";
 import type { Shared } from "./shared.ts";
 import { LABEL_COLOURS, type LabelInUse, TicketError, type Tickets } from "./types.ts";
 
@@ -41,7 +41,7 @@ export function groupingOps({ db, write, ticket, waitsFor, setWaits, waitRefs, s
 		},
 
 		label(id, names, now) {
-			const given = labelNames(names, "ticket", ticketRefusal);
+			const given = labelNames(names);
 			return write(() => {
 				ticket(id);
 				if (labelsOf(id).map(found => found.name).join() !== given.join()) {
@@ -53,7 +53,7 @@ export function groupingOps({ db, write, ticket, waitsFor, setWaits, waitRefs, s
 		},
 
 		colour(name, colour) {
-			const [given] = labelNames([name], "ticket", ticketRefusal);
+			const [given] = labelNames([name]);
 			if (!LABEL_COLOURS.includes(colour)) throw new TicketError(`a label's colour is one of ${LABEL_COLOURS.join(", ")}`);
 			return write(() => {
 				// A label is agents' text, which the tool's refusals never repeat.

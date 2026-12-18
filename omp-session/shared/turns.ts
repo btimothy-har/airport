@@ -1,5 +1,5 @@
 /**
- * How a message reaches a session around its turns: the controller's look and a flight's mailbox share these.
+ * How a message reaches a session around its turns: the controller's look times its turn ends with `AFTER_TURN_MS` and `endsTurn`; a flight's mailbox sends mid-turn with `BUSY_DELIVERY`.
  */
 
 /** How a message reaches a session that is mid-turn: omp reads an aside after the current batch of tool calls, cuts no running tool, and puts no interjection notice above the text. */

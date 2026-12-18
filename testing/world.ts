@@ -104,7 +104,6 @@ interface FakeTab {
 }
 
 const terminalLeaf = (terminal: string): PaneNode => ({ kind: "terminal", pane: `p-${terminal}`, terminal });
-const leavesOf = (node: PaneNode): Extract<PaneNode, { pane: string }>[] => ("children" in node ? node.children.flatMap(leavesOf) : [node]);
 /** `node` with the leaf `pane` split in the direction of `kind`, the new leaf after it. */
 const splitLeaf = (node: PaneNode, pane: string, leaf: PaneNode, kind: "row" | "column"): PaneNode =>
 	"children" in node
@@ -225,11 +224,11 @@ export class World {
 		return terminal;
 	}
 
-	/** The tab and space holding `pane`: a terminal's `p-<address>`, or a mod pane of the tab's tree. */
+	/** The tab and space holding `pane`: a terminal's `p-<address>`. */
 	#pane(pane: string): { space: FakeSpace; tab: FakeTab } | undefined {
 		for (const space of this.spaces) {
 			for (const tab of space.tabs) {
-				if (tab.terminals.some(terminal => `p-${terminal}` === pane) || (tab.tree && leavesOf(tab.tree).some(leaf => leaf.pane === pane))) return { space, tab };
+				if (tab.terminals.some(terminal => `p-${terminal}` === pane)) return { space, tab };
 			}
 		}
 		return undefined;
