@@ -1,7 +1,6 @@
 /** Server implementation of the `news` and controller-watch domain over `client.agents`. */
 import type { AirportClient } from "../../../client/index.ts";
 import { toNewsEntry } from "../../../core/store/server-map.ts";
-import { controllerName, sessionPrefix } from "../../../core/store/tickets/names.ts";
 import type { SessionStore } from "../store.ts";
 import { sessionAirportError } from "./index.ts";
 
@@ -15,15 +14,8 @@ export function serverNews(client: AirportClient): NewsDomain {
 		async news(space) {
 			try {
 				const res = await client.agents.getControllerNews(space);
-				const prefix = sessionPrefix(space);
-				const controller = controllerName(space);
-				// Match local news: foreign towers in the same place only surface `new` (filed),
-				// never done/blocked/ready worded as this tower's own flights.
-				const entries = res.updates
-					.filter(u => u.state === "new" || u.author.startsWith(prefix) || u.author === controller)
-					.map(toNewsEntry);
 				return {
-					entries,
+					entries: res.updates.map(toNewsEntry),
 					posts: res.posts,
 					cursor: res.cursor,
 					post_cursor: res.post_cursor,

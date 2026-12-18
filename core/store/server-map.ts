@@ -282,7 +282,7 @@ export function toNewsEntry(u: ServerTicketUpdate): LogEntry & { id: number } {
 			: u.state === "blocked"
 				? "blocked"
 				: u.state === "ready"
-					? isControllerName(u.author)
+					? isControllerName(u.author) || u.author === "human"
 						? "released"
 						: "let go"
 					: "filed";

@@ -851,6 +851,23 @@ describe("omp-session server mode", () => {
 		expect(pull.text).not.toContain("Flight fb reports done");
 	});
 
+	test("flight updates shows a went-back line when the program releases an ended flight's ticket with the human token", async () => {
+		const { controller, flight } = await bootPair();
+		expect(await controller.run("ticket", { op: "file", title: "Ended flight work", text: "body" })).toEqual({ text: "filed #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+
+		await controller.server!.admin.tickets.releaseAll({
+			holder: SESSION_NAME,
+			reason: "the flight's session ended",
+		});
+
+		controller.program({ out: statusJson(undefined, undefined, false) });
+		const pull = await controller.run("flight", { op: "updates" });
+		expect(pull.text).toContain("#1 went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.");
+		expect(pull.text).not.toContain("let it go");
+	});
+
 	test("server mode activates the board tool for both roles, while local mode does not register it", async () => {
 		const { controller, flight } = await bootPair();
 		expect(controller.active).toContain("board");
