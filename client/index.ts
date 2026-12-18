@@ -1,0 +1,43 @@
+import { type AgentsClient, createAgentsClient } from "./agents.ts";
+import { createDeliveriesClient, type DeliveriesClient } from "./deliveries.ts";
+import { type EventStream, type EventStreamOptions, openEventStream } from "./events.ts";
+import { type ClientOptions, HttpClient } from "./http.ts";
+import { createMessageBoardClient, type MessageBoardClient } from "./message-board.ts";
+import { createPlansClient, type PlansClient } from "./plans.ts";
+import { createScratchpadClient, type ScratchpadClient } from "./scratchpad.ts";
+import { createTicketsClient, type TicketsClient } from "./tickets.ts";
+
+export interface AirportClient {
+	readonly http: HttpClient;
+	readonly deliveries: DeliveriesClient;
+	readonly agents: AgentsClient;
+	readonly tickets: TicketsClient;
+	readonly messageBoard: MessageBoardClient;
+	readonly scratchpad: ScratchpadClient;
+	readonly plans: PlansClient;
+	events(options: EventStreamOptions): EventStream;
+}
+
+export function createClient(options: ClientOptions): AirportClient {
+	const http = new HttpClient(options);
+	return {
+		http,
+		deliveries: createDeliveriesClient(http),
+		agents: createAgentsClient(http),
+		tickets: createTicketsClient(http),
+		messageBoard: createMessageBoardClient(http),
+		scratchpad: createScratchpadClient(http),
+		plans: createPlansClient(http),
+		events: eventOptions => openEventStream(http, eventOptions),
+	};
+}
+
+export * from "./agents.ts";
+export * from "./deliveries.ts";
+export * from "./errors.ts";
+export * from "./events.ts";
+export * from "./http.ts";
+export * from "./message-board.ts";
+export * from "./plans.ts";
+export * from "./scratchpad.ts";
+export * from "./tickets.ts";
