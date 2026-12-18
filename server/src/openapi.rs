@@ -396,6 +396,12 @@ mod tests {
             ),
             ("post", "/api/v1/towers/{tower_id}/workspace/seen"),
             ("get", "/api/v1/towers/{tower_id}/workspace/unread"),
+            ("get", "/api/v1/tickets"),
+            ("post", "/api/v1/tickets"),
+            ("post", "/api/v1/tickets/release-all"),
+            ("get", "/api/v1/tickets/places"),
+            ("get", "/api/v1/tickets/{ticket_id}"),
+            ("post", "/api/v1/tickets/{ticket_id}/updates"),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -437,7 +443,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 42);
+        assert_eq!(tested, 36);
         let _ = std::fs::remove_dir_all(&home);
     }
 }
