@@ -123,7 +123,7 @@ export default class Board extends View {
 	}
 
 	watch({ watch: folder, watchFile: file }, cx) {
-		if (this.watched === folder) return;
+		if (!folder || this.watched === folder) return;
 		this.watched = folder;
 		cx.spawn(async (cx) => {
 			try {

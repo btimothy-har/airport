@@ -4,10 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { type LabelColour, LABEL_COLOURS, type Tickets } from "../../../core/store/tickets/types.ts";
-import { type Badge, type Board, type BoardQuery, type Filter, type QueueId, NO_TICKETS_ANYWHERE, boardJson, buildBoard, buildPage, pullText } from "../../board/board.ts";
-import { AirportError, type Repo, type Tower } from "../../../core/store/store.ts";
-import { ago, since } from "../../../core/format/text.ts";
+import { controllerName } from "../../../core/store/tickets/names.ts";
+import { OPEN_STATES, type LabelColour, LABEL_COLOURS, type Tickets } from "../../../core/store/tickets/types.ts";
+import { type Badge, type Board, type BoardQuery, type Filter, type Page, type QueueId, NO_TICKETS_ANYWHERE, boardJson, formatBoard, formatPage, pageJson, pullText, resolveScope } from "../../board/board.ts";
+import { shownPlaces } from "../../flights/ticket-views.ts";
+import { AirportError, paths, reposOf, type Repo, type Tower } from "../../../core/store/store.ts";
+import { type TitledFlight, ago, since } from "../../../core/format/text.ts";
 import { addFlight, flight, gitSandbox, staffed } from "../../../testing/world.ts";
 
 gitSandbox();
@@ -68,6 +70,16 @@ const claim = (id: number, holder: string): void => {
 const noted = (id: number, holder: string, body: string): void => void store.note(id, holder, body, next());
 const finish = (id: number, holder: string, where: { pull?: string; branch?: string } = {}): void => void store.done([id], holder, "Finished", where, next());
 
+const buildBoard = (tickets: Tickets, tower: Tower, now: number, watch: Pick<Board, "watch" | "watchFile">, query: BoardQuery = {}): Board => {
+	const places = reposOf(tower, tickets.placesFiledBy(controllerName(tower.space)));
+	const towerRepos = shownPlaces(tower, places, tickets.list(places.map(repo => repo.key), OPEN_STATES));
+	const resolved = resolveScope(towerRepos, tickets.repos(), query);
+	return formatBoard(tower, resolved, tickets.list(resolved.repos.map(repo => repo.key)), now, watch, query);
+};
+const buildPage = (tickets: Tickets, id: number, space: string | undefined, now: number, flights: readonly TitledFlight[] = []): Page => {
+	const ticket = tickets.get(id);
+	return formatPage(ticket, ticket.children.map(({ id: child }) => tickets.get(child)), space, now, flights);
+};
 const build = (query: BoardQuery = {}, tower: Tower = TOWER): Board => buildBoard(store, tower, NOW, { watch: "/home", watchFile: `/home/${TICKET_FILE}` }, query);
 const rowsOf = (board: Board, id: QueueId) => board.queues.find(queue => queue.id === id)!.rows;
 const idsOf = (board: Board, id: QueueId): number[] => rowsOf(board, id).map(row => row.id);
@@ -896,7 +908,7 @@ describe("boardJson", () => {
 		const f = await staffed();
 		addFlight(f, "a");
 		f.world.calls.length = 0;
-		const board = JSON.parse(boardJson(f.ctx, "sp1", {})) as Board;
+		const board = JSON.parse(await boardJson(f.ctx, "sp1", {})) as Board;
 		expect(f.world.calls.filter(call => call[0] === "hc")).toEqual([]);
 		expect(board).toMatchObject({ watch: f.state, watchFile: path.join(f.state, TICKET_FILE) });
 		expect(board.filters.map(filter => filter.id)).toEqual(["scope", "assignee", "label"]);
@@ -907,6 +919,28 @@ describe("boardJson", () => {
 
 	test("a workspace with no tower is refused", async () => {
 		const f = await staffed();
-		expect(() => boardJson(f.ctx, "sp9", {})).toThrow("this workspace has no tower yet");
+		await expect(boardJson(f.ctx, "sp9", {})).rejects.toThrow("this workspace has no tower yet");
+	});
+
+	test("boardJson lists closed tickets and exposes scope choices across repositories", async () => {
+		const f = await staffed();
+		const tickets = openTickets(path.join(f.state, TICKET_FILE));
+		const closedId = tickets.file({ repo: `${f.repo}/.git`, repoLabel: "alpha", title: "Closed item", body: "Body", by: "controller:sp1" }, NOW).id;
+		tickets.closeTicket(closedId, "controller:sp1", "completed", NOW + 1);
+		tickets.file({ repo: "/other/repo/.git", repoLabel: "beta", title: "Other repo item", body: "Body", by: "controller:sp2" }, NOW + 2);
+		tickets.dispose();
+		const board = JSON.parse(await boardJson(f.ctx, "sp1", {})) as Board;
+		expect(board.queues.find(q => q.id === "closed")?.rows.map(r => r.title)).toEqual(["Closed item"]);
+		expect(board.filters[0].choices.map(c => c.id)).toContain("/other/repo/.git");
+	});
+
+	test("pageJson falls back to no flight titles when the tower store is unreadable", async () => {
+		const f = await staffed();
+		const tickets = openTickets(path.join(f.state, TICKET_FILE));
+		const id = tickets.file({ repo: `${f.repo}/.git`, repoLabel: "alpha", title: "Corrupt tower page", body: "Body", by: "controller:sp1" }, NOW).id;
+		tickets.dispose();
+		fs.writeFileSync(paths(f.state, "sp1").store, "{corrupt json");
+		const page = JSON.parse(await pageJson(f.ctx, id, "sp1")) as Page;
+		expect(page.title).toBe("Corrupt tower page");
 	});
 });

@@ -1,27 +1,10 @@
-import * as path from "node:path";
 import { controllerName } from "../../core/store/tickets/names.ts";
-import { openTickets } from "../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { AGENT_TEXT_MARK, OPEN_STATES, TicketError, type Tickets } from "../../core/store/tickets/types.ts";
+import { AGENT_TEXT_MARK, OPEN_STATES, TicketError } from "../../core/store/tickets/types.ts";
 import { ScratchpadError } from "../../core/store/scratchpad.ts";
 import { type Context, spaceOf } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Repo, paths, placeOf, reposOf } from "../../core/store/store.ts";
 import { listingText, scratchpadText, ticketText } from "../../core/format/text.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
-
-/** Runs `read` on the ticket file, open for that call only. */
-export function readTickets<T>(ctx: Context, read: (tickets: Tickets) => T): T {
-	try {
-		const tickets = openTickets(path.join(ctx.home, TICKET_FILE));
-		try {
-			return read(tickets);
-		} finally {
-			tickets.dispose();
-		}
-	} catch (error) {
-		throw error instanceof TicketError ? new AirportError(error.message) : error;
-	}
-}
 
 /** `text` as a model may read it: a shell an omp agent started (`OMPCODE` set) can hand the output on, so it carries the marking the `ticket` tool uses for agents' text. */
 function markedForModels(ctx: Context, text: string): string {
@@ -36,12 +19,13 @@ export function shownPlaces<T extends Pick<Repo, "key">>(tower: Tower, places: T
 }
 
 /**
- * The places of a tower whose tickets are shown, as `status` shows queues: the tower's own and its flights' repositories,
- * then each place its controller filed into while it has an open ticket.
+ * The places of a tower whose tickets are shown: in server mode the tower's own place alone; locally the tower's own and its flights'
+ * repositories, then each place its controller filed into while it has an open ticket.
  */
-export function towerPlaces(tower: Tower, tickets: Tickets): Pick<Repo, "key" | "label">[] {
-	const places = reposOf(tower, tickets.placesFiledBy(controllerName(tower.space)));
-	return shownPlaces(tower, places, tickets.list(places.map(repo => repo.key), OPEN_STATES));
+export async function towerPlaces(store: ProgramStore, tower: Tower): Promise<Pick<Repo, "key" | "label">[]> {
+	if (store.mode === "server") return [placeOf(tower)];
+	const places = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
+	return shownPlaces(tower, places, await store.listTickets(tower.space, places.map(repo => repo.key), OPEN_STATES));
 }
 
 /** `airport tickets`: the workspace's tower's tickets as text, by `towerPlaces`. It reads no terminal list, so unlike `status` it puts back no ticket. */
@@ -51,13 +35,7 @@ export async function listTickets(ctx: Context, closed: boolean, width?: number)
 	try {
 		const tower = await store.loadTower(space);
 		if (!tower) throw new AirportError("this workspace has no tower yet");
-		let repos: Pick<Repo, "key" | "label">[];
-		if (store.mode === "server") {
-			repos = [placeOf(tower)];
-		} else {
-			const places = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
-			repos = shownPlaces(tower, places, await store.listTickets(tower.space, places.map(repo => repo.key), OPEN_STATES));
-		}
+		const repos = await towerPlaces(store, tower);
 		const listed = await store.listTickets(tower.space, repos.map(repo => repo.key), closed ? undefined : OPEN_STATES);
 		return markedForModels(
 			ctx,
