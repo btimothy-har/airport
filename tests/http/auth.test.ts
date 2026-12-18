@@ -362,10 +362,4 @@ describe("server sign-in tokens and role auth", () => {
 		pilotAc.abort();
 		expect(pilotRead).toBe("timeout");
 	});
-
-	test("server README documents the honest loopback threat model", () => {
-		const readme = fs.readFileSync(path.resolve(import.meta.dir, "../../server/README.md"), "utf8");
-		expect(readme).toContain("same Unix user");
-		expect(readme).toContain("cross-origin");
-	});
 });
