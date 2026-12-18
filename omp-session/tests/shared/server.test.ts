@@ -20,8 +20,10 @@ import {
 	OPAQUE_ZOD,
 	refused,
 	REPORT,
+	scriptReporter,
 	SESSION_NAME,
 	SPACE,
+	summaryFile,
 	TOWER_NAME,
 } from "../../../testing/extension-rig.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
@@ -89,6 +91,27 @@ describe("omp-session server mode", () => {
 		await controller.server!.admin.agents.updateTower(SPACE, { reports_enabled: false });
 		await controller.fire("session_switch");
 		expect(controller.active).not.toContain("report");
+	});
+
+	test("report scrubs flight session ids from the server even while tickets are unported", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
+		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+			id: "a",
+			title: "Build seam",
+			charter: "Add SessionStore",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		await controller.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7" });
+		await controller.server!.admin.agents.updateSession(SPACE, SESSION_NAME, { terminal: "t7", omp_session_id: "omp-secret-42" });
+		scriptReporter(controller, summaryFile({ evidence: "session omp-secret-42 saw the error" }));
+
+		const out = await controller.run("report", REPORT);
+		expect(out.isError).toBeUndefined();
+		expect(controller.ghBody()).toContain("<session>");
+		expect(controller.ghBody()).not.toContain("omp-secret-42");
 	});
 
 	test("flight sessions register, place, and identify themselves on the server", async () => {

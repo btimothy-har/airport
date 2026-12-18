@@ -1,9 +1,8 @@
 /** Server implementation of the `towers` domain: reading towers, flights, `reports_enabled`, and registering/placing/identifying sessions. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
-import { toSessionRow, toTower } from "../../../core/store/server-map.ts";
+import { asAirportError, toSessionRow, toTower } from "../../../core/store/server-map.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { NO_TOWER, type SessionStore } from "../store.ts";
-import { asAirportError } from "./index.ts";
 
 export type TowersDomain = Pick<
 	SessionStore,

@@ -221,8 +221,6 @@ export interface BootServerOptions {
 	running?: RunningServer;
 	/** Pass `AIRPORT_SERVER_URL` directly instead of `AIRPORT_SERVER_URL_FILE` when true. */
 	directUrl?: boolean;
-	/** Token file to pass as `AIRPORT_TOKEN_FILE`; omitted mints a role-matching token, `null` leaves `AIRPORT_TOKEN_FILE` unset. */
-	tokenFile?: string | null;
 	/** Whether to create the default tower on the server. Defaults to `true` when starting a fresh server and `tower !== false`. */
 	createTower?: boolean;
 	/** Initial `reports_enabled` for the created tower. Defaults to `true`. */
@@ -405,30 +403,23 @@ export async function boot(
 				reports_enabled: opts.reportsEnabled ?? true,
 			});
 		}
-		let tokenFile: string | undefined;
-		if (opts.tokenFile === null) {
-			tokenFile = undefined;
-		} else if (opts.tokenFile !== undefined) {
-			tokenFile = opts.tokenFile;
-		} else if (env.AIRPORT_ROLE === "flight") {
-			const minted = await mintTokenFile(running, {
-				role: "pilot",
-				tower_id: space,
-				flight_id: env.AIRPORT_FLIGHT ?? "a",
-				terminal_key: env.HC_TERMINAL_ID ?? "t7",
-			});
-			tokenFile = minted.tokenFile;
-		} else {
-			const minted = await mintTokenFile(running, {
-				role: "controller",
-				tower_id: space,
-				terminal_key: env.HC_TERMINAL_ID ?? "t1",
-			});
-			tokenFile = minted.tokenFile;
-		}
+		const minted =
+			env.AIRPORT_ROLE === "flight"
+				? await mintTokenFile(running, {
+						role: "pilot",
+						tower_id: space,
+						flight_id: env.AIRPORT_FLIGHT ?? "a",
+						terminal_key: env.HC_TERMINAL_ID ?? "t7",
+					})
+				: await mintTokenFile(running, {
+						role: "controller",
+						tower_id: space,
+						terminal_key: env.HC_TERMINAL_ID ?? "t1",
+					});
+		const tokenFile = minted.tokenFile;
 		if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
 		else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
-		if (tokenFile) serverVars[TOKEN_FILE_ENV] = tokenFile;
+		serverVars[TOKEN_FILE_ENV] = tokenFile;
 		serverHandle = { running, admin, tokenFile };
 	}
 
