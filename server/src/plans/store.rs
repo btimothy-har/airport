@@ -303,10 +303,15 @@ mod tests {
     #[test]
     fn headline_collapses_whitespace_and_truncates_at_word_boundary() {
         assert_eq!(headline("  hello   world \n second line "), "hello world");
-        let long = format!("{} tail", "word ".repeat(50));
-        let h = headline(&long);
-        assert!(h.chars().count() <= HEADLINE_MAX);
-        assert!(h.ends_with('…'));
+        let exact_200 = "a".repeat(HEADLINE_MAX);
+        assert_eq!(headline(&exact_200), exact_200);
+        let straddle = format!("{} abcdefghij", "a".repeat(195));
+        assert_eq!(headline(&straddle), format!("{}…", "a".repeat(195)));
+        let long_word = "x".repeat(250);
+        assert_eq!(
+            headline(&long_word),
+            format!("{}…", "x".repeat(HEADLINE_MAX - 1))
+        );
     }
 
     #[test]
