@@ -64,14 +64,21 @@ export interface InstallResult {
 	previousServerUrlFile?: string;
 	keptServer: boolean;
 	replacedServer: boolean;
+	stateFolder: string;
+	previousStateFolder?: string;
 }
 
-function readWrapperMode(wrapperPath: string): { mode: "server"; urlFile: string } | { mode: "local" } | undefined {
+function readWrapperVar(text: string, name: string): string | undefined {
+	const match = text.match(new RegExp(`${name}='((?:[^']|'\\\\'')*)'`));
+	return match ? match[1].replaceAll("'\\''", "'") : undefined;
+}
+
+function readWrapper(wrapperPath: string): (({ mode: "server"; urlFile: string } | { mode: "local" }) & { stateFolder?: string }) | undefined {
 	if (!fs.existsSync(wrapperPath)) return undefined;
 	const text = fs.readFileSync(wrapperPath, "utf8");
-	const match = text.match(new RegExp(`${SERVER_URL_FILE_ENV}='((?:[^']|'\\\\'')*)'`));
-	if (match) return { mode: "server", urlFile: match[1].replaceAll("'\\''", "'") };
-	return { mode: "local" };
+	const urlFile = readWrapperVar(text, SERVER_URL_FILE_ENV);
+	const stateFolder = readWrapperVar(text, "AIRPORT_HOME");
+	return urlFile ? { mode: "server", urlFile, stateFolder } : { mode: "local", stateFolder };
 }
 
 /** True when `candidate` resolves inside (or equal to) `parentReal`, following symlinks on the nearest existing ancestor. */
@@ -153,7 +160,7 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	}
 	const wrapper = path.join(program, "airport");
 	const serverBinary = path.join(program, "bin", "airport-server");
-	const previous = readWrapperMode(wrapper);
+	const previous = readWrapper(wrapper);
 	let resolvedServerHome: string | undefined;
 	let keptServer = false;
 	let replacedServer = false;
@@ -305,5 +312,7 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 		previousServerUrlFile: previous?.mode === "server" ? previous.urlFile : undefined,
 		keptServer,
 		replacedServer,
+		stateFolder: state,
+		previousStateFolder: previous?.stateFolder,
 	};
 }

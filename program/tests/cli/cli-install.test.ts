@@ -85,6 +85,7 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out.join("\n").split("\n")).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			"Mode: local.",
+			`State folder: ${s.state}.`,
 			`Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
@@ -123,14 +124,15 @@ describe("airport install, upgrade and version", () => {
 		expect(await main(["install", s.home], s.io)).toBe(0);
 		const program = path.join(s.home, "airport");
 		const lines = s.out.join("\n").split("\n");
-		expect(lines.slice(0, 5)).toEqual([
+		expect(lines.slice(0, 6)).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			"Mode: local.",
+			`State folder: ${s.state}.`,
 			`Linked ${path.join(s.io.env.XDG_BIN_HOME as string, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
 			`Bound in ${keys} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-shift-t airport.tickets`,
 		]);
-		expect(lines.slice(5)).toEqual(RUNNING);
+		expect(lines.slice(6)).toEqual(RUNNING);
 	});
 
 	test("install that cannot list the live sessions prints a note for them and still ends 0", async () => {
@@ -151,7 +153,8 @@ describe("airport install, upgrade and version", () => {
 		const lines = s.out.join("\n").split("\n");
 		expect(lines[0]).toBe(`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`);
 		expect(lines[1]).toBe("Mode: local.");
-		expect(lines.slice(2).sort()).toEqual([`${bin} is not on PATH: add it to your shell's PATH, or run ${path.join(program, "airport")}`, `Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`, NO_EXTRAS, NO_KEYS(s.home)].sort());
+		expect(lines[2]).toBe(`State folder: ${s.state}.`);
+		expect(lines.slice(3).sort()).toEqual([`${bin} is not on PATH: add it to your shell's PATH, or run ${path.join(program, "airport")}`, `Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`, NO_EXTRAS, NO_KEYS(s.home)].sort());
 	});
 
 	test("an install over an earlier one that names no session still says to reopen an open board; the first install does not", async () => {
@@ -200,6 +203,7 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			`Mode: server (${path.join(srvHome, "server.url")}).`,
+			`State folder: ${s.state}.`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
 			[`${MODE_ADVICE}:`, "- repo's controller (terminal t1)", REOPEN].join("\n"),
@@ -216,6 +220,7 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			"Mode: server (kept; the server binary was not rebuilt).",
+			`State folder: ${s.state}.`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
 			"Could not list the live sessions (AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
@@ -232,6 +237,7 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			`Mode: server (${path.join(srvHome, "server.url")}).`,
+			`State folder: ${s.state}.`,
 			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${path.join(program, "bin", "airport-server")} serve\`).`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
@@ -251,6 +257,7 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			`Mode: server (${path.join(nextHome, "server.url")}).`,
+			`State folder: ${s.state}.`,
 			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${nextHome} ${path.join(program, "bin", "airport-server")} serve\`).`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
@@ -268,11 +275,56 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			"Mode: local.",
+			`State folder: ${s.state}.`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
 			`Could not list the live sessions (hc ls failed: herdr is not running). ${MODE_ADVICE}.`,
 			REOPEN,
 		]);
+	});
+
+	test("install prints the state folder on first install, omits the change line on same-folder reinstall, and prints the change line before it when AIRPORT_HOME changes", async () => {
+		const s = installing(cmd => (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "layout.switch" ? json({ ok: true }) : undefined));
+		const bin = path.join(path.dirname(s.home), "bin");
+		s.io.env.XDG_BIN_HOME = bin;
+		s.io.env.PATH = `/usr/bin:${bin}`;
+		const program = path.join(s.home, "airport");
+
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
+			`State folder: ${s.state}.`,
+			`Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+		]);
+
+		s.out.length = 0;
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
+			`State folder: ${s.state}.`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			REOPEN,
+		]);
+
+		const nextState = path.join(path.dirname(s.home), "state-2");
+		s.io.env.AIRPORT_HOME = nextState;
+		s.out.length = 0;
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
+			`State folder changed: was ${s.state}, now ${nextState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${s.state} to keep it.`,
+			`State folder: ${nextState}.`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			REOPEN,
+		]);
+		expect(s.err).toEqual([]);
 	});
 	test("install --server without a path refuses", async () => {
 		const s = installing();
