@@ -32,8 +32,13 @@ export interface AgentsClient {
 	updateTower(towerId: string, req: UpdateTowerRequest): Promise<Tower>;
 
 	listFlights(towerId: string): Promise<FlightRecord[]>;
-	upsertFlight(towerId: string, flightId: string, record: FlightRecord): Promise<FlightRecord>;
-	deleteFlight(towerId: string, flightId: string): Promise<void>;
+	upsertFlight(
+		towerId: string,
+		flightId: string,
+		record: FlightRecord,
+		opts?: { expectedTerminal?: string },
+	): Promise<FlightRecord>;
+	deleteFlight(towerId: string, flightId: string, opts?: { expectedTerminal?: string }): Promise<void>;
 
 	listSessions(towerId: string, prefix?: string): Promise<SessionRecord[]>;
 	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionRecord>;
@@ -95,19 +100,21 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return res.flights;
 		},
 
-		upsertFlight(towerId, flightId, record) {
+		upsertFlight(towerId, flightId, record, opts) {
 			return http.request<FlightRecord>({
 				method: "PUT",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}`,
+				query: { expected_terminal: opts?.expectedTerminal },
 				body: record,
 				errorClass: AirportError,
 			});
 		},
 
-		deleteFlight(towerId, flightId) {
+		deleteFlight(towerId, flightId, opts) {
 			return http.request<void>({
 				method: "DELETE",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}`,
+				query: { expected_terminal: opts?.expectedTerminal },
 				errorClass: AirportError,
 			});
 		},

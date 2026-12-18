@@ -484,16 +484,18 @@ pub fn release_all_tickets(
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
 
+        let holder_terminal = holder.rsplit_once('@').map(|(_, tk)| tk);
         let mut released = Vec::with_capacity(held.len());
         let mut events = Vec::with_capacity(held.len());
         for stored in held {
             let tid = stored.ticket.id;
             tx.execute(
                 "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                        assigned_to = NULL, claimed_at = NULL, updated_at = ?1,
+                        assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END,
+                        claimed_at = NULL, updated_at = ?1,
                         rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
                  WHERE id = ?3",
-                params![now, stored.ticket.place_key, tid],
+                params![now, stored.ticket.place_key, tid, holder_terminal],
             )
             .map_err(internal)?;
             let update = insert_update_tx(

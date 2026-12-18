@@ -273,7 +273,7 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
     })
 }
 
-fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
+pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
     let closed_as = r
         .get::<_, Option<String>>(7)?
         .map(|s| str_to_close(&s))

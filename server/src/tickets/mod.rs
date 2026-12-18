@@ -1,5 +1,6 @@
 pub mod contract;
 pub mod metadata;
+pub(crate) mod news;
 pub mod routes;
 pub mod store;
 pub mod text;
