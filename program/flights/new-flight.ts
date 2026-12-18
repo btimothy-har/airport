@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
-import { OPEN_STATES, type Tickets } from "../../core/store/tickets/types.ts";
 import { type Context, real, repoFor, repoPath } from "../../core/host/run.ts";
 import { plainPlaceText } from "../../core/host/places.ts";
 import { couldNotMake, dropFresh, makeCopy } from "./copies.ts";
-import { type Tower, AirportError, EFFORTS, FLIGHT_ID, type Flight, type NewFlight, PRODUCT_WORDS, type Paths, birdOf, pickCallsign, placeOf, stores } from "../../core/store/store.ts";
+import { type Tower, AirportError, EFFORTS, FLIGHT_ID, type Flight, type NewFlight, PRODUCT_WORDS, type Paths, birdOf, pickCallsign, placeOf } from "../../core/store/store.ts";
+import type { ProgramStore } from "../store.ts";
 import { launchFlight } from "./launch.ts";
 
 type Git = (args: string[], options?: { timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
@@ -13,12 +13,11 @@ function gitIn(ctx: Context, dir: string): Git {
 	return (args, options) => ctx.run(["git", "-C", dir, ...args], options);
 }
 
-export async function create(ctx: Context, p: Paths, tower: Tower, tickets: Tickets, input: NewFlight): Promise<string> {
+export async function create(ctx: Context, p: Paths, tower: Tower, store: ProgramStore, input: NewFlight): Promise<string> {
 	const { charter, repo: given } = input;
 	const who = input.id === undefined ? "new flight" : `flight ${input.id}`;
 	// A closed flight of this tower may still hold open tickets under its name, in any place: a new flight of that name would be taken for it.
-	const reserved = tickets
-		.list(tickets.repos().map(place => place.key), OPEN_STATES)
+	const reserved = (await store.listAllOpenTickets(tower.space))
 		.flatMap(({ holder }) => (holder?.startsWith(sessionPrefix(tower.space)) ? [flightOfSession(holder)] : []));
 	if (input.id !== undefined) {
 		if (!FLIGHT_ID.test(input.id)) throw new AirportError(`flight id "${input.id}" must match ${FLIGHT_ID.source}`);
@@ -36,7 +35,7 @@ export async function create(ctx: Context, p: Paths, tower: Tower, tickets: Tick
 	const id =
 		input.id ??
 		pickCallsign(
-			new Set([...reserved, ...stores(ctx.home).flatMap(({ tower: found }) => found?.flights.map(flight => flight.id) ?? [])]),
+			new Set([...reserved, ...(await store.listTowers()).flatMap(({ tower: found }) => found?.flights.map(flight => flight.id) ?? [])]),
 			new Set(tower.flights.map(flight => birdOf(flight.id))),
 			ctx.random,
 		);
@@ -52,6 +51,9 @@ export async function create(ctx: Context, p: Paths, tower: Tower, tickets: Tick
 		// A checkout that is a worktree of a bare store is plain omp, as a folder in no git is; a bare repository itself is not a place.
 		if (!found && fs.existsSync(dir) && fs.statSync(dir).isDirectory() && (await gitIn(ctx, dir)(["rev-parse", "--is-inside-work-tree"])).stdout.trim() === "true") throw new AirportError(`flight ${id}: ${plainPlaceText(ctx.userHome, real(dir))}`);
 		if (!found) throw new AirportError(`flight ${id}: ${given} names no folder, or a bare repository`);
+		if (store.mode === "server" && found.key !== repo.key) {
+			throw new AirportError(`flight ${id}: a tower works in its own folder (${repo.label}) only, not ${found.label}`);
+		}
 		repo = found;
 	} else if (repo.folder) {
 		// The tower's folder may have become a repository since the tower was made.
@@ -72,13 +74,10 @@ export async function create(ctx: Context, p: Paths, tower: Tower, tickets: Tick
 	// The copy is made first: a repository that cannot give one stops the flight before anything of it exists.
 	const copy = await makeCopy(ctx, repo, id).catch(couldNotMake(id));
 	// A closed flight's id may be taken again: its session rows must not be resumed by the new flight.
-	tickets.forgetSessions(sessionPrefix(tower.space, id));
+	await store.forgetSessions(tower.space, sessionPrefix(tower.space, id));
 	// The charter reads neither the terminal nor the launch time, which a new flight has not got yet.
 	const draft: Flight = { id, title, charter, repo, effort, terminal: "", launched: 0, copy };
-	const address = await launchFlight(ctx, p, tower, draft, { tower: tower.label, main: repo.main, worktree: copy.path }, tickets, (store, next) => {
-		if (store.flights.some(other => other.id === id)) throw new AirportError(`flight ${id} exists already`);
-		return { ...store, flights: [...store.flights, next] };
-	}).catch(async (error: unknown) => {
+	const address = await launchFlight(ctx, p, tower, draft, { tower: tower.label, main: repo.main, worktree: copy.path }, store, next => store.addFlight(tower.space, next)).catch(async (error: unknown) => {
 		throw await dropFresh(ctx, repo, copy, error);
 	});
 	return `started ${id} · ${title} as ${address}`;

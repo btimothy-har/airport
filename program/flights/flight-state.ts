@@ -1,9 +1,8 @@
 import * as path from "node:path";
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
-import { type Tickets } from "../../core/store/tickets/types.ts";
 import { type Context, type Live, hcJson, liveTerminals, real } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Flight, type Paths, type SessionState, load, paths, stores, update } from "../../core/store/store.ts";
-
+import { type Tower, AirportError, type Flight, type Paths, type SessionState, load, paths } from "../../core/store/store.ts";
+import type { ProgramStore } from "../store.ts";
 const NO_TOWER = "this workspace has no tower yet";
 
 // How long a terminal may run without an agent showing before its session counts as ended.
@@ -29,14 +28,6 @@ export function flightsOf(ctx: Context, space: string | undefined): Flight[] {
 	}
 }
 
-/** One store change: `edit` runs on the store as it is when the lock is taken, so it follows the commands it records. */
-export function change(p: Paths, edit: (tower: Tower) => Tower): Tower {
-	return update(p, current => {
-		if (!current) throw new AirportError(NO_TOWER);
-		return edit(current);
-	});
-}
-
 export function flightOf(tower: Tower, id: string): Flight {
 	const flight = tower.flights.find(candidate => candidate.id === id);
 	if (!flight) throw new AirportError(`no flight ${id}`);
@@ -54,12 +45,12 @@ export function isMain(flight: Flight, dir: string): boolean {
  * store cannot be read. `live` is read only when some row names it. A flight's own earlier sessions do not count: two `start`s of one
  * flight are told apart by the store.
  */
-export async function othersInWorktree(ctx: Context, tickets: Tickets, tower: Tower, flight: Flight, worktree: string, live?: Live): Promise<string[]> {
+export async function othersInWorktree(ctx: Context, store: ProgramStore, tower: Tower, flight: Flight, worktree: string, live?: Live): Promise<string[]> {
 	const own = sessionPrefix(tower.space, flight.id);
-	const rows = tickets.sessionRows("").filter(row => !row.key.startsWith(own) && !!row.worktree && real(row.worktree) === real(worktree));
+	const rows = (await store.allSessionRows()).filter(row => !row.key.startsWith(own) && !!row.worktree && real(row.worktree) === real(worktree));
 	if (rows.length === 0) return [];
 	const listed = live ?? (await liveTerminals(ctx.run));
-	const towers = stores(ctx.home).flatMap(({ tower: found }) => (found ? [found] : []));
+	const towers = (await store.listTowers()).flatMap(({ tower: found }) => (found ? [found] : []));
 	return rows
 		.filter(row => listed.get(row.terminal)?.state === "live")
 		.map(row => {
@@ -100,6 +91,6 @@ export function assignedLine(ids: number[], closed: boolean): string[] {
 }
 
 /** A flight's omp session id: its current session's (`current`), else the newest earlier session's that recorded one (a session that ended before its first turn recorded none). */
-export function flightOmp(tickets: Tickets, space: string, flight: string, current: string | undefined): string | undefined {
-	return current || tickets.sessionRows(sessionPrefix(space, flight)).find(row => row.omp)?.omp;
+export async function flightOmp(store: ProgramStore, space: string, flight: string, current: string | undefined): Promise<string | undefined> {
+	return current || (await store.sessionRows(space, sessionPrefix(space, flight))).find(row => row.omp)?.omp;
 }

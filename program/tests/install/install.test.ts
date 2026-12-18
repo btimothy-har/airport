@@ -224,8 +224,9 @@ describe("install", () => {
 
 		const installed = [
 			"mods/airport/main.js", "mods/airport/mod.json", "mods/airport-tickets/main.js", "mods/airport-tickets/mod.json",
+			...["agents.ts", "deliveries.ts", "errors.ts", "events.ts", "http.ts", "index.ts", "message-board.ts", "plans.ts", "schema.d.ts", "scratchpad.ts", "tickets.ts"].map(name => `airport/client/${name}`),
 			...["text.ts", "links.ts"].map(name => `airport/core/format/${name}`),
-			...["build.ts", "places.ts", "run.ts", "templates.ts"].map(name => `airport/core/host/${name}`),
+			...["build.ts", "places.ts", "run.ts", "server-env.ts", "templates.ts"].map(name => `airport/core/host/${name}`),
 			...["store.ts", "sqlite.ts", "scratchpad.ts", "deliveries.ts", "plans.ts", "plan-store.ts"].map(name => `airport/core/store/${name}`),
 			...["entries.ts", "grouping.ts", "labels.ts", "lifecycle.ts", "limits.ts", "names.ts", "news.ts", "open.ts", "reading.ts", "schema.ts", "session-rows.ts", "shared.ts", "types.ts"].map(name => `airport/core/store/tickets/${name}`),
 			...["scratchpad-show.ts", "controller.yml", "register.ts", "look.ts", "updates.ts", "flight-tool.ts", "flightplan-tool.ts", "scratchpad-tool.ts", "scratchpad-command.ts"].map(name => `airport/omp-session/controller/${name}`),
@@ -233,6 +234,7 @@ describe("install", () => {
 			...["research.yaml", "design.yaml", "spec.yaml", "build.yaml", "spec-build.yaml", "review.yaml"].map(name => `airport/omp-session/flight/kinds/${name}`),
 			...["publish.ts", "reporter.ts", "reporter.md", "reporter.yml"].map(name => `airport/omp-session/reporter/${name}`),
 			...["extension.ts", "session.ts", "lifecycle.ts", "airport-process.ts", "tool-reply.ts", "turns.ts", "flight-params.ts", "ticket-tool.ts", "ticket-text.ts", "report-tool.ts", "report-filing.ts"].map(name => `airport/omp-session/shared/${name}`),
+			...["server-store.ts", "store.ts"].map(name => `airport/program/${name}`),
 			...["board.ts"].map(name => `airport/program/board/${name}`),
 			...["cli.ts"].map(name => `airport/program/cli/${name}`),
 			...["close-flight.ts", "copies.ts", "flight-state.ts", "flightplan.ts", "guards.ts", "launch.ts", "messages.ts", "new-flight.ts", "ops.ts", "sessions.ts", "start-flight.ts", "status.ts", "ticket-views.ts"].map(name => `airport/program/flights/${name}`),
@@ -406,15 +408,15 @@ describe("install", () => {
 		const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-source-")));
 		tempDirs.push(root);
 		const source = path.join(root, "airport");
-		for (const dir of ["herdr-views/keeper", "herdr-views/board", "program/tower", "core/store", "prompts/commands/skills/x", "omp-session/flight/steps", "omp-session/tests/flight", "core/tests/store", "prompts/agents", "prompts/skills/y", "prompts/templates"]) fs.mkdirSync(path.join(source, dir), { recursive: true });
-		for (const file of ["herdr-views/keeper/main.js", "herdr-views/keeper/mod.json", "herdr-views/board/main.js", "herdr-views/board/mod.json", "program/tower/controller.sh", "prompts/templates/CONTROLLER_TEMPLATE.md", "prompts/templates/FLIGHT_TEMPLATE.md", "prompts/commands/skills/x/SKILL.md", "omp-session/flight/index.ts", "omp-session/tests/flight/index.test.ts", "omp-session/flight/steps/build.yaml", "prompts/agents/a.md", "prompts/skills/y/SKILL.md", "core/store/tool.ts", "core/tests/store/tool.test.ts", "core/store/notes.md"]) fs.writeFileSync(path.join(source, file), `// ${file}\n`);
+		for (const dir of ["herdr-views/keeper", "herdr-views/board", "client", "program/tower", "core/store", "prompts/commands/skills/x", "omp-session/flight/steps", "omp-session/tests/flight", "core/tests/store", "prompts/agents", "prompts/skills/y", "prompts/templates"]) fs.mkdirSync(path.join(source, dir), { recursive: true });
+		for (const file of ["herdr-views/keeper/main.js", "herdr-views/keeper/mod.json", "herdr-views/board/main.js", "herdr-views/board/mod.json", "client/index.ts", "program/tower/controller.sh", "prompts/templates/CONTROLLER_TEMPLATE.md", "prompts/templates/FLIGHT_TEMPLATE.md", "prompts/commands/skills/x/SKILL.md", "omp-session/flight/index.ts", "omp-session/tests/flight/index.test.ts", "omp-session/flight/steps/build.yaml", "prompts/agents/a.md", "prompts/skills/y/SKILL.md", "core/store/tool.ts", "core/tests/store/tool.test.ts", "core/store/notes.md"]) fs.writeFileSync(path.join(source, file), `// ${file}\n`);
 
 		const home = herdrHome();
 		const { written } = await install(home, source, tools(), herdrWindow(home).run, { AIRPORT_HOME: stateOf(home) });
 
 		expect(fs.readFileSync(path.join(home, "airport", "core", "store", "tool.ts"), "utf8")).toBe("// core/store/tool.ts\n");
 		expect(written).toContain(path.join(home, "airport", "core", "store", "tool.ts"));
-		expect(fs.readdirSync(path.join(home, "airport")).sort()).toEqual(["airport", "core", "omp-session", "program", "prompts", "version"]);
+		expect(fs.readdirSync(path.join(home, "airport")).sort()).toEqual(["airport", "client", "core", "omp-session", "program", "prompts", "version"]);
 		// The engine's files and the skills folder's go with it, the engine's tests do not.
 		for (const file of ["omp-session/flight/index.ts", "omp-session/flight/steps/build.yaml", "prompts/skills/y/SKILL.md"]) expect(fs.existsSync(path.join(home, "airport", file))).toBe(true);
 		expect(fs.existsSync(path.join(home, "airport", "omp-session", "tests", "flight", "index.test.ts"))).toBe(false);

@@ -42,6 +42,9 @@ export const MOVE: Record<TicketState, (store: Tickets, id: number) => void> = {
 	ready: (store, id) => {
 		store.ready(REPO, [id], CONTROLLER, NOW);
 	},
+	blocked: () => {
+		throw new Error("local ticket store has no blocked state");
+	},
 	claimed: (store, id) => {
 		store.ready(REPO, [id], CONTROLLER, NOW);
 		store.claim(id, "sp1/a", NOW);

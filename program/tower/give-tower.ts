@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import { plainPlaceText } from "../../core/host/places.ts";
 import { type Context, appJson, real } from "../../core/host/run.ts";
-import { AirportError, load, paths, stores } from "../../core/store/store.ts";
+import { AirportError } from "../../core/store/store.ts";
+import { openProgramStore } from "../store.ts";
 import { controllerFolder } from "./controller-command.ts";
 import { earlierTowerOf } from "./take-up.ts";
 import { withTickLock } from "./tick-lock.ts";
@@ -23,28 +24,32 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 		const space = id === undefined ? spaces.find(candidate => candidate.active) : spaces.find(candidate => candidate.id === id);
 		if (!space) throw new AirportError(id === undefined ? "open tower needs a workspace" : `the new workspace ${id} is not listed`);
 		if (space.machine !== null) throw new AirportError("a workspace on another machine gets no tower");
-		const known = new Map(stores(ctx.home).map(entry => [path.basename(entry.paths.dir), entry]));
-		const listed = new Set(spaces.map(candidate => candidate.id));
-		const earlier = known.get(space.id)?.tower ? undefined : await earlierTowerOf(ctx, space, known, listed);
-		// A folder with neither git (with a main checkout) nor an entry in the places file is plain omp: it gets no tower, unless it had one.
-		if (!known.get(space.id)?.tower && !earlier) {
-			const place = await controllerFolder(ctx, space);
-			if (!place.repo) {
-				plain = place.folder;
-				if (!space.tabs.some(tab => tab.name === PLAIN_TAB)) await appJson(ctx.run, ["do", "tab.new", JSON.stringify({ space: space.id, name: PLAIN_TAB, folder: place.folder, argv: ["omp", ...(place.folder === real(ctx.userHome) ? ["--allow-home"] : [])], focus: true })]);
-				return;
+		const store = openProgramStore(ctx);
+		try {
+			const known = new Map((await store.listTowers()).map(entry => [path.basename(entry.paths.dir), entry]));
+			const listed = new Set(spaces.map(candidate => candidate.id));
+			const earlier = known.get(space.id)?.tower ? undefined : await earlierTowerOf(ctx, space, known, listed);
+			// A folder with neither git (with a main checkout) nor an entry in the places file is plain omp: it gets no tower, unless it had one.
+			if (!known.get(space.id)?.tower && !earlier) {
+				const place = await controllerFolder(ctx, space);
+				if (!place.repo) {
+					plain = place.folder;
+					if (!space.tabs.some(tab => tab.name === PLAIN_TAB)) await appJson(ctx.run, ["do", "tab.new", JSON.stringify({ space: space.id, name: PLAIN_TAB, folder: place.folder, argv: ["omp", ...(place.folder === real(ctx.userHome) ? ["--allow-home"] : [])], focus: true })]);
+					return;
+				}
 			}
+			const outcome = await ensureController(ctx, space, restore, listed, earlier, store);
+			const tower = await store.loadTower(space.id);
+			const controller = tower?.controller;
+			if (!tower || !controller) return;
+			// The tower tab is made without showing it, so the workspace shown is as it was. The tower was asked for: show it.
+			if (outcome !== "created" && restore) await ensureTowerPanes(ctx, controller, space);
+			const shown = outcome === "created" ? await freshSpace(ctx, space.id) : space;
+			const { pane } = towerTab(shown, controller);
+			await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);
+		} finally {
+			store.dispose();
 		}
-		const outcome = await ensureController(ctx, space, restore, listed, earlier);
-		const p = paths(ctx.home, space.id);
-		const tower = load(p);
-		const controller = tower?.controller;
-		if (!tower || !controller) return;
-		// The tower tab is made without showing it, so the workspace shown is as it was. The tower was asked for: show it.
-		if (outcome !== "created" && restore) await ensureTowerPanes(ctx, controller, space);
-		const shown = outcome === "created" ? await freshSpace(ctx, space.id) : space;
-		const { pane } = towerTab(shown, controller);
-		await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);
 	});
 	return plain === undefined ? undefined : `${plainPlaceText(ctx.userHome, plain)} A plain omp session is open there.`;
 }

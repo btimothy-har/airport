@@ -8,6 +8,7 @@ const LOG_LINES: Record<LogKind, (who: string, text: string) => string> = {
 	promoted: who => `promoted into the queue by ${who}`,
 	given: (who, text) => `given to ${who}${text === "" ? "" : `: ${text}`}`,
 	claimed: who => `claimed by ${who}`,
+	blocked: (who, text) => `blocked by ${who}${text === "" ? "" : `: ${text}`}`,
 	"sent back": (who, text) => `sent back to ${who}${text === "" ? "" : `: ${text}`}`,
 	released: (who, text) => `released by ${who}${text === "" ? "" : `: ${text}`}`,
 	"let go": (who, text) => `let go by ${who}: ${text}`,

@@ -72,7 +72,7 @@ jobs:
               TESTS="./extras/tests"
               ;;
             program)
-              TESTS=$(find . \( -path './.git' -o -path './node_modules' -o -path './client/node_modules' -o -path './server/target' \) -prune -o -name '*.test.ts' ! -path './core/tests/*' ! -path './omp-session/tests/*' ! -path './extras/tests/*' ! -path './server/tests/*' ! -path './client/tests/*' -print | sort | paste -sd ' ' -)
+              TESTS=$(find . \( -path './.git' -o -path './node_modules' -o -path './client/node_modules' -o -path './server/target' \) -prune -o -name '*.test.ts' ! -path './core/tests/*' ! -path './omp-session/tests/*' ! -path './extras/tests/*' ! -path './server/tests/*' ! -path './client/tests/*' ! -path './program/tests/*/server.test.ts' -print | sort | paste -sd ' ' -)
               ;;
           esac
           test -n "$TESTS"
@@ -114,7 +114,7 @@ jobs:
         working-directory: server
         run: cargo build
       - name: Run HTTP behaviour tests
-        run: bun test server/tests client/tests
+        run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts
 
   check:
     needs: [typecheck, test, rust]
