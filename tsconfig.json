@@ -10,5 +10,5 @@
 		"allowImportingTsExtensions": true,
 		"types": ["bun"]
 	},
-	"include": ["testing/**/*.ts", "core/**/*.ts", "program/**/*.ts", "omp-session/**/*.ts", "herdr-views/**/*.ts", "prompts/**/*.ts", "extras/**/*.ts", "client/schema.d.ts", "tests/http/**/*.ts", "*.ts"]
+	"include": ["testing/**/*.ts", "core/**/*.ts", "program/**/*.ts", "omp-session/**/*.ts", "herdr-views/**/*.ts", "prompts/**/*.ts", "extras/**/*.ts", "client/schema.d.ts", "server/tests/**/*.ts", "*.ts"]
 }

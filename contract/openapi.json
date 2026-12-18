@@ -4879,17 +4879,28 @@
       },
       "MessageBoardPostEventData": {
         "type": "object",
+        "description": "Count-only notification emitted when a post is added; carries no post text.",
         "required": [
+          "tower_id",
           "topic_id",
-          "post"
+          "post_id",
+          "post_count"
         ],
         "properties": {
-          "post": {
-            "$ref": "#/components/schemas/MessageBoardPost"
+          "post_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "post_id": {
+            "type": "integer",
+            "format": "int64"
           },
           "topic_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "tower_id": {
+            "type": "string"
           }
         }
       },

@@ -101,14 +101,16 @@ pub fn build_router(state: AppState) -> Router {
         .merge(message_board::routes::stub_routes())
         .merge(scratchpad::routes::stub_routes())
         .merge(plans::routes::stub_routes())
-        .merge(workspace::routes::stub_routes())
+        .merge(workspace::routes::router())
         .layer(middleware::from_fn(check_host))
         .with_state(state)
 }
 
-pub(crate) fn map_store_error(err: StoreError) -> Response {
+pub(crate) fn map_err(err: StoreError) -> Response {
     match err {
         StoreError::BadRequest(m) => api_error(StatusCode::BAD_REQUEST, "bad_request", m),
+        StoreError::Forbidden(m) => api_error(StatusCode::FORBIDDEN, "forbidden", m),
+        StoreError::NotFound(m) => api_error(StatusCode::NOT_FOUND, "not_found", m),
         StoreError::Conflict(m) => api_error(StatusCode::CONFLICT, "conflict", m),
         StoreError::Internal(m) => {
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", m)
@@ -189,7 +191,7 @@ async fn stream_events(
         .map(|v| v.to_str().unwrap_or(""));
     let plan = match state.store.read_replay(last_id) {
         Ok(plan) => plan,
-        Err(e) => return map_store_error(e),
+        Err(e) => return map_err(e),
     };
     let scope: Option<HashSet<String>> = query.scope.and_then(|s| {
         let set: HashSet<String> = s

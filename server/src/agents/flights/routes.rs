@@ -3,7 +3,7 @@ use crate::agents::flights::store;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
-use crate::routes::{AppState, map_store_error};
+use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -36,7 +36,7 @@ pub async fn list_flights(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -60,7 +60,7 @@ pub async fn upsert_flight(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -79,6 +79,6 @@ pub async fn delete_flight(
             "not_found",
             format!("flight '{flight_id}' not found in tower '{tower_id}'"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }

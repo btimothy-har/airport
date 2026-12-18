@@ -152,7 +152,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
 		} finally {
 			db.close();
 		}
@@ -429,16 +429,10 @@ describe("airport HTTP server", () => {
 		const home = mkHome();
 		const { url } = await startServer(home);
 		const routes: [string, string][] = [
-			// Workspace
-			["GET", "/api/v1/towers/t1/workspace/channels"],
-			["POST", "/api/v1/towers/t1/workspace/channels"],
-			["GET", "/api/v1/towers/t1/workspace/channels/1"],
+			// Workspace (actions not yet implemented)
 			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
-			["POST", "/api/v1/towers/t1/workspace/channels/1/messages"],
 			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
 			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
-			["POST", "/api/v1/towers/t1/workspace/seen"],
-			["GET", "/api/v1/towers/t1/workspace/unread"],
 			// Tickets & Labels
 			["GET", "/api/v1/tickets"],
 			["POST", "/api/v1/tickets"],

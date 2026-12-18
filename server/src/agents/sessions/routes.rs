@@ -5,7 +5,7 @@ use crate::agents::sessions::store;
 use crate::agents::{require_pilot_terminal, require_tower_access};
 use crate::auth::AuthUser;
 use crate::contract::{api_error, not_implemented};
-use crate::routes::{AppState, map_store_error};
+use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -61,7 +61,7 @@ pub async fn list_sessions(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -88,7 +88,7 @@ pub async fn register_session(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -115,7 +115,7 @@ pub async fn forget_sessions(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -142,6 +142,6 @@ pub async fn update_session(
             "not_found",
             format!("session '{session_key}' for terminal not found in tower '{tower_id}'"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }

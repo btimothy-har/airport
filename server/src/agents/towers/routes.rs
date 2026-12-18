@@ -1,7 +1,7 @@
 use crate::agents::towers::{CreateTowerRequest, TowerListResponse};
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
-use crate::routes::{AppState, map_store_error};
+use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -38,7 +38,7 @@ pub fn routes() -> Router<AppState> {
 pub async fn list_towers(State(state): State<AppState>, _auth: AuthUser) -> Response {
     match state.store.list_towers() {
         Ok(towers) => (StatusCode::OK, Json(TowerListResponse { towers })).into_response(),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -60,7 +60,7 @@ pub async fn create_tower(
     };
     match state.store.create_tower(req, &state.events_tx) {
         Ok(tower) => (StatusCode::CREATED, Json(tower)).into_response(),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -76,6 +76,6 @@ pub async fn get_tower(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
