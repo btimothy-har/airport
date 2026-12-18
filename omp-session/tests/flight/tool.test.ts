@@ -10,7 +10,8 @@ import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER } from "../../flight/checker.ts";
-import type { AsyncPlans } from "../../flight/index.ts";
+import { type AsyncPlans, sessionPlans } from "../../flight/index.ts";
+import { localSessionStore } from "../../shared/store.ts";
 import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 import { flightplanTool, renderStatus } from "../../flight/tool.ts";
 import type { ToolOut } from "../../flight/util.ts";
@@ -95,9 +96,10 @@ function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: NewStep[]
 		registerTool: (tool: RegisteredTool) => tools.push(tool),
 		getAllTools: () => [{ name: "task", description: `Agents:\n${agents.map(name => `- \`${name}\`: an agent`).join("\n")}` }],
 	} as unknown as ExtensionAPI;
-	const asyncPlans = (p: typeof tickets.plans): AsyncPlans => ({ current: async s => p.current(s), file: async (s, i, n) => p.file(s, i, n), act: async (s, a, w, n) => p.act(s, a, w, n) });
+	const localStore = localSessionStore(dir);
+	stores.push(localStore as unknown as Tickets);
 	flightplanTool(pi, {
-		plans: plans ?? (() => asyncPlans(tickets.plans)),
+		plans: plans ?? (() => sessionPlans(localStore, "sp")),
 		kinds: loadKinds(KINDS_DIR),
 		now: () => 1000,
 		send: text => sent.push(text),
@@ -433,4 +435,22 @@ describe("renderStatus", () => {
 	])("shows %s", (_case, plan, expected) => {
 		expect(renderStatus(plan(world()), 1000).split("\n")).toEqual(expected);
 	});
+});
+
+test("end refused as already being checked answers with the open check's dispatch line", async () => {
+	const w = world();
+	expect((await w.run({ op: "start", id: "build" })).isError).toBe(false);
+	expect((await w.run({ op: "end", id: "build", result: "done", commits: [w.built] })).text).toContain("build#1");
+	const realPlan = w.current()!;
+	const wrapped = world({
+		plans: () => ({
+			current: async () => realPlan,
+			file: async () => ({ why: "unused" }),
+			act: async () => ({ why: "step build is being checked" }),
+		}),
+	});
+	const retried = await wrapped.run({ op: "end", id: "build", result: "done", commits: [wrapped.built] });
+	expect(retried.isError).toBe(false);
+	expect(retried.text).toContain("build is being checked (build#1");
+	expect(retried.text).toContain('Check build#1');
 });

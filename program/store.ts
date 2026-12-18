@@ -339,8 +339,8 @@ function localStore(home: string): ProgramStore {
 			return tickets().plans.act(ompSessionId, { do: "answer", action: act.action, words: act.words, holds: act.holds }, "controller", now);
 		},
 
-		async actOnPlanAsPerson(_space, ompSessionId, act, now) {
-			return tickets().plans.act(ompSessionId, act, "person", now);
+		async actOnPlanAsPerson() {
+			throw new AirportError("flightplan resume and stop run through the airport program only in server mode");
 		},
 
 		async allScratchpad(space) {

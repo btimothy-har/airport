@@ -1,5 +1,6 @@
 /** Server implementation of the `scratchpad` domain. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
+import { scrub } from "../../../core/format/text.ts";
 import { ScratchpadError } from "../../../core/store/scratchpad.ts";
 import { toScratchpadEntry } from "../../../core/store/server-map.ts";
 import type { SessionStore } from "../store.ts";
@@ -9,9 +10,13 @@ type ScratchpadDomain = Pick<
 	SessionStore,
 	"writeScratchpad" | "findScratchpad" | "getScratchpad" | "strikeScratchpad" | "allScratchpad"
 >;
-
 function scratchpadError(error: unknown): never {
-	if (error instanceof ClientError) throw new ScratchpadError(fixedServerErrorMessage(error));
+	if (error instanceof ClientError) {
+		if (error.status === 400 || error.status === 404 || error.status === 409) {
+			throw new ScratchpadError(scrub(error.message));
+		}
+		throw new ScratchpadError(fixedServerErrorMessage(error));
+	}
 	throw error;
 }
 

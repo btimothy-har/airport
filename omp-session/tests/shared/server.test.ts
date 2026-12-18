@@ -314,10 +314,16 @@ describe("omp-session server mode", () => {
 		expect(afterText).toContain("No standing rule stands in this tower.");
 		expect(afterText).toContain("1 other entry stands");
 		expect(afterText).not.toContain("Merge docs on green.");
+		// R7: 400, 404, and 409 scratchpad refusals preserve the server's scrubbed rule cause.
 		expect(await controller.run("scratchpad", { op: "strike", entry: 1, reason: "again" })).toEqual(
-			refused("the airport server reported a conflict"),
+			refused("S1 is struck already"),
 		);
-
+		expect(await controller.run("scratchpad", { op: "strike", entry: 99, reason: "missing" })).toEqual(
+			refused("no entry S99"),
+		);
+		expect(await controller.run("scratchpad", { op: "search", limit: 999 })).toEqual(
+			refused("limit is 1 to 50"),
+		);
 		// Server-down refusal uses fixed words for both the tool and /scratchpad.
 		await controller.server!.running.stop();
 		expect(await controller.run("scratchpad", { op: "search" })).toEqual(
@@ -471,6 +477,16 @@ describe("omp-session server mode", () => {
 
 			expect((await runFp({ op: "start", id: "build" })).isError).toBeUndefined();
 			expect((await runFp({ op: "end", id: "build", result: "done", commits: [headSha] })).content[0].text).toContain("build#1");
+			// R9: Retrying `end` when the step is already `checking` answers with the dispatch line instead of failing.
+			const retriedEnd = await runFp({ op: "end", id: "build", result: "done", commits: [headSha] });
+			expect(retriedEnd.isError).toBeUndefined();
+			expect(retriedEnd.content[0].text).toContain("build is being checked (build#2");
+			expect(retriedEnd.content[0].text).toContain('Check build#2');
+
+			// R2: `tool_result` widget refresh does not await the server (returns synchronously).
+			const toolResultHandlers = hooks.get("tool_result") ?? [];
+			const widgetHandler = toolResultHandlers[1];
+			expect(widgetHandler({ toolName: "read", isError: false }, ctx)).toBeUndefined();
 
 			// Checker tool_call rewrites brief; yield verdict records fail #1 and fail #2 -> held.
 			const checkerCtx = { ...ctx, agent: { kind: "sub", name: "flight-validator", id: "Chk", depth: 1 } } as unknown as ExtensionContext;
@@ -499,9 +515,9 @@ describe("omp-session server mode", () => {
 					checkerCtx,
 				);
 			};
-			await dispatchCheck("build#1", "fail");
-			expect((await runFp({ op: "end", id: "build", result: "try 2", commits: [headSha] })).content[0].text).toContain("build#2");
 			await dispatchCheck("build#2", "fail");
+			expect((await runFp({ op: "end", id: "build", result: "try 2", commits: [headSha] })).content[0].text).toContain("build#3");
+			await dispatchCheck("build#3", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
 			// Pilot token is rejected with 403 by the server when attempting `by: "person"`.
@@ -532,8 +548,8 @@ describe("omp-session server mode", () => {
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
 
 			// A third failed check opens hold #2, which the person lifts via `/flightplan resume` through `runAirport` -> `airport flightplan resume`.
-			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha] })).content[0].text).toContain("build#3");
-			await dispatchCheck("build#3", "fail");
+			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha] })).content[0].text).toContain("build#4");
+			await dispatchCheck("build#4", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
 			// CLI `OMPCODE` guard refuses agent shells before hitting the server.
@@ -556,6 +572,56 @@ describe("omp-session server mode", () => {
 			});
 			expect(blockedCode).toBe(1);
 			expect(blockedErr.join("\n")).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
+
+			// R4: `airport flightplan resume` refuses a plan belonging to another tower.
+			await flight.server!.admin.agents.createTower({
+				id: "other-space",
+				place_key: ALPHA.key,
+				place_path: ALPHA.main,
+				repo_label: ALPHA.label,
+			});
+			const wrongTowerErr: string[] = [];
+			const wrongTowerCode = await cliMain(["flightplan", "resume", "omp-plan-1", "2", "nope"], {
+				run: async () => ({ code: 1, stdout: "", stderr: "" }),
+				interactive: async () => 1,
+				anyKey: async () => {},
+				env: { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined },
+				cwd: repoDir,
+				install: tempHome,
+				userHome: tempHome,
+				stdin: async () => "",
+				out: () => {},
+				err: line => wrongTowerErr.push(line),
+				now: Date.now,
+				random: Math.random,
+				sleep: async () => {},
+			});
+			expect(wrongTowerCode).toBe(1);
+			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
+
+			// R11: `airport flightplan resume` in local mode refuses with fixed words.
+			const localErr: string[] = [];
+			const localEnv = { ...process.env };
+			delete localEnv.OMPCODE;
+			delete localEnv[SERVER_URL_ENV];
+			delete localEnv[SERVER_URL_FILE_ENV];
+			const localCode = await cliMain(["flightplan", "resume", "omp-plan-1", "2", "nope"], {
+				run: async () => ({ code: 1, stdout: "", stderr: "" }),
+				interactive: async () => 1,
+				anyKey: async () => {},
+				env: localEnv,
+				cwd: repoDir,
+				install: tempHome,
+				userHome: tempHome,
+				stdin: async () => "",
+				out: () => {},
+				err: line => localErr.push(line),
+				now: Date.now,
+				random: Math.random,
+				sleep: async () => {},
+			});
+			expect(localCode).toBe(1);
+			expect(localErr.join("\n")).toBe("flightplan resume and stop run through the airport program only in server mode");
 
 			// Person `/flightplan resume` slash command in server mode routes through `runAirport` -> `airport flightplan resume` using human-token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
@@ -581,20 +647,48 @@ describe("omp-session server mode", () => {
 			timers[0].run();
 			await refreshed.promise;
 			expect(overlays[0].component.render(120).join("\n")).toContain("ended");
-			overlays[0].done();
 			// Calling `/flightplan stop` on an already-ended plan surfaces the server's refusal as a warning without prompting the pilot again.
 			const sentBefore = sent.length;
 			await commands.get("flightplan")!.handler("stop again", ctx);
 			expect(sent).toHaveLength(sentBefore);
 			expect(notifications.some(([msg, lvl]) => lvl === "warning" && msg.includes("ended"))).toBe(true);
+
+			// R5: When the server goes down while the plan screen is open, the next tick marks the screen stale with the last good read time.
+			await flight.server!.running.stop();
+			const staleRendered = Promise.withResolvers<void>();
+			let staleSeen = 0;
+			onRender = () => {
+				staleSeen++;
+				if (staleSeen >= 2) staleRendered.resolve();
+			};
+			timers[0].run();
+			await staleRendered.promise;
+			expect(overlays[0].component.render(120).join("\n")).toContain("Stale: could not re-read plan (last read ");
+			overlays[0].done();
 			await viewClosed;
 			expect(timers[0].cleared).toBe(true);
 
-			// Server down -> fixed network-error words.
-			await flight.server!.running.stop();
+			// Server down -> fixed network-error words on tool, and R1: checker yield prompts the pilot to re-dispatch instead of leaving it waiting.
 			const downOut = await runFp({ op: "status" });
 			expect(downOut.isError).toBe(true);
 			expect(downOut.content[0].text).toBe("the plan store could not be used: the airport server could not be reached");
+
+			const sentBeforeVerdictFail = sent.length;
+			await fireHook(
+				"tool_result",
+				{
+					toolName: "yield",
+					isError: false,
+					details: {
+						status: "success",
+						data: { step: "build#3", verdict: "pass", explanation: "ok", findings: [], corrections: [] },
+					},
+				},
+				checkerCtx,
+			);
+			expect(sent.length).toBeGreaterThan(sentBeforeVerdictFail);
+			expect(sent.at(-1)).toContain("could not be recorded");
+			expect(sent.at(-1)).toContain('Dispatch the checker again with the task "Check build#3"');
 
 			await fireHook("session_shutdown", {});
 		} finally {

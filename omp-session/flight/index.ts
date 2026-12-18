@@ -83,9 +83,8 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 		const seq = ++widgetSeq;
 		try {
 			const plan = await planOf(ctx);
-			if (seq !== widgetSeq) return;
 			if (isOpen(plan)) pi.sendMessage({ customType: "airport.flightplan.status", content: renderStatus(plan, flight.now()), display: true, attribution: "agent" }, { deliverAs: "aside" });
-			showWidget(ctx, plan);
+			if (seq === widgetSeq) showWidget(ctx, plan);
 		} catch (error) {
 			if (ctx.hasUI) ctx.ui.notify(scrub(`flightplan: the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`), "warning");
 		}
@@ -94,15 +93,18 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 	pi.on("session_switch", onSession);
 
 	// Any tool result of the main session: a checker's verdict or a controller's answer changes the plan with no `flightplan` call of the pilot's.
-	pi.on("tool_result", async (_event, ctx) => {
+	// Do not await: a slow or stalled server must never stall a pilot's tool calls.
+	pi.on("tool_result", (_event, ctx) => {
 		if (ctx.agent.kind === "sub") return;
 		const seq = ++widgetSeq;
-		try {
-			const plan = await planOf(ctx);
-			if (seq === widgetSeq) showWidget(ctx, plan);
-		} catch {
-			// An unreadable store leaves the widget as it was: the tool says so when the pilot uses it.
-		}
+		void planOf(ctx).then(
+			plan => {
+				if (seq === widgetSeq) showWidget(ctx, plan);
+			},
+			() => {
+				// An unreadable store leaves the widget as it was: the tool says so when the pilot uses it.
+			},
+		);
 	});
 
 	pi.registerCommand("flightplan", {
@@ -154,7 +156,10 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 					if ("why" in answered) return ctx.ui.notify(answered.why, "warning");
 					const what = action === "continue" ? "continued the plan" : "refused the request";
 					promptAgent(`A person at this terminal ${what}${words === "" ? "" : `: "${words}"`}. Next: ${answered.next}.`);
-					if (answered.plan !== undefined) showWidget(ctx, answered.plan);
+					if (answered.plan !== undefined) {
+						widgetSeq++;
+						showWidget(ctx, answered.plan);
+					}
 					return ctx.ui.notify(what, "info");
 				}
 				case "stop": {
@@ -165,7 +170,10 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 					);
 					if ("why" in stopped) return ctx.ui.notify(stopped.why, "warning");
 					promptAgent(`A person at this terminal ended the plan: "${words}". Stop all work.`);
-					if (stopped.plan !== undefined) showWidget(ctx, stopped.plan);
+					if (stopped.plan !== undefined) {
+						widgetSeq++;
+						showWidget(ctx, stopped.plan);
+					}
 					return;
 				}
 				default:

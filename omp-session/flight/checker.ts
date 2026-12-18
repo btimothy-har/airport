@@ -167,7 +167,15 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 			// The pilot waits on the check the report was meant for: it is told to dispatch the checker again.
 			if (waiting !== undefined) deps.prompt(`The checker's report for ${waiting.label} was not taken: ${why}. Dispatch the checker again with the task "Check ${waiting.label}".`);
 		};
-		const plan = await openPlan(plans, session);
+		let plan: Plan | undefined;
+		try {
+			plan = await openPlan(plans, session);
+		} catch (error) {
+			const why = scrub(message(error));
+			notify("error", `flightplan: ${why}`);
+			deps.prompt(label ? `The checker's report for ${label} could not be recorded (${why}). Dispatch the checker again with the task "Check ${label}".` : `The checker's report could not be recorded (${why}). Dispatch the checker again.`);
+			return;
+		}
 		if (plan === undefined) return drop("no open flight plan");
 		const report = verdictFor(plan, label, details, yielded);
 		if ("why" in report) return drop(report.why, report.tell);
@@ -179,7 +187,15 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const corrections = Array.isArray(yielded.corrections) ? yielded.corrections.filter((c): c is string => typeof c === "string" && c.trim() !== "").map(c => oneLine(c, 500)) : [];
 		const { id, n, verdict } = report;
 		const explanation = typeof yielded.explanation === "string" ? yielded.explanation : "";
-		const stored = await plans.act(session, { do: "verdict", id, n, verdict, explanation, findings, corrections, checker: ctx.agent.id }, "checker", deps.now());
+		let stored: Awaited<ReturnType<AsyncPlans["act"]>>;
+		try {
+			stored = await plans.act(session, { do: "verdict", id, n, verdict, explanation, findings, corrections, checker: ctx.agent.id }, "checker", deps.now());
+		} catch (error) {
+			const why = scrub(message(error));
+			notify("error", `flightplan: ${why}`);
+			deps.prompt(`The checker's report for ${id}#${n} could not be recorded (${why}). Dispatch the checker again with the task "Check ${id}#${n}".`);
+			return;
+		}
 		if ("why" in stored) {
 			// A refusal after the guards passed is a race with another writer: the pilot hears of it only when the check is still the one it waits on.
 			const waiting = openCheck(await openPlan(plans, session));

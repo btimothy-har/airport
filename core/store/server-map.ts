@@ -1,10 +1,12 @@
 import * as path from "node:path";
 import {
+	type AirportClient,
 	ClientError,
 	type FlightRecord,
 	type ListedTicket as ServerListedTicket,
 	type Plan as ServerPlan,
 	type PlanAct as ServerPlanAct,
+	type PlanActor,
 	type ScratchpadEntry as ServerScratchpadEntry,
 	type SessionRecord,
 	type Ticket as ServerTicket,
@@ -12,6 +14,7 @@ import {
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
+import { scrub } from "../format/text.ts";
 import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
@@ -313,5 +316,26 @@ export function fromPlanAct(act: PlanAct): ServerPlanAct {
 			return { op: "stop", reason: act.reason };
 		case "file":
 			throw new AirportError("file is not a plan act");
+	}
+}
+
+/** Looks up the plan for `ompSessionId` (optionally through a tower-scoped `lookup` client), applies `act` as `by`, and maps 400/409 refusals to a scrubbed `{ why }`. */
+export async function actOnServerPlan(
+	client: AirportClient,
+	ompSessionId: string,
+	by: PlanActor,
+	act: PlanAct,
+	options: { lookup?: AirportClient; onError: (error: unknown) => never },
+): Promise<{ plan: Plan } | { why: string }> {
+	try {
+		const existing = await (options.lookup ?? client).plans.getBySession(ompSessionId);
+		if (!existing) return { why: "no open flight plan; file one" };
+		const updated = await client.plans.act(existing.id, { by, act: fromPlanAct(act) });
+		return { plan: toPlan(updated) };
+	} catch (error) {
+		if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
+			return { why: scrub(error.message) };
+		}
+		options.onError(error);
 	}
 }

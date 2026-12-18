@@ -10,9 +10,8 @@ import {
 	type TicketState as ServerTicketState,
 	type WaitOutcome,
 } from "../client/index.ts";
-import { scrub } from "../core/format/text.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
-import { asAirportError, fromFlight, fromPlanAct, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
+import { actOnServerPlan, asAirportError, fromFlight, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
 import { AirportError, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
@@ -572,36 +571,13 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		},
 
 		async actOnPlan(space, ompSessionId, act) {
-			try {
-				const ctrl = await controllerClient(space);
-				const existing = await ctrl.plans.getBySession(ompSessionId);
-				if (!existing) return { why: "no open flight plan; file one" };
-				const updated = await ctrl.plans.act(existing.id, {
-					by: "controller",
-					act: fromPlanAct({ do: "answer", ...act }),
-				});
-				return { plan: toPlan(updated) };
-			} catch (error) {
-				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
-					return { why: scrub(error.message) };
-				}
-				asAirportError(error);
-			}
+			const ctrl = await controllerClient(space);
+			return actOnServerPlan(ctrl, ompSessionId, "controller", { do: "answer", ...act }, { onError: asAirportError });
 		},
 
-		async actOnPlanAsPerson(_space, ompSessionId, act) {
-			try {
-				const admin = adminClient();
-				const existing = await admin.plans.getBySession(ompSessionId);
-				if (!existing) return { why: "no open flight plan; file one" };
-				const updated = await admin.plans.act(existing.id, { by: "person", act: fromPlanAct(act) });
-				return { plan: toPlan(updated) };
-			} catch (error) {
-				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
-					return { why: scrub(error.message) };
-				}
-				asAirportError(error);
-			}
+		async actOnPlanAsPerson(space, ompSessionId, act) {
+			const ctrl = await controllerClient(space);
+			return actOnServerPlan(adminClient(), ompSessionId, "person", act, { lookup: ctrl, onError: asAirportError });
 		},
 
 		async allScratchpad(space) {

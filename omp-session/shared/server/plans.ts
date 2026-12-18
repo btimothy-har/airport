@@ -2,18 +2,14 @@
 import { type AirportClient, ClientError } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
 import { PlanError } from "../../../core/store/plan-store.ts";
-import { fromPlanAct, toPlan } from "../../../core/store/server-map.ts";
+import { actOnServerPlan, toPlan } from "../../../core/store/server-map.ts";
 import type { SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";
 
 type PlansDomain = Pick<SessionStore, "planCurrent" | "planFile" | "planAct">;
 
-function planFailure(error: unknown): { why: string } {
-	if (error instanceof ClientError) {
-		// Exception to fixed-word mapping (Part 2): a plan's 400/409 refusal (`why`) is the server's own rule text, passed through scrubbed.
-		if (error.status === 400 || error.status === 409) return { why: scrub(error.message) };
-		throw new PlanError(fixedServerErrorMessage(error));
-	}
+function throwPlanError(error: unknown): never {
+	if (error instanceof ClientError) throw new PlanError(fixedServerErrorMessage(error));
 	throw error;
 }
 
@@ -24,8 +20,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				const plan = await client.plans.getBySession(ompSessionId);
 				return plan ? toPlan(plan) : undefined;
 			} catch (error) {
-				if (error instanceof ClientError) throw new PlanError(fixedServerErrorMessage(error));
-				throw error;
+				throwPlanError(error);
 			}
 		},
 		async planFile(_space, ompSessionId, input, _now) {
@@ -39,21 +34,14 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				});
 				return { plan: toPlan(created) };
 			} catch (error) {
-				return planFailure(error);
+				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
+					return { why: scrub(error.message) };
+				}
+				throwPlanError(error);
 			}
 		},
-		async planAct(_space, ompSessionId, act, who, _now) {
-			try {
-				const existing = await client.plans.getBySession(ompSessionId);
-				if (!existing) return { why: "no open flight plan; file one" };
-				const updated = await client.plans.act(existing.id, {
-					by: who,
-					act: fromPlanAct(act),
-				});
-				return { plan: toPlan(updated) };
-			} catch (error) {
-				return planFailure(error);
-			}
+		planAct(_space, ompSessionId, act, who, _now) {
+			return actOnServerPlan(client, ompSessionId, who, act, { onError: throwPlanError });
 		},
 	};
 }

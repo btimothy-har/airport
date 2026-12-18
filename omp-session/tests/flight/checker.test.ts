@@ -9,7 +9,8 @@ import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER, type CheckerDeps, checkerHooks } from "../../flight/checker.ts";
-import type { AsyncPlans } from "../../flight/index.ts";
+import { sessionPlans } from "../../flight/index.ts";
+import { localSessionStore } from "../../shared/store.ts";
 import { KINDS_DIR, type KindDef, type KindName, loadKinds } from "../../flight/kinds.ts";
 
 type Hook = (event: unknown, ctx: ExtensionContext) => unknown;
@@ -87,8 +88,9 @@ function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 
 	const notices: string[] = [];
 	const prompts: string[] = [];
-	const asyncPlans = (p: typeof plans): AsyncPlans => ({ current: async s => p.current(s), file: async (s, i, n) => p.file(s, i, n), act: async (s, a, w, n) => p.act(s, a, w, n) });
-	const deps: CheckerDeps = { plans: () => asyncPlans(plans), kinds, now: () => 2000, prompt: text => prompts.push(text) };
+	const localStore = localSessionStore(dir);
+	stores.push(localStore as unknown as Tickets);
+	const deps: CheckerDeps = { plans: () => sessionPlans(localStore, "sp"), kinds, now: () => 2000, prompt: text => prompts.push(text) };
 	const load = (): Map<string, Hook> => {
 		const hooks = new Map<string, Hook>();
 		checkerHooks({ on: (name: string, hook: Hook) => hooks.set(name, hook) } as unknown as ExtensionAPI, deps);

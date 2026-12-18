@@ -133,18 +133,25 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 					}
 
 					case "end": {
+						const checkingReply = (step: Step): ToolOut => {
+							const check = step.checks[step.checks.length - 1];
+							return textOut(
+								`${stepLabel(step)} is being checked (${id}#${check.n}; failed check ${step.holdsAt} holds the plan). No check runs until you dispatch the checker yourself: ${dispatchCall(`${id}#${check.n}`)} with no other task beside it. The program then writes its brief and the call's context in place of yours, and its yield is the verdict. When a checker ends without a verdict, you dispatch it again with the same task.`,
+							);
+						};
 						// The rules refuse a non-active plan before they look at commits, so only an active plan has its commit names resolved.
 						const open = await plans.current(session);
 						const resolved = open?.state === "active" ? resolveCommits(ctx.cwd, open.base, params.commits ?? []) : { hashes: [] };
 						if ("why" in resolved) return fail(resolved.why);
-						return replyFrom(await act({ do: "end", id, result: params.result!, commits: resolved.hashes }), plan => {
+						const ended = await act({ do: "end", id, result: params.result!, commits: resolved.hashes });
+						if ("why" in ended && ended.why.includes("being checked")) {
+							const latest = await plans.current(session);
+							const step = latest?.steps.find(found => found.id === id);
+							if (step?.state === "checking" && step.checks.length > 0) return checkingReply(step);
+						}
+						return replyFrom(ended, plan => {
 							const step = stepIn(plan, id);
-							if (step.state === "checking") {
-								const check = step.checks[step.checks.length - 1];
-								return textOut(
-									`${stepLabel(step)} is being checked (${id}#${check.n}; failed check ${step.holdsAt} holds the plan). No check runs until you dispatch the checker yourself: ${dispatchCall(`${id}#${check.n}`)} with no other task beside it. The program then writes its brief and the call's context in place of yours, and its yield is the verdict. When a checker ends without a verdict, you dispatch it again with the same task.`,
-								);
-							}
+							if (step.state === "checking") return checkingReply(step);
 							return textOut(plan.state === "complete" ? `${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.` : `${stepLabel(step)} completed. Next: ${nextText(plan)}`);
 						});
 					}
