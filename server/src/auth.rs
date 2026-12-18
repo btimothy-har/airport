@@ -111,8 +111,7 @@ fn write_new_0600(path: &FsPath, data: &[u8]) -> Result<(), String> {
         .open(path)
         .map_err(|e| format!("create {}: {e}", path.display()))?;
     f.write_all(data)
-        .map_err(|e| format!("write {}: {e}", path.display()))?;
-    set_mode(path, 0o600)
+        .map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 fn write_secret_file(path: &FsPath, secret: &str, atomic_replace: bool) -> Result<(), String> {
@@ -283,26 +282,18 @@ fn auth_cookie_inner(
 
     let mut conn = state.store.conn.lock().map_err(internal_err)?;
     let tx = conn.transaction().map_err(internal_err)?;
-    let (consumed_id, is_bootstrap, consumed_file): (String, i64, Option<String>) = tx
+    let (is_bootstrap, consumed_file): (i64, Option<String>) = tx
         .query_row(
-            "SELECT token_id, is_bootstrap, token_file FROM tokens
-             WHERE token_hash = ?1 AND role = 'human' AND revoked_at IS NULL AND link_used_at IS NULL",
-            params![sha256_hex(raw)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            "UPDATE tokens
+             SET link_used_at = ?1, revoked_at = CASE WHEN is_bootstrap = 0 THEN ?1 ELSE revoked_at END
+             WHERE token_hash = ?2 AND role = 'human' AND revoked_at IS NULL AND link_used_at IS NULL
+             RETURNING is_bootstrap, token_file",
+            params![now, sha256_hex(raw)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(internal_err)?
         .ok_or_else(|| unauthorized("invalid or used sign-in link"))?;
-    let changed = tx
-        .execute(
-            "UPDATE tokens SET link_used_at = ?1, revoked_at = CASE WHEN is_bootstrap = 0 THEN ?1 ELSE revoked_at END
-             WHERE token_id = ?2 AND link_used_at IS NULL AND revoked_at IS NULL",
-            params![now, consumed_id],
-        )
-        .map_err(internal_err)?;
-    if changed != 1 {
-        return Err(unauthorized("invalid or used sign-in link"));
-    }
     tx.execute(
         "INSERT INTO tokens (token_id, token_hash, role, is_bootstrap, is_session, link_used_at, created_at)
          VALUES (?1, ?2, 'human', 0, 1, ?3, ?3)",

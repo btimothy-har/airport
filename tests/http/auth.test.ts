@@ -38,7 +38,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -77,12 +77,11 @@ async function mint(url: string, adminTok: string, body: Record<string, unknown>
 }
 
 describe("server sign-in tokens and role auth", () => {
-	test("bootstrap creates 0600 human-token under AIRPORT_HOME even with AIRPORT_DB_PATH override and authenticates /auth/me", async () => {
+	test("bootstrap creates 0600 human-token under AIRPORT_SERVER_HOME even with AIRPORT_SERVER_DB_PATH override and authenticates /auth/me", async () => {
 		const home = mkHome();
 		const dbDir = mkHome();
 		const dbPath = path.join(dbDir, "custom.db");
-		const { url, token } = await startServer(home, { AIRPORT_DB_PATH: dbPath });
-
+		const { url, proc, token } = await startServer(home, { AIRPORT_SERVER_DB_PATH: dbPath });
 		expect(token).toMatch(/^[0-9a-f]{64}$/);
 		expect(fs.statSync(path.join(home, "human-token")).mode & 0o777).toBe(0o600);
 		expect(fs.existsSync(path.join(dbDir, "human-token"))).toBe(false);
@@ -105,13 +104,23 @@ describe("server sign-in tokens and role auth", () => {
 		]) {
 			expect((await fetch(`${url}${p}`, { method })).status, `${method} ${p}`).toBe(401);
 		}
-		// Invalid Bearer fails closed even when a valid cookie is also attached.
+		// Bootstrap /auth link works once, refuses replay with 401, keeps Bearer valid, and invalid Bearer fails closed over cookie.
 		const login = await fetch(`${url}/auth?t=${token}`, { redirect: "manual" });
+		expect(login.status).toBe(302);
+		expect((await fetch(`${url}/auth?t=${token}`, { redirect: "manual" })).status).toBe(401);
+		expect((await fetch(`${url}/api/v1/auth/me`, { headers: bearer(token) })).status).toBe(200);
 		const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
 		const failClosed = await fetch(`${url}/api/v1/auth/me`, {
 			headers: { authorization: "Bearer badtoken", cookie },
 		});
 		expect(failClosed.status).toBe(401);
+
+		// Server restart preserves existing bootstrap token without overwriting human-token.
+		proc.kill("SIGKILL");
+		await proc.exited;
+		const restarted = await startServer(home, { AIRPORT_SERVER_DB_PATH: dbPath });
+		expect(restarted.token).toBe(token);
+		expect((await fetch(`${restarted.url}/api/v1/auth/me`, { headers: bearer(token) })).status).toBe(200);
 	});
 
 	test("mint stores hash-only in SQLite, writes 0600 token file, lists non-session tokens, and revokes cleanly", async () => {
@@ -213,13 +222,46 @@ describe("server sign-in tokens and role auth", () => {
 		expect(setCookie).toContain("Path=/");
 		const cookie = setCookie.split(";")[0]!;
 
-		// Replaying the one-time link returns 401.
+		// Replaying the one-time link or using the consumed minted token as Bearer returns 401; file is removed.
 		expect((await fetch(`${url}/auth?t=${linkTok}`, { redirect: "manual" })).status).toBe(401);
+		expect((await fetch(`${url}/api/v1/auth/me`, { headers: bearer(linkTok) })).status).toBe(401);
+		expect(fs.existsSync(minted.token_file)).toBe(false);
+
+		// Missing, revoked, and non-human tokens are refused at /auth with 401.
+		const { data: revokedHuman } = await mint(url, token, {
+			role: "human",
+			tower_id: null,
+			flight_id: null,
+			terminal_key: null,
+		});
+		const revokedTok = fs.readFileSync(revokedHuman.token_file, "utf8").trim();
+		expect(
+			(await fetch(`${url}/api/v1/tokens/${revokedHuman.token_id}`, { method: "DELETE", headers: bearer(token) }))
+				.status,
+		).toBe(204);
+		const { data: pilotForAuth } = await mint(url, token, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "t1/f1@p1",
+		});
+		const pilotAuthTok = fs.readFileSync(pilotForAuth.token_file, "utf8").trim();
+		for (const badPath of ["/auth?t=", `/auth?t=${revokedTok}`, `/auth?t=${pilotAuthTok}`]) {
+			expect((await fetch(`${url}${badPath}`, { redirect: "manual" })).status, badPath).toBe(401);
+		}
 
 		const me = await fetch(`${url}/api/v1/auth/me`, { headers: { cookie } });
 		expect(me.status).toBe(200);
+		expect((await me.json()) as AuthIdentity).toEqual({
+			role: "human",
+			tower_id: null,
+			flight_id: null,
+			terminal_key: null,
+		});
 
-		// Cross-port / cross-site cookie mutations are refused with 403.
+		// Ephemeral browser cookie sessions are excluded from GET /api/v1/tokens.
+		const listed = (await (await fetch(`${url}/api/v1/tokens`, { headers: bearer(token) })).json()) as TokenListResponse;
+		expect(listed.tokens.filter((t) => t.role === "human").length).toBe(1);
 		const csrfOrigin = await fetch(`${url}/api/v1/tokens`, {
 			method: "POST",
 			headers: { cookie, origin: "http://127.0.0.1:9999", "content-type": "application/json" },
