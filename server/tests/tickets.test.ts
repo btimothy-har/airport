@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import { WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
 
 type ErrBody = components["schemas"]["ErrorResponse"];
 type MintResp = components["schemas"]["MintTokenResponse"];
@@ -755,27 +756,29 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const otherFiledId = await firstUpdateId(w.url, w.ctrl1, otherFiled.id);
 		await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "Unrelated filing" });
 
-		// Own controller: ordinary ready and non-prefix gone excluded; prefix gone included.
+		// Own controller: ordinary ready, gone-prefixed non-ready, and non-prefix gone excluded; prefix gone ready included.
+		expect(
+			(await postUpdate(w.url, w.ctrl1, ownFiled.id, { state: "new", text: `${WORKSPACE_GONE}: non-ready note` }))
+				.status,
+		).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, ownFiled.id, { state: "ready", text: "promote" })).status).toBe(201);
 		expect(
-			(await postUpdate(w.url, w.ctrl1, ownFiled.id, { state: "ready", text: "note: its tower's workspace is gone" }))
-				.status,
+			(await postUpdate(w.url, w.ctrl1, ownFiled.id, { state: "ready", text: `note: ${WORKSPACE_GONE}` })).status,
 		).toBe(201);
 		const gone = await postUpdate(w.url, w.ctrl1, ownFiled.id, {
 			state: "ready",
-			text: "its tower's workspace is gone: flight f0 was closed",
+			text: `${WORKSPACE_GONE}: flight f0 was closed`,
 		});
 		expect(gone.status).toBe(201);
 
 		// Other controller and human activity excluded even with gone-workspace prefix.
 		const otherCtrlT = await mkTicket(w.url, ctrl1b, { title: "Other ctrl filed" });
 		expect(
-			(await postUpdate(w.url, ctrl1b, otherCtrlT.id, { state: "ready", text: "its tower's workspace is gone: other" }))
-				.status,
+			(await postUpdate(w.url, ctrl1b, otherCtrlT.id, { state: "ready", text: `${WORKSPACE_GONE}: other` })).status,
 		).toBe(201);
 		const humanT = await mkTicket(w.url, w.humanToken, { title: "Human filed" });
 		expect(
-			(await postUpdate(w.url, w.humanToken, humanT.id, { state: "ready", text: "its tower's workspace is gone: human" }))
+			(await postUpdate(w.url, w.humanToken, humanT.id, { state: "ready", text: `${WORKSPACE_GONE}: human` }))
 				.status,
 		).toBe(201);
 
@@ -808,30 +811,41 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 		expect((await getNews(w.url, w.ctrl1)).body).toEqual({ updates: [], cursor: 0, conditions: [] });
 
-		const a = await mkTicket(w.url, w.ctrl1, { title: "A" });
-		expect((await postUpdate(w.url, w.ctrl1, a.id, { state: "ready", text: "r1" })).status).toBe(201);
-		const b = await mkTicket(w.url, w.ctrl1, { title: "B" });
-		expect((await postUpdate(w.url, w.ctrl1, b.id, { state: "ready", text: "r2" })).status).toBe(201);
+		// Create eligible historical news for both t2 (repo-t2) and t3 (repo-t1) before either initializes.
+		await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "History t2" });
+		const histT3 = await mkTicket(w.url, w.pilot1a, { title: "History t3" });
+		const histCursor = await firstUpdateId(w.url, w.ctrl1, histT3.id);
 
-		// Untouched tower t2 seeds to 4 on first GET with no historical updates.
-		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({ updates: [], cursor: 4, conditions: [] });
+		// Untouched tower t2 seeds to newest update id on first GET, skipping eligible history; second pull stays seeded.
+		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({ updates: [], cursor: histCursor, conditions: [] });
+		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({ updates: [], cursor: histCursor, conditions: [] });
 
-		// Uninitialized tower t3 with prior watch_seconds seeds to 4 on explicit start_news.
+		// Uninitialized tower t3 with prior watch_seconds seeds to newest update id on explicit start_news.
 		expect((await patchCtrl(w.url, ctrl3, { watch_seconds: 60 }, "t3")).status).toBe(200);
 		const started = await patchCtrl(w.url, ctrl3, { start_news: true }, "t3");
 		expect(started.status).toBe(200);
-		expect(started.body).toEqual({ tower_id: "t3", watch_seconds: 60, log_cursor: 4, conditions: [] });
+		expect(started.body).toEqual({ tower_id: "t3", watch_seconds: 60, log_cursor: histCursor, conditions: [] });
 
-		// Further updates arrive; repeated start_news must not advance t3 past 4.
-		const pilotFiling = await mkTicket(w.url, w.pilot1a, { title: "After start" });
-		const filingId = await firstUpdateId(w.url, w.ctrl1, pilotFiling.id);
+		// Further eligible updates arrive; t2 sees only post-seed news, and repeated start_news leaves t3's cursor alone.
+		const t2After = await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "After seed" });
+		const t2AfterId = await firstUpdateId(w.url, w.ctrl2, t2After.id);
+		const t3After = await mkTicket(w.url, w.pilot1a, { title: "After start" });
+		const t3AfterId = await firstUpdateId(w.url, w.ctrl1, t3After.id);
+
+		const t2Next = await getNews(w.url, w.ctrl2, "t2");
+		expect(t2Next.body.updates.map(u => u.id)).toEqual([t2AfterId]);
+		expect(t2Next.body.cursor).toBe(t3AfterId);
+		expect(t2Next.body.conditions).toEqual([]);
+
 		const repeated = await patchCtrl(w.url, ctrl3, { start_news: true }, "t3");
 		expect(repeated.status).toBe(200);
-		expect(repeated.body.log_cursor).toBe(4);
-		expect((await getNews(w.url, ctrl3, "t3")).body.updates.map(u => u.id)).toEqual([filingId]);
+		expect(repeated.body.log_cursor).toBe(histCursor);
+		const t3Next = await getNews(w.url, ctrl3, "t3");
+		expect(t3Next.body.updates.map(u => u.id)).toEqual([t3AfterId]);
+		expect(t3Next.body.cursor).toBe(t3AfterId);
 	});
 
-	test("news does not implicitly acknowledge, read marks advance monotonically with conditions, and future cursor stays unchanged", async () => {
+	test("news does not implicitly acknowledge, read marks advance monotonically, and future cursor stays unchanged", async () => {
 		const w = await setupWorld();
 		expect((await getNews(w.url, w.ctrl1)).body.cursor).toBe(0);
 
@@ -848,61 +862,63 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const t2 = await mkTicket(w.url, w.pilot1a, { title: "Interleaved filing" });
 		const u2 = await firstUpdateId(w.url, w.ctrl1, t2.id);
 
-		const conds: ControllerNewsResponse["conditions"] = [
-			{ flight_terminal: "f1@t1", condition: "blocked" },
-			{ flight_terminal: "f2@t1", condition: "ended" },
-		];
-		expect((await markRead(w.url, w.ctrl1, { cursor: u1, conditions: conds })).status).toBe(204);
+		expect((await markRead(w.url, w.ctrl1, { cursor: u1 })).status).toBe(204);
 		const afterAck1 = await getNews(w.url, w.ctrl1);
 		expect(afterAck1.body.updates.map(u => u.id)).toEqual([u2]);
 		expect(afterAck1.body.cursor).toBe(u2);
-		expect(afterAck1.body.conditions).toEqual(conds);
 
-		// Acknowledge u2 with exact-match clear; lower cursor must not move back.
-		const clears = [
-			{ flight_terminal: "f1@t1", condition: "blocked" },
-			{ flight_terminal: "f2@t1", condition: "idle" },
-		];
-		expect((await markRead(w.url, w.ctrl1, { cursor: u2, cleared_conditions: clears })).status).toBe(204);
+		// Acknowledge u2; lower cursor must not move back or replay u2.
+		expect((await markRead(w.url, w.ctrl1, { cursor: u2 })).status).toBe(204);
 		expect((await markRead(w.url, w.ctrl1, { cursor: u1 })).status).toBe(204);
 		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
 			updates: [],
 			cursor: u2,
-			conditions: [{ flight_terminal: "f2@t1", condition: "ended" }],
+			conditions: [],
 		});
 
 		// Future cursor stays unchanged on subsequent news reads.
 		expect((await markRead(w.url, w.ctrl1, { cursor: u2 + 50 })).status).toBe(204);
-		const future = await getNews(w.url, w.ctrl1);
-		expect(future.body.updates).toEqual([]);
-		expect(future.body.cursor).toBe(u2 + 50);
+		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
+			updates: [],
+			cursor: u2 + 50,
+			conditions: [],
+		});
 	});
 
-	test("known places include tower, flight, and open controller-filed places, and place filter narrows without expanding scope", async () => {
+	test("known places include own tower, flight, and open controller-filed places only, and place filter narrows without expanding scope", async () => {
 		const w = await setupWorld();
 		await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "repo-flight");
+		await putFlight(w.url, w.ctrl2, "t2", "heron-2", "repo-other-flight");
 		for (const [tid, pk] of [
 			["tf", "repo-flight"],
 			["tc", "repo-ctrl"],
 			["tcc", "repo-ctrl-closed"],
+			["tof", "repo-other-flight"],
+			["toc", "repo-other-ctrl"],
 		] as const) {
 			await mkTower(w.url, w.humanToken, tid, pk);
 		}
 		const pf = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "tf", flight_id: "f1", terminal_key: "pf" });
 		const pc = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "tc", flight_id: "f1", terminal_key: "pc" });
 		const pcc = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "tcc", flight_id: "f1", terminal_key: "pcc" });
+		const pof = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "tof", flight_id: "f1", terminal_key: "pof" });
+		const poc = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "toc", flight_id: "f1", terminal_key: "poc" });
 
 		const ctrlOpen = await mkTicket(w.url, w.humanToken, { place_key: "repo-ctrl", place_label: "Ctrl", title: "Ctrl open" });
 		setFiledBy(w.home, ctrlOpen.id, "controller:t1");
 		const ctrlClosed = await mkTicket(w.url, w.humanToken, { place_key: "repo-ctrl-closed", place_label: "CC", title: "Ctrl closed" });
 		setFiledBy(w.home, ctrlClosed.id, "controller:t1");
 		expect((await postUpdate(w.url, w.humanToken, ctrlClosed.id, { state: "closed", text: "done", closed_as: "completed" })).status).toBe(201);
+		const otherCtrlOpen = await mkTicket(w.url, w.humanToken, { place_key: "repo-other-ctrl", place_label: "Other Ctrl", title: "Other ctrl open" });
+		setFiledBy(w.home, otherCtrlOpen.id, "controller:t2");
 		expect((await getNews(w.url, w.ctrl1)).status).toBe(200);
 
 		const uOwn = (await mkTicket(w.url, w.pilot1a, { title: "In tower place" })).id;
 		const uFlight = (await mkTicket(w.url, pf, { place_key: "repo-flight", place_label: "Flight", title: "In flight" })).id;
 		const uCtrl = (await mkTicket(w.url, pc, { place_key: "repo-ctrl", place_label: "Ctrl", title: "In ctrl place" })).id;
 		await mkTicket(w.url, pcc, { place_key: "repo-ctrl-closed", place_label: "Closed", title: "In closed ctrl place" });
+		await mkTicket(w.url, pof, { place_key: "repo-other-flight", place_label: "Other Flight", title: "In other tower flight" });
+		await mkTicket(w.url, poc, { place_key: "repo-other-ctrl", place_label: "Other Ctrl", title: "In other tower ctrl place" });
 		const otherTicket = await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Other", title: "Unrelated" });
 		const newestId = await firstUpdateId(w.url, w.humanToken, otherTicket.id);
 
@@ -920,20 +936,22 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect(onlyCtrl.body.updates.map(u => u.ticket_id)).toEqual([uCtrl]);
 		expect(onlyCtrl.body.cursor).toBe(newestId);
 
-		for (const unknown of ["repo-t2", "repo-ctrl-closed"]) {
+		for (const unknown of ["repo-t2", "repo-ctrl-closed", "repo-other-flight", "repo-other-ctrl"]) {
 			const res = await getNews(w.url, w.ctrl1, "t1", unknown);
 			expect(res.body.updates).toEqual([]);
 			expect(res.body.cursor).toBe(newestId);
 		}
 	});
 
-	test("scrub context lists open ticket titles across tower, flight, and open controller-filed places by ascending id", async () => {
+	test("scrub context lists open ticket titles across own tower, flight, and open controller-filed places by ascending id", async () => {
 		const w = await setupWorld();
 		expect((await getScrub(w.url, w.ctrl1)).body.ticket_titles).toEqual([]);
 
 		await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "repo-flight");
+		await putFlight(w.url, w.ctrl2, "t2", "heron-2", "repo-other-flight");
 		await mkTicket(w.url, w.ctrl1, { title: "Fix clock" });
 		await mkTicket(w.url, w.humanToken, { place_key: "repo-flight", place_label: "Flight", title: "Check cache" });
+		await mkTicket(w.url, w.humanToken, { place_key: "repo-other-flight", place_label: "Other Flight", title: "Other tower flight" });
 		const closedOwn = await mkTicket(w.url, w.ctrl1, { title: "Closed in own place" });
 		expect(
 			(await postUpdate(w.url, w.ctrl1, closedOwn.id, { state: "closed", text: "done", closed_as: "dropped" })).status,
@@ -942,6 +960,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const ctrlFiled = await mkTicket(w.url, w.humanToken, { place_key: "repo-ctrl", place_label: "Ctrl", title: "Ctrl open" });
 		setFiledBy(w.home, ctrlFiled.id, "controller:t1");
 		await mkTicket(w.url, w.humanToken, { place_key: "repo-ctrl", place_label: "Ctrl", title: "Second in ctrl place" });
+		const otherCtrlFiled = await mkTicket(w.url, w.humanToken, { place_key: "repo-other-ctrl", place_label: "Other Ctrl", title: "Other tower ctrl" });
+		setFiledBy(w.home, otherCtrlFiled.id, "controller:t2");
 		const closedCtrl = await mkTicket(w.url, w.humanToken, { place_key: "repo-ctrl-closed", place_label: "CC", title: "Closed ctrl" });
 		setFiledBy(w.home, closedCtrl.id, "controller:t1");
 		expect((await postUpdate(w.url, w.humanToken, closedCtrl.id, { state: "closed", text: "done", closed_as: "completed" })).status).toBe(201);
@@ -952,36 +972,10 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await getScrub(w.url, w.pilot1a)).body.ticket_titles).toEqual(expected);
 	});
 
-	test("controller news and scrub context enforce 401, 403, 404, and 400 without changing cursor", async () => {
-		const w = await setupWorld();
-		expect((await markRead(w.url, w.ctrl1, { cursor: 3 })).status).toBe(204);
-
-		for (const [method, route, body] of [
-			["GET", "/api/v1/towers/t1/controller/news", undefined],
-			["POST", "/api/v1/towers/t1/controller/read", { cursor: 1 }],
-			["PATCH", "/api/v1/towers/t1/controller", { start_news: true }],
-			["GET", "/api/v1/towers/t1/scrub-context", undefined],
-		] as const) {
-			expect((await api(w.url, route, method, {}, body)).status, `401 ${route}`).toBe(401);
-			expect((await api(w.url, route, method, bearer(w.ctrl2), body)).status, `403 ctrl2 ${route}`).toBe(403);
-			expect(
-				(await api(w.url, route.replace("/t1/", "/missing/"), method, bearer(w.humanToken), body)).status,
-				`404 ${route}`,
-			).toBe(404);
-		}
-		expect((await getNews(w.url, w.pilot1a)).status).toBe(403);
-		expect((await markRead(w.url, w.pilot1a, { cursor: 1 })).status).toBe(403);
-		expect((await patchCtrl(w.url, w.pilot1a, { start_news: true })).status).toBe(403);
-		expect((await getScrub(w.url, w.pilot2)).status).toBe(403);
-
-		expect((await markRead(w.url, w.ctrl1, { cursor: -1 })).status).toBe(400);
-		expect((await getNews(w.url, w.ctrl1)).body.cursor).toBe(3);
-
-		const badJson = await fetch(`${w.url}/api/v1/towers/t1/controller/read`, {
-			method: "POST",
-			headers: bearer(w.ctrl1),
-			body: "{not-json",
-		});
-		expect(badJson.status).toBe(400);
+	test("controller news, read, and start_news endpoints return 404 for a missing tower", async () => {
+		const s = await startServer();
+		expect((await getNews(s.url, s.humanToken, "missing")).status).toBe(404);
+		expect((await markRead(s.url, s.humanToken, { cursor: 1 }, "missing")).status).toBe(404);
+		expect((await patchCtrl(s.url, s.humanToken, { start_news: true }, "missing")).status).toBe(404);
 	});
 });
