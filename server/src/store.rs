@@ -56,6 +56,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "scratchpad",
         ddl: &[crate::scratchpad::SCRATCHPAD_DDL],
     },
+    SchemaStep {
+        name: "message_board",
+        ddl: &[crate::message_board::MESSAGE_BOARD_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
