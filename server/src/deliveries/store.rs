@@ -3,8 +3,8 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::contract::{
     AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliveryState, DeliveryUpdatedData,
 };
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
-use rusqlite::{OptionalExtension, params};
+use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, now_ms};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use tokio::sync::broadcast;
 
@@ -164,49 +164,45 @@ pub fn fetch_delivery(store: &Store, id: i64) -> Result<Option<DeliveryRow>, Sto
     })
 }
 
-pub fn create_delivery(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
+pub fn create_delivery_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
     input: CreateDeliveryInput<'_>,
-) -> Result<Delivery, StoreError> {
+) -> Result<(Delivery, ServerEvent), StoreError> {
     let nonce = random_hex(6).map_err(internal)?;
     let payload_json = serde_json::to_string(&input.payload).map_err(internal)?;
-    let cfg = store.cfg();
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        tx.execute(
-            "INSERT INTO deliveries (tower_id, terminal_key, kind, sender, sender_token_id, nonce, payload_json, state, expect_report, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10)",
-            params![
-                input.tower_id,
-                input.terminal_key,
-                kind_to_str(input.kind),
-                input.sender,
-                input.sender_token_id,
-                nonce,
-                payload_json,
-                i64::from(input.expect_report),
-                input.now,
-                input.expires_at
-            ],
-        )
-        .map_err(internal)?;
-        let id = tx.last_insert_rowid();
-        let event = insert_event_tx(
-            &tx,
-            cfg,
-            EventType::DeliveryCreated,
-            Some(input.tower_id.clone()),
+    tx.execute(
+        "INSERT INTO deliveries (tower_id, terminal_key, kind, sender, sender_token_id, nonce, payload_json, state, expect_report, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10)",
+        params![
+            input.tower_id,
+            input.terminal_key,
+            kind_to_str(input.kind),
+            input.sender,
+            input.sender_token_id,
+            nonce,
+            payload_json,
+            i64::from(input.expect_report),
             input.now,
-            ServerEventData::DeliveryCreated(DeliveryCreatedData {
-                delivery_id: id,
-                terminal_key: input.terminal_key.clone(),
-                kind: input.kind,
-            }),
-        )?;
-        tx.commit().map_err(internal)?;
-        let _ = events_tx.send(event);
-        Ok(Delivery {
+            input.expires_at
+        ],
+    )
+    .map_err(internal)?;
+    let id = tx.last_insert_rowid();
+    let event = insert_event_tx(
+        tx,
+        cfg,
+        EventType::DeliveryCreated,
+        Some(input.tower_id.clone()),
+        input.now,
+        ServerEventData::DeliveryCreated(DeliveryCreatedData {
+            delivery_id: id,
+            terminal_key: input.terminal_key.clone(),
+            kind: input.kind,
+        }),
+    )?;
+    Ok((
+        Delivery {
             id,
             tower_id: input.tower_id,
             terminal_key: input.terminal_key,
@@ -219,7 +215,23 @@ pub fn create_delivery(
             expect_report: input.expect_report,
             created_at: input.now,
             expires_at: input.expires_at,
-        })
+        },
+        event,
+    ))
+}
+
+pub fn create_delivery(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    input: CreateDeliveryInput<'_>,
+) -> Result<Delivery, StoreError> {
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let (delivery, event) = create_delivery_tx(&tx, cfg, input)?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok(delivery)
     })
 }
 

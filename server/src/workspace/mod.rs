@@ -1,7 +1,6 @@
 pub mod contract;
 pub mod routes;
 pub mod store;
-pub mod text;
 
 pub use contract::*;
 
