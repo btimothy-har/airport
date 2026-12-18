@@ -8,7 +8,6 @@ import {
 	type SessionRecord,
 	type Ticket as ServerTicket,
 	type TicketState as ServerTicketState,
-	type TicketUpdate as ServerTicketUpdate,
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";

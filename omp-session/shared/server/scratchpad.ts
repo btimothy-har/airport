@@ -43,7 +43,6 @@ export function serverScratchpad(client: AirportClient): ScratchpadDomain {
 			}
 		},
 		async getScratchpad(space, ids) {
-			if (ids.length === 0) return [];
 			try {
 				const res = await client.scratchpad.list(space, { ids: ids.join(",") });
 				return res.entries.map(toScratchpadEntry);
