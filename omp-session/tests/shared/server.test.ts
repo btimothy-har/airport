@@ -307,7 +307,7 @@ describe("omp-session server mode", () => {
 		expect(afterText).toContain("No standing rule stands in this tower.");
 		expect(afterText).toContain("1 other entry stands");
 		expect(afterText).not.toContain("Merge docs on green.");
-		// R7: 400, 404, and 409 scratchpad refusals preserve the server's scrubbed rule cause.
+		// 400, 404, and 409 scratchpad refusals preserve the server's scrubbed rule cause.
 		expect(await controller.run("scratchpad", { op: "strike", entry: 1, reason: "again" })).toEqual(
 			refused("S1 is struck already"),
 		);
@@ -470,13 +470,13 @@ describe("omp-session server mode", () => {
 
 			expect((await runFp({ op: "start", id: "build" })).isError).toBeUndefined();
 			expect((await runFp({ op: "end", id: "build", result: "done", commits: [headSha] })).content[0].text).toContain("build#1");
-			// R9: Retrying `end` when the step is already `checking` answers with the dispatch line instead of failing.
+			// Retrying `end` when the step is already `checking` answers with the dispatch line instead of failing.
 			const retriedEnd = await runFp({ op: "end", id: "build", result: "done", commits: [headSha] });
 			expect(retriedEnd.isError).toBeUndefined();
 			expect(retriedEnd.content[0].text).toContain("build is being checked (build#2");
 			expect(retriedEnd.content[0].text).toContain('Check build#2');
 
-			// R2: `tool_result` widget refresh does not await the server (returns synchronously).
+			// `tool_result` widget refresh does not await the server (returns synchronously).
 			const toolResultHandlers = hooks.get("tool_result") ?? [];
 			const widgetHandler = toolResultHandlers[1];
 			expect(widgetHandler({ toolName: "read", isError: false }, ctx)).toBeUndefined();
@@ -566,7 +566,7 @@ describe("omp-session server mode", () => {
 			expect(blockedCode).toBe(1);
 			expect(blockedErr.join("\n")).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
 
-			// R4: `airport flightplan resume` refuses a plan belonging to another tower.
+			// `airport flightplan resume` refuses a plan belonging to another tower.
 			await flight.server!.admin.agents.createTower({
 				id: "other-space",
 				place_key: ALPHA.key,
@@ -592,7 +592,7 @@ describe("omp-session server mode", () => {
 			expect(wrongTowerCode).toBe(1);
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
-			// R11: `airport flightplan resume` in local mode refuses with fixed words.
+			// `airport flightplan resume` in local mode refuses with fixed words.
 			const localErr: string[] = [];
 			const localEnv = { ...process.env };
 			delete localEnv.OMPCODE;
@@ -646,7 +646,7 @@ describe("omp-session server mode", () => {
 			expect(sent).toHaveLength(sentBefore);
 			expect(notifications.some(([msg, lvl]) => lvl === "warning" && msg.includes("ended"))).toBe(true);
 
-			// R5: When the server goes down while the plan screen is open, the next tick marks the screen stale with the last good read time.
+			// When the server goes down while the plan screen is open, the next tick marks the screen stale with the last good read time.
 			await flight.server!.running.stop();
 			const staleRendered = Promise.withResolvers<void>();
 			let staleSeen = 0;
@@ -661,7 +661,7 @@ describe("omp-session server mode", () => {
 			await viewClosed;
 			expect(timers[0].cleared).toBe(true);
 
-			// Server down -> fixed network-error words on tool, and R1: checker yield prompts the pilot to re-dispatch instead of leaving it waiting.
+			// Server down gives fixed network-error words on the tool, and a checker yield prompts the pilot to re-dispatch instead of leaving it waiting.
 			const downOut = await runFp({ op: "status" });
 			expect(downOut.isError).toBe(true);
 			expect(downOut.content[0].text).toBe("the plan store could not be used: the airport server could not be reached");
