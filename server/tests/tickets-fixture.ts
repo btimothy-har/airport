@@ -64,7 +64,7 @@ export async function postUpdate(
 	return api(url, `/api/v1/tickets/${id}/updates`, "POST", bearer(tok), body);
 }
 
-export function createTicketHarness(prefix = "airport-tickets-") {
+export function createTicketHarness(prefix: string) {
 	const temps: string[] = [];
 	const procs: Bun.Subprocess[] = [];
 

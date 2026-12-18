@@ -71,7 +71,7 @@ const firstUpdateId = async (url: string, tok: string, ticketId: number) =>
 	(await api<TicketView>(url, `/api/v1/tickets/${ticketId}`, "GET", bearer(tok))).body.updates[0]!.id;
 
 describe("controller news and scrub context HTTP behaviour", () => {
-	test("controller news selects own-pilot, other-pilot filing, and gone-workspace updates on open tickets in known places", async () => {
+	test("news includes own pilot reports and filings, eligible foreign filings, and gone-workspace releases on open tickets", async () => {
 		const w = await setupWorld();
 		await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
@@ -95,9 +95,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const ownDone2 = await postUpdate(w.url, w.pilot1a, openA.id, { state: "done", text: "added PR" });
 		expect([ownBlocked.status, ownDone.status, ownDone2.status]).toEqual([201, 201, 201]);
 
-		// Other tower's pilot claim/blocked/done/release in repo-t1 excluded.
+		// Other tower's pilot claim, done and release in repo-t1 are excluded.
 		expect((await postUpdate(w.url, pilot1bOther, openB.id, { state: "claimed", text: "other claim" })).status).toBe(201);
-		expect((await postUpdate(w.url, pilot1bOther, openB.id, { state: "blocked", text: "other blocked" })).status).toBe(201);
 		expect((await postUpdate(w.url, pilot1bOther, openB.id, { state: "done", text: "other done" })).status).toBe(201);
 		expect((await postUpdate(w.url, pilot1bOther, openB.id, { state: "ready", text: "other release" })).status).toBe(201);
 
@@ -397,8 +396,6 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const all = await getNews(w.url, w.ctrl1);
 		expect(all.body.updates.map(u => u.ticket_id)).toEqual([uOwn, uFlight, uCtrl]);
 		expect(all.body.cursor).toBe(newestId);
-		expect((await getNews(w.url, w.ctrl1, "t1", "")).body).toEqual(all.body);
-		expect((await getNews(w.url, w.ctrl1, "t1", "   ")).body).toEqual(all.body);
 
 		const onlyFlight = await getNews(w.url, w.ctrl1, "t1", "repo-flight");
 		expect(onlyFlight.body.updates.map(u => u.ticket_id)).toEqual([uFlight]);

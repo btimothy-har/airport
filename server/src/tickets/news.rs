@@ -34,6 +34,8 @@ pub(crate) fn controller_filed_open_places(
     .map_err(internal)
 }
 
+// Only other pilots' initial filings are subject to known places and the place selector.
+// Own-pilot reports (including blocked) and workspace-gone releases can be in any place.
 pub(crate) fn controller_news(
     conn: &Connection,
     tower_id: &str,
