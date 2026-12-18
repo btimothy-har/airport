@@ -2,7 +2,8 @@
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { scrub } from "../../core/format/text.ts";
-import type { Plans } from "../../core/store/plan-store.ts";
+import { serverConfigOf } from "../../core/host/server-env.ts";
+import { PlanError, type Plans } from "../../core/store/plan-store.ts";
 import { duration, headline, isOpen, nextText, type Plan, type StepState } from "../../core/store/plans.ts";
 import { openTickets } from "../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
@@ -69,7 +70,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 			if (isOpen(plan)) pi.sendMessage({ customType: "airport.flightplan.status", content: renderStatus(plan, flight.now()), display: true, attribution: "agent" }, { deliverAs: "aside" });
 			showWidget(ctx, plan);
 		} catch (error) {
-			if (ctx.hasUI) ctx.ui.notify(`flightplan: the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`, "warning");
+			if (ctx.hasUI) ctx.ui.notify(scrub(`flightplan: the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`), "warning");
 		}
 	};
 	pi.on("session_start", onSession);
@@ -90,7 +91,12 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 		handler: async (args, ctx) => {
 			const [word = ""] = args.trim().split(/\s+/);
 			const words = args.trim().slice(word.length).trim();
-			const plan = planOf(ctx);
+			let plan: Plan | undefined;
+			try {
+				plan = planOf(ctx);
+			} catch (error) {
+				return ctx.ui.notify(scrub(`flightplan: the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`), "warning");
+			}
 			const session = ctx.sessionManager.getSessionId();
 			switch (word) {
 				case "":
@@ -131,6 +137,14 @@ export default function flightplanEntry(pi: ExtensionAPI): void {
 	if (env.AIRPORT_PID && env.AIRPORT_PID !== String(process.pid)) return;
 	const [role, home, ...flightVars] = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID"].map(variable => env[variable] ?? "");
 	if (role !== "flight" || [home, ...flightVars].some(value => value === "")) return;
+	if (serverConfigOf(env)) {
+		const refuse = (): never => {
+			throw new PlanError("plans is not yet available in server mode");
+		};
+		const unported: Plans = { current: refuse, file: refuse, act: refuse };
+		flightplanEngine(pi, { plans: () => unported, kinds: loadKinds(KINDS_DIR), now: Date.now, show: showPlan });
+		return;
+	}
 	let store: Tickets | undefined;
 	const tickets = (): Tickets => (store ??= openTickets(path.join(home, TICKET_FILE)));
 	flightplanEngine(pi, {

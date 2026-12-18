@@ -3,7 +3,6 @@
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { DEFAULT_TIMEOUT_MS } from "../../core/host/run.ts";
-import { load, paths } from "../../core/store/store.ts";
 import { DEFAULT_WATCH_SECONDS } from "../../core/store/tickets/limits.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { AFTER_TURN_MS, endsTurn } from "../shared/turns.ts";
@@ -19,7 +18,7 @@ export interface Look {
 }
 
 export function registerLook(s: AirportSession): Look {
-	const { pi, home, space, store, activate } = s;
+	const { pi, space, store, activate } = s;
 	// Whether a look is running: one that begins beside it does nothing.
 	let polling = false;
 	let timer: Timer | undefined;
@@ -45,11 +44,11 @@ export function registerLook(s: AirportSession): Look {
 		const turn = turns;
 		polling = true;
 		try {
-			const tower = load(paths(home, space));
+			const tower = await store.loadTower(space);
 			if (!tower) return;
-			const read = store().readConditions(space);
-			const unread = unreadIn(s, await readStatus(undefined, false, LOOK_STATUS_LIMIT.ms), read);
-			const count = unread.news.length + unread.conditions.size + unread.messages.length;
+			const read = await store.readConditions(space);
+			const unread = await unreadIn(s, await readStatus(undefined, false, LOOK_STATUS_LIMIT.ms), read);
+			const count = unread.news.length + unread.conditions.length + unread.messages.length;
 			if (count === 0) return;
 			const text = `[tower] ${tower.label}: ${unreadLine(count)}`;
 			// The count took time, and a turn may have started or ended meanwhile: the message never goes into a running turn, nor on a count older than a turn, and nothing is queued.
@@ -88,8 +87,8 @@ export function registerLook(s: AirportSession): Look {
 		let seconds = DEFAULT_WATCH_SECONDS;
 		try {
 			// A workspace with no log cursor gets one at the newest log entry; what its flights write during the controller's first turn is then news. The message cursor is never seeded: a message sent before is unread.
-			store().news(space, []);
-			seconds = store().watch(space);
+			await store.news(space, []);
+			seconds = await store.watch(space);
 		} catch (error) {
 			// A store that cannot be read now (a locked or newer file) does not end the start: the looks run at the default and try it again. A fault of the code itself is not that.
 			if (error instanceof TypeError || error instanceof ReferenceError) throw error;

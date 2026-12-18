@@ -3,8 +3,8 @@
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
-import { type Tower, AirportError, type Flight, load } from "../../core/store/store.ts";
-import { type AirportSession, towerPaths } from "./session.ts";
+import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
+import { type AirportSession } from "./session.ts";
 import { runAirport } from "./airport-process.ts";
 
 /**
@@ -20,16 +20,15 @@ const SESSION_TITLES = {
 const NAME_ENTRY = "airport-name";
 
 export function registerLifecycle(s: AirportSession): void {
-	const { pi, controller, home, space, value, activate, install, started } = s;
+	const { pi, controller, space, value, store, activate, install, started } = s;
 	/**
 	 * Names the session as the airport calls it, unless the person named it: any name omp did not generate (`auto`) and the airport did not record.
 	 * A new flight's omp starts before the tower store lists the flight, so its title comes in the launch (`AIRPORT_FLIGHT_TITLE`) when the store has no row yet.
 	 */
 	const nameSession = async (ctx: ExtensionContext): Promise<void> => {
-		const where = towerPaths(home, space);
 		let tower: Tower | undefined;
 		try {
-			tower = where && load(where);
+			tower = await store.loadTower(space);
 		} catch (error) {
 			// An unreadable store leaves the name as it is; the tools say what is wrong with it.
 			if (!(error instanceof AirportError)) throw error;

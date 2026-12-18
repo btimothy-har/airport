@@ -5,12 +5,29 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ACCEPT_MS, type Claimed, type Deliveries, DELIVERY_FILE, LINGER_MS, openDeliveries, WATCH_RETRY_MS, wakeFolder, wakeName } from "../../core/store/deliveries.ts";
-import { envelope, unfitNonce, unfitSender, unfitText } from "../../core/format/text.ts";
+import { envelope, scrub, unfitNonce, unfitSender, unfitText } from "../../core/format/text.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { BUSY_DELIVERY } from "../shared/turns.ts";
 
 export function createMailbox(s: AirportSession) {
-	const { pi, home, self } = s;
+	const { pi, home, self, store } = s;
+	if (store.mode === "server") {
+		let serverSession: ExtensionContext | undefined;
+		return {
+			isOpen: () => serverSession !== undefined,
+			open: (ctx: ExtensionContext): void => {
+				serverSession = ctx;
+				ctx.ui.notify("the airport's mailbox: deliveries is not yet available in server mode", "warning");
+			},
+			switchTo: (ctx: ExtensionContext): void => {
+				serverSession = ctx;
+			},
+			started: (): void => {},
+			close: (): void => {
+				serverSession = undefined;
+			},
+		};
+	}
 	// The mailbox (`deliveries.ts`): the program posts a row for this session and touches its wake file, and the session claims the row, hands it to omp and settles it.
 	// Only an interactive main session has one: a subagent, or an `omp -p` run that inherits the flight's environment, never arms, watches or claims.
 	const wake = wakeFolder(home);
@@ -28,7 +45,7 @@ export function createMailbox(s: AirportSession) {
 	const waiting = new Map<string, (state?: "delivered" | "failed") => void>();
 	/** Tells the person what a step nobody waits for (a watcher's event, a timer) could not do: an error thrown there would end the session's process. */
 	const told = (error: unknown): void => {
-		session?.ui.notify(`the airport's mailbox: ${error instanceof Error ? error.message : String(error)}`, "error");
+		session?.ui.notify(scrub(`the airport's mailbox: ${error instanceof Error ? error.message : String(error)}`), "error");
 	};
 	/**
 	 * An idle omp starts a turn with the message, and its call settles only at that turn's end: `delivered` is omp's `message_start` for a user message whose text holds the
