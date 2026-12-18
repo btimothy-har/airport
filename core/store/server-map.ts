@@ -4,13 +4,16 @@ import {
 	type FlightRecord,
 	type ListedTicket as ServerListedTicket,
 	type Plan as ServerPlan,
+	type ScratchpadEntry as ServerScratchpadEntry,
 	type SessionRecord,
 	type Ticket as ServerTicket,
 	type TicketState as ServerTicketState,
+	type TicketUpdate as ServerTicketUpdate,
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
 import type { Plan } from "./plans.ts";
+import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
 
@@ -261,5 +264,18 @@ export function toPlan(p: ServerPlan): Plan {
 			...(entry.step ? { step: entry.step } : {}),
 			text: entry.text,
 		})),
+	};
+}
+
+export function toScratchpadEntry(entry: ServerScratchpadEntry): ScratchpadEntry {
+	return {
+		id: entry.id,
+		space: entry.tower_id,
+		text: entry.text,
+		at: entry.at,
+		standingRule: entry.standing_rule,
+		struck: entry.struck_at ?? null,
+		reason: entry.reason ?? null,
+		evidence: entry.evidence ?? null,
 	};
 }

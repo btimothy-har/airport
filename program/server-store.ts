@@ -10,7 +10,7 @@ import {
 	type WaitOutcome,
 } from "../client/index.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
-import { asAirportError, fromFlight, toListedTicket, toPlan, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
+import { asAirportError, fromFlight, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
 import { AirportError, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
@@ -591,16 +591,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			try {
 				const ctrl = await controllerClient(space);
 				const res = await ctrl.scratchpad.list(space, { all: true });
-				return res.entries.map(e => ({
-					id: e.id,
-					space: e.tower_id,
-					text: e.text,
-					at: e.at,
-					standingRule: e.standing_rule,
-					struck: e.struck_at ?? null,
-					reason: e.reason ?? null,
-					evidence: e.evidence ?? null,
-				}));
+				return res.entries.map(toScratchpadEntry);
 			} catch (error) {
 				asAirportError(error);
 			}

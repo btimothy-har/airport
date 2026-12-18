@@ -10,6 +10,7 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { wakeFolder } from "../../../core/store/deliveries.ts";
+import { SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
@@ -192,11 +193,98 @@ describe("omp-session server mode", () => {
 
 	test.each([
 		["ticket list", "ticket", { op: "list" }, "tickets is not yet available in server mode"],
-		["scratchpad search", "scratchpad", { op: "search" }, "scratchpad is not yet available in server mode"],
 		["flight watch", "flight", { op: "watch", seconds: 30 }, "news is not yet available in server mode"],
 	] as const)("unported server domain refuses %s in fixed words", async (_case, tool, params, expected) => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		expect(await controller.run(tool, params)).toEqual(refused(expected));
+	});
+
+	test("controller scratchpad tool, standing rules block, and /scratchpad command read and write the server without local scratchpad.db", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		await controller.fire("session_start");
+
+		const ruleOut = await controller.run("scratchpad", {
+			op: "write",
+			text: "Merge docs on green.",
+			standing_rule: true,
+			evidence: "agreed in review",
+		});
+		expect(ruleOut).toEqual({ text: "S1 written as a standing rule", isError: undefined });
+
+		const noteOut = await controller.run("scratchpad", { op: "write", text: "Wait for report." });
+		expect(noteOut).toEqual({ text: "S2 written", isError: undefined });
+		expect(fs.existsSync(path.join(controller.home, SCRATCHPAD_FILE))).toBe(false);
+
+		// Standing rules block is injected into the controller's system prompt from the server.
+		const started = (await controller.fire("before_agent_start", { systemPrompt: ["base prompt"] })) as {
+			systemPrompt: string[];
+		};
+		const promptText = started.systemPrompt.join("\n");
+		expect(promptText).toContain("S1");
+		expect(promptText).toContain("Merge docs on green.");
+		expect(promptText).not.toContain("Wait for report.");
+
+		// Search and get read from the server.
+		const searched = await controller.run("scratchpad", { op: "search", text: "green" });
+		expect(searched.isError).toBeUndefined();
+		expect(searched.text).toContain("S1");
+		expect(searched.text).not.toContain("S2");
+
+		const got = await controller.run("scratchpad", { op: "get", entries: [1, 99] });
+		expect(got.isError).toBeUndefined();
+		expect(got.text).toContain("Merge docs on green.");
+		expect(got.text).toContain("agreed in review");
+		expect(got.text).toContain("Not found: S99.");
+
+		// /scratchpad command opens the overlay with server entries.
+		const cmd = controller.commands.get("scratchpad")!;
+		const mounted = Promise.withResolvers<void>();
+		const baseCtx = controller.ctx();
+		const closed = cmd.handler("", {
+			...baseCtx,
+			ui: {
+				...baseCtx.ui,
+				custom: (factory, options) => {
+					const result = baseCtx.ui.custom(factory, options);
+					mounted.resolve();
+					return result;
+				},
+			},
+		});
+		await mounted.promise;
+		expect(controller.overlays).toHaveLength(1);
+		const shown = controller.overlays[0].component.render(200).join("\n");
+		expect(shown).toContain("Merge docs on green.");
+		expect(shown).toContain("Wait for report.");
+		controller.overlays[0].component.handleInput("q");
+		await closed;
+
+		// Strike removes the standing rule from before_agent_start; striking again refuses with fixed words.
+		expect(await controller.run("scratchpad", { op: "strike", entry: 1, reason: "superseded" })).toEqual({
+			text: "S1 struck",
+			isError: undefined,
+		});
+		const afterStrike = (await controller.fire("before_agent_start", { systemPrompt: ["base prompt"] })) as {
+			systemPrompt: string[];
+		};
+		const afterText = afterStrike.systemPrompt.join("\n");
+		expect(afterText).toContain("No standing rule stands in this tower.");
+		expect(afterText).toContain("1 other entry stands");
+		expect(afterText).not.toContain("Merge docs on green.");
+		expect(await controller.run("scratchpad", { op: "strike", entry: 1, reason: "again" })).toEqual(
+			refused("the airport server reported a conflict"),
+		);
+
+		// Server-down refusal uses fixed words for both the tool and /scratchpad.
+		await controller.server!.running.stop();
+		expect(await controller.run("scratchpad", { op: "search" })).toEqual(
+			refused("the airport server could not be reached"),
+		);
+		await cmd.handler("", controller.ctx());
+		expect(controller.notifications).toContainEqual([
+			"scratchpad: the airport server could not be reached",
+			"warning",
+		]);
 	});
 
 	test("server-mode flight mailbox notifies without creating local wake folders", async () => {
