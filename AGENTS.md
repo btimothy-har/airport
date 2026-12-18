@@ -16,6 +16,7 @@ The new Rust HTTP server lives alongside today's code: `server/` holds the Rust 
 - `make check` runs every TypeScript/container test (about four minutes); `make -s image` prints the image's id.
 - `make server-check` runs Rust formatting, clippy, unit tests, `openapi.json` and `client/schema.d.ts` freshness checks, and `tests/http/` natively on the host.
 - `make typecheck check server-check` runs everything.
+- `image=$(make -s image) && podman run --rm -v "$PWD":/repo:ro "$image" bun test <folder or file>` runs less: one area's tests (`core/tests`, `program/tests`, `omp-session/tests`, `herdr-views/tests`, `prompts/tests`, `extras/tests`, or one unit's under `extras/tests/<unit>`) or one file.
 - `make airport` is the development install from this checkout; [docs/refs/tests.md](docs/refs/tests.md) says how to try it in a scratch Herdr window.
 
 ## Rules for every change
