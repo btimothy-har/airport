@@ -846,5 +846,5 @@ export const asController = (f: Fixture, space = "sp1"): void => {
 /** The line typed into a controller's own shell to start it again, which is also what the controller's tab runs. */
 export const launchLine = (f: Fixture, space: string): string => {
 	const p = paths(f.state, space);
-	return `env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=${space} ${path.join(f.install, "program", "tower", "controller.sh")} --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --extension=${path.join(f.install, "omp-session", "controller", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`;
+	return `env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=${space} ${path.join(f.install, "program", "tower", "controller.sh")} --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`;
 };
