@@ -204,6 +204,44 @@ describe("airport install, upgrade and version", () => {
 		expect(s.err).toEqual(["--server needs a value"]);
 	});
 
+	test("server-agent dispatches on, off and status, refuses bad arguments, and refuses off macOS", async () => {
+		const bad = harness(() => ({}));
+		expect(await main(["server-agent"], bad.io)).toBe(1);
+		expect(bad.err).toEqual(["server-agent needs on | off | status"]);
+		bad.err.length = 0;
+		expect(await main(["server-agent", "on", "extra"], bad.io)).toBe(1);
+		expect(bad.err).toEqual(["server-agent needs on | off | status"]);
+
+		const linux = harness(() => ({}));
+		linux.io.platform = "linux";
+		expect(await main(["server-agent", "status"], linux.io)).toBe(1);
+		expect(linux.err).toEqual(["airport server-agent: only supported on macOS"]);
+
+		const mac = harness(cmd => {
+			if (cmd[0] === "launchctl" && cmd[1] === "print") return { code: 0, stdout: "state = running\n" };
+			if (cmd[0] === "launchctl") return { code: 0 };
+			if (cmd[1] === "status") return { code: 0, stdout: "http://127.0.0.1:7420\n" };
+			throw new Error(`unexpected command: ${cmd.join(" ")}`);
+		});
+		mac.io.platform = "darwin";
+		mac.io.uid = 501;
+		const agentDir = path.join(path.dirname(mac.userHome), "agents");
+		const srvHome = path.join(path.dirname(mac.userHome), "srv-home");
+		const srvBin = path.join(mac.io.install, "bin", "airport-server");
+		fs.mkdirSync(path.dirname(srvBin), { recursive: true });
+		fs.writeFileSync(srvBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		mac.io.env.AIRPORT_SERVER_HOME = srvHome;
+		mac.io.env.AIRPORT_SERVER_AGENT_DIR = agentDir;
+		mac.io.env.AIRPORT_SERVER_AGENT_LABEL = "com.example.airport.cli";
+
+		expect(await main(["server-agent", "on"], mac.io)).toBe(0);
+		expect(mac.out.at(-1)).toBe(`Server agent on: com.example.airport.cli (${path.join(agentDir, "com.example.airport.cli.plist")}).`);
+		expect(await main(["server-agent", "status"], mac.io)).toBe(0);
+		expect(mac.out.at(-1)).toContain("server: up (http://127.0.0.1:7420)");
+		expect(await main(["server-agent", "off"], mac.io)).toBe(0);
+		expect(mac.out.at(-1)).toBe("Server agent off: com.example.airport.cli.");
+	});
+
 	test("run from a checkout, with no build of its own, install is the build dev at the commit git names for the product's folder, or unknown when git fails", async () => {
 		const cases: [Reply, string, string][] = [
 			[{ stdout: "abcdef0123456789abcdef\n" }, "dev (abcdef0)", "dev abcdef0123456789abcdef\n"],
