@@ -35,3 +35,22 @@ export async function flightplan(ctx: Context, tower: Tower, store: ProgramStore
 	}
 	return ask.op === "continue" ? `${told}\n${continuedText(answered.plan, plan.hold!.step!)}` : told;
 }
+
+export type PersonPlanAsk = { op: "resume"; session: string; holds: number; words: string } | { op: "stop"; session: string; reason: string };
+
+export async function flightplanPerson(ctx: Context, store: ProgramStore, space: string, ask: PersonPlanAsk): Promise<string> {
+	if (ask.op === "resume") {
+		const plan = await store.currentPlan(space, ask.session);
+		if (!plan || !isOpen(plan)) throw new AirportError("no open flight plan");
+		if (plan.state !== "held" || !plan.hold) throw new AirportError("the flight plan is not held");
+		const action = plan.hold.reason === "failed" ? "continue" : "refuse";
+		const words = action === "refuse" && ask.words === "" ? "declined" : ask.words;
+		const answered = await store.actOnPlanAsPerson(space, ask.session, { do: "answer", action, words, holds: ask.holds }, ctx.now());
+		if ("why" in answered) throw new AirportError(answered.why);
+		return nextText(answered.plan);
+	}
+	if (ask.reason.trim() === "") throw new AirportError("stop needs a reason: /flightplan stop <reason>");
+	const stopped = await store.actOnPlanAsPerson(space, ask.session, { do: "stop", reason: ask.reason }, ctx.now());
+	if ("why" in stopped) throw new AirportError(stopped.why);
+	return "ended";
+}

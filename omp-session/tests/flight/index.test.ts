@@ -10,7 +10,7 @@ import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER } from "../../flight/checker.ts";
-import flightplanEntry, { flightplanEngine } from "../../flight/index.ts";
+import flightplanEntry, { asyncPlans, flightplanEngine } from "../../flight/index.ts";
 import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 import type { ToolOut } from "../../flight/util.ts";
 
@@ -111,7 +111,7 @@ function world(steps?: NewStep[], objective = OBJECTIVE) {
 
 	const pi = fakePi();
 	const shown: (Plan | undefined)[] = [];
-	flightplanEngine(pi.api, { plans: () => plans, kinds: loadKinds(KINDS_DIR), now: () => NOW, show: async (_ctx, read) => void shown.push(read()) });
+	flightplanEngine(pi.api, { plans: () => asyncPlans(plans), kinds: loadKinds(KINDS_DIR), now: () => NOW, show: async (_ctx, read) => void shown.push(await read()) });
 
 	const widgets: (string[] | undefined)[] = [];
 	const notices: { text: string; level: string }[] = [];

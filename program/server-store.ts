@@ -5,10 +5,12 @@ import {
 	ClientError,
 	createClient,
 	type Delivery,
+	type PlanAct,
 	readUrlFile,
 	type TicketState as ServerTicketState,
 	type WaitOutcome,
 } from "../client/index.ts";
+import { scrub } from "../core/format/text.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
 import { asAirportError, fromFlight, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
 import { AirportError, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
@@ -582,6 +584,25 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			} catch (error) {
 				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
 					return { why: error.message };
+				}
+				asAirportError(error);
+			}
+		},
+
+		async actOnPlanAsPerson(_space, ompSessionId, act) {
+			try {
+				const admin = adminClient();
+				const existing = await admin.plans.getBySession(ompSessionId);
+				if (!existing) return { why: "no open flight plan; file one" };
+				const serverAct: PlanAct =
+					act.do === "answer"
+						? { op: "answer", action: act.action, words: act.words, holds: act.holds }
+						: { op: "stop", reason: act.reason };
+				const updated = await admin.plans.act(existing.id, { by: "person", act: serverAct });
+				return { plan: toPlan(updated) };
+			} catch (error) {
+				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
+					return { why: scrub(error.message) };
 				}
 				asAirportError(error);
 			}

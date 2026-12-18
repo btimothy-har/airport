@@ -6,17 +6,17 @@
  * on `globalThis`, and a checker's closure forwards its `yield` there, so the plan is read and written in one place.
  */
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
-import type { Plans } from "../../core/store/plan-store.ts";
+import { scrub } from "../../core/format/text.ts";
 import { type Check, type Finding, holdText, isOpen, type LogWhat, nextText, type Plan, PRIORITIES, type Priority, type Step, stepName } from "../../core/store/plans.ts";
 import { changedLines, commitLines, missingCommits } from "./commits.ts";
+import type { AsyncPlans } from "./index.ts";
 import { type KindDef, kindDef, type KindName, renderBrief, renderPrompt } from "./kinds.ts";
 import { isRecord, oneLine } from "./util.ts";
 
 /** What the checker path needs of the flight it runs in; the engine supplies it. */
 export interface CheckerDeps {
 	/** The plan store; each hook asks once, so a caller may open it per call. */
-	plans: () => Plans;
-	/** The kind texts, as `loadKinds` read them. */
+	plans: () => AsyncPlans;
 	kinds: ReadonlyMap<KindName, KindDef>;
 	/** The clock, in milliseconds. */
 	now: () => number;
@@ -62,8 +62,8 @@ const openCheck = (plan: Plan | undefined): OpenCheck | undefined => {
 };
 
 /** The session's plan while it is open: a complete or ended one takes no verdict. */
-const openPlan = (plans: Plans, session: string): Plan | undefined => {
-	const plan = plans.current(session);
+const openPlan = async (plans: AsyncPlans, session: string): Promise<Plan | undefined> => {
+	const plan = await plans.current(session);
 	return isOpen(plan) ? plan : undefined;
 };
 
@@ -79,7 +79,7 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 	const briefsWritten = new Set<string>();
 
 	const notify = (level: "info" | "warning" | "error", text: string): void => {
-		if (lastMainCtx?.hasUI) lastMainCtx.ui.notify(text, level);
+		if (lastMainCtx?.hasUI) lastMainCtx.ui.notify(scrub(text), level);
 	};
 
 	/** Remembers the main session's context (for its plan's key and for notices) and publishes this closure's recorder. */
@@ -166,7 +166,7 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 			// The pilot waits on the check the report was meant for: it is told to dispatch the checker again.
 			if (waiting !== undefined) deps.prompt(`The checker's report for ${waiting.label} was not taken: ${why}. Dispatch the checker again with the task "Check ${waiting.label}".`);
 		};
-		const plan = openPlan(plans, session);
+		const plan = await openPlan(plans, session);
 		if (plan === undefined) return drop("no open flight plan");
 		const report = verdictFor(plan, label, details, yielded);
 		if ("why" in report) return drop(report.why, report.tell);
@@ -178,10 +178,10 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const corrections = Array.isArray(yielded.corrections) ? yielded.corrections.filter((c): c is string => typeof c === "string" && c.trim() !== "").map(c => oneLine(c, 500)) : [];
 		const { id, n, verdict } = report;
 		const explanation = typeof yielded.explanation === "string" ? yielded.explanation : "";
-		const stored = plans.act(session, { do: "verdict", id, n, verdict, explanation, findings, corrections, checker: ctx.agent.id }, "checker", deps.now());
+		const stored = await plans.act(session, { do: "verdict", id, n, verdict, explanation, findings, corrections, checker: ctx.agent.id }, "checker", deps.now());
 		if ("why" in stored) {
 			// A refusal after the guards passed is a race with another writer: the pilot hears of it only when the check is still the one it waits on.
-			const waiting = openCheck(openPlan(plans, session));
+			const waiting = openCheck(await openPlan(plans, session));
 			return drop(stored.why, waiting?.label === `${id}#${n}` ? waiting : undefined);
 		}
 		const after = stored.plan;
@@ -204,8 +204,8 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 	pi.on("tool_result", (event, ctx) => ((ctx.agent.kind === "sub" ? routeSlot[ROUTE_KEY] : undefined) ?? recordYield)(event, ctx));
 
 	/** Builds each checker item of the pilot's `task` call from the program's fields alone, the brief as its task: omp hands an item's schema, tools and isolation to the spawn, and a pilot's schema could fix the verdict. Blocks the call when it cannot. */
-	const briefCheckers = (items: readonly unknown[], ctx: ExtensionContext): { block: true; reason: string } | { task: Record<string, unknown> } => {
-		const open = openCheck(openPlan(deps.plans(), ctx.sessionManager.getSessionId()));
+	const briefCheckers = async (items: readonly unknown[], ctx: ExtensionContext): Promise<{ block: true; reason: string } | { task: Record<string, unknown> }> => {
+		const open = openCheck(await openPlan(deps.plans(), ctx.sessionManager.getSessionId()));
 		// The call's shared context, which the program replaces, would reach every other task in it.
 		const [item] = items;
 		if (items.length !== 1 || !isChecker(item)) return { block: true, reason: open === undefined ? `You dispatch ${CHECKER} in a task call of its own, with no other task beside it, once flightplan end answers that a step is being checked.` : `You dispatch ${CHECKER} in a task call of its own, with no other task beside it: ${dispatchCall(open.label)}.` };
@@ -224,7 +224,7 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		return { task: { agent: CHECKER, task, solutionSpace: CHECK_SOLUTION_SPACE } };
 	};
 
-	pi.on("tool_call", (event, ctx) => {
+	pi.on("tool_call", async (event, ctx) => {
 		ensure(ctx);
 		const input: unknown = event.input;
 		if (ctx.agent.kind === "sub" || event.toolName !== "task" || !isRecord(input)) return undefined;
@@ -233,7 +233,7 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const items: unknown[] = batch ?? [input];
 		if (!items.some(isChecker)) return undefined;
 		try {
-			const out = briefCheckers(items, ctx);
+			const out = await briefCheckers(items, ctx);
 			if ("block" in out) return out;
 			if (batch !== undefined) return { input: { context: CHECK_CONTEXT, tasks: [out.task] } };
 			// A flat call is its one item, a checker's, now built anew: a `context` it carried is gone with the rest.

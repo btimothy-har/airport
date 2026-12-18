@@ -1,14 +1,14 @@
 /** The pilot's `flightplan` tool: each op checks the pilot's input, asks the outside world what it must, makes one change through the store and words the reply from the plan it returns. */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import type { Plans } from "../../core/store/plan-store.ts";
 import { type Act, current, duration, holdText, nextText, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
 import { CHECKER, dispatchCall, listsAgent } from "./checker.ts";
 import { planBase, resolveCommits } from "./commits.ts";
+import type { AsyncPlans } from "./index.ts";
 import { type KindDef, kindDef, type KindName, renderPrompt } from "./kinds.ts";
 import { fail, textOut, type ToolOut } from "./util.ts";
 
 export interface ToolDeps {
-	plans: () => Plans;
+	plans: () => AsyncPlans;
 	kinds: ReadonlyMap<KindName, KindDef>;
 	now: () => number;
 	/** Sends the pilot a step's instructions as a user message. */
@@ -116,12 +116,12 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						if ("why" in base) return fail(base.why);
 						const described = pi.getAllTools().find(tool => tool.name === "task")?.description ?? "";
 						if (!listsAgent(described, CHECKER)) return fail(`this plan needs what this session lacks: the agent ${CHECKER}. Say so on your ticket: the person installs them.`);
-						return replyFrom(plans.file(session, { objectives: params.objectives!, tickets, steps, base: base.base }, deps.now()), plan => textOut(`plan ${plan.id} filed.\n${renderStatus(plan, deps.now())}`));
+						return replyFrom(await plans.file(session, { objectives: params.objectives!, tickets, steps, base: base.base }, deps.now()), plan => textOut(`plan ${plan.id} filed.\n${renderStatus(plan, deps.now())}`));
 					}
 
 					case "start": {
-						const wasOpen = plans.current(session)?.steps.find(step => step.id === id)?.state === "open";
-						return replyFrom(act({ do: "start", id, spec: params.spec }), plan => {
+						const wasOpen = (await plans.current(session))?.steps.find(step => step.id === id)?.state === "open";
+						return replyFrom(await act({ do: "start", id, spec: params.spec }), plan => {
 							const step = stepIn(plan, id);
 							const def = kindDef(deps.kinds, step.kind, step.spec)!;
 							const text = renderPrompt(def.start, { id, objectives: plan.objectives, goal: step.goal, criteria: step.criteria, spec: step.spec });
@@ -134,10 +134,10 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 
 					case "end": {
 						// The rules refuse a non-active plan before they look at commits, so only an active plan has its commit names resolved.
-						const open = plans.current(session);
+						const open = await plans.current(session);
 						const resolved = open?.state === "active" ? resolveCommits(ctx.cwd, open.base, params.commits ?? []) : { hashes: [] };
 						if ("why" in resolved) return fail(resolved.why);
-						return replyFrom(act({ do: "end", id, result: params.result!, commits: resolved.hashes }), plan => {
+						return replyFrom(await act({ do: "end", id, result: params.result!, commits: resolved.hashes }), plan => {
 							const step = stepIn(plan, id);
 							if (step.state === "checking") {
 								const check = step.checks[step.checks.length - 1];
@@ -150,33 +150,33 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 					}
 
 					case "status": {
-						const plan = plans.current(session);
+						const plan = await plans.current(session);
 						return textOut(plan === undefined ? "no flight plan; file one" : renderStatus(plan, deps.now()));
 					}
 
 					case "add": {
 						const parsed = parseStep(params.step!);
 						if (typeof parsed === "string") return fail(parsed);
-						return replyFrom(act({ do: "add", step: { ...parsed, goal: params.goal!, criteria: params.criteria ?? [] }, after: params.after, reason }), plan => {
+						return replyFrom(await act({ do: "add", step: { ...parsed, goal: params.goal!, criteria: params.criteria ?? [] }, after: params.after, reason }), plan => {
 							const before = plan.steps[plan.steps.findIndex(step => step.id === parsed.id) - 1];
 							return textOut(`added ${stepName(parsed.kind, parsed.id)} ${before === undefined ? "at the front" : `after ${stepLabel(before)}`}`);
 						});
 					}
 
 					case "move":
-						return replyFrom(act({ do: "move", id, after: params.after, reason }), plan => {
+						return replyFrom(await act({ do: "move", id, after: params.after, reason }), plan => {
 							const before = plan.steps[plan.steps.findIndex(step => step.id === id) - 1];
 							return textOut(`moved ${stepLabel(stepIn(plan, id))} ${before === undefined ? "at the front" : `after ${stepLabel(before)}`}`);
 						});
 
 					case "drop":
-						return replyFrom(act({ do: "drop", id, reason }), plan => (plan.state === "held" ? asked(plan) : textOut(`dropped ${stepLabel(stepIn(plan, id))}`)));
+						return replyFrom(await act({ do: "drop", id, reason }), plan => (plan.state === "held" ? asked(plan) : textOut(`dropped ${stepLabel(stepIn(plan, id))}`)));
 
 					case "criteria":
-						return replyFrom(act({ do: "criteria", id, criteria: params.criteria!, reason }), plan => (plan.state === "held" ? asked(plan) : textOut(`criteria of ${stepLabel(stepIn(plan, id))} changed`)));
+						return replyFrom(await act({ do: "criteria", id, criteria: params.criteria!, reason }), plan => (plan.state === "held" ? asked(plan) : textOut(`criteria of ${stepLabel(stepIn(plan, id))} changed`)));
 
 					case "objective":
-						return replyFrom(act({ do: "objective", objectives: params.objectives!, reason }), asked);
+						return replyFrom(await act({ do: "objective", objectives: params.objectives!, reason }), asked);
 				}
 			} catch (error) {
 				return fail(`the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`);

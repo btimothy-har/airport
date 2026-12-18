@@ -453,21 +453,40 @@ export class PlanView {
 let viewOpen = false;
 
 /** Shows the plan `read` answers in a full-screen read-only view for the user, which follows it until it closes: refused outside the interactive session and while one is open. */
-export async function showPlan(ctx: ExtensionContext, read: () => Plan | undefined): Promise<void> {
+export async function showPlan(ctx: ExtensionContext, read: () => Promise<Plan | undefined>): Promise<void> {
 	if (ctx.agent.kind !== "main" || ctx.mode !== "tui") return ctx.ui.notify("flightplan: the view opens only in the interactive session", "warning");
 	if (viewOpen) return ctx.ui.notify("flightplan: the view is open already", "warning");
-	if (read() === undefined) return ctx.ui.notify("no flight plan", "info");
 	viewOpen = true;
 	try {
+		let cached = await read();
+		if (cached === undefined) return ctx.ui.notify("no flight plan", "info");
 		await ctx.ui.custom<void>(
 			(tui, theme, keybindings, done) => {
-				const view = new PlanView({ plan: read, rows: () => process.stdout.rows || 40, now: Date.now, theme, keys: viewKeys(keybindings), done });
-				const timer = ctx.setInterval(() => tui.requestRender(), 1000);
+				const view = new PlanView({ plan: () => cached, rows: () => process.stdout.rows || 40, now: Date.now, theme, keys: viewKeys(keybindings), done });
+				let disposed = false;
+				let refreshing = false;
+				const timer = ctx.setInterval(() => {
+					tui.requestRender();
+					if (refreshing) return;
+					refreshing = true;
+					read()
+						.then(
+							next => {
+								cached = next;
+								if (!disposed) tui.requestRender();
+							},
+							() => {},
+						)
+						.finally(() => {
+							refreshing = false;
+						});
+				}, 1000);
 				return {
 					render: width => view.render(width),
 					handleInput: data => view.handleInput(data),
 					invalidate: () => view.invalidate(),
 					dispose: () => {
+						disposed = true;
 						ctx.clearTimer(timer);
 						view.dispose();
 					},
