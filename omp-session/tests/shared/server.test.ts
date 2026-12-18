@@ -9,7 +9,6 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { wakeFolder } from "../../../core/store/deliveries.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -45,6 +44,7 @@ const {
 	summaryFile,
 	TOWER_NAME,
 } = await import("../../../testing/extension-rig.ts");
+const { until } = await import("../../../testing/extension-mailbox.ts");
 
 gitSandbox();
 afterEach(async () => {
@@ -205,11 +205,10 @@ describe("omp-session server mode", () => {
 
 		await flight.fire("session_start");
 		expect(flight.notifications).toContainEqual(["airport: the airport server could not be reached", "warning"]);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
-
+		await until(
+			"mailbox error notice while server is unreachable",
+			() => flight.notifications.some(([msg, level]) => msg === "the airport's mailbox: the airport server could not be reached" && level === "error"),
+		);
 		// A turn and a session_switch while the server is still down do not reject, and notify with fixed words.
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		flight.sessionId = "omp-2";
@@ -237,16 +236,6 @@ describe("omp-session server mode", () => {
 	] as const)("unported server domain refuses %s in fixed words", async (_case, tool, params, expected) => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		expect(await controller.run(tool, params)).toEqual(refused(expected));
-	});
-
-	test("server-mode flight mailbox notifies without creating local wake folders", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
-		await flight.fire("session_start");
-		expect(fs.existsSync(wakeFolder(flight.home))).toBe(false);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
 	});
 
 	test("flightplanEntry in server mode refuses without syncPlans on SessionStore and guards /flightplan", async () => {
