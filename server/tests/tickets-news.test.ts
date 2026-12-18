@@ -411,14 +411,13 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		).toBe(200);
 		const humanRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tHumanRel.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
 
-		// 4. Controller self-claims tSelf, releases it (claimed -> ready), then claims, marks done, and returns done -> ready -> all silent.
+		// 4. Pilot claims & marks tSelf done, controller returns done -> ready, then controller self-claims & releases (claimed -> ready) -> both controller returns stay silent (only pilot's done surfaces).
+		expect((await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "claimed", text: "pilot claim" })).status).toBe(201);
+		const pilotDone = await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "done", text: "pilot done" });
+		expect(pilotDone.status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "deliberate return" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "self release" })).status).toBe(201);
-		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 2" })).status).toBe(201);
-		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "done", text: "self done" })).status).toBe(201);
-		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "deliberate return" })).status).toBe(201);
-
-		// 5. Pilot of t1b claims tOtherTower in shared place repo-t1, then human calls release-all -> news for t1b, silent for t1.
 		expect((await postUpdate(w.url, pilot1bOther, tOtherTower.id, { state: "claimed", text: "claim other" })).status).toBe(201);
 		expect(
 			(
@@ -452,8 +451,13 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 		const newsT1 = await getNews(w.url, w.ctrl1, "t1");
 		expect(newsT1.status).toBe(200);
-		expect(newsT1.body.updates.map(u => u.id)).toEqual([ctrlRelId, blockHumanRel.body.update.id, humanRelId, takeoverRelId]);
-
+		expect(newsT1.body.updates.map(u => u.id)).toEqual([
+			ctrlRelId,
+			blockHumanRel.body.update.id,
+			humanRelId,
+			pilotDone.body.update.id,
+			takeoverRelId,
+		]);
 		const newsT1b = await getNews(w.url, ctrl1b, "t1b");
 		expect(newsT1b.status).toBe(200);
 		expect(newsT1b.body.updates.map(u => u.id)).toEqual([otherRelId]);

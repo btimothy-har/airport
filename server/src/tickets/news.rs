@@ -80,7 +80,6 @@ pub(crate) fn controller_news(
                )
                OR (
                    u.state = 'ready'
-                   AND u.author IN (?3, 'human')
                    AND (
                        SELECT u2.state FROM ticket_updates u2
                        WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
