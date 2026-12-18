@@ -277,7 +277,7 @@ export interface Rig {
 	session: { name?: string; source?: "auto" | "user"; entries: object[] };
 	ctx: (over?: Partial<Ctx>) => Ctx;
 	fire: (event: string, payload?: object, ctx?: Ctx) => Promise<unknown>;
-	run: (tool: "ticket" | "flight" | "flightplan" | "report" | "scratchpad", params: object, ctx?: Ctx) => Promise<Outcome>;
+	run: (tool: "ticket" | "flight" | "flightplan" | "report" | "scratchpad" | "board", params: object, ctx?: Ctx) => Promise<Outcome>;
 	/** Runs the timer's callback once, which must hand back a promise, and waits for it: the round's. */
 	round: () => Promise<void>;
 	/** Scripts what the `airport` program prints and exits with; what is not given is removed. `listing` is what `status` with no `--json` prints, instead of `out`. With `hang` it prints `out`, starts a child and never ends. */
@@ -333,11 +333,13 @@ export async function boot(
 		["shared/server", "deliveries.ts"],
 		["shared/server", "tickets.ts"],
 		["shared/server", "news.ts"],
+		["shared/server", "board.ts"],
 		["shared", "lifecycle.ts"],
 		["shared", "airport-process.ts"],
 		["shared", "tool-reply.ts"],
 		["shared", "turns.ts"],
 		["shared", "flight-params.ts"],
+		["shared", "board-tool.ts"],
 		["shared", "ticket-tool.ts"],
 		["shared", "ticket-text.ts"],
 		["shared", "report-tool.ts"],

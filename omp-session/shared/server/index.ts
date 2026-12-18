@@ -1,19 +1,20 @@
 /**
- * Server-backed `SessionStore` assembly: reads the server address and token file from `ServerConfig`, enforces a
- * per-request deadline on every HTTP call, maps server errors to fixed words by error code (never forwarding raw
- * server messages to a model), and composes the six per-domain modules.
+ * Server-backed `SessionStore`: opens one `AirportClient` from `ServerConfig`
+ * (re-reading the token file per request so `/new` or token rotation picks up
+ * fresh credentials) and composes the seven per-domain modules.
  */
 import { ClientError, createClient, type FetchLike, readUrlFile } from "../../../client/index.ts";
+import { scrub } from "../../../core/format/text.ts";
 import type { ServerConfig } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore, SessionStoreOptions } from "../store.ts";
+import { serverBoard } from "./board.ts";
 import { serverDeliveries } from "./deliveries.ts";
 import { serverNews } from "./news.ts";
 import { serverPlans } from "./plans.ts";
 import { serverScratchpad } from "./scratchpad.ts";
 import { serverTickets } from "./tickets.ts";
 import { serverTowers } from "./towers.ts";
-
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
 export function notPorted<E extends Error>(domain: string, ErrorClass: new (message: string) => E): never {
@@ -23,8 +24,8 @@ export function notPorted<E extends Error>(domain: string, ErrorClass: new (mess
 /**
  * Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message.
  *
- * Exceptions: a flight plan refusal (`why`) and a ticket rule refusal (400, 403, 409 from a ticket route) carry the server's own
- * rule text passed through `scrub(...)`; neither echoes free text an agent wrote.
+ * Exceptions: a flight plan refusal (`why`), a ticket rule refusal, and a message board rule refusal (400, 403, 409) carry the
+ * server's own rule text passed through `scrub(...)`; none echoes a ticket title/body/update text or a board topic title/post text.
  */
 export function fixedServerErrorMessage(error: ClientError): string {
 	switch (error.code) {
@@ -57,11 +58,17 @@ export function fixedServerErrorMessage(error: ClientError): string {
 	return "the airport server returned an error";
 }
 
+export function ruleRefusalMessage(error: ClientError): string {
+	if ((error.status === 400 || error.status === 403 || error.status === 409) && error.message.trim() !== "") {
+		return scrub(error.message.trim());
+	}
+	return fixedServerErrorMessage(error);
+}
+
 export function sessionAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(fixedServerErrorMessage(error), error.code);
 	throw error;
 }
-
 function isEventStream(headers: HeadersInit | undefined): boolean {
 	if (!headers) return false;
 	const accept = new Headers(headers).get("accept");
@@ -98,6 +105,7 @@ export function serverSessionStore(config: ServerConfig, options?: SessionStoreO
 		...serverDeliveries(client),
 		...serverTickets(client),
 		...serverNews(client),
+		...serverBoard(client),
 		dispose() {},
 	};
 }
