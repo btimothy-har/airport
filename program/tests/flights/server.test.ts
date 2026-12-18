@@ -187,7 +187,7 @@ describe("program/flights server mode", () => {
 
 		// File a ready ticket on the server and assign it to f1.
 		const filed = await ctrl.tickets.create({
-			place_key: flight.repo.key,
+			place_key: flight.repo.main,
 			place_label: flight.repo.label,
 			title: "Wire server tickets",
 			body: "End-to-end test ticket",
@@ -267,7 +267,7 @@ describe("program/flights server mode", () => {
 		await pilot2.agents.updateSession("sp1", key2, { terminal: f2.terminal, worktree: f2.copy.path });
 
 		const fileReady = async (title: string) => {
-			const t = await ctrl.tickets.create({ place_key: f1.repo.key, place_label: f1.repo.label, title, body: "Body" });
+			const t = await ctrl.tickets.create({ place_key: f1.repo.main, place_label: f1.repo.label, title, body: "Body" });
 			await ctrl.tickets.postUpdate(t.id, { state: "ready", text: "ready" });
 			return t;
 		};
@@ -619,7 +619,7 @@ describe("program/flights server mode", () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, f1, f2, f2Token, ctrl, pilot1, pilot2 } = await setupTwoFlightsForAssign(srv);
 		const filed = await ctrl.tickets.create({
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_label: "alpha",
 			title: "Full lifecycle text",
 			body: "Original ticket body",
@@ -852,7 +852,7 @@ describe("program/flights server mode", () => {
 			copy: { path: "/other/repo-wt", branch: "b-beta", base: "main" },
 		});
 		const other = await admin.tickets.create({
-			place_key: "/other/repo/.git",
+			place_key: "/other/repo",
 			place_label: "beta",
 			title: "Other place ticket",
 			body: "Body",
@@ -861,7 +861,7 @@ describe("program/flights server mode", () => {
 
 		const statusOut = await runOp("status", { json: true, withText: true }, ctx);
 		const parsed = JSON.parse(statusOut) as { repos: { key: string }[]; text: string };
-		expect(parsed.repos.map(r => r.key)).toEqual([`${f.repo}/.git`]);
+		expect(parsed.repos.map(r => r.key)).toEqual([f.repo]);
 		expect(parsed.text).not.toContain("Other place ticket");
 		const hostCtx: Context = {
 			...ctx,
@@ -923,5 +923,91 @@ describe("program/flights server mode", () => {
 		// Closing f2 leaves its done ticket open, so f2's name stays reserved in `new`.
 		await runOp("close", { flight: f2.id }, ctx);
 		await expect(runOp("new", { input: { id: f2.id, title: "Reuse name", charter: "Work" } }, ctx)).rejects.toThrow("still holds open tickets");
+	});
+
+	test("a tower opened via a symlink to a nested git folder gets the realpath folder as place_key and passes it as AIRPORT_REPO on flight launch", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const nested = path.join(f.repo, "packages", "app");
+		fs.mkdirSync(nested, { recursive: true });
+		const repoLink = path.join(path.dirname(f.repo), "repo-link");
+		fs.symlinkSync(f.repo, repoLink);
+		const sp = f.world.space("sp1", path.join(repoLink, "packages", "app"));
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const baseCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp1" });
+		await giveTower(baseCtx, false);
+
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const tower = await admin.agents.getTower("sp1");
+		expect(tower.place_key).toBe(nested);
+		const ctrlTerm = f.world.spaces[0].tabs[0].terminals[0];
+		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const ctx: Context = {
+			...f.ctx,
+			env: {
+				...f.ctx.env,
+				[SERVER_URL_FILE_ENV]: srv.urlFile,
+				[TOKEN_FILE_ENV]: ctrlToken,
+				AIRPORT_ROLE: "controller",
+				AIRPORT_SPACE: "sp1",
+				HC_TERMINAL_ID: ctrlTerm,
+			},
+		};
+		await runOp("new", { input: { id: "f1", title: "Nested flight", charter: "Work." } }, ctx);
+		const runCmd = f.world.calls.find(c => c[0] === "hc" && c[1] === "run");
+		expect(runCmd).toBeDefined();
+		const zero = runCmd!.indexOf("flight");
+		expect(zero).toBeGreaterThan(-1);
+		expect(runCmd![zero + 7]).toBe(nested);
+	});
+
+	test("a nested-folder tower refuses a new flight whose --repo names a different folder in the same repository", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const appDir = path.join(f.repo, "packages", "app");
+		const otherDir = path.join(f.repo, "packages", "other");
+		fs.mkdirSync(appDir, { recursive: true });
+		fs.mkdirSync(otherDir, { recursive: true });
+		const sp = f.world.space("sp-nested-refuse", appDir);
+		f.world.shown = { space: "sp-nested-refuse", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-nested-refuse", HC_TERMINAL_ID: sp.tabs[0].terminals[0] });
+		await giveTower(ctx, false);
+		await expect(runOp("new", { input: { id: "f1", title: "Other", charter: "Work.", repo: otherDir } }, ctx)).rejects.toThrow("a tower works in its own folder");
+	});
+
+	test("status in server mode renders the tower's queue section when zero open tickets exist", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx } = await setupTower(srv);
+		const text = await runOp("status", {}, ctx);
+		expect(text).toContain("Queue of alpha\nready: none\nnew: none\ndone: none");
+	});
+
+	test("status in server mode uses the tower's immutable server place_key even when space_folder differs", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp-custom", f.repo);
+		f.world.shown = { space: "sp-custom", tab: sp.tabs[0].id };
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({
+			id: "sp-custom",
+			place_key: "/work/immutable-place",
+			place_path: "/work/immutable-place",
+			repo_label: "custom",
+			controller_terminal_key: "controller:sp-custom",
+		});
+		await admin.agents.updateTower("sp-custom", {
+			label: "custom",
+			folder: "/work/different-folder",
+			space_folder: "/work/different-folder",
+		});
+		await admin.tickets.create({
+			place_key: "/work/immutable-place",
+			place_label: "custom",
+			title: "Pinned place ticket",
+			body: "Body",
+		});
+		const customCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-custom", HC_TERMINAL_ID: sp.tabs[0].terminals[0] });
+		const text = await runOp("status", {}, customCtx);
+		expect(text).toContain("new: #1");
 	});
 });

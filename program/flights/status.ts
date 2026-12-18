@@ -4,7 +4,8 @@ import { PlanError } from "../../core/store/plan-store.ts";
 import { type Plan, planLine } from "../../core/store/plans.ts";
 import { buildText, readBuild } from "../../core/host/build.ts";
 import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Condition, type Flight, type StatusJson, placeOf, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Condition, type Flight, type StatusJson, reposOf } from "../../core/store/store.ts";
+import { serverPlaceOf } from "../server-store.ts";
 import { sessionFiles } from "./sessions.ts";
 import { type FlightView, type QueueView, statusText } from "../../core/format/text.ts";
 import type { ProgramStore } from "../store.ts";
@@ -51,7 +52,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 	const now = ctx.now();
 	const reading = Boolean(ctx.env.AIRPORT_FLIGHT); // a flight's status only reads: the controller's settles
 	const views: Omit<FlightView, "holds" | "given">[] = [];
-	const repos = store.mode === "server" ? [placeOf(tower)] : reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
+	const repos = store.mode === "server" ? [serverPlaceOf(tower)] : reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
 	// The holders of claimed tickets, read once and only when a flight sits idle.
 	let claimed: Set<string> | undefined;
 	const claimedHolders = async (): Promise<Set<string>> => (claimed ??= new Set((await store.listTickets(tower.space, repos.map(repo => repo.key), ["claimed"])).flatMap(({ holder }) => (holder ? [holder] : []))));
@@ -116,7 +117,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			};
 		}),
 	);
-	const queues = shownPlaces(tower, repos, held).map(({ key, label }): QueueView => {
+	const queues = (store.mode === "server" ? repos : shownPlaces(tower, repos, held)).map(({ key, label }): QueueView => {
 		const mine = held.filter(ticket => ticket.repo === key);
 		return {
 			label,

@@ -50,7 +50,14 @@ export function registerReportTool(s: AirportSession): void {
 			// Without a readable tower a controller still knows the places it filed into. In local mode a flight knows every place
 			// of its tower; in server mode the server limits pilot ticket listings to the pilot's own place.
 			const own = { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
-			const places = controller ? (tower ? reposOf(tower, await store.placesFiledBy(space, self)) : await store.placesFiledBy(space, self)) : [own, ...(tower ? reposOf(tower) : [])];
+			const filed = controller ? await store.placesFiledBy(space, self) : [];
+			const places = controller
+				? tower?.placeKey
+					? [{ key: tower.placeKey, label: tower.label }, ...filed.filter(found => found.key !== tower.placeKey)]
+					: tower
+						? reposOf(tower, filed)
+						: filed
+				: [own, ...(tower ? reposOf(tower) : [])];
 			labels.push(...places.map(place => place.label));
 			const ticketPlaces = !controller && store.mode === "server" ? [own.key] : places.map(place => place.key);
 			titles.push(...(await store.listTickets(space, ticketPlaces)).map(found => found.title));

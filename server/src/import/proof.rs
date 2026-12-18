@@ -1,4 +1,5 @@
 use super::archive::ImportSummary;
+use super::places::PlaceMap;
 use super::tickets::is_terminal_escape;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -151,6 +152,7 @@ struct Fingerprint {
 pub(super) struct Expected {
     rows: Vec<Metric>,
     fingerprints: Vec<Fingerprint>,
+    ticket_place_pairs: [u8; 32],
     active_plans: i64,
     held_plans: i64,
     pending_handover_tickets: Vec<i64>,
@@ -168,6 +170,12 @@ fn measure(conn: &Connection, name: &str, query: &str) -> Result<Option<i64>, St
         .map_err(|_| format!("cannot measure {name}: invalid database schema or record"))
 }
 
+fn hash_int_text(hasher: &mut Sha256, first: i64, second: &str) {
+    hasher.update(first.to_be_bytes());
+    hasher.update((second.len() as u64).to_be_bytes());
+    hasher.update(second.as_bytes());
+}
+
 fn fingerprint_pairs(
     conn: &Connection,
     name: &str,
@@ -180,16 +188,15 @@ fn fingerprint_pairs(
     let mut hasher = Sha256::new();
     while let Some(row) = rows.next().map_err(err)? {
         let first: i64 = row.get(0).map_err(err)?;
-        hasher.update(first.to_be_bytes());
         match kind {
             PairKind::IntInt => {
+                hasher.update(first.to_be_bytes());
                 let second: i64 = row.get(1).map_err(err)?;
                 hasher.update(second.to_be_bytes());
             }
             PairKind::IntText => {
                 let second: String = row.get(1).map_err(err)?;
-                hasher.update((second.len() as u64).to_be_bytes());
-                hasher.update(second.as_bytes());
+                hash_int_text(&mut hasher, first, &second);
             }
         }
     }
@@ -248,10 +255,30 @@ fn escape_json_terminal(raw: &str) -> String {
     out
 }
 
+fn legacy_ticket_place_pairs(
+    legacy: &Connection,
+    place_map: &PlaceMap,
+) -> Result<[u8; 32], String> {
+    let err = |_| "cannot measure ticket places: invalid database schema or record".to_owned();
+    let mut stmt = legacy
+        .prepare("SELECT id, repo FROM tickets ORDER BY id ASC")
+        .map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    let mut hasher = Sha256::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let id: i64 = row.get(0).map_err(err)?;
+        let raw_place: String = row.get(1).map_err(err)?;
+        let mapped = place_map.ticket_place(&raw_place)?;
+        hash_int_text(&mut hasher, id, mapped);
+    }
+    Ok(hasher.finalize().into())
+}
+
 pub(super) fn expected(
     legacy: &Connection,
     scratch: &Connection,
     tower_ids: &[&str],
+    place_map: &PlaceMap,
 ) -> Result<Expected, String> {
     let imported: HashSet<&str> = tower_ids.iter().copied().collect();
     let mut rows = vec![
@@ -296,9 +323,11 @@ pub(super) fn expected(
             )
             .map_err(|_| "cannot measure excluded plans".to_owned())
     };
+    let ticket_place_pairs = legacy_ticket_place_pairs(legacy, place_map)?;
     Ok(Expected {
         rows,
         fingerprints,
+        ticket_place_pairs,
         active_plans: plan_count("active")?,
         held_plans: plan_count("held")?,
         pending_handover_tickets: pending_handover_tickets(legacy)?,
@@ -330,6 +359,22 @@ pub(super) fn verify(
             return Err(format!("proof mismatch for {}", check.name));
         }
     }
+    let actual_place_pairs = fingerprint_pairs(
+        conn,
+        "ticket place pairs",
+        PairKind::IntText,
+        "SELECT id, place_key FROM tickets ORDER BY id ASC",
+    )?;
+    if actual_place_pairs != expected.ticket_place_pairs {
+        return Err("proof mismatch for ticket place pairs".into());
+    }
+    let place_count: i64 = conn
+        .query_row("SELECT count(DISTINCT place_key) FROM tickets", [], |r| {
+            r.get(0)
+        })
+        .map_err(|_| {
+            "cannot measure tickets per place: invalid database schema or record".to_owned()
+        })?;
     let mut integrity = conn
         .prepare("PRAGMA integrity_check")
         .map_err(|e| format!("integrity_check: {e}"))?;
@@ -351,6 +396,7 @@ pub(super) fn verify(
     ) {
         return Err("foreign_key_check failed".into());
     }
+    writeln!(report, "tickets per place: ok ({place_count} places)").unwrap();
     report.push_str("integrity_check: ok\nforeign_key_check: ok\n");
     writeln!(report,
         "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); legacy conditions and cursors; assignment and withdrawal state; inbox pane; {} active and {} held flight plans.",

@@ -585,6 +585,13 @@ describe("scopes", () => {
 		expect(rowsOf(all, "new").map(row => row.repo)).toEqual(["r (/)", "r (/c/r)"]);
 	});
 
+	test("local mode keeps the grandparent folder for a non-/.git repository key", () => {
+		file("One", { repo: { key: "/a/b/sub.git", label: "sub", main: "/a/b/sub" } });
+		file("Two", { repo: { key: "/c/d/sub.git", label: "sub", main: "/c/d/sub" } });
+		const all = build({ scope: "all" });
+		expect(rowsOf(all, "new").map(row => row.repo)).toEqual(["sub (/a)", "sub (/c)"]);
+	});
+
 	test("a key no ticket has is refused", () => {
 		expect(() => build({ scope: "/nope/.git" })).toThrow(new AirportError("no repository /nope/.git has tickets"));
 	});

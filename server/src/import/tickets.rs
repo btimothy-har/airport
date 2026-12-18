@@ -1,3 +1,4 @@
+use super::places::PlaceMap;
 use crate::store::StoreError;
 use crate::tickets::contract::{CloseReason, TicketState};
 use crate::tickets::store::{NewUpdate, insert_update_tx};
@@ -108,8 +109,8 @@ pub(super) fn is_terminal_escape(c: char) -> bool {
         )
 }
 
-pub(super) fn copy(tx: &Connection, src: &Connection) -> Result<(), String> {
-    let tickets = load_tickets(src)?;
+pub(super) fn copy(tx: &Connection, src: &Connection, place_map: &PlaceMap) -> Result<(), String> {
+    let tickets = load_tickets(src, place_map)?;
     let ticket_index: HashMap<i64, usize> = tickets
         .iter()
         .enumerate()
@@ -124,7 +125,7 @@ pub(super) fn copy(tx: &Connection, src: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
+fn load_tickets(src: &Connection, place_map: &PlaceMap) -> Result<Vec<LegacyTicket>, String> {
     let mut stmt = src
         .prepare(
             "SELECT id, repo, repoLabel, title, body, state, rank, filedBy, holder,
@@ -143,7 +144,7 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
     {
         let id: i64 = r.get(0).map_err(|e| format!("decode ticket id: {e}"))?;
         super::safe_id(id, "ticket")?;
-        let place_key: String = column(r, id, "repo")?;
+        let raw_place_key: String = column(r, id, "repo")?;
         let place_label: String = column(r, id, "repoLabel")?;
         let title: String = column(r, id, "title")?;
         let body: String = column(r, id, "body")?;
@@ -186,7 +187,7 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
         if noted != 0 && noted != 1 {
             return Err(format!("invalid ticket #{id}: invalid noted flag"));
         }
-        if place_key.trim().is_empty()
+        if raw_place_key.trim().is_empty()
             || place_label.trim().is_empty()
             || title.is_empty()
             || body.is_empty()
@@ -196,6 +197,7 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
                 "invalid ticket #{id}: required text field is empty"
             ));
         }
+        let place_key = place_map.ticket_place(&raw_place_key)?.to_owned();
         if holder.as_deref().is_some_and(str::is_empty) {
             return Err(format!("invalid ticket #{id}: empty holder"));
         }

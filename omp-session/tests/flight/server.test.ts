@@ -27,7 +27,7 @@ mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
 }));
 
 // Dynamic imports are required here so the `mock.module` stand-ins above register before `extension-rig.ts` loads.
-const { ALPHA, boot, closeRigs, FLIGHT_ENV, SPACE } = await import("../../../testing/extension-rig.ts");
+const { ALPHA, boot, closeRigs, SERVER_FLIGHT_ENV, SPACE } = await import("../../../testing/extension-rig.ts");
 const { MESSAGE, mintController, mintPeer, parts, startedServer, until, userStart } = await import(
 	"../../../testing/extension-mailbox.ts"
 );
@@ -274,7 +274,7 @@ describe("server-mode flight mailbox", () => {
 
 		// Real server ticket-assign path (`PUT /api/v1/tickets/{id}/assignment`) emits sender `controller:<space>`.
 		const ticket = await ctrl.tickets.create({
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_label: ALPHA.label,
 			title: "Deliver assignments",
 			body: "Wire assignment delivery",
@@ -314,7 +314,7 @@ describe("server-mode flight mailbox", () => {
 	});
 
 	test("unknown kind workspace_send_now is refused, acked failed, notifies with scrubbed text, and drains the next row in the same pass", async () => {
-		const rig = await boot(FLIGHT_ENV, { server: true });
+		const rig = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const human = rig.server!.admin;
 		const ctrl = await mintController(rig);
 
@@ -411,7 +411,7 @@ describe("server-mode flight mailbox", () => {
 	});
 
 	test("a claim 409 conflict from the server is skipped silently and the next pending row is delivered", async () => {
-		const rig = await boot(FLIGHT_ENV, { server: true });
+		const rig = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const ctrl = await mintController(rig);
 
 		const d1 = await ctrl.deliveries.create({
@@ -527,10 +527,10 @@ describe("server-mode flight mailbox", () => {
 		const running = await startServer(mkHome());
 		const urlFile = path.join(running.home, "dynamic.url");
 		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
-		const rig = await boot({ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
+		const rig = await boot({ ...SERVER_FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 		await rig.server!.admin.agents.createTower({
 			id: SPACE,
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
 		});
@@ -615,7 +615,7 @@ describe("server-mode flight mailbox", () => {
 	});
 
 	test("server-mode flight tool description states there is no armed state and gives the withdrawn timeout wording", async () => {
-		const rig = await boot(FLIGHT_ENV, { server: true });
+		const rig = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const flightTool = rig.tools.find(tool => tool.name === "flight")!;
 		expect(flightTool.description).toContain("There is no armed state on the server");
 		expect(flightTool.description).toContain("it was withdrawn and will not arrive");

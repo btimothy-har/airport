@@ -7,7 +7,7 @@ afterEach(cleanupTestServers);
 async function agentsAtTower() {
 	const srv = await startServer(mkHome());
 	const { agents } = createClient({ baseUrl: srv.url, token: srv.humanToken });
-	await agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
+	await agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" });
 	return agents;
 }
 
@@ -19,12 +19,12 @@ describe("agents client", () => {
 
 		const created = await client.agents.createTower({
 			id: "t1",
-			place_key: "repo-t1",
+			place_key: "/tmp/t1",
 			place_path: "/tmp/t1",
 			repo_label: "airport",
 		});
 		expect(created.id).toBe("t1");
-		expect(created.place_key).toBe("repo-t1");
+		expect(created.place_key).toBe("/tmp/t1");
 
 		const listed = await client.agents.listTowers();
 		expect(listed.map(t => t.id)).toEqual(["t1"]);
@@ -40,7 +40,7 @@ describe("agents client", () => {
 		});
 
 		await expect(
-			client.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" }),
+			client.agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
 	});
 
@@ -93,7 +93,7 @@ describe("agents client", () => {
 		const agents = await agentsAtTower();
 		const conditions = [{ flight_terminal: "f1@p1", condition: "held", hold_number: 2 }] as const;
 		await agents.markControllerRead("t1", { cursor: 7, post_cursor: 4, conditions: [...conditions] });
-		expect(await agents.getControllerNews("t1", "repo-t1")).toMatchObject({
+		expect(await agents.getControllerNews("t1", "/tmp/t1")).toMatchObject({
 			cursor: 7,
 			post_cursor: 4,
 			posts: [],
@@ -103,7 +103,7 @@ describe("agents client", () => {
 
 	test("controller take-up transfers watch settings and cursor to the destination", async () => {
 		const agents = await agentsAtTower();
-		await agents.createTower({ id: "t2", place_key: "repo-t1", place_path: "/tmp/t1" });
+		await agents.createTower({ id: "t2", place_key: "/tmp/t1", place_path: "/tmp/t1" });
 		await agents.updateControllerState("t1", { watch_seconds: 45 });
 		await agents.markControllerRead("t1", { cursor: 7 });
 		await agents.takeUpController("t2", "t1");

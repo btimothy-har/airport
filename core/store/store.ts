@@ -24,8 +24,8 @@ export type Effort = (typeof EFFORTS)[number];
 export interface WorkingCopy { path: string; branch: string; base: string; custom?: string }
 export interface Flight { id: string; title: string; charter: string; repo: Repo; effort?: Effort; terminal: string; launched: number; copy: WorkingCopy }
 export interface Controller { terminal: string; tab: string; since: number; launched: number }
-/** `spaceFolder`: the folder Herdr gave the workspace when the tower was made (a workspace's own, where `folder` is its repository's). */
-export interface Tower { version: 2; space: string; label: string; folder: string; spaceFolder: string; repo?: Repo; controller?: Controller; flights: Flight[] }
+/** `spaceFolder`: the folder Herdr gave the workspace when the tower was made (a workspace's own, where `folder` is its repository's). `placeKey`: the server's immutable folder `place_key`, set only for towers loaded from the server (absent in local mode). */
+export interface Tower { version: 2; space: string; label: string; folder: string; spaceFolder: string; placeKey?: string; repo?: Repo; controller?: Controller; flights: Flight[] }
 export interface Paths { dir: string; store: string; ompSessions: string; role: string; flightRole: (id: string) => string }
 
 /** An error the airport reports to its caller on purpose; `kind` is the one `hc` reported (with underscores), or the airport's own: `did-not-start` for a flight whose terminal exited at once, `still-running` for a launch whose terminal could not be ended, `taken` for a working copy's branch name already in use. */

@@ -50,7 +50,7 @@ describe("events stream", () => {
 		try {
 			await stream.ready;
 			// Emits tower_created on t2 (wrong tower), delivery_created on t1 (wrong scope), then tower_created on t1 (matches both).
-			await human.agents.createTower({ id: "t2", place_key: "repo-t2", place_path: "/tmp/t2" });
+			await human.agents.createTower({ id: "t2", place_key: "/work/repo-t2", place_path: "/tmp/t2" });
 			await ctrlClient.deliveries.create({
 				tower_id: "t1",
 				terminal_key: "t1/f1@p1",
@@ -58,7 +58,7 @@ describe("events stream", () => {
 				sender: "controller",
 				payload: "filtered by scope",
 			});
-			await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
+			await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 
 			const ev = await queue.next();
 			expect(ev.type).toBe("tower_created");
@@ -75,7 +75,7 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await client.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
+		await client.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 
 		const resyncs = makeQueue<ResyncData>();
 		const stream = client.events({
@@ -116,7 +116,7 @@ describe("events stream", () => {
 		});
 		try {
 			await stream.ready;
-			await client.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
+			await client.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 			const first = await queue.next();
 			expect(first.tower_id).toBe("t1");
 			expect(stream.lastEventId).toBe(String(first.id));
@@ -126,7 +126,7 @@ describe("events stream", () => {
 			await srv1.stop("SIGTERM");
 			const srv2 = await startServer(home);
 			const client2 = createClient({ baseUrl: srv2.url, tokenFile: srv2.humanTokenFile });
-			await client2.agents.createTower({ id: "t2", place_key: "repo-t2", place_path: "/tmp/t2" });
+			await client2.agents.createTower({ id: "t2", place_key: "/work/repo-t2", place_path: "/tmp/t2" });
 
 			allowReconnect = true;
 			const second = await queue.next();
@@ -169,7 +169,7 @@ describe("events stream", () => {
 			await srv1.stop("SIGTERM");
 			const srv2 = await startServer(home);
 			const client2 = createClient({ baseUrl: srv2.url, tokenFile: srv2.humanTokenFile });
-			await client2.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
+			await client2.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 
 			allowReconnect = true;
 			const resync = await resyncs.next();

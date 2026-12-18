@@ -87,7 +87,7 @@ async function mintToken(url: string, adminTok: string, body: Record<string, unk
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
 
-async function mkTower(url: string, tok: string, id: string, placeKey = `repo-${id}`) {
+async function mkTower(url: string, tok: string, id: string, placeKey = `/work/repo-${id}`) {
 	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), {
 		id,
 		place_key: placeKey,
@@ -98,7 +98,7 @@ async function mkTower(url: string, tok: string, id: string, placeKey = `repo-${
 
 async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
-		place_key: "repo-t1",
+		place_key: "/work/repo-t1",
 		place_label: "Repo T1",
 		title: "Work item",
 		body: "Details",
@@ -163,8 +163,8 @@ async function openSse(url: string, tok: string) {
 
 async function setupWorld() {
 	const s = await startServer();
-	await mkTower(s.url, s.humanToken, "t1", "repo-t1");
-	await mkTower(s.url, s.humanToken, "t2", "repo-t2");
+	await mkTower(s.url, s.humanToken, "t1", "/work/repo-t1");
+	await mkTower(s.url, s.humanToken, "t2", "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
 	const pilot1a = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
@@ -281,7 +281,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const c1 = await mkTicket(w.url, w.ctrl1, { title: "Child", parent: p1.id });
 		const t3 = await mkTicket(w.url, w.ctrl1, { title: "Standalone" });
 		const other = await mkTicket(w.url, w.ctrl2, {
-			place_key: "repo-t2",
+			place_key: "/work/repo-t2",
 			place_label: "Repo T2",
 			title: "Other place",
 		});
@@ -382,7 +382,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		}
 
 		// Towerless place: wait=true -> 400, non-wait records with delivery_id null
-		const tNoTower = await mkTicket(w.url, w.humanToken, { place_key: "repo-none", place_label: "None", title: "NT" });
+		const tNoTower = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-none", place_label: "None", title: "NT" });
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${tNoTower.id}/assignment?wait=true`, "PUT", bearer(w.humanToken), {
@@ -538,7 +538,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 	test("metadata, assignment, and labels role matrix enforces 401/403 and scopes places/labels to caller tower", async () => {
 		const w = await setupWorld();
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "T1", labels: ["only-t1"] });
-		const t2 = await mkTicket(w.url, w.ctrl2, { place_key: "repo-t2", place_label: "Repo T2", title: "T2" });
+		const t2 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "T2" });
 
 		for (const [method, route] of [
 			["PATCH", `/api/v1/tickets/${t1.id}/metadata`],
@@ -562,7 +562,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const ctrl2Labels = await api<LabelListResponse>(w.url, "/api/v1/labels", "GET", bearer(w.ctrl2));
 		expect(ctrl2Labels.body.labels).toEqual([]);
 		const ctrl2Places = await api<TicketPlaceListResponse>(w.url, "/api/v1/tickets/places", "GET", bearer(w.ctrl2));
-		expect(ctrl2Places.body.places).toEqual([{ key: "repo-t2", label: "Repo T2" }]);
+		expect(ctrl2Places.body.places).toEqual([{ key: "/work/repo-t2", label: "Repo T2" }]);
 
 		// Pilot A forbidden: parent/clear_parent/waits_for, assign/withdraw, recolour
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { parent: t1.id })).status).toBe(403);
@@ -576,7 +576,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot2), { labels: ["x"] })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot2), { terminal_key: "term9" })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.pilot2))).status).toBe(403);
-		expect((await api(w.url, "/api/v1/labels?place=repo-t1", "GET", bearer(w.pilot2))).status).toBe(403);
+		expect((await api(w.url, `/api/v1/labels?place=${encodeURIComponent("/work/repo-t1")}`, "GET", bearer(w.pilot2))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.pilot2), { colour: "cyan" })).status).toBe(403);
 
 		// Controller B may act on unheld tickets/labels across places, wait_for across places, and list explicit place,
@@ -590,7 +590,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect(crossWithdraw.status).toBe(200);
 		expect(crossWithdraw.body.assigned_to).toBeNull();
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.ctrl2), { labels: ["only-t1", "x"] })).status).toBe(200);
-		expect((await api(w.url, "/api/v1/labels?place=repo-t1", "GET", bearer(w.ctrl2))).status).toBe(200);
+		expect((await api(w.url, `/api/v1/labels?place=${encodeURIComponent("/work/repo-t1")}`, "GET", bearer(w.ctrl2))).status).toBe(200);
 		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.ctrl2), { colour: "cyan" })).status).toBe(200);
 		expect((await api(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl2), { waits_for: [t1.id] })).status).toBe(200);
 	});
@@ -601,8 +601,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const tReady = await mkTicket(w.url, w.ctrl1, { title: "Ready" });
 		const tClaimed = await mkTicket(w.url, w.ctrl1, { title: "Claimed" });
 		const tClosed = await mkTicket(w.url, w.ctrl1, { title: "Closed" });
-		const tOther = await mkTicket(w.url, w.ctrl2, { place_key: "repo-t2", place_label: "Repo T2", title: "T2" });
-		const tThird = await mkTicket(w.url, w.humanToken, { place_key: "repo-t3", place_label: "Repo T3", title: "T3" });
+		const tOther = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "T2" });
+		const tThird = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "T3" });
 		await postUpdate(w.url, w.ctrl1, tReady.id, { state: "ready", text: "ready" });
 		await api(w.url, `/api/v1/tickets/${tReady.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2" });
 		await postUpdate(w.url, w.ctrl1, tClaimed.id, { state: "ready", text: "ready" });
@@ -617,7 +617,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 		const multiPlace = await api<TicketListResponse>(
 			w.url,
-			"/api/v1/tickets?place=repo-t1&place=repo-t2&open=true",
+			`/api/v1/tickets?place=${encodeURIComponent("/work/repo-t1")}&place=${encodeURIComponent("/work/repo-t2")}&open=true`,
 			"GET",
 			bearer(w.humanToken),
 		);

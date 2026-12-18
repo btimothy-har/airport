@@ -120,6 +120,7 @@ function proofReport(kind: "empty" | "normal"): string {
 		...Object.entries(counts).map(([name, count]) => row(name, normal ? count : 0)),
 		row("highest ticket id", normal ? 5 : "none"),
 		row("highest scratchpad id", normal ? 2 : "none"),
+		`tickets per place: ok (${normal ? 2 : 0} places)`,
 		"integrity_check: ok",
 		"foreign_key_check: ok",
 		"Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); " +
@@ -453,8 +454,8 @@ describe("airport migrate CLI", () => {
 		using db = new Database(targetDb, { readonly: true });
 		expect(db.query(`SELECT id, place_key, place_path, repo_label, label, folder, space_folder, reports_enabled, created_at
 			FROM towers ORDER BY id`).values()).toEqual([
-			["east", "folder:/sample/east", "/sample/east", "East", "East", "/sample/east", "/sample/east-space", 0, 0],
-			["west", "repo-west", "/sample/main", "West", "West", "/sample/west", "/sample/west-space", 1, 70],
+			["east", "/sample/east", "/sample/east", "East", "East", "/sample/east", "/sample/east-space", 0, 0],
+			["west", "/sample/main", "/sample/main", "West", "West", "/sample/west", "/sample/west-space", 1, 70],
 		]);
 		expect(db.query(`SELECT id, repo_json, controller_json, controller_terminal_key FROM towers ORDER BY id`).values()
 			.map(([id, repo, controller, key]) => [id, JSON.parse(String(repo)), JSON.parse(String(controller)), key])).toEqual([
@@ -469,11 +470,11 @@ describe("airport migrate CLI", () => {
 
 		expect(db.query(`SELECT id, place_key, place_label, title, body, state, rank, filed_by, parent, created_at, updated_at
 			FROM tickets ORDER BY id`).values()).toEqual([
-			[1, "repo-west", "West", "Parent work", "Top body", "new", null, "west", null, 100, 106],
-			[2, "repo-west", "West", "Queued child", "Child body", "ready", 2, "west", 1, 110, 225],
-			[3, "repo-west", "West", "First done", "Done one", "done", 1, "west", null, 130, 162],
-			[4, "folder:/sample/east", "East", "Second done", "Done two", "closed", 1, "east", null, 170, 205],
-			[5, "folder:/sample/east", "East", "Closed item", "Closed body", "closed", null, "east", null, 210, 220],
+			[1, "/sample/main", "West", "Parent work", "Top body", "new", null, "west", null, 100, 106],
+			[2, "/sample/main", "West", "Queued child", "Child body", "ready", 2, "west", 1, 110, 225],
+			[3, "/sample/main", "West", "First done", "Done one", "done", 1, "west", null, 130, 162],
+			[4, "/sample/east", "East", "Second done", "Done two", "closed", 1, "east", null, 170, 205],
+			[5, "/sample/east", "East", "Closed item", "Closed body", "closed", null, "east", null, 210, 220],
 		]);
 		expect(db.query(`SELECT id, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as
 			FROM tickets ORDER BY id`).values()).toEqual([
@@ -700,5 +701,140 @@ describe("airport migrate CLI", () => {
 			);
 			expect(news).toEqual({ status: 200, body: { updates: [], cursor: 23, posts: [], post_cursor: 0, conditions: [] } });
 		}
+	});
+
+	test("rewrites legacy place keys from top-folder snapshots, non-.git repo snapshots, and snapshot-less .git and folder: ticket places", () => {
+		const { copyDir, targetDb, env } = importFixture();
+		for (const [id, doc] of [
+			["west", { version: 2, space: "west", label: "West", folder: "/sample/west", spaceFolder: "/sample/west", repo: { key: "/sample/west/.git", label: "West", main: "/sample/west" }, flights: [] }],
+			["sub", { version: 2, space: "sub", label: "Sub", folder: "/sample/sub", spaceFolder: "/sample/sub", repo: { key: "/sample/parent/.git/modules/sub", label: "Sub", main: "/sample/sub" }, flights: [] }],
+			["notes", { version: 2, space: "notes", label: "Notes", folder: "/sample/notes", spaceFolder: "/sample/notes", flights: [] }],
+			["site", { version: 2, space: "site", label: "site.git", folder: "/sample/site.git", spaceFolder: "/sample/site.git", flights: [] }],
+		] as const) {
+			const dir = path.join(copyDir, "spaces", id);
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(dir, "store.json"), JSON.stringify(doc));
+		}
+		{
+			using legacy = new Database(path.join(copyDir, "airport.db"));
+			const add = (id: number, repo: string, label: string) => {
+				legacy.run(
+					`INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated)
+					 VALUES (?, ?, ?, ?, 'Body', 'new', 'controller:west', 100, 100)`,
+					[id, repo, label, `Ticket ${id}`],
+				);
+				legacy.run("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'filed', 'controller:west', '', 100)", [id]);
+			};
+			add(1, "/sample/west/.git", "West");
+			add(2, "/sample/west/.git", "West");
+			add(3, "/sample/parent/.git/modules/sub", "Sub");
+			add(4, "/sample/orphan-repo/.git", "OrphanRepo");
+			add(5, "folder:/sample/orphan-dir", "OrphanDir");
+			add(6, "folder:/sample/site.git", "site.git");
+		}
+
+		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
+		expect(result.exitCode).toBe(0);
+		expect(result.stderr).toBe("");
+		expect(result.stdout).toContain("tickets per place: ok (5 places)\nintegrity_check: ok\n");
+
+		using db = new Database(targetDb, { readonly: true });
+		expect(db.query("SELECT id, place_key, place_path FROM towers ORDER BY id").values()).toEqual([
+			["notes", "/sample/notes", "/sample/notes"],
+			["site", "/sample/site.git", "/sample/site.git"],
+			["sub", "/sample/sub", "/sample/sub"],
+			["west", "/sample/west", "/sample/west"],
+		]);
+		expect(db.query("SELECT id, place_key FROM tickets ORDER BY id").values()).toEqual([
+			[1, "/sample/west"],
+			[2, "/sample/west"],
+			[3, "/sample/sub"],
+			[4, "/sample/orphan-repo"],
+			[5, "/sample/orphan-dir"],
+			[6, "/sample/site.git"],
+		]);
+	});
+
+	test("refuses unmapped and invalid legacy ticket place keys by kind with counts before writing anything", () => {
+		const { copyDir, targetDb, destDir, env } = importFixture();
+		{
+			using legacy = new Database(path.join(copyDir, "airport.db"));
+			const add = (id: number, repo: string) => {
+				legacy.run(
+					`INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated)
+					 VALUES (?, ?, 'Place', ?, 'Body', 'new', 'controller:west', 100, 100)`,
+					[id, repo, `Ticket ${id}`],
+				);
+				legacy.run("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'filed', 'controller:west', '', 100)", [id]);
+			};
+			add(1, "mystery-key");
+			add(2, "mystery-key");
+			add(3, "place:/sample/custom");
+			add(4, "folder:relative/dir");
+			add(5, "/.git");
+		}
+
+		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("cannot rewrite legacy place identifiers:");
+		expect(result.stderr).toContain("invalid_folder_key=1");
+		expect(result.stderr).toContain("invalid_git_dir_key=1");
+		expect(result.stderr).toContain("unmapped_key=3");
+		for (const raw of ["mystery-key", "/sample/custom", "relative/dir"]) {
+			expect(result.stderr).not.toContain(raw);
+		}
+		expect(fs.existsSync(targetDb)).toBe(false);
+		expect(fs.readdirSync(destDir)).toEqual([]);
+	});
+
+	test("refuses conflicting and invalid tower snapshot places by kind with counts before writing anything", () => {
+		const { copyDir, targetDb, destDir, env } = importFixture();
+		for (const [id, doc] of [
+			["a", { version: 2, space: "a", label: "A", folder: "/sample/a", spaceFolder: "/sample/a", repo: { key: "/sample/shared/.git", label: "A", main: "/sample/a" }, flights: [] }],
+			["b", { version: 2, space: "b", label: "B", folder: "/sample/b", spaceFolder: "/sample/b", repo: { key: "/sample/shared/.git", label: "B", main: "/sample/b" }, flights: [] }],
+			["bad", { version: 2, space: "bad", label: "Bad", folder: "relative/folder", spaceFolder: "relative/folder", flights: [] }],
+			["badrepo", { version: 2, space: "badrepo", label: "BadRepo", folder: "/sample/badrepo", spaceFolder: "/sample/badrepo", repo: { key: "/sample/x/.git", label: "BadRepo", main: "relative/main" }, flights: [] }],
+		] as const) {
+			const dir = path.join(copyDir, "spaces", id);
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(dir, "store.json"), JSON.stringify(doc));
+		}
+
+		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("conflicting_tower_snapshot=1, invalid_tower_place=2");
+		for (const raw of ["/sample/a", "/sample/b", "relative/folder", "relative/main"]) {
+			expect(result.stderr).not.toContain(raw);
+		}
+		expect(fs.existsSync(targetDb)).toBe(false);
+		expect(fs.readdirSync(destDir)).toEqual([]);
+	});
+
+	test("refuses two legacy ticket keys that would merge into one target place before writing anything", () => {
+		const { copyDir, targetDb, destDir, env } = importFixture();
+		{
+			using legacy = new Database(path.join(copyDir, "airport.db"));
+			for (const [id, repo] of [
+				[1, "/sample/both/.git"],
+				[2, "folder:/sample/both"],
+			] as const) {
+				legacy.run(
+					`INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated)
+					 VALUES (?, ?, 'Both', ?, 'Body', 'new', 'controller:west', 100, 100)`,
+					[id, repo, `Ticket ${id}`],
+				);
+				legacy.run("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'filed', 'controller:west', '', 100)", [id]);
+			}
+		}
+
+		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("merged_places=1");
+		expect(result.stderr).not.toContain("/sample/both");
+		expect(fs.existsSync(targetDb)).toBe(false);
+		expect(fs.readdirSync(destDir)).toEqual([]);
 	});
 });

@@ -57,6 +57,7 @@ export const BRAVO: Repo = { key: "/o/.git", label: "o", main: "/o" };
 export const TOWER: Tower = { version: 2, space: SPACE, label: "alpha", folder: ALPHA.main, spaceFolder: ALPHA.main, repo: ALPHA, flights: [] };
 export const CONTROLLER_ENV = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE };
 export const FLIGHT_ENV = { AIRPORT_ROLE: "flight", AIRPORT_SPACE: SPACE, AIRPORT_FLIGHT: "a", AIRPORT_REPO: ALPHA.key, AIRPORT_REPO_LABEL: ALPHA.label, AIRPORT_MAIN: ALPHA.main, HC_TERMINAL_ID: "t7" };
+export const SERVER_FLIGHT_ENV = { ...FLIGHT_ENV, AIRPORT_REPO: ALPHA.main };
 export const ROLE_VARS = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", "HC_TERMINAL_ID"];
 const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
 export const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
@@ -391,7 +392,7 @@ export async function boot(
 		if (shouldCreate) {
 			await admin.agents.createTower({
 				id: space,
-				place_key: ALPHA.key,
+				place_key: ALPHA.main,
 				place_path: ALPHA.main,
 				repo_label: ALPHA.label,
 			});
@@ -427,7 +428,14 @@ export async function boot(
 	const hooks: Hooks = { calls: [], override: {} };
 	ticketHooks.set(file, hooks);
 	const saved = ENV_NAMES.map(name => [name, process.env[name]] as const);
-	const vars: Record<string, string | undefined> = { AIRPORT_HOME: home, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, OMPCODE: "1", ...serverVars, ...env };
+	const vars: Record<string, string | undefined> = {
+		AIRPORT_HOME: home,
+		HOME: userHome,
+		PATH: `${bin}:${process.env.PATH}`,
+		OMPCODE: "1",
+		...serverVars,
+		...env,
+	};
 	for (const name of ENV_NAMES) {
 		if (vars[name] === undefined) delete process.env[name];
 		else process.env[name] = vars[name];

@@ -89,7 +89,7 @@ async function createTower(url: string, human: string, id: string) {
 		headers: { ...bearer(human), "content-type": "application/json" },
 		body: JSON.stringify({
 			id,
-			place_key: `place-${id}`,
+			place_key: `/work/place-${id}`,
 			place_path: `/places/${id}`,
 			repo_label: `repo-${id}`,
 			controller_terminal_key: `controller:${id}`,

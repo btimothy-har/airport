@@ -154,7 +154,7 @@ fn reports_and_ignores_non_tower_backup_and_missing_store_directories() {
     let scan = towers(tmp.path()).unwrap();
     let ids: Vec<&str> = scan.towers.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, vec!["a", max_len.as_str()]);
-    let summary = copy(&target_db(), &legacy_db(), &scratch_db(), scan).unwrap();
+    let summary = copy_scan(&target_db(), &legacy_db(), &scratch_db(), scan).unwrap();
     assert_eq!(
         serde_json::to_value(&summary.skipped_tower_directories).unwrap(),
         json!([
@@ -216,7 +216,7 @@ fn preserves_reports_setting_with_legacy_marker_precedence() {
         }
         let parsed = towers(tmp.path()).unwrap();
         let target = target_db();
-        copy(&target, &legacy_db(), &scratch_db(), parsed).unwrap();
+        copy_scan(&target, &legacy_db(), &scratch_db(), parsed).unwrap();
         assert_eq!(tower_reports(&target, "west"), *expected, "case '{label}'");
     }
 
@@ -227,7 +227,7 @@ fn preserves_reports_setting_with_legacy_marker_precedence() {
     fs::write(shared.spaces().join("west/no-reports"), "").unwrap();
     let parsed = towers(shared.path()).unwrap();
     let target = target_db();
-    copy(&target, &legacy_db(), &scratch_db(), parsed).unwrap();
+    copy_scan(&target, &legacy_db(), &scratch_db(), parsed).unwrap();
     assert!(tower_reports(&target, "east"));
     assert!(!tower_reports(&target, "west"));
 }

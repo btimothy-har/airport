@@ -691,7 +691,7 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     id: "t1".into(),
-                    place_key: "repo".into(),
+                    place_key: "/places/t1".into(),
                     place_path: "/places/t1".into(),
                     repo_label: None,
                     controller_terminal_key: Some("controller:t1".into()),

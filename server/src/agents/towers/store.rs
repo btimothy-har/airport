@@ -319,6 +319,12 @@ pub fn get_controller_news(
     tower_id: &str,
     place: Option<&str>,
 ) -> Result<ControllerNewsResponse, StoreError> {
+    let validated_place = match place {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            crate::identifiers::validate_place_key("place", raw).map_err(StoreError::BadRequest)?,
+        ),
+        _ => None,
+    };
     store.with_conn(|conn| {
         // Single transaction keeps `newest_update_id` and `controller_news` on the same
         // SQLite snapshot so the returned cursor matches the updates window.
@@ -341,7 +347,13 @@ pub fn get_controller_news(
                 (Vec::new(), newest)
             }
             Some(after) => {
-                let updates = controller_news(&tx, tower_id, &tower_place, place, after)?;
+                let updates = controller_news(
+                    &tx,
+                    tower_id,
+                    &tower_place,
+                    validated_place.as_deref(),
+                    after,
+                )?;
                 (updates, after.max(newest))
             }
         };
@@ -541,6 +553,11 @@ pub fn get_scrub_context(
 
         let mut place_paths = Vec::new();
         let mut seen_paths = HashSet::new();
+        push_unique(
+            &mut place_paths,
+            &mut seen_paths,
+            Some(tower.place_key.clone()),
+        );
         push_unique(&mut place_paths, &mut seen_paths, Some(tower.place_path));
         push_unique(&mut place_paths, &mut seen_paths, tower.folder);
         push_unique(&mut place_paths, &mut seen_paths, tower.space_folder);

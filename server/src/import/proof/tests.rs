@@ -25,6 +25,7 @@ fn expected_rows(rows: Vec<Metric>) -> Expected {
     Expected {
         rows,
         fingerprints: Vec::new(),
+        ticket_place_pairs: Sha256::new().finalize().into(),
         active_plans: 0,
         held_plans: 0,
         pending_handover_tickets: Vec::new(),
@@ -158,7 +159,7 @@ fn expected_watch_count_includes_clamped_and_excludes_non_imported_towers() {
     legacy
         .execute_batch(
             "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
-                 CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
+                 CREATE TABLE tickets (id INTEGER PRIMARY KEY, repo TEXT NOT NULL DEFAULT 'repo-west', state TEXT, parent INTEGER);
                  CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER);
                  CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER, kind TEXT, at INTEGER);
                  CREATE TABLE labels (name TEXT PRIMARY KEY);
@@ -181,10 +182,12 @@ fn expected_watch_count_includes_clamped_and_excludes_non_imported_towers() {
         .execute_batch("CREATE TABLE entries (id INTEGER PRIMARY KEY, struck INTEGER);")
         .unwrap();
 
+    let place_map = PlaceMap::identity_for_legacy(&legacy);
     let got = expected(
         &legacy,
         &scratch,
         &["west", "east", "nullwatch", "negative", "noninteger"],
+        &place_map,
     )
     .unwrap();
     let metric = |name: &str| got.rows.iter().find(|m| m.name == name).unwrap().old;
@@ -245,7 +248,7 @@ fn legacy_db(sql: &str) -> (Connection, Connection) {
     legacy
         .execute_batch(
             "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
-                 CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
+                 CREATE TABLE tickets (id INTEGER PRIMARY KEY, repo TEXT NOT NULL DEFAULT 'repo-west', state TEXT, parent INTEGER);
                  CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER);
                  CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER, kind TEXT, at INTEGER);
                  CREATE TABLE labels (name TEXT PRIMARY KEY);
@@ -337,11 +340,49 @@ fn matching_totals_with_differing_per_ticket_details_fail_prepublication_without
             "proof mismatch for ticket parent pairs",
             &[],
         ),
+        (
+            "tickets per place counts differ with equal total",
+            "INSERT INTO tickets (id, repo, state, parent) VALUES
+               (1, '/sample/a', 'new', NULL),
+               (2, '/sample/a', 'new', NULL),
+               (3, '/sample/b', 'new', NULL);",
+            |tx| {
+                for (id, place) in [(1, "/sample/a"), (2, "/sample/b"), (3, "/sample/b")] {
+                    tx.execute(
+                        "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
+                             VALUES (?1, ?2, 'Place', 'title', 'body', 'new', 'human', 1, 1)",
+                        (id, place),
+                    )
+                    .unwrap();
+                }
+            },
+            "proof mismatch for ticket place pairs",
+            &["/sample/a", "/sample/b"],
+        ),
+        (
+            "ticket places swapped with equal per-place counts",
+            "INSERT INTO tickets (id, repo, state, parent) VALUES
+               (1, '/sample/a', 'new', NULL),
+               (2, '/sample/b', 'new', NULL);",
+            |tx| {
+                for (id, place) in [(1, "/sample/b"), (2, "/sample/a")] {
+                    tx.execute(
+                        "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
+                             VALUES (?1, ?2, 'Place', 'title', 'body', 'new', 'human', 1, 1)",
+                        (id, place),
+                    )
+                    .unwrap();
+                }
+            },
+            "proof mismatch for ticket place pairs",
+            &["/sample/a", "/sample/b"],
+        ),
     ];
 
     for (case, legacy_sql, seed, expected_err, forbidden_substrings) in cases {
         let (legacy, scratch) = legacy_db(legacy_sql);
-        let exp = expected(&legacy, &scratch, &[]).unwrap();
+        let place_map = PlaceMap::identity_for_legacy(&legacy);
+        let exp = expected(&legacy, &scratch, &[], &place_map).unwrap();
         let (root, target) = temp_root();
         let err = publish_verified(&target, |tx| {
             seed(tx);
@@ -376,7 +417,8 @@ fn matching_per_ticket_counts_and_pairs_publish_with_unchanged_report_output() {
              INSERT INTO tagged (ticket, label) VALUES (2, 'beta'), (1, 'alpha'), (1, 'beta');
              INSERT INTO waits (ticket, waitsFor) VALUES (2, 4), (1, 3);",
     );
-    let exp = expected(&legacy, &scratch, &[]).unwrap();
+    let place_map = PlaceMap::identity_for_legacy(&legacy);
+    let exp = expected(&legacy, &scratch, &[], &place_map).unwrap();
     let (root, target) = temp_root();
     let (report, warnings) = publish_verified(&target, |tx| {
         seed_staged_base(tx, &[1, 2, 3, 4]);
@@ -399,11 +441,12 @@ fn matching_per_ticket_counts_and_pairs_publish_with_unchanged_report_output() {
     assert!(warnings.is_empty());
     assert!(target.exists());
     let lines: Vec<&str> = report.lines().collect();
-    // Header + 22 totals/max metrics + integrity + fk + Left behind + archive summary.
-    assert_eq!(lines.len(), 27, "report lines changed: {lines:?}");
+    // Header + 22 totals/max metrics + tickets per place + integrity + fk + Left behind + archive summary.
+    assert_eq!(lines.len(), 28, "report lines changed: {lines:?}");
     assert_eq!(lines[0], "kind\told\tnew");
-    assert_eq!(lines[23], "integrity_check: ok");
-    assert_eq!(lines[24], "foreign_key_check: ok");
+    assert_eq!(lines[23], "tickets per place: ok (1 places)");
+    assert_eq!(lines[24], "integrity_check: ok");
+    assert_eq!(lines[25], "foreign_key_check: ok");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -473,7 +516,8 @@ fn expected_and_verify_list_open_tickets_with_pending_handover_by_legacy_write_o
                (9, 6, 'given', 60);
              INSERT INTO notes (id, ticket) VALUES (1, 6);",
     );
-    let exp = expected(&legacy, &scratch, &[]).unwrap();
+    let place_map = PlaceMap::identity_for_legacy(&legacy);
+    let exp = expected(&legacy, &scratch, &[], &place_map).unwrap();
     let (root, target) = temp_root();
     let (report, warnings) = publish_verified(&target, |tx| {
         for (id, state) in [

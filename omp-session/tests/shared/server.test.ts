@@ -35,7 +35,7 @@ const {
 	CONTROLLER_ENV,
 	CONTROLLER_MD,
 	CREATED,
-	FLIGHT_ENV,
+	SERVER_FLIGHT_ENV,
 	makeRepo,
 	OPAQUE_ZOD,
 	PULL,
@@ -76,7 +76,7 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		await flight.fire("session_start");
 		expect(flight.session.name).toBe("\u{f001d} A: Build seam");
 		expect(fs.existsSync(paths(flight.home, SPACE).store)).toBe(false);
@@ -125,7 +125,7 @@ describe("omp-session server mode", () => {
 	});
 
 	test("flight report in server mode scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: { reportsEnabled: true } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { reportsEnabled: true } });
 		await flight.server!.admin.agents.upsertFlight(SPACE, "b", {
 			id: "b",
 			title: "Other repo flight",
@@ -136,7 +136,7 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		const created = await flight.server!.admin.tickets.create({
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_label: ALPHA.label,
 			title: "SecretFlightBlockedTitle",
 			body: "body",
@@ -152,14 +152,14 @@ describe("omp-session server mode", () => {
 	});
 
 	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.key, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: BRAVO.main, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
 		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
 		expect(await flight.run("report", REPORT)).toEqual(refused("cannot list tickets for another place"));
 		expect(flight.ghCalls()).toEqual([]);
 	});
 
 	test("flight sessions register, place, and identify themselves on the server, and sessionRow matches exact key", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 
 		const initial = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
@@ -198,10 +198,10 @@ describe("omp-session server mode", () => {
 		const running = await startServer(mkHome());
 		const urlFile = path.join(running.home, "dynamic.url");
 		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
-		const flight = await boot({ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 		await flight.server!.admin.agents.createTower({
 			id: SPACE,
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
 		});
@@ -330,7 +330,7 @@ describe("omp-session server mode", () => {
 	});
 
 	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
@@ -569,7 +569,7 @@ describe("omp-session server mode", () => {
 			// `airport flightplan resume` refuses a plan belonging to another tower.
 			await flight.server!.admin.agents.createTower({
 				id: "other-space",
-				place_key: ALPHA.key,
+				place_key: ALPHA.main,
 				place_path: ALPHA.main,
 				repo_label: ALPHA.label,
 			});
@@ -873,6 +873,19 @@ describe("omp-session server mode", () => {
 		);
 	});
 
+	test("controller ticket file in server mode uses the tower's folder place_key rather than repo.key", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		const tower = await controller.server!.admin.agents.getTower(SPACE);
+		expect(tower.place_key).toBe(ALPHA.main);
+		expect(tower.repo).toMatchObject({ key: ALPHA.key, label: ALPHA.label, main: ALPHA.main });
+
+		expect(await controller.run("ticket", { op: "file", title: "Folder place key", text: "body" })).toEqual({
+			text: "filed #1",
+		});
+		const created = await controller.server!.admin.tickets.get(1);
+		expect(created.ticket.place_key).toBe(ALPHA.main);
+	});
+
 	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
@@ -885,7 +898,7 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		await controller.server!.admin.tickets.create({
-			place_key: BRAVO.key,
+			place_key: BRAVO.main,
 			place_label: BRAVO.label,
 			title: "Bravo task",
 			body: "Other repo",
@@ -914,8 +927,8 @@ describe("omp-session server mode", () => {
 		expect(readyList.isError).toBeUndefined();
 		expect(readyList.text.indexOf("#5 [ready] Second task")).toBeLessThan(readyList.text.indexOf("#4 [ready] First task"));
 		expect(readyList.text.indexOf("#4 [ready] First task")).toBeLessThan(readyList.text.indexOf("#3 [ready] Earlier ready"));
-		// Multi-place labelsInUse merges open counts across ALPHA (#2) and BRAVO (#1).
-		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 2 open\)/);
+		// Server-mode list scopes to the tower's own place_key, excluding another place's ticket even when a flight names it.
+		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 1 open\)/);
 
 		expect(await controller.run("ticket", { op: "under", tickets: [5], parent: 2 })).toEqual({ text: "#5 is under #2" });
 		expect((await controller.run("ticket", { op: "read", ticket: 5 })).text).toContain("under #2: Parent epic");
@@ -957,7 +970,7 @@ describe("omp-session server mode", () => {
 
 	test("flight ticket operations work end to end against the server: claim, branch preservation on note/release, block, reclaim, done, and blocked in list", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		const repo = makeRepo(flight.dir, "work-repo").main;
 		git(repo, "checkout", "-b", "feat/worktree-a");
 		const ctxA = flight.ctx({ cwd: repo });
@@ -1048,9 +1061,9 @@ describe("omp-session server mode", () => {
 
 	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		const otherFlight = await boot(
-			{ ...FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
 			{ server: { running: controller.server!.running } },
 		);
 
@@ -1058,7 +1071,7 @@ describe("omp-session server mode", () => {
 		await controller.run("ticket", { op: "file", title: "Two", text: "b" });
 		await controller.run("ticket", { op: "file", title: "Child of one", text: "c", parent: 1 });
 		const bravo = await controller.server!.admin.tickets.create({
-			place_key: BRAVO.key,
+			place_key: BRAVO.main,
 			place_label: BRAVO.label,
 			title: "Bravo ticket",
 			body: "elsewhere",
@@ -1101,7 +1114,7 @@ describe("omp-session server mode", () => {
 
 	async function bootPair() {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		await controller.fire("session_start");
 		await flight.fire("session_start");
 		return { controller, flight };
@@ -1109,7 +1122,7 @@ describe("omp-session server mode", () => {
 
 	function statusJson(condition?: string, planHolds?: number, listed = true): string {
 		return JSON.stringify({
-			repos: [{ key: ALPHA.key, label: ALPHA.label }],
+			repos: [{ key: ALPHA.main, label: ALPHA.label }],
 			flights: listed
 				? [{ id: "a", title: "Build board", terminal: "t7", session: "live", ...(condition ? { condition } : {}), ...(planHolds !== undefined ? { planHolds } : {}) }]
 				: [],
@@ -1228,12 +1241,12 @@ describe("omp-session server mode", () => {
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 		await controller.server!.admin.agents.createTower({
 			id: "sp2",
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
 		});
 		const foreignFlight = await boot(
-			{ ...FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
 			{ server: { running: controller.server!.running } },
 		);
 		expect(await foreignFlight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
@@ -1342,5 +1355,72 @@ describe("omp-session server mode", () => {
 		expect(await flight.run("board", { op: "topics" }, flight.ctx({ agent: { kind: "sub" } }))).toEqual(
 			refused("Only a tower's controller and its flights use the message board."),
 		);
+	});
+
+	test("server-mode controller lists tickets filed by others in its tower folder and scrubs their titles on report", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
+		await controller.server!.admin.tickets.create({
+			place_key: ALPHA.main,
+			place_label: ALPHA.label,
+			title: "SecretHumanFolderTitle",
+			body: "Filed by human, not controller",
+		});
+
+		const listed = await controller.run("ticket", { op: "list" });
+		expect(listed.text).toContain("#1 [new] SecretHumanFolderTitle");
+
+		scriptReporter(controller, summaryFile({ evidence: "controller saw SecretHumanFolderTitle" }));
+		expect(await controller.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		expect(controller.ghBody()).toContain("<title>");
+		expect(controller.ghBody()).not.toContain("SecretHumanFolderTitle");
+	});
+
+	test("server-mode controller resolves an explicit repo relative to its own nested folder and labels by folder name", async () => {
+		const base = await boot(CONTROLLER_ENV, { server: true });
+		const mono = makeRepo(base.dir, "mono").main;
+		const appDir = path.join(mono, "packages", "app");
+		const webDir = path.join(mono, "packages", "web");
+		const plainDir = path.join(base.dir, "plain-notes");
+		fs.mkdirSync(appDir, { recursive: true });
+		fs.mkdirSync(webDir, { recursive: true });
+		fs.mkdirSync(plainDir, { recursive: true });
+		const appKey = fs.realpathSync.native(appDir);
+		await base.server!.admin.agents.createTower({
+			id: "sp-nested",
+			place_key: appKey,
+			place_path: appKey,
+			repo_label: "app",
+			controller_terminal_key: "controller:sp-nested",
+		});
+		await base.server!.admin.agents.updateTower("sp-nested", {
+			label: "app",
+			folder: fs.realpathSync.native(mono),
+			space_folder: appKey,
+		});
+		const controller = await boot(
+			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-nested" },
+			{ server: { running: base.server!.running } },
+		);
+
+		// Relative path resolves against the tower's own folder (packages/app), not the repository top (mono), and labels by folder name.
+		expect(await controller.run("ticket", { op: "file", repo: "../web", title: "RelativeSiblingTask", text: "Details" })).toEqual({
+			text: "filed #1",
+		});
+		const webTicket = await base.server!.admin.tickets.get(1);
+		expect(webTicket.ticket.place_key).toBe(fs.realpathSync.native(webDir));
+		expect(webTicket.ticket.place_label).toBe("web");
+
+		const listedWeb = await controller.run("ticket", { op: "list", repo: "../web" });
+		expect(listedWeb.text).toContain("#1 [new] RelativeSiblingTask");
+
+		// Also accepts a plain non-git folder through a symlink, resolved via native realpath and labelled by folder name.
+		const plainLink = path.join(base.dir, "plain-link");
+		fs.symlinkSync(plainDir, plainLink);
+		expect(await controller.run("ticket", { op: "file", repo: plainLink, title: "PlainFolderTask", text: "Details" })).toEqual({
+			text: "filed #2",
+		});
+		const plainTicket = await base.server!.admin.tickets.get(2);
+		expect(plainTicket.ticket.place_key).toBe(fs.realpathSync.native(plainDir));
+		expect(plainTicket.ticket.place_label).toBe("plain-notes");
 	});
 });

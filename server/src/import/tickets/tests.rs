@@ -162,7 +162,7 @@ fn copy_merges_timeline_in_log_id_order_and_preserves_snapshot_fields() {
     .expect("insert log and notes");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy ticket 9");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src)).expect("copy ticket 9");
 
     type TicketSnapshot = (
         String,
@@ -266,7 +266,7 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
     .expect("insert logs and trailing note");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy formatted history");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src)).expect("copy formatted history");
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
     let view = build_ticket_view(&dst, ticket).expect("build ticket view");
@@ -447,7 +447,7 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
         let bad = legacy_db();
         bad.execute_batch(sql).expect(name);
         let dst = target_db();
-        let err = copy(&dst, &bad).expect_err(name);
+        let err = copy(&dst, &bad, &PlaceMap::identity_for_legacy(&bad)).expect_err(name);
         assert!(
             err.contains(expected),
             "{name}: expected {expected:?}, got {err:?}"
@@ -475,7 +475,12 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
         )
         .expect("insert log");
     let dst = target_db();
-    let err = copy(&dst, &max_id_bad).expect_err("max import id");
+    let err = copy(
+        &dst,
+        &max_id_bad,
+        &PlaceMap::identity_for_legacy(&max_id_bad),
+    )
+    .expect_err("max import id");
     assert!(
         err.contains("no safe id or next-id headroom"),
         "max import id: {err}"
@@ -502,7 +507,8 @@ fn copy_preserves_nonempty_legacy_payloads_and_clears_closed_holder() {
     .expect("insert logs with nonempty payloads");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy closed ticket with payloads");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src))
+        .expect("copy closed ticket with payloads");
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
     assert_eq!(ticket.holder, None);
@@ -569,7 +575,8 @@ fn copy_allows_done_ticket_without_holder() {
     .expect("insert logs");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy done ticket without holder");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src))
+        .expect("copy done ticket without holder");
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
     assert_eq!(ticket.state, TicketState::Done);
@@ -592,7 +599,7 @@ fn copy_preserves_valid_relations_and_rejects_invalid_relations() {
     .expect("seed relations");
 
     let dst = target_db();
-    copy(&dst, &src).expect("copy valid relations");
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src)).expect("copy valid relations");
 
     assert_eq!(
         query_all(
@@ -709,7 +716,7 @@ fn copy_preserves_valid_relations_and_rejects_invalid_relations() {
         seed_basic_ticket(&bad, 10, "folder:/sample/east", "new");
         bad.execute_batch(sql).expect(name);
         let dst = target_db();
-        let err = copy(&dst, &bad).expect_err(name);
+        let err = copy(&dst, &bad, &PlaceMap::identity_for_legacy(&bad)).expect_err(name);
         assert!(
             err.contains(expected),
             "{name}: expected {expected:?}, got {err:?}"

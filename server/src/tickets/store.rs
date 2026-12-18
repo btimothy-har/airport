@@ -551,7 +551,8 @@ pub fn create_ticket(
             crate::scratchpad::store::MAX_IMPORT_ID
         )));
     }
-    let place_key = validate_non_empty(&req.place_key, "place_key")?;
+    let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
+        .map_err(StoreError::BadRequest)?;
     let place_label = validate_non_empty(&req.place_label, "place_label")?;
     check_place_access(caller, &place_key)?;
     let title = validate_title(&req.title)?;
@@ -667,12 +668,15 @@ pub fn list_tickets(
     caller: &CallerScope,
     filter: ListTicketsFilter,
 ) -> Result<Vec<ListedTicket>, StoreError> {
-    let places_param: Vec<String> = filter
-        .places
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let mut places_param: Vec<String> = Vec::new();
+    for raw in filter.places {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let place = crate::identifiers::validate_place_key("place", &raw)
+            .map_err(StoreError::BadRequest)?;
+        places_param.push(place);
+    }
     let tower_param = filter
         .tower_id
         .map(|s| s.trim().to_string())

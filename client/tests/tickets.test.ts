@@ -9,8 +9,8 @@ describe("tickets client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "repo-a", place_path: "/tmp/t1" });
-		await human.agents.createTower({ id: "t2", place_key: "repo-b", place_path: "/tmp/t2" });
+		await human.agents.createTower({ id: "t1", place_key: "/work/repo-a", place_path: "/tmp/t1" });
+		await human.agents.createTower({ id: "t2", place_key: "/work/repo-b", place_path: "/tmp/t2" });
 
 		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "ctrl1" });
 		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
@@ -18,14 +18,14 @@ describe("tickets client", () => {
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 
 		const parent = await ctrl.tickets.create({
-			place_key: "repo-a",
+			place_key: "/work/repo-a",
 			place_label: "Repo A",
 			title: "Parent work",
 			body: "Top level",
 			labels: ["client"],
 		});
 		const child = await ctrl.tickets.create({
-			place_key: "repo-a",
+			place_key: "/work/repo-a",
 			place_label: "Repo A",
 			title: "Child work",
 			body: "Details",
@@ -62,7 +62,7 @@ describe("tickets client", () => {
 		expect(claimed.ticket.branch).toBe("feat/x");
 
 		const listed = await human.tickets.list({
-			place: ["repo-a", "repo-b"],
+			place: ["/work/repo-a", "/work/repo-b"],
 			state: ["claimed", "new"],
 			open: true,
 			label: "bug",
@@ -77,9 +77,9 @@ describe("tickets client", () => {
 		expect(released[0]!.state).toBe("ready");
 
 		const places = await human.tickets.listPlaces("controller:t1");
-		expect(places).toEqual([{ key: "repo-a", label: "Repo A" }]);
+		expect(places).toEqual([{ key: "/work/repo-a", label: "Repo A" }]);
 
-		const labels = await ctrl.tickets.listLabels("repo-a");
+		const labels = await ctrl.tickets.listLabels("/work/repo-a");
 		expect(labels.map(l => l.name)).toEqual(["bug", "client", "urgent"]);
 
 		const recoloured = await ctrl.tickets.updateLabelColour("bug", "cyan");
@@ -90,7 +90,7 @@ describe("tickets client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "repo-a", place_path: "/tmp/t1" });
+		await human.agents.createTower({ id: "t1", place_key: "/work/repo-a", place_path: "/tmp/t1" });
 		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 

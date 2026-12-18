@@ -37,14 +37,14 @@ describe("program/board and program/cli server mode", () => {
 		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
 		const parent = await ctrl.tickets.create({
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_label: "alpha",
 			title: "Parent epic",
 			body: "Epic body",
 		});
 		await ctrl.tickets.postUpdate(parent.id, { state: "ready", text: "ready" });
 		const child = await ctrl.tickets.create({
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_label: "alpha",
 			title: "Child task",
 			body: "Child body",
@@ -76,7 +76,7 @@ describe("program/board and program/cli server mode", () => {
 		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
 		const ticket = await ctrl.tickets.create({
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_label: "alpha",
 			title: "CLI board ticket",
 			body: "Body text",
@@ -123,13 +123,13 @@ describe("program/board and program/cli server mode", () => {
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		await ctrl.tickets.create({
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_label: "alpha",
 			title: "Own place ticket",
 			body: "Body",
 		});
 		const other = await admin.tickets.create({
-			place_key: "/other/repo/.git",
+			place_key: "/other/repo",
 			place_label: "beta",
 			title: "Other place ticket",
 			body: "Body",
@@ -145,7 +145,7 @@ describe("program/board and program/cli server mode", () => {
 		const board = JSON.parse(await boardJson(ctx, "sp1", { scope: "tower" })) as Board;
 		const titles = board.queues.flatMap(q => q.rows.map(r => r.title));
 		expect(titles).toEqual(["Own place ticket"]);
-		expect(board.filters[0].choices.map(c => c.id)).toEqual(["tower", `${f.repo}/.git`, "/other/repo/.git", "all"]);
+		expect(board.filters[0].choices.map(c => c.id)).toEqual(["tower", f.repo, "/other/repo", "all"]);
 
 		const allBoard = JSON.parse(await boardJson(ctx, "sp1", { scope: "all" })) as Board;
 		expect(allBoard.queues.flatMap(q => q.rows.map(r => r.title)).sort()).toEqual(["Other place ticket", "Own place ticket"]);
@@ -161,7 +161,7 @@ describe("program/board and program/cli server mode", () => {
 		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
 		const ticket = await ctrl.tickets.create({
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_label: "alpha",
 			title: "Non-AirportError propagation",
 			body: "Body",
@@ -199,7 +199,7 @@ describe("program/board and program/cli server mode", () => {
 		const p2Mint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "f2", terminal_key: "t102" });
 		const pilot1 = createClient({ baseUrl: srv.url, tokenFile: p1Mint.token_file });
 		const pilot2 = createClient({ baseUrl: srv.url, tokenFile: p2Mint.token_file });
-		const placeKey = `${f.repo}/.git`;
+		const placeKey = f.repo;
 		const p1Author = "sp1/f1@t101";
 		const p2Author = "sp1/f2@t102";
 		const ctrlAuthor = "controller:sp1";
@@ -387,5 +387,22 @@ describe("program/board and program/cli server mode", () => {
 		} finally {
 			store.dispose();
 		}
+	});
+
+	test("server-mode board disambiguates duplicate labels using the full folder path rather than its grandparent", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.tickets.create({ place_key: "/work/one/app", place_label: "app", title: "One app", body: "Body" });
+		await admin.tickets.create({ place_key: "/work/two/app", place_label: "app", title: "Two app", body: "Body" });
+
+		const board = JSON.parse(await boardJson(ctx, "sp1", {})) as Board;
+		const scopeTexts = board.filters[0].choices.map(c => c.text);
+		expect(scopeTexts).toContain("app (/work/one/app)");
+		expect(scopeTexts).toContain("app (/work/two/app)");
 	});
 });

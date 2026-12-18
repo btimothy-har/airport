@@ -48,9 +48,8 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
     for (k, v) in pairs {
         match k.as_str() {
             "place" => {
-                let s = v.trim();
-                if !s.is_empty() {
-                    filter.places.push(s.to_string());
+                if !v.trim().is_empty() {
+                    filter.places.push(v);
                 }
             }
             "tower_id" => filter.tower_id = Some(v),

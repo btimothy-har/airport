@@ -2,8 +2,9 @@ import { controllerName } from "../../core/store/tickets/names.ts";
 import { AGENT_TEXT_MARK, OPEN_STATES, TicketError } from "../../core/store/tickets/types.ts";
 import { ScratchpadError } from "../../core/store/scratchpad.ts";
 import { type Context, spaceOf } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Repo, paths, placeOf, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Repo, paths, reposOf } from "../../core/store/store.ts";
 import { listingText, scratchpadText, ticketText } from "../../core/format/text.ts";
+import { serverPlaceOf } from "../server-store.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 
 /** `text` as a model may read it: a shell an omp agent started (`OMPCODE` set) can hand the output on, so it carries the marking the `ticket` tool uses for agents' text. */
@@ -23,7 +24,7 @@ export function shownPlaces<T extends Pick<Repo, "key">>(tower: Tower, places: T
  * repositories, then each place its controller filed into while it has an open ticket.
  */
 export async function towerPlaces(store: ProgramStore, tower: Tower): Promise<Pick<Repo, "key" | "label">[]> {
-	if (store.mode === "server") return [placeOf(tower)];
+	if (store.mode === "server") return [serverPlaceOf(tower)];
 	const places = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
 	return shownPlaces(tower, places, await store.listTickets(tower.space, places.map(repo => repo.key), OPEN_STATES));
 }

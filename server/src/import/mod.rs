@@ -1,8 +1,8 @@
 mod archive;
 mod files;
+mod places;
 mod proof;
 mod tickets;
-
 use crate::scratchpad::store::MAX_IMPORT_ID;
 use crate::store::initialize_import_schema;
 use rusqlite::Connection;
@@ -76,11 +76,12 @@ fn migrate_copy(
     require_tables(&input.scratch, &["entries"])?;
     tickets::refuse_claims(&input.legacy)?;
     let scan = archive::towers(&input.copy_root)?;
+    let place_map = places::PlaceMap::build(&scan.towers, &input.legacy)?;
     let tower_ids: Vec<&str> = scan.towers.iter().map(archive::LegacyTower::id).collect();
-    let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids)?;
+    let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids, &place_map)?;
     let (report, warnings) = publish_verified(&input.target, |tx| {
-        let summary = archive::copy(tx, &input.legacy, &input.scratch, scan)?;
-        tickets::copy(tx, &input.legacy)?;
+        let summary = archive::copy(tx, &input.legacy, &input.scratch, scan, &place_map)?;
+        tickets::copy(tx, &input.legacy, &place_map)?;
         tx.execute_batch(
             "INSERT INTO controller_state (tower_id, log_cursor)
              SELECT id, (SELECT COALESCE(MAX(id), 0) FROM ticket_updates) FROM towers WHERE true
