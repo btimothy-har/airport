@@ -41,9 +41,9 @@ pub struct ReplayPlan {
 }
 
 pub struct Store {
-    pub(crate) conn: Mutex<Connection>,
-    pub(crate) cfg: StoreConfig,
-    pub(crate) home_dir: PathBuf,
+    conn: Mutex<Connection>,
+    cfg: StoreConfig,
+    home_dir: PathBuf,
 }
 
 pub fn now_ms() -> i64 {
@@ -136,6 +136,25 @@ impl Store {
             cfg,
             home_dir: home_dir.to_path_buf(),
         })
+    }
+
+    pub(crate) fn home_dir(&self) -> &Path {
+        &self.home_dir
+    }
+
+    pub(crate) fn config(&self) -> StoreConfig {
+        self.cfg
+    }
+
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::Internal(e.to_string()))?;
+        f(&mut conn)
     }
 
     pub fn list_towers(&self) -> Result<Vec<Tower>, StoreError> {

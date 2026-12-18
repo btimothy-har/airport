@@ -1,0 +1,228 @@
+use crate::auth::store::{self, RevokeOutcome};
+use crate::contract::{
+    AuthIdentity, EventType, MintTokenRequest, ServerEvent, ServerEventData, TokenListResponse,
+    TokenRole, api_error,
+};
+use crate::routes::AppState;
+use crate::store::StoreError;
+use axum::{
+    Json,
+    extract::{FromRequestParts, Path, Query, State, rejection::JsonRejection},
+    http::{
+        HeaderMap, Method, StatusCode,
+        header::{self, HeaderValue},
+        request::Parts,
+    },
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub token_id: String,
+    pub identity: AuthIdentity,
+}
+
+fn map_store_err(err: StoreError) -> Response {
+    crate::routes::map_err(err)
+}
+
+fn forbidden(msg: &str) -> Response {
+    api_error(StatusCode::FORBIDDEN, "forbidden", msg)
+}
+
+fn unauthorized(msg: &str) -> Response {
+    api_error(StatusCode::UNAUTHORIZED, "unauthorized", msg)
+}
+
+fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    for val in headers.get_all(header::COOKIE) {
+        let Ok(raw) = val.to_str() else { continue };
+        for part in raw.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=')
+                && k.trim() == name
+                && !v.trim().is_empty()
+            {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn check_same_origin(headers: &HeaderMap) -> Result<(), Response> {
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+        && sfs.trim() != "same-origin"
+    {
+        return Err(forbidden("cross-site cookie mutation refused"));
+    }
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let host = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if origin.trim() != format!("http://{host}") {
+            return Err(forbidden("cross-origin cookie mutation refused"));
+        }
+    }
+    Ok(())
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        if let Some(auth_hdr) = parts.headers.get(header::AUTHORIZATION) {
+            let raw = auth_hdr
+                .to_str()
+                .ok()
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| unauthorized("invalid bearer token"))?;
+            let found = store::lookup_token(&state.store, raw)
+                .map_err(map_store_err)?
+                .ok_or_else(|| unauthorized("invalid bearer token"))?;
+            return Ok(Self {
+                token_id: found.token_id,
+                identity: found.identity,
+            });
+        }
+        if let Some(cookie_tok) = extract_cookie(&parts.headers, "airport_session") {
+            if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+                check_same_origin(&parts.headers)?;
+            }
+            let found = store::lookup_token(&state.store, &cookie_tok)
+                .map_err(map_store_err)?
+                .ok_or_else(|| unauthorized("invalid session cookie"))?;
+            return Ok(Self {
+                token_id: found.token_id,
+                identity: found.identity,
+            });
+        }
+        Err(unauthorized("authentication required"))
+    }
+}
+
+pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
+    if ev.event_type == EventType::Resync {
+        return true;
+    }
+    match id.role {
+        TokenRole::Human => true,
+        TokenRole::Controller => ev.tower_id.as_deref() == id.tower_id.as_deref(),
+        TokenRole::Pilot => matches!(
+            &ev.data,
+            ServerEventData::DeliveryCreated(d)
+                if ev.tower_id.as_deref() == id.tower_id.as_deref()
+                    && Some(d.terminal_key.as_str()) == id.terminal_key.as_deref()
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AuthQuery {
+    t: Option<String>,
+}
+
+pub async fn auth_cookie(
+    State(state): State<AppState>,
+    method: Method,
+    Query(query): Query<AuthQuery>,
+) -> Response {
+    if method == Method::HEAD {
+        return api_error(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method_not_allowed",
+            "HEAD is not allowed on /auth",
+        );
+    }
+    let Some(raw) = query.t.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return unauthorized("missing token");
+    };
+    let session_raw = match store::exchange_one_time_link(&state.store, raw) {
+        Ok(Some(tok)) => tok,
+        Ok(None) => return unauthorized("invalid or used sign-in link"),
+        Err(err) => return map_store_err(err),
+    };
+    let cookie = format!("airport_session={session_raw}; HttpOnly; SameSite=Strict; Path=/");
+    let mut resp = StatusCode::FOUND.into_response();
+    let h = resp.headers_mut();
+    h.insert(header::LOCATION, HeaderValue::from_static("/"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        h.insert(header::SET_COOKIE, v);
+    }
+    resp
+}
+
+pub async fn auth_me(auth: AuthUser) -> Response {
+    (StatusCode::OK, Json(auth.identity)).into_response()
+}
+
+pub async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(cookie_tok) = extract_cookie(&headers, "airport_session") {
+        if let Err(resp) = check_same_origin(&headers) {
+            return resp;
+        }
+        store::revoke_cookie_session(&state.store, &cookie_tok);
+    }
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static("airport_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+    );
+    resp
+}
+
+pub async fn list_tokens(State(state): State<AppState>, auth: AuthUser) -> Response {
+    if auth.identity.role != TokenRole::Human {
+        return forbidden("human role required");
+    }
+    match store::list_tokens(&state.store) {
+        Ok(tokens) => (StatusCode::OK, Json(TokenListResponse { tokens })).into_response(),
+        Err(err) => map_store_err(err),
+    }
+}
+
+pub async fn mint_token(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    payload: Result<Json<MintTokenRequest>, JsonRejection>,
+) -> Response {
+    if auth.identity.role != TokenRole::Human {
+        return forbidden("human role required");
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match store::mint_token(&state.store, req) {
+        Ok(resp) => (StatusCode::CREATED, Json(resp)).into_response(),
+        Err(err) => map_store_err(err),
+    }
+}
+
+pub async fn revoke_token(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(token_id): Path<String>,
+) -> Response {
+    if auth.identity.role != TokenRole::Human {
+        return forbidden("human role required");
+    }
+    match store::revoke_token(&state.store, &token_id) {
+        Ok(RevokeOutcome::Revoked) => StatusCode::NO_CONTENT.into_response(),
+        Ok(RevokeOutcome::NotFound) => {
+            api_error(StatusCode::NOT_FOUND, "not_found", "token not found")
+        }
+        Ok(RevokeOutcome::BootstrapProtected) => {
+            forbidden("bootstrap human token cannot be revoked via API")
+        }
+        Err(err) => map_store_err(err),
+    }
+}
