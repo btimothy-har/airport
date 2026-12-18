@@ -20,25 +20,19 @@ const UNFOCUSED_KEYS: Record<string, WorkspaceKeyAction> = {
 };
 
 export function resolveWorkspaceKey(e: {
-	key: string; metaKey?: boolean; ctrlKey?: boolean; inField: boolean;
+	key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; inField: boolean;
 }): WorkspaceKeyAction | null {
 	if (e.inField) {
 		if (e.key === "Escape") return "blur";
 		return (e.metaKey || e.ctrlKey) && e.key === "Enter" ? "send" : null;
 	}
+	if (e.metaKey || e.ctrlKey || e.altKey) return null;
 	return UNFOCUSED_KEYS[e.key] ?? null;
 }
 
 export interface AppProps {
 	apiClient?: ReturnType<typeof createApi>;
 	createBus?: typeof createEventBus;
-	initialTab?: TabId;
-	initialStatus?: ConnectionStatus;
-	initialTowers?: Tower[];
-	initialChannels?: Record<string, WorkspaceChannelSummary[]>;
-	initialView?: WorkspaceChannelView | null;
-	initialNotice?: string | null;
-	initialCollapsed?: Set<string>;
 }
 
 const TABS: [TabId, string][] = [
@@ -57,21 +51,19 @@ const STAY_NOTICE = "Kept in inbox: unread messages or an unanswered ask remain.
 
 export function App(props: AppProps = {}) {
 	const client = props.apiClient ?? api;
-	const [tab, setTab] = useState<TabId>(props.initialTab ?? "workspace");
-	const [status, setStatus] = useState<ConnectionStatus>(props.initialStatus ?? "connecting");
-	const [towers, setTowers] = useState<Tower[]>(props.initialTowers ?? []);
-	const [channelsByTower, setChannelsByTower] = useState<Record<string, WorkspaceChannelSummary[]>>(props.initialChannels ?? {});
-	const [collapsed, setCollapsed] = useState<Set<string>>(() => props.initialCollapsed ?? loadCollapsedTowers());
+	const [tab, setTab] = useState<TabId>("workspace");
+	const [status, setStatus] = useState<ConnectionStatus>("connecting");
+	const [towers, setTowers] = useState<Tower[]>([]);
+	const [channelsByTower, setChannelsByTower] = useState<Record<string, WorkspaceChannelSummary[]>>({});
+	const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsedTowers());
 	const [show, setShow] = useState<"inbox" | "archived">("inbox");
-	const [openTarget, setOpenTarget] = useState<{ towerId: string; channelId: number } | null>(() =>
-		props.initialView ? { towerId: props.initialView.tower_id, channelId: props.initialView.id } : null,
-	);
-	const [channelView, setChannelView] = useState<WorkspaceChannelView | null>(props.initialView ?? null);
+	const [openTarget, setOpenTarget] = useState<{ towerId: string; channelId: number } | null>(null);
+	const [channelView, setChannelView] = useState<WorkspaceChannelView | null>(null);
 	const [composingTower, setComposingTower] = useState<string | null>(null);
 	const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
 	const [draft, setDraft] = useState("");
 	const [newSubject, setNewSubject] = useState("");
-	const [notice, setNotice] = useState<string | null>(props.initialNotice ?? null);
+	const [notice, setNotice] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [inFlight, setInFlight] = useState<Set<string>>(() => new Set());
 
@@ -89,15 +81,7 @@ export function App(props: AppProps = {}) {
 		return keys;
 	}, [towers, collapsed, channelsByTower]);
 
-	const totals = useMemo(() => {
-		let waiting = 0, unread = 0;
-		for (const list of Object.values(channelsByTower)) {
-			const c = towerCounts(list);
-			waiting += c.waiting;
-			unread += c.unread;
-		}
-		return { waiting, unread };
-	}, [channelsByTower]);
+	const totals = useMemo(() => towerCounts(Object.values(channelsByTower).flat()), [channelsByTower]);
 
 	const live = useRef({ tab, show, openTarget, channelView, composingTower, towers, highlightedKey, draft, newSubject, inFlight, visibleKeys });
 	live.current = { tab, show, openTarget, channelView, composingTower, towers, highlightedKey, draft, newSubject, inFlight, visibleKeys };
@@ -150,7 +134,7 @@ export function App(props: AppProps = {}) {
 	}
 
 	function markVisibleSeen(view: WorkspaceChannelView | null) {
-		if (!view || typeof document === "undefined" || document.visibilityState !== "visible") return;
+		if (!view || live.current.tab !== "workspace" || typeof document === "undefined" || document.visibilityState !== "visible") return;
 		const ids = view.messages
 			.filter((m) => m.author_kind === "controller" && !m.seen && !seenSentRef.current.has(`${view.tower_id}:${m.id}`))
 			.map((m) => m.id);
@@ -260,7 +244,7 @@ export function App(props: AppProps = {}) {
 		return () => bus.stop();
 	}, []);
 
-	useEffect(() => { markVisibleSeen(channelView); }, [channelView]);
+	useEffect(() => { markVisibleSeen(channelView); }, [channelView, tab]);
 
 	useEffect(() => {
 		if (typeof document === "undefined") return;
@@ -268,8 +252,11 @@ export function App(props: AppProps = {}) {
 		const onKey = (e: KeyboardEvent) => {
 			if (e.defaultPrevented || live.current.tab !== "workspace") return;
 			const active = document.activeElement;
-			const inField = active !== null && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT");
-			const action = resolveWorkspaceKey({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, inField });
+			const tag = active?.tagName;
+			const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+			const inControl = tag === "BUTTON" || tag === "A" || active?.getAttribute("role") === "tab";
+			if (inControl && e.key !== "Escape") return;
+			const action = resolveWorkspaceKey({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, inField });
 			if (!action) return;
 			e.preventDefault();
 			if (action === "blur") (active as HTMLElement | null)?.blur?.();

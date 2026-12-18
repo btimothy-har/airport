@@ -65,7 +65,6 @@ test("archiveChannel posts archive and returns through and stays", async () => {
 
 test.each([
 	["400 flat JSON error", json({ error: "invalid", message: "text too long" }, 400), 400, "invalid", "text too long"],
-	["400 nested JSON error", json({ error: { code: "invalid", message: "text too long" } }, 400), 400, "invalid", "text too long"],
 	["401 non-JSON error", new Response("nope", { status: 401, statusText: "Unauthorized" }), 401, "Unauthorized", "Unauthorized"],
 ])("throws ApiError on %s", async (_label, res, status, code, message) => {
 	const { api } = stubFetch(res);

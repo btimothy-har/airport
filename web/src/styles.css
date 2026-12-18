@@ -72,7 +72,7 @@ a { color: var(--accent); }
 .channel-row.open, .channel-row.open:hover { background: var(--selected); }
 .channel-row.highlighted { outline: 2px solid var(--accent); outline-offset: -2px; }
 .channel-row-body { flex: 1; min-width: 0; display: grid; gap: .2rem; }
-.channel-top, .channel-tags, .message-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.channel-top, .channel-tags, .message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .channel-top { justify-content: space-between; }
 
 .message {

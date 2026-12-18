@@ -101,9 +101,8 @@ export function createEventBus(opts: EventBusOptions) {
 			if (!running || !leader || ac.signal.aborted) return;
 			if (res.status === 401) {
 				unauthorized = true;
-				clearInterval(heartbeatT); heartbeatT = undefined;
+				stepDown();
 				setStatus("unauthorized");
-				beat();
 				return;
 			}
 			if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -165,6 +164,7 @@ export function createEventBus(opts: EventBusOptions) {
 			opts.onResync();
 		} else if (msg.kind === "resign" && !leader && !unauthorized) {
 			if (msg.lastId != null) lastId = msg.lastId;
+			else wasDropped = true;
 			clearTimeout(leaderT); leaderT = undefined;
 			post({ kind: "hello", from: tabId });
 			armElection(electionMs);

@@ -89,13 +89,14 @@ describe("createEventBus", () => {
 
 		bus.start();
 		await waitFor(() => statuses.includes("connected"));
-		first.push(frame(sampleEvent(3)));
+		const raw3 = frame(sampleEvent(3)).replace(/\n/g, "\r\n");
+		first.push(raw3.slice(0, 15));
+		first.push(raw3.slice(15));
 		await waitFor(() => events.length === 1);
 		first.close();
 		await waitFor(() => resyncs === 1 && statuses.at(-1) === "connected");
 		second.push(frame(sampleEvent(4)));
 		await waitFor(() => events.length === 2);
-
 		expect(statuses).toEqual(["connecting", "connected", "reconnecting", "connected"]);
 		expect(lastIds).toEqual([null, "3", "3"]);
 		expect(events.map((e) => e.id)).toEqual([3, 4]);
@@ -113,6 +114,7 @@ describe("createEventBus", () => {
 		await delay(60);
 		expect(statuses).toEqual(["connecting", "unauthorized"]);
 		expect(fetches).toBe(1);
+		expect(bus.isLeader()).toBe(false);
 		bus.stop();
 	});
 

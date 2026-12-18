@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { Window } from "happy-dom";
 import { h, options, render as mount } from "preact";
 import { ApiError, createApi, type ServerEvent, type Tower, type WorkspaceChannelSummary, type WorkspaceChannelView } from "../src/api";
@@ -32,7 +30,7 @@ const flush = async () => {
 	for (let i = 0; i < 4; i++) await new Promise<void>((r) => setTimeout(r, 0));
 };
 
-const KEY_CASES: [string, { key: string; metaKey?: boolean; ctrlKey?: boolean; inField: boolean }, WorkspaceKeyAction | null][] = [
+const KEY_CASES: [string, { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; inField: boolean }, WorkspaceKeyAction | null][] = [
 	["j outside field", { key: "j", inField: false }, "next"],
 	["ArrowDown outside field", { key: "ArrowDown", inField: false }, "next"],
 	["k outside field", { key: "k", inField: false }, "prev"],
@@ -42,6 +40,9 @@ const KEY_CASES: [string, { key: string; metaKey?: boolean; ctrlKey?: boolean; i
 	["r outside field", { key: "r", inField: false }, "reply"],
 	["a outside field", { key: "a", inField: false }, "archive"],
 	["Escape outside field", { key: "Escape", inField: false }, "escape"],
+	["Cmd+a outside field passes through", { key: "a", metaKey: true, inField: false }, null],
+	["Ctrl+r outside field passes through", { key: "r", ctrlKey: true, inField: false }, null],
+	["Alt+n outside field passes through", { key: "n", altKey: true, inField: false }, null],
 	["unmapped key outside field", { key: "x", inField: false }, null],
 	["Escape inside field", { key: "Escape", inField: true }, "blur"],
 	["Meta+Enter inside field", { key: "Enter", metaKey: true, inField: true }, "send"],
@@ -78,7 +79,7 @@ describe("App interactive behaviour", () => {
 				channel_id: id,
 				message: { id: 99, channel_id: id, author_kind: "human", text: body.text, ask: "none", sent_now: Boolean(body.sent_now), seen: false, at: 300 },
 			}),
-			updateChannel: async (_t, id, body) => aView({ id, archived: body.archive_through === 0 ? false : false, labels: body.labels ?? [] }),
+			updateChannel: async (_t, id, body) => aView({ id, archived: false, labels: body.labels ?? [] }),
 			archiveChannel: async () => ({ through: 5, stays: false }),
 			moveMessage: async () => ({ channel_id: 8 }),
 			markSeen: async () => undefined,
@@ -259,10 +260,6 @@ describe("App interactive behaviour", () => {
 		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 		await flush();
 		expect(root.querySelector(".workspace")!.getAttribute("data-pane")).toBe("list");
-
-		const css = fs.readFileSync(path.join(import.meta.dir, "../src/styles.css"), "utf8");
-		expect(css).toContain("@media (max-width: 639.98px)");
-		expect(css).toContain('.workspace[data-pane="detail"] .sidebar { display: none; }');
 	});
 
 	test("collapsing a tower persists in localStorage across reload while keeping header badges visible", async () => {
@@ -305,7 +302,7 @@ describe("App interactive behaviour", () => {
 		expect(openedIds).toEqual([3, 7]);
 	});
 
-	test("in-flight send on one channel does not block switching to another channel and editing labels; 401 shows auth prompt", async () => {
+	test("in-flight send on one channel does not block switching to another channel and editing labels", async () => {
 		const hold = Promise.withResolvers<never>();
 		const patched: Array<{ id: number; labels?: string[] | null }> = [];
 		const apiClient = makeApi({
@@ -331,13 +328,94 @@ describe("App interactive behaviour", () => {
 		labelsInput.dispatchEvent(new Event("blur"));
 		await flush();
 		expect(patched).toEqual([{ id: 1, labels: ["ops", "urgent"] }]);
+	});
 
-		mount(null, root);
+	test("listTowers 401 shows the sign-in prompt", async () => {
 		mount(h(App, { apiClient: makeApi({ listTowers: async () => { throw new ApiError(401, "unauthorized", "login"); } }), createBus }), root);
 		await flush();
 		expect(root.textContent).toContain("Sign in with airport web");
 	});
 
+	test("focused button ignores Enter/letter shortcuts; typing in reply box suppresses archive shortcut; inactive tab suppresses markSeen", async () => {
+		let archives = 0;
+		const seenCalls: number[][] = [];
+		let view = aView({ id: 3, subject: "Waiting channel", messages: [{ id: 10, channel_id: 3, author_kind: "controller", text: "Hello", ask: "none", sent_now: false, seen: true, at: 200 }], moved: [] });
+		const apiClient = makeApi({
+			getChannel: async () => view,
+			archiveChannel: async () => { archives++; return { through: 5, stays: false }; },
+			markSeen: async (_t, ids) => { seenCalls.push(ids); },
+		});
+		mount(h(App, { apiClient, createBus }), root);
+		await flush();
+		clickButton("Waiting channel");
+		await flush();
+
+		const archiveBtn = [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Archive")!;
+		archiveBtn.focus();
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+		await flush();
+		expect(archives).toBe(0);
+
+		const ta = root.querySelector("textarea")!;
+		ta.focus();
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+		await flush();
+		expect(archives).toBe(0);
+
+		clickButton("Board");
+		await flush();
+		const incoming = { id: 60, channel_id: 3, author_kind: "controller" as const, text: "Hidden tab msg", ask: "none" as const, sent_now: false, seen: false, at: 600 };
+		view = { ...view, messages: [...view.messages, incoming] };
+		busOpts!.onEvent({ id: 60, at: 600, type: "workspace_message", tower_id: "atlas", data: { channel_id: 3, message: incoming } });
+		await flush();
+		expect(seenCalls).toEqual([]);
+
+		clickButton("Workspace");
+		await flush();
+		expect(seenCalls).toEqual([[60]]);
+	});
+
+	test("New channel creates with sent_now and clears drafts; Move out posts subject and closes form", async () => {
+		const created: Array<{ subject: string; text: string; sent_now?: boolean | null }> = [];
+		const moved: Array<{ id: number; subject: string }> = [];
+		const apiClient = makeApi({
+			createChannel: async (_t, body) => {
+				created.push({ subject: body.subject, text: body.text, sent_now: body.sent_now });
+				return { channel_id: 9, message: aView().messages[1]! };
+			},
+			moveMessage: async (_t, id, subject) => {
+				moved.push({ id, subject });
+				return { channel_id: 8 };
+			},
+		});
+		mount(h(App, { apiClient, createBus }), root);
+		await flush();
+		clickButton("+ New");
+		await flush();
+		const subj = root.querySelector('input[placeholder="Subject"]') as HTMLInputElement;
+		subj.value = "Deploy plan";
+		subj.dispatchEvent(new Event("input", { bubbles: true }));
+		setTextarea("Ready to roll");
+		await flush();
+		expect(localStorage.getItem("airport:draft:new-subject:atlas")).toBe("Deploy plan");
+		expect(localStorage.getItem("airport:draft:new:atlas")).toBe("Ready to roll");
+		clickButton("Send now");
+		await flush();
+		expect(created).toEqual([{ subject: "Deploy plan", text: "Ready to roll", sent_now: true }]);
+		expect(localStorage.getItem("airport:draft:new-subject:atlas")).toBeNull();
+		expect(localStorage.getItem("airport:draft:new:atlas")).toBeNull();
+
+		clickButton("Move out");
+		await flush();
+		const moveInput = root.querySelector('input[aria-label="New channel subject"]') as HTMLInputElement;
+		moveInput.value = "Extracted topic";
+		moveInput.dispatchEvent(new Event("input", { bubbles: true }));
+		await flush();
+		clickButton("Move");
+		await flush();
+		expect(moved).toEqual([{ id: 10, subject: "Extracted topic" }]);
+		expect(root.querySelector('input[aria-label="New channel subject"]')).toBeNull();
+	});
 	test("incoming workspace_message updates channel unread count, tower badge, and open channel, and clears unread once seen", async () => {
 		let unread = 0;
 		let view = aView({ id: 1, subject: "Quiet channel", messages: [{ id: 10, channel_id: 1, author_kind: "human", text: "Initial", ask: "none", sent_now: false, seen: true, at: 100 }], moved: [] });

@@ -30,16 +30,9 @@ export class ApiError extends Error {
 async function parseError(res: Response): Promise<ApiError> {
 	const fallback = res.statusText || String(res.status);
 	try {
-		const data = (await res.json()) as { error?: string | { code?: string; message?: string }; message?: string };
+		const data = (await res.json()) as Partial<ErrorResponse>;
 		if (typeof data?.error === "string") {
 			return new ApiError(res.status, data.error, typeof data.message === "string" ? data.message : fallback);
-		}
-		if (data?.error && typeof data.error === "object") {
-			return new ApiError(
-				res.status,
-				typeof data.error.code === "string" ? data.error.code : fallback,
-				typeof data.error.message === "string" ? data.error.message : fallback,
-			);
 		}
 	} catch {
 		// Non-JSON error body falls back to statusText.

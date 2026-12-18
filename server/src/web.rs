@@ -7,35 +7,38 @@ use axum::{
 #[cfg(feature = "embed-web")]
 #[derive(rust_embed::Embed)]
 #[folder = "../web/dist"]
+#[allow_missing = true]
 struct Assets;
 
 #[cfg(feature = "embed-web")]
 fn response_for(path: &str, data: std::borrow::Cow<'static, [u8]>, immutable: bool) -> Response {
     use axum::http::{HeaderValue, header};
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
     let ct = if path == "index.html" {
-        "text/html; charset=utf-8".to_string()
+        HeaderValue::from_static("text/html; charset=utf-8")
     } else {
-        mime.essence_str().to_string()
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        HeaderValue::from_str(mime.essence_str())
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"))
     };
-    let cache = if immutable {
+    let cache = HeaderValue::from_static(if immutable {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
-    };
-    let mut res = (StatusCode::OK, data.into_owned()).into_response();
-    if let Ok(v) = HeaderValue::from_str(&ct) {
-        res.headers_mut().insert(header::CONTENT_TYPE, v);
-    }
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    res
+    });
+    (
+        [(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, cache)],
+        data,
+    )
+        .into_response()
 }
 
-pub async fn serve_web(uri: Uri) -> Response {
+pub async fn serve_web(method: axum::http::Method, uri: Uri) -> Response {
     let raw = uri.path();
     if raw == "/api" || raw.starts_with("/api/") {
         return api_error(StatusCode::NOT_FOUND, "not_found", "not found");
+    }
+    if method != axum::http::Method::GET && method != axum::http::Method::HEAD {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
 
     #[cfg(feature = "embed-web")]
@@ -45,6 +48,9 @@ pub async fn serve_web(uri: Uri) -> Response {
             && let Some(file) = Assets::get(path)
         {
             return response_for(path, file.data, path.starts_with("assets/"));
+        }
+        if path.starts_with("assets/") {
+            return StatusCode::NOT_FOUND.into_response();
         }
         if let Some(index) = Assets::get("index.html") {
             return response_for("index.html", index.data, false);
@@ -132,6 +138,10 @@ mod tests {
                 res.headers().get(header::CONTENT_TYPE).unwrap(),
                 "text/html; charset=utf-8"
             );
+            assert_eq!(
+                res.headers().get(header::CACHE_CONTROL).unwrap(),
+                "no-cache"
+            );
             let html =
                 String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
                     .unwrap();
@@ -152,9 +162,35 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/javascript"
+        );
+        assert_eq!(
             res.headers().get(header::CACHE_CONTROL).unwrap(),
             "public, max-age=31536000, immutable"
         );
+
+        let missing_asset = test_router()
+            .oneshot(
+                Request::get("/assets/missing.js")
+                    .header("host", "127.0.0.1:7420")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_asset.status(), StatusCode::NOT_FOUND);
+
+        let bad_method = test_router()
+            .oneshot(
+                Request::post("/workspace/1")
+                    .header("host", "127.0.0.1:7420")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_method.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[cfg(not(feature = "embed-web"))]
