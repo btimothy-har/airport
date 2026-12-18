@@ -546,7 +546,7 @@ mod tests {
     use super::*;
     use crate::store::StoreConfig;
     use crate::tickets::contract::AssignTicketRequest;
-    use crate::tickets::metadata::record_assignment;
+    use crate::tickets::metadata::{record_assignment, withdraw_assignment};
     use crate::tickets::store::get_ticket;
     use std::{
         fs,
@@ -804,5 +804,130 @@ mod tests {
             env.update(&controller, 3, TicketState::Ready, None),
             ErrKind::Conflict,
         );
+    }
+
+    #[test]
+    fn controller_can_assign_withdraw_and_close_archived_done_ticket_from_absent_tower() {
+        let env = TempStore::new("archived-absent-tower");
+        env.seed(
+            20,
+            "done",
+            Some("old/fern@seat9"),
+            Some(ARCHIVED_HOLDER_FLIGHT),
+            None,
+            None,
+        );
+        env.seed(
+            21,
+            "done",
+            Some("controller:old"),
+            Some(ARCHIVED_HOLDER_FLIGHT),
+            None,
+            None,
+        );
+        let controller = controller_west();
+        crate::auth::store::mint_token(
+            &env.store,
+            crate::auth::contract::MintTokenRequest {
+                role: TokenRole::Pilot,
+                tower_id: Some("west".into()),
+                flight_id: Some("fern".into()),
+                terminal_key: Some("seat1".into()),
+            },
+        )
+        .expect("register pilot terminal");
+
+        let assigned = record_assignment(
+            &env.store,
+            &env.events_tx,
+            &controller,
+            20,
+            AssignTicketRequest {
+                terminal_key: "seat1".into(),
+                sent_back: None,
+                text: Some("take over".into()),
+                seen_holder: Some("old/fern@seat9".into()),
+            },
+            false,
+        )
+        .expect("assign archived done ticket from absent tower");
+        assert!(assigned.recorded);
+        assert_eq!(assigned.ticket.assigned_to.as_deref(), Some("seat1"));
+
+        let withdrawn = withdraw_assignment(&env.store, &env.events_tx, &controller, 20)
+            .expect("withdraw archived done ticket from absent tower");
+        assert_eq!(withdrawn.assigned_to, None);
+
+        for id in [20, 21] {
+            let closed = env
+                .update(
+                    &controller,
+                    id,
+                    TicketState::Closed,
+                    Some(CloseReason::Completed),
+                )
+                .expect("close archived done ticket from absent tower");
+            assert_eq!(closed.ticket.state, TicketState::Closed);
+        }
+    }
+
+    #[test]
+    fn other_tower_guard_still_blocks_non_archived_tickets() {
+        let env = TempStore::new("other-tower-ordinary");
+        env.seed(
+            30,
+            "done",
+            Some("old/fern@seat9"),
+            Some("old\0fern"),
+            None,
+            None,
+        );
+        env.seed(31, "done", Some("controller:old"), None, None, None);
+        let controller = controller_west();
+        crate::auth::store::mint_token(
+            &env.store,
+            crate::auth::contract::MintTokenRequest {
+                role: TokenRole::Pilot,
+                tower_id: Some("west".into()),
+                flight_id: Some("fern".into()),
+                terminal_key: Some("seat1".into()),
+            },
+        )
+        .expect("register pilot terminal");
+
+        for (id, holder) in [(30, "old/fern@seat9"), (31, "controller:old")] {
+            assert_err(
+                "assign other-tower ticket",
+                record_assignment(
+                    &env.store,
+                    &env.events_tx,
+                    &controller,
+                    id,
+                    AssignTicketRequest {
+                        terminal_key: "seat1".into(),
+                        sent_back: None,
+                        text: None,
+                        seen_holder: Some(holder.into()),
+                    },
+                    false,
+                ),
+                ErrKind::Forbidden,
+            );
+            assert_err(
+                "withdraw other-tower ticket",
+                withdraw_assignment(&env.store, &env.events_tx, &controller, id),
+                ErrKind::Forbidden,
+            );
+            assert_err(
+                "close other-tower ticket",
+                env.update(
+                    &controller,
+                    id,
+                    TicketState::Closed,
+                    Some(CloseReason::Completed),
+                ),
+                ErrKind::Forbidden,
+            );
+        }
     }
 }

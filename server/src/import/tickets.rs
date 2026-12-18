@@ -200,8 +200,17 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
                 "invalid ticket #{id}: required text field is empty"
             ));
         }
-        if holder.as_deref().is_some_and(str::is_empty) {
+        if holder.as_deref().is_some_and(|h| h.trim().is_empty()) {
             return Err(format!("invalid ticket #{id}: empty holder"));
+        }
+        if matches!(state, TicketState::New | TicketState::Ready) && holder.is_some() {
+            return Err(format!(
+                "invalid ticket #{id}: {} ticket cannot have a holder",
+                state_to_str(state)
+            ));
+        }
+        if state == TicketState::Done && holder.is_none() {
+            return Err(format!("invalid ticket #{id}: done ticket missing holder"));
         }
         out.push(LegacyTicket {
             id,
@@ -503,6 +512,7 @@ fn copy_history(
         }
 
         let mut state = TicketState::New;
+        let mut last_closed_as = None;
         let mut next_note = 0;
 
         for entry in &logs {
@@ -510,22 +520,43 @@ fn copy_history(
                 insert_note_update(tx, ticket.id, state, &notes[next_note])?;
                 next_note += 1;
             }
-            let (next_state, caption, closed_as) = project_log_entry(entry, state)?;
-            state = next_state;
+            let projected = project_log_entry(entry, state)?;
+            state = projected.state;
+            if state != TicketState::Closed {
+                last_closed_as = None;
+            } else if projected.closed_as.is_some() {
+                last_closed_as = projected.closed_as;
+            }
             insert_update_tx(
                 tx,
                 NewUpdate {
                     ticket_id: ticket.id,
                     state,
-                    author: &entry.author,
-                    text: &caption,
+                    author: &projected.author,
+                    text: &projected.caption,
                     branch: None,
                     pull: None,
-                    closed_as,
+                    closed_as: projected.closed_as,
                     at: entry.at,
                 },
             )
             .map_err(|e| format_store_err("insert log update", ticket.id, e))?;
+        }
+        if state != ticket.state {
+            return Err(format!(
+                "invalid ticket #{}: history ends {} but ticket is {}",
+                ticket.id,
+                state_to_str(state),
+                state_to_str(ticket.state)
+            ));
+        }
+        if last_closed_as != ticket.closed_as {
+            return Err(format!(
+                "invalid ticket #{}: history ends closed ({}) but ticket is closed ({})",
+                ticket.id,
+                last_closed_as.map_or("none", close_to_str),
+                ticket.closed_as.map_or("none", close_to_str)
+            ));
         }
         for note in &notes[next_note..] {
             insert_note_update(tx, ticket.id, state, note)?;
@@ -557,10 +588,17 @@ fn insert_note_update(
     Ok(())
 }
 
+struct ProjectedLog {
+    state: TicketState,
+    author: String,
+    caption: String,
+    closed_as: Option<CloseReason>,
+}
+
 fn project_log_entry(
     entry: &LegacyLog,
     current_state: TicketState,
-) -> Result<(TicketState, String, Option<CloseReason>), String> {
+) -> Result<ProjectedLog, String> {
     let mut closed_as = None;
     let state = match entry.kind.as_str() {
         "filed" => TicketState::New,
@@ -584,16 +622,44 @@ fn project_log_entry(
             ));
         }
     };
-    let mut caption = if matches!(entry.kind.as_str(), "given" | "sent back") {
-        format!("{} to {}", entry.kind, entry.author)
-    } else {
-        entry.kind.clone()
+    let (author, caption) = match entry.kind.as_str() {
+        "filed" | "promoted" | "claimed" | "done" => (entry.author.clone(), entry.text.clone()),
+        "closed" => (entry.author.clone(), String::new()),
+        "given" | "sent back" => {
+            let space = entry
+                .author
+                .split_once('/')
+                .map(|(space, _)| space)
+                .filter(|space| !space.trim().is_empty())
+                .ok_or_else(|| {
+                    format!(
+                        "invalid log #{} on ticket #{}: {} recipient missing space prefix",
+                        entry.id, entry.ticket_id, entry.kind
+                    )
+                })?;
+            let mut caption = format!("{} to {}", entry.kind, entry.author);
+            if !entry.text.is_empty() {
+                caption.push_str(": ");
+                caption.push_str(&entry.text);
+            }
+            (format!("controller:{space}"), caption)
+        }
+        "released" | "let go" => {
+            let mut caption = entry.kind.clone();
+            if !entry.text.is_empty() {
+                caption.push_str(": ");
+                caption.push_str(&entry.text);
+            }
+            (entry.author.clone(), caption)
+        }
+        _ => unreachable!("validated above"),
     };
-    if !entry.text.is_empty() {
-        caption.push_str(": ");
-        caption.push_str(&entry.text);
-    }
-    Ok((state, caption, closed_as))
+    Ok(ProjectedLog {
+        state,
+        author,
+        caption,
+        closed_as,
+    })
 }
 
 fn format_store_err(op: &str, ticket_id: i64, err: StoreError) -> String {

@@ -1,5 +1,6 @@
 use super::archive::ImportSummary;
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -99,14 +100,67 @@ const METRICS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+#[derive(Clone, Copy)]
+enum PairKind {
+    IntInt,
+    IntText,
+}
+
+const FINGERPRINTS: &[(&str, PairKind, &str, &str)] = &[
+    (
+        "ticket updates by ticket",
+        PairKind::IntInt,
+        "SELECT ticket, count(*) FROM (SELECT ticket FROM notes UNION ALL SELECT ticket FROM log) GROUP BY ticket ORDER BY ticket ASC",
+        "SELECT ticket_id, count(*) FROM ticket_updates GROUP BY ticket_id ORDER BY ticket_id ASC",
+    ),
+    (
+        "ticket labels by ticket",
+        PairKind::IntInt,
+        "SELECT ticket, count(*) FROM tagged GROUP BY ticket ORDER BY ticket ASC",
+        "SELECT ticket_id, count(*) FROM ticket_labels GROUP BY ticket_id ORDER BY ticket_id ASC",
+    ),
+    (
+        "ticket waits by ticket",
+        PairKind::IntInt,
+        "SELECT ticket, count(*) FROM waits GROUP BY ticket ORDER BY ticket ASC",
+        "SELECT ticket_id, count(*) FROM ticket_waits GROUP BY ticket_id ORDER BY ticket_id ASC",
+    ),
+    (
+        "ticket label pairs",
+        PairKind::IntText,
+        "SELECT ticket, label FROM tagged ORDER BY ticket ASC, label COLLATE BINARY ASC",
+        "SELECT ticket_id, label FROM ticket_labels ORDER BY ticket_id ASC, label COLLATE BINARY ASC",
+    ),
+    (
+        "ticket wait pairs",
+        PairKind::IntInt,
+        "SELECT ticket, waitsFor FROM waits ORDER BY ticket ASC, waitsFor ASC",
+        "SELECT ticket_id, waits_for FROM ticket_waits ORDER BY ticket_id ASC, waits_for ASC",
+    ),
+    (
+        "ticket parent pairs",
+        PairKind::IntInt,
+        "SELECT id, parent FROM tickets WHERE parent IS NOT NULL ORDER BY id ASC, parent ASC",
+        "SELECT id, parent FROM tickets WHERE parent IS NOT NULL ORDER BY id ASC, parent ASC",
+    ),
+];
+
 struct Metric {
     name: &'static str,
     query: &'static str,
     old: Option<i64>,
 }
 
+struct Fingerprint {
+    name: &'static str,
+    kind: PairKind,
+    query: &'static str,
+    old: [u8; 32],
+}
+
 pub(super) struct Expected {
     rows: Vec<Metric>,
+    fingerprints: Vec<Fingerprint>,
     active_plans: i64,
     held_plans: i64,
 }
@@ -114,6 +168,40 @@ pub(super) struct Expected {
 fn measure(conn: &Connection, name: &str, query: &str) -> Result<Option<i64>, String> {
     conn.query_row(&format!("SELECT {query}"), [], |row| row.get(0))
         .map_err(|_| format!("cannot measure {name}: invalid database schema or record"))
+}
+
+fn fingerprint_pairs(
+    conn: &Connection,
+    name: &str,
+    kind: PairKind,
+    query: &str,
+) -> Result<[u8; 32], String> {
+    let err = |_| format!("cannot measure {name}: invalid database schema or record");
+    let mut stmt = conn.prepare(query).map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"airport-import-proof-v1\0");
+    hasher.update((name.len() as u64).to_be_bytes());
+    hasher.update(name.as_bytes());
+    let mut count: u64 = 0;
+    while let Some(row) = rows.next().map_err(err)? {
+        let first: i64 = row.get(0).map_err(err)?;
+        hasher.update(first.to_be_bytes());
+        match kind {
+            PairKind::IntInt => {
+                let second: i64 = row.get(1).map_err(err)?;
+                hasher.update(second.to_be_bytes());
+            }
+            PairKind::IntText => {
+                let second: String = row.get(1).map_err(err)?;
+                hasher.update((second.len() as u64).to_be_bytes());
+                hasher.update(second.as_bytes());
+            }
+        }
+        count += 1;
+    }
+    hasher.update(count.to_be_bytes());
+    Ok(hasher.finalize().into())
 }
 
 fn count_imported_watches(legacy: &Connection, tower_ids: &HashSet<&str>) -> Result<i64, String> {
@@ -166,6 +254,15 @@ pub(super) fn expected(
             old: measure(conn, name, source)?,
         });
     }
+    let mut fingerprints = Vec::with_capacity(FINGERPRINTS.len());
+    for &(name, kind, source, query) in FINGERPRINTS {
+        fingerprints.push(Fingerprint {
+            name,
+            kind,
+            query,
+            old: fingerprint_pairs(legacy, name, kind, source)?,
+        });
+    }
     let plan_count = |state| {
         legacy
             .query_row(
@@ -177,6 +274,7 @@ pub(super) fn expected(
     };
     Ok(Expected {
         rows,
+        fingerprints,
         active_plans: plan_count("active")?,
         held_plans: plan_count("held")?,
     })
@@ -200,6 +298,12 @@ pub(super) fn verify(
             ));
         }
         writeln!(report, "{}\t{old}\t{new}", row.name).unwrap();
+    }
+    for check in &expected.fingerprints {
+        let actual = fingerprint_pairs(conn, check.name, check.kind, check.query)?;
+        if actual != check.old {
+            return Err(format!("proof mismatch for {}", check.name));
+        }
     }
     let mut integrity = conn
         .prepare("PRAGMA integrity_check")
@@ -261,6 +365,7 @@ mod tests {
     fn expected_rows(rows: Vec<Metric>) -> Expected {
         Expected {
             rows,
+            fingerprints: Vec::new(),
             active_plans: 0,
             held_plans: 0,
         }
@@ -394,11 +499,11 @@ mod tests {
             .execute_batch(
                 "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
                  CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
-                 CREATE TABLE notes (id INTEGER PRIMARY KEY);
-                 CREATE TABLE log (id INTEGER PRIMARY KEY);
+                 CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER);
+                 CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER);
                  CREATE TABLE labels (name TEXT PRIMARY KEY);
                  CREATE TABLE tagged (ticket INTEGER, label TEXT);
-                 CREATE TABLE waits (ticket INTEGER, on_ticket INTEGER);
+                 CREATE TABLE waits (ticket INTEGER, waitsFor INTEGER);
                  CREATE TABLE flight_plans (id INTEGER PRIMARY KEY, state TEXT);
                  INSERT INTO controllers (space, watch) VALUES
                    ('west', 30),
@@ -471,6 +576,220 @@ mod tests {
                 r#""unowned_plans":[],"malformed_watches":[],"skipped_tower_directories":[]}"#
             ))
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn legacy_db(sql: &str) -> (Connection, Connection) {
+        let legacy = Connection::open_in_memory().unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
+                 CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
+                 CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER);
+                 CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER);
+                 CREATE TABLE labels (name TEXT PRIMARY KEY);
+                 CREATE TABLE tagged (ticket INTEGER, label TEXT);
+                 CREATE TABLE waits (ticket INTEGER, waitsFor INTEGER);
+                 CREATE TABLE flight_plans (id INTEGER PRIMARY KEY, state TEXT);",
+            )
+            .unwrap();
+        legacy.execute_batch(sql).unwrap();
+        let scratch = Connection::open_in_memory().unwrap();
+        scratch
+            .execute_batch("CREATE TABLE entries (id INTEGER PRIMARY KEY, struck INTEGER);")
+            .unwrap();
+        (legacy, scratch)
+    }
+
+    fn seed_staged_base(tx: &Connection, ids: &[i64]) {
+        for &id in ids {
+            insert_ticket(tx, id);
+        }
+    }
+
+    #[test]
+    fn matching_totals_with_differing_per_ticket_details_fail_prepublication_without_raw_data_leakage()
+     {
+        type Seed = fn(&Connection);
+        let cases: Vec<(&str, &str, Seed, &str, &[&str])> = vec![
+            (
+                "ticket updates redistributed across tickets",
+                "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
+                 INSERT INTO log (id, ticket) VALUES (1, 1), (2, 2);
+                 INSERT INTO notes (id, ticket) VALUES (1, 1);",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2]);
+                    tx.execute_batch(
+                        "INSERT INTO ticket_updates (ticket_id, state, author, text, at) VALUES
+                           (1, 'new', 'human', 'secret-update-a', 1),
+                           (2, 'new', 'human', 'secret-update-b', 1),
+                           (2, 'new', 'human', 'secret-update-c', 2);",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket updates by ticket",
+                &["secret-update-a", "secret-update-b", "secret-update-c"],
+            ),
+            (
+                "ticket labels redistributed across tickets",
+                "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
+                 INSERT INTO labels (name) VALUES ('urgent-secret'), ('ops-secret');
+                 INSERT INTO tagged (ticket, label) VALUES (1, 'urgent-secret'), (2, 'ops-secret');",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2]);
+                    tx.execute_batch(
+                        "INSERT INTO labels (name, colour) VALUES ('urgent-secret', 'red'), ('ops-secret', 'blue');
+                         INSERT INTO ticket_labels (ticket_id, label) VALUES (1, 'urgent-secret'), (1, 'ops-secret');",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket labels by ticket",
+                &["urgent-secret", "ops-secret"],
+            ),
+            (
+                "ticket labels swapped with equal per-ticket counts",
+                "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
+                 INSERT INTO labels (name) VALUES ('urgent-secret'), ('ops-secret');
+                 INSERT INTO tagged (ticket, label) VALUES (1, 'urgent-secret'), (2, 'ops-secret');",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2]);
+                    tx.execute_batch(
+                        "INSERT INTO labels (name, colour) VALUES ('urgent-secret', 'red'), ('ops-secret', 'blue');
+                         INSERT INTO ticket_labels (ticket_id, label) VALUES (1, 'ops-secret'), (2, 'urgent-secret');",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket label pairs",
+                &["urgent-secret", "ops-secret"],
+            ),
+            (
+                "ticket label boundary shift with equal concatenation",
+                "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
+                 INSERT INTO labels (name) VALUES ('x2'), ('y');
+                 INSERT INTO tagged (ticket, label) VALUES (1, 'x2'), (2, 'y');",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2]);
+                    tx.execute_batch(
+                        "INSERT INTO labels (name, colour) VALUES ('x', 'red'), ('2y', 'blue');
+                         INSERT INTO ticket_labels (ticket_id, label) VALUES (1, 'x'), (2, '2y');",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket label pairs",
+                &["x2", "2y"],
+            ),
+            (
+                "ticket waits redistributed across tickets",
+                "INSERT INTO tickets (id, state, parent) VALUES
+                   (1, 'new', NULL), (2, 'new', NULL), (3, 'new', NULL), (4, 'new', NULL);
+                 INSERT INTO waits (ticket, waitsFor) VALUES (1, 3), (2, 4);",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2, 3, 4]);
+                    tx.execute_batch(
+                        "INSERT INTO ticket_waits (ticket_id, waits_for) VALUES (1, 3), (1, 4);",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket waits by ticket",
+                &[],
+            ),
+            (
+                "ticket waits swapped with equal per-ticket counts",
+                "INSERT INTO tickets (id, state, parent) VALUES
+                   (1, 'new', NULL), (2, 'new', NULL), (3, 'new', NULL), (4, 'new', NULL);
+                 INSERT INTO waits (ticket, waitsFor) VALUES (1, 3), (2, 4);",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2, 3, 4]);
+                    tx.execute_batch(
+                        "INSERT INTO ticket_waits (ticket_id, waits_for) VALUES (1, 4), (2, 3);",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket wait pairs",
+                &[],
+            ),
+            (
+                "ticket parents swapped across tickets",
+                "INSERT INTO tickets (id, state, parent) VALUES
+                   (1, 'new', NULL), (2, 'new', 1), (3, 'new', NULL), (4, 'new', 3);",
+                |tx| {
+                    seed_staged_base(tx, &[1, 2, 3, 4]);
+                    tx.execute_batch(
+                        "UPDATE tickets SET parent = 3 WHERE id = 2;
+                         UPDATE tickets SET parent = 1 WHERE id = 4;",
+                    )
+                    .unwrap();
+                },
+                "proof mismatch for ticket parent pairs",
+                &[],
+            ),
+        ];
+
+        for (case, legacy_sql, seed, expected_err, forbidden_substrings) in cases {
+            let (legacy, scratch) = legacy_db(legacy_sql);
+            let exp = expected(&legacy, &scratch, &[]).unwrap();
+            let (root, target) = temp_root();
+            let err = publish_verified(&target, |tx| {
+                seed(tx);
+                verify(tx, &exp, &ImportSummary::default())
+            })
+            .unwrap_err();
+            assert_eq!(err, expected_err, "{case}: diagnostic");
+            for forbidden in forbidden_substrings {
+                assert!(
+                    !err.contains(forbidden),
+                    "{case}: diagnostic leaked raw data ({forbidden}): {err}"
+                );
+            }
+            assert!(!target.exists(), "{case}: target must not exist");
+            assert_eq!(
+                fs::read_dir(&root).unwrap().count(),
+                0,
+                "{case}: no staging files left behind"
+            );
+            fs::remove_dir(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn matching_per_ticket_counts_and_pairs_publish_with_unchanged_report_output() {
+        let (legacy, scratch) = legacy_db(
+            "INSERT INTO tickets (id, state, parent) VALUES
+               (1, 'new', NULL), (2, 'new', 1), (3, 'new', NULL), (4, 'new', 3);
+             INSERT INTO log (id, ticket) VALUES (1, 1), (2, 2);
+             INSERT INTO notes (id, ticket) VALUES (1, 1);
+             INSERT INTO labels (name) VALUES ('beta'), ('alpha');
+             INSERT INTO tagged (ticket, label) VALUES (2, 'beta'), (1, 'alpha'), (1, 'beta');
+             INSERT INTO waits (ticket, waitsFor) VALUES (2, 4), (1, 3);",
+        );
+        let exp = expected(&legacy, &scratch, &[]).unwrap();
+        let (root, target) = temp_root();
+        let (report, warnings) = publish_verified(&target, |tx| {
+            seed_staged_base(tx, &[1, 2, 3, 4]);
+            tx.execute_batch(
+                "UPDATE tickets SET parent = 3 WHERE id = 4;
+                 UPDATE tickets SET parent = 1 WHERE id = 2;
+                 INSERT INTO ticket_updates (ticket_id, state, author, text, at) VALUES
+                   (1, 'new', 'human', 'u1', 1),
+                   (1, 'new', 'human', 'u2', 2),
+                   (2, 'new', 'human', 'u3', 1);
+                 INSERT INTO labels (name, colour) VALUES ('alpha', 'red'), ('beta', 'blue');
+                 INSERT INTO ticket_labels (ticket_id, label) VALUES
+                   (1, 'beta'), (2, 'beta'), (1, 'alpha');
+                 INSERT INTO ticket_waits (ticket_id, waits_for) VALUES (1, 3), (2, 4);",
+            )
+            .unwrap();
+            verify(tx, &exp, &ImportSummary::default())
+        })
+        .unwrap();
+        assert!(warnings.is_empty());
+        assert!(target.exists());
+        let lines: Vec<&str> = report.lines().collect();
+        // Header + 22 totals/max metrics + integrity + fk + Left behind + archive summary.
+        assert_eq!(lines.len(), 27, "report lines changed: {lines:?}");
+        assert_eq!(lines[0], "kind\told\tnew");
+        assert_eq!(lines[23], "integrity_check: ok");
+        assert_eq!(lines[24], "foreign_key_check: ok");
         fs::remove_dir_all(root).unwrap();
     }
 }

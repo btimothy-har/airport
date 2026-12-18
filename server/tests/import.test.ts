@@ -216,21 +216,21 @@ describe("airport migrate CLI", () => {
 		]);
 		expect(db.query(`SELECT ticket_id, state, author, text, closed_as, at
 			FROM ticket_updates ORDER BY ticket_id, id`).values()).toEqual([
-			[1, "new", "west", "filed", null, 100],
-			[2, "new", "west", "filed", null, 110],
-			[2, "ready", "west", "promoted", null, 120],
-			[3, "new", "west", "filed", null, 130],
-			[3, "ready", "west", "promoted", null, 140],
-			[3, "claimed", "west/fern@seat1", "claimed", null, 150],
+			[1, "new", "west", "", null, 100],
+			[2, "new", "west", "", null, 110],
+			[2, "ready", "west", "", null, 120],
+			[3, "new", "west", "", null, 130],
+			[3, "ready", "west", "", null, 140],
+			[3, "claimed", "west/fern@seat1", "", null, 150],
 			[3, "claimed", "west/fern@seat1", "Shipped one", null, 160],
-			[3, "done", "west/fern@seat1", "done", null, 160],
-			[4, "new", "east", "filed", null, 170],
-			[4, "ready", "east", "promoted", null, 180],
-			[4, "claimed", "east/rail@seat2", "claimed", null, 190],
+			[3, "done", "west/fern@seat1", "", null, 160],
+			[4, "new", "east", "", null, 170],
+			[4, "ready", "east", "", null, 180],
+			[4, "claimed", "east/rail@seat2", "", null, 190],
 			[4, "claimed", "east/rail@seat2", "Shipped two", null, 200],
-			[4, "done", "east/rail@seat2", "done", null, 200],
-			[5, "new", "east", "filed", null, 210],
-			[5, "closed", "east", "closed: dropped", "dropped", 220],
+			[4, "done", "east/rail@seat2", "", null, 200],
+			[5, "new", "east", "", null, 210],
+			[5, "closed", "east", "", "dropped", 220],
 		]);
 		expect(db.query("SELECT name, colour FROM labels ORDER BY name").values()).toEqual([["bug", "red"], ["spare", "cyan"]]);
 		expect(db.query("SELECT ticket_id, label FROM ticket_labels").values()).toEqual([[2, "bug"]]);

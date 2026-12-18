@@ -1,6 +1,7 @@
 use super::*;
 use crate::scratchpad::store::MAX_IMPORT_ID;
 use crate::store::initialize_import_schema;
+use crate::tickets::store::{build_ticket_view, require_ticket};
 
 const LEGACY_DDL: &str = "
     CREATE TABLE tickets (
@@ -46,11 +47,12 @@ fn query_all<T>(
 }
 
 fn seed_basic_ticket(src: &Connection, id: i64, place: &str, state: &str) {
+    let holder = (state == "done").then_some("west/fern@seat1");
     let closed_as = (state == "closed").then_some("completed");
     src.execute(
-        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, closedAs, created, updated)
-         VALUES (?1, ?2, 'Place', 'Title', 'Body', ?3, 'controller:west', ?4, 100, 100)",
-        params![id, place, state, closed_as],
+        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, closedAs, created, updated)
+         VALUES (?1, ?2, 'Place', 'Title', 'Body', ?3, 'controller:west', ?4, ?5, 100, 100)",
+        params![id, place, state, holder, closed_as],
     )
     .expect("insert ticket");
     src.execute(
@@ -58,6 +60,34 @@ fn seed_basic_ticket(src: &Connection, id: i64, place: &str, state: &str) {
         params![id],
     )
     .expect("insert filed log");
+    match state {
+        "new" => {}
+        "ready" => {
+            src.execute(
+                "INSERT INTO log (ticket, kind, author, text, at) VALUES (?1, 'promoted', 'controller:west', '', 101)",
+                params![id],
+            )
+            .expect("insert promoted log");
+        }
+        "done" => {
+            src.execute(
+                "INSERT INTO log (ticket, kind, author, text, at) VALUES
+                    (?1, 'promoted', 'controller:west', '', 101),
+                    (?1, 'claimed', 'west/fern@seat1', '', 102),
+                    (?1, 'done', 'west/fern@seat1', '', 103)",
+                params![id],
+            )
+            .expect("insert done history");
+        }
+        "closed" => {
+            src.execute(
+                "INSERT INTO log (ticket, kind, author, text, at) VALUES (?1, 'closed', 'controller:west', 'completed', 101)",
+                params![id],
+            )
+            .expect("insert closed log");
+        }
+        other => panic!("unexpected basic ticket state: {other}"),
+    }
 }
 
 #[test]
@@ -185,13 +215,13 @@ fn copy_merges_timeline_in_log_id_order_and_preserves_snapshot_fields() {
         },
     );
     let expected = [
-        ("filed", "new", "controller:west", 100),
+        ("", "new", "controller:west", 100),
         ("first", "new", "controller:west", 130),
         ("second", "new", "controller:west", 130),
-        ("promoted", "ready", "controller:west", 130),
-        ("claimed", "claimed", "west/fern@seat1", 120),
+        ("", "ready", "controller:west", 130),
+        ("", "claimed", "west/fern@seat1", 120),
         ("report", "claimed", "west/fern@seat1", 140),
-        ("done", "done", "west/fern@seat1", 140),
+        ("", "done", "west/fern@seat1", 140),
     ];
     assert_eq!(updates.len(), expected.len());
     for (actual, (text, state, author, at)) in updates.into_iter().zip(expected) {
@@ -222,11 +252,14 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
     src.execute_batch(
         "INSERT INTO log (id, ticket, kind, author, text, at) VALUES
             (1, 1, 'filed', 'controller:west', '', 100),
-            (2, 1, 'given', 'west/fern@seat1', 'try this', 200),
-            (3, 1, 'sent back', 'west/tern@seat2', '', 300),
-            (4, 1, 'let go', 'west/fern@seat1', 'released; branch work/fern', 400),
-            (5, 1, 'released', 'controller:west', '', 500),
-            (6, 1, 'closed', 'controller:west', 'dropped', 600);
+            (2, 1, 'promoted', 'controller:west', '', 150),
+            (3, 1, 'given', 'west/fern@seat1', 'try this', 200),
+            (4, 1, 'claimed', 'west/fern@seat1', '', 250),
+            (5, 1, 'sent back', 'west/tern@seat2', '', 300),
+            (6, 1, 'let go', 'west/fern@seat1', 'released; branch work/fern', 400),
+            (7, 1, 'claimed', 'west/tern@seat2', '', 450),
+            (8, 1, 'released', 'controller:west', '', 500),
+            (9, 1, 'closed', 'controller:west', 'dropped', 600);
          INSERT INTO notes (id, ticket, author, body, at) VALUES
             (9, 1, 'controller:west', 'postscript', 700);",
     )
@@ -235,57 +268,70 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
     let dst = target_db();
     copy(&dst, &src).expect("copy formatted history");
 
-    let updates = query_all(
-        &dst,
-        "SELECT text, state, author, closed_as FROM ticket_updates WHERE ticket_id = 1 ORDER BY id ASC",
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        },
-    );
+    let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
+    let view = build_ticket_view(&dst, ticket).expect("build ticket view");
+    let updates: Vec<(String, TicketState, String, Option<CloseReason>)> = view
+        .updates
+        .into_iter()
+        .map(|u| (u.text, u.state, u.author, u.closed_as))
+        .collect();
     assert_eq!(
         updates,
         vec![
-            ("filed".into(), "new".into(), "controller:west".into(), None),
+            ("".into(), TicketState::New, "controller:west".into(), None),
+            (
+                "".into(),
+                TicketState::Ready,
+                "controller:west".into(),
+                None
+            ),
             (
                 "given to west/fern@seat1: try this".into(),
-                "new".into(),
+                TicketState::Ready,
+                "controller:west".into(),
+                None,
+            ),
+            (
+                "".into(),
+                TicketState::Claimed,
                 "west/fern@seat1".into(),
                 None
             ),
             (
                 "sent back to west/tern@seat2".into(),
-                "new".into(),
+                TicketState::Claimed,
+                "controller:west".into(),
+                None,
+            ),
+            (
+                "let go: released; branch work/fern".into(),
+                TicketState::Ready,
+                "west/fern@seat1".into(),
+                None,
+            ),
+            (
+                "".into(),
+                TicketState::Claimed,
                 "west/tern@seat2".into(),
                 None
             ),
             (
-                "let go: released; branch work/fern".into(),
-                "ready".into(),
-                "west/fern@seat1".into(),
-                None
-            ),
-            (
                 "released".into(),
-                "ready".into(),
+                TicketState::Ready,
                 "controller:west".into(),
-                None
+                None,
             ),
             (
-                "closed: dropped".into(),
-                "closed".into(),
+                "".into(),
+                TicketState::Closed,
                 "controller:west".into(),
-                Some("dropped".into())
+                Some(CloseReason::Dropped),
             ),
             (
                 "postscript".into(),
-                "closed".into(),
+                TicketState::Closed,
                 "controller:west".into(),
-                None
+                None,
             ),
         ]
     );
@@ -351,6 +397,56 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
             "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (0, 'r', 'R', 'T', 'B', 'new', 'c', 1, 1); INSERT INTO log (ticket, kind, author, text, at) VALUES (0, 'filed', 'c', '', 1);",
             "invalid ticket id 0: no safe id or next-id headroom",
         ),
+        (
+            "holder on new ticket",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'new', 'c', 'west/fern@seat1', 1, 1); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1);",
+            "invalid ticket #1: new ticket cannot have a holder",
+        ),
+        (
+            "holder on ready ticket",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'ready', 'c', 'west/fern@seat1', 1, 2); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2);",
+            "invalid ticket #1: ready ticket cannot have a holder",
+        ),
+        (
+            "missing holder on done ticket",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'done', 'c', 1, 4); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2), (1, 'claimed', 'west/fern@seat1', '', 3), (1, 'done', 'west/fern@seat1', '', 4);",
+            "invalid ticket #1: done ticket missing holder",
+        ),
+        (
+            "replay state mismatch for ready ticket",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'ready', 'c', 1, 2); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1);",
+            "invalid ticket #1: history ends new but ticket is ready",
+        ),
+        (
+            "replay state mismatch for done ticket",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'done', 'c', 'west/fern@seat1', 1, 3); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2), (1, 'claimed', 'west/fern@seat1', '', 3);",
+            "invalid ticket #1: history ends claimed but ticket is done",
+        ),
+        (
+            "replay state mismatch for closed ticket",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, closedAs, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'closed', 'c', 'dropped', 1, 2); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1);",
+            "invalid ticket #1: history ends new but ticket is closed",
+        ),
+        (
+            "replay close reason mismatch",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, closedAs, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'closed', 'c', 'dropped', 1, 2); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'closed', 'c', 'merged', 2);",
+            "invalid ticket #1: history ends closed (merged) but ticket is closed (dropped)",
+        ),
+        (
+            "given recipient missing space prefix",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'ready', 'c', 1, 3); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2), (1, 'given', 'fern@seat1', 'hi', 3);",
+            "invalid log #3 on ticket #1: given recipient missing space prefix",
+        ),
+        (
+            "sent back recipient missing space prefix",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'ready', 'c', 1, 3); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2), (1, 'sent back', '/tern@seat2', '', 3);",
+            "invalid log #3 on ticket #1: sent back recipient missing space prefix",
+        ),
+        (
+            "given recipient blank space prefix",
+            "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated) VALUES (1, 'r', 'R', 'T', 'B', 'ready', 'c', 1, 3); INSERT INTO log (ticket, kind, author, text, at) VALUES (1, 'filed', 'c', '', 1), (1, 'promoted', 'c', '', 2), (1, 'given', ' /fern@seat1', '', 3);",
+            "invalid log #3 on ticket #1: given recipient missing space prefix",
+        ),
     ];
     for (name, sql, expected) in negative_cases {
         let bad = legacy_db();
@@ -362,7 +458,10 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
             "{name}: expected {expected:?}, got {err:?}"
         );
         assert!(
-            !err.contains("retired") && !err.contains("archived"),
+            !err.contains("retired")
+                && !err.contains("archived")
+                && !err.contains("fern@seat1")
+                && !err.contains("tern@seat2"),
             "{name}: {err}"
         );
     }
@@ -385,6 +484,73 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
     assert!(
         err.contains("no safe id or next-id headroom"),
         "max import id: {err}"
+    );
+}
+
+#[test]
+fn copy_preserves_nonempty_legacy_payloads_and_closed_holder() {
+    let src = legacy_db();
+    src.execute(
+        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, closedAs, created, updated)
+         VALUES (1, 'repo-west', 'West', 'A', 'Body', 'closed', 'controller:west', 'west/fern@seat1', 'merged', 100, 500)",
+        [],
+    )
+    .expect("insert closed ticket with holder");
+    src.execute_batch(
+        "INSERT INTO log (id, ticket, kind, author, text, at) VALUES
+            (1, 1, 'filed', 'controller:west', 'filed payload', 100),
+            (2, 1, 'promoted', 'controller:west', 'promoted payload', 200),
+            (3, 1, 'claimed', 'west/fern@seat1', 'claimed payload', 300),
+            (4, 1, 'done', 'west/fern@seat1', 'done payload', 400),
+            (5, 1, 'closed', 'controller:west', 'merged', 500);",
+    )
+    .expect("insert logs with nonempty payloads");
+
+    let dst = target_db();
+    copy(&dst, &src).expect("copy closed ticket with payloads");
+
+    let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
+    assert_eq!(ticket.holder.as_deref(), Some("west/fern@seat1"));
+    let view = build_ticket_view(&dst, ticket).expect("build ticket view");
+    let updates: Vec<(String, TicketState, String, Option<CloseReason>)> = view
+        .updates
+        .into_iter()
+        .map(|u| (u.text, u.state, u.author, u.closed_as))
+        .collect();
+    assert_eq!(
+        updates,
+        vec![
+            (
+                "filed payload".into(),
+                TicketState::New,
+                "controller:west".into(),
+                None,
+            ),
+            (
+                "promoted payload".into(),
+                TicketState::Ready,
+                "controller:west".into(),
+                None,
+            ),
+            (
+                "claimed payload".into(),
+                TicketState::Claimed,
+                "west/fern@seat1".into(),
+                None,
+            ),
+            (
+                "done payload".into(),
+                TicketState::Done,
+                "west/fern@seat1".into(),
+                None,
+            ),
+            (
+                "".into(),
+                TicketState::Closed,
+                "controller:west".into(),
+                Some(CloseReason::Merged),
+            ),
+        ]
     );
 }
 
@@ -466,7 +632,7 @@ fn copy_preserves_valid_relations_and_rejects_invalid_relations() {
         ),
         (
             "open child of closed parent",
-            "UPDATE tickets SET state = 'closed', closedAs = 'completed' WHERE id = 4; UPDATE tickets SET parent = 4 WHERE id = 9;",
+            "UPDATE tickets SET state = 'closed', closedAs = 'completed' WHERE id = 4; INSERT INTO log (ticket, kind, author, text, at) VALUES (4, 'closed', 'controller:west', 'completed', 102); UPDATE tickets SET parent = 4 WHERE id = 9;",
             "invalid ticket #9: open child of closed parent #4",
         ),
         (
@@ -507,7 +673,7 @@ fn copy_preserves_valid_relations_and_rejects_invalid_relations() {
         (
             "orphaned log",
             "INSERT INTO log (ticket, kind, author, text, at) VALUES (99, 'filed', 'c', '', 1);",
-            "invalid log #4: references missing ticket #99",
+            "invalid log #6: references missing ticket #99",
         ),
         (
             "orphaned note",
