@@ -1,9 +1,9 @@
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
+use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use crate::workspace::store::require_tower;
 use rusqlite::params;
 use tokio::sync::broadcast;
 

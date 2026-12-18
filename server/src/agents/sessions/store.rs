@@ -1,8 +1,8 @@
 use crate::agents::sessions::contract::{
     RegisterSessionRequest, SessionRecord, UpdateSessionRequest,
 };
+use crate::agents::towers::store::require_tower;
 use crate::store::{Store, StoreError, internal};
-use crate::workspace::store::require_tower;
 use rusqlite::params;
 
 const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id";

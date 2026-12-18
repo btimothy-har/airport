@@ -4,12 +4,21 @@ use crate::agents::towers::contract::{
     Tower, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::store::{Store, StoreError, TOWER_COLS, internal, row_to_tower};
-use crate::workspace::store::require_tower;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 
 const DEFAULT_WATCH_SECONDS: i64 = 30;
 const MAX_WATCH_SECONDS: i64 = 86_400;
+
+pub(crate) fn require_tower(conn: &Connection, tower_id: &str) -> Result<(), StoreError> {
+    conn.query_row("SELECT 1 FROM towers WHERE id = ?1", [tower_id], |r| {
+        r.get::<_, i64>(0)
+    })
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
+    Ok(())
+}
 
 fn condition_to_str(c: FlightCondition) -> &'static str {
     match c {

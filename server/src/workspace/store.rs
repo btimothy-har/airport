@@ -1,3 +1,4 @@
+use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::workspace::contract::{
@@ -68,16 +69,6 @@ pub(crate) fn qvec<T, P: Params>(
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)
-}
-
-pub(crate) fn require_tower(conn: &Connection, tower_id: &str) -> Result<(), StoreError> {
-    conn.query_row("SELECT 1 FROM towers WHERE id = ?1", [tower_id], |r| {
-        r.get::<_, i64>(0)
-    })
-    .optional()
-    .map_err(internal)?
-    .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
-    Ok(())
 }
 
 fn channel_rows(
