@@ -18,17 +18,36 @@ permissions:
 
 env:
   CONTAINER: docker
-  OMP_VERSION: ${{ github.event_name == 'schedule' && 'latest' || '' }}
 
 jobs:
-  typecheck:
+  resolve-omp:
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - id: resolve
+        run: |
+          version=$(npm view @oh-my-pi/pi-coding-agent version)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  typecheck:
+    needs: resolve-omp
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      OMP_VERSION: ${{ needs.resolve-omp.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - run: make typecheck
 
   test:
+    needs: resolve-omp
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      OMP_VERSION: ${{ needs.resolve-omp.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
