@@ -143,7 +143,7 @@ mod paths {
 
     // --- Scratchpad (controller only; 403 for pilot/human) ---
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path), ("text" = Option<String>, Query), ("standing_rule" = Option<bool>, Query), ("struck" = Option<bool>, Query), ("all" = Option<bool>, Query), ("limit" = Option<i64>, Query), ("ids" = Option<String>, Query)), responses((status = 200, body = ScratchpadListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path), ("text" = Option<String>, Query, max_length = 200), ("standing_rule" = Option<bool>, Query), ("struck" = Option<bool>, Query), ("all" = Option<bool>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 50), ("ids" = Option<String>, Query, description = "Comma-separated entry IDs (at most 10)")), responses((status = 200, body = ScratchpadListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_scratchpad() {}
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path)), request_body = CreateScratchpadEntryRequest, responses((status = 201, body = ScratchpadEntry), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -286,7 +286,7 @@ impl Modify for SecurityAddon {
         SessionListResponse, RegisterSessionRequest, UpdateSessionRequest, ConditionEntry,
         ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
         MarkControllerReadRequest, TakeUpControllerRequest, ScrubContextResponse,
-        PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
+        PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
         PlanVerdict, PlanAnswerAction, PlanFinding, PlanCommandResult, PlanCheck, PlanStep,
         PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
@@ -455,12 +455,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_unimplemented_contract_operation_returns_501_in_stub_routes() {
+    async fn every_unimplemented_contract_operation_returns_501_in_build_router() {
         let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
-        let router: axum::Router = stub_routes().route(
-            "/api/v1/towers/{tower_id}",
-            axum::routing::patch(not_implemented),
+        let home = std::env::temp_dir().join(format!(
+            "airport-openapi-501-{}-{}",
+            std::process::id(),
+            crate::store::now_ms()
+        ));
+        std::fs::create_dir_all(&home).expect("create temp dir");
+        let store = std::sync::Arc::new(
+            crate::store::Store::open(
+                &home.join("airport.db"),
+                &home,
+                crate::store::StoreConfig::default(),
+            )
+            .expect("open store"),
         );
+        let (events_tx, _) = tokio::sync::broadcast::channel(16);
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let router = crate::routes::build_router(crate::routes::AppState {
+            store,
+            events_tx,
+            shutdown_tx,
+            on_delivery_acked: None,
+        });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
             ("get", "/api/v1/towers"),
@@ -521,5 +539,6 @@ mod tests {
             }
         }
         assert_eq!(tested, 48);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

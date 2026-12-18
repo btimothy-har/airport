@@ -637,6 +637,22 @@ pub struct PlanCommandResult {
     pub exit_code: i32,
 }
 
+/// A single text item inside a flight plan, bounded by `MAX_TEXT = 4000` (`core/store/plans.ts`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PlanText(pub String);
+
+impl utoipa::PartialSchema for PlanText {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .max_length(Some(4000))
+            .build()
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for PlanText {}
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanCheck {
     pub n: i64,
@@ -647,7 +663,7 @@ pub struct PlanCheck {
     #[schema(max_length = 4000)]
     pub explanation: Option<String>,
     pub findings: Vec<PlanFinding>,
-    pub corrections: Vec<String>,
+    pub corrections: Vec<PlanText>,
     #[serde(default)]
     pub commands: Vec<PlanCommandResult>,
     pub checker: Option<String>,
@@ -661,7 +677,7 @@ pub struct PlanStep {
     pub state: PlanStepState,
     #[schema(min_length = 1, max_length = 4000)]
     pub goal: String,
-    pub criteria: Vec<String>,
+    pub criteria: Vec<PlanText>,
     pub spec: Option<String>,
     pub base_commit_at_start: Option<String>,
     #[schema(max_length = 4000)]
@@ -692,7 +708,7 @@ pub struct PlanHold {
     pub step: Option<String>,
     #[schema(max_length = 4000)]
     pub text: String,
-    pub value: Option<Vec<String>>,
+    pub value: Option<Vec<PlanText>>,
     pub since: i64,
 }
 
@@ -714,7 +730,7 @@ pub struct Plan {
     pub ended: Option<PlanEnded>,
     pub hold: Option<PlanHold>,
     pub holds: i64,
-    pub objectives: Vec<String>,
+    pub objectives: Vec<PlanText>,
     pub tickets: Vec<i64>,
     pub steps: Vec<PlanStep>,
     pub log: Vec<PlanLogEntry>,
@@ -727,7 +743,7 @@ pub struct NewPlanStep {
     pub kind: PlanStepKind,
     #[schema(min_length = 1, max_length = 4000)]
     pub goal: String,
-    pub criteria: Vec<String>,
+    pub criteria: Vec<PlanText>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -738,7 +754,7 @@ pub struct CreatePlanRequest {
     pub omp_session_id: String,
     pub base: String,
     #[schema(min_items = 1)]
-    pub objectives: Vec<String>,
+    pub objectives: Vec<PlanText>,
     #[serde(default)]
     pub tickets: Vec<i64>,
     #[schema(min_items = 2)]
@@ -783,13 +799,13 @@ pub enum PlanAct {
     },
     Criteria {
         id: String,
-        criteria: Vec<String>,
+        criteria: Vec<PlanText>,
         #[schema(min_length = 1, max_length = 4000)]
         reason: String,
     },
     Objective {
         #[schema(min_items = 1)]
-        objectives: Vec<String>,
+        objectives: Vec<PlanText>,
         #[schema(min_length = 1, max_length = 4000)]
         reason: String,
     },
@@ -802,7 +818,7 @@ pub enum PlanAct {
         #[serde(default)]
         findings: Vec<PlanFinding>,
         #[serde(default)]
-        corrections: Vec<String>,
+        corrections: Vec<PlanText>,
         #[serde(default)]
         commands: Vec<PlanCommandResult>,
         checker: String,

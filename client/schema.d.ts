@@ -944,7 +944,7 @@ export interface components {
             base: string;
             /** Format: int64 */
             id?: number | null;
-            objectives: string[];
+            objectives: components["schemas"]["PlanText"][];
             omp_session_id: string;
             steps: components["schemas"]["NewPlanStep"][];
             tickets?: number[];
@@ -1104,7 +1104,7 @@ export interface components {
             channel_id: number;
         };
         NewPlanStep: {
-            criteria: string[];
+            criteria: components["schemas"]["PlanText"][];
             goal: string;
             id: string;
             kind: components["schemas"]["PlanStepKind"];
@@ -1128,7 +1128,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             log: components["schemas"]["PlanLogEntry"][];
-            objectives: string[];
+            objectives: components["schemas"]["PlanText"][];
             omp_session_id: string;
             state: components["schemas"]["PlanState"];
             steps: components["schemas"]["PlanStep"][];
@@ -1164,20 +1164,20 @@ export interface components {
             op: "drop";
             reason: string;
         } | {
-            criteria: string[];
+            criteria: components["schemas"]["PlanText"][];
             id: string;
             /** @enum {string} */
             op: "criteria";
             reason: string;
         } | {
-            objectives: string[];
+            objectives: components["schemas"]["PlanText"][];
             /** @enum {string} */
             op: "objective";
             reason: string;
         } | {
             checker: string;
             commands?: components["schemas"]["PlanCommandResult"][];
-            corrections?: string[];
+            corrections?: components["schemas"]["PlanText"][];
             explanation: string;
             findings?: components["schemas"]["PlanFinding"][];
             id: string;
@@ -1212,7 +1212,7 @@ export interface components {
             checker?: string | null;
             commands?: components["schemas"]["PlanCommandResult"][];
             commits: string[];
-            corrections: string[];
+            corrections: components["schemas"]["PlanText"][];
             explanation?: string | null;
             findings: components["schemas"]["PlanFinding"][];
             /** Format: int64 */
@@ -1249,7 +1249,7 @@ export interface components {
             since: number;
             step?: string | null;
             text: string;
-            value?: string[] | null;
+            value?: components["schemas"]["PlanText"][] | null;
         };
         /** @enum {string} */
         PlanHoldReason: "failed" | "drop" | "criteria" | "objective";
@@ -1270,7 +1270,7 @@ export interface components {
         PlanStep: {
             base_commit_at_start?: string | null;
             checks: components["schemas"]["PlanCheck"][];
-            criteria: string[];
+            criteria: components["schemas"]["PlanText"][];
             dropped?: string | null;
             /** Format: int64 */
             fails: number;
@@ -1291,6 +1291,7 @@ export interface components {
         PlanStepKind: "research" | "design" | "spec" | "build" | "review";
         /** @enum {string} */
         PlanStepState: "planned" | "open" | "checking" | "completed" | "dropped";
+        PlanText: string;
         /** @enum {string} */
         PlanVerdict: "pass" | "fail";
         PostBoardMessageRequest: {
@@ -3588,6 +3589,7 @@ export interface operations {
                 struck?: boolean;
                 all?: boolean;
                 limit?: number;
+                /** @description Comma-separated entry IDs (at most 10) */
                 ids?: string;
             };
             header?: never;

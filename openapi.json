@@ -2622,7 +2622,8 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 200
             }
           },
           {
@@ -2655,12 +2656,15 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "format": "int64"
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1
             }
           },
           {
             "name": "ids",
             "in": "query",
+            "description": "Comma-separated entry IDs (at most 10)",
             "required": false,
             "schema": {
               "type": "string"
@@ -4406,7 +4410,7 @@
           "objectives": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PlanText"
             },
             "minItems": 1
           },
@@ -5097,7 +5101,7 @@
           "criteria": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PlanText"
             }
           },
           "goal": {
@@ -5205,7 +5209,7 @@
           "objectives": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PlanText"
             }
           },
           "omp_session_id": {
@@ -5386,7 +5390,7 @@
               "criteria": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/PlanText"
                 }
               },
               "id": {
@@ -5416,7 +5420,7 @@
               "objectives": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/PlanText"
                 },
                 "minItems": 1
               },
@@ -5456,7 +5460,7 @@
               "corrections": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/PlanText"
                 }
               },
               "explanation": {
@@ -5607,7 +5611,7 @@
           "corrections": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PlanText"
             }
           },
           "explanation": {
@@ -5753,7 +5757,7 @@
               "null"
             ],
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PlanText"
             }
           }
         }
@@ -5849,7 +5853,7 @@
           "criteria": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PlanText"
             }
           },
           "dropped": {
@@ -5930,6 +5934,10 @@
           "completed",
           "dropped"
         ]
+      },
+      "PlanText": {
+        "type": "string",
+        "maxLength": 4000
       },
       "PlanVerdict": {
         "type": "string",
