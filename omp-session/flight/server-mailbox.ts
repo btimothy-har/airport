@@ -23,10 +23,12 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 		return { ok: false, reason: "with a nonce it does not know" };
 	}
 	switch (delivery.kind) {
-		case "direct": {
-			if (typeof delivery.sender !== "string" || unfitSender(delivery.sender)) {
-				return { ok: false, reason: "with a sender it does not know" };
-			}
+		case "direct":
+		case "plan_hold": {
+			const badSender =
+				typeof delivery.sender !== "string" ||
+				(delivery.kind === "plan_hold" ? delivery.sender !== CONTROLLER_SENDER : unfitSender(delivery.sender));
+			if (badSender) return { ok: false, reason: "with a sender it does not know" };
 			if (typeof delivery.payload !== "string") {
 				return { ok: false, reason: "with a payload it does not understand" };
 			}
@@ -34,19 +36,9 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 			if (fault) return { ok: false, reason: fault };
 			return { ok: true, message: envelope(delivery.sender, delivery.nonce, delivery.payload) };
 		}
-		case "plan_hold": {
-			if (delivery.sender !== CONTROLLER_SENDER) {
-				return { ok: false, reason: "with a sender it does not know" };
-			}
-			if (typeof delivery.payload !== "string") {
-				return { ok: false, reason: "with a payload it does not understand" };
-			}
-			const fault = textFault(delivery.payload);
-			if (fault) return { ok: false, reason: fault };
-			return { ok: true, message: envelope(CONTROLLER_SENDER, delivery.nonce, delivery.payload) };
-		}
 		case "assignment": {
-			if (delivery.sender !== CONTROLLER_SENDER) {
+			// The server's ticket-assign route sets sender to `controller:<tower_id>`, whereas direct controller creates use `"controller"`.
+			if (delivery.sender !== CONTROLLER_SENDER && delivery.sender !== `${CONTROLLER_SENDER}:${delivery.tower_id}`) {
 				return { ok: false, reason: "with a sender it does not know" };
 			}
 			if (typeof delivery.payload !== "object" || delivery.payload === null || Array.isArray(delivery.payload)) {
@@ -78,7 +70,7 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 				text?: unknown;
 				topic_title?: unknown;
 			};
-			if (typeof topic_id !== "number" || !Number.isSafeInteger(topic_id) || topic_id <= 0 || typeof author !== "string" || author !== delivery.sender || typeof text !== "string") {
+			if (typeof topic_id !== "number" || !Number.isSafeInteger(topic_id) || topic_id <= 0 || author !== delivery.sender || typeof text !== "string") {
 				return { ok: false, reason: "with a payload it does not understand" };
 			}
 			if (topic_title !== undefined && topic_title !== null && typeof topic_title !== "string") {
@@ -107,6 +99,7 @@ export function createServerMailbox(s: AirportSession) {
 	let generation = 0;
 	let draining = false;
 	let drainAgain = false;
+	// Entries waiting on omp's `message_start` for an idle hand-off; drain claims no new row while non-empty so two plain sends never race.
 	const waiting = new Map<string, (mode?: AckMode) => void>();
 
 	const told = (error: unknown): void => {
@@ -117,6 +110,7 @@ export function createServerMailbox(s: AirportSession) {
 		try {
 			await store.ackDelivery(id, mode);
 		} catch (error) {
+			// A 409 on ack means the row is already settled or expired on the server; ignore quietly so the person is not spammed.
 			if (!isConflict(error)) told(error);
 		}
 	};
@@ -133,26 +127,25 @@ export function createServerMailbox(s: AirportSession) {
 	const handIdle = (ctx: ExtensionContext, id: number, nonce: string, message: string): Promise<void> => {
 		const closing = `[end of message ${nonce}]`;
 		const { promise, resolve } = Promise.withResolvers<void>();
+		// ACCEPT_MS ends the drain wait without acking: omp has the text and may still start it, and failing it would make the sender resend.
 		const accept = ctx.setTimeout(() => resolve(), ACCEPT_MS);
 		const linger = ctx.setTimeout(() => end(), LINGER_MS);
 		const end = (mode?: AckMode): void => {
 			if (!waiting.delete(closing)) return;
 			ctx.clearTimer(accept);
 			ctx.clearTimer(linger);
-			if (mode) {
-				void safeAck(id, mode).finally(() => {
-					resolve();
-					if (waiting.size === 0 && session) queueMicrotask(requestDrain);
-				});
-			} else {
+			const finish = (): void => {
 				resolve();
-				if (waiting.size === 0 && session) queueMicrotask(requestDrain);
-			}
+				queueMicrotask(requestDrain);
+			};
+			if (mode) void safeAck(id, mode).finally(finish);
+			else finish();
 		};
 		waiting.set(closing, end);
 		try {
 			pi.sendUserMessage(message, { attribution: "agent" }).catch(() => end("failed"));
 		} catch {
+			// Synchronous throw, like rejection, means omp did not take the message: ack `failed`.
 			end("failed");
 		}
 		return promise;
@@ -163,6 +156,7 @@ export function createServerMailbox(s: AirportSession) {
 		try {
 			await pi.sendUserMessage(message, BUSY_DELIVERY);
 		} catch {
+			// Synchronous throw or rejection means omp did not queue the aside: ack `failed`.
 			queued = false;
 		}
 		await safeAck(id, queued ? "queued_aside" : "failed");
@@ -181,15 +175,11 @@ export function createServerMailbox(s: AirportSession) {
 	};
 
 	const drain = async (): Promise<void> => {
-		if (draining) {
-			drainAgain = true;
-			return;
-		}
 		draining = true;
 		try {
 			while (session && waiting.size === 0) {
 				const pending = await store.listPendingDeliveries(terminal);
-				if (pending.length === 0) break;
+				if (!session) break;
 				const claimed = await claimNext(pending);
 				if (!claimed) break;
 				const rendered = renderDelivery(claimed);
@@ -199,7 +189,11 @@ export function createServerMailbox(s: AirportSession) {
 					continue;
 				}
 				const ctx = session;
-				if (!ctx) break;
+				if (!ctx) {
+					// Shutdown ran while `claimDelivery` was in flight: the row was never handed to omp, so fail it instead of leaving it unconfirmed.
+					await safeAck(claimed.id, "failed");
+					break;
+				}
 				if (ctx.isIdle()) await handIdle(ctx, claimed.id, claimed.nonce, rendered.message);
 				else await handBusy(claimed.id, rendered.message);
 			}
@@ -207,9 +201,9 @@ export function createServerMailbox(s: AirportSession) {
 			told(error);
 		} finally {
 			draining = false;
-			if (drainAgain && session && waiting.size === 0) {
+			if (drainAgain) {
 				drainAgain = false;
-				void drain();
+				requestDrain();
 			}
 		}
 	};
@@ -242,7 +236,7 @@ export function createServerMailbox(s: AirportSession) {
 			})
 			.then(
 				opened => {
-					if (gen !== generation || !session) {
+					if (gen !== generation) {
 						opened.close();
 						return;
 					}
@@ -285,7 +279,7 @@ export function createServerMailbox(s: AirportSession) {
 		started: (text: string): void => {
 			for (const [closing, end] of waiting) if (text.includes(closing)) end("idle_started");
 		},
-		close: (_ctx: ExtensionContext): void => {
+		close: (): void => {
 			session = undefined;
 			generation++;
 			stream?.close();
