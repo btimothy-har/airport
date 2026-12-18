@@ -20,7 +20,7 @@ pub(super) struct Inputs {
     pub scratch: Connection,
     pub copy_root: PathBuf,
     pub target: PathBuf,
-    pub home_lock: Option<HomeLock>,
+    _home_lock: Option<HomeLock>,
 }
 
 pub(super) fn admit(
@@ -100,8 +100,6 @@ pub(super) fn admit(
             if dest_parent == live_home && !home.exists() {
                 fs::create_dir_all(home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
                 set_mode(home, 0o700)?;
-            } else if !parent_or_dot(to).exists() {
-                canonical_directory(parent_or_dot(to), "destination parent")?;
             }
             home_lock = Some(HomeLock::acquire(home)?);
         }
@@ -159,7 +157,7 @@ pub(super) fn admit(
         scratch: open_backup(&copy, "scratchpad.db", 1)?,
         copy_root: copy,
         target,
-        home_lock,
+        _home_lock: home_lock,
     })
 }
 

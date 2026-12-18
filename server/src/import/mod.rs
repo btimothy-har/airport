@@ -79,7 +79,7 @@ fn migrate_copy(
     server_home: Option<&Path>,
 ) -> Result<ImportReport, String> {
     let server_db = env_path("AIRPORT_SERVER_DB_PATH");
-    let mut input = files::admit(from, to, legacy_dirs, server_home, server_db.as_deref())?;
+    let input = files::admit(from, to, legacy_dirs, server_home, server_db.as_deref())?;
     require_tables(
         &input.legacy,
         &[
@@ -110,9 +110,6 @@ fn migrate_copy(
         .map_err(|e| format!("seed controller news cursors: {e}"))?;
         proof::verify(tx, &expected, &summary)
     })?;
-    if let Some(lock) = input.home_lock.as_mut() {
-        lock.keep();
-    }
     Ok(ImportReport {
         proof: report,
         warnings,
@@ -256,21 +253,17 @@ mod tests {
         }
 
         fn run(&self) -> Result<ImportReport, ImportError> {
-            self.run_with(&self.target, None)
+            self.run_with(&self.target)
         }
 
-        fn run_with(
-            &self,
-            target: &Path,
-            server_home: Option<PathBuf>,
-        ) -> Result<ImportReport, ImportError> {
+        fn run_with(&self, target: &Path) -> Result<ImportReport, ImportError> {
             let args = [
                 OsString::from("--from"),
                 self.copy.as_os_str().to_os_string(),
                 OsString::from("--to"),
                 target.as_os_str().to_os_string(),
             ];
-            migrate(args.into_iter(), server_home)
+            migrate(args.into_iter(), None)
         }
     }
 
@@ -335,7 +328,7 @@ mod tests {
         fs::write(copy_stale.join("database"), b"untouched").unwrap();
         let copy_target = inside_copy.copy.join("server.db");
         let err = inside_copy
-            .run_with(&copy_target, None)
+            .run_with(&copy_target)
             .err()
             .expect("destination inside copy must be refused");
         assert!(
