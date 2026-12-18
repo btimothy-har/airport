@@ -2,6 +2,13 @@
 
 The local Rust HTTP/SSE server binds strictly to loopback (`127.0.0.1` or `::1`).
 
+## `airport-server` CLI
+
+- `serve` starts the local server. It holds `<home>/server.lock` to allow only one instance per server home and removes `<home>/server.url` on graceful shutdown.
+- `status` reports whether the local server is running.
+- `openapi` prints the OpenAPI specification.
+- `migrate` imports a prepared legacy copy into a new database.
+
 ## Authentication and threat model
 
 - The server mints 32-byte random tokens per client (`human`, `controller`, `pilot`), stores only SHA-256 digests in SQLite (`airport.db`), and writes raw tokens only to mode `0600` files under `$AIRPORT_SERVER_HOME` (`human-token` and `tokens/<id>.tok`), never on a command line or in JSON responses.

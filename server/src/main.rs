@@ -1,10 +1,14 @@
 use airport_server::routes::{AppState, build_router};
 use airport_server::store::{Store, StoreConfig, set_mode};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use tokio::net::TcpListener;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch};
 
 fn server_home() -> Result<PathBuf, String> {
@@ -23,7 +27,59 @@ fn server_home() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join(".local/state/airport-server"))
 }
 
-fn write_server_url(home: &Path, addr: SocketAddr) -> Result<(), String> {
+struct HomeLock {
+    _file: File,
+    path: PathBuf,
+    remove_on_drop: bool,
+}
+
+impl HomeLock {
+    fn acquire(home: &Path) -> Result<Self, String> {
+        let path = home.join("server.lock");
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let (file, created) = match opts.create_new(true).open(&path) {
+            Ok(file) => (file, true),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                    .map_err(|e| format!("open server.lock: {e}"))?;
+                (file, false)
+            }
+            Err(e) => return Err(format!("create server.lock: {e}")),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(Self {
+                _file: file,
+                path,
+                remove_on_drop: created,
+            }),
+            Err(TryLockError::WouldBlock) => Err("server already running for this home".into()),
+            Err(TryLockError::Error(e)) => Err(format!("lock server.lock: {e}")),
+        }
+    }
+
+    fn keep(&mut self) {
+        self.remove_on_drop = false;
+    }
+}
+
+impl Drop for HomeLock {
+    fn drop(&mut self) {
+        if self.remove_on_drop {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn write_server_url(home: &Path, addr: SocketAddr) -> Result<String, String> {
     let url = if addr.is_ipv6() {
         format!("http://[{}]:{}\n", addr.ip(), addr.port())
     } else {
@@ -31,9 +87,10 @@ fn write_server_url(home: &Path, addr: SocketAddr) -> Result<(), String> {
     };
     let tmp = home.join(format!("server.url.{}", std::process::id()));
     let dst = home.join("server.url");
-    std::fs::write(&tmp, url).map_err(|e| format!("write server.url: {e}"))?;
+    std::fs::write(&tmp, &url).map_err(|e| format!("write server.url: {e}"))?;
     set_mode(&tmp, 0o600)?;
-    std::fs::rename(&tmp, &dst).map_err(|e| format!("rename server.url: {e}"))
+    std::fs::rename(&tmp, &dst).map_err(|e| format!("rename server.url: {e}"))?;
+    Ok(url)
 }
 
 async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
@@ -86,24 +143,26 @@ async fn serve() -> Result<(), String> {
         max_rows,
     };
 
-    // Validate an existing database before touching the folder's permissions so a foreign state folder stays untouched.
-    let store = if db_path.exists() {
-        let store = Store::open(&db_path, &home, cfg)?;
+    // Lock the home before opening SQLite; keep an existing home's permissions untouched until Store::open succeeds.
+    let home_existed = home.exists();
+    if !home_existed {
         std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
         set_mode(&home, 0o700)?;
-        Arc::new(store)
-    } else {
-        std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
+    }
+    let mut home_lock = HomeLock::acquire(&home)?;
+    let store = Arc::new(Store::open(&db_path, &home, cfg)?);
+    if home_existed {
         set_mode(&home, 0o700)?;
-        Arc::new(Store::open(&db_path, &home, cfg)?)
-    };
+    }
+
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|e| format!("bind {bind_addr}: {e}"))?;
     let actual_addr = listener
         .local_addr()
         .map_err(|e| format!("local_addr: {e}"))?;
-    write_server_url(&home, actual_addr)?;
+    let written_url = write_server_url(&home, actual_addr)?;
+    home_lock.keep();
 
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
@@ -114,10 +173,13 @@ async fn serve() -> Result<(), String> {
         on_delivery_acked: None,
     });
 
-    axum::serve(listener, app)
+    let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(shutdown_tx))
         .await
-        .map_err(|e| format!("serve: {e}"))
+        .map_err(|e| format!("serve: {e}"));
+    remove_server_url_if_matches(&home, &written_url);
+    drop(home_lock);
+    serve_result
 }
 
 #[tokio::main]
@@ -131,34 +193,50 @@ async fn main() -> ExitCode {
         Some("serve") => match serve().await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("airport serve: {e}");
+                eprintln!("airport-server serve: {e}");
                 ExitCode::FAILURE
             }
         },
+        Some("status") => {
+            if args.next().is_some() {
+                eprintln!("usage: airport-server status");
+                return ExitCode::FAILURE;
+            }
+            match status().await {
+                Ok(url) => {
+                    println!("{url}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("airport-server status: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         #[cfg(unix)]
         Some("migrate") => match airport_server::import::migrate(args, server_home().ok()) {
             Ok(report) => {
                 for warning in report.warnings {
-                    eprintln!("airport migrate: warning: {warning}");
+                    eprintln!("airport-server migrate: warning: {warning}");
                 }
                 print!("{}", report.proof);
                 ExitCode::SUCCESS
             }
             Err(err) => {
                 for warning in err.warnings {
-                    eprintln!("airport migrate: warning: {warning}");
+                    eprintln!("airport-server migrate: warning: {warning}");
                 }
-                eprintln!("airport migrate: {}", err.message);
+                eprintln!("airport-server migrate: {}", err.message);
                 ExitCode::FAILURE
             }
         },
         #[cfg(not(unix))]
         Some("migrate") => {
-            eprintln!("airport migrate: offline migration is supported on Unix only");
+            eprintln!("airport-server migrate: offline migration is supported on Unix only");
             ExitCode::FAILURE
         }
         _ => {
-            eprintln!("usage: airport <serve|openapi|migrate>");
+            eprintln!("usage: airport-server <serve|status|openapi|migrate>");
             ExitCode::FAILURE
         }
     }

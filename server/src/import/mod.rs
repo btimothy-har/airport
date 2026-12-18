@@ -25,7 +25,7 @@ pub fn migrate(
     mut args: impl Iterator<Item = OsString>,
     server_home: Option<PathBuf>,
 ) -> Result<ImportReport, ImportError> {
-    const USAGE: &str = "usage: airport migrate --from <copy-dir> --to <new-db-path>";
+    const USAGE: &str = "usage: airport-server migrate --from <copy-dir> --to <new-db-path>";
     let usage = || ImportError {
         message: USAGE.into(),
         warnings: Vec::new(),

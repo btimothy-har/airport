@@ -38,7 +38,7 @@ The importer scans for claimed tickets only after the destination passes its saf
 
 ### Final database location (`AIRPORT_SERVER_DB_PATH`)
 
-By default, `airport serve` opens `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`).
+By default, `airport-server serve` opens `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`).
 
 After migration exits, start the server pointing at the imported database:
 
@@ -52,7 +52,7 @@ Why this placement: `migrate` refuses destinations inside live legacy or server-
 
 Migration stages the new database inside a private `$DEST/.airport-import-*` directory beside the destination before hard-linking it into place and removing the staging directory. The importer warns about leftover staging directories on success or refusal when it can inspect the destination directory. It names the exact path if post-publication cleanup fails.
 
-- Confirm no `airport migrate` process is still running against `$DEST` before removing any leftover `.airport-import-*` directory (wait for any interrupted run to exit and verify with `pgrep -f 'airport.*migrate'` or your job controller).
+- Confirm no `airport-server migrate` process is still running against `$DEST` before removing any leftover `.airport-import-*` directory (wait for any interrupted run to exit and verify with `pgrep -f 'airport-server.*migrate'` or your job controller).
 - Never open `<staging-dir>/database` in SQLite: after publication it may be a second hard link to `$DEST/airport.db`, and SQLite would use different journal/WAL filenames.
 - Once you have confirmed no importer is running, remove only the named leftover staging directory (for example `rm -rf "$DEST/.airport-import-<id>"`).
 - A cleanup warning after publication means `$DEST/airport.db` was already created; do not delete or overwrite it as part of a retry.
