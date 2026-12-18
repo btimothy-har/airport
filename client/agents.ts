@@ -1,0 +1,205 @@
+import { AirportError } from "./errors.ts";
+import { encodeSegment, type HttpClient } from "./http.ts";
+import type { components } from "./schema.d.ts";
+
+export type Tower = components["schemas"]["Tower"];
+export type TowerListResponse = components["schemas"]["TowerListResponse"];
+export type CreateTowerRequest = components["schemas"]["CreateTowerRequest"];
+export type UpdateTowerRequest = components["schemas"]["UpdateTowerRequest"];
+export type PlaceRef = components["schemas"]["PlaceRef"];
+export type WorkingCopyRecord = components["schemas"]["WorkingCopyRecord"];
+export type FlightEffort = components["schemas"]["FlightEffort"];
+export type FlightCondition = components["schemas"]["FlightCondition"];
+export type FlightRecord = components["schemas"]["FlightRecord"];
+export type FlightListResponse = components["schemas"]["FlightListResponse"];
+export type ControllerRecord = components["schemas"]["ControllerRecord"];
+export type ControllerState = components["schemas"]["ControllerState"];
+export type ConditionEntry = components["schemas"]["ConditionEntry"];
+export type UpdateControllerStateRequest = components["schemas"]["UpdateControllerStateRequest"];
+export type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
+export type MarkControllerReadRequest = components["schemas"]["MarkControllerReadRequest"];
+export type TakeUpControllerRequest = components["schemas"]["TakeUpControllerRequest"];
+export type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
+export type SessionRecord = components["schemas"]["SessionRecord"];
+export type SessionListResponse = components["schemas"]["SessionListResponse"];
+export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
+export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
+
+export interface AgentsClient {
+	listTowers(): Promise<Tower[]>;
+	createTower(req: CreateTowerRequest): Promise<Tower>;
+	getTower(towerId: string): Promise<Tower>;
+	updateTower(towerId: string, req: UpdateTowerRequest): Promise<Tower>;
+
+	listFlights(towerId: string): Promise<FlightRecord[]>;
+	upsertFlight(towerId: string, flightId: string, record: FlightRecord): Promise<FlightRecord>;
+	deleteFlight(towerId: string, flightId: string): Promise<void>;
+
+	listSessions(towerId: string, prefix?: string): Promise<SessionRecord[]>;
+	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionRecord>;
+	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionRecord>;
+	forgetSessions(towerId: string, prefix: string): Promise<void>;
+
+	getControllerState(towerId: string): Promise<ControllerState>;
+	updateControllerState(towerId: string, req: UpdateControllerStateRequest): Promise<ControllerState>;
+	getControllerNews(towerId: string, place?: string): Promise<ControllerNewsResponse>;
+	markControllerRead(towerId: string, req: MarkControllerReadRequest): Promise<void>;
+	takeUpController(towerId: string, fromTowerId: string): Promise<void>;
+
+	getScrubContext(towerId: string): Promise<ScrubContextResponse>;
+}
+
+export function createAgentsClient(http: HttpClient): AgentsClient {
+	return {
+		async listTowers() {
+			const res = await http.request<TowerListResponse>({
+				method: "GET",
+				path: "/api/v1/towers",
+				errorClass: AirportError,
+			});
+			return res.towers;
+		},
+
+		createTower(req) {
+			return http.request<Tower>({
+				method: "POST",
+				path: "/api/v1/towers",
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		getTower(towerId) {
+			return http.request<Tower>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}`,
+				errorClass: AirportError,
+			});
+		},
+
+		updateTower(towerId, req) {
+			return http.request<Tower>({
+				method: "PATCH",
+				path: `/api/v1/towers/${encodeSegment(towerId)}`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		async listFlights(towerId) {
+			const res = await http.request<FlightListResponse>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/flights`,
+				errorClass: AirportError,
+			});
+			return res.flights;
+		},
+
+		upsertFlight(towerId, flightId, record) {
+			return http.request<FlightRecord>({
+				method: "PUT",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}`,
+				body: record,
+				errorClass: AirportError,
+			});
+		},
+
+		deleteFlight(towerId, flightId) {
+			return http.request<void>({
+				method: "DELETE",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}`,
+				errorClass: AirportError,
+			});
+		},
+
+		async listSessions(towerId, prefix) {
+			const res = await http.request<SessionListResponse>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
+				query: { prefix },
+				errorClass: AirportError,
+			});
+			return res.sessions;
+		},
+
+		registerSession(towerId, req) {
+			return http.request<SessionRecord>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		updateSession(towerId, sessionKey, req) {
+			return http.request<SessionRecord>({
+				method: "PATCH",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		forgetSessions(towerId, prefix) {
+			return http.request<void>({
+				method: "DELETE",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
+				query: { prefix },
+				errorClass: AirportError,
+			});
+		},
+
+		getControllerState(towerId) {
+			return http.request<ControllerState>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/controller`,
+				errorClass: AirportError,
+			});
+		},
+
+		updateControllerState(towerId, req) {
+			return http.request<ControllerState>({
+				method: "PATCH",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/controller`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		getControllerNews(towerId, place) {
+			return http.request<ControllerNewsResponse>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/news`,
+				query: { place },
+				errorClass: AirportError,
+			});
+		},
+
+		markControllerRead(towerId, req) {
+			return http.request<void>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/read`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		takeUpController(towerId, fromTowerId) {
+			const body: TakeUpControllerRequest = { from_tower_id: fromTowerId };
+			return http.request<void>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/take-up`,
+				body,
+				errorClass: AirportError,
+			});
+		},
+
+		getScrubContext(towerId) {
+			return http.request<ScrubContextResponse>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/scrub-context`,
+				errorClass: AirportError,
+			});
+		},
+	};
+}
