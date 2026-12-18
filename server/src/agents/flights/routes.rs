@@ -3,6 +3,7 @@ use crate::agents::flights::store;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::extract::ApiQuery;
 use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
@@ -11,7 +12,12 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, put},
 };
+use serde::Deserialize;
 
+#[derive(Deserialize)]
+pub struct FlightGuardQuery {
+    pub expected_terminal: Option<String>,
+}
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/towers/{tower_id}/flights", get(list_flights))
@@ -39,6 +45,7 @@ pub async fn upsert_flight(
     State(state): State<AppState>,
     auth: AuthUser,
     Path((tower_id, flight_id)): Path<(String, String)>,
+    ApiQuery(query): ApiQuery<FlightGuardQuery>,
     payload: Result<Json<FlightRecord>, JsonRejection>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
@@ -48,7 +55,14 @@ pub async fn upsert_flight(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    match store::upsert_flight(&state.store, &state.events_tx, &tower_id, &flight_id, req) {
+    match store::upsert_flight(
+        &state.store,
+        &state.events_tx,
+        &tower_id,
+        &flight_id,
+        req,
+        query.expected_terminal.as_deref(),
+    ) {
         Ok(flight) => (StatusCode::OK, Json(flight)).into_response(),
         Err(e) => map_err(e),
     }
@@ -58,11 +72,18 @@ pub async fn delete_flight(
     State(state): State<AppState>,
     auth: AuthUser,
     Path((tower_id, flight_id)): Path<(String, String)>,
+    ApiQuery(query): ApiQuery<FlightGuardQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    match store::delete_flight(&state.store, &state.events_tx, &tower_id, &flight_id) {
+    match store::delete_flight(
+        &state.store,
+        &state.events_tx,
+        &tower_id,
+        &flight_id,
+        query.expected_terminal.as_deref(),
+    ) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => map_err(e),
     }

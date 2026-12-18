@@ -303,6 +303,57 @@ describe("agents flights endpoints", () => {
 			).status,
 		).toBe(404);
 	});
+
+	test("flight upsert and delete enforce expected_terminal compare-and-swap", async () => {
+		const home = mkHome();
+		const { url, auth } = await startServer(home);
+		await createTower(url, auth, "t1");
+
+		const putFlight = (record: FlightRecord, expected?: string) => {
+			const qs = expected !== undefined ? `?expected_terminal=${encodeURIComponent(expected)}` : "";
+			return fetch(`${url}/api/v1/towers/t1/flights/${record.id}${qs}`, {
+				method: "PUT",
+				headers: { ...auth, "content-type": "application/json" },
+				body: JSON.stringify(record),
+			});
+		};
+		const delFlight = (id: string, expected?: string) => {
+			const qs = expected !== undefined ? `?expected_terminal=${encodeURIComponent(expected)}` : "";
+			return fetch(`${url}/api/v1/towers/t1/flights/${id}${qs}`, { method: "DELETE", headers: auth });
+		};
+
+		// Blank expected_terminal is rejected with 400.
+		expect((await putFlight(sampleFlight("falcon-10", { terminal: "p1" }), "   ")).status).toBe(400);
+		expect((await delFlight("falcon-10", "")).status).toBe(400);
+
+		// Updating a non-existent flight while expecting a terminal fails with 409.
+		expect((await putFlight(sampleFlight("falcon-10", { terminal: "p1" }), "p1")).status).toBe(409);
+
+		// Two concurrent creates with expected_terminal=none: exactly one wins, the other gets 409.
+		const [r1, r2] = await Promise.all([
+			putFlight(sampleFlight("falcon-10", { terminal: "p1" }), "none"),
+			putFlight(sampleFlight("falcon-10", { terminal: "p2" }), "none"),
+		]);
+		expect([r1.status, r2.status].sort()).toEqual([200, 409]);
+		const winner = r1.status === 200 ? "p1" : "p2";
+		const loser = winner === "p1" ? "p2" : "p1";
+
+		// Updating with wrong expected_terminal gets 409; matching expected_terminal succeeds.
+		expect((await putFlight(sampleFlight("falcon-10", { terminal: "p3" }), loser)).status).toBe(409);
+		expect((await putFlight(sampleFlight("falcon-10", { terminal: "p3" }), winner)).status).toBe(200);
+
+		// Deleting with stale expected_terminal or 'none' gets 409 and keeps the restarted record.
+		expect((await delFlight("falcon-10", winner)).status).toBe(409);
+		expect((await delFlight("falcon-10", "none")).status).toBe(409);
+		const kept = (await (await fetch(`${url}/api/v1/towers/t1/flights`, { headers: auth })).json()) as {
+			flights: FlightRecord[];
+		};
+		expect(kept.flights.map(f => f.terminal)).toEqual(["p3"]);
+
+		// Deleting with matching expected_terminal succeeds.
+		expect((await delFlight("falcon-10", "p3")).status).toBe(204);
+		expect((await delFlight("falcon-10", "p3")).status).toBe(404);
+	});
 });
 
 describe("agents sessions endpoints", () => {
