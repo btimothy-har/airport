@@ -388,10 +388,11 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async addFlight(space, flight) {
 			try {
 				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
-				const existing = await c.agents.listFlights(space);
-				if (existing.some(other => other.id === flight.id)) throw new AirportError(`flight ${flight.id} exists already`);
-				await c.agents.upsertFlight(space, flight.id, fromFlight(flight));
+				await c.agents.upsertFlight(space, flight.id, fromFlight(flight), { expectedTerminal: "none" });
 			} catch (error) {
+				if (error instanceof ClientError && error.status === 409) {
+					throw new AirportError(`flight ${flight.id} exists already`);
+				}
 				asAirportError(error);
 			}
 		},
@@ -399,12 +400,11 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async replaceFlight(space, flight, expectedTerminal) {
 			try {
 				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
-				const existing = await c.agents.listFlights(space);
-				if (existing.find(other => other.id === flight.id)?.terminal !== expectedTerminal) {
+				await c.agents.upsertFlight(space, flight.id, fromFlight(flight), { expectedTerminal });
+			} catch (error) {
+				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(`flight ${flight.id} was started by another command`);
 				}
-				await c.agents.upsertFlight(space, flight.id, fromFlight(flight));
-			} catch (error) {
 				asAirportError(error);
 			}
 		},
@@ -412,16 +412,14 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async removeFlight(space, flightId, expectedTerminal) {
 			try {
 				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
-				const flights = await c.agents.listFlights(space);
-				if (flights.find(other => other.id === flightId)?.terminal !== expectedTerminal) {
+				await c.agents.deleteFlight(space, flightId, { expectedTerminal });
+			} catch (error) {
+				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(`flight ${flightId} was started or closed by another command`);
 				}
-				await c.agents.deleteFlight(space, flightId);
-			} catch (error) {
 				asAirportError(error);
 			}
 		},
-
 		async ensureControllerToken(space) {
 			return ensureControllerTokenFile(space);
 		},

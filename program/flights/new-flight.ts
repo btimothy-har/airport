@@ -55,7 +55,7 @@ export async function create(ctx: Context, p: Paths, tower: Tower, store: Progra
 			throw new AirportError(`flight ${id}: a tower works in its own folder (${repo.label}) only, not ${found.label}`);
 		}
 		repo = found;
-	} else if (repo.folder && store.mode === "local") {
+	} else if (repo.folder) {
 		// The tower's folder may have become a repository since the tower was made.
 		const found = await ask(repo.main);
 		if (!found) throw new AirportError(`flight ${id}: ${repo.main} names no folder, or a bare repository`);
@@ -63,22 +63,22 @@ export async function create(ctx: Context, p: Paths, tower: Tower, store: Progra
 		if (!found.folder && !found.key.startsWith("place:")) throw new AirportError(`flight ${id}: ${repo.main} is in a git repository now: name it with repo`);
 		repo = found;
 	}
-	if (repo.folder && store.mode === "local") throw new AirportError(`flight ${id}: ${plainPlaceText(ctx.userHome, repo.main)}`);
-	// A place with commands of its own (key `place:`) or a plain folder in server mode needs no git commit or worktree.
-	if (!repo.folder && !repo.key.startsWith("place:")) {
+	if (repo.folder) throw new AirportError(`flight ${id}: ${plainPlaceText(ctx.userHome, repo.main)}`);
+	// A place with commands of its own (key `place:`) needs no commit: its create command makes the copy.
+	if (!repo.key.startsWith("place:")) {
 		const head = await gitIn(ctx, repo.main)(["rev-parse", "HEAD"]);
 		if (head.code !== 0) throw new AirportError(`flight ${id}: ${repo.main} has no commit to start from`);
 		// Started in the home folder omp moves to a temp folder; kept there it would copy every ignored file under it.
 		if (fs.realpathSync(repo.main) === fs.realpathSync(ctx.userHome)) throw new AirportError(`flight ${id}: ${repo.main} is the home folder, where omp makes no session worktree: a flight cannot work in this repository`);
 	}
 	// The copy is made first: a repository that cannot give one stops the flight before anything of it exists.
-	const copy = repo.folder ? { path: repo.main, branch: "", base: "" } : await makeCopy(ctx, repo, id).catch(couldNotMake(id));
+	const copy = await makeCopy(ctx, repo, id).catch(couldNotMake(id));
 	// A closed flight's id may be taken again: its session rows must not be resumed by the new flight.
 	await store.forgetSessions(tower.space, sessionPrefix(tower.space, id));
 	// The charter reads neither the terminal nor the launch time, which a new flight has not got yet.
 	const draft: Flight = { id, title, charter, repo, effort, terminal: "", launched: 0, copy };
 	const address = await launchFlight(ctx, p, tower, draft, { tower: tower.label, main: repo.main, worktree: copy.path }, store, next => store.addFlight(tower.space, next)).catch(async (error: unknown) => {
-		throw repo.folder ? error : await dropFresh(ctx, repo, copy, error);
+		throw await dropFresh(ctx, repo, copy, error);
 	});
 	return `started ${id} · ${title} as ${address}`;
 }

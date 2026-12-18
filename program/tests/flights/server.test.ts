@@ -549,9 +549,39 @@ describe("program/flights server mode", () => {
 			plainStore.dispose();
 		}
 		const plainCtrlCtx: Context = { ...ctx, env: { ...ctx.env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp2", HC_TERMINAL_ID: sp2.tabs[0].terminals[0] } };
-		// Server mode lets plain-folder towers reach the server; the server currently rejects folder-place flights with 400.
+		// Plain-folder towers refuse `new` in server mode just as in the old path.
 		await expect(runOp("new", { input: { id: "p1", title: "Plain folder flight", charter: "Notes" } }, plainCtrlCtx)).rejects.toThrow(
-			"flight repo cannot be a folder place",
+			"plain omp",
 		);
+	});
+
+	test("C: addFlight, replaceFlight, and removeFlight use server expectedTerminal CAS and map 409 to existing messages", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx } = await setupTower(srv);
+		const store = openProgramStore(ctx);
+		try {
+			const tower = (await store.loadTower("sp1"))!;
+			const flight = {
+				id: "cas1",
+				title: "CAS flight",
+				charter: "Work",
+				repo: { key: `${tower.folder}/.git`, label: tower.label, main: tower.folder },
+				terminal: "t100",
+				launched: 1000,
+				copy: { path: `${tower.folder}-wt`, branch: "b-cas1", base: "main" },
+			};
+			await store.addFlight("sp1", flight);
+			await expect(store.addFlight("sp1", flight)).rejects.toThrow("flight cas1 exists already");
+			await expect(store.replaceFlight("sp1", { ...flight, terminal: "t200" }, "t-wrong")).rejects.toThrow(
+				"flight cas1 was started by another command",
+			);
+			await expect(store.removeFlight("sp1", "cas1", "t-wrong")).rejects.toThrow(
+				"flight cas1 was started or closed by another command",
+			);
+			await store.replaceFlight("sp1", { ...flight, terminal: "t200" }, "t100");
+			await store.removeFlight("sp1", "cas1", "t200");
+		} finally {
+			store.dispose();
+		}
 	});
 });

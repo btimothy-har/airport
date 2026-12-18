@@ -194,6 +194,7 @@ function stateBadge({ state, closedAs }: { state: TicketState; closedAs: CloseRe
 		case "blocked":
 			return badge("blocked", "ansi3", STATE_ABOUT.blocked);
 		case "done":
+			return badge("done", "done", STATE_ABOUT.done);
 		case "closed":
 			return CLOSED_BADGES[closedAs ?? "dropped"];
 	}

@@ -21,7 +21,7 @@ export async function close(ctx: Context, tower: Tower, store: ProgramStore, id:
 	// Removed only while it is the flight this command read: one started again meanwhile has a session of its own.
 	await store.removeFlight(tower.space, id, flight.terminal);
 	// The copy is cleaned once the flight has left the store and its terminal is ended, so no git runs before.
-	const copyLine = flight.repo.folder ? "" : (await removeCopy(ctx, flight.repo, flight.copy)).line;
+	const copyLine = (await removeCopy(ctx, flight.repo, flight.copy)).line;
 	const file = omp ? sessionFiles(ctx, [omp]).get(omp) : undefined;
 	return [
 		`closed ${id}`,
