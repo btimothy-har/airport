@@ -84,6 +84,7 @@ describe("airport install, upgrade and version", () => {
 		const program = path.join(s.home, "airport");
 		expect(s.out.join("\n").split("\n")).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
 			`Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
@@ -122,13 +123,14 @@ describe("airport install, upgrade and version", () => {
 		expect(await main(["install", s.home], s.io)).toBe(0);
 		const program = path.join(s.home, "airport");
 		const lines = s.out.join("\n").split("\n");
-		expect(lines.slice(0, 4)).toEqual([
+		expect(lines.slice(0, 5)).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
 			`Linked ${path.join(s.io.env.XDG_BIN_HOME as string, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
 			`Bound in ${keys} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-shift-t airport.tickets`,
 		]);
-		expect(lines.slice(4)).toEqual(RUNNING);
+		expect(lines.slice(5)).toEqual(RUNNING);
 	});
 
 	test("install that cannot list the live sessions prints a note for them and still ends 0", async () => {
@@ -148,7 +150,8 @@ describe("airport install, upgrade and version", () => {
 		const program = path.join(s.home, "airport");
 		const lines = s.out.join("\n").split("\n");
 		expect(lines[0]).toBe(`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`);
-		expect(lines.slice(1).sort()).toEqual([`${bin} is not on PATH: add it to your shell's PATH, or run ${path.join(program, "airport")}`, `Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`, NO_EXTRAS, NO_KEYS(s.home)].sort());
+		expect(lines[1]).toBe("Mode: local.");
+		expect(lines.slice(2).sort()).toEqual([`${bin} is not on PATH: add it to your shell's PATH, or run ${path.join(program, "airport")}`, `Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`, NO_EXTRAS, NO_KEYS(s.home)].sort());
 	});
 
 	test("an install over an earlier one that names no session still says to reopen an open board; the first install does not", async () => {
@@ -161,6 +164,44 @@ describe("airport install, upgrade and version", () => {
 		expect(await main(["install", s.home], s.io)).toBe(0);
 		expect(s.out.at(-1)).toBe(REOPEN);
 		expect(s.out.join("\n")).not.toContain("Running the files");
+	});
+
+	test("install --server prints server mode and switching modes prints start-afresh advice without /restart", async () => {
+		const s = installing(cmd => (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "layout.switch" ? json({ ok: true }) : undefined));
+		const bin = path.join(path.dirname(s.home), "bin");
+		const srvHome = path.join(path.dirname(s.home), "srv-home");
+		const srvBin = path.join(path.dirname(s.home), "airport-server");
+		fs.writeFileSync(srvBin, "#!/bin/sh\necho server\n", { mode: 0o755 });
+		s.io.env.XDG_BIN_HOME = bin;
+		s.io.env.PATH = `/usr/bin:${bin}`;
+		s.io.env.AIRPORT_SERVER_HOME = srvHome;
+
+		// First install in local mode: no mode-change advice.
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		expect(s.out).toContain("Mode: local.");
+		expect(s.out.join("\n")).not.toContain("Mode changed:");
+
+		// Switch to server mode: prints server mode line and mode-change advice with no /restart.
+		s.out.length = 0;
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		expect(s.out).toContain(`Mode: server (${path.join(srvHome, "server.url")}).`);
+		expect(s.out.join("\n")).toContain("Mode changed: sessions already running keep their old mode until they are started afresh");
+		expect(s.out.join("\n")).not.toContain("/restart");
+		expect(fs.existsSync(path.join(s.home, "airport", "bin", "airport-server"))).toBe(true);
+
+		// Switch back to local mode: removes server binary and prints mode-change advice with no /restart.
+		s.out.length = 0;
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		expect(s.out).toContain("Mode: local.");
+		expect(s.out.join("\n")).toContain("Mode changed: sessions already running keep their old mode until they are started afresh");
+		expect(s.out.join("\n")).not.toContain("/restart");
+		expect(fs.existsSync(path.join(s.home, "airport", "bin", "airport-server"))).toBe(false);
+	});
+
+	test("install --server without a path refuses", async () => {
+		const s = installing();
+		expect(await main(["install", s.home, "--server"], s.io)).toBe(1);
+		expect(s.err).toEqual(["--server needs a value"]);
 	});
 
 	test("run from a checkout, with no build of its own, install is the build dev at the commit git names for the product's folder, or unknown when git fails", async () => {

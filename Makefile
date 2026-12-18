@@ -2,6 +2,8 @@ HERDR_HOME ?= $(HOME)/.config/herdr-app
 CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
+# Set SERVER=1 with `make airport` to build the Rust server in release mode and install in server mode.
+SERVER ?=
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
 TESTS ?= core/tests $(shell find program/tests omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' | sort) herdr-views/tests prompts/tests extras/tests imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
@@ -15,7 +17,8 @@ RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 # The development install: runs this checkout's sources on bun and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 # A release is installed with program/install/scripts/install.sh and upgraded with `airport upgrade`.
 airport: template
-	bun program/cli/cli.ts install "$(HERDR_HOME)"
+	$(if $(filter-out 0,$(SERVER)),cd server && cargo build --release)
+	bun program/cli/cli.ts install "$(HERDR_HOME)" $(if $(filter-out 0,$(SERVER)),--server server/target/release/airport-server)
 
 # Builds prompts/templates/FLIGHT_TEMPLATE.md (git-ignored) in the test image against the pinned omp: the install refuses a checkout without it. The controller's template, CONTROLLER_TEMPLATE.md, is a tracked file beside it and is not built.
 template: image

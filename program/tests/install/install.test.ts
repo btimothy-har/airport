@@ -701,3 +701,89 @@ describe("the version file", () => {
 		expect(buildText(undefined)).toBe("none (no version file)");
 	});
 });
+
+describe("server mode install", () => {
+	const fakeServer = (dir: string, body = "#!/bin/sh\necho server\n"): string => {
+		const file = path.join(dir, "airport-server");
+		fs.writeFileSync(file, body, { mode: 0o755 });
+		return file;
+	};
+
+	test("install with server lays bin/airport-server, keeps it through the sweep, and exports AIRPORT_SERVER_URL_FILE without AIRPORT_SERVER_HOME for the default home", async () => {
+		const home = herdrHome();
+		const state = stateOf(home);
+		const userHome = path.join(path.dirname(home), "user");
+		fs.mkdirSync(userHome, { recursive: true });
+		const srcServer = fakeServer(path.dirname(home));
+		const defaultSrvHome = path.join(userHome, ".local", "state", "airport-server");
+		const result = await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome });
+		const laid = path.join(home, "airport", "bin", "airport-server");
+		expect(result.mode).toBe("server");
+		expect(result.serverHome).toBe(defaultSrvHome);
+		expect(result.written).toContain(laid);
+		expect(fs.readFileSync(laid, "utf8")).toBe(fs.readFileSync(srcServer, "utf8"));
+		expect(fs.statSync(laid).mode & 0o777).toBe(0o755);
+		expect(fs.readdirSync(path.join(home, "airport", "bin"))).toEqual(["airport-server"]);
+		const wrapper = fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n");
+		expect(wrapper[1]).toBe(`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' AIRPORT_SERVER_URL_FILE='${path.join(defaultSrvHome, "server.url")}'`);
+		expect(wrapper[1]).not.toContain("AIRPORT_SERVER_HOME=");
+	});
+
+	test("install with server and a non-default server home exports both AIRPORT_SERVER_URL_FILE and resolved AIRPORT_SERVER_HOME", async () => {
+		const home = herdrHome();
+		const state = stateOf(home);
+		const userHome = path.join(path.dirname(home), "user");
+		const customSrvHome = path.join(path.dirname(home), "srv-home");
+		fs.mkdirSync(userHome, { recursive: true });
+		const srcServer = fakeServer(path.dirname(home));
+		const relative = path.relative(process.cwd(), customSrvHome);
+		await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, AIRPORT_SERVER_HOME: relative });
+		const wrapper = fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n");
+		expect(wrapper[1]).toBe(
+			`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' AIRPORT_SERVER_URL_FILE='${path.join(customSrvHome, "server.url")}' AIRPORT_SERVER_HOME='${customSrvHome}'`,
+		);
+	});
+
+	test("install without server removes a previously laid bin/airport-server, drops server vars from the wrapper, and leaves the older state folder untouched", async () => {
+		const home = herdrHome();
+		const state = stateOf(home);
+		const userHome = path.join(path.dirname(home), "user");
+		const customSrvHome = path.join(path.dirname(home), "srv-home");
+		fs.mkdirSync(state, { recursive: true });
+		fs.mkdirSync(userHome, { recursive: true });
+		const legacyDb = path.join(state, "airport.db");
+		fs.writeFileSync(legacyDb, "legacy-data");
+		const srcServer = fakeServer(path.dirname(home));
+
+		await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, AIRPORT_SERVER_HOME: customSrvHome });
+		const laid = path.join(home, "airport", "bin", "airport-server");
+		expect(fs.existsSync(laid)).toBe(true);
+		expect(fs.readFileSync(legacyDb, "utf8")).toBe("legacy-data");
+
+		const back = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, AIRPORT_SERVER_HOME: customSrvHome });
+		expect(back.mode).toBe("local");
+		expect(fs.existsSync(laid)).toBe(false);
+		const wrapper = fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n");
+		expect(wrapper[1]).toBe(`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}'`);
+		expect(fs.readFileSync(legacyDb, "utf8")).toBe("legacy-data");
+	});
+
+	test("install with a missing server binary or AIRPORT_SERVER_HOME inside the program folder refuses before removing version", async () => {
+		const home = herdrHome();
+		const state = stateOf(home);
+		await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: state });
+		const versionFile = path.join(home, "airport", "version");
+		expect(fs.existsSync(versionFile)).toBe(true);
+
+		const missing = path.join(path.dirname(home), "no-such-server");
+		await expect(install(home, SOURCE, { ...tools(), server: missing }, herdrWindow(home).run, { AIRPORT_HOME: state })).rejects.toThrow(`airport install: server binary not found: ${missing}`);
+		expect(fs.existsSync(versionFile)).toBe(true);
+
+		const srcServer = fakeServer(path.dirname(home));
+		const inside = path.join(home, "airport", "srv");
+		await expect(install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, AIRPORT_SERVER_HOME: inside })).rejects.toThrow(
+			`airport install: AIRPORT_SERVER_HOME is inside ${path.join(home, "airport")}: its files would be deleted`,
+		);
+		expect(fs.existsSync(versionFile)).toBe(true);
+	});
+});

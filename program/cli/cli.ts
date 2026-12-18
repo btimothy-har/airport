@@ -7,6 +7,7 @@ import { sessionsOnOldFiles } from "../tower/old-files.ts";
 import { tick } from "../tower/tick.ts";
 import type { Interactive } from "../tower/types.ts";
 import { type Build, buildText, readBuild } from "../../core/host/build.ts";
+import { SERVER_URL_FILE_ENV } from "../../core/host/server-env.ts";
 import { install } from "../install/install.ts";
 import { flightplanPerson, type PersonPlanAsk, type PlanAsk } from "../flights/flightplan.ts";
 import { refuseAsAgent, refuseChangeInAgentShell, refuseFromFlight, refuseInAgentShell, refuseInSession, refuseOutsideSession } from "../flights/guards.ts";
@@ -57,7 +58,7 @@ function parseTicket(text: string | undefined): number | undefined {
 }
 
 // The options that take a value; `--json` takes none.
-const VALUED_OPTIONS = ["--scope", "--assignee", "--label", "--find", "--space", "--option", "--text", "--head"];
+const VALUED_OPTIONS = ["--scope", "--assignee", "--label", "--find", "--space", "--option", "--text", "--head", "--server"];
 
 /** The value after option `name` in `argv`, absent when `name` is. The options start at `from`, by default after the command and its first argument; a value is passed over whole, so text that looks like an option (`--find --assignee`) is never read as one. */
 function optionOf(argv: string[], name: string, from = 2): string | undefined {
@@ -93,6 +94,8 @@ export async function main(
 		} else if (command === "install") {
 			if (!herdrHome || herdrHome.startsWith("--")) throw new AirportError("install needs <herdr home>");
 			const home = path.resolve(io.cwd, herdrHome);
+			const serverArg = optionOf(argv, "--server", 2);
+			const server = serverArg !== undefined ? path.resolve(io.cwd, serverArg) : undefined;
 			const runner = io.binary ? { binary: io.binary } : { bun: process.execPath };
 			let build = io.build;
 			if (!build) {
@@ -102,20 +105,34 @@ export async function main(
 			const bin = io.env.XDG_BIN_HOME || path.join(io.env.HOME || io.userHome, ".local", "bin");
 			// The board's script of an earlier install: an open tab keeps running its script after the install replaces it.
 			const earlier = fs.existsSync(path.join(home, "mods", "airport-tickets", "main.js"));
-			const { written, notes, keys } = await install(home, io.install, { ...runner, which: name => Bun.which(name), build, bin }, io.run, io.env);
+			const wrapperPath = path.join(home, "airport", "airport");
+			const prevMode = fs.existsSync(wrapperPath) ? (fs.readFileSync(wrapperPath, "utf8").includes(`${SERVER_URL_FILE_ENV}=`) ? "server" : "local") : undefined;
+			const { written, notes, keys, mode, serverHome: installedServerHome } = await install(home, io.install, { ...runner, ...(server ? { server } : {}), which: name => Bun.which(name), build, bin }, io.run, io.env);
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
+			io.out(mode === "server" ? `Mode: server (${path.join(installedServerHome!, "server.url")}).` : "Mode: local.");
 			for (const note of notes) io.out(note);
 			for (const line of keys) io.out(line);
 			const app: Run = (cmd, options) => io.run(cmd, { ...options, env: { ...options?.env, HERDR_APP_HOME: home } });
 			// An open board cannot be listed: its line goes with the restart lines, or alone when the install replaced an earlier one's files and names no session.
 			const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
+			const modeChanged = prevMode !== undefined && prevMode !== mode;
+			const modeAdvice = "Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's and flight's omp so they start again)";
 			try {
 				const old = await sessionsOnOldFiles({ ...ctx, run: app, install: path.join(home, "airport") });
-				if (old.length > 0) io.out(["Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):", ...old.map(name => `- ${name}`), reopen].join("\n"));
-				else if (earlier) io.out(reopen);
+				if (modeChanged) {
+					io.out(old.length > 0 ? [`${modeAdvice}:`, ...old.map(name => `- ${name}`), reopen].join("\n") : [`${modeAdvice}.`, reopen].join("\n"));
+				} else if (old.length > 0) {
+					io.out(["Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):", ...old.map(name => `- ${name}`), reopen].join("\n"));
+				} else if (earlier) {
+					io.out(reopen);
+				}
 			} catch (error) {
 				if (!(error instanceof AirportError)) throw error;
-				io.out(`Could not list the live sessions (${error.message}): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with \`airport start <id>\``);
+				if (modeChanged) {
+					io.out(`${modeAdvice}.`);
+				} else {
+					io.out(`Could not list the live sessions (${error.message}): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with \`airport start <id>\``);
+				}
 				io.out(reopen);
 			}
 		} else if (command === "upgrade") {
@@ -197,7 +214,7 @@ export async function main(
 			}
 			io.out(await runOp(command, args, ctx));
 		} else {
-			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version");
+			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> [--server <path>] | upgrade [<version>] [--force] | park | version");
 			return 1;
 		}
 		return 0;

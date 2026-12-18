@@ -5,6 +5,7 @@ import { agentFolder, layExtras } from "./extras.ts";
 import { setUpKeys } from "./keys.ts";
 import type { Build } from "../../core/host/build.ts";
 import { type Run, appJson } from "../../core/host/run.ts";
+import { defaultServerHome, SERVER_HOME_ENV, SERVER_URL_FILE_ENV, serverHome } from "../../core/host/server-env.ts";
 import { CONTROLLER_TEMPLATE, FLIGHT_TEMPLATE } from "../../core/host/templates.ts";
 import { AirportError, airportHome, tryLock } from "../../core/store/store.ts";
 
@@ -49,7 +50,23 @@ const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 // Longer than an install takes; a lock a killed install left is taken over after it.
 const INSTALL_LOCK_STALE_MS = 10 * 60_000;
 
-type InstallTools = ({ bun: string } | { binary: string }) & { which: (name: string) => string | null; build: Build; bin?: string };
+type InstallTools = ({ bun: string } | { binary: string }) & { which: (name: string) => string | null; build: Build; bin?: string; server?: string };
+
+/** True when `candidate` resolves inside (or equal to) `parentReal`, following symlinks on the nearest existing ancestor. */
+function isInside(parentReal: string, candidate: string): boolean {
+	const resolved = path.resolve(candidate);
+	const tail: string[] = [];
+	let cur = resolved;
+	while (!fs.existsSync(cur)) {
+		const next = path.dirname(cur);
+		if (next === cur) break;
+		tail.unshift(path.basename(cur));
+		cur = next;
+	}
+	const real = fs.existsSync(cur) ? path.join(fs.realpathSync(cur), ...tail) : resolved;
+	const rel = path.relative(parentReal, real);
+	return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
 
 /**
  * Installs the mod, the program (the Herdr side, the omp side and the product root's own scripts) and a layout that runs the mod into `herdrHome`,
@@ -64,7 +81,7 @@ type InstallTools = ({ bun: string } | { binary: string }) & { which: (name: str
  * Herdr must be running for that home: it makes the layout file. The keys the install adds go into the home's `keys.json` after the mods and the layout are in place: a key bound before its mod ran does nothing until the file is saved again.
  * One install runs at a time per Herdr home: another refuses while `<herdrHome>/airport-install.lock` is held.
  */
-export async function install(herdrHome: string, source: string, tools: InstallTools, run: Run, env: NodeJS.ProcessEnv): Promise<{ written: string[]; notes: string[]; keys: string[] }> {
+export async function install(herdrHome: string, source: string, tools: InstallTools, run: Run, env: NodeJS.ProcessEnv): Promise<{ written: string[]; notes: string[]; keys: string[]; mode: "server" | "local"; serverHome?: string }> {
 	// A running Herdr made its home, a folder, which the lock folder needs.
 	if (!fs.statSync(herdrHome, { throwIfNoEntry: false })?.isDirectory()) throw new AirportError(`airport install: Herdr is not running for ${herdrHome}: start it and run again`);
 	// Before a file changes: a controller and a flight start from these files (the controller's is tracked, the flight's is built by `make template`).
@@ -82,7 +99,7 @@ export async function install(herdrHome: string, source: string, tools: InstallT
 	}
 }
 
-async function laydown(herdrHome: string, source: string, tools: InstallTools, run: Run, env: NodeJS.ProcessEnv, state: string): Promise<{ written: string[]; notes: string[]; keys: string[] }> {
+async function laydown(herdrHome: string, source: string, tools: InstallTools, run: Run, env: NodeJS.ProcessEnv, state: string): Promise<{ written: string[]; notes: string[]; keys: string[]; mode: "server" | "local"; serverHome?: string }> {
 	for (const name of ["hc", "herdr-app", "git"]) {
 		if (!tools.which(name)) throw new AirportError(`airport install: ${name} is not on PATH`);
 	}
@@ -106,9 +123,19 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	// Made first so that real paths can be compared: a link at `<herdr home>/airport` must not hide a state folder that is inside the folder it leads to.
 	fs.mkdirSync(program, { recursive: true });
 	fs.mkdirSync(state, { recursive: true, mode: 0o700 });
-	const fromProgram = path.relative(fs.realpathSync(program), fs.realpathSync(state));
-	if (fromProgram !== ".." && !fromProgram.startsWith(`..${path.sep}`) && !path.isAbsolute(fromProgram)) {
+	const realProgram = fs.realpathSync(program);
+	if (isInside(realProgram, state)) {
 		throw new AirportError(`airport install: AIRPORT_HOME is inside ${program}: its files would be deleted`);
+	}
+	let resolvedServerHome: string | undefined;
+	if (tools.server !== undefined) {
+		if (!fs.statSync(tools.server, { throwIfNoEntry: false })?.isFile()) {
+			throw new AirportError(`airport install: server binary not found: ${tools.server}`);
+		}
+		resolvedServerHome = path.resolve(serverHome(env));
+		if (isInside(realProgram, resolvedServerHome)) {
+			throw new AirportError(`airport install: ${SERVER_HOME_ENV} is inside ${program}: its files would be deleted`);
+		}
 	}
 	fs.writeFileSync(marker, `${realHerdrHome}\n`, { mode: 0o600 });
 
@@ -158,6 +185,21 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	} else {
 		start = `${quote(tools.bun)} ${quote(path.join(program, "program", "cli", "cli.ts"))}`;
 	}
+	if (tools.server !== undefined) {
+		// Staged and renamed into place like bin/airport; kept by the sweep when laid and removed by it on a local-mode install.
+		const serverBinary = path.join(program, "bin", "airport-server");
+		const staged = `${serverBinary}.new-${process.pid}`;
+		fs.mkdirSync(path.dirname(serverBinary), { recursive: true });
+		try {
+			fs.copyFileSync(tools.server, staged);
+			fs.chmodSync(staged, 0o755);
+			fs.renameSync(staged, serverBinary);
+		} catch (error) {
+			fs.rmSync(staged, { force: true });
+			throw error;
+		}
+		written.push(serverBinary);
+	}
 
 	// A terminal Herdr starts has the core's PATH, not a login shell's: the wrapper names the folders of what the program runs, the folder choosers too.
 	// The compiled program needs no bun, but omp may: an omp installed with bun starts with `#!/usr/bin/env bun`.
@@ -167,6 +209,12 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	const variables = [`HERDR_APP_HOME=${quote(herdrHome)}`, `AIRPORT_HOME=${quote(state)}`];
 	for (const name of ["HC_SESSION", "HC_SOCKET"]) {
 		if (env[name]) variables.push(`${name}=${quote(env[name])}`);
+	}
+	if (resolvedServerHome) {
+		variables.push(`${SERVER_URL_FILE_ENV}=${quote(path.join(resolvedServerHome, "server.url"))}`);
+		if (resolvedServerHome !== path.resolve(defaultServerHome(env))) {
+			variables.push(`${SERVER_HOME_ENV}=${quote(resolvedServerHome)}`);
+		}
 	}
 	fs.writeFileSync(wrapper, `#!/bin/sh\nexport ${variables.join(" ")}\nPATH=${quote([...dirs].join(":"))}:"$PATH" exec ${start} "$@"\n`);
 	fs.chmodSync(wrapper, 0o755);
@@ -212,5 +260,5 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	const version = path.join(program, "version");
 	fs.writeFileSync(version, `${tools.build.version} ${tools.build.commit}\n`);
 	written.push(version);
-	return { written, notes, keys };
+	return { written, notes, keys, mode: resolvedServerHome ? "server" : "local", ...(resolvedServerHome ? { serverHome: resolvedServerHome } : {}) };
 }
