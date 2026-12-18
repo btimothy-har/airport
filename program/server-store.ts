@@ -89,23 +89,6 @@ function toSessionRow(rec: SessionRecord): SessionRow {
 	};
 }
 
-function toLogKind(state: ServerTicketState): LogKind {
-	switch (state) {
-		case "new":
-			return "filed";
-		case "ready":
-			return "promoted";
-		case "claimed":
-			return "claimed";
-		case "blocked":
-			return "blocked";
-		case "done":
-			return "done";
-		case "closed":
-			return "closed";
-	}
-}
-
 function toTicket(t: ServerTicket): Ticket {
 	return {
 		id: t.id,
@@ -129,11 +112,27 @@ function toTicket(t: ServerTicket): Ticket {
 
 function toListedTicket(item: ServerListedTicket): ListedTicket {
 	const ticket = toTicket(item.ticket);
-	const latest: ListedTicket["latest"] = item.latest_update
-		? item.latest_update.state
-			? { type: "log", kind: toLogKind(item.latest_update.state), author: item.latest_update.author, text: item.latest_update.text, at: item.latest_update.at }
-			: { type: "note", author: item.latest_update.author, at: item.latest_update.at }
-		: { type: "log", kind: "filed", author: ticket.filedBy, text: "", at: ticket.created };
+	const u = item.latest_update;
+	let latest: ListedTicket["latest"];
+	if (!u) {
+		latest = { type: "log", kind: "filed", author: ticket.filedBy, text: "", at: ticket.created };
+	} else if (u.state === "closed") {
+		latest = { type: "log", kind: "closed", author: u.author, text: u.closed_as ?? ticket.closedAs ?? "dropped", at: u.at };
+	} else if (u.state === "done") {
+		latest = { type: "log", kind: "done", author: u.author, text: "", at: u.at };
+	} else if (u.state === "blocked") {
+		latest = { type: "log", kind: "blocked", author: u.author, text: u.text, at: u.at };
+	} else if (u.state === "claimed") {
+		latest = u.at > (ticket.claimedAt ?? 0)
+			? { type: "note", author: u.author, at: u.at }
+			: { type: "log", kind: "claimed", author: u.author, text: "", at: u.at };
+	} else if (u.state === "new") {
+		latest = u.at > ticket.created
+			? { type: "note", author: u.author, at: u.at }
+			: { type: "log", kind: "filed", author: u.author, text: "", at: u.at };
+	} else {
+		latest = { type: "log", kind: "promoted", author: u.author, text: u.text, at: u.at };
+	}
 	return {
 		...ticket,
 		latest,
@@ -147,12 +146,30 @@ function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	const ticket = toTicket(view.ticket);
 	const notes: Note[] = [];
 	const log: LogEntry[] = [];
+	let prev: ServerTicketState | undefined;
 	for (const u of view.updates) {
-		if (u.state) {
-			log.push({ type: "log", ticket: u.ticket_id, kind: toLogKind(u.state), author: u.author, text: u.text, at: u.at });
-		} else {
+		if (prev !== undefined && u.state === prev) {
 			notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
+		} else if (u.state === "new") {
+			log.push({ type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at });
+		} else if (u.state === "ready") {
+			const released = prev === "claimed" || prev === "blocked" || prev === "done";
+			log.push({ type: "log", ticket: u.ticket_id, kind: released ? "released" : "promoted", author: u.author, text: u.text, at: u.at });
+		} else if (u.state === "claimed") {
+			log.push({ type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at });
+		} else if (u.state === "blocked") {
+			log.push({ type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at });
+		} else if (u.state === "done") {
+			if (u.text.trim() !== "") {
+				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
+			}
+			log.push({ type: "log", ticket: u.ticket_id, kind: "done", author: u.author, text: "", at: u.at });
+		} else {
+			const reason = u.closed_as ?? view.ticket.closed_as ?? "dropped";
+			const closeText = u.text.trim() ? `${reason}\n${u.text}` : reason;
+			log.push({ type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at });
 		}
+		prev = u.state;
 	}
 	return {
 		...ticket,
@@ -233,17 +250,30 @@ async function throwForStoppedDelivery(
 	flightId: string,
 	match: (d: Delivery) => boolean,
 ): Promise<never> {
-	const deliveries = await c.deliveries.list(terminalKey).catch(() => [] as Delivery[]);
+	const mayHaveArrived = (): never => {
+		throw new AirportError(`flight ${flightId} took the message but did not confirm it: it may have arrived; check its status before you send it again`);
+	};
+	let deliveries: Delivery[];
+	try {
+		deliveries = await c.deliveries.list(terminalKey);
+	} catch {
+		return mayHaveArrived();
+	}
 	const row = deliveries.filter(match).sort((a, b) => b.id - a.id)[0];
-	if (!row) throw new AirportError(STOPPED_SEND);
+	if (!row) return mayHaveArrived();
 	if (row.state === "pending") {
 		await c.deliveries.withdraw(row.id).catch(() => undefined);
 	}
-	const final = await c.deliveries.get(row.id).catch(() => row);
+	let final: Delivery;
+	try {
+		final = await c.deliveries.get(row.id);
+	} catch {
+		return mayHaveArrived();
+	}
 	if (final.state === "withdrawn" || final.state === "failed") {
 		throw new AirportError(STOPPED_SEND);
 	}
-	throw new AirportError(`flight ${flightId} took the message but did not confirm it: it may have arrived; check its status before you send it again`);
+	return mayHaveArrived();
 }
 
 export function serverStore(config: ServerConfig, home: string, env: NodeJS.ProcessEnv): ProgramStore {
@@ -443,8 +473,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 					fs.writeFileSync(idFile, `${minted.token_id}\n`, { mode: 0o600 });
 					atomicSymlink(minted.token_file, link);
 				} catch (err) {
-					fs.rmSync(idFile, { force: true });
 					await adminClient().http.revokeToken(minted.token_id).catch(() => undefined);
+					try {
+						fs.rmSync(idFile, { force: true });
+					} catch {
+						// best-effort cleanup if idFile is a directory or unwritable
+					}
 					throw err;
 				}
 			} catch (error) {
@@ -650,6 +684,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		},
 
 		async assignTicket(ctx, tower, flight, id, input) {
+			if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
 			// The server accepts seen_holder on a claimed ticket and lets the assigned pilot claim it directly without releasing the ended holder's claims.
 			const ctrl = await controllerClient(tower.space);
 			try {
@@ -670,8 +705,16 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			} catch (error) {
 				if (ctx.signal?.aborted) {
 					await throwForStoppedDelivery(ctrl, flight.terminal, flight.id, d => {
-						const text = typeof d.payload === "string" ? d.payload : JSON.stringify(d.payload);
-						return d.kind === "assignment" && text.includes(`#${id}`);
+						if (d.kind !== "assignment") return false;
+						let parsed: unknown = d.payload;
+						if (typeof parsed === "string") {
+							try {
+								parsed = JSON.parse(parsed);
+							} catch {
+								return false;
+							}
+						}
+						return typeof parsed === "object" && parsed !== null && "ticket_id" in parsed && parsed.ticket_id === id;
 					});
 				}
 				asAirportError(error);

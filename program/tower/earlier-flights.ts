@@ -33,7 +33,7 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 			store.checkTicketStore();
 		} catch (error) {
 			if (!(error instanceof TicketError || error instanceof AirportError)) throw error;
-			return [error.message];
+			return [`closing earlier flights: ${error.message}`];
 		}
 		let spaces: AppSpace[];
 		let live: Live;

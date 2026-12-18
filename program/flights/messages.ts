@@ -101,7 +101,7 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 		return owner !== undefined && sessionName(tower.space, owner.id, owner.terminal) === other && sessionStateOf(owner, live, ctx.now()) === "ended";
 	};
 	const free = (other: string): boolean =>
-		other.startsWith(ownFlight) || (state === "claimed" && endedHolder(other)) || (!runs(other) && (mayTake(name, other, tower.flights.map(listed => listed.id)) || !other.startsWith(ownSpace)));
+		other.startsWith(ownFlight) || ((state === "claimed" || state === "blocked") && endedHolder(other)) || (!runs(other) && (mayTake(name, other, tower.flights.map(listed => listed.id)) || !other.startsWith(ownSpace)));
 	const heldRefusal = (by: string, as: TicketState): AirportError => {
 		const did = `ticket #${ticket} ${as === "done" ? "was reported done by" : "is held by"} ${by}`;
 		const owner = ownerOf(by);

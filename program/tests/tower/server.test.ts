@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -234,9 +235,18 @@ describe("program/tower server mode", () => {
 		expect(fs.existsSync(marker3)).toBe(false);
 		const dst3Token = path.join(paths(f3.state, "sp-dst3").dir, "controller.token");
 		expect((await createClient({ baseUrl: srv.url, tokenFile: dst3Token }).scratchpad.list("sp-dst3", { all: true })).entries.map(e => e.text)).toContain("Deferred retry note");
+
+		// R4: a final 403/409 refusal (e.g. sp-new already took up sp-old -> 409) reports once and removes taken-from so the next tick succeeds.
+		const conflictMarker = path.join(paths(f.state, "sp-new").dir, "taken-from");
+		fs.writeFileSync(conflictMarker, "sp-src3");
+		const refused = await tick(ctx, false);
+		expect(refused.errors.length).toBe(1);
+		expect(fs.existsSync(conflictMarker)).toBe(false);
+		const afterRefusal = await tick(ctx, false);
+		expect(afterRefusal.errors).toEqual([]);
 	});
 
-	test("B: local-mode closeEarlierFlights opens ticket store before writing gone-since marker", async () => {
+	test("B/R6: local-mode closeEarlierFlights opens ticket store before writing gone-since marker and keeps closing earlier flights prefix", async () => {
 		const f = fixture();
 		showSpace(f, "sp1", f.repo);
 		await giveTower(f.ctx, false);
@@ -245,10 +255,14 @@ describe("program/tower server mode", () => {
 		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
 		showSpace(f, "sp2", f.repo);
 		await giveTower(f.ctx, false);
-		// Corrupt local airport.db so openTickets fails before touching gone-since.
-		fs.writeFileSync(path.join(f.state, "airport.db"), "corrupt-db");
+		// Set airport.db to a newer schema version so openTickets throws TicketError before touching gone-since.
+		const db = new Database(path.join(f.state, "airport.db"));
+		db.run("PRAGMA user_version = 999");
+		db.close();
 		const marker = path.join(paths(f.state, "sp1").dir, "gone-since");
-		await expect(closeEarlierFlights(f.ctx)).rejects.toThrow();
+		const errors = await closeEarlierFlights(f.ctx);
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatch(/^closing earlier flights: /);
 		expect(fs.existsSync(marker)).toBe(false);
 	});
 });

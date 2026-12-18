@@ -408,9 +408,9 @@ describe("program/flights server mode", () => {
 		await expect(claimedSend).rejects.toThrow("it may have arrived");
 	});
 
-	test("A3: status surfaces non-not_found server errors from planOf instead of hiding them as no plan", async () => {
+	test("A3/R8: status surfaces non-not_found server errors from planOf instead of hiding them as no plan", async () => {
 		const srv = await startServer(mkHome());
-		const { ctx, f1, ctrl } = await setupTwoFlightsForAssign(srv);
+		const { ctx, f1 } = await setupTwoFlightsForAssign(srv);
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		await admin.agents.registerSession("sp1", {
 			key: `sp1/f1@${f1.terminal}`,
@@ -421,21 +421,19 @@ describe("program/flights server mode", () => {
 			worktree: f1.copy.path,
 			omp_session_id: "omp-plan-err",
 		});
-		// Point status at a bad token file (valid file, wrong secret -> 401) with no host token so currentPlan fails 401.
-		const badToken = path.join(path.dirname(srv.urlFile), "bad-token");
-		fs.writeFileSync(badToken, "not-a-valid-token\n", { mode: 0o600 });
-		const badCtx: Context = {
-			...ctx,
-			env: {
-				AIRPORT_ROLE: "flight",
-				AIRPORT_SPACE: "sp1",
-				AIRPORT_FLIGHT: "f1",
-				AIRPORT_SERVER_URL: srv.url,
-				AIRPORT_TOKEN_FILE: badToken,
-			},
-		};
-		await expect(runOp("status", { json: false, withText: false }, badCtx)).rejects.toThrow();
-		void ctrl;
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/plans")) {
+				return Promise.resolve(new Response(JSON.stringify({ code: "internal", message: "plan store unavailable" }), { status: 500, headers: { "content-type": "application/json" } }));
+			}
+			return originalFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await expect(runOp("status", { json: false, withText: false }, ctx)).rejects.toThrow("plan store unavailable");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 
 	test("A6: blocked tickets show as blocked and carry update states into the ticket view and listing", async () => {
@@ -459,36 +457,49 @@ describe("program/flights server mode", () => {
 		expect(listed).toContain("Blocked work");
 	});
 
-	test("A7: showTicket rethrows non-AirportError from loadTower", async () => {
+	test("A7/R8: showTicket rethrows non-AirportError from loadTower", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, fileReady } = await setupTwoFlightsForAssign(srv);
 		const filed = await fileReady("Show ticket error");
-		const store = openProgramStore(ctx);
-		try {
-			const view = await store.getTicket("sp1", filed.id);
-			expect(view.state).toBe("ready");
-		} finally {
-			store.dispose();
-		}
-		// Corrupt HC_TERMINAL_ID run to throw a non-AirportError TypeError inside spaceOf / loadTower path.
-		const boomCtx: Context = {
+		const hostCtx: Context = {
 			...ctx,
-			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: "t1" },
-			run: async () => {
-				throw new TypeError("unexpected boom");
-			},
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] },
 		};
-		await expect(showTicket(boomCtx, filed.id)).rejects.toThrow("unexpected boom");
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/towers/sp1")) {
+				const err = new Error("tower load aborted");
+				err.name = "AbortError";
+				return Promise.reject(err);
+			}
+			return originalFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await expect(showTicket(hostCtx, filed.id)).rejects.toThrow("tower load aborted");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 
-	test("A8: mintFlightToken revokes token when id file cannot be written", async () => {
+	test("A8/R5/R8: mintFlightToken revokes token (401) before cleanup when id file cannot be written", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const sp = f.world.space("sp1", f.repo);
 		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
 		const ctx = serverCtx(f.ctx, srv);
 		await giveTower(ctx, false);
-
+		let mintedSecret = "";
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+			const res = await originalFetch(input, init);
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if ((init?.method ?? "GET") === "POST" && url.endsWith("/api/v1/tokens") && res.ok) {
+				const body = (await res.clone().json()) as { token_file: string };
+				mintedSecret = fs.readFileSync(body.token_file, "utf8").trim();
+			}
+			return res;
+		}) as typeof fetch;
 		// Make the flight token id path a directory so fs.writeFileSync fails after mintToken.
 		const idFilePath = path.join(paths(f.state, "sp1").dir, "flight-bad.token-id");
 		fs.mkdirSync(idFilePath, { recursive: true });
@@ -496,10 +507,13 @@ describe("program/flights server mode", () => {
 		try {
 			await expect(store.mintFlightToken("sp1", "bad", "t55")).rejects.toThrow();
 		} finally {
+			globalThis.fetch = originalFetch;
 			store.dispose();
 		}
+		expect(mintedSecret.length).toBeGreaterThan(0);
+		const res = await fetch(`${srv.url}/api/v1/towers/sp1`, { headers: { authorization: `Bearer ${mintedSecret}` } });
+		expect(res.status).toBe(401);
 	});
-
 	test("B: local-mode close opens ticket store before ending terminal", async () => {
 		const f = fixture();
 		const sp = f.world.space("sp1", f.repo);
@@ -555,7 +569,7 @@ describe("program/flights server mode", () => {
 		);
 	});
 
-	test("C: addFlight, replaceFlight, and removeFlight use server expectedTerminal CAS and map 409 to existing messages", async () => {
+	test("C/R8: addFlight, replaceFlight, and removeFlight rely on server expectedTerminal CAS 409 without pre-check", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx } = await setupTower(srv);
 		const store = openProgramStore(ctx);
@@ -571,17 +585,242 @@ describe("program/flights server mode", () => {
 				copy: { path: `${tower.folder}-wt`, branch: "b-cas1", base: "main" },
 			};
 			await store.addFlight("sp1", flight);
-			await expect(store.addFlight("sp1", flight)).rejects.toThrow("flight cas1 exists already");
-			await expect(store.replaceFlight("sp1", { ...flight, terminal: "t200" }, "t-wrong")).rejects.toThrow(
-				"flight cas1 was started by another command",
-			);
-			await expect(store.removeFlight("sp1", "cas1", "t-wrong")).rejects.toThrow(
-				"flight cas1 was started or closed by another command",
-			);
+			const listCalls: string[] = [];
+			const originalFetch = globalThis.fetch;
+			globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+				if ((init?.method ?? "GET") === "GET" && url.includes("/flights")) listCalls.push(url);
+				return originalFetch(input, init);
+			}) as typeof fetch;
+			try {
+				await expect(store.addFlight("sp1", flight)).rejects.toThrow("flight cas1 exists already");
+				await expect(store.replaceFlight("sp1", { ...flight, terminal: "t200" }, "t-wrong")).rejects.toThrow(
+					"flight cas1 was started by another command",
+				);
+				await expect(store.removeFlight("sp1", "cas1", "t-wrong")).rejects.toThrow(
+					"flight cas1 was started or closed by another command",
+				);
+				expect(listCalls).toEqual([]);
+			} finally {
+				globalThis.fetch = originalFetch;
+			}
 			await store.replaceFlight("sp1", { ...flight, terminal: "t200" }, "t100");
 			await store.removeFlight("sp1", "cas1", "t200");
 		} finally {
 			store.dispose();
 		}
+	});
+
+	test("R1: server-mode ticket view preserves claimed note text, one-line done report, release reason, and close reason/text", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, ctrl, pilot1, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Full lifecycle text");
+		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "starting work" });
+		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "still investigating race" });
+		await pilot1.tickets.postUpdate(filed.id, { state: "ready", text: "blocked by infra" });
+		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "resuming" });
+		await pilot1.tickets.postUpdate(filed.id, { state: "done", text: "all tests green" });
+		await ctrl.tickets.postUpdate(filed.id, { state: "closed", closed_as: "merged", text: "merged in pr#99" });
+
+		const hostCtx: Context = {
+			...ctx,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] },
+		};
+		const shown = await showTicket(hostCtx, filed.id);
+		expect(shown).toContain("note by f1");
+		expect(shown).toContain("still investigating race");
+		expect(shown).toContain("released by f1: blocked by infra");
+		expect(shown).toContain("all tests green");
+		expect(shown).toContain("reported done by f1");
+		expect(shown).toContain("closed as merged by controller");
+		expect(shown).toContain("merged in pr#99");
+	});
+
+	test("R2: stopped assign withdraws pending assignment delivery by ticket_id as nothing delivered, and reports may have arrived once claimed", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f2, pilot2, fileReady } = await setupTwoFlightsForAssign(srv);
+		const pendingTicket = await fileReady("Stopped pending assign");
+		const acPending = new AbortController();
+		const pendingAssign = runOp("assign", { flight: "f2", ticket: pendingTicket.id, text: "will withdraw" }, { ...ctx, signal: acPending.signal });
+		for (let i = 0; i < 40; i++) {
+			const pending = await pilot2.deliveries.list(f2.terminal, "pending");
+			if (pending.some(d => d.kind === "assignment")) break;
+			await Bun.sleep(25);
+		}
+		acPending.abort();
+		await expect(pendingAssign).rejects.toThrow("nothing was delivered");
+
+		const claimedTicket = await fileReady("Stopped claimed assign");
+		const acClaimed = new AbortController();
+		const claimedAssign = runOp("assign", { flight: "f2", ticket: claimedTicket.id, text: "please claim" }, { ...ctx, signal: acClaimed.signal });
+		for (let i = 0; i < 40; i++) {
+			const pending = await pilot2.deliveries.list(f2.terminal, "pending");
+			const hit = pending.find(d => d.kind === "assignment");
+			if (hit) {
+				await pilot2.deliveries.claim(hit.id);
+				break;
+			}
+			await Bun.sleep(25);
+		}
+		acClaimed.abort();
+		await expect(claimedAssign).rejects.toThrow("it may have arrived");
+	});
+
+	test("R3: stopped send whose delivery lookup fails (pilot cannot list another terminal) reports may have arrived", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, f1, f2 } = await setupTwoFlightsForAssign(srv);
+		const f1Token = path.join(paths(f.state, "sp1").dir, "flight-f1.token");
+		const pilotCtx: Context = {
+			...ctx,
+			env: {
+				...f.ctx.env,
+				[SERVER_URL_FILE_ENV]: srv.urlFile,
+				[TOKEN_FILE_ENV]: f1Token,
+				AIRPORT_ROLE: "flight",
+				AIRPORT_SPACE: "sp1",
+				AIRPORT_FLIGHT: "f1",
+			},
+		};
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const ac = new AbortController();
+		const sending = runOp("send", { flight: "f2", text: "pilot-to-pilot stop" }, { ...pilotCtx, signal: ac.signal });
+		for (let i = 0; i < 40; i++) {
+			const pending = await admin.deliveries.list(f2.terminal, "pending");
+			if (pending.some(d => d.payload === "pilot-to-pilot stop")) break;
+			await Bun.sleep(25);
+		}
+		ac.abort();
+		await expect(sending).rejects.toThrow("it may have arrived");
+		void f1;
+	});
+
+	test("R7: assign allows reassigning a blocked ticket whose holder's session ended", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, f1, f2, f2Token, pilot1, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Blocked ended holder");
+		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "taking" });
+		await pilot1.tickets.postUpdate(filed.id, { state: "blocked", text: "stuck" });
+		f.world.terminals.get(f1.terminal)!.state = "finished";
+
+		const [out] = await Promise.all([
+			runOp("assign", { flight: "f2", ticket: filed.id, text: "unblock" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		expect(out).toBe(`assigned #${filed.id} to f2`);
+	});
+
+	test("R9a: half-way launch failure revokes minted pilot token (401) and leaves no flight stored", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx } = await setupTower(srv);
+		let mintedSecret = "";
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+			const res = await originalFetch(input, init);
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if ((init?.method ?? "GET") === "POST" && url.endsWith("/api/v1/tokens") && res.ok) {
+				const body = (await res.clone().json()) as { token_file: string };
+				mintedSecret = fs.readFileSync(body.token_file, "utf8").trim();
+			}
+			return res;
+		}) as typeof fetch;
+		const failingCtx: Context = {
+			...ctx,
+			run: async (cmd, opts) => {
+				if (cmd[0] === "hc" && cmd[1] === "wait") {
+					return { code: 0, stdout: JSON.stringify({ reason: "exit", exit_code: 1 }), stderr: "" };
+				}
+				return ctx.run(cmd, opts);
+			},
+		};
+		try {
+			await expect(runOp("new", { input: { id: "fail1", title: "Fails early", charter: "Work" } }, failingCtx)).rejects.toThrow("did not start");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+		expect(mintedSecret.length).toBeGreaterThan(0);
+		const res = await fetch(`${srv.url}/api/v1/towers/sp1`, { headers: { authorization: `Bearer ${mintedSecret}` } });
+		expect(res.status).toBe(401);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		expect(await admin.agents.listFlights("sp1")).toEqual([]);
+	});
+
+	test("R9b & R9c: close releases held ticket, and status/close after reassign from ended holder keep new assignment", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, f1, f2, f2Token, pilot1, ctrl, fileReady } = await setupTwoFlightsForAssign(srv);
+		const held = await fileReady("Held at close");
+		const reassigned = await fileReady("Reassigned before status and close");
+		await pilot1.tickets.postUpdate(held.id, { state: "claimed", text: "holding" });
+		await pilot1.tickets.postUpdate(reassigned.id, { state: "claimed", text: "holding too" });
+		f.world.terminals.get(f1.terminal)!.state = "finished";
+
+		await Promise.all([
+			runOp("assign", { flight: "f2", ticket: reassigned.id, text: "take over" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		// Status settles ended f1 via releaseAll: held goes back to ready, reassigned keeps f2 assignment.
+		await runOp("status", { json: false, withText: false }, ctx);
+		expect((await ctrl.tickets.get(held.id)).ticket.state).toBe("ready");
+		expect((await ctrl.tickets.get(reassigned.id)).ticket.assigned_to).toBe(f2.terminal);
+
+		// Close f1 after claiming a fresh ticket on f2 to also check close releases held tickets directly.
+		const held2 = await fileReady("Held at direct close");
+		const pilot2 = createClient({ baseUrl: srv.url, tokenFile: f2Token });
+		await pilot2.tickets.postUpdate(held2.id, { state: "claimed", text: "holding for close" });
+		const closedOut = await runOp("close", { flight: "f2" }, ctx);
+		expect(closedOut).toContain(`Back in the queue: #${held2.id}`);
+		expect((await ctrl.tickets.get(held2.id)).ticket.state).toBe("ready");
+		await runOp("close", { flight: "f1" }, ctx);
+		expect((await ctrl.tickets.get(reassigned.id)).ticket.assigned_to).toBe(f2.terminal);
+	});
+
+	test("R9d: flightplan answer refused by server surfaces refusal", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f1, pilot1 } = await setupTwoFlightsForAssign(srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.agents.registerSession("sp1", { key: `sp1/f1@${f1.terminal}`, terminal: f1.terminal });
+		await admin.agents.updateSession("sp1", `sp1/f1@${f1.terminal}`, { terminal: f1.terminal, worktree: f1.copy.path, omp_session_id: "omp-plan-refuse" });
+		await pilot1.plans.create({
+			omp_session_id: "omp-plan-refuse",
+			objectives: ["Do work"],
+			tickets: [],
+			base: "main",
+			steps: [
+				{ id: "build", kind: "build", goal: "Build it", criteria: ["Passes"] },
+				{ id: "review", kind: "review", goal: "Review it", criteria: [] },
+			],
+		});
+		await expect(
+			runOp("flightplan", { flight: "f1", plan: { op: "continue", holds: 99, words: "go ahead" } }, ctx),
+		).rejects.toThrow();
+	});
+
+	test("R9e: own-place rule in server mode scopes status and listTickets to tower place and refuses assign on other-place ticket", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, f2, fileReady } = await setupTwoFlightsForAssign(srv);
+		const own = await fileReady("Own place ticket");
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const other = await admin.tickets.create({
+			place_key: "/other/repo/.git",
+			place_label: "beta",
+			title: "Other place ticket",
+			body: "Body",
+		});
+		await admin.tickets.postUpdate(other.id, { state: "ready", text: "ready" });
+
+		const statusOut = await runOp("status", { json: true, withText: true }, ctx);
+		const parsed = JSON.parse(statusOut) as { repos: { key: string }[]; text: string };
+		expect(parsed.repos.map(r => r.key)).toEqual([`${f.repo}/.git`]);
+		expect(parsed.text).not.toContain("beta");
+
+		const hostCtx: Context = {
+			...ctx,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] },
+		};
+		const listed = await listTickets(hostCtx, false);
+		expect(listed).toContain("Own place ticket");
+		expect(listed).not.toContain("Other place ticket");
+
+		await expect(runOp("assign", { flight: f2.id, ticket: other.id, text: "nope" }, ctx)).rejects.toThrow("is in another place");
+		void own;
 	});
 });
