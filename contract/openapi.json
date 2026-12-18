@@ -1082,7 +1082,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
@@ -1098,7 +1101,18 @@
             "in": "query",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/TicketState"
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/TicketState"
+              }
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -3136,7 +3150,8 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             }
           }
         ],
@@ -4209,7 +4224,8 @@
         ],
         "properties": {
           "base": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4000
           },
           "id": {
             "type": [
@@ -4328,7 +4344,8 @@
           "title": {
             "type": "string",
             "maxLength": 120,
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[^\\r\\n]+$"
           },
           "waits_for": {
             "type": [
@@ -4752,7 +4769,6 @@
         "type": "object",
         "required": [
           "ticket",
-          "latest_update",
           "open_waits_for",
           "labels"
         ],
@@ -4764,7 +4780,14 @@
             }
           },
           "latest_update": {
-            "$ref": "#/components/schemas/TicketUpdate"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TicketUpdate"
+              }
+            ]
           },
           "open_waits_for": {
             "type": "array",
@@ -5260,7 +5283,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               },
               "id": {
                 "type": "string"
@@ -5275,7 +5299,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               }
             }
           },
@@ -5290,7 +5315,7 @@
               "commits": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/PlanText"
                 }
               },
               "id": {
@@ -5320,7 +5345,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               },
               "op": {
                 "type": "string",
@@ -5350,7 +5376,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               },
               "id": {
                 "type": "string"
@@ -5453,6 +5480,7 @@
           },
           {
             "type": "object",
+            "description": "Checker verdict (`core/store/plans.ts`: verdicts are never refused for text length).",
             "required": [
               "id",
               "n",
@@ -5474,12 +5502,11 @@
               "corrections": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/PlanText"
+                  "type": "string"
                 }
               },
               "explanation": {
-                "type": "string",
-                "maxLength": 4000
+                "type": "string"
               },
               "findings": {
                 "type": "array",
@@ -5594,7 +5621,8 @@
           "started",
           "commits",
           "findings",
-          "corrections"
+          "corrections",
+          "commands"
         ],
         "properties": {
           "at": {
@@ -5625,15 +5653,14 @@
           "corrections": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PlanText"
+              "type": "string"
             }
           },
           "explanation": {
             "type": [
               "string",
               "null"
-            ],
-            "maxLength": 4000
+            ]
           },
           "findings": {
             "type": "array",
@@ -5721,6 +5748,7 @@
       },
       "PlanFinding": {
         "type": "object",
+        "description": "Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length).",
         "required": [
           "priority",
           "title",
@@ -5728,15 +5756,13 @@
         ],
         "properties": {
           "evidence": {
-            "type": "string",
-            "maxLength": 4000
+            "type": "string"
           },
           "priority": {
             "$ref": "#/components/schemas/PlanPriority"
           },
           "title": {
-            "type": "string",
-            "maxLength": 4000
+            "type": "string"
           }
         }
       },
@@ -5810,16 +5836,36 @@
             ]
           },
           "text": {
-            "type": "string",
-            "maxLength": 4000
+            "type": "string"
           },
           "what": {
-            "type": "string"
+            "$ref": "#/components/schemas/PlanLogWhat"
           },
           "who": {
             "$ref": "#/components/schemas/PlanActor"
           }
         }
+      },
+      "PlanLogWhat": {
+        "type": "string",
+        "enum": [
+          "filed",
+          "started",
+          "checking",
+          "passed",
+          "failed",
+          "held",
+          "continued",
+          "asked",
+          "approved",
+          "refused",
+          "added",
+          "moved",
+          "dropped",
+          "changed",
+          "completed",
+          "stopped"
+        ]
       },
       "PlanPriority": {
         "type": "string",
@@ -5856,7 +5902,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 4000
           },
           "checks": {
             "type": "array",
@@ -5908,14 +5955,14 @@
             "type": [
               "string",
               "null"
-            ],
-            "maxLength": 4000
+            ]
           },
           "spec": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 4000
           },
           "started": {
             "type": [
@@ -6009,7 +6056,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 300
           },
           "rank": {
             "type": [
@@ -6314,22 +6362,22 @@
             "$ref": "#/components/schemas/WorkspaceUnreadEventData"
           },
           {
-            "$ref": "#/components/schemas/Ticket"
+            "$ref": "#/components/schemas/TicketCreatedEventData"
           },
           {
             "$ref": "#/components/schemas/TicketUpdatedEventData"
           },
           {
-            "$ref": "#/components/schemas/TicketMetadataUpdatedEventData"
-          },
-          {
             "$ref": "#/components/schemas/TicketAssignedEventData"
           },
           {
-            "$ref": "#/components/schemas/MessageBoardTopicEventData"
+            "$ref": "#/components/schemas/TicketMetadataUpdatedEventData"
           },
           {
             "$ref": "#/components/schemas/MessageBoardPostEventData"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBoardTopicEventData"
           },
           {
             "$ref": "#/components/schemas/ScratchpadEventData"
@@ -6515,7 +6563,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 300
           },
           "rank": {
             "type": [
@@ -6530,7 +6579,8 @@
           "title": {
             "type": "string",
             "maxLength": 120,
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[^\\r\\n]+$"
           },
           "updated_at": {
             "type": "integer",
@@ -6549,6 +6599,27 @@
               "string",
               "null"
             ]
+          },
+          "ticket_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TicketCreatedEventData": {
+        "type": "object",
+        "description": "ID-only notification emitted when a ticket is created; carries no agent-written title or body.",
+        "required": [
+          "ticket_id",
+          "state",
+          "place_key"
+        ],
+        "properties": {
+          "place_key": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TicketState"
           },
           "ticket_id": {
             "type": "integer",
@@ -6587,7 +6658,7 @@
       },
       "TicketMetadataUpdateRequest": {
         "type": "object",
-        "description": "Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update.",
+        "description": "Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update.\n`parent` and `clear_parent` are mutually exclusive (sending both returns 400).",
         "properties": {
           "clear_parent": {
             "type": [
@@ -6755,7 +6826,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 300
           },
           "state": {
             "$ref": "#/components/schemas/TicketState"
@@ -6941,6 +7013,16 @@
           "created_at"
         ],
         "properties": {
+          "controller": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerRecord"
+              }
+            ]
+          },
           "controller_terminal_key": {
             "type": [
               "string",
@@ -6951,14 +7033,36 @@
             "type": "integer",
             "format": "int64"
           },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "place_key": {
             "type": "string"
           },
           "place_path": {
             "type": "string"
+          },
+          "repo": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceRef"
+              }
+            ]
           },
           "repo_label": {
             "type": [
@@ -6968,6 +7072,12 @@
           },
           "reports_enabled": {
             "type": "boolean"
+          },
+          "space_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "taken_from": {
             "type": [

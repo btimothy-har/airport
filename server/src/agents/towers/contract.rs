@@ -13,6 +13,16 @@ pub struct Tower {
     pub taken_from: Option<String>,
     pub reports_enabled: bool,
     pub created_at: i64,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub space_folder: Option<String>,
+    #[serde(default)]
+    pub repo: Option<PlaceRef>,
+    #[serde(default)]
+    pub controller: Option<ControllerRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
