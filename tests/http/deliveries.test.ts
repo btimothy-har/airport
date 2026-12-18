@@ -280,7 +280,7 @@ describe("deliveries queue and CAS protocol", () => {
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "done" },
-				ttl_ms: 80,
+				ttl_ms: 250,
 			})
 		).data.delivery;
 		expect((await fetch(`${url}/api/v1/deliveries/${settled.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(200);
@@ -300,11 +300,11 @@ describe("deliveries queue and CAS protocol", () => {
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "expired" },
-				ttl_ms: 80,
+				ttl_ms: 250,
 			})
 		).data.delivery;
 
-		await Bun.sleep(120); // Real wall-clock wait past both rows' 80 ms TTL.
+		await Bun.sleep(300); // Real wall-clock wait past both rows' 250 ms TTL.
 
 		const cases: Array<[string, string, string, boolean, boolean]> = [
 			["human with state omitted (tower_filter=NULL, state=NULL)", human, "", true, true],
@@ -403,7 +403,7 @@ describe("deliveries queue and CAS protocol", () => {
 				kind: "direct",
 				sender: "controller",
 				payload: { text: "hang" },
-				ttl_ms: 100,
+				ttl_ms: 250,
 			},
 			true,
 		);
@@ -417,6 +417,71 @@ describe("deliveries queue and CAS protocol", () => {
 		expect(unconf.res.status).toBe(200);
 		expect(unconf.data.outcome).toBe("unconfirmed");
 		expect(unconf.data.delivery.state).toBe("claimed");
+
+		// Aborting a wait=true request mid-flight withdraws its pending row so it cannot be claimed later.
+		const abortAc = new AbortController();
+		const sseAbort = new AbortController();
+		const sse2 = await fetch(`${url}/api/v1/events`, { headers: bearer(pilot1), signal: sseAbort.signal });
+		const reader2 = sse2.body!.getReader();
+		const abortedReq = fetch(`${url}/api/v1/deliveries?wait=true`, {
+			method: "POST",
+			headers: { ...bearer(ctrl1), "content-type": "application/json" },
+			body: JSON.stringify({
+				tower_id: "t1",
+				terminal_key: "t1/f1@p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "abort-me" },
+				ttl_ms: 10000,
+			}),
+			signal: abortAc.signal,
+		});
+		const chunk2 = new TextDecoder().decode((await reader2.read()).value ?? new Uint8Array());
+		sseAbort.abort();
+		const abortedId = Number(chunk2.match(/"delivery_id":(\d+)/)![1]);
+		abortAc.abort();
+		await expect(abortedReq).rejects.toThrow();
+		let stateAfterAbort = "pending";
+		for (let i = 0; i < 20; i++) {
+			const d = (await (await fetch(`${url}/api/v1/deliveries/${abortedId}`, { headers: bearer(ctrl1) })).json()) as Delivery;
+			stateAfterAbort = d.state;
+			if (stateAfterAbort === "withdrawn") break;
+			await Bun.sleep(15); // Poll until server Drop handler commits withdrawal.
+		}
+		expect(stateAfterAbort).toBe("withdrawn");
+		expect((await fetch(`${url}/api/v1/deliveries/${abortedId}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(409);
+	});
+
+	test("SIGTERM during open wait=true withdraws pending delivery cleanly", async () => {
+		const { home, url, proc, ctrl1, pilot1 } = await setupWorld();
+		const sseAbort = new AbortController();
+		const sse = await fetch(`${url}/api/v1/events`, { headers: bearer(pilot1), signal: sseAbort.signal });
+		const reader = sse.body!.getReader();
+		const waitReq = postDelivery(
+			url,
+			ctrl1,
+			{
+				tower_id: "t1",
+				terminal_key: "t1/f1@p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "shutdown" },
+				ttl_ms: 10000,
+			},
+			true,
+		);
+		const chunk = new TextDecoder().decode((await reader.read()).value ?? new Uint8Array());
+		sseAbort.abort();
+		const id = Number(chunk.match(/"delivery_id":(\d+)/)![1]);
+		proc.kill("SIGTERM");
+		const { res, data } = await waitReq;
+		expect(res.status).toBe(200);
+		expect(data.outcome).toBe("withdrawn");
+		expect(data.delivery.state).toBe("withdrawn");
+		expect(await proc.exited).toBe(0);
+
+		const restarted = await startServer(home);
+		expect((await fetch(`${restarted.url}/api/v1/deliveries/${id}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(409);
 	});
 
 	test("SIGKILL restart and SSE Last-Event-ID replay never double-deliver", async () => {
@@ -441,6 +506,19 @@ describe("deliveries queue and CAS protocol", () => {
 					body: JSON.stringify({ mode: "idle_started" }),
 				})
 			).status,
+		).toBe(200);
+		// Also create a second delivery left mid-flight (claimed, not acked) before SIGKILL.
+		const claimedMid = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "t1/f1@p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "mid-flight" },
+			})
+		).data.delivery;
+		expect(
+			(await fetch(`${url}/api/v1/deliveries/${claimedMid.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status,
 		).toBe(200);
 
 		proc.kill("SIGKILL");
@@ -467,6 +545,16 @@ describe("deliveries queue and CAS protocol", () => {
 		).json()) as Delivery;
 		expect(after.state).toBe("delivered");
 		expect(after.ack_mode).toBe("idle_started");
+
+		// Mid-flight claimed row also rejects replay claim with 409 and stays claimed.
+		expect(
+			(await fetch(`${restarted.url}/api/v1/deliveries/${claimedMid.id}/claim`, { method: "POST", headers: bearer(pilot1) }))
+				.status,
+		).toBe(409);
+		const claimedAfter = (await (
+			await fetch(`${restarted.url}/api/v1/deliveries/${claimedMid.id}`, { headers: bearer(pilot1) })
+		).json()) as Delivery;
+		expect(claimedAfter.state).toBe("claimed");
 	});
 
 	test("delivery role matrix and Pilot SSE terminal_key isolation enforce 403 boundaries", async () => {
@@ -570,5 +658,37 @@ describe("deliveries queue and CAS protocol", () => {
 		expect(pSent.res.status).toBe(201);
 		expect((await fetch(`${url}/api/v1/deliveries/${pSent.data.delivery.id}/withdraw`, { method: "POST", headers: bearer(pilot2) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/deliveries/${pSent.data.delivery.id}/withdraw`, { method: "POST", headers: bearer(pilot1) })).status).toBe(200);
+
+		// Cross-tower recipient isolation: a t1 sender addressing t2's terminal_key cannot be read/claimed/acked by a t2 pilot.
+		const pilotT2 = await mintRole(url, human, {
+			role: "pilot",
+			tower_id: "t2",
+			flight_id: "f9",
+			terminal_key: "t2/f9@p9",
+		});
+		const crossTower = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "t2/f9@p9",
+				kind: "assignment",
+				sender: "controller",
+				payload: { text: "spoofed-cross-tower" },
+			})
+		).data.delivery;
+		const t2List = (await (
+			await fetch(`${url}/api/v1/deliveries?terminal_key=t2/f9@p9`, { headers: bearer(pilotT2) })
+		).json()) as DeliveryListResponse;
+		expect(t2List.deliveries).toEqual([]);
+		expect((await fetch(`${url}/api/v1/deliveries/${crossTower.id}`, { headers: bearer(pilotT2) })).status).toBe(403);
+		expect((await fetch(`${url}/api/v1/deliveries/${crossTower.id}/claim`, { method: "POST", headers: bearer(pilotT2) })).status).toBe(403);
+		expect(
+			(
+				await fetch(`${url}/api/v1/deliveries/${crossTower.id}/ack`, {
+					method: "POST",
+					headers: { ...bearer(pilotT2), "content-type": "application/json" },
+					body: JSON.stringify({ mode: "idle_started" }),
+				})
+			).status,
+		).toBe(403);
 	});
 });

@@ -306,8 +306,14 @@ pub async fn create_delivery_op(
     };
 
     if let Some(rx) = rx {
+        let mut guard = WithdrawOnDrop {
+            state,
+            id: delivery.id,
+            armed: true,
+        };
         let (final_delivery, outcome) =
             wait_for_delivery(state, rx, delivery.id, expires_at, ttl_ms.min(MAX_GRACE_MS)).await?;
+        guard.armed = false;
         Ok(CreateDeliveryResponse {
             delivery: final_delivery,
             outcome: Some(outcome),
@@ -317,6 +323,20 @@ pub async fn create_delivery_op(
             delivery,
             outcome: None,
         })
+    }
+}
+
+struct WithdrawOnDrop<'a> {
+    state: &'a AppState,
+    id: i64,
+    armed: bool,
+}
+
+impl Drop for WithdrawOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = try_withdraw_tx(self.state, self.id);
+        }
     }
 }
 
@@ -478,8 +498,8 @@ fn list_deliveries_inner(
     }
     let conn = state.store.conn.lock().map_err(internal_err)?;
     let tower_filter = match auth.identity.role {
-        TokenRole::Controller => auth.identity.tower_id.as_deref(),
-        _ => None,
+        TokenRole::Controller | TokenRole::Pilot => auth.identity.tower_id.as_deref(),
+        TokenRole::Human => None,
     };
     let state_filter = query.state.map(state_to_str);
     let now = now_ms();
@@ -518,7 +538,8 @@ pub async fn get_delivery(
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
         }
         TokenRole::Pilot => {
-            auth.identity.terminal_key.as_deref() == Some(row.delivery.terminal_key.as_str())
+            auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
+                && auth.identity.terminal_key.as_deref() == Some(row.delivery.terminal_key.as_str())
         }
     };
     if !allowed {
@@ -538,6 +559,7 @@ pub async fn claim_delivery(
 fn claim_delivery_inner(state: &AppState, auth: &AuthUser, id: i64) -> Result<Response, Response> {
     let row = fetch_delivery_row(&state.store, id)?;
     if auth.identity.role == TokenRole::Human
+        || auth.identity.tower_id.as_deref() != Some(row.delivery.tower_id.as_str())
         || auth.identity.terminal_key.as_deref() != Some(row.delivery.terminal_key.as_str())
     {
         return Err(forbidden(
@@ -603,6 +625,7 @@ fn ack_delivery_inner(
     let Json(req) = payload.map_err(|err| bad_request(&err.body_text()))?;
     let row = fetch_delivery_row(&state.store, id)?;
     if auth.identity.role == TokenRole::Human
+        || auth.identity.tower_id.as_deref() != Some(row.delivery.tower_id.as_str())
         || auth.identity.terminal_key.as_deref() != Some(row.delivery.terminal_key.as_str())
     {
         return Err(forbidden("only the target terminal may ack this delivery"));
