@@ -43,7 +43,6 @@ describe("server-agent", () => {
 			[AGENT_LABEL_ENV]: "com.example.airport.test",
 			[AGENT_DIR_ENV]: box.agentDir,
 			AIRPORT_BIND: "127.0.0.1:0",
-			AIRPORT_SERVER_DB_PATH: path.join(box.root, "custom.db"),
 		};
 		const plistPath = path.join(box.agentDir, "com.example.airport.test.plist");
 
@@ -65,7 +64,6 @@ describe("server-agent", () => {
 		expect(plist).toContain(`<string>${box.binary}</string>\n\t\t<string>serve</string>`);
 		expect(plist).toContain(`<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>${box.serverHome}</string>`);
 		expect(plist).toContain("<key>AIRPORT_BIND</key>\n\t\t<string>127.0.0.1:0</string>");
-		expect(plist).toContain(`<key>AIRPORT_SERVER_DB_PATH</key>\n\t\t<string>${path.join(box.root, "custom.db")}</string>`);
 		expect(plist).toContain("<key>RunAtLoad</key>\n\t<true/>");
 		expect(plist).toContain("<key>KeepAlive</key>\n\t<true/>");
 		expect(plist).toContain(`<key>StandardOutPath</key>\n\t<string>${path.join(box.serverHome, "server.log")}</string>`);

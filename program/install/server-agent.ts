@@ -58,10 +58,7 @@ export async function serverAgent(
 	if ((opts.platform ?? process.platform) !== "darwin") {
 		throw new AirportError("airport server-agent: only supported on macOS");
 	}
-	const uid = opts.uid ?? process.getuid?.();
-	if (uid === undefined) {
-		throw new AirportError("airport server-agent: could not determine user id");
-	}
+	const uid = opts.uid ?? (process.getuid as () => number)();
 	const label = opts.env[AGENT_LABEL_ENV]?.trim() || DEFAULT_AGENT_LABEL;
 	const agentDir = path.resolve(opts.env[AGENT_DIR_ENV]?.trim() || path.join(opts.userHome, "Library", "LaunchAgents"));
 	const plistPath = path.join(agentDir, `${label}.plist`);
@@ -77,10 +74,8 @@ export async function serverAgent(
 		fs.mkdirSync(agentDir, { recursive: true });
 		fs.mkdirSync(resolvedServerHome, { recursive: true, mode: 0o700 });
 		const plistEnv: Record<string, string> = { [SERVER_HOME_ENV]: resolvedServerHome };
-		for (const key of ["AIRPORT_BIND", "AIRPORT_SERVER_DB_PATH"]) {
-			const val = opts.env[key]?.trim();
-			if (val) plistEnv[key] = val;
-		}
+		const bind = opts.env.AIRPORT_BIND?.trim();
+		if (bind) plistEnv.AIRPORT_BIND = bind;
 		const plist = renderAgentPlist({ label, binary: serverBin, serverHome: resolvedServerHome, env: plistEnv });
 		const staged = `${plistPath}.new-${process.pid}`;
 		fs.writeFileSync(staged, plist, { mode: 0o644 });
