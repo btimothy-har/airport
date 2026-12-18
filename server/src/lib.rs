@@ -1,7 +1,12 @@
+pub mod agents;
 pub mod auth;
 pub mod contract;
-pub mod contract_mvp;
 pub mod deliveries;
+pub mod message_board;
 pub mod openapi;
+pub mod plans;
 pub mod routes;
+pub mod scratchpad;
 pub mod store;
+pub mod tickets;
+pub mod workspace;

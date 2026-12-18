@@ -1,8 +1,6 @@
+use crate::auth::contract::{AuthIdentity, MintTokenRequest, TokenListResponse, TokenRole};
 use crate::auth::store::{self, RevokeOutcome};
-use crate::contract::{
-    AuthIdentity, EventType, MintTokenRequest, ServerEvent, ServerEventData, TokenListResponse,
-    TokenRole, api_error,
-};
+use crate::contract::{EventType, ServerEvent, ServerEventData, api_error};
 use crate::routes::AppState;
 use crate::store::StoreError;
 use axum::{

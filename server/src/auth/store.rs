@@ -1,4 +1,6 @@
-use crate::contract::{AuthIdentity, MintTokenRequest, MintTokenResponse, TokenRecord, TokenRole};
+use crate::auth::contract::{
+    AuthIdentity, MintTokenRequest, MintTokenResponse, TokenRecord, TokenRole,
+};
 use crate::store::{Store, StoreError, now_ms, set_mode};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};

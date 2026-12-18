@@ -72,244 +72,6 @@
         }
       }
     },
-    "/api/v1/board/topics/{topic_id}": {
-      "get": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "get_board_topic",
-        "parameters": [
-          {
-            "name": "topic_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardTopicView"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/board/topics/{topic_id}/posts": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "post_board_message",
-        "parameters": [
-          {
-            "name": "topic_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PostBoardMessageRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardPost"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/board/topics/{topic_id}/subscribe": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "subscribe_board_topic",
-        "parameters": [
-          {
-            "name": "topic_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "unsubscribe_board_topic",
-        "parameters": [
-          {
-            "name": "topic_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/deliveries": {
       "get": {
         "tags": [
@@ -784,6 +546,244 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/message-board/topics/{topic_id}": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "get_message_board_topic",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageBoardTopicView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/message-board/topics/{topic_id}/posts": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "post_message_board_message",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostMessageBoardMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageBoardPost"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/message-board/topics/{topic_id}/subscribe": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "subscribe_message_board_topic",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "unsubscribe_message_board_topic",
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
           },
           "403": {
             "description": "",
@@ -2006,123 +2006,6 @@
         }
       }
     },
-    "/api/v1/towers/{tower_id}/board/topics": {
-      "get": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "list_board_topics",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ticket_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardTopicListResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "create_board_topic",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateBoardTopicRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardTopicView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/towers/{tower_id}/controller": {
       "get": {
         "tags": [
@@ -2580,6 +2463,123 @@
             }
           },
           "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/towers/{tower_id}/message-board/topics": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "list_message_board_topics",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageBoardTopicListResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "create_message_board_topic",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMessageBoardTopicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageBoardTopicView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "",
             "content": {
               "application/json": {
@@ -3995,194 +3995,6 @@
           }
         }
       },
-      "BoardAuthorKind": {
-        "type": "string",
-        "enum": [
-          "controller",
-          "pilot"
-        ]
-      },
-      "BoardPost": {
-        "type": "object",
-        "required": [
-          "id",
-          "topic_id",
-          "author_kind",
-          "author",
-          "text",
-          "mentions",
-          "at"
-        ],
-        "properties": {
-          "at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "author": {
-            "type": "string"
-          },
-          "author_kind": {
-            "$ref": "#/components/schemas/BoardAuthorKind"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "mentions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 8000,
-            "minLength": 1
-          },
-          "topic_id": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "BoardPostEventData": {
-        "type": "object",
-        "required": [
-          "topic_id",
-          "post"
-        ],
-        "properties": {
-          "post": {
-            "$ref": "#/components/schemas/BoardPost"
-          },
-          "topic_id": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "BoardTopicEventData": {
-        "type": "object",
-        "required": [
-          "topic_id",
-          "tower_id"
-        ],
-        "properties": {
-          "topic_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "tower_id": {
-            "type": "string"
-          }
-        }
-      },
-      "BoardTopicListResponse": {
-        "type": "object",
-        "required": [
-          "topics"
-        ],
-        "properties": {
-          "topics": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BoardTopicSummary"
-            }
-          }
-        }
-      },
-      "BoardTopicSummary": {
-        "type": "object",
-        "required": [
-          "id",
-          "tower_id",
-          "title",
-          "post_count",
-          "last_post_at",
-          "created_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "last_post_at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "post_count": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "ticket_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1
-          },
-          "tower_id": {
-            "type": "string"
-          }
-        }
-      },
-      "BoardTopicView": {
-        "type": "object",
-        "required": [
-          "id",
-          "tower_id",
-          "title",
-          "created_at",
-          "posts",
-          "subscribers"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "posts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BoardPost"
-            }
-          },
-          "subscribers": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "ticket_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1
-          },
-          "tower_id": {
-            "type": "string"
-          }
-        }
-      },
       "CloseReason": {
         "type": "string",
         "enum": [
@@ -4293,41 +4105,6 @@
           }
         }
       },
-      "CreateBoardTopicRequest": {
-        "type": "object",
-        "required": [
-          "title",
-          "text"
-        ],
-        "properties": {
-          "mentions": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 8000,
-            "minLength": 1
-          },
-          "ticket_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1
-          }
-        }
-      },
       "CreateDeliveryRequest": {
         "type": "object",
         "required": [
@@ -4384,6 +4161,41 @@
                 "$ref": "#/components/schemas/WaitOutcome"
               }
             ]
+          }
+        }
+      },
+      "CreateMessageBoardTopicRequest": {
+        "type": "object",
+        "required": [
+          "title",
+          "text"
+        ],
+        "properties": {
+          "mentions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1
+          },
+          "ticket_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
           }
         }
       },
@@ -4496,7 +4308,7 @@
               "null"
             ],
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/LabelName"
             },
             "maxItems": 8
           },
@@ -4765,8 +4577,8 @@
           "ticket_updated",
           "ticket_metadata_updated",
           "ticket_assigned",
-          "board_topic_created",
-          "board_post_created",
+          "message_board_topic_created",
+          "message_board_post_created",
           "scratchpad_updated",
           "flight_updated",
           "plan_updated",
@@ -4908,10 +4720,7 @@
             "$ref": "#/components/schemas/LabelColour"
           },
           "name": {
-            "type": "string",
-            "maxLength": 24,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+            "$ref": "#/components/schemas/LabelName"
           },
           "open": {
             "type": "integer",
@@ -4932,6 +4741,12 @@
             }
           }
         }
+      },
+      "LabelName": {
+        "type": "string",
+        "maxLength": 24,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
       },
       "ListedTicket": {
         "type": "object",
@@ -5009,6 +4824,194 @@
               "type": "integer",
               "format": "int64"
             }
+          }
+        }
+      },
+      "MessageBoardAuthorKind": {
+        "type": "string",
+        "enum": [
+          "controller",
+          "pilot"
+        ]
+      },
+      "MessageBoardPost": {
+        "type": "object",
+        "required": [
+          "id",
+          "topic_id",
+          "author_kind",
+          "author",
+          "text",
+          "mentions",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "author": {
+            "type": "string"
+          },
+          "author_kind": {
+            "$ref": "#/components/schemas/MessageBoardAuthorKind"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1
+          },
+          "topic_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MessageBoardPostEventData": {
+        "type": "object",
+        "required": [
+          "topic_id",
+          "post"
+        ],
+        "properties": {
+          "post": {
+            "$ref": "#/components/schemas/MessageBoardPost"
+          },
+          "topic_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MessageBoardTopicEventData": {
+        "type": "object",
+        "required": [
+          "topic_id",
+          "tower_id"
+        ],
+        "properties": {
+          "topic_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageBoardTopicListResponse": {
+        "type": "object",
+        "required": [
+          "topics"
+        ],
+        "properties": {
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBoardTopicSummary"
+            }
+          }
+        }
+      },
+      "MessageBoardTopicSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "tower_id",
+          "title",
+          "post_count",
+          "last_post_at",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_post_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "post_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ticket_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageBoardTopicView": {
+        "type": "object",
+        "required": [
+          "id",
+          "tower_id",
+          "title",
+          "created_at",
+          "posts",
+          "subscribers"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBoardPost"
+            }
+          },
+          "subscribers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ticket_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "tower_id": {
+            "type": "string"
           }
         }
       },
@@ -5946,7 +5949,7 @@
           "fail"
         ]
       },
-      "PostBoardMessageRequest": {
+      "PostMessageBoardMessageRequest": {
         "type": "object",
         "required": [
           "text"
@@ -6312,10 +6315,10 @@
             "$ref": "#/components/schemas/TicketAssignedEventData"
           },
           {
-            "$ref": "#/components/schemas/BoardTopicEventData"
+            "$ref": "#/components/schemas/MessageBoardTopicEventData"
           },
           {
-            "$ref": "#/components/schemas/BoardPostEventData"
+            "$ref": "#/components/schemas/MessageBoardPostEventData"
           },
           {
             "$ref": "#/components/schemas/ScratchpadEventData"
@@ -6553,10 +6556,7 @@
             "$ref": "#/components/schemas/LabelColour"
           },
           "name": {
-            "type": "string",
-            "maxLength": 24,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+            "$ref": "#/components/schemas/LabelName"
           }
         }
       },
@@ -6590,7 +6590,7 @@
               "null"
             ],
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/LabelName"
             },
             "maxItems": 8
           },

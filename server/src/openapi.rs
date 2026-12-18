@@ -1,4 +1,14 @@
+use crate::agents::flights::*;
+use crate::agents::sessions::*;
+use crate::agents::towers::*;
+use crate::auth::*;
 use crate::contract::*;
+use crate::deliveries::*;
+use crate::message_board::*;
+use crate::plans::*;
+use crate::scratchpad::*;
+use crate::tickets::*;
+use crate::workspace::*;
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme},
@@ -123,23 +133,23 @@ mod paths {
 
     // --- Message Board (human reads only; 403 on write) ---
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/board/topics", params(("tower_id" = String, Path), ("ticket_id" = Option<i64>, Query)), responses((status = 200, body = BoardTopicListResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn list_board_topics() {}
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/message-board/topics", params(("tower_id" = String, Path), ("ticket_id" = Option<i64>, Query)), responses((status = 200, body = MessageBoardTopicListResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn list_message_board_topics() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/board/topics", params(("tower_id" = String, Path)), request_body = CreateBoardTopicRequest, responses((status = 201, body = BoardTopicView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn create_board_topic() {}
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/message-board/topics", params(("tower_id" = String, Path)), request_body = CreateMessageBoardTopicRequest, responses((status = 201, body = MessageBoardTopicView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn create_message_board_topic() {}
 
-    #[utoipa::path(get, path = "/api/v1/board/topics/{topic_id}", params(("topic_id" = i64, Path)), responses((status = 200, body = BoardTopicView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_board_topic() {}
+    #[utoipa::path(get, path = "/api/v1/message-board/topics/{topic_id}", params(("topic_id" = i64, Path)), responses((status = 200, body = MessageBoardTopicView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn get_message_board_topic() {}
 
-    #[utoipa::path(post, path = "/api/v1/board/topics/{topic_id}/posts", params(("topic_id" = i64, Path)), request_body = PostBoardMessageRequest, responses((status = 201, body = BoardPost), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn post_board_message() {}
+    #[utoipa::path(post, path = "/api/v1/message-board/topics/{topic_id}/posts", params(("topic_id" = i64, Path)), request_body = PostMessageBoardMessageRequest, responses((status = 201, body = MessageBoardPost), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn post_message_board_message() {}
 
-    #[utoipa::path(post, path = "/api/v1/board/topics/{topic_id}/subscribe", params(("topic_id" = i64, Path)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn subscribe_board_topic() {}
+    #[utoipa::path(post, path = "/api/v1/message-board/topics/{topic_id}/subscribe", params(("topic_id" = i64, Path)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn subscribe_message_board_topic() {}
 
-    #[utoipa::path(delete, path = "/api/v1/board/topics/{topic_id}/subscribe", params(("topic_id" = i64, Path)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn unsubscribe_board_topic() {}
+    #[utoipa::path(delete, path = "/api/v1/message-board/topics/{topic_id}/subscribe", params(("topic_id" = i64, Path)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn unsubscribe_message_board_topic() {}
 
     // --- Scratchpad (controller only; 403 for pilot/human) ---
 
@@ -245,8 +255,8 @@ impl Modify for SecurityAddon {
         paths::list_tickets, paths::create_ticket, paths::release_all_tickets, paths::list_ticket_places,
         paths::get_ticket, paths::post_ticket_update, paths::update_ticket_metadata,
         paths::assign_ticket, paths::withdraw_ticket_assignment, paths::list_labels, paths::update_label_colour,
-        paths::list_board_topics, paths::create_board_topic, paths::get_board_topic,
-        paths::post_board_message, paths::subscribe_board_topic, paths::unsubscribe_board_topic,
+        paths::list_message_board_topics, paths::create_message_board_topic, paths::get_message_board_topic,
+        paths::post_message_board_message, paths::subscribe_message_board_topic, paths::unsubscribe_message_board_topic,
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::take_up_scratchpad,
         paths::update_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
@@ -260,7 +270,7 @@ impl Modify for SecurityAddon {
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketUpdatedEventData, TicketMetadataUpdatedEventData, TicketAssignedEventData,
-        BoardTopicEventData, BoardPostEventData, ScratchpadEventData, FlightEventData, PlanEventData,
+        MessageBoardTopicEventData, MessageBoardPostEventData, ScratchpadEventData, FlightEventData, PlanEventData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
@@ -271,14 +281,15 @@ impl Modify for SecurityAddon {
         UpdateWorkspaceChannelRequest, ArchiveWorkspaceChannelResponse, MoveWorkspaceMessageRequest,
         MoveWorkspaceMessageResponse, MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
         WorkspaceUnreadResponse,
-        TicketState, CloseReason, LabelColour, TicketLabel, LabelInUse, LabelListResponse,
+        TicketState, CloseReason, LabelColour, LabelName, TicketLabel, LabelInUse, LabelListResponse,
         UpdateLabelColourRequest, Ticket, TicketUpdate, TicketRef, TicketWaitRef, TicketUnderCount,
         ListedTicket, TicketListResponse, TicketView, TicketPlace, TicketPlaceListResponse,
         CreateTicketRequest, PostTicketUpdateRequest, PostTicketUpdateResponse,
         TicketMetadataUpdateRequest, AssignTicketRequest, AssignTicketResponse,
         ReleaseAllTicketsRequest, ReleaseAllTicketsResponse,
-        BoardAuthorKind, BoardPost, BoardTopicSummary, BoardTopicListResponse, BoardTopicView,
-        CreateBoardTopicRequest, PostBoardMessageRequest,
+        MessageBoardAuthorKind, MessageBoardPost, MessageBoardTopicSummary,
+        MessageBoardTopicListResponse, MessageBoardTopicView,
+        CreateMessageBoardTopicRequest, PostMessageBoardMessageRequest,
         ScratchpadEntry, ScratchpadListResponse, CreateScratchpadEntryRequest,
         StrikeScratchpadEntryRequest, TakeUpScratchpadRequest, TakeUpScratchpadResponse,
         FlightEffort, FlightCondition, PlaceRef, WorkingCopyRecord, FlightRecord,
@@ -300,130 +311,6 @@ pub fn openapi_json() -> String {
         .expect("serialize OpenAPI spec")
         + "\n"
 }
-
-pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
-    use axum::routing::{get, patch, post, put};
-    axum::Router::new()
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels",
-            get(not_implemented).post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
-            get(not_implemented).patch(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/seen",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/unread",
-            get(not_implemented),
-        )
-        // Tickets & Labels
-        .route(
-            "/api/v1/tickets",
-            get(not_implemented).post(not_implemented),
-        )
-        .route("/api/v1/tickets/release-all", post(not_implemented))
-        .route("/api/v1/tickets/places", get(not_implemented))
-        .route("/api/v1/tickets/{ticket_id}", get(not_implemented))
-        .route("/api/v1/tickets/{ticket_id}/updates", post(not_implemented))
-        .route(
-            "/api/v1/tickets/{ticket_id}/metadata",
-            patch(not_implemented),
-        )
-        .route(
-            "/api/v1/tickets/{ticket_id}/assignment",
-            put(not_implemented).delete(not_implemented),
-        )
-        .route("/api/v1/labels", get(not_implemented))
-        .route("/api/v1/labels/{name}", patch(not_implemented))
-        // Message Board
-        .route(
-            "/api/v1/towers/{tower_id}/board/topics",
-            get(not_implemented).post(not_implemented),
-        )
-        .route("/api/v1/board/topics/{topic_id}", get(not_implemented))
-        .route(
-            "/api/v1/board/topics/{topic_id}/posts",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/board/topics/{topic_id}/subscribe",
-            post(not_implemented).delete(not_implemented),
-        )
-        // Scratchpad
-        .route(
-            "/api/v1/towers/{tower_id}/scratchpad",
-            get(not_implemented).post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/scratchpad/take-up",
-            post(not_implemented),
-        )
-        // Flights, Sessions, Tower & Controller State
-        .route("/api/v1/towers/{tower_id}/flights", get(not_implemented))
-        .route(
-            "/api/v1/towers/{tower_id}/flights/{flight_id}",
-            put(not_implemented).delete(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/sessions",
-            get(not_implemented)
-                .post(not_implemented)
-                .delete(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/sessions/{session_key}",
-            patch(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/controller",
-            get(not_implemented).patch(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/controller/news",
-            get(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/controller/read",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/controller/take-up",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/scrub-context",
-            get(not_implemented),
-        )
-        // Flight Plans
-        .route("/api/v1/plans", post(not_implemented))
-        .route("/api/v1/plans/{plan_id}", get(not_implemented))
-        .route(
-            "/api/v1/plans/by-session/{omp_session_id}",
-            get(not_implemented),
-        )
-        .route("/api/v1/plans/{plan_id}/act", post(not_implemented))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,7 +322,7 @@ mod tests {
     #[test]
     fn checked_in_openapi_matches_generated_and_declares_schemes_and_events() {
         let generated = openapi_json();
-        let checked_in = include_str!("../../openapi.json");
+        let checked_in = include_str!("../../contract/openapi.json");
         assert_eq!(checked_in, generated, "checked-in openapi.json is stale");
 
         let doc: serde_json::Value = serde_json::from_str(&generated).expect("valid json");

@@ -36,54 +36,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/board/topics/{topic_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_board_topic"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/board/topics/{topic_id}/posts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["post_board_message"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/board/topics/{topic_id}/subscribe": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["subscribe_board_topic"];
-        delete: operations["unsubscribe_board_topic"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/deliveries": {
         parameters: {
             query?: never;
@@ -226,6 +178,54 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_label_colour"];
+        trace?: never;
+    };
+    "/api/v1/message-board/topics/{topic_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_message_board_topic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/message-board/topics/{topic_id}/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_message_board_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/message-board/topics/{topic_id}/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["subscribe_message_board_topic"];
+        delete: operations["unsubscribe_message_board_topic"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/plans": {
@@ -468,22 +468,6 @@ export interface paths {
         patch: operations["update_tower"];
         trace?: never;
     };
-    "/api/v1/towers/{tower_id}/board/topics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_board_topics"];
-        put?: never;
-        post: operations["create_board_topic"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/towers/{tower_id}/controller": {
         parameters: {
             query?: never;
@@ -575,6 +559,22 @@ export interface paths {
         put: operations["upsert_flight"];
         post?: never;
         delete: operations["delete_flight"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/message-board/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_message_board_topics"];
+        put?: never;
+        post: operations["create_message_board_topic"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -838,59 +838,6 @@ export interface components {
             tower_id?: string | null;
         };
         /** @enum {string} */
-        BoardAuthorKind: "controller" | "pilot";
-        BoardPost: {
-            /** Format: int64 */
-            at: number;
-            author: string;
-            author_kind: components["schemas"]["BoardAuthorKind"];
-            /** Format: int64 */
-            id: number;
-            mentions: string[];
-            text: string;
-            /** Format: int64 */
-            topic_id: number;
-        };
-        BoardPostEventData: {
-            post: components["schemas"]["BoardPost"];
-            /** Format: int64 */
-            topic_id: number;
-        };
-        BoardTopicEventData: {
-            /** Format: int64 */
-            topic_id: number;
-            tower_id: string;
-        };
-        BoardTopicListResponse: {
-            topics: components["schemas"]["BoardTopicSummary"][];
-        };
-        BoardTopicSummary: {
-            /** Format: int64 */
-            created_at: number;
-            /** Format: int64 */
-            id: number;
-            /** Format: int64 */
-            last_post_at: number;
-            /** Format: int64 */
-            post_count: number;
-            /** Format: int64 */
-            ticket_id?: number | null;
-            title: string;
-            tower_id: string;
-        };
-        BoardTopicView: {
-            /** Format: int64 */
-            created_at: number;
-            /** Format: int64 */
-            id: number;
-            posts: components["schemas"]["BoardPost"][];
-            subscribers: string[];
-            /** Format: int64 */
-            ticket_id?: number | null;
-            title: string;
-            tower_id: string;
-        };
-        /** @enum {string} */
         CloseReason: "merged" | "dropped" | "completed";
         ConditionEntry: {
             condition: components["schemas"]["FlightCondition"];
@@ -919,13 +866,6 @@ export interface components {
             /** Format: int64 */
             watch_seconds: number;
         };
-        CreateBoardTopicRequest: {
-            mentions?: string[] | null;
-            text: string;
-            /** Format: int64 */
-            ticket_id?: number | null;
-            title: string;
-        };
         CreateDeliveryRequest: {
             expect_report?: boolean | null;
             kind: components["schemas"]["DeliveryKind"];
@@ -939,6 +879,13 @@ export interface components {
         CreateDeliveryResponse: {
             delivery: components["schemas"]["Delivery"];
             outcome?: null | components["schemas"]["WaitOutcome"];
+        };
+        CreateMessageBoardTopicRequest: {
+            mentions?: string[] | null;
+            text: string;
+            /** Format: int64 */
+            ticket_id?: number | null;
+            title: string;
         };
         CreatePlanRequest: {
             base: string;
@@ -966,7 +913,7 @@ export interface components {
              * @description Optional explicit ticket ID for the one-off importer so existing numbers survive.
              */
             id?: number | null;
-            labels?: string[] | null;
+            labels?: components["schemas"]["LabelName"][] | null;
             /** Format: int64 */
             parent?: number | null;
             place_key: string;
@@ -1030,7 +977,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "board_topic_created" | "board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "resync";
+        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "resync";
         /** @enum {string} */
         FlightCondition: "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
         /** @enum {string} */
@@ -1061,13 +1008,14 @@ export interface components {
         LabelColour: "red" | "green" | "yellow" | "blue" | "magenta" | "cyan";
         LabelInUse: {
             colour: components["schemas"]["LabelColour"];
-            name: string;
+            name: components["schemas"]["LabelName"];
             /** Format: int64 */
             open: number;
         };
         LabelListResponse: {
             labels: components["schemas"]["LabelInUse"][];
         };
+        LabelName: string;
         ListedTicket: {
             labels: components["schemas"]["TicketLabel"][];
             latest_update: components["schemas"]["TicketUpdate"];
@@ -1083,6 +1031,59 @@ export interface components {
         };
         MarkWorkspaceSeenRequest: {
             message_ids: number[];
+        };
+        /** @enum {string} */
+        MessageBoardAuthorKind: "controller" | "pilot";
+        MessageBoardPost: {
+            /** Format: int64 */
+            at: number;
+            author: string;
+            author_kind: components["schemas"]["MessageBoardAuthorKind"];
+            /** Format: int64 */
+            id: number;
+            mentions: string[];
+            text: string;
+            /** Format: int64 */
+            topic_id: number;
+        };
+        MessageBoardPostEventData: {
+            post: components["schemas"]["MessageBoardPost"];
+            /** Format: int64 */
+            topic_id: number;
+        };
+        MessageBoardTopicEventData: {
+            /** Format: int64 */
+            topic_id: number;
+            tower_id: string;
+        };
+        MessageBoardTopicListResponse: {
+            topics: components["schemas"]["MessageBoardTopicSummary"][];
+        };
+        MessageBoardTopicSummary: {
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            last_post_at: number;
+            /** Format: int64 */
+            post_count: number;
+            /** Format: int64 */
+            ticket_id?: number | null;
+            title: string;
+            tower_id: string;
+        };
+        MessageBoardTopicView: {
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            id: number;
+            posts: components["schemas"]["MessageBoardPost"][];
+            subscribers: string[];
+            /** Format: int64 */
+            ticket_id?: number | null;
+            title: string;
+            tower_id: string;
         };
         MintTokenRequest: {
             flight_id?: string | null;
@@ -1294,7 +1295,7 @@ export interface components {
         PlanText: string;
         /** @enum {string} */
         PlanVerdict: "pass" | "fail";
-        PostBoardMessageRequest: {
+        PostMessageBoardMessageRequest: {
             mentions?: string[] | null;
             text: string;
         };
@@ -1373,7 +1374,7 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["Ticket"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["BoardTopicEventData"] | components["schemas"]["BoardPostEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["Ticket"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["ResyncData"];
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];
         };
@@ -1428,7 +1429,7 @@ export interface components {
         };
         TicketLabel: {
             colour: components["schemas"]["LabelColour"];
-            name: string;
+            name: components["schemas"]["LabelName"];
         };
         TicketListResponse: {
             tickets: components["schemas"]["ListedTicket"][];
@@ -1436,7 +1437,7 @@ export interface components {
         /** @description Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update. */
         TicketMetadataUpdateRequest: {
             clear_parent?: boolean | null;
-            labels?: string[] | null;
+            labels?: components["schemas"]["LabelName"][] | null;
             /** Format: int64 */
             parent?: number | null;
             waits_for?: number[] | null;
@@ -1737,186 +1738,6 @@ export interface operations {
                 };
             };
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_board_topic: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                topic_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BoardTopicView"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    post_board_message: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                topic_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PostBoardMessageRequest"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BoardPost"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    subscribe_board_topic: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                topic_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    unsubscribe_board_topic: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                topic_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2265,6 +2086,186 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardTopicView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_message_board_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostMessageBoardMessageRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardPost"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscribe_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    unsubscribe_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             403: {
                 headers: {
@@ -3159,86 +3160,6 @@ export interface operations {
             };
         };
     };
-    list_board_topics: {
-        parameters: {
-            query?: {
-                ticket_id?: number;
-            };
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BoardTopicListResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    create_board_topic: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateBoardTopicRequest"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BoardTopicView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     get_controller_state: {
         parameters: {
             query?: never;
@@ -3564,6 +3485,86 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_message_board_topics: {
+        parameters: {
+            query?: {
+                ticket_id?: number;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardTopicListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMessageBoardTopicRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardTopicView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

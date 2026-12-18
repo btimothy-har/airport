@@ -24,10 +24,9 @@ describe("import boundaries", () => {
 		expect(crossings).toEqual([]);
 	});
 
-	// `tests/http/` holds language-agnostic HTTP behaviour tests against the Rust server binary rather than mirroring a TypeScript area.
 	test("every test sits in its area's tests folder, mirroring a folder of that area", () => {
 		const orphans: string[] = [];
-		for (const area of ["core", "program", "omp-session", "herdr-views", "prompts", "extras"]) {
+		for (const area of ["core", "program", "omp-session", "herdr-views", "prompts", "extras", "server"]) {
 			const tests = path.join(ROOT, area, "tests");
 			for (const entry of fs.readdirSync(tests, { recursive: true, withFileTypes: true })) {
 				if (!entry.isFile() || !entry.name.endsWith(".test.ts")) continue;

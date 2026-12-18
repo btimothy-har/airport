@@ -1,15 +1,14 @@
-use crate::contract::{
-    CreateTowerRequest, EventType, ResyncReason, ServerEvent, ServerEventData, Tower,
-};
+use crate::agents::towers::{CreateTowerRequest, Tower};
+use crate::contract::{EventType, ResyncReason, ServerEvent, ServerEventData};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-pub struct SchemaStep {
-    pub name: &'static str,
-    pub ddl: &'static [&'static str],
+struct SchemaStep {
+    name: &'static str,
+    ddl: &'static [&'static str],
 }
 
 const CORE_DDL: &str = "
@@ -40,7 +39,7 @@ INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');
 
 /// Ordered, append-only schema steps; `PRAGMA user_version` equals the count applied.
 /// Later pieces append one step here without touching any version number.
-pub const SCHEMA_STEPS: &[SchemaStep] = &[
+const SCHEMA_STEPS: &[SchemaStep] = &[
     SchemaStep {
         name: "core",
         ddl: &[CORE_DDL],

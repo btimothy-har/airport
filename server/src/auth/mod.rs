@@ -1,5 +1,7 @@
+pub mod contract;
 pub mod routes;
 pub mod store;
+pub use contract::*;
 
 pub use routes::{
     AuthUser, auth_cookie, auth_logout, auth_me, event_visible_to, list_tokens, mint_token,

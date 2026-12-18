@@ -1,5 +1,7 @@
+pub mod contract;
 pub mod routes;
 pub mod store;
+pub use contract::*;
 
 pub use routes::{
     AckHook, ack_delivery, claim_delivery, create_delivery, create_delivery_op, get_delivery,
