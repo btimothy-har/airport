@@ -703,18 +703,19 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(assignRes.status).toBe(200);
 		expect(assignRes.body.recorded).toBe(true);
 
-		// Ticket 2: assigned to term1 itself and claimed by pilot1a (term1).
+		// Ticket 2: claimed by pilot1a (term1), then assigned to term1 itself so assigned_to is set before release-all.
 		const tOwn = await fileTicket("Assigned to own terminal");
 		expect((await postUpdate(w.url, w.ctrl1, tOwn.id, { state: "ready", text: "go" })).status).toBe(201);
-		expect(
-			(
-				await api(w.url, `/api/v1/tickets/${tOwn.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					terminal_key: "term1",
-				})
-			).status,
-		).toBe(200);
 		expect((await postUpdate(w.url, w.pilot1a, tOwn.id, { state: "claimed", text: "start" })).status).toBe(201);
-
+		const assignOwn = await api<{ recorded: boolean; ticket: Ticket }>(
+			w.url,
+			`/api/v1/tickets/${tOwn.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term1" },
+		);
+		expect(assignOwn.status).toBe(200);
+		expect(assignOwn.body.ticket.assigned_to).toBe("term1");
 		// Release everything held by t1/f1@term1.
 		const relRes = await api<{ tickets: Ticket[] }>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
 			holder: "t1/f1@term1",

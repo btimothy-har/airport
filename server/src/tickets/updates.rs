@@ -482,7 +482,7 @@ pub fn release_all_tickets(
             let tid = stored.ticket.id;
             tx.execute(
                 "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                        assigned_to = CASE WHEN ?4 IS NOT NULL AND assigned_to = ?4 THEN NULL ELSE assigned_to END,
+                        assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END,
                         claimed_at = NULL, updated_at = ?1,
                         rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
                  WHERE id = ?3",
