@@ -131,7 +131,7 @@ export interface SessionStore {
 }
 
 /** The workspace's folders in the state folder; undefined for a workspace id the store refuses, which has none. */
-export function towerPaths(home: string, space: string): Paths | undefined {
+function towerPaths(home: string, space: string): Paths | undefined {
 	try {
 		return paths(home, space);
 	} catch (error) {

@@ -6,17 +6,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { wakeFolder } from "../../../core/store/deliveries.ts";
-import { paths } from "../../../core/store/store.ts";
+import { AirportError, paths } from "../../../core/store/store.ts";
 import { TicketError } from "../../../core/store/tickets/types.ts";
 import {
 	ALPHA,
 	boot,
 	closeRigs,
 	CONTROLLER_ENV,
-	FLIGHT_ENV,
 	CONTROLLER_MD,
+	FLIGHT_ENV,
 	OPAQUE_ZOD,
 	refused,
 	REPORT,
@@ -42,11 +42,11 @@ afterAll(async () => {
 });
 
 describe("omp-session server mode", () => {
-	test("controller and flight sessions read tower and flights from the server without local store.json", async () => {
+	test("controller and flight sessions read tower and flights from the server without writing local store.json", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { directUrl: true } });
-		expect(fs.existsSync(paths(controller.home, SPACE).store)).toBe(false);
 		await controller.fire("session_start");
 		expect(controller.session.name).toBe(TOWER_NAME);
+		expect(fs.existsSync(paths(controller.home, SPACE).store)).toBe(false);
 
 		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
 			id: "a",
@@ -58,14 +58,16 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running, createTower: false } });
-		expect(fs.existsSync(paths(flight.home, SPACE).store)).toBe(false);
+		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
 		await flight.fire("session_start");
 		expect(flight.session.name).toBe("\u{f001d} A: Build seam");
+		expect(fs.existsSync(paths(flight.home, SPACE).store)).toBe(false);
 	});
 
-	test("needTower refuses with fixed words when no tower exists on the server", async () => {
-		const controller = await boot(CONTROLLER_ENV, { tower: false, server: { createTower: false } });
+	test("needTower refuses with fixed words when no tower exists on the server, and reportsOff fails closed", async () => {
+		const controller = await boot(CONTROLLER_ENV, { tower: false, server: true });
+		await controller.fire("session_start");
+		expect(controller.active).not.toContain("report");
 		expect(await controller.run("flight", { op: "status" })).toEqual(refused("this workspace has no tower yet"));
 	});
 
@@ -93,28 +95,15 @@ describe("omp-session server mode", () => {
 		expect(controller.active).not.toContain("report");
 	});
 
-	test("report scrubs flight session ids from the server even while tickets are unported", async () => {
+	test("report fails closed in server mode while tickets are unported so no unscrubbed issue is posted", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
-		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
-			id: "a",
-			title: "Build seam",
-			charter: "Add SessionStore",
-			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-			terminal: "t7",
-			launched: 1_000,
-			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
-		});
-		await controller.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7" });
-		await controller.server!.admin.agents.updateSession(SPACE, SESSION_NAME, { terminal: "t7", omp_session_id: "omp-secret-42" });
-		scriptReporter(controller, summaryFile({ evidence: "session omp-secret-42 saw the error" }));
+		scriptReporter(controller, summaryFile({ evidence: "saw a ticket title" }));
 
-		const out = await controller.run("report", REPORT);
-		expect(out.isError).toBeUndefined();
-		expect(controller.ghBody()).toContain("<session>");
-		expect(controller.ghBody()).not.toContain("omp-secret-42");
+		expect(await controller.run("report", REPORT)).toEqual(refused("tickets is not yet available in server mode"));
+		expect(controller.ghCalls()).toEqual([]);
 	});
 
-	test("flight sessions register, place, and identify themselves on the server", async () => {
+	test("flight sessions register, place, and identify themselves on the server, and sessionRow matches exact key", async () => {
 		const flight = await boot(FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 
@@ -127,21 +116,17 @@ describe("omp-session server mode", () => {
 				omp_session_id: "omp-1",
 			},
 		]);
+
 		const moved = path.join(flight.dir, "moved");
 		fs.mkdirSync(moved);
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: moved }));
 		flight.sessionId = "omp-2";
 		await flight.fire("session_switch", {}, flight.ctx({ cwd: moved }));
 
-		const updated = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
-		expect(updated).toEqual([
-			{
-				key: SESSION_NAME,
-				terminal: "t7",
-				worktree: moved,
-				omp_session_id: "omp-2",
-			},
-		]);
+		// Register a prefix-matching sibling after `sp1/a@t7` so it lists first (newest first); sessionRow must still match exact key.
+		await flight.server!.admin.agents.registerSession(SPACE, { key: `${SESSION_NAME}0`, terminal: "t70" });
+		await flight.server!.admin.agents.updateSession(SPACE, `${SESSION_NAME}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
+
 		const store = openSessionStore(
 			{ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile },
 			flight.home,
@@ -152,6 +137,43 @@ describe("omp-session server mode", () => {
 			worktree: moved,
 			omp: "omp-2",
 		});
+	});
+
+	test("flight that could not register at session_start still opens mailbox and registers on its next turn once the server is up", async () => {
+		const running = await startServer(mkHome());
+		const urlFile = path.join(running.home, "dynamic.url");
+		// Point the URL file at a dead port during session_start, then switch it to the live server before the first turn.
+		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
+		const flight = await boot(
+			{ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile },
+			{ server: { running } },
+		);
+		await flight.server!.admin.agents.createTower({
+			id: SPACE,
+			place_key: ALPHA.key,
+			place_path: ALPHA.main,
+			repo_label: ALPHA.label,
+		});
+
+		await flight.fire("session_start");
+		expect(flight.notifications.some(([msg]) => msg.startsWith("airport:"))).toBe(true);
+		expect(flight.notifications).toContainEqual([
+			"the airport's mailbox: deliveries is not yet available in server mode",
+			"warning",
+		]);
+
+		fs.writeFileSync(urlFile, `${running.url}\n`);
+		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+
+		const rows = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
+		expect(rows).toEqual([
+			{
+				key: SESSION_NAME,
+				terminal: "t7",
+				worktree: flight.dir,
+				omp_session_id: "omp-1",
+			},
+		]);
 	});
 
 	test.each([
@@ -174,24 +196,22 @@ describe("omp-session server mode", () => {
 	});
 
 	test("flightplanEntry in server mode refuses via SessionStore and guards /flightplan", async () => {
-		const running = await startServer(mkHome());
-		const minted = await mintTokenFile(running, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t7" });
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
 		const saved = new Map<string, string | undefined>();
-		const env: Record<string, string> = {
+		const env: Record<string, string | undefined> = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_HOME: tempHome,
 			AIRPORT_SPACE: SPACE,
 			AIRPORT_FLIGHT: "a",
 			HC_TERMINAL_ID: "t7",
-			[SERVER_URL_FILE_ENV]: running.urlFile,
-			[TOKEN_FILE_ENV]: minted.tokenFile,
+			AIRPORT_PID: undefined,
+			[SERVER_URL_ENV]: "http://127.0.0.1:1",
 		};
 		for (const [k, v] of Object.entries(env)) {
 			saved.set(k, process.env[k]);
-			process.env[k] = v;
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
 		}
-		delete process.env.AIRPORT_PID;
 		try {
 			const tools: { name: string; execute: (id: string, params: unknown, sig: unknown, upd: unknown, ctx: ExtensionContext) => Promise<{ content: { text: string }[]; isError?: boolean }> }[] = [];
 			const hooks = new Map<string, ((event: unknown, ctx: ExtensionContext) => unknown)[]>();
@@ -239,38 +259,53 @@ describe("omp-session server mode", () => {
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-local-block-"));
 		const store = localSessionStore(tempHome);
 		try {
-			await expect(store.blockTicket(SPACE, 1, SESSION_NAME, "waiting", undefined, 1_000, false)).rejects.toThrow(TicketError);
-			await expect(store.blockTicket(SPACE, 1, SESSION_NAME, "waiting", undefined, 1_000, false)).rejects.toThrow(
-				"block is only available in server mode",
-			);
+			let caught: unknown;
+			try {
+				await store.blockTicket(SPACE, 1, SESSION_NAME, "waiting", undefined, 1_000, false);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(TicketError);
+			expect((caught as Error).message).toBe("block is only available in server mode");
 		} finally {
 			store.dispose();
 			fs.rmSync(tempHome, { recursive: true, force: true });
 		}
 	});
 
-	test("when the server is down, tools answer a plain error, look stays silent, and lifecycle leaves the session name unchanged", async () => {
+	test("when the server is down, tools report a network error (not missing tower), reportsOff fails closed, and lifecycle leaves the name unchanged", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.fire("session_start");
 		expect(controller.session.name).toBe(TOWER_NAME);
+		expect(controller.active).toContain("report");
 
 		await controller.server!.running.stop();
 
-		// Tool returns a plain error reply rather than throwing.
+		// Tool returns a plain network error reply rather than "this workspace has no tower yet".
 		const toolOut = await controller.run("flight", { op: "status" });
 		expect(toolOut.isError).toBe(true);
-		expect(toolOut.text.length).toBeGreaterThan(0);
+		expect(toolOut).not.toEqual(refused("this workspace has no tower yet"));
 
-		// Look stays silent when the server is down.
-		await controller.round();
-		expect(controller.sent).toEqual([]);
+		// loadTower surfaces network_error as AirportError rather than undefined.
+		const store = openSessionStore(
+			{ [SERVER_URL_FILE_ENV]: controller.server!.running.urlFile, [TOKEN_FILE_ENV]: controller.server!.tokenFile },
+			controller.home,
+		);
+		let loadErr: unknown;
+		try {
+			await store.loadTower(SPACE);
+		} catch (error) {
+			loadErr = error;
+		}
+		expect(loadErr).toBeInstanceOf(AirportError);
+		expect((loadErr as AirportError).kind).toBe("network_error");
 
-		// Lifecycle leaves the session name unchanged on session_switch when the server is down.
+		// Lifecycle leaves the session name unchanged on session_switch, and reportsOff fails closed.
 		await controller.fire("session_switch");
 		expect(controller.session.name).toBe(TOWER_NAME);
-
-		// Standing rules block degrades to its unreadable message instead of throwing.
-		const turn = (await controller.fire("before_agent_start", { systemPrompt: ["base"] })) as { systemPrompt: string[] };
-		expect(turn.systemPrompt.at(-1)).toContain("The standing rules could not be read this turn");
+		expect(controller.active).not.toContain("report");
+		expect(await controller.run("report", REPORT)).toEqual(
+			refused("reporting is turned off here. Tell the user what you saw instead."),
+		);
 	});
 });

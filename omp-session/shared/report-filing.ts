@@ -17,7 +17,7 @@ export const REPORT_LIMITS = { seconds: 300, dollars: 0.5 };
  * context file but its own and no tool but its two. The report reaches its model only through `search_reports`: omp reads the
  * files an `@path` in a prompt names, so no agent text is in the prompt.
  */
-export async function fileReport(report: RawReport, known: { paths: Known; names: Known }, facts: string[], instead: string, signal: AbortSignal | undefined, off: () => boolean | Promise<boolean>): Promise<ToolResult> {
+export async function fileReport(report: RawReport, known: { paths: Known; names: Known }, facts: string[], instead: string, signal: AbortSignal | undefined, off: () => Promise<boolean>): Promise<ToolResult> {
 	const failed = (why: string): ToolResult => reply(`The report was not filed: ${why} ${instead}`, true);
 	// Asked again when a report that waited for another starts, and before the post: the switch may have been turned off meanwhile.
 	if (await off()) return failed("reporting is turned off here.");

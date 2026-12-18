@@ -4,7 +4,7 @@ import { asAirportError, toSessionRow, toTower } from "../../../core/store/serve
 import { AirportError } from "../../../core/store/store.ts";
 import { NO_TOWER, type SessionStore } from "../store.ts";
 
-export type TowersDomain = Pick<
+type TowersDomain = Pick<
 	SessionStore,
 	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow"
 >;
@@ -31,9 +31,10 @@ export function serverTowers(client: AirportClient): TowersDomain {
 			try {
 				const tower = await client.agents.getTower(space);
 				return !tower.reports_enabled;
-			} catch {
+			} catch (error) {
 				// Fail closed when the tower does not exist or the server cannot be reached.
-				return true;
+				if (error instanceof ClientError) return true;
+				throw error;
 			}
 		},
 		async registerSession(space, row) {

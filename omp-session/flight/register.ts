@@ -20,10 +20,17 @@ const FLIGHT_FLIGHT_TOOL = `Shows the flights of your tower and messages the pil
 
 export function registerFlight(s: AirportSession): void {
 	const { pi, space, terminal, self, value, store, activate } = s;
+	let registered = false;
 	let placed: string | undefined;
 	let identified: string | undefined;
+	const ensureRegistered = async (): Promise<void> => {
+		if (registered) return;
+		await store.registerSession(space, { key: self, terminal });
+		registered = true;
+	};
 	/** Records where the session works and its omp session id, when either changed since this process last did. */
 	const record = async (ctx: { cwd: string; sessionManager: { getSessionId(): string } }): Promise<void> => {
+		await ensureRegistered();
 		// omp may spell the folder differently from the real path (`/tmp` for `/private/tmp`); the store and the controller compare real paths.
 		const folder = fs.existsSync(ctx.cwd) ? fs.realpathSync(ctx.cwd) : ctx.cwd;
 		if (placed !== folder) {
@@ -42,11 +49,20 @@ export function registerFlight(s: AirportSession): void {
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		await activate();
-		await store.registerSession(space, { key: self, terminal });
 		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
 		// in its main checkout is left for its first turn to record.
 		const [here, main] = [ctx.cwd, value("AIRPORT_MAIN")].map(dir => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir));
-		if (here !== main) await record(ctx);
+		if (store.mode === "server") {
+			try {
+				await ensureRegistered();
+				if (here !== main) await record(ctx);
+			} catch (error) {
+				if (ctx.hasUI) ctx.ui.notify(`airport: ${error instanceof Error ? error.message : String(error)}`, "warning");
+			}
+		} else {
+			await ensureRegistered();
+			if (here !== main) await record(ctx);
+		}
 		if (ctx.mode !== "tui") return;
 		mailbox.open(ctx);
 	});

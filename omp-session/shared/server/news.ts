@@ -4,7 +4,7 @@ import { TicketError } from "../../../core/store/tickets/types.ts";
 import type { SessionStore } from "../store.ts";
 import { notPorted } from "./index.ts";
 
-export type NewsDomain = Pick<
+type NewsDomain = Pick<
 	SessionStore,
 	"news" | "readConditions" | "markRead" | "forgetConditions" | "watch" | "setWatch"
 >;

@@ -4,7 +4,7 @@ import { DeliveryError } from "../../../core/store/deliveries.ts";
 import type { SessionStore } from "../store.ts";
 import { notPorted } from "./index.ts";
 
-export type DeliveriesDomain = Pick<
+type DeliveriesDomain = Pick<
 	SessionStore,
 	"listPendingDeliveries" | "claimDelivery" | "ackDelivery" | "subscribeDeliveries"
 >;

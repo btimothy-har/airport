@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
-import { type Entry as PadEntry, MAX_STANDING } from "../../core/store/scratchpad.ts";
+import { MAX_STANDING } from "../../core/store/scratchpad.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
 import { type AirportSession } from "../shared/session.ts";
 import { registerLook } from "./look.ts";
@@ -45,22 +45,13 @@ export function registerController(s: AirportSession): void {
 		if (ctx.agent.kind !== "main") return undefined;
 		const silent = !reportable || (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
 		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
-		let standing: PadEntry[] | undefined;
-		let readError: unknown;
-		try {
-			standing = (await store.findScratchpad(space, { limit: MAX_STANDING })).entries.toReversed();
-		} catch (error) {
-			readError = error;
-		}
-		return {
-			systemPrompt: [
-				...mapped,
-				standingRulesBlock(() => {
-					if (readError !== undefined) throw readError;
-					return standing!;
-				}),
-			],
-		};
+		const read = await store.findScratchpad(space, { limit: MAX_STANDING }).then(
+			found => () => found.entries.toReversed(),
+			(error: unknown) => () => {
+				throw error;
+			},
+		);
+		return { systemPrompt: [...mapped, standingRulesBlock(read)] };
 	});
 	registerScratchpadCommand(s);
 	// An agent that can edit would change the checkout the controller sits in, with no worktree, branch or place among the flights;

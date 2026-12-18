@@ -8,7 +8,7 @@ import { buildText, readBuild } from "../../core/host/build.ts";
 import { spawnRun } from "../../core/host/run.ts";
 import { type Tower, AirportError, reposOf } from "../../core/store/store.ts";
 import { sessionName } from "../../core/store/tickets/names.ts";
-import { OPEN_STATES } from "../../core/store/tickets/types.ts";
+import { OPEN_STATES, TicketError } from "../../core/store/tickets/types.ts";
 import type { Known } from "../reporter/publish.ts";
 import { type RawReport, REPORT_REPO } from "../reporter/reporter.ts";
 import { type AirportSession } from "./session.ts";
@@ -53,15 +53,13 @@ export function registerReportTool(s: AirportSession): void {
 			const places = controller ? (tower ? reposOf(tower, await store.placesFiledBy(space, self)) : await store.placesFiledBy(space, self)) : [own, ...(tower ? reposOf(tower) : [])];
 			labels.push(...places.map(place => place.label));
 			titles.push(...(await store.listTickets(space, places.map(place => place.key), [...OPEN_STATES, "closed"])).map(found => found.title));
-		} catch (error) {
-			// A report may be about the ticket file itself (a newer version, not a database, a missing folder); the scrub then goes
-			// without its titles. A fault of the code itself is not that.
-			if (error instanceof TypeError || error instanceof ReferenceError) throw error;
-		}
-		try {
 			// `flight status` shows each flight's omp session id.
 			for (const flight of tower?.flights ?? []) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
 		} catch (error) {
+			// In server mode fail closed rather than posting a public issue without ticket-title scrubbing.
+			if (store.mode === "server") throw error;
+			// A report may be about the ticket file itself (a newer version, not a database, a missing folder); the scrub then goes
+			// without its titles and session ids. A fault of the code itself is not that.
 			if (error instanceof TypeError || error instanceof ReferenceError) throw error;
 		}
 		const users = [os.userInfo().username, value("USER")];
@@ -161,7 +159,7 @@ export function registerReportTool(s: AirportSession): void {
 				try {
 					return await report(params as RawReport, signal, ctx);
 				} catch (error) {
-					if (error instanceof AirportError) return reply(error.message, true);
+					if (error instanceof AirportError || error instanceof TicketError) return reply(error.message, true);
 					throw error;
 				}
 			},

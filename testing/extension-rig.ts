@@ -194,7 +194,12 @@ const FAKE_THEME = { fg: (_color: string, text: string) => text, bold: (text: st
 /** omp's real default keybindings; dynamic import because `@oh-my-pi/pi-coding-agent` is installed only inside the omp container, not on the host runner that executes server tests. */
 const KEYBINDINGS = await import("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings")
 	.then(m => m.KeybindingsManager.inMemory())
-	.catch(() => ({ matches: () => false }));
+	.catch((error: unknown) => {
+		if (error instanceof Error && ("code" in error ? error.code === "ERR_MODULE_NOT_FOUND" : error.message.includes("Cannot find module"))) {
+			return { matches: () => false };
+		}
+		throw error;
+	});
 export interface Timer { run: () => unknown; ms: number; cleared: boolean }
 export interface Ctx { agent: { kind: "main" | "sub" }; mode: string; cwd: string; hasUI: boolean; sessionManager: { getSessionId: () => string; getHeader: () => { titleSource?: "auto" | "user" }; getEntries: () => object[] }; ui: { setStatus: (key: string, text: string | undefined) => void; notify: (message: string, type?: string) => void; custom: (factory: (tui: object, theme: object, keybindings: object, done: () => void) => Component, options: object) => Promise<void> }; isIdle: () => boolean; setInterval: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; setTimeout: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; clearTimer: (timer: Timer) => void }
 /** What `ctx.ui.custom` mounts: a view that renders rows and takes keys. */
@@ -221,8 +226,6 @@ export interface BootServerOptions {
 	running?: RunningServer;
 	/** Pass `AIRPORT_SERVER_URL` directly instead of `AIRPORT_SERVER_URL_FILE` when true. */
 	directUrl?: boolean;
-	/** Whether to create the default tower on the server. Defaults to `true` when starting a fresh server and `tower !== false`. */
-	createTower?: boolean;
 	/** Initial `reports_enabled` for the created tower. Defaults to `true`. */
 	reportsEnabled?: boolean;
 }
@@ -231,7 +234,7 @@ export interface Rig {
 	dir: string;
 	home: string;
 	userHome: string;
-	server?: { running: RunningServer; admin: AirportClient; tokenFile?: string };
+	server?: { running: RunningServer; admin: AirportClient; tokenFile: string };
 	tools: Tool[];
 	handlers: Map<string, Handler[]>;
 	timers: Timer[];
@@ -387,7 +390,7 @@ export async function boot(
 		const running = opts.running ?? (await startServer(mkHome()));
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const space = env.AIRPORT_SPACE ?? SPACE;
-		const shouldCreate = opts.createTower ?? (opts.running === undefined && tower);
+		const shouldCreate = opts.running === undefined && tower;
 		if (shouldCreate) {
 			await admin.agents.createTower({
 				id: space,

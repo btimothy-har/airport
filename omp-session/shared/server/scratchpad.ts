@@ -4,7 +4,7 @@ import { ScratchpadError } from "../../../core/store/scratchpad.ts";
 import type { SessionStore } from "../store.ts";
 import { notPorted } from "./index.ts";
 
-export type ScratchpadDomain = Pick<
+type ScratchpadDomain = Pick<
 	SessionStore,
 	"writeScratchpad" | "findScratchpad" | "getScratchpad" | "strikeScratchpad" | "allScratchpad"
 >;

@@ -4,7 +4,7 @@ import { TicketError } from "../../../core/store/tickets/types.ts";
 import type { SessionStore } from "../store.ts";
 import { notPorted } from "./index.ts";
 
-export type TicketsDomain = Pick<
+type TicketsDomain = Pick<
 	SessionStore,
 	| "listTickets"
 	| "getTicket"
