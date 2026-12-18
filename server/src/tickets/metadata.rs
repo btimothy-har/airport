@@ -403,6 +403,11 @@ pub fn withdraw_assignment(
             .map_err(internal)?;
         let stored = require_ticket(&tx, ticket_id)?;
         check_place_access(caller, &stored.ticket.place_key)?;
+        if holder_belongs_to_other_tower(caller, &stored) {
+            return Err(StoreError::Forbidden(format!(
+                "ticket #{ticket_id} is held by another tower's flight"
+            )));
+        }
 
         let mut event = None;
         if let Some(prev_tk) = stored.ticket.assigned_to.as_deref() {
@@ -518,7 +523,6 @@ pub fn update_label_colour(
             // Never echo agent-written label text in error messages.
             return Err(StoreError::NotFound("no label by that name".into()));
         }
-        // Controllers and humans may recolour any existing label across places.
         tx.execute(
             "UPDATE labels SET colour = ?1 WHERE name = ?2",
             params![colour_to_str(colour), name],

@@ -149,32 +149,22 @@ fn matches_filter(
     true
 }
 
-fn event_visible_with_store(
-    store: &Store,
-    ev: &ServerEvent,
-    id: &crate::auth::AuthIdentity,
-) -> bool {
-    if auth::event_visible_to(ev, id) {
-        return true;
-    }
-    if id.role == TokenRole::Controller
-        && let Some(tid) = id.tower_id.as_deref()
-        && let Ok(Some(place_key)) = crate::tickets::ticket_place_for_event(store, ev)
-        && let Ok(Some(own_place)) = store.with_conn(|conn| crate::tickets::tower_place(conn, tid))
-    {
-        return own_place == place_key;
-    }
-    false
-}
-
 fn matches_event_for_caller(
     store: &Store,
     ev: &ServerEvent,
     id: &crate::auth::AuthIdentity,
+    own_place: Option<&str>,
     tower_id: Option<&str>,
     scope: Option<&HashSet<String>>,
 ) -> bool {
-    if !event_visible_with_store(store, ev, id) {
+    let visible = auth::event_visible_to(ev, id)
+        || (own_place.is_some()
+            && crate::tickets::ticket_place_for_event(store, ev)
+                .ok()
+                .flatten()
+                .as_deref()
+                == own_place);
+    if !visible {
         return false;
     }
     let effective_tower = if id.role == TokenRole::Human {
@@ -239,6 +229,17 @@ async fn stream_events(
     });
     let tower_id = query.tower_id;
     let identity = auth.identity;
+    let own_place = if identity.role == TokenRole::Controller {
+        identity.tower_id.as_deref().and_then(|tid| {
+            state
+                .store
+                .with_conn(|c| crate::tickets::tower_place(c, tid))
+                .ok()
+                .flatten()
+        })
+    } else {
+        None
+    };
     let store = Arc::clone(&state.store);
     let (tx, mpsc_rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
@@ -274,6 +275,7 @@ async fn stream_events(
                     &store,
                     &ev,
                     &identity,
+                    own_place.as_deref(),
                     tower_id.as_deref(),
                     scope.as_ref(),
                 ) && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
@@ -296,8 +298,14 @@ async fn stream_events(
                             continue;
                         }
                         last_sent_id = ev.id;
-                        if matches_event_for_caller(&store, &ev, &identity, tower_id.as_deref(), scope.as_ref())
-                            && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
+                        if matches_event_for_caller(
+                            &store,
+                            &ev,
+                            &identity,
+                            own_place.as_deref(),
+                            tower_id.as_deref(),
+                            scope.as_ref(),
+                        ) && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                         {
                             break;
                         }

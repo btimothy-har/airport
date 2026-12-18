@@ -160,11 +160,11 @@ pub(crate) fn holder_belongs_to_other_tower(caller: &CallerScope, stored: &Store
     let Some(holder) = &stored.ticket.holder else {
         return false;
     };
-    if let Some((holder_tid, _)) = holder.split_once('/') {
-        return holder_tid != caller_tid;
-    }
     if let Some(holder_tid) = holder.strip_prefix("controller:") {
         return holder_tid != caller_tid;
+    }
+    if holder.contains('/') {
+        return !holder.starts_with(&format!("{caller_tid}/"));
     }
     false
 }
