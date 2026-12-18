@@ -772,14 +772,20 @@ pub fn list_tickets(
         let mut out = Vec::with_capacity(tickets.len());
         for stored in tickets {
             let tid = stored.ticket.id;
-            let latest_update = conn
-                .query_row(
+            let mut recent_stmt = conn
+                .prepare(
                     "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
-                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
-                    params![tid],
-                    row_to_update,
+                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 2",
                 )
                 .map_err(internal)?;
+            let mut recent = recent_stmt
+                .query_map(params![tid], row_to_update)
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)?
+                .into_iter();
+            let latest_update = recent.next();
+            let previous_state = recent.next().map(|u| u.state);
             let (under_all, under_closed): (i64, i64) = conn
                 .query_row(
                     "SELECT COUNT(*), COALESCE(SUM(CASE WHEN state = 'closed' THEN 1 ELSE 0 END), 0)
@@ -803,7 +809,8 @@ pub fn list_tickets(
             let labels = labels_of(conn, tid)?;
             out.push(ListedTicket {
                 ticket: stored.ticket,
-                latest_update: Some(latest_update),
+                latest_update,
+                previous_state,
                 under: (under_all > 0).then_some(TicketUnderCount {
                     all: under_all,
                     closed: under_closed,
