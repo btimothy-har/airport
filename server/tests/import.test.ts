@@ -2,9 +2,13 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { components } from "../../client/schema.d.ts";
 import { SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { type ImportFixture, importFixture, runMigrate, walLiveFixture } from "./import-fixture.ts";
+import { api, bearer, mintToken } from "./tickets-fixture.ts";
+
+type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
 
 function snapshotTree(root: string) {
 	return fs.readdirSync(root, { recursive: true, encoding: "utf8" }).sort().map(entry => {
@@ -31,34 +35,31 @@ function aliasCopy(copyDir: string, stateDir: string): void {
 }
 
 function archiveSummary(kind: "empty" | "normal") {
-	if (kind === "empty") {
-		return {
-			imported: { towers: 0, watches: 0, scratchpad_entries: 0, plans: 0 },
-			skipped_plans: [],
-			towers_with_flights: [],
-			dropped_cursors: [],
-			dropped_unknown_keys: [],
-			adjusted_watches: [],
-			skipped_watches: [],
-			unowned_plans: [],
-			malformed_watches: [],
-			skipped_tower_directories: [],
-		};
-	}
+	const base = {
+		imported: { towers: 0, watches: 0, scratchpad_entries: 0, plans: 0 },
+		skipped_plans: [] as { id: number; omp_session_id: string; state: string }[],
+		towers_with_flights: [] as string[],
+		dropped_cursors: [] as string[],
+		dropped_unknown_keys: [] as string[],
+		adjusted_watches: [] as { tower_id: string; from_seconds: number; to_seconds: number }[],
+		skipped_watches: [] as { tower_id: string; watch_seconds: number }[],
+		unowned_plans: [] as { id: number; omp_session_id: string }[],
+		malformed_watches: [] as unknown[],
+		skipped_tower_directories: [] as unknown[],
+		pending_handover_tickets: [] as number[],
+	};
+	if (kind === "empty") return base;
 	return {
+		...base,
 		imported: { towers: 2, watches: 2, scratchpad_entries: 2, plans: 2 },
 		skipped_plans: [
 			{ id: 3, omp_session_id: "sess-active", state: "active" },
 			{ id: 4, omp_session_id: "sess-held", state: "held" },
 		],
-		towers_with_flights: [],
-		dropped_cursors: [],
-		dropped_unknown_keys: [],
 		adjusted_watches: [{ tower_id: "east", from_seconds: 100000, to_seconds: 86400 }],
 		skipped_watches: [{ tower_id: "ghost", watch_seconds: 60 }],
 		unowned_plans: [{ id: 2, omp_session_id: "sess-ended" }],
-		malformed_watches: [],
-		skipped_tower_directories: [],
+		pending_handover_tickets: [3],
 	};
 }
 
@@ -81,9 +82,9 @@ function proofReport(kind: "empty" | "normal"): string {
 		"tickets ready": 1,
 		"tickets claimed": 0,
 		"tickets blocked": 0,
-		"tickets done": 2,
-		"tickets closed": 1,
-		"ticket updates": 15,
+		"tickets done": 1,
+		"tickets closed": 2,
+		"ticket updates": 23,
 		labels: 2,
 		"ticket labels": 1,
 		"ticket waits": 1,
@@ -103,7 +104,7 @@ function proofReport(kind: "empty" | "normal"): string {
 		row("highest scratchpad id", normal ? 2 : "none"),
 		"integrity_check: ok",
 		"foreign_key_check: ok",
-		"Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; unread pilot messages; " +
+		"Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); " +
 			"legacy conditions and cursors; assignment and withdrawal state; inbox pane; " +
 			(normal ? "1 active and 1 held flight plans." : "0 active and 0 held flight plans."),
 		`archive summary: ${JSON.stringify(archiveSummary(kind))}`,
@@ -195,23 +196,23 @@ describe("airport migrate CLI", () => {
 				{ terminal: "seat1", tab: "tab1", since: 70, launched: 80 }, "seat1"],
 		]);
 		expect(db.query("SELECT tower_id, watch_seconds, log_cursor FROM controller_state ORDER BY tower_id").values()).toEqual([
-			["east", 86400, 15], ["west", 45, 15],
+			["east", 86400, 23], ["west", 45, 23],
 		]);
 
 		expect(db.query(`SELECT id, place_key, place_label, title, body, state, rank, filed_by, parent, created_at, updated_at
 			FROM tickets ORDER BY id`).values()).toEqual([
 			[1, "repo-west", "West", "Parent work", "Top body", "new", null, "west", null, 100, 106],
 			[2, "repo-west", "West", "Queued child", "Child body", "ready", 2, "west", 1, 110, 225],
-			[3, "repo-west", "West", "First done", "Done one", "done", 1, "west", null, 130, 160],
-			[4, "folder:/sample/east", "East", "Second done", "Done two", "done", 1, "east", null, 170, 200],
+			[3, "repo-west", "West", "First done", "Done one", "done", 1, "west", null, 130, 162],
+			[4, "folder:/sample/east", "East", "Second done", "Done two", "closed", 1, "east", null, 170, 205],
 			[5, "folder:/sample/east", "East", "Closed item", "Closed body", "closed", null, "east", null, 210, 220],
 		]);
 		expect(db.query(`SELECT id, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as
 			FROM tickets ORDER BY id`).values()).toEqual([
 			[1, null, null, null, null, null, null, null],
-			[2, null, null, null, null, null, null, null],
+			[2, null, null, null, null, "work/letgo", null, null],
 			[3, "west/fern@seat1", "archived", null, 150, "work/fern", "https://example.test/pull/3", null],
-			[4, "east/rail@seat2", "archived", null, 190, null, null, null],
+			[4, "east/rail@seat2", "archived", null, 190, null, null, "merged"],
 			[5, null, null, null, null, null, null, "dropped"],
 		]);
 		expect(db.query(`SELECT ticket_id, state, author, text, closed_as, at
@@ -219,16 +220,24 @@ describe("airport migrate CLI", () => {
 			[1, "new", "west", "", null, 100],
 			[2, "new", "west", "", null, 110],
 			[2, "ready", "west", "", null, 120],
+			[2, "ready", "controller:west", "given to west/fern@seat1: Try this", null, 122],
+			[2, "claimed", "west/fern@seat1", "", null, 124],
+			[2, "ready", "west/fern@seat1", "let go: switching; branch work/letgo", null, 126],
+			[2, "claimed", "west/tern@seat2", "", null, 127],
+			[2, "ready", "controller:west", "released: flight exited; branch work/letgo", null, 128],
 			[3, "new", "west", "", null, 130],
 			[3, "ready", "west", "", null, 140],
 			[3, "claimed", "west/fern@seat1", "", null, 150],
 			[3, "claimed", "west/fern@seat1", "Shipped one", null, 160],
 			[3, "done", "west/fern@seat1", "", null, 160],
+			[3, "done", "controller:west", "Check edge case", null, 162],
+			[3, "done", "controller:west", "sent back to west/fern@seat1: Needs another pass", null, 164],
 			[4, "new", "east", "", null, 170],
 			[4, "ready", "east", "", null, 180],
 			[4, "claimed", "east/rail@seat2", "", null, 190],
 			[4, "claimed", "east/rail@seat2", "Shipped two", null, 200],
 			[4, "done", "east/rail@seat2", "", null, 200],
+			[4, "closed", "controller:east", "", "merged", 205],
 			[5, "new", "east", "", null, 210],
 			[5, "closed", "east", "", "dropped", 220],
 		]);
@@ -370,6 +379,7 @@ describe("airport migrate CLI", () => {
 			unowned_plans: [],
 			malformed_watches: [],
 			skipped_tower_directories: [],
+			pending_handover_tickets: [],
 		});
 
 		using db = new Database(fixture.targetDb, { readonly: true });
@@ -388,39 +398,31 @@ describe("airport migrate CLI", () => {
 		const { unusedHome, migrate, serve } = importFixture();
 		expect(migrate().exitCode).toBe(0);
 
-		const deadline = AbortSignal.timeout(4000);
-		const stopWatching = new AbortController();
-		const proc = serve();
-		try {
-			const urlFile = path.join(unusedHome, "server.url");
-			const { promise: published, resolve, reject } = Promise.withResolvers<string>();
-			const readUrl = () => {
-				if (fs.existsSync(urlFile)) resolve(fs.readFileSync(urlFile, "utf8").trim());
-			};
-			fs.watch(unusedHome, { signal: stopWatching.signal }, readUrl).on("error", reject);
-			readUrl();
-			deadline.addEventListener("abort", () => resolve(""), { once: true });
-			const url = await Promise.race([published, proc.exited.then(() => "")]);
-			if (!url) {
-				const exitCode = proc.exitCode;
-				proc.kill("SIGKILL");
-				throw new Error(`server failed to start (exit=${exitCode}): ${await new Response(proc.stderr).text()}`);
-			}
-			expect((await fetch(`${url}/api/v1/health`, { signal: deadline })).ok).toBe(true);
+		const { url, humanToken } = await serve();
+		expect(fs.existsSync(path.join(unusedHome, "human-token"))).toBe(true);
+		expect(humanToken.length).toBeGreaterThan(0);
+		expect((await api(url, "/api/v1/towers")).status).toBe(401);
+		expect(await api(url, "/api/v1/towers", "GET", bearer(humanToken))).toEqual({ status: 200, body: { towers: [] } });
+	});
 
-			const tokenPath = path.join(unusedHome, "human-token");
-			expect(fs.existsSync(tokenPath)).toBe(true);
-			const token = fs.readFileSync(tokenPath, "utf8").trim();
-			expect(token.length).toBeGreaterThan(0);
-			const unauth = await fetch(`${url}/api/v1/towers`);
-			expect(unauth.status).toBe(401);
-			const authed = await fetch(`${url}/api/v1/towers`, { headers: { authorization: `Bearer ${token}` } });
-			expect(authed.status).toBe(200);
-			expect(await authed.json()).toEqual({ towers: [] });
-		} finally {
-			stopWatching.abort();
-			proc.kill("SIGKILL");
-			await proc.exited;
+	test("serving a migrated database returns empty controller news at the seeded cursor", async () => {
+		const { migrate, serve } = importFixture("normal");
+		expect(migrate().exitCode).toBe(0);
+
+		const { url, humanToken } = await serve();
+		for (const tower of ["west", "east"] as const) {
+			const controller = await mintToken(url, humanToken, {
+				role: "controller",
+				tower_id: tower,
+				terminal_key: `ctrl-${tower}`,
+			});
+			const news = await api<ControllerNewsResponse>(
+				url,
+				`/api/v1/towers/${tower}/controller/news`,
+				"GET",
+				bearer(controller),
+			);
+			expect(news).toEqual({ status: 200, body: { updates: [], cursor: 23, conditions: [] } });
 		}
 	});
 });

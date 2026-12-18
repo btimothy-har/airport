@@ -2,12 +2,12 @@
 
 Use the Rust server binary’s `migrate` command on a copy, never on the old state directory. First finish or let go of flights, read any pending pilot messages, and stop legacy writers. Keep them stopped while copying both databases and the tower snapshots so those files describe the same point in time.
 
-Set `LEGACY_HOME` to the absolute path of the quiescent legacy state and `SERVER_BIN` to the absolute path of the built Rust server binary. Choose separate, private copy and destination directories outside the legacy and server state directories. Keep the server stopped against the destination until migration exits.
+Set `LEGACY_HOME` to the absolute path of the quiescent legacy state, `SERVER_BIN` to the absolute path of the built Rust server binary, and `DEST` to an explicit, permanent, private directory you choose for the final durable database—separate from `$COPY` and outside both the legacy state directories (`AIRPORT_HOME`, `$XDG_STATE_HOME/airport`, `$HOME/.local/state/airport`) and the server home directory (`AIRPORT_SERVER_HOME`, `$XDG_STATE_HOME/airport-server`, `$HOME/.local/state/airport-server`). Do not use a temporary directory such as `mktemp -d` for `DEST`. Keep the server stopped against `$DEST/airport.db` until migration exits.
 
 ```sh
 umask 077
 COPY=$(mktemp -d) || exit 1
-DEST=$(mktemp -d) || exit 1
+mkdir -p "$DEST" || exit 1
 (
     set -e
     cd "$COPY"
@@ -31,11 +31,23 @@ printf 'airport-import-copy-v1\n' > "$COPY/.airport-import-copy"
 "$SERVER_BIN" migrate --from "$COPY" --to "$DEST/airport.db"
 ```
 
-The destination filename must not exist, even as a dangling link. Migration publishes a complete database only after the count and maximum-ID comparisons, integrity check, and foreign-key check pass. It does not bootstrap credentials or start the server. Keep the copy and the proof output for verification. The proof lists operational state intentionally left behind, including inbox threads, deliveries, and live flights and sessions.
+The destination filename must not exist, even as a dangling link, and no SQLite sidecars (`-wal`, `-shm`, `-journal`) may exist beside it; `migrate` never overwrites an existing database. Migration publishes a complete database only after the count and maximum-ID comparisons, integrity check, and foreign-key check pass. It does not bootstrap credentials or start the server. Keep the copy and the proof output for verification. The proof lists operational state intentionally left behind, including inbox threads, deliveries, and live flights and sessions.
 
 The proof ends with an `archive summary:` line containing compact JSON that counts imported towers, watches, scratchpad entries, and plans, identifies plans imported without a tower, records clamped watch durations and skipped watch settings, and accounts for other omissions by listing skipped plans, towers whose legacy flights were omitted, dropped cursors, and dropped unknown snapshot keys.
 
-If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override.
+If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override. Although importer diagnostics and proof output otherwise avoid echoing legacy record content (such as ticket titles, bodies, or notes), this refusal is a deliberate exception: it prints each claimed ticket’s `#<id>`, `place` (the legacy `repo`, which may be a local folder path for folder places), and `holder` (or `null`, with terminal control and escape characters quoted and escaped) so you can identify and drain every active claim in the old airport.
+
+### Final database location (`AIRPORT_SERVER_DB_PATH`)
+
+By default, `airport serve` opens `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`).
+
+After migration exits, start the server pointing at the imported database:
+
+```sh
+AIRPORT_SERVER_DB_PATH="$DEST/airport.db" "$SERVER_BIN" serve
+```
+
+Why this placement: `migrate` refuses destinations inside live legacy or server-home directories so an import cannot collide with a live state folder, and refuses to overwrite an existing file or SQLite sidecars. Importing directly into an explicit, permanent user-selected directory outside `<server-home>` and pointing `AIRPORT_SERVER_DB_PATH` at it keeps the database durable without using an ephemeral temp directory or manually copying/moving files into `<server-home>` (where an existing database could be overwritten or sidecars left behind). Keep `AIRPORT_SERVER_DB_PATH` outside `$COPY` as well—`migrate` refuses a copy that contains the configured server database path.
 
 ### Staging cleanup
 

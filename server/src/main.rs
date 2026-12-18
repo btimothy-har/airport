@@ -135,6 +135,7 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        #[cfg(unix)]
         Some("migrate") => match airport_server::import::migrate(args, server_home().ok()) {
             Ok(report) => {
                 for warning in report.warnings {
@@ -143,11 +144,19 @@ async fn main() -> ExitCode {
                 print!("{}", report.proof);
                 ExitCode::SUCCESS
             }
-            Err(e) => {
-                eprintln!("airport migrate: {e}");
+            Err(err) => {
+                for warning in err.warnings {
+                    eprintln!("airport migrate: warning: {warning}");
+                }
+                eprintln!("airport migrate: {}", err.message);
                 ExitCode::FAILURE
             }
         },
+        #[cfg(not(unix))]
+        Some("migrate") => {
+            eprintln!("airport migrate: offline migration is supported on Unix only");
+            ExitCode::FAILURE
+        }
         _ => {
             eprintln!("usage: airport <serve|openapi|migrate>");
             ExitCode::FAILURE

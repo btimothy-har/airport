@@ -12,10 +12,10 @@ import type { Tickets } from "../../core/store/tickets/types.ts";
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
 const roots: string[] = [];
-const cleanups: (() => void)[] = [];
+const cleanups: (() => void | Promise<void>)[] = [];
 
-afterEach(() => {
-	for (const cleanup of cleanups.splice(0)) cleanup();
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0)) await cleanup();
 	for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -111,6 +111,15 @@ function writeNormal(liveDir: string, tickets: Tickets, scratchpad: Scratchpad):
 	fileTicket(tickets, "west", "Queued child", "Child body", 110, { parent: 1, labels: ["bug"] });
 	tickets.colour("bug", "red");
 	tickets.ready("repo-west", [2], "west", 120);
+	if (!tickets.give(2, "west/fern@seat1", false, "Try this", 122, null).recorded) {
+		throw new Error("expected initial handover on ticket #2 to record");
+	}
+	tickets.claim(2, "west/fern@seat1", 124);
+	tickets.letGo(2, "west/fern@seat1", "switching", "work/letgo", 126);
+	tickets.claim(2, "west/tern@seat2", 127);
+	if (tickets.release(2, "west/tern@seat2", "controller:west", "flight exited", 128).length !== 1) {
+		throw new Error("expected release on ticket #2 to return one ticket");
+	}
 
 	for (const [id, by, title, body, holder, note, filed, ready, claimed, done, links] of [
 		[3, "west", "First done", "Done one", "west/fern@seat1", "Shipped one", 130, 140, 150, 160,
@@ -122,6 +131,11 @@ function writeNormal(liveDir: string, tickets: Tickets, scratchpad: Scratchpad):
 		tickets.claim(id, holder, claimed);
 		tickets.done([id], holder, note, links, done);
 	}
+	tickets.note(3, "controller:west", "Check edge case", 162);
+	if (!tickets.give(3, "west/fern@seat1", true, "Needs another pass", 164, "west/fern@seat1").recorded) {
+		throw new Error("expected send-back handover on ticket #3 to record");
+	}
+	tickets.closeTicket(4, "controller:east", "merged", 205);
 	fileTicket(tickets, "east", "Closed item", "Closed body", 210);
 	tickets.closeTicket(5, "east", "dropped", 220);
 	tickets.after(2, [5], 225);
@@ -148,6 +162,11 @@ export function runMigrate(args: string[], env: Record<string, string>) {
 	return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
 }
 
+export interface ServedImport {
+	url: string;
+	humanToken: string;
+}
+
 export interface ImportFixture {
 	root: string;
 	copyDir: string;
@@ -156,7 +175,53 @@ export interface ImportFixture {
 	unusedHome: string;
 	env: Record<string, string>;
 	migrate(target?: string): { exitCode: number; stdout: string; stderr: string };
-	serve(): Bun.Subprocess<"ignore", "pipe", "pipe">;
+	serve(): Promise<ServedImport>;
+}
+
+async function startServed(env: Record<string, string>, home: string, targetDb: string): Promise<ServedImport> {
+	const deadline = AbortSignal.timeout(4000);
+	const stopWatching = new AbortController();
+	const proc = Bun.spawn([BIN, "serve"], {
+		env: { ...env, AIRPORT_SERVER_HOME: home, AIRPORT_SERVER_DB_PATH: targetDb, AIRPORT_BIND: "127.0.0.1:0" },
+		stdin: "ignore",
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const stop = async () => {
+		stopWatching.abort();
+		if (proc.exitCode === null) proc.kill("SIGKILL");
+		await proc.exited;
+	};
+	cleanups.push(stop);
+	const urlFile = path.join(home, "server.url");
+	const { promise: published, resolve, reject } = Promise.withResolvers<string>();
+	const readUrl = () => {
+		if (fs.existsSync(urlFile)) {
+			const value = fs.readFileSync(urlFile, "utf8").trim();
+			if (value) resolve(value);
+		}
+	};
+	let url = "";
+	try {
+		fs.watch(home, { signal: stopWatching.signal }, readUrl).on("error", reject);
+		readUrl();
+		deadline.addEventListener("abort", () => resolve(""), { once: true });
+		url = await Promise.race([published, proc.exited.then(() => "")]);
+	} finally {
+		stopWatching.abort();
+	}
+	if (!url) {
+		const exitCode = proc.exitCode;
+		await stop();
+		throw new Error(`server failed to start (exit=${exitCode}): ${await new Response(proc.stderr).text()}`);
+	}
+	const health = await fetch(`${url}/api/v1/health`, { signal: deadline });
+	if (!health.ok) {
+		await stop();
+		throw new Error(`server health check failed (${health.status})`);
+	}
+	const humanToken = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
+	return { url, humanToken };
 }
 
 export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "claims" = "empty"): ImportFixture {
@@ -209,10 +274,7 @@ export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "cl
 	return {
 		root, copyDir, destDir, targetDb, unusedHome, env,
 		migrate: (target = targetDb) => runMigrate(["--from", copyDir, "--to", target], env),
-		serve: () => Bun.spawn([BIN, "serve"], {
-			env: { ...env, AIRPORT_SERVER_HOME: unusedHome, AIRPORT_SERVER_DB_PATH: targetDb, AIRPORT_BIND: "127.0.0.1:0" },
-			stdin: "ignore", stdout: "pipe", stderr: "pipe",
-		}),
+		serve: () => startServed(env, unusedHome, targetDb),
 	};
 }
 

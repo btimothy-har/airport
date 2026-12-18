@@ -4,6 +4,7 @@ pub mod contract;
 pub mod deliveries;
 pub mod extract;
 pub mod identifiers;
+#[cfg(unix)]
 pub mod import;
 pub mod message_board;
 pub mod openapi;

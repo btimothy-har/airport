@@ -28,16 +28,8 @@ pub(super) fn admit(
     server_db: Option<&Path>,
 ) -> Result<Inputs, String> {
     let copy = canonical_directory(from, "copy")?;
-    // Path::file_name normalizes trailing slashes and `/.`; don't silently retarget them.
-    let tail = to
-        .as_os_str()
-        .as_encoded_bytes()
-        .rsplit(|&b| b == b'/')
-        .next();
-    let name = to
-        .file_name()
-        .filter(|_| !matches!(tail, Some(b"" | b"." | b"..")))
-        .ok_or("unsafe destination: expected a database filename")?;
+    let name =
+        destination_filename(to).ok_or("unsafe destination: expected a database filename")?;
     let destination = canonical_directory(parent_or_dot(to), "destination parent")?;
     let target = destination.join(name);
     if exists(&target, "destination")? {
@@ -51,8 +43,12 @@ pub(super) fn admit(
         ));
     }
     for forbidden in forbidden_dirs {
-        let live = canonical_location(forbidden)
-            .map_err(|e| format!("unsafe copy or destination: resolve live directory: {e}"))?;
+        let live = canonical_location(forbidden).map_err(|e| {
+            format!(
+                "unsafe copy or destination: resolve live directory {}: {e}",
+                quote_path(forbidden)
+            )
+        })?;
         if within(&copy, &live)? || within(&live, &copy)? {
             return Err(format!(
                 "unsafe copy: overlaps a live directory: {}",
@@ -68,8 +64,12 @@ pub(super) fn admit(
     }
     if let Some(db) = server_db {
         for path in [db, parent_or_dot(db)] {
-            let resolved = canonical_location(path)
-                .map_err(|e| format!("unsafe copy: resolve configured server database: {e}"))?;
+            let resolved = canonical_location(path).map_err(|e| {
+                format!(
+                    "unsafe copy: resolve configured server database {}: {e}",
+                    quote_path(db)
+                )
+            })?;
             if within(&resolved, &copy)? {
                 return Err(format!(
                     "unsafe copy: contains the configured server database: {}",
@@ -117,17 +117,37 @@ pub(super) fn admit(
     })
 }
 
-fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
-    let path = path
-        .canonicalize()
-        .map_err(|e| format!("unsafe {name}: {e}"))?;
-    if !path.is_dir() {
-        return Err(format!("unsafe {name}: expected a directory"));
-    }
-    Ok(path)
+fn destination_filename(to: &Path) -> Option<&std::ffi::OsStr> {
+    // Path::file_name normalizes trailing slashes and `/.`; don't silently retarget them.
+    let tail = to
+        .as_os_str()
+        .as_encoded_bytes()
+        .rsplit(|&b| b == b'/')
+        .next();
+    to.file_name()
+        .filter(|_| !matches!(tail, Some(b"" | b"." | b"..")))
 }
 
-fn parent_or_dot(path: &Path) -> &Path {
+pub(super) fn inspectable_destination_dir(to: &Path) -> Option<PathBuf> {
+    destination_filename(to)?;
+    let dir = parent_or_dot(to).canonicalize().ok()?;
+    dir.is_dir().then_some(dir)
+}
+
+fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
+    let resolved = path
+        .canonicalize()
+        .map_err(|e| format!("unsafe {name}: {}: {e}", quote_path(path)))?;
+    if !resolved.is_dir() {
+        return Err(format!(
+            "unsafe {name}: expected a directory: {}",
+            quote_path(path)
+        ));
+    }
+    Ok(resolved)
+}
+
+pub(super) fn parent_or_dot(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
@@ -160,7 +180,12 @@ fn within(path: &Path, root: &Path) -> Result<bool, String> {
     let id = |p: &Path| {
         existing(fs::metadata(p))
             .map(|m| m.map(|m| (m.dev(), m.ino())))
-            .map_err(|e| format!("I/O failure checking path boundaries: {e}"))
+            .map_err(|e| {
+                format!(
+                    "I/O failure checking path boundaries for {}: {e}",
+                    quote_path(p)
+                )
+            })
     };
     let Some(root_id) = id(root)? else {
         return Ok(false);
@@ -321,19 +346,11 @@ impl Staging {
                 "destination published; could not sync destination directory: {e}"
             ));
         }
-        match leftover_staging_dirs(target_dir, &staging_dir) {
-            Ok(leftovers) => {
-                for path in leftovers {
-                    warnings.push(format!(
-                        "leftover staging directory beside destination: {}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
-                        quote_path(&path)
-                    ));
-                }
-            }
-            Err(e) => warnings.push(format!(
-                "destination published; could not inspect destination directory for leftover staging directories: {e}"
-            )),
-        }
+        warnings.extend(leftover_staging_warnings(
+            target_dir,
+            Some(&staging_dir),
+            true,
+        ));
         Ok(warnings)
     }
 
@@ -345,8 +362,36 @@ impl Staging {
     }
 }
 
-fn leftover_staging_dirs(target_dir: &Path, own_dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let own_name = own_dir.file_name();
+pub(super) fn leftover_staging_warnings(
+    target_dir: &Path,
+    own_dir: Option<&Path>,
+    published: bool,
+) -> Vec<String> {
+    match leftover_staging_dirs(target_dir, own_dir) {
+        Ok(leftovers) => leftovers
+            .into_iter()
+            .map(|path| {
+                format!(
+                    "leftover staging directory beside destination: {}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
+                    quote_path(&path)
+                )
+            })
+            .collect(),
+        Err(e) => {
+            let prefix = if published {
+                "destination published; "
+            } else {
+                ""
+            };
+            vec![format!(
+                "{prefix}could not inspect destination directory for leftover staging directories: {e}"
+            )]
+        }
+    }
+}
+
+fn leftover_staging_dirs(target_dir: &Path, own_dir: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    let own_name = own_dir.and_then(Path::file_name);
     let mut leftovers = Vec::new();
     for entry in fs::read_dir(target_dir)? {
         let entry = entry?;
@@ -611,23 +656,91 @@ mod tests {
     }
 
     #[test]
-    fn refusal_diagnostics_quote_and_escape_terminal_characters_in_forbidden_paths() {
+    fn refusal_diagnostics_quote_and_escape_terminal_characters_in_refused_and_unresolved_paths() {
         let f = Fixture::new();
-        let tricky = f.root.join("live-\x1b[31m\r\n\u{9b}dir");
-        symlink(&f.copy, &tricky).unwrap();
+        let tricky_live = f.root.join("live-\x1b[31m\r\n\u{9b}\u{202e}dir");
+        symlink(&f.copy, &tricky_live).unwrap();
+        let missing_copy = f.root.join("missing-\x1b[31m\r\n\u{9b}\u{202e}copy");
+        let file_copy = f.root.join("file-\x1b[31m\r\n\u{9b}\u{202e}copy");
+        fs::write(&file_copy, b"not a dir").unwrap();
+        let missing_dest_parent = f.root.join("missing-\x1b[31m\r\n\u{9b}\u{202e}dest");
+        let loop_live = f.root.join("loop-\x1b[31m\r\n\u{9b}\u{202e}live");
+        symlink(&loop_live, &loop_live).unwrap();
+        let loop_db = f.root.join("loop-\x1b[31m\r\n\u{9b}\u{202e}db");
+        symlink(&loop_db, &loop_db).unwrap();
 
-        let err = admit(&f.copy, &f.target, std::slice::from_ref(&tricky), None)
-            .err()
-            .unwrap();
-        assert_eq!(
-            err,
-            format!("unsafe copy: overlaps a live directory: {tricky:?}")
-        );
-        assert!(!err.chars().any(char::is_control), "{err}");
-        assert!(
-            err.contains(r"\u{1b}[31m\r\n\u{9b}"),
-            "expected escaped terminal chars in {err}"
-        );
+        for (case, copy, target, forbidden, server_db, expected_prefix) in [
+            (
+                "live directory overlap",
+                f.copy.clone(),
+                f.target.clone(),
+                vec![tricky_live.clone()],
+                None,
+                format!("unsafe copy: overlaps a live directory: {tricky_live:?}"),
+            ),
+            (
+                "missing copy directory",
+                missing_copy.clone(),
+                f.target.clone(),
+                vec![],
+                None,
+                format!("unsafe copy: {missing_copy:?}: "),
+            ),
+            (
+                "non-directory copy path",
+                file_copy.clone(),
+                f.target.clone(),
+                vec![],
+                None,
+                format!("unsafe copy: expected a directory: {file_copy:?}"),
+            ),
+            (
+                "missing destination parent",
+                f.copy.clone(),
+                missing_dest_parent.join("server.db"),
+                vec![],
+                None,
+                format!("unsafe destination parent: {missing_dest_parent:?}: "),
+            ),
+            (
+                "unresolvable live directory",
+                f.copy.clone(),
+                f.target.clone(),
+                vec![loop_live.clone()],
+                None,
+                format!("unsafe copy or destination: resolve live directory {loop_live:?}: "),
+            ),
+            (
+                "unresolvable server database",
+                f.copy.clone(),
+                f.target.clone(),
+                vec![],
+                Some(loop_db.clone()),
+                format!("unsafe copy: resolve configured server database {loop_db:?}: "),
+            ),
+        ] {
+            let err = admit(&copy, &target, &forbidden, server_db.as_deref())
+                .err()
+                .expect(case);
+            assert!(
+                err.starts_with(&expected_prefix),
+                "{case}: expected prefix {expected_prefix:?}, got {err:?}"
+            );
+            assert!(
+                !err.chars().any(|c| {
+                    c.is_control()
+                        || matches!(
+                            c,
+                            '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                        )
+                }),
+                "{case}: raw terminal char in {err}"
+            );
+            assert!(
+                err.contains(r"\u{1b}[31m\r\n\u{9b}\u{202e}"),
+                "{case}: expected escaped terminal chars in {err}"
+            );
+        }
     }
 
     #[test]

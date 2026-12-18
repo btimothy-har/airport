@@ -1,5 +1,7 @@
 use super::archive::ImportSummary;
+use super::tickets::is_terminal_escape;
 use rusqlite::Connection;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -151,6 +153,14 @@ pub(super) struct Expected {
     fingerprints: Vec<Fingerprint>,
     active_plans: i64,
     held_plans: i64,
+    pending_handover_tickets: Vec<i64>,
+}
+
+#[derive(Serialize)]
+struct ArchiveSummaryOutput<'a> {
+    #[serde(flatten)]
+    archive: &'a ImportSummary,
+    pending_handover_tickets: &'a [i64],
 }
 
 fn measure(conn: &Connection, name: &str, query: &str) -> Result<Option<i64>, String> {
@@ -206,6 +216,38 @@ fn count_imported_watches(legacy: &Connection, tower_ids: &HashSet<&str>) -> Res
     Ok(count)
 }
 
+// Matches legacy `Tickets.assigned` semantics: open non-claimed tickets whose
+// newest log entry by write order (`id DESC`) is `given` or `sent back`.
+fn pending_handover_tickets(legacy: &Connection) -> Result<Vec<i64>, String> {
+    let err = |_| "cannot measure pending handovers: invalid database schema or record".to_owned();
+    let mut stmt = legacy
+        .prepare(
+            "SELECT t.id
+             FROM tickets t
+             WHERE t.state NOT IN ('claimed', 'closed')
+               AND (SELECT kind FROM log WHERE ticket = t.id ORDER BY id DESC LIMIT 1)
+                   IN ('given', 'sent back')
+             ORDER BY t.id ASC",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, i64>(0))
+        .map_err(err)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(err)
+}
+
+fn escape_json_terminal(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if is_terminal_escape(c) {
+            let _ = write!(out, "\\u{:04x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub(super) fn expected(
     legacy: &Connection,
     scratch: &Connection,
@@ -259,6 +301,7 @@ pub(super) fn expected(
         fingerprints,
         active_plans: plan_count("active")?,
         held_plans: plan_count("held")?,
+        pending_handover_tickets: pending_handover_tickets(legacy)?,
     })
 }
 
@@ -310,12 +353,20 @@ pub(super) fn verify(
     }
     report.push_str("integrity_check: ok\nforeign_key_check: ok\n");
     writeln!(report,
-        "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; unread pilot messages; legacy conditions and cursors; assignment and withdrawal state; inbox pane; {} active and {} held flight plans.",
+        "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); legacy conditions and cursors; assignment and withdrawal state; inbox pane; {} active and {} held flight plans.",
         expected.active_plans, expected.held_plans,
     ).unwrap();
-    let summary_json =
-        serde_json::to_string(summary).map_err(|e| format!("serialize archive summary: {e}"))?;
-    writeln!(report, "archive summary: {summary_json}").unwrap();
+    let summary_json = serde_json::to_string(&ArchiveSummaryOutput {
+        archive: summary,
+        pending_handover_tickets: &expected.pending_handover_tickets,
+    })
+    .map_err(|e| format!("serialize archive summary: {e}"))?;
+    writeln!(
+        report,
+        "archive summary: {}",
+        escape_json_terminal(&summary_json)
+    )
+    .unwrap();
     Ok(report)
 }
 
@@ -350,6 +401,7 @@ mod tests {
             fingerprints: Vec::new(),
             active_plans: 0,
             held_plans: 0,
+            pending_handover_tickets: Vec::new(),
         }
     }
 
@@ -437,7 +489,8 @@ mod tests {
                 verify(tx, &expected, &ImportSummary::default())
             })
             .unwrap_err();
-            assert_eq!(err, expected_err, "{case}: diagnostic");
+            assert_eq!(err.message, expected_err, "{case}: diagnostic");
+            assert!(err.warnings.is_empty(), "{case}: unexpected warnings");
             assert!(!target.exists(), "{case}: target must not exist");
             assert_eq!(
                 fs::read_dir(&root).unwrap().count(),
@@ -462,9 +515,11 @@ mod tests {
         })
         .unwrap_err();
         assert!(
-            err.contains("FOREIGN KEY constraint failed"),
-            "expected immediate FK error, got: {err}"
+            err.message.contains("FOREIGN KEY constraint failed"),
+            "expected immediate FK error, got: {}",
+            err.message
         );
+        assert!(err.warnings.is_empty(), "unexpected warnings");
         assert!(!target.exists(), "target must not exist");
         assert_eq!(
             fs::read_dir(&root).unwrap().count(),
@@ -482,7 +537,7 @@ mod tests {
                 "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
                  CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
                  CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER);
-                 CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER);
+                 CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER, kind TEXT, at INTEGER);
                  CREATE TABLE labels (name TEXT PRIMARY KEY);
                  CREATE TABLE tagged (ticket INTEGER, label TEXT);
                  CREATE TABLE waits (ticket INTEGER, waitsFor INTEGER);
@@ -542,9 +597,9 @@ mod tests {
         assert!(warnings.is_empty());
         assert!(target.exists());
         let lines: Vec<&str> = report.lines().collect();
-        assert!(
-            lines[lines.len() - 2].starts_with("Left behind:"),
-            "expected Left behind line before summary: {lines:?}"
+        assert_eq!(
+            lines[lines.len() - 2],
+            "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); legacy conditions and cursors; assignment and withdrawal state; inbox pane; 0 active and 0 held flight plans."
         );
         assert_eq!(
             lines.last().copied(),
@@ -555,7 +610,8 @@ mod tests {
                 r#""dropped_unknown_keys":[],"#,
                 r#""adjusted_watches":[{"tower_id":"east","from_seconds":100000,"to_seconds":86400}],"#,
                 r#""skipped_watches":[{"tower_id":"ghost","watch_seconds":60}],"#,
-                r#""unowned_plans":[],"malformed_watches":[],"skipped_tower_directories":[]}"#
+                r#""unowned_plans":[],"malformed_watches":[],"skipped_tower_directories":[],"#,
+                r#""pending_handover_tickets":[]}"#
             ))
         );
         fs::remove_dir_all(root).unwrap();
@@ -568,7 +624,7 @@ mod tests {
                 "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
                  CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
                  CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER);
-                 CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER);
+                 CREATE TABLE log (id INTEGER PRIMARY KEY, ticket INTEGER, kind TEXT, at INTEGER);
                  CREATE TABLE labels (name TEXT PRIMARY KEY);
                  CREATE TABLE tagged (ticket INTEGER, label TEXT);
                  CREATE TABLE waits (ticket INTEGER, waitsFor INTEGER);
@@ -669,11 +725,13 @@ mod tests {
                 verify(tx, &exp, &ImportSummary::default())
             })
             .unwrap_err();
-            assert_eq!(err, expected_err, "{case}: diagnostic");
+            assert_eq!(err.message, expected_err, "{case}: diagnostic");
+            assert!(err.warnings.is_empty(), "{case}: unexpected warnings");
             for forbidden in forbidden_substrings {
                 assert!(
-                    !err.contains(forbidden),
-                    "{case}: diagnostic leaked raw data ({forbidden}): {err}"
+                    !err.message.contains(forbidden),
+                    "{case}: diagnostic leaked raw data ({forbidden}): {}",
+                    err.message
                 );
             }
             assert!(!target.exists(), "{case}: target must not exist");
@@ -725,6 +783,116 @@ mod tests {
         assert_eq!(lines[0], "kind\told\tnew");
         assert_eq!(lines[23], "integrity_check: ok");
         assert_eq!(lines[24], "foreign_key_check: ok");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verify_escapes_c1_and_bidi_controls_in_archive_summary_json_without_changing_decoded_values()
+    {
+        use crate::import::archive::{DroppedUnknownKeys, SkippedPlan};
+        use crate::plans::contract::PlanState;
+
+        let raw_session = "s\u{007f}\u{0085}\u{009b}\u{061c}\u{200e}\u{200f}";
+        let raw_key = "k\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}\\end";
+        let summary = ImportSummary {
+            skipped_plans: vec![SkippedPlan {
+                id: 7,
+                omp_session_id: raw_session.into(),
+                state: PlanState::Active,
+            }],
+            dropped_unknown_keys: vec![DroppedUnknownKeys {
+                source: "west".into(),
+                keys: vec![raw_key.into()],
+            }],
+            ..ImportSummary::default()
+        };
+        let (root, target) = temp_root();
+        let (report, warnings) =
+            publish_verified(&target, |tx| verify(tx, &expected_rows(vec![]), &summary)).unwrap();
+        assert!(warnings.is_empty());
+        let line = report.lines().last().unwrap();
+        assert_eq!(
+            line,
+            concat!(
+                "archive summary: ",
+                r#"{"imported":{"towers":0,"watches":0,"scratchpad_entries":0,"plans":0},"#,
+                r#""skipped_plans":[{"id":7,"omp_session_id":"s\u007f\u0085\u009b\u061c\u200e\u200f","state":"active"}],"#,
+                r#""towers_with_flights":[],"dropped_cursors":[],"#,
+                r#""dropped_unknown_keys":[{"source":"west","keys":["k\u2028\u2029\u202a\u202e\u2066\u2069\\end"]}],"#,
+                r#""adjusted_watches":[],"skipped_watches":[],"unowned_plans":[],"#,
+                r#""malformed_watches":[],"skipped_tower_directories":[],"pending_handover_tickets":[]}"#
+            )
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_str(line.strip_prefix("archive summary: ").unwrap()).unwrap();
+        assert_eq!(parsed["skipped_plans"][0]["omp_session_id"], raw_session);
+        assert_eq!(parsed["dropped_unknown_keys"][0]["keys"][0], raw_key);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn expected_and_verify_list_open_tickets_with_pending_handover_by_legacy_write_order() {
+        let (legacy, scratch) = legacy_db(
+            "INSERT INTO tickets (id, state, parent) VALUES
+               (1, 'ready', NULL),
+               (2, 'done', NULL),
+               (3, 'ready', NULL),
+               (4, 'closed', NULL),
+               (5, 'claimed', NULL),
+               (6, 'new', NULL),
+               (7, 'ready', NULL);
+             INSERT INTO log (id, ticket, kind, at) VALUES
+               (1, 1, 'filed', 10),
+               (2, 1, 'given', 20),
+               (3, 2, 'done', 30),
+               (4, 2, 'sent back', 15),
+               (5, 3, 'given', 100),
+               (6, 3, 'released', 50),
+               (7, 4, 'given', 40),
+               (8, 5, 'given', 50),
+               (9, 6, 'given', 60);
+             INSERT INTO notes (id, ticket) VALUES (1, 6);",
+        );
+        let exp = expected(&legacy, &scratch, &[]).unwrap();
+        let (root, target) = temp_root();
+        let (report, warnings) = publish_verified(&target, |tx| {
+            for (id, state) in [
+                (1, "ready"),
+                (2, "done"),
+                (3, "ready"),
+                (4, "closed"),
+                (5, "claimed"),
+                (6, "new"),
+                (7, "ready"),
+            ] {
+                tx.execute(
+                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
+                     VALUES (?1, 'repo-west', 'West', 'title', 'body', ?2, 'human', 1, 1)",
+                    (id, state),
+                )
+                .unwrap();
+            }
+            for (ticket_id, count) in [(1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (6, 2)] {
+                for i in 1..=count {
+                    tx.execute(
+                        "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
+                         VALUES (?1, 'new', 'human', 'u', ?2)",
+                        (ticket_id, i),
+                    )
+                    .unwrap();
+                }
+            }
+            verify(tx, &exp, &ImportSummary::default())
+        })
+        .unwrap();
+        assert!(warnings.is_empty());
+        let line = report.lines().last().unwrap();
+        let parsed: serde_json::Value =
+            serde_json::from_str(line.strip_prefix("archive summary: ").unwrap()).unwrap();
+        assert_eq!(
+            parsed["pending_handover_tickets"],
+            serde_json::json!([1, 2, 6])
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

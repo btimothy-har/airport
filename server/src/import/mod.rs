@@ -15,25 +15,35 @@ pub struct ImportReport {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug)]
+pub struct ImportError {
+    pub message: String,
+    pub warnings: Vec<String>,
+}
+
 pub fn migrate(
     mut args: impl Iterator<Item = OsString>,
     server_home: Option<PathBuf>,
-) -> Result<ImportReport, String> {
+) -> Result<ImportReport, ImportError> {
     const USAGE: &str = "usage: airport migrate --from <copy-dir> --to <new-db-path>";
+    let usage = || ImportError {
+        message: USAGE.into(),
+        warnings: Vec::new(),
+    };
     let (mut from, mut to) = (None, None);
     while let Some(flag) = args.next() {
         let slot = match flag.to_str() {
             Some("--from") if from.is_none() => &mut from,
             Some("--to") if to.is_none() => &mut to,
-            _ => return Err(USAGE.into()),
+            _ => return Err(usage()),
         };
         let path = args
             .next()
             .filter(|arg| !arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"--"))
-            .ok_or(USAGE)?;
+            .ok_or_else(usage)?;
         *slot = Some(PathBuf::from(path));
     }
-    let (from, to) = (from.ok_or(USAGE)?, to.ok_or(USAGE)?);
+    let (from, to) = (from.ok_or_else(usage)?, to.ok_or_else(usage)?);
     let forbidden_dirs = [
         env_path("AIRPORT_HOME"),
         env_path("XDG_STATE_HOME").map(|p| p.join("airport")),
@@ -42,7 +52,19 @@ pub fn migrate(
     ];
     let forbidden_dirs: Vec<_> = forbidden_dirs.into_iter().flatten().collect();
     let server_db = env_path("AIRPORT_SERVER_DB_PATH");
-    let input = files::admit(&from, &to, &forbidden_dirs, server_db.as_deref())?;
+    let pre_stage_err = |message: String| ImportError {
+        message,
+        warnings: files::inspectable_destination_dir(&to)
+            .map(|dir| files::leftover_staging_warnings(&dir, None, false))
+            .unwrap_or_default(),
+    };
+    let input =
+        files::admit(&from, &to, &forbidden_dirs, server_db.as_deref()).map_err(pre_stage_err)?;
+    let target_dir = files::parent_or_dot(&input.target);
+    let admitted_err = |message: String| ImportError {
+        message,
+        warnings: files::leftover_staging_warnings(target_dir, None, false),
+    };
     require_tables(
         &input.legacy,
         &[
@@ -55,12 +77,14 @@ pub fn migrate(
             "controllers",
             "flight_plans",
         ],
-    )?;
-    require_tables(&input.scratch, &["entries"])?;
-    tickets::refuse_claims(&input.legacy)?;
-    let scan = archive::towers(&input.copy_root)?;
+    )
+    .map_err(admitted_err)?;
+    require_tables(&input.scratch, &["entries"]).map_err(admitted_err)?;
+    tickets::refuse_claims(&input.legacy).map_err(admitted_err)?;
+    let scan = archive::towers(&input.copy_root).map_err(admitted_err)?;
     let tower_ids: Vec<&str> = scan.towers.iter().map(archive::LegacyTower::id).collect();
-    let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids)?;
+    let expected =
+        proof::expected(&input.legacy, &input.scratch, &tower_ids).map_err(admitted_err)?;
     let (report, warnings) = publish_verified(&input.target, |tx| {
         let summary = archive::copy(tx, &input.legacy, &input.scratch, scan)?;
         tickets::copy(tx, &input.legacy)?;
@@ -81,21 +105,36 @@ pub fn migrate(
 fn publish_verified(
     target: &Path,
     fill_and_verify: impl FnOnce(&Connection) -> Result<String, String>,
-) -> Result<(String, Vec<String>), String> {
-    let staging = files::Staging::new(target)?;
-    let mut conn = staging.open_database()?;
-    conn.execute_batch("PRAGMA journal_mode = DELETE;")
-        .map_err(|e| format!("configure staged database: {e}"))?;
-    initialize_import_schema(&mut conn)?;
-    let tx = conn
-        .transaction()
-        .map_err(|e| format!("begin import: {e}"))?;
-    let report = fill_and_verify(&tx)?;
-    tx.commit().map_err(|e| format!("commit import: {e}"))?;
-    conn.close()
-        .map_err(|(_, e)| format!("close staged database: {e}"))?;
-    let warnings = staging.publish(target)?;
-    Ok((report, warnings))
+) -> Result<(String, Vec<String>), ImportError> {
+    let target_dir = files::parent_or_dot(target);
+    let staging = files::Staging::new(target).map_err(|message| ImportError {
+        message,
+        warnings: files::leftover_staging_warnings(target_dir, None, false),
+    })?;
+    let own_dir = staging
+        .database()
+        .parent()
+        .expect("staged database has staging parent")
+        .to_path_buf();
+    let result = (|| {
+        let mut conn = staging.open_database()?;
+        conn.execute_batch("PRAGMA journal_mode = DELETE;")
+            .map_err(|e| format!("configure staged database: {e}"))?;
+        initialize_import_schema(&mut conn)?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("begin import: {e}"))?;
+        let report = fill_and_verify(&tx)?;
+        tx.commit().map_err(|e| format!("commit import: {e}"))?;
+        conn.close()
+            .map_err(|(_, e)| format!("close staged database: {e}"))?;
+        let warnings = staging.publish(target)?;
+        Ok((report, warnings))
+    })();
+    result.map_err(|message| ImportError {
+        message,
+        warnings: files::leftover_staging_warnings(target_dir, Some(&own_dir), false),
+    })
 }
 
 fn require_tables(conn: &Connection, names: &[&str]) -> Result<(), String> {
@@ -126,5 +165,139 @@ fn safe_id(id: i64, kind: &str) -> Result<(), String> {
         Err(format!(
             "invalid {kind} id {id}: no safe id or next-id headroom"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::store::random_hex;
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    struct RefusalFixture {
+        root: PathBuf,
+        copy: PathBuf,
+        dest: PathBuf,
+        target: PathBuf,
+        stale: PathBuf,
+    }
+
+    impl RefusalFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir()
+                .join(format!("airport-migrate-test-{}", random_hex(16).unwrap()));
+            fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            let copy = root.join("copy");
+            let dest = root.join("dest");
+            fs::create_dir_all(copy.join("spaces")).unwrap();
+            fs::create_dir(&dest).unwrap();
+            fs::write(
+                copy.join(".airport-import-copy"),
+                b"airport-import-copy-v1\n",
+            )
+            .unwrap();
+            let legacy = Connection::open(copy.join("airport.db")).unwrap();
+            legacy
+                .execute_batch(
+                    "PRAGMA user_version = 3;
+                     CREATE TABLE tickets (
+                         id INTEGER PRIMARY KEY, repo TEXT NOT NULL, repoLabel TEXT NOT NULL,
+                         title TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new',
+                         rank INTEGER, filedBy TEXT NOT NULL, holder TEXT, claimedAt INTEGER,
+                         branch TEXT, pull TEXT, closedAs TEXT, parent INTEGER,
+                         noted INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL
+                     );
+                     CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL);
+                     CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket INTEGER NOT NULL, kind TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+                     CREATE TABLE labels (name TEXT PRIMARY KEY, colour TEXT NOT NULL);
+                     CREATE TABLE tagged (ticket INTEGER NOT NULL, label TEXT NOT NULL, PRIMARY KEY (ticket, label));
+                     CREATE TABLE waits (ticket INTEGER NOT NULL, waitsFor INTEGER NOT NULL, PRIMARY KEY (ticket, waitsFor));
+                     CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER, logCursor INTEGER, messageCursor INTEGER);
+                     CREATE TABLE flight_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, state TEXT NOT NULL, holds INTEGER NOT NULL, doc TEXT NOT NULL);",
+                )
+                .unwrap();
+            let scratch = Connection::open(copy.join("scratchpad.db")).unwrap();
+            scratch
+                .execute_batch(
+                    "PRAGMA user_version = 1;
+                     CREATE TABLE entries (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL,
+                         text TEXT NOT NULL, at INTEGER NOT NULL,
+                         standingRule INTEGER NOT NULL DEFAULT 0, struck INTEGER,
+                         reason TEXT, evidence TEXT
+                     );",
+                )
+                .unwrap();
+            let stale = dest.join(".airport-import-stale");
+            fs::create_dir(&stale).unwrap();
+            fs::write(stale.join("database"), b"untouched").unwrap();
+            Self {
+                root,
+                copy,
+                target: dest.join("server.db"),
+                dest,
+                stale,
+            }
+        }
+
+        fn run(&self) -> Result<ImportReport, ImportError> {
+            let args = [
+                OsString::from("--from"),
+                self.copy.as_os_str().to_os_string(),
+                OsString::from("--to"),
+                self.target.as_os_str().to_os_string(),
+            ];
+            migrate(args.into_iter(), None)
+        }
+    }
+
+    impl Drop for RefusalFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn refusals_warn_about_leftover_staging_dirs_without_touching_or_reporting_live_stage() {
+        let expected_warning = |stale: &Path| {
+            format!(
+                "leftover staging directory beside destination: {stale:?}; safe to remove only after confirming no importer is running, and never open its database in SQLite"
+            )
+        };
+
+        // Pre-stage refusal (admission failure)
+        let pre = RefusalFixture::new();
+        fs::remove_file(pre.copy.join(".airport-import-copy")).unwrap();
+        let err = pre.run().err().expect("missing marker refuses");
+        assert!(
+            err.message.contains(".airport-import-copy"),
+            "{}",
+            err.message
+        );
+        assert_eq!(err.warnings, vec![expected_warning(&pre.stale)]);
+        assert_eq!(fs::read(pre.stale.join("database")).unwrap(), b"untouched");
+        assert_eq!(fs::read_dir(&pre.dest).unwrap().count(), 1);
+
+        // Post-stage refusal (failure after live Staging directory is created)
+        let post = RefusalFixture::new();
+        let scratch = Connection::open(post.copy.join("scratchpad.db")).unwrap();
+        scratch
+            .execute(
+                "INSERT INTO entries (id, space, text, at, standingRule) VALUES (1, 'west', 'bad', 10, 2)",
+                [],
+            )
+            .unwrap();
+        drop(scratch);
+        let err = post
+            .run()
+            .err()
+            .expect("invalid scratchpad flag refuses after staging");
+        assert!(err.message.contains("standingRule"), "{}", err.message);
+        assert_eq!(err.warnings, vec![expected_warning(&post.stale)]);
+        assert_eq!(fs::read(post.stale.join("database")).unwrap(), b"untouched");
+        assert_eq!(fs::read_dir(&post.dest).unwrap().count(), 1);
+        assert!(!post.target.exists());
     }
 }

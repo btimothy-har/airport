@@ -97,7 +97,7 @@ fn quote_terminal(s: &str) -> String {
     out
 }
 
-fn is_terminal_escape(c: char) -> bool {
+pub(super) fn is_terminal_escape(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
