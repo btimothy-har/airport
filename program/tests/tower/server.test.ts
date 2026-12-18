@@ -7,6 +7,7 @@ import { paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
 import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
+import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 import { sessionsOnOldFiles } from "../../tower/old-files.ts";
 import { tick } from "../../tower/tick.ts";
@@ -113,6 +114,46 @@ describe("program/tower server mode", () => {
 		const res = await tick(ctx, false);
 		expect(res.errors).toEqual([]);
 		expect(res.skipped).toBeUndefined();
+	});
+
+	test("closeEarlierFlights runs in server mode via hasTicketStore without local airport.db, writing gone-since and starting successor news", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		let now = 1_000_000;
+		const ctx = serverCtx({ ...f.ctx, now: () => now }, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.upsertFlight("sp1", "f1", {
+			id: "f1",
+			title: "gone flight",
+			charter: "test",
+			repo: { key: f.repo, label: "alpha", main: f.repo },
+			terminal: "t99",
+			launched: now,
+			copy: { path: f.repo, branch: "b1", base: "main" },
+		});
+
+		// Close sp1 and open sp2 on the same repo as successor.
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		showSpace(f, "sp2", f.repo);
+		await giveTower(ctx, false);
+
+		// First sighting writes gone-since even though no local airport.db exists.
+		const marker = path.join(paths(f.state, "sp1").dir, "gone-since");
+		expect(fs.existsSync(marker)).toBe(false);
+		expect(await closeEarlierFlights(ctx)).toEqual([]);
+		expect(fs.existsSync(marker)).toBe(true);
+
+		// Second sighting after GONE_CONFIRM_MS starts successor news on the server.
+		now += GONE_CONFIRM_MS + 1;
+		expect(await closeEarlierFlights(ctx)).toEqual([]);
+		const sp2Token = path.join(paths(f.state, "sp2").dir, "controller.token");
+		const ctrl2 = createClient({ baseUrl: srv.url, tokenFile: sp2Token });
+		const state = await ctrl2.agents.getControllerState("sp2");
+		expect(state.tower_id).toBe("sp2");
+		expect(typeof state.log_cursor).toBe("number");
 	});
 
 	test("serverConfigOf ignores AIRPORT_HOME and server mode refuses to mint without explicit AIRPORT_ADMIN_TOKEN_FILE", async () => {

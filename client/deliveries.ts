@@ -14,7 +14,7 @@ export type AckDeliveryRequest = components["schemas"]["AckDeliveryRequest"];
 
 export interface DeliveriesClient {
 	list(terminalKey: string, state?: DeliveryState): Promise<Delivery[]>;
-	create(req: CreateDeliveryRequest, opts?: { wait?: boolean; signal?: AbortSignal }): Promise<CreateDeliveryResponse>;
+	create(req: CreateDeliveryRequest, opts?: { wait?: boolean }): Promise<CreateDeliveryResponse>;
 	get(deliveryId: number): Promise<Delivery>;
 	claim(deliveryId: number): Promise<Delivery>;
 	ack(deliveryId: number, mode: AckMode): Promise<Delivery>;
@@ -39,7 +39,6 @@ export function createDeliveriesClient(http: HttpClient): DeliveriesClient {
 				path: "/api/v1/deliveries",
 				query: { wait: opts?.wait },
 				body: req,
-				signal: opts?.signal,
 				errorClass: DeliveryError,
 			});
 		},
