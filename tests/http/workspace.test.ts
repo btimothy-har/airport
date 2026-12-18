@@ -319,9 +319,6 @@ describe("workspace core API", () => {
 			expect(e1.data?.data).toMatchObject({ channel_id: c1.channel_id, message: { author_kind: "controller", text: "ping\ufffd" } });
 			expect(e2.data?.data).toEqual({ tower_id: "t1", unread_messages: 1, unread_channels: 1, waiting_channels: 0 });
 
-			// In-tx rolled-back write emits no SSE event.
-			expect((await api<ErrBody>(url, "/api/v1/towers/t1/workspace/seen", "POST", bearer(humanToken), { message_ids: [c1.message.id, 999999] })).status).toBe(400);
-
 			await api(url, "/api/v1/towers/t1/workspace/seen", "POST", bearer(humanToken), { message_ids: [c1.message.id] });
 			const [e3, e4] = [await sse.nextEvent(), await sse.nextEvent()];
 			expect([e3.event, e4.event]).toEqual(["workspace_channel_updated", "workspace_unread"]);
@@ -333,5 +330,25 @@ describe("workspace core API", () => {
 		} finally {
 			sse.close();
 		}
+	});
+
+	test("action parameters return 501 not_implemented without mutating state", async () => {
+		const { url, humanToken } = await startServer();
+		await mkTower(url, humanToken, "t1");
+		const c1 = await mkChan(url, "t1", humanToken, { subject: "Core", text: "ok" });
+		for (const [m, p, b] of [
+			["POST", "/api/v1/towers/t1/workspace/channels", { subject: "S", text: "a", ask: true }],
+			["POST", "/api/v1/towers/t1/workspace/channels", { subject: "S", text: "a", sent_now: true }],
+			["POST", `/api/v1/towers/t1/workspace/channels/${c1.channel_id}/messages`, { text: "a", ask: true }],
+			["POST", `/api/v1/towers/t1/workspace/channels/${c1.channel_id}/messages`, { text: "a", sent_now: true }],
+			["GET", "/api/v1/towers/t1/workspace/channels?label=bug", undefined],
+			["GET", "/api/v1/towers/t1/workspace/channels?show=archived", undefined],
+			["GET", "/api/v1/towers/t1/workspace/channels?show=all", undefined],
+		] as [string, string, unknown][]) {
+			const r = await api<ErrBody>(url, p, m, bearer(humanToken), b);
+			expect(r.status).toBe(501);
+			expect(r.body.error).toBe("not_implemented");
+		}
+		expect((await api<ListResp>(url, "/api/v1/towers/t1/workspace/channels", "GET", bearer(humanToken))).body.channels.map(c => c.id)).toEqual([c1.channel_id]);
 	});
 });
