@@ -221,29 +221,46 @@ describe("server-mode flight mailbox", () => {
 		);
 	});
 
-	test("unknown kind workspace_send_now is refused, acked failed, and notifies the person with scrubbed text", async () => {
-		const rig = await startedServer();
+	test("unknown kind workspace_send_now is refused, acked failed, notifies with scrubbed text, and drains the next row", async () => {
+		const rig = await boot(FLIGHT_ENV, { server: true });
 		const human = rig.server!.admin;
+		const ctrl = await mintController(rig);
 
-		const created = await human.deliveries.create({
+		const refused = await human.deliveries.create({
 			tower_id: SPACE,
 			terminal_key: "t7",
 			kind: "workspace_send_now",
 			sender: "human",
 			payload: { text: "from web" },
 		});
+		const valid = await ctrl.deliveries.create({
+			tower_id: SPACE,
+			terminal_key: "t7",
+			kind: "direct",
+			sender: "controller",
+			payload: "after refusal",
+		});
+		await rig.fire("session_start");
 
-		await untilAsync("workspace_send_now to ack failed", async () => (await human.deliveries.get(created.delivery.id)).state === "failed");
-		expect((await human.deliveries.get(created.delivery.id)).ack_mode).toBe("failed");
-		expect(rig.sent).toEqual([]);
+		await untilAsync("workspace_send_now to ack failed", async () => (await human.deliveries.get(refused.delivery.id)).state === "failed");
+		await until("the next valid row to be handed to omp", () => rig.sent.length === 1);
+		expect((await human.deliveries.get(refused.delivery.id)).ack_mode).toBe("failed");
+		expect(rig.sent).toEqual([[MESSAGE(valid.delivery.nonce, "after refusal"), { attribution: "agent" }]]);
 		expect(rig.notifications).toContainEqual(["the airport's mailbox: refused a message of a kind it does not know", "error"]);
 	});
 
-	test("sendUserMessage rejection or throw acks failed, clears idle timers, and drains the next pending delivery", async () => {
+	test.each([
+		["idle rejection", true, () => Promise.reject(new Error("omp busy"))],
+		["idle synchronous throw", true, () => { throw new Error("omp sync throw"); }],
+		["busy rejection", false, () => Promise.reject(new Error("aside rejected"))],
+		["busy synchronous throw", false, () => { throw new Error("aside sync throw"); }],
+	] as const)("sendUserMessage %s acks failed, clears idle timers, and drains the next pending delivery", async (_label, isIdle, failFirst) => {
 		const rig = await startedServer();
 		const ctrl = await mintController(rig);
+		rig.idle = () => isIdle;
 		let calls = 0;
-		rig.deliver = () => (calls++ === 0 ? Promise.reject(new Error("omp busy")) : new Promise(() => {}));
+		if (isIdle) rig.deliver = () => (calls++ === 0 ? failFirst() : new Promise(() => {}));
+		else rig.queue = () => (calls++ === 0 ? failFirst() : Promise.resolve());
 
 		const first = await ctrl.deliveries.create({
 			tower_id: SPACE,
@@ -263,9 +280,14 @@ describe("server-mode flight mailbox", () => {
 		await untilAsync("first delivery to ack failed", async () => (await ctrl.deliveries.get(first.delivery.id)).state === "failed");
 		await until("second delivery to be handed to omp", () => rig.sent.length === 2);
 		expect((await ctrl.deliveries.get(first.delivery.id)).ack_mode).toBe("failed");
-		expect((await ctrl.deliveries.get(second.delivery.id)).state).toBe("claimed");
-		expect(rig.timeouts[0].cleared).toBe(true);
-		expect(rig.lingers[0].cleared).toBe(true);
+		if (isIdle) {
+			expect((await ctrl.deliveries.get(second.delivery.id)).state).toBe("claimed");
+			expect(rig.timeouts[0].cleared).toBe(true);
+			expect(rig.lingers[0].cleared).toBe(true);
+		} else {
+			await untilAsync("second busy delivery to ack queued_aside", async () => (await ctrl.deliveries.get(second.delivery.id)).state === "delivered");
+			expect((await ctrl.deliveries.get(second.delivery.id)).ack_mode).toBe("queued_aside");
+		}
 	});
 
 	test("a claim 409 conflict from the server is skipped silently and the next pending row is delivered", async () => {
@@ -422,11 +444,17 @@ describe("server-mode flight mailbox", () => {
 		}
 	});
 
-	test("raw server error text never escapes serverDeliveries, and flight tool description omits armed state in server mode", async () => {
+	test("raw server error text never escapes serverDeliveries (HTTP and SSE onError), and flight tool omits armed state", async () => {
 		const rawServer = Bun.serve({
 			port: 0,
 			hostname: "127.0.0.1",
-			fetch() {
+			fetch(req) {
+				if (new URL(req.url).pathname === "/api/v1/events") {
+					return new Response(JSON.stringify({ error: "forbidden", message: "SECRET-STREAM-DETAIL" }), {
+						status: 403,
+						headers: { "content-type": "application/json" },
+					});
+				}
 				return new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-DETAIL" }), {
 					status: 500,
 					headers: { "content-type": "application/json" },
@@ -450,6 +478,20 @@ describe("server-mode flight mailbox", () => {
 			expect(caught).toBeInstanceOf(AirportError);
 			expect((caught as AirportError).message).toBe("the airport server returned an error");
 			expect((caught as AirportError).message).not.toContain("SECRET-RAW-DETAIL");
+
+			const streamErr = Promise.withResolvers<Error>();
+			const stream = await store.subscribeDeliveries(SPACE, {
+				onEvent: () => {},
+				onError: err => streamErr.resolve(err),
+			});
+			try {
+				const received = await streamErr.promise;
+				expect(received).toBeInstanceOf(AirportError);
+				expect(received.message).toBe("the airport server refused this action");
+				expect(received.message).not.toContain("SECRET-STREAM-DETAIL");
+			} finally {
+				stream.close();
+			}
 		} finally {
 			rawServer.stop(true);
 			fs.rmSync(tempHome, { recursive: true, force: true });
@@ -459,5 +501,115 @@ describe("server-mode flight mailbox", () => {
 		const flightTool = rig.tools.find(tool => tool.name === "flight")!;
 		expect(flightTool.description).toContain("There is no armed state on the server");
 		expect(flightTool.description).not.toContain("has not armed its mailbox");
+	});
+
+	test("tick reconnects with prior lastEventId, deduplicates stream errors per connection, filters events by terminal, re-drains on mid-drain wake, and closes streams on shutdown", async () => {
+		const subs: {
+			lastEventId?: string;
+			closed: boolean;
+			onEvent: (ev: { id: number; type: string; at: number; tower_id?: string; data?: unknown }) => void;
+			onError?: (err: Error) => void;
+			setLastEventId: (id: string) => void;
+		}[] = [];
+		let listCalls = 0;
+		let gate: PromiseWithResolvers<Delivery[]> | undefined;
+		const notices: [string, string][] = [];
+		const sent: unknown[][] = [];
+		const acked: [number, string][] = [];
+		const deliveredRow = sampleDelivery({ id: 55, payload: "mid-drain" });
+
+		const sessionObj = {
+			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return Promise.resolve(); } } as unknown as ExtensionAPI,
+			space: SPACE,
+			terminal: "t7",
+			repairMailbox: undefined as (() => void) | undefined,
+			store: {
+				mode: "server",
+				async listPendingDeliveries() {
+					listCalls++;
+					if (gate) {
+						const current = gate;
+						gate = undefined;
+						return current.promise;
+					}
+					return listCalls === 4 ? [deliveredRow] : [];
+				},
+				async claimDelivery() {
+					return deliveredRow;
+				},
+				async ackDelivery(id: number, mode: string) {
+					acked.push([id, mode]);
+					return { ...deliveredRow, state: "delivered", ack_mode: mode };
+				},
+				async subscribeDeliveries(_towerId: string, opts: { lastEventId?: string; onEvent: (ev: never) => void; onError?: (err: Error) => void }) {
+					let cursor = opts.lastEventId;
+					const rec = {
+						lastEventId: opts.lastEventId,
+						closed: false,
+						onEvent: opts.onEvent as (ev: { id: number; type: string; at: number; tower_id?: string; data?: unknown }) => void,
+						onError: opts.onError,
+						setLastEventId: (id: string) => {
+							cursor = id;
+						},
+					};
+					subs.push(rec);
+					return {
+						close: () => {
+							rec.closed = true;
+						},
+						ready: new Promise<void>(() => {}),
+						closed: Promise.resolve(),
+						get lastEventId() {
+							return cursor;
+						},
+					};
+				},
+			},
+		} as unknown as AirportSession;
+		const ctx = {
+			isIdle: () => false,
+			ui: { notify: (msg: string, level: string) => notices.push([msg, level]) },
+			setTimeout: () => 0,
+			clearTimer: () => {},
+		} as unknown as ExtensionContext;
+
+		const mailbox = createServerMailbox(sessionObj);
+		mailbox.open(ctx);
+		await until("initial subscribe and drain", () => subs.length === 1 && listCalls === 1);
+
+		// Stream errors notify once per connection attempt.
+		subs[0].onError?.(new AirportError("the airport server could not be reached", "network_error"));
+		subs[0].onError?.(new AirportError("the airport server could not be reached", "network_error"));
+		expect(notices).toEqual([["the airport's mailbox: the airport server could not be reached", "error"]]);
+
+		// Events for another terminal do not trigger a drain; events for this terminal do.
+		subs[0].onEvent({ id: 10, type: "delivery_created", at: 1, tower_id: SPACE, data: { delivery_id: 10, terminal_key: "t99", kind: "direct" } });
+		await Promise.resolve();
+		expect(listCalls).toBe(1);
+		subs[0].setLastEventId("42");
+		subs[0].onEvent({ id: 42, type: "delivery_created", at: 1, tower_id: SPACE, data: { delivery_id: 42, terminal_key: "t7", kind: "direct" } });
+		await until("own-terminal event to drain", () => listCalls === 2);
+
+		// Mid-drain wake schedules one more pass (drainAgain) that claims and delivers the arriving row.
+		const currentGate = Promise.withResolvers<Delivery[]>();
+		gate = currentGate;
+		subs[0].onEvent({ id: 43, type: "delivery_created", at: 1, tower_id: SPACE, data: { delivery_id: 43, terminal_key: "t7", kind: "direct" } });
+		await until("third drain to start and pause on gate", () => listCalls === 3);
+		subs[0].onEvent({ id: 44, type: "delivery_created", at: 1, tower_id: SPACE, data: { delivery_id: 44, terminal_key: "t7", kind: "direct" } });
+		currentGate.resolve([]);
+		await until("follow-up drain to deliver mid-drain row", () => sent.length === 1);
+		expect(acked).toEqual([[55, "queued_aside"]]);
+
+		// 60 s tick closes stream #1, opens stream #2 with lastEventId "42", and resets error dedupe.
+		sessionObj.repairMailbox?.();
+		await until("tick reconnect to open second stream", () => subs.length === 2);
+		expect(subs[0].closed).toBe(true);
+		expect(subs[1].lastEventId).toBe("42");
+		subs[1].onError?.(new AirportError("the airport server could not be reached", "network_error"));
+		expect(notices).toHaveLength(2);
+
+		// Shutdown closes the active stream.
+		mailbox.close(ctx);
+		expect(subs[1].closed).toBe(true);
 	});
 });
