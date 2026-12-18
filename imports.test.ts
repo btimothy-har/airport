@@ -20,6 +20,7 @@ describe("import boundaries", () => {
 				const file = path.join(entry.parentPath, entry.name);
 				const relative = path.relative(ROOT, file);
 				if (!entry.isFile() || !relative.endsWith(".ts") || relative.endsWith(".test.ts")) continue;
+				if (relative.split(path.sep).includes("node_modules")) continue;
 				for (const [, specifier] of fs.readFileSync(file, "utf8").matchAll(IMPORT)) {
 					const target = path.relative(ROOT, path.resolve(path.dirname(file), specifier!)).split(path.sep)[0]!;
 					if (forbidden.includes(target)) crossings.push(`${relative} imports ${specifier}`);

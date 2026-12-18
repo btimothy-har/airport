@@ -57,7 +57,7 @@ export function createPlansClient(http: HttpClient): PlansClient {
 					errorClass: PlanError,
 				});
 			} catch (error) {
-				if (error instanceof PlanError && error.status === 404) return undefined;
+				if (error instanceof PlanError && error.status === 404 && error.code === "not_found") return undefined;
 				throw error;
 			}
 		},

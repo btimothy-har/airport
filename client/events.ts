@@ -1,5 +1,5 @@
 import { ClientError } from "./errors.ts";
-import { buildQuery, type HttpClient, parseErrorResponse } from "./http.ts";
+import { type HttpClient, parseErrorResponse } from "./http.ts";
 import type { components } from "./schema.d.ts";
 
 export type EventType = components["schemas"]["EventType"];
@@ -25,9 +25,8 @@ export interface EventStream {
 	readonly lastEventId: string | undefined;
 }
 
-function parseSseFrame(raw: string): { id?: string; event?: string; data?: string } | undefined {
+function parseSseFrame(raw: string): { id?: string; data?: string } | undefined {
 	let id: string | undefined;
-	let event: string | undefined;
 	const dataLines: string[] = [];
 	for (const line of raw.split(/\r?\n/)) {
 		if (!line || line.startsWith(":")) continue;
@@ -36,11 +35,10 @@ function parseSseFrame(raw: string): { id?: string; event?: string; data?: strin
 		let value = colon === -1 ? "" : line.slice(colon + 1);
 		if (value.startsWith(" ")) value = value.slice(1);
 		if (field === "id") id = value;
-		else if (field === "event") event = value;
 		else if (field === "data") dataLines.push(value);
 	}
 	if (dataLines.length === 0) return undefined;
-	return { id, event, data: dataLines.join("\n") };
+	return { id, data: dataLines.join("\n") };
 }
 
 function findFrameSeparator(buf: string): { index: number; length: number } | undefined {
@@ -51,44 +49,42 @@ function findFrameSeparator(buf: string): { index: number; length: number } | un
 	if (crlf === -1) return { index: lf, length: 2 };
 	return lf < crlf ? { index: lf, length: 2 } : { index: crlf, length: 4 };
 }
+
 export function openEventStream(http: HttpClient, options: EventStreamOptions): EventStream {
-	const initialRetryMs = options.initialRetryMs ?? 100;
-	const maxRetryMs = options.maxRetryMs ?? 5000;
+	const initialRetryMs = Math.max(1, options.initialRetryMs ?? 100);
+	const maxRetryMs = Math.max(initialRetryMs, options.maxRetryMs ?? 5000);
 	let stopped = false;
+	let hasConnected = false;
 	let lastEventId = options.lastEventId;
 	let activeController: AbortController | undefined;
 	let sleepTimer: NodeJS.Timeout | undefined;
 	let wakeSleep: (() => void) | undefined;
 
-	let readySettled = false;
 	const { promise: ready, resolve: resolveReady, reject: rejectReady } = Promise.withResolvers<void>();
 	ready.catch(() => {
 		// Prevent unhandled rejection when callers observe fatal auth errors via `onError` instead of awaiting `ready`.
 	});
 
-	const settleReady = (err?: Error): void => {
-		if (readySettled) return;
-		readySettled = true;
-		if (err) rejectReady(err);
-		else resolveReady();
+	const reportError = (err: Error): void => {
+		if (stopped) return;
+		try {
+			options.onError?.(err);
+		} catch {
+			// Isolate consumer callback failures so reconnect and shutdown semantics stay intact.
+		}
 	};
 
 	const sleep = (ms: number): Promise<void> => {
-		if (stopped) return Promise.resolve();
 		const { promise, resolve } = Promise.withResolvers<void>();
 		wakeSleep = resolve;
-		sleepTimer = setTimeout(() => {
-			sleepTimer = undefined;
-			wakeSleep = undefined;
-			resolve();
-		}, ms);
+		sleepTimer = setTimeout(resolve, ms);
 		return promise;
 	};
 
-	const query = buildQuery({
+	const query = {
 		tower_id: options.towerId,
 		scope: options.scope && options.scope.length > 0 ? options.scope.join(",") : undefined,
-	});
+	};
 
 	const run = async (): Promise<void> => {
 		let retryMs = initialRetryMs;
@@ -96,18 +92,26 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 			const ac = new AbortController();
 			activeController = ac;
 			try {
-				const url = `${http.resolveBaseUrl()}/api/v1/events${query}`;
 				const headers: Record<string, string> = { accept: "text/event-stream" };
-				const token = http.resolveToken();
-				if (token) headers.authorization = `Bearer ${token}`;
-				if (lastEventId !== undefined) headers["last-event-id"] = lastEventId;
+				if (lastEventId !== undefined) {
+					headers["last-event-id"] = lastEventId;
+				} else if (hasConnected) {
+					// Force an invalid_cursor resync if the stream dropped before receiving any event, so gap events are never silently lost.
+					headers["last-event-id"] = "-1";
+				}
 
-				const res = await http.fetchFn(url, { method: "GET", headers, signal: ac.signal });
+				const res = await http.send({
+					method: "GET",
+					path: "/api/v1/events",
+					query,
+					headers,
+					signal: ac.signal,
+				});
 				if (!res.ok) {
 					const err = await parseErrorResponse(res, "GET", "/api/v1/events");
 					if (res.status === 401 || res.status === 403) {
-						options.onError?.(err);
-						settleReady(err);
+						rejectReady(err);
+						reportError(err);
 						return;
 					}
 					throw err;
@@ -116,17 +120,20 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 					throw new ClientError("event stream response had no body", res.status, "empty_stream");
 				}
 
-				retryMs = initialRetryMs;
-				settleReady();
+				hasConnected = true;
+				resolveReady();
 
 				const reader = res.body.getReader();
 				const decoder = new TextDecoder();
 				let buf = "";
 				while (!stopped) {
 					const { value, done } = await reader.read();
-					if (done) break;
+					if (done) {
+						retryMs = initialRetryMs;
+						break;
+					}
 					buf += decoder.decode(value, { stream: true });
-					for (let sep = findFrameSeparator(buf); sep !== undefined; sep = findFrameSeparator(buf)) {
+					for (let sep = findFrameSeparator(buf); sep !== undefined && !stopped; sep = findFrameSeparator(buf)) {
 						const raw = buf.slice(0, sep.index);
 						buf = buf.slice(sep.index + sep.length);
 						const frame = parseSseFrame(raw);
@@ -134,26 +141,31 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 						const parsed = JSON.parse(frame.data) as ServerEvent;
 						if (parsed.type === "resync") {
 							const data = parsed.data as ResyncData;
+							const out = options.onResync ? options.onResync(data) : options.onEvent(parsed);
+							if (out instanceof Promise) await out;
 							lastEventId = String(data.latest_id);
-							await options.onResync?.(data);
 						} else {
+							const out = options.onEvent(parsed);
+							if (out instanceof Promise) await out;
 							lastEventId = frame.id ?? String(parsed.id);
-							await options.onEvent(parsed);
 						}
+						retryMs = initialRetryMs;
+						if (stopped) break;
 					}
 				}
 			} catch (error) {
 				if (stopped) break;
-				const err = error instanceof Error ? error : new Error(String(error));
-				options.onError?.(err);
+				reportError(error instanceof Error ? error : new Error(String(error)));
 			} finally {
+				// Always tear down the underlying HTTP stream on exit or handler error so no connection leaks.
+				ac.abort();
 				if (activeController === ac) activeController = undefined;
 			}
 			if (stopped) break;
-			await sleep(retryMs);
+			await sleep(Math.min(retryMs, maxRetryMs));
 			retryMs = Math.min(retryMs * 2, maxRetryMs);
 		}
-		settleReady(new ClientError("event stream closed before connecting", 0, "closed"));
+		rejectReady(new ClientError("event stream closed before connecting", 0, "closed"));
 	};
 
 	const closed = run();
@@ -163,12 +175,8 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 			if (stopped) return;
 			stopped = true;
 			activeController?.abort();
-			if (sleepTimer !== undefined) {
-				clearTimeout(sleepTimer);
-				sleepTimer = undefined;
-			}
+			clearTimeout(sleepTimer);
 			wakeSleep?.();
-			wakeSleep = undefined;
 		},
 		ready,
 		closed,

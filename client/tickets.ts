@@ -95,7 +95,7 @@ export function createTicketsClient(http: HttpClient): TicketsClient {
 			return http.request<AssignTicketResponse>({
 				method: "PUT",
 				path: `/api/v1/tickets/${encodeSegment(ticketId)}/assignment`,
-				query: opts?.wait !== undefined ? { wait: opts.wait } : undefined,
+				query: { wait: opts?.wait },
 				body: req,
 				errorClass: TicketError,
 			});

@@ -89,6 +89,13 @@ describe("agents client", () => {
 			undefined,
 		],
 		[
+			"listSessions omits undefined prefix",
+			"GET",
+			"/api/v1/towers/t1/sessions",
+			c => c.agents.listSessions("t1"),
+			undefined,
+		],
+		[
 			"registerSession",
 			"POST",
 			"/api/v1/towers/t1/sessions",

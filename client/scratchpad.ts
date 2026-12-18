@@ -15,6 +15,7 @@ export interface ScratchpadClient {
 	list(towerId: string, query?: ScratchpadListQuery): Promise<ScratchpadListResponse>;
 	create(towerId: string, req: CreateScratchpadEntryRequest): Promise<ScratchpadEntry>;
 	strike(towerId: string, entryId: number, reason: string): Promise<ScratchpadEntry>;
+	/** Moves all entries from `fromTowerId` into `towerId` and returns the count moved. */
 	takeUp(towerId: string, fromTowerId: string): Promise<number>;
 }
 

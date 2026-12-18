@@ -37,7 +37,7 @@ export function createDeliveriesClient(http: HttpClient): DeliveriesClient {
 			return http.request<CreateDeliveryResponse>({
 				method: "POST",
 				path: "/api/v1/deliveries",
-				query: opts?.wait !== undefined ? { wait: opts.wait } : undefined,
+				query: { wait: opts?.wait },
 				body: req,
 				errorClass: DeliveryError,
 			});

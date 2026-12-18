@@ -99,8 +99,8 @@ describe("tickets client", () => {
 		[
 			"updateLabelColour encodes label name",
 			"PATCH",
-			"/api/v1/labels/needs-design",
-			c => c.tickets.updateLabelColour("needs-design", "cyan"),
+			"/api/v1/labels/needs%20design%2Fui",
+			c => c.tickets.updateLabelColour("needs design/ui", "cyan"),
 			{ colour: "cyan" },
 		],
 	])("route %s sends expected request and throws NotImplementedError on 501", async (_name, method, pathWithQuery, call, expectedBody) => {

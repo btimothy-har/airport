@@ -44,6 +44,9 @@ describe("deliveries client", () => {
 			sender: "controller",
 			payload: "cancel me",
 		});
+		// Confirm state filter excludes the already-delivered first row.
+		const pendingAfterAck = await pilotClient.deliveries.list("t1/f1@p1", "pending");
+		expect(pendingAfterAck.map(d => d.id)).toEqual([second.delivery.id]);
 		const withdrawn = await ctrlClient.deliveries.withdraw(second.delivery.id);
 		expect(withdrawn.state).toBe("withdrawn");
 	});

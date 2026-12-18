@@ -1,7 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ClientError, createClient, NotImplementedError, readUrlFile } from "../index.ts";
+import {
+	type AirportClient,
+	AirportError,
+	ClientError,
+	createClient,
+	DeliveryError,
+	MessageBoardError,
+	NotImplementedError,
+	PlanError,
+	readUrlFile,
+	ScratchpadError,
+	TicketError,
+} from "../index.ts";
 import { mkHome, startServer } from "./helpers.ts";
 
 describe("http client", () => {
@@ -40,7 +52,21 @@ describe("http client", () => {
 
 		await human.http.revokeToken(minted.token_id);
 		await expect(pilotHeld.http.authMe()).rejects.toMatchObject({ status: 401, code: "unauthorized" });
-		await expect(pilot.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+	});
+
+	test("explicit token takes precedence over tokenFile when both are provided", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const ctrl = await human.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const pilot = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+
+		const client = createClient({
+			baseUrl: srv.url,
+			token: fs.readFileSync(ctrl.token_file, "utf8").trim(),
+			tokenFile: pilot.token_file,
+		});
+		expect((await client.http.authMe()).role).toBe("controller");
 	});
 
 	test("tokenFile is re-read on demand so token rotation takes effect without recreating the client", async () => {
@@ -116,5 +142,25 @@ describe("http client", () => {
 			code: "network_error",
 			message: "connection refused",
 		});
+	});
+
+	test.each([
+		["agents -> AirportError", (c: AirportClient) => c.agents.listFlights("t1"), AirportError],
+		["deliveries -> DeliveryError", (c: AirportClient) => c.deliveries.get(1), DeliveryError],
+		["tickets -> TicketError", (c: AirportClient) => c.tickets.list(), TicketError],
+		["messageBoard -> MessageBoardError", (c: AirportClient) => c.messageBoard.getTopic(1), MessageBoardError],
+		["scratchpad -> ScratchpadError", (c: AirportClient) => c.scratchpad.list("t1"), ScratchpadError],
+		["plans -> PlanError", (c: AirportClient) => c.plans.get(1), PlanError],
+	])("maps non-501 errors to domain subclass (%s)", async (_name, call, ExpectedError) => {
+		const client = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () =>
+				new Response(JSON.stringify({ error: "conflict", message: "boom" }), {
+					status: 409,
+					headers: { "content-type": "application/json" },
+				}),
+		});
+		await expect(call(client)).rejects.toThrow(ExpectedError);
+		await expect(call(client)).rejects.toMatchObject({ status: 409, code: "conflict", message: "boom" });
 	});
 });

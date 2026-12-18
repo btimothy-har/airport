@@ -23,6 +23,7 @@ export interface ClientOptions {
 	/** Optional fetch override (defaults to `globalThis.fetch`). */
 	fetch?: FetchLike;
 }
+
 export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
 
 export interface RequestOptions {
@@ -30,6 +31,7 @@ export interface RequestOptions {
 	path: string;
 	query?: Record<string, QueryValue>;
 	body?: unknown;
+	headers?: Record<string, string>;
 	auth?: boolean;
 	errorClass?: ClientErrorConstructor;
 	signal?: AbortSignal;
@@ -91,14 +93,14 @@ export async function parseErrorResponse(
 			message = text;
 		}
 	}
-	if (res.status === 501 || code === "not_implemented") {
+	if (res.status === 501) {
 		return new NotImplementedError(message, method, path);
 	}
 	return new errorClass(message, res.status, code);
 }
 
 export class HttpClient {
-	readonly fetchFn: FetchLike;
+	private readonly fetchFn: FetchLike;
 	private readonly baseUrlOption: string | (() => string);
 	private readonly tokenOption?: string;
 	private readonly tokenFileOption?: string;
@@ -110,12 +112,12 @@ export class HttpClient {
 		this.fetchFn = options.fetch ?? globalThis.fetch;
 	}
 
-	resolveBaseUrl(): string {
+	private resolveBaseUrl(): string {
 		const raw = typeof this.baseUrlOption === "function" ? this.baseUrlOption() : this.baseUrlOption;
 		return raw.trim().replace(/\/+$/, "");
 	}
 
-	resolveToken(): string | undefined {
+	private resolveToken(): string | undefined {
 		if (this.tokenOption !== undefined) {
 			const trimmed = this.tokenOption.trim();
 			if (!trimmed) throw new ClientError("bearer token is empty", 0, "token_unavailable");
@@ -132,9 +134,10 @@ export class HttpClient {
 		}
 	}
 
-	async request<T>(opts: RequestOptions): Promise<T> {
+	/** Sends an authenticated HTTP request and returns the raw Response, wrapping transport failures as `ClientError("network_error")`. */
+	async send(opts: RequestOptions): Promise<Response> {
 		const url = `${this.resolveBaseUrl()}${opts.path}${buildQuery(opts.query)}`;
-		const headers: Record<string, string> = {};
+		const headers: Record<string, string> = { ...opts.headers };
 		if (opts.auth !== false) {
 			const token = this.resolveToken();
 			if (token) headers.authorization = `Bearer ${token}`;
@@ -144,11 +147,10 @@ export class HttpClient {
 			headers["content-type"] = "application/json";
 			body = JSON.stringify(opts.body);
 		}
-		let res: Response;
 		try {
-			res = await this.fetchFn(url, { method: opts.method, headers, body, signal: opts.signal });
+			return await this.fetchFn(url, { method: opts.method, headers, body, signal: opts.signal });
 		} catch (error) {
-			if (error instanceof ClientError) throw error;
+			if (opts.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
 			throw new ClientError(
 				error instanceof Error ? error.message : String(error),
 				0,
@@ -156,13 +158,36 @@ export class HttpClient {
 				{ cause: error },
 			);
 		}
+	}
+
+	async request<T>(opts: RequestOptions): Promise<T> {
+		const res = await this.send(opts);
 		if (!res.ok) {
 			throw await parseErrorResponse(res, opts.method, opts.path, opts.errorClass);
 		}
-		if (res.status === 204) return undefined as T;
-		const text = await res.text();
+		let text: string;
+		try {
+			text = await res.text();
+		} catch (error) {
+			if (opts.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+			throw new ClientError(
+				error instanceof Error ? error.message : String(error),
+				0,
+				"network_error",
+				{ cause: error },
+			);
+		}
 		if (!text) return undefined as T;
-		return JSON.parse(text) as T;
+		try {
+			return JSON.parse(text) as T;
+		} catch (error) {
+			throw new ClientError(
+				error instanceof Error ? error.message : String(error),
+				0,
+				"network_error",
+				{ cause: error },
+			);
+		}
 	}
 
 	health(): Promise<HealthResponse> {

@@ -65,7 +65,7 @@ describe("plans client", () => {
 		expect(rec.calls[0]!.body).toEqual(expectedBody);
 	});
 
-	test("getBySession returns undefined on 404 and throws PlanError on other errors", async () => {
+	test("getBySession returns undefined only on 404 not_found and throws PlanError on other errors", async () => {
 		const notFound = createClient({
 			baseUrl: "http://127.0.0.1:1",
 			fetch: async () =>
@@ -75,6 +75,13 @@ describe("plans client", () => {
 				}),
 		});
 		expect(await notFound.plans.getBySession("sess-none")).toBeUndefined();
+
+		const unmatchedRoute = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => new Response("Not Found", { status: 404, statusText: "Not Found" }),
+		});
+		await expect(unmatchedRoute.plans.getBySession("sess-bad-url")).rejects.toThrow(PlanError);
+		await expect(unmatchedRoute.plans.getBySession("sess-bad-url")).rejects.toMatchObject({ status: 404, code: "http_error" });
 
 		const conflict = createClient({
 			baseUrl: "http://127.0.0.1:1",
