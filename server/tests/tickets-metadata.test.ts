@@ -21,7 +21,7 @@ type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"
 type Delivery = components["schemas"]["Delivery"];
 type DeliveryCreatedData = components["schemas"]["DeliveryCreatedData"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 

@@ -4,12 +4,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import { importFixture, runMigrate } from "./import-fixture.ts";
 
 type Tower = components["schemas"]["Tower"];
 type ServerEvent = components["schemas"]["ServerEvent"];
 type ErrorResponse = components["schemas"]["ErrorResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 
@@ -32,6 +33,20 @@ function mkHome(): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-http-"));
 	temps.push(dir);
 	return dir;
+}
+
+async function runCli(args: string[], extraEnv: Record<string, string> = {}) {
+	const proc = Bun.spawn([BIN, ...args], {
+		env: { ...process.env, ...extraEnv },
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	procs.push(proc);
+	return {
+		exitCode: await proc.exited,
+		stdout: await new Response(proc.stdout as ReadableStream).text(),
+		stderr: await new Response(proc.stderr as ReadableStream).text(),
+	};
 }
 
 async function startServer(home: string, extraEnv: Record<string, string> = {}) {
@@ -147,6 +162,7 @@ describe("airport HTTP server", () => {
 		expect(((await rebind.json()) as ErrorResponse).error).toBe("forbidden");
 
 		expect(fs.statSync(path.join(home, "server.url")).mode & 0o777).toBe(0o600);
+		expect(fs.statSync(path.join(home, "server.lock")).mode & 0o777).toBe(0o600);
 		const dbPath = path.join(home, "airport.db");
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
 		const db = new Database(dbPath, { readonly: true });
@@ -417,15 +433,206 @@ describe("airport HTTP server", () => {
 		}
 	});
 
-	test("SIGTERM closes open SSE streams and exits cleanly", async () => {
-		const home = mkHome();
-		const { url, proc, auth } = await startServer(home);
-		const sse = await openSse(`${url}/api/v1/events`, auth);
-		proc.kill("SIGTERM");
-		await sse.waitClosed();
-		expect(await proc.exited).toBe(0);
+	test("SIGTERM and SIGINT close open SSE streams, exit cleanly, and remove matching server.url", async () => {
+		for (const signal of ["SIGTERM", "SIGINT"] as const) {
+			const home = mkHome();
+			const { url, proc, auth } = await startServer(home);
+			const urlFile = path.join(home, "server.url");
+			expect(fs.existsSync(urlFile)).toBe(true);
+			const sse = await openSse(`${url}/api/v1/events`, auth);
+			proc.kill(signal);
+			await sse.waitClosed();
+			expect(await proc.exited).toBe(0);
+			expect(fs.existsSync(urlFile)).toBe(false);
+		}
 	});
 
+	test("SIGTERM preserves server.url if another writer replaced its address", async () => {
+		const home = mkHome();
+		const { proc } = await startServer(home);
+		const urlFile = path.join(home, "server.url");
+		const replacement = "http://127.0.0.1:9999\n";
+		fs.writeFileSync(urlFile, replacement);
+		proc.kill("SIGTERM");
+		expect(await proc.exited).toBe(0);
+		expect(fs.readFileSync(urlFile, "utf8")).toBe(replacement);
+	});
+
+	test.each([
+		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate>\n"],
+		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate>\n"],
+		["status with extra arg", ["status", "--extra"], "usage: airport-server status\n"],
+	])("prints exact usage line for %s", async (_label, args, expectedStderr) => {
+		expect(await runCli(args)).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: expectedStderr,
+		});
+	});
+
+	test("second serve on the same home is refused before any database write and leaves the running server healthy", async () => {
+		const home = mkHome();
+		const first = await startServer(home);
+		const dbPath = path.join(home, "airport.db");
+		const urlFile = path.join(home, "server.url");
+		const beforeDb = fs.readFileSync(dbPath);
+		const beforeUrl = fs.readFileSync(urlFile, "utf8");
+		expect(await runCli(["serve"], { AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" })).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: "airport-server serve: server already running for this home\n",
+		});
+		const untouchedDb = path.join(home, "should-not-be-created.db");
+		expect(
+			await runCli(["serve"], {
+				AIRPORT_SERVER_HOME: home,
+				AIRPORT_SERVER_DB_PATH: untouchedDb,
+				AIRPORT_BIND: "127.0.0.1:0",
+			}),
+		).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: "airport-server serve: server already running for this home\n",
+		});
+		expect(fs.existsSync(untouchedDb)).toBe(false);
+		expect(fs.readFileSync(dbPath).equals(beforeDb)).toBe(true);
+		expect(fs.readFileSync(urlFile, "utf8")).toBe(beforeUrl);
+		const health = await fetch(`${first.url}/api/v1/health`);
+		expect(health.status).toBe(200);
+	});
+
+	test("after SIGKILL a new serve acquires the released lock and starts cleanly", async () => {
+		const home = mkHome();
+		const first = await startServer(home);
+		first.proc.kill("SIGKILL");
+		await first.proc.exited;
+
+		const second = await startServer(home);
+		const health = await fetch(`${second.url}/api/v1/health`);
+		expect(health.status).toBe(200);
+		expect(await health.json()).toEqual({ status: "ok" });
+	});
+
+	test("bind failure removes a newly created server.lock", async () => {
+		const homeA = mkHome();
+		const { url } = await startServer(homeA);
+		const authority = url.replace("http://", "");
+		const homeB = mkHome();
+		const res = await runCli(["serve"], { AIRPORT_SERVER_HOME: homeB, AIRPORT_BIND: authority });
+		expect(res.exitCode).toBe(1);
+		expect(res.stderr).toContain(`bind ${authority}`);
+		expect(fs.existsSync(path.join(homeB, "server.lock"))).toBe(false);
+	});
+
+	test("openapi and migrate succeed while serve holds the home lock", async () => {
+		const home = mkHome();
+		await startServer(home);
+
+		const openapi = await runCli(["openapi"], { AIRPORT_SERVER_HOME: home });
+		expect(openapi.exitCode).toBe(0);
+		expect(JSON.parse(openapi.stdout).openapi).toBeDefined();
+
+		const fixture = importFixture();
+		const migrate = runMigrate(
+			["--from", fixture.copyDir, "--to", fixture.targetDb],
+			{ ...fixture.env, AIRPORT_SERVER_HOME: home },
+		);
+		expect(migrate.exitCode).toBe(0);
+		expect(fs.existsSync(fixture.targetDb)).toBe(true);
+	});
+
+	test("status prints the address and exits 0 when running on IPv4 or IPv6", async () => {
+		for (const bind of ["127.0.0.1:0", "[::1]:0"]) {
+			const home = mkHome();
+			const { url } = await startServer(home, { AIRPORT_BIND: bind });
+			expect(await runCli(["status"], { AIRPORT_SERVER_HOME: home })).toEqual({
+				exitCode: 0,
+				stdout: `${url}\n`,
+				stderr: "",
+			});
+		}
+	});
+	test("status exits 1 with one fixed line when stopped, absent, or stale after SIGKILL", async () => {
+		const missingHome = path.join(mkHome(), "does-not-exist");
+		const emptyHome = mkHome();
+		const stoppedHome = mkHome();
+		const stopped = await startServer(stoppedHome);
+		stopped.proc.kill("SIGTERM");
+		await stopped.proc.exited;
+
+		const killedHome = mkHome();
+		const killed = await startServer(killedHome);
+		killed.proc.kill("SIGKILL");
+		await killed.proc.exited;
+		expect(fs.existsSync(path.join(killedHome, "server.url"))).toBe(true);
+
+		// Unlocked home whose server.url points at a live healthy server must still report not running.
+		const live = await startServer(mkHome());
+		const unlockedHome = mkHome();
+		fs.writeFileSync(path.join(unlockedHome, "server.lock"), "");
+		fs.writeFileSync(path.join(unlockedHome, "server.url"), `${live.url}\n`);
+
+		for (const home of [missingHome, emptyHome, stoppedHome, killedHome, unlockedHome]) {
+			expect(await runCli(["status"], { AIRPORT_SERVER_HOME: home })).toEqual({
+				exitCode: 1,
+				stdout: "",
+				stderr: "airport-server status: not running\n",
+			});
+		}
+		expect(fs.existsSync(missingHome)).toBe(false);
+		expect(fs.readdirSync(emptyHome)).toEqual([]);
+	});
+
+	test("status exits 1 when lock is held but server.url is missing, non-loopback, closed, unhealthy, or silent", async () => {
+		const home = mkHome();
+		await startServer(home);
+		const urlPath = path.join(home, "server.url");
+
+		const nonLoopbackHealthy = Bun.serve({
+			hostname: "0.0.0.0",
+			port: 0,
+			fetch: () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+		});
+		const badStatus = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => new Response(JSON.stringify({ status: "ok" }), { status: 503 }),
+		});
+		const badBody = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => new Response(JSON.stringify({ status: "degraded" }), { status: 200 }),
+		});
+		const silent = Bun.listen({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: { data() {} },
+		});
+		try {
+			const cases: [string, string | null][] = [
+				["missing server.url", null],
+				["non-loopback url", `http://0.0.0.0:${nonLoopbackHealthy.port}\n`],
+				["closed loopback port", "http://127.0.0.1:1\n"],
+				["non-200 health response", `http://127.0.0.1:${badStatus.port}\n`],
+				["non-ok health payload", `http://127.0.0.1:${badBody.port}\n`],
+				["silent listener timing out", `http://127.0.0.1:${silent.port}\n`],
+			];
+			for (const [label, content] of cases) {
+				if (content === null) fs.rmSync(urlPath, { force: true });
+				else fs.writeFileSync(urlPath, content);
+				expect(await runCli(["status"], { AIRPORT_SERVER_HOME: home }), label).toEqual({
+					exitCode: 1,
+					stdout: "",
+					stderr: "airport-server status: not running\n",
+				});
+			}
+		} finally {
+			nonLoopbackHealthy.stop(true);
+			badStatus.stop(true);
+			badBody.stop(true);
+			silent.stop(true);
+		}
+	});
 	test("every unimplemented contract endpoint answers 501", async () => {
 		const home = mkHome();
 		const { url } = await startServer(home);
