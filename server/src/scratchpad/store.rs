@@ -3,10 +3,13 @@ use crate::scratchpad::contract::{
     CreateScratchpadEntryRequest, ScratchpadEntry, ScratchpadEventData, ScratchpadListResponse,
     TakeUpScratchpadResponse,
 };
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
-use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params, types::Value};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use regex::Regex;
+use rusqlite::{ErrorCode, OptionalExtension, params, types::Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 use tokio::sync::broadcast;
+use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_ENTRY_LENGTH: usize = 1000;
 pub const MAX_EVIDENCE_LENGTH: usize = 3000;
@@ -16,6 +19,9 @@ pub const MAX_LIMIT: i64 = 50;
 pub const MAX_GET: usize = 10;
 pub const MAX_QUERY: usize = 200;
 pub const MAX_REASON: usize = 200;
+/// Upper bound for explicit importer IDs: JS `Number.MAX_SAFE_INTEGER` (2^53 - 1), preventing
+/// AUTOINCREMENT exhaustion and precision loss in TypeScript clients.
+pub const MAX_IMPORT_ID: i64 = (1_i64 << 53) - 1;
 
 pub const SCRATCHPAD_DDL: &str = "
 CREATE TABLE IF NOT EXISTS scratchpad_entries (
@@ -32,9 +38,8 @@ CREATE INDEX IF NOT EXISTS idx_scratchpad_entries_tower ON scratchpad_entries (t
 
 const SELECT_COLS: &str = "id, tower_id, text, at, standing_rule, struck_at, reason, evidence";
 
-fn internal(e: impl std::fmt::Display) -> StoreError {
-    StoreError::Internal(e.to_string())
-}
+static NON_WORD_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}]+").expect("valid word split regex"));
 
 fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<ScratchpadEntry> {
     Ok(ScratchpadEntry {
@@ -49,59 +54,16 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<ScratchpadEntry> {
     })
 }
 
-fn is_combining_mark(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE20..=0xFE2F
-    )
-}
-
-fn strip_latin_accent(c: char) -> char {
-    match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ȁ' | 'ȃ' | 'ạ' | 'ả' | 'ấ'
-        | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' => 'a',
-        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
-        'ď' | 'đ' | 'ḍ' | 'ḏ' => 'd',
-        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ȅ' | 'ȇ' | 'ẹ' | 'ẻ' | 'ẽ' | 'ế'
-        | 'ề' | 'ể' | 'ễ' | 'ệ' => 'e',
-        'ĝ' | 'ğ' | 'ġ' | 'ģ' | 'ǧ' => 'g',
-        'ĥ' | 'ħ' | 'ḥ' => 'h',
-        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ỉ' | 'ị' => {
-            'i'
-        }
-        'ĵ' => 'j',
-        'ķ' | 'ǩ' => 'k',
-        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' | 'ḷ' => 'l',
-        'ñ' | 'ń' | 'ņ' | 'ň' | 'ǹ' | 'ṇ' => 'n',
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ǒ' | 'ȍ' | 'ȏ' | 'ọ' | 'ỏ' | 'ố'
-        | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' => 'o',
-        'ŕ' | 'ŗ' | 'ř' | 'ȑ' | 'ȓ' | 'ṛ' => 'r',
-        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' | 'ṣ' => 's',
-        'ţ' | 'ť' | 'ŧ' | 'ț' | 'ṭ' => 't',
-        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ǔ' | 'ȕ' | 'ȗ' | 'ụ' | 'ủ'
-        | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => 'u',
-        'ŵ' | 'ẁ' | 'ẃ' | 'ẅ' => 'w',
-        'ý' | 'ÿ' | 'ŷ' | 'ỳ' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
-        'ź' | 'ż' | 'ž' | 'ẓ' => 'z',
-        other => other,
-    }
-}
-
-/// Lower case, Latin accents and combining marks removed, split on anything that is not a Unicode
-/// letter or Unicode number (`\p{L}`, `\p{N}`).
+/// NFKD decomposition with Unicode combining marks stripped, lower-cased, and split on anything
+/// that is not a Unicode letter (`\p{L}`) or Unicode number (`\p{N}`).
 fn words_of(text: &str) -> Vec<String> {
-    let normalized: String = text
-        .chars()
-        .flat_map(char::to_lowercase)
-        .filter(|&c| !is_combining_mark(c))
-        .map(strip_latin_accent)
-        .collect();
-    normalized
-        .split(|c: char| !(c.is_alphabetic() || c.is_numeric()))
+    let folded = text
+        .nfkd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+        .collect::<String>()
+        .to_lowercase();
+    NON_WORD_RE
+        .split(&folded)
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect()
@@ -175,6 +137,11 @@ pub struct FindQuery<'a> {
     pub limit: i64,
 }
 
+pub enum TakeUpOutcome {
+    Moved(TakeUpScratchpadResponse),
+    Forbidden(String),
+}
+
 pub fn create_entry(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -182,11 +149,11 @@ pub fn create_entry(
     req: CreateScratchpadEntryRequest,
 ) -> Result<ScratchpadEntry, StoreError> {
     if let Some(id) = req.id
-        && id < 1
+        && !(1..=MAX_IMPORT_ID).contains(&id)
     {
-        return Err(StoreError::BadRequest(
-            "entry id must be a positive integer".into(),
-        ));
+        return Err(StoreError::BadRequest(format!(
+            "entry id must be between 1 and {MAX_IMPORT_ID}"
+        )));
     }
     let trimmed = req.text.trim().to_string();
     let len = trimmed.chars().count();
@@ -214,9 +181,7 @@ pub fn create_entry(
     let standing_flag = i64::from(req.standing_rule);
 
     store.with_conn(|conn| {
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(internal)?;
+        let tx = conn.transaction().map_err(internal)?;
         let standing: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM scratchpad_entries WHERE tower_id = ?1 AND struck_at IS NULL",
@@ -230,30 +195,25 @@ pub fn create_entry(
             )));
         }
 
-        let id = if let Some(explicit_id) = req.id {
-            match tx.execute(
+        let entry = match tx.query_row(
+            &format!(
                 "INSERT INTO scratchpad_entries (id, tower_id, text, at, standing_rule, evidence)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![explicit_id, tower_id, trimmed, at, standing_flag, proof],
-            ) {
-                Ok(_) => explicit_id,
-                Err(rusqlite::Error::SqliteFailure(e, _))
-                    if e.code == ErrorCode::ConstraintViolation =>
-                {
-                    return Err(StoreError::Conflict(format!(
-                        "entry S{explicit_id} already exists"
-                    )));
-                }
-                Err(e) => return Err(internal(e)),
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 RETURNING {SELECT_COLS}"
+            ),
+            params![req.id, tower_id, trimmed, at, standing_flag, proof],
+            row_to_entry,
+        ) {
+            Ok(e) => e,
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == ErrorCode::ConstraintViolation =>
+            {
+                return Err(StoreError::Conflict(format!(
+                    "entry S{} already exists",
+                    req.id.unwrap_or_default()
+                )));
             }
-        } else {
-            tx.execute(
-                "INSERT INTO scratchpad_entries (tower_id, text, at, standing_rule, evidence)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![tower_id, trimmed, at, standing_flag, proof],
-            )
-            .map_err(internal)?;
-            tx.last_insert_rowid()
+            Err(e) => return Err(internal(e)),
         };
 
         let event = insert_event_tx(
@@ -264,22 +224,13 @@ pub fn create_entry(
             at,
             ServerEventData::ScratchpadUpdated(ScratchpadEventData {
                 tower_id: tower_id.to_string(),
-                entry_id: id,
+                entry_id: entry.id,
             }),
         )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
 
-        Ok(ScratchpadEntry {
-            id,
-            tower_id: tower_id.to_string(),
-            text: trimmed,
-            at,
-            standing_rule: req.standing_rule,
-            struck_at: None,
-            reason: None,
-            evidence: proof,
-        })
+        Ok(entry)
     })
 }
 
@@ -435,9 +386,7 @@ pub fn strike_entry(
     let cfg = store.cfg();
 
     store.with_conn(|conn| {
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(internal)?;
+        let tx = conn.transaction().map_err(internal)?;
         let existing = tx
             .query_row(
                 &format!(
@@ -486,7 +435,7 @@ pub fn take_up(
     events_tx: &broadcast::Sender<ServerEvent>,
     to_tower_id: &str,
     from_tower_id: &str,
-) -> Result<TakeUpScratchpadResponse, StoreError> {
+) -> Result<TakeUpOutcome, StoreError> {
     let from = from_tower_id.trim();
     if from.is_empty() || from == to_tower_id {
         return Err(StoreError::BadRequest(
@@ -497,9 +446,32 @@ pub fn take_up(
     let cfg = store.cfg();
 
     store.with_conn(|conn| {
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        let tx = conn.transaction().map_err(internal)?;
+        let to_tower: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT place_key, taken_from FROM towers WHERE id = ?1",
+                params![to_tower_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
             .map_err(internal)?;
+        let from_place: Option<String> = tx
+            .query_row(
+                "SELECT place_key FROM towers WHERE id = ?1",
+                params![from],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        match (to_tower, from_place) {
+            (Some((to_place, Some(taken_from))), Some(from_place))
+                if to_place == from_place && taken_from == from => {}
+            _ => {
+                return Ok(TakeUpOutcome::Forbidden(
+                    "destination tower is not authorized to take up from that tower".into(),
+                ));
+            }
+        }
         let dest_count: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM scratchpad_entries WHERE tower_id = ?1",
@@ -521,7 +493,7 @@ pub fn take_up(
         let event = if moved > 0 {
             let max_id: i64 = tx
                 .query_row(
-                    "SELECT COALESCE(MAX(id), 0) FROM scratchpad_entries WHERE tower_id = ?1",
+                    "SELECT MAX(id) FROM scratchpad_entries WHERE tower_id = ?1",
                     params![to_tower_id],
                     |r| r.get(0),
                 )
@@ -544,7 +516,7 @@ pub fn take_up(
         if let Some(ev) = event {
             let _ = events_tx.send(ev);
         }
-        Ok(TakeUpScratchpadResponse { moved })
+        Ok(TakeUpOutcome::Moved(TakeUpScratchpadResponse { moved }))
     })
 }
 
@@ -573,19 +545,31 @@ mod tests {
         assert_eq!(score("on", wait), 4);
         assert_eq!(score("or", wait), 0);
 
+        // NFKD parity beyond Latin é: non-decomposable stroke, Greek, Cyrillic, Vietnamese, compatibility forms.
+        assert_eq!(score("ost", "øst"), 1);
+        assert_eq!(score("αθηνα", "Αθήνα"), 4);
+        assert_eq!(score("иод", "йод"), 4);
+        assert_eq!(score("pho", "phở"), 4);
+        assert_eq!(score("report", "ｒｅｐｏｒｔ"), 4);
+        assert_eq!(score("fix", "ﬁx"), 4);
+
+        // Shared 4-letter prefix ("merg") and adjacent swap / typo rules.
         assert_eq!(score("mrege", merge), 1);
         assert_eq!(score("limt", retry), 1);
-        assert!(score("merging", sentences) > score("merging", merge));
+        assert_eq!(score("merging", sentences), 4);
+        assert_eq!(score("merging", merge), 1);
         assert_eq!(score("sentances", sentences), 1);
 
+        // Numbers and words containing digits match only identically.
         assert_eq!(score("s12", "replaced by S12"), 4);
         assert_eq!(score("s12", "replaced by S13"), 0);
         assert_eq!(score("abcd1", "abcd2 and abcd10"), 0);
         assert_eq!(score("12", wait), 4);
         assert_eq!(score("12", "Waiting for the report on #120."), 0);
 
-        // 8+ char query word allows 2 typos; shorter allows 1.
+        // 8+ char query word allows 2 typos without sharing a 4-letter prefix; shorter allows 1.
         assert_eq!(score("alephnats", "elephants"), 1);
+        assert_eq!(score("alephnat", "elephant"), 1);
         assert_eq!(score("alephat", "elephant"), 0);
         assert_eq!(score("elephnat", "elephant"), 1);
     }

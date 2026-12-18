@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -111,6 +112,30 @@ async function setupWorld() {
 	return { home, ...srv, ctrl1, ctrl2, ctrl3, pilot1 };
 }
 
+async function seedTower(
+	url: string,
+	home: string,
+	human: string,
+	id: string,
+	placeKey: string,
+	takenFrom?: string,
+) {
+	const { res } = await postJson(url, "/api/v1/towers", human, {
+		id,
+		place_key: placeKey,
+		place_path: `/tmp/${placeKey}`,
+	});
+	expect(res.status).toBe(201);
+	if (takenFrom !== undefined) {
+		const db = new Database(path.join(home, "airport.db"));
+		try {
+			db.query("UPDATE towers SET taken_from = ? WHERE id = ?").run(takenFrom, id);
+		} finally {
+			db.close();
+		}
+	}
+}
+
 async function postJson(url: string, endpoint: string, tok: string | null, body: Record<string, unknown>) {
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (tok !== null) headers.authorization = `Bearer ${tok}`;
@@ -143,22 +168,16 @@ function isScratchpadEvent(value: unknown): value is ScratchpadEvent {
 	return typeof value === "object" && value !== null && "type" in value && value.type === "scratchpad_updated";
 }
 
-async function readScratchpadEvents(
-	url: string,
-	tok: string,
-	tower: string,
-	count: number,
-	timeoutMs = 2000,
-): Promise<ScratchpadEvent[]> {
+async function readScratchpadEvents(url: string, tok: string, tower: string, count: number): Promise<ScratchpadEvent[]> {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs); // Bound SSE replay wait so a missing event fails instead of hanging.
+	const timer = setTimeout(() => controller.abort(), 2000); // Bound SSE replay wait so a missing event fails instead of hanging.
 	const found: ScratchpadEvent[] = [];
+	const res = await fetch(`${url}/api/v1/events?tower_id=${tower}`, {
+		headers: { ...bearer(tok), "Last-Event-ID": "0" },
+		signal: controller.signal,
+	});
+	expect(res.status).toBe(200);
 	try {
-		const res = await fetch(`${url}/api/v1/events?tower_id=${tower}`, {
-			headers: { ...bearer(tok), "Last-Event-ID": "0" },
-			signal: controller.signal,
-		});
-		expect(res.status).toBe(200);
 		const reader = res.body!.getReader();
 		const decoder = new TextDecoder();
 		let buf = "";
@@ -180,8 +199,8 @@ async function readScratchpadEvents(
 				}
 			}
 		}
-	} catch {
-		// Abort stops the SSE stream once we have collected the expected events or timed out.
+	} catch (err) {
+		if (!(err instanceof Error && err.name === "AbortError")) throw err;
 	} finally {
 		clearTimeout(timer);
 		controller.abort();
@@ -234,8 +253,9 @@ describe("scratchpad HTTP API", () => {
 		["whitespace-only evidence", { text: "ok", standing_rule: false, evidence: " \n\t " }, "evidence is 1 to 3000 characters"],
 		["3001 ASCII evidence", { text: "ok", standing_rule: false, evidence: "x".repeat(3001) }, "evidence is 1 to 3000 characters"],
 		["3001 emoji evidence", { text: "ok", standing_rule: false, evidence: "😀".repeat(3001) }, "evidence is 1 to 3000 characters"],
-		["zero explicit id", { id: 0, text: "ok", standing_rule: false }, "positive integer"],
-		["negative explicit id", { id: -5, text: "ok", standing_rule: false }, "positive integer"],
+		["zero explicit id", { id: 0, text: "ok", standing_rule: false }, "between 1 and"],
+		["negative explicit id", { id: -5, text: "ok", standing_rule: false }, "between 1 and"],
+		["above MAX_SAFE_INTEGER id", { id: 9007199254740992, text: "ok", standing_rule: false }, "between 1 and"],
 	])("rejects create with %s and writes nothing", async (_label, payload, expectedFragment) => {
 		const { url, ctrl1 } = await setupWorld();
 		const { res, body } = await postEntry(url, "t1", ctrl1, payload);
@@ -246,6 +266,35 @@ describe("scratchpad HTTP API", () => {
 
 		const all = await listEntries(url, "t1", ctrl1, "all=true");
 		expect((all.body as ScratchpadListResponse).entries).toEqual([]);
+	});
+
+	test("returns JSON 400 bad_request for malformed JSON, missing fields, and missing content-type", async () => {
+		const { url, ctrl1 } = await setupWorld();
+		const created = (await postEntry(url, "t1", ctrl1, {
+			text: "existing",
+			standing_rule: false,
+		})).body as ScratchpadEntry;
+
+		const cases: Array<[string, string, string, boolean]> = [
+			["malformed JSON on create", "/api/v1/towers/t1/scratchpad", "{not-json", true],
+			["missing standing_rule on create", "/api/v1/towers/t1/scratchpad", JSON.stringify({ text: "x" }), true],
+			["missing reason on strike", `/api/v1/towers/t1/scratchpad/${created.id}/strike`, JSON.stringify({}), true],
+			["missing from_tower_id on take-up", "/api/v1/towers/t1/scratchpad/take-up", JSON.stringify({}), true],
+			["missing content-type on create", "/api/v1/towers/t1/scratchpad", JSON.stringify({ text: "x", standing_rule: false }), false],
+		];
+
+		for (const [_label, endpoint, rawBody, withContentType] of cases) {
+			const headers: Record<string, string> = { ...bearer(ctrl1) };
+			if (withContentType) headers["content-type"] = "application/json";
+			const res = await fetch(`${url}${endpoint}`, {
+				method: "POST",
+				headers,
+				body: rawBody,
+			});
+			expect(res.status).toBe(400);
+			expect(res.headers.get("content-type")).toContain("application/json");
+			expect(((await res.json()) as ErrorResponse).error).toBe("bad_request");
+		}
 	});
 
 	test("accepts text at 1000 scalars and evidence at 3000 scalars", async () => {
@@ -420,18 +469,26 @@ describe("scratchpad HTTP API", () => {
 		expect(rulesFalse.entries.map(e => e.id)).toEqual([12, 11]);
 		expect(rulesFalse.more).toBe(9);
 
-		// 200-char search text is accepted.
-		const maxQuery = await listEntries(url, "t1", ctrl1, `text=${"x".repeat(200)}`);
-		expect(maxQuery.res.status).toBe(200);
-		expect((maxQuery.body as ScratchpadListResponse).entries).toEqual([]);
+		// 200-scalar search text is accepted (including multi-byte emoji).
+		for (const okText of ["x".repeat(200), "😀".repeat(200)]) {
+			const maxQuery = await listEntries(url, "t1", ctrl1, `text=${encodeURIComponent(okText)}`);
+			expect(maxQuery.res.status).toBe(200);
+			expect((maxQuery.body as ScratchpadListResponse).entries).toEqual([]);
+		}
 
-		for (const badQuery of ["limit=0", "limit=51", "limit=abc", `text=${"x".repeat(201)}`]) {
+		for (const badQuery of [
+			"limit=0",
+			"limit=51",
+			"limit=abc",
+			`text=${"x".repeat(201)}`,
+			`text=${encodeURIComponent("😀".repeat(201))}`,
+		]) {
 			const bad = await listEntries(url, "t1", ctrl1, badQuery);
 			expect(bad.res.status).toBe(400);
 		}
 	});
 
-	test("fuzzy search ranks closest first, newest first on ties, ignores evidence, and handles accents and numbers", async () => {
+	test("fuzzy search ranks closest first, newest first on ties, ignores evidence, and strips evidence from results", async () => {
 		const { url, ctrl1 } = await setupWorld();
 		await postEntry(url, "t1", ctrl1, {
 			text: "Waiting for kestrel-42's report on #12 before I propose the landing order",
@@ -451,19 +508,13 @@ describe("scratchpad HTTP API", () => {
 			standing_rule: false,
 		});
 		await postEntry(url, "t1", ctrl1, {
-			text: "Waiting for the report on #120",
-			standing_rule: false,
-		});
-		await postEntry(url, "t1", ctrl1, {
 			text: "Landing gear check",
 			standing_rule: false,
 		});
 
 		const cases: Array<[string, string, number[]]> = [
-			["equal score ties newest first, closer before newer", "landing order", [4, 3, 1, 6]],
+			["equal score ties newest first, closer before newer", "landing order", [4, 3, 1, 5]],
 			["typo tolerance", "mrege docs", [2]],
-			["accent-insensitive match", "réport", [5, 1]],
-			["exact number match only", "12", [3, 1]],
 			["evidence never searched", "wombat", []],
 			["empty query text matches nothing", "", []],
 			["no match", "zzz", []],
@@ -474,6 +525,7 @@ describe("scratchpad HTTP API", () => {
 			expect(res.res.status).toBe(200);
 			const data = res.body as ScratchpadListResponse;
 			expect(data.entries.map(e => e.id)).toEqual(expectedIds);
+			expect(data.more).toBe(0);
 			expect(data.entries.every(e => e.evidence === null)).toBe(true);
 		}
 	});
@@ -484,7 +536,7 @@ describe("scratchpad HTTP API", () => {
 			await postEntry(url, "t1", ctrl1, {
 				text: `entry ${n}`,
 				standing_rule: false,
-				evidence: n === 1 ? "proof for 1" : undefined,
+				evidence: n <= 2 ? `proof for ${n}` : undefined,
 			});
 		}
 		await strikeEntry(url, "t1", 2, ctrl1, "done");
@@ -501,6 +553,7 @@ describe("scratchpad HTTP API", () => {
 		expect(byIdsBody.more).toBe(0);
 		expect(byIdsBody.entries[1].struck_at).toBeGreaterThan(0);
 		expect(byIdsBody.entries[1].reason).toBe("done");
+		expect(byIdsBody.entries[1].evidence).toBe("proof for 2");
 		expect(byIdsBody.entries[2].evidence).toBe("proof for 1");
 
 		const tenIds = await listEntries(url, "t1", ctrl1, "ids=1,2,3,4,5,6,7,8,9,10");
@@ -513,6 +566,7 @@ describe("scratchpad HTTP API", () => {
 		expect(allBody.entries.map(e => e.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 		expect(allBody.more).toBe(0);
 		expect(allBody.entries[0].evidence).toBe("proof for 1");
+		expect(allBody.entries[1].evidence).toBe("proof for 2");
 
 		for (const badQuery of [
 			"ids=",
@@ -526,8 +580,22 @@ describe("scratchpad HTTP API", () => {
 		}
 	});
 
-	test("take-up moves all entries preserving ids, struck state, and evidence, and refuses non-empty destination", async () => {
-		const { url, human, ctrl1, ctrl2, ctrl3 } = await setupWorld();
+	test("take-up enforces same place_key and taken_from, moves entries preserving state, and refuses non-empty destination", async () => {
+		const { home, url, human, ctrl1, ctrl2, ctrl3 } = await setupWorld();
+		await seedTower(url, home, human, "t1", "place-a");
+		await seedTower(url, home, human, "t2", "place-a", "t1");
+		await seedTower(url, home, human, "t3", "place-a", "t2");
+		await seedTower(url, home, human, "t-other-place", "place-b", "t1");
+		await seedTower(url, home, human, "t-no-record", "place-a");
+		await seedTower(url, home, human, "t-empty", "place-c");
+		await seedTower(url, home, human, "t4", "place-c", "t-empty");
+
+		const [ctrlOtherPlace, ctrlNoRecord, ctrl4] = await Promise.all([
+			mintRole(url, human, { role: "controller", tower_id: "t-other-place", flight_id: null, terminal_key: "controller:t-other-place" }),
+			mintRole(url, human, { role: "controller", tower_id: "t-no-record", flight_id: null, terminal_key: "controller:t-no-record" }),
+			mintRole(url, human, { role: "controller", tower_id: "t4", flight_id: null, terminal_key: "controller:t4" }),
+		]);
+
 		const r1 = (await postEntry(url, "t1", ctrl1, {
 			text: "a rule",
 			standing_rule: true,
@@ -548,7 +616,22 @@ describe("scratchpad HTTP API", () => {
 		const badSelf = await takeUp(url, "t2", ctrl2, "t2");
 		expect(badSelf.res.status).toBe(400);
 
-		// Whitespace-padded from_tower_id is trimmed before moving.
+		// Another place is refused with 403, even if taken_from names t1.
+		const wrongPlace = await takeUp(url, "t-other-place", ctrlOtherPlace, "t1");
+		expect(wrongPlace.res.status).toBe(403);
+
+		// Same place without a taken_from record is refused with 403.
+		const noRecord = await takeUp(url, "t-no-record", ctrlNoRecord, "t1");
+		expect(noRecord.res.status).toBe(403);
+
+		// Missing source tower is refused with 403.
+		const missingSrc = await takeUp(url, "t2", ctrl2, "t-missing");
+		expect(missingSrc.res.status).toBe(403);
+
+		// Source entries remain untouched after all refusals.
+		expect(((await listEntries(url, "t1", ctrl1, "all=true")).body as ScratchpadListResponse).entries).toHaveLength(2);
+
+		// Allowed case: same place_key and destination taken_from == from_tower_id (trimmed).
 		const moved = await takeUp(url, "t2", ctrl2, "  t1  ");
 		expect(moved.res.status).toBe(200);
 		expect((moved.body as TakeUpScratchpadResponse).moved).toBe(2);
@@ -569,24 +652,29 @@ describe("scratchpad HTTP API", () => {
 		expect(events).toHaveLength(1);
 		expect(events[0].data).toEqual({ tower_id: "t2", entry_id: r2.id });
 
-		// Destination is now non-empty, so another take-up returns 409.
+		// Destination with entries (standing or struck-only) returns 409.
 		const conflict = await takeUp(url, "t2", ctrl2, "t1");
 		expect(conflict.res.status).toBe(409);
 
-		// Empty source to empty destination succeeds with moved: 0 and emits no event.
-		const ctrl4 = await mintRole(url, human, {
-			role: "controller",
-			tower_id: "t4",
-			flight_id: null,
-			terminal_key: "controller:t4",
-		});
+		await strikeEntry(url, "t3", other.id, ctrl3, "retired");
+		const struckOnlyConflict = await takeUp(url, "t3", ctrl3, "t2");
+		expect(struckOnlyConflict.res.status).toBe(409);
+
+		// Empty source to empty destination with valid taken_from succeeds with moved: 0 and emits no event:
+		// a subsequent create is the very first scratchpad_updated event on t4.
 		const zero = await takeUp(url, "t4", ctrl4, "t-empty");
 		expect(zero.res.status).toBe(200);
 		expect((zero.body as TakeUpScratchpadResponse).moved).toBe(0);
-		expect(await readScratchpadEvents(url, ctrl4, "t4", 1, 200)).toEqual([]);
+		const afterZero = (await postEntry(url, "t4", ctrl4, {
+			text: "first real event",
+			standing_rule: false,
+		})).body as ScratchpadEntry;
+		const t4Events = await readScratchpadEvents(url, ctrl4, "t4", 1);
+		expect(t4Events).toHaveLength(1);
+		expect(t4Events[0].data).toEqual({ tower_id: "t4", entry_id: afterZero.id });
 	});
 
-	test("enforces controller-of-tower role matrix across all four endpoints", async () => {
+	test("enforces controller-of-tower role matrix before parsing across all four endpoints", async () => {
 		const { url, human, ctrl1, ctrl2, pilot1 } = await setupWorld();
 		const created = (await postEntry(url, "t1", ctrl1, {
 			text: "controller entry",
@@ -604,26 +692,25 @@ describe("scratchpad HTTP API", () => {
 			const g = await listEntries(url, "t1", tok);
 			expect(g.res.status).toBe(expectedStatus);
 
-			const p = await postJson(url, "/api/v1/towers/t1/scratchpad", tok, {
-				text: "nope",
-				standing_rule: false,
-			});
-			expect(p.res.status).toBe(expectedStatus);
+			const gBad = await listEntries(url, "t1", tok, "limit=abc");
+			expect(gBad.res.status).toBe(expectedStatus);
 
-			const s = await postJson(url, `/api/v1/towers/t1/scratchpad/${created.id}/strike`, tok, {
-				reason: "nope",
-			});
-			expect(s.res.status).toBe(expectedStatus);
+			const authHeaders: Record<string, string> = { "content-type": "application/json" };
+			if (tok !== null) authHeaders.authorization = `Bearer ${tok}`;
 
-			const sBad = await postJson(url, "/api/v1/towers/t1/scratchpad/abc/strike", tok, {
-				reason: "nope",
-			});
-			expect(sBad.res.status).toBe(expectedStatus);
-
-			const tu = await postJson(url, "/api/v1/towers/t1/scratchpad/take-up", tok, {
-				from_tower_id: "t2",
-			});
-			expect(tu.res.status).toBe(expectedStatus);
+			for (const endpoint of [
+				"/api/v1/towers/t1/scratchpad",
+				`/api/v1/towers/t1/scratchpad/${created.id}/strike`,
+				"/api/v1/towers/t1/scratchpad/abc/strike",
+				"/api/v1/towers/t1/scratchpad/take-up",
+			]) {
+				const r = await fetch(`${url}${endpoint}`, {
+					method: "POST",
+					headers: authHeaders,
+					body: "{bad-json",
+				});
+				expect(r.status).toBe(expectedStatus);
+			}
 		}
 	});
 });

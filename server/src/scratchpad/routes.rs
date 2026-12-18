@@ -4,7 +4,7 @@ use crate::routes::{AppState, map_err};
 use crate::scratchpad::contract::{
     CreateScratchpadEntryRequest, StrikeScratchpadEntryRequest, TakeUpScratchpadRequest,
 };
-use crate::scratchpad::store::{self, DEFAULT_LIMIT, FindQuery, MAX_GET};
+use crate::scratchpad::store::{self, DEFAULT_LIMIT, FindQuery, TakeUpOutcome};
 use axum::{
     Json, Router,
     extract::{
@@ -48,33 +48,21 @@ fn require_tower_controller(auth: &AuthUser, tower_id: &str) -> Result<(), Respo
 }
 
 fn parse_ids(raw: &str) -> Result<Vec<i64>, Response> {
-    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
-    if raw.trim().is_empty() || parts.len() > MAX_GET {
-        return Err(api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            format!("get takes 1 to {MAX_GET} entries"),
-        ));
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
     }
-    let mut ids = Vec::with_capacity(parts.len());
-    for part in parts {
-        let id = part.parse::<i64>().map_err(|_| {
-            api_error(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                format!("invalid entry id '{part}'"),
-            )
-        })?;
-        if id < 1 {
-            return Err(api_error(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                "entry id must be a positive integer",
-            ));
-        }
-        ids.push(id);
-    }
-    Ok(ids)
+    raw.split(',')
+        .map(str::trim)
+        .map(|part| {
+            part.parse::<i64>().map_err(|_| {
+                api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    format!("invalid entry id '{part}'"),
+                )
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -214,7 +202,8 @@ async fn take_up_scratchpad(
         &tower_id,
         &req.from_tower_id,
     ) {
-        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Ok(TakeUpOutcome::Moved(resp)) => (StatusCode::OK, Json(resp)).into_response(),
+        Ok(TakeUpOutcome::Forbidden(msg)) => api_error(StatusCode::FORBIDDEN, "forbidden", msg),
         Err(e) => map_err(e),
     }
 }
