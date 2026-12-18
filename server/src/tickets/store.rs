@@ -16,7 +16,7 @@ use crate::tickets::text::{
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use tokio::sync::broadcast;
 
 pub const TICKETS_DDL: &str = "
@@ -116,81 +116,14 @@ fn random_colour() -> Result<LabelColour, StoreError> {
     Ok(ALL_COLOURS[(byte[0] as usize) % ALL_COLOURS.len()])
 }
 
-pub fn tower_places(conn: &Connection, tower_id: &str) -> Result<Vec<String>, StoreError> {
-    let mut out = Vec::new();
-    let mut seen_places = HashSet::new();
-    let mut push_place = |key: String| {
-        if !key.is_empty() && seen_places.insert(key.clone()) {
-            out.push(key);
-        }
-    };
-
-    // Walk taken_from chain (cycle-guarded) to collect this tower and its predecessors.
-    let mut tower_chain = Vec::new();
-    let mut visited = HashSet::new();
-    let mut cur = Some(tower_id.to_string());
-    while let Some(tid) = cur {
-        if !visited.insert(tid.clone()) {
-            break;
-        }
-        let row: Option<(String, Option<String>)> = conn
-            .query_row(
-                "SELECT place_key, taken_from FROM towers WHERE id = ?1",
-                params![tid],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(internal)?;
-        let Some((place_key, taken_from)) = row else {
-            break;
-        };
-        if tower_chain.is_empty() {
-            push_place(place_key);
-        }
-        tower_chain.push(tid);
-        cur = taken_from;
-    }
-    if tower_chain.is_empty() {
-        return Ok(out);
-    }
-
-    // Each flight's recorded repository key, in launch order.
-    let mut f_stmt = conn
-        .prepare(
-            "SELECT json_extract(repo_json, '$.key') FROM flights
-             WHERE tower_id = ?1 ORDER BY launched ASC, id ASC",
-        )
-        .map_err(internal)?;
-    let flight_keys: Vec<Option<String>> = f_stmt
-        .query_map(params![tower_id], |r| r.get(0))
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    for key in flight_keys.into_iter().flatten() {
-        push_place(key);
-    }
-
-    // Places where a controller of this tower or any taken_from predecessor filed a ticket.
-    let mut t_stmt = conn
-        .prepare(
-            "SELECT place_key FROM tickets
-             WHERE id IN (SELECT MIN(id) FROM tickets WHERE filed_by = ?1 GROUP BY place_key)
-             ORDER BY id ASC",
-        )
-        .map_err(internal)?;
-    for tid in &tower_chain {
-        let author = format!("controller:{tid}");
-        let filed_keys: Vec<String> = t_stmt
-            .query_map(params![author], |r| r.get(0))
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        for key in filed_keys {
-            push_place(key);
-        }
-    }
-
-    Ok(out)
+pub fn tower_place(conn: &Connection, tower_id: &str) -> Result<Option<String>, StoreError> {
+    conn.query_row(
+        "SELECT place_key FROM towers WHERE id = ?1",
+        params![tower_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(internal)
 }
 
 pub fn ticket_place_for_event(
@@ -255,35 +188,8 @@ pub fn resolve_caller(store: &Store, id: &AuthIdentity) -> Result<CallerScope, S
                 .terminal_key
                 .as_deref()
                 .ok_or_else(|| StoreError::Forbidden("token missing terminal_key".into()))?;
-            let (tower_place, flight_place): (Option<String>, Option<String>) =
-                store.with_conn(|conn| {
-                    let tp: Option<String> = conn
-                        .query_row(
-                            "SELECT place_key FROM towers WHERE id = ?1",
-                            params![tid],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .map_err(internal)?;
-                    let fp: Option<String> = if id.role == TokenRole::Pilot
-                        && let Some(fid) = id.flight_id.as_deref().filter(|f| !f.is_empty())
-                    {
-                        conn.query_row(
-                            "SELECT json_extract(repo_json, '$.key') FROM flights
-                             WHERE tower_id = ?1 AND id = ?2",
-                            params![tid, fid],
-                            |r| r.get::<_, Option<String>>(0),
-                        )
-                        .optional()
-                        .map_err(internal)?
-                        .flatten()
-                        .filter(|s| !s.is_empty())
-                    } else {
-                        None
-                    };
-                    Ok((tp, fp))
-                })?;
-            let tower_place = tower_place
+            let tower_place = store
+                .with_conn(|conn| tower_place(conn, tid))?
                 .ok_or_else(|| StoreError::Forbidden(format!("unknown tower '{tid}'")))?;
             let (actor, flight_key, place_key) = match id.role {
                 TokenRole::Controller => (format!("controller:{tid}"), None, None),
@@ -294,11 +200,7 @@ pub fn resolve_caller(store: &Store, id: &AuthIdentity) -> Result<CallerScope, S
                         .as_deref()
                         .filter(|f| !f.is_empty())
                         .map(|f| format!("{tid}\0{f}"));
-                    (
-                        format!("{tid}/{fid}@{tk}"),
-                        fk,
-                        Some(flight_place.unwrap_or(tower_place)),
-                    )
+                    (format!("{tid}/{fid}@{tk}"), fk, Some(tower_place))
                 }
                 TokenRole::Human => unreachable!(),
             };
@@ -815,27 +717,18 @@ pub fn list_tickets(
                     Some(places_param)
                 } else {
                     let tid = caller.tower_id.as_deref().expect("controller has tower_id");
-                    Some(tower_places(conn, tid)?)
+                    Some(tower_place(conn, tid)?.into_iter().collect())
                 }
             }
             TokenRole::Human => match &tower_param {
                 Some(tid) => {
-                    let tp = tower_places(conn, tid)?;
-                    if tp.is_empty() {
+                    let Some(tp) = tower_place(conn, tid)? else {
+                        return Ok(Vec::new());
+                    };
+                    if !places_param.is_empty() && !places_param.iter().any(|p| p == &tp) {
                         return Ok(Vec::new());
                     }
-                    if !places_param.is_empty() {
-                        let filtered: Vec<String> = places_param
-                            .into_iter()
-                            .filter(|p| tp.iter().any(|t| t == p))
-                            .collect();
-                        if filtered.is_empty() {
-                            return Ok(Vec::new());
-                        }
-                        Some(filtered)
-                    } else {
-                        Some(tp)
-                    }
+                    Some(vec![tp])
                 }
                 None if !places_param.is_empty() => Some(places_param),
                 None => None,
@@ -973,8 +866,8 @@ pub fn list_ticket_places(
             }
             TokenRole::Controller => {
                 let tid = caller.tower_id.as_deref().expect("controller has tower_id");
-                let allowed = tower_places(conn, tid)?;
-                places.retain(|p| allowed.iter().any(|a| a == &p.key));
+                let own = tower_place(conn, tid)?;
+                places.retain(|p| own.as_deref() == Some(p.key.as_str()));
             }
             TokenRole::Human => {}
         }

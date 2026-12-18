@@ -160,9 +160,9 @@ fn event_visible_with_store(
     if id.role == TokenRole::Controller
         && let Some(tid) = id.tower_id.as_deref()
         && let Ok(Some(place_key)) = crate::tickets::ticket_place_for_event(store, ev)
-        && let Ok(places) = store.with_conn(|conn| crate::tickets::tower_places(conn, tid))
+        && let Ok(Some(own_place)) = store.with_conn(|conn| crate::tickets::tower_place(conn, tid))
     {
-        return places.iter().any(|p| p == &place_key);
+        return own_place == place_key;
     }
     false
 }

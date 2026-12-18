@@ -94,19 +94,6 @@ async function mkTower(url: string, humanToken: string, id: string, place_key: s
 	expect(r.status).toBe(201);
 }
 
-async function mkFlight(url: string, humanToken: string, towerId: string, flightId: string, repoKey: string, terminal: string) {
-	const r = await api(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(humanToken), {
-		id: flightId,
-		title: `Flight ${flightId}`,
-		charter: "Work",
-		repo: { key: repoKey, label: repoKey, main: `/tmp/${repoKey}` },
-		terminal,
-		launched: Date.now(),
-		copy: { path: `/tmp/wt/${flightId}`, branch: `feat/${flightId}`, base: "main" },
-	});
-	expect(r.status).toBe(200);
-}
-
 async function mintToken(
 	url: string,
 	humanToken: string,
@@ -167,137 +154,107 @@ async function openSse(url: string, tok: string, query = "") {
 	return { nextEvent, close: () => ac.abort() };
 }
 
-describe("multi-place towers, flight-scoped pilots, and shared-place isolation", () => {
-	test("controller works across places: derives tower_places (own, flights, filed, taken_from), lists explicit place, and release-all covers all places", async () => {
+describe("single-place towers, cross-place controller access, and shared-place isolation", () => {
+	test("controller defaults list, places, and labels to tower's own place, while filing, explicit ?place=, by-id actions, and release-all work across places", async () => {
 		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "t-old", "repo-main");
 		await mkTower(s.url, s.humanToken, "t1", "repo-main");
-		await mkTower(s.url, s.humanToken, "t-other", "repo-unrelated");
+		await mkTower(s.url, s.humanToken, "t-other", "repo-other");
 
-		const ctrlOld = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t-old", terminal_key: "ctrl-old" });
 		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-		const pilotSecond = await mintToken(s.url, s.humanToken, {
-			role: "pilot",
-			tower_id: "t1",
-			flight_id: "f-second",
-			terminal_key: "term-second",
-		});
+		const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
 
-		// t-old files in repo-inherited; then t1 takes up t-old's controller.
-		const tInherited = await mkTicket(s.url, ctrlOld, { place_key: "repo-inherited", title: "Inherited", labels: ["legacy"] });
-		const takeUp = await api(s.url, "/api/v1/towers/t1/controller/take-up", "POST", bearer(s.humanToken), {
-			from_tower_id: "t-old",
-		});
-		expect(takeUp.status).toBe(204);
-
-		// Register flight f-second in repo-flight, and file tickets in repo-main, repo-filed, repo-flight, and repo-unrelated.
-		await mkFlight(s.url, s.humanToken, "t1", "f-second", "repo-flight", "term-second");
 		const tMain = await mkTicket(s.url, ctrl1, { place_key: "repo-main", title: "Main", labels: ["core"] });
-		const tFiled = await mkTicket(s.url, ctrl1, { place_key: "repo-filed", title: "Filed", labels: ["extra"] });
-		const tFlight = await mkTicket(s.url, s.humanToken, { place_key: "repo-flight", title: "Flight repo", labels: ["flight-lbl"] });
-		const tUnrelated = await mkTicket(s.url, s.humanToken, { place_key: "repo-unrelated", title: "Unrelated", labels: ["other"] });
+		const tFiledElsewhere = await mkTicket(s.url, ctrl1, { place_key: "repo-filed", title: "Filed elsewhere", labels: ["extra"] });
+		const tOther = await mkTicket(s.url, s.humanToken, { place_key: "repo-other", title: "Other", labels: ["other"] });
 
-		// Default controller list returns tickets across all 4 tower_places, excluding repo-unrelated.
+		// Plain controller list, places list, and labels answer ONLY the tower's own place (repo-main).
 		const listDefault = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl1));
 		expect(listDefault.status).toBe(200);
-		expect(listDefault.body.tickets.map(t => t.ticket.id)).toEqual([tInherited.id, tMain.id, tFiled.id, tFlight.id]);
+		expect(listDefault.body.tickets.map(t => t.ticket.id)).toEqual([tMain.id]);
 
-		// Explicit ?place=repo-unrelated is allowed for controller; ?tower_id=t-other is refused with 403.
-		const listExplicit = await api<TicketListResponse>(s.url, "/api/v1/tickets?place=repo-unrelated", "GET", bearer(ctrl1));
+		const places = await api<TicketPlaceListResponse>(s.url, "/api/v1/tickets/places", "GET", bearer(ctrl1));
+		expect(places.body.places.map(p => p.key)).toEqual(["repo-main"]);
+
+		const labels = await api<LabelListResponse>(s.url, "/api/v1/labels", "GET", bearer(ctrl1));
+		expect(labels.body.labels.map(l => l.name)).toEqual(["core"]);
+
+		// Explicit ?place= is allowed on list and labels; another tower_id is refused with 403.
+		const listExplicit = await api<TicketListResponse>(s.url, "/api/v1/tickets?place=repo-filed", "GET", bearer(ctrl1));
 		expect(listExplicit.status).toBe(200);
-		expect(listExplicit.body.tickets.map(t => t.ticket.id)).toEqual([tUnrelated.id]);
+		expect(listExplicit.body.tickets.map(t => t.ticket.id)).toEqual([tFiledElsewhere.id]);
+		const labelsExplicit = await api<LabelListResponse>(s.url, "/api/v1/labels?place=repo-filed", "GET", bearer(ctrl1));
+		expect(labelsExplicit.status).toBe(200);
+		expect(labelsExplicit.body.labels.map(l => l.name)).toEqual(["extra"]);
 		expect((await api(s.url, "/api/v1/tickets?tower_id=t-other", "GET", bearer(ctrl1))).status).toBe(403);
 
-		// Human ?tower_id=t1 also resolves all 4 tower_places.
+		// Human ?tower_id=t1 resolves to t1's own place only.
 		const humanTower = await api<TicketListResponse>(s.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(s.humanToken));
-		expect(humanTower.body.tickets.map(t => t.ticket.id)).toEqual([tInherited.id, tMain.id, tFiled.id, tFlight.id]);
+		expect(humanTower.body.tickets.map(t => t.ticket.id)).toEqual([tMain.id]);
 
-		// GET /tickets/places and GET /labels default to tower_places (excluding repo-unrelated).
-		const places = await api<TicketPlaceListResponse>(s.url, "/api/v1/tickets/places", "GET", bearer(ctrl1));
-		expect(places.body.places.map(p => p.key).sort()).toEqual(["repo-filed", "repo-flight", "repo-inherited", "repo-main"]);
-		const labels = await api<LabelListResponse>(s.url, "/api/v1/labels", "GET", bearer(ctrl1));
-		expect(labels.body.labels.map(l => l.name)).toEqual(["core", "extra", "flight-lbl", "legacy"]);
-
-		// Controller can promote, assign, and release-all a ticket held by its flight in repo-flight (NOT repo-main).
-		expect((await api(s.url, `/api/v1/tickets/${tFlight.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" })).status).toBe(201);
-		expect((await api(s.url, `/api/v1/tickets/${tFlight.id}/updates`, "POST", bearer(pilotSecond), { state: "claimed", text: "on it" })).status).toBe(201);
+		// Controller can promote/assign/update tickets in any place, and release-all releases its holder across places.
+		expect((await api(s.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" })).status).toBe(201);
+		expect((await api(s.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" })).status).toBe(201);
+		expect((await api(s.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "mine" })).status).toBe(201);
 		const rel = await api<ReleaseAllTicketsResponse>(s.url, "/api/v1/tickets/release-all", "POST", bearer(ctrl1), {
-			holder: "t1/f-second@term-second",
+			holder: "t1/f1@term1",
 			reason: "flight ended",
 		});
 		expect(rel.status).toBe(200);
-		expect(rel.body.tickets.map(t => t.id)).toEqual([tFlight.id]);
+		expect(rel.body.tickets.map(t => t.id)).toEqual([tMain.id]);
 	});
 
-	test("pilot is scoped to its flight's repo (not tower's place), falls back to tower's place when no flight row exists, and reads any ticket by id", async () => {
+	test("pilot is scoped to its tower's own place for list/file/update/labels/metadata, while reading any ticket by id and filing with cross-place waits_for", async () => {
 		const s = await startServer();
 		await mkTower(s.url, s.humanToken, "t1", "repo-tower");
-		await mkFlight(s.url, s.humanToken, "t1", "f-other", "repo-second", "term-other");
 
 		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-		const pilotSecond = await mintToken(s.url, s.humanToken, {
+		const pilot1 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: "t1",
-			flight_id: "f-other",
-			terminal_key: "term-other",
-		});
-		const pilotNoFlight = await mintToken(s.url, s.humanToken, {
-			role: "pilot",
-			tower_id: "t1",
-			flight_id: "f-unregistered",
-			terminal_key: "term-fallback",
+			flight_id: "f1",
+			terminal_key: "term1",
 		});
 
 		const tTower = await mkTicket(s.url, ctrl1, { place_key: "repo-tower", title: "Tower ticket", labels: ["tw"] });
-		const tSecond = await mkTicket(s.url, ctrl1, {
-			place_key: "repo-second",
-			title: "Second repo ticket",
-			labels: ["sec"],
-			waits_for: [tTower.id],
-		});
+		const tOther = await mkTicket(s.url, ctrl1, { place_key: "repo-other", title: "Other repo ticket", labels: ["oth"] });
 		await api(s.url, `/api/v1/tickets/${tTower.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
-		await api(s.url, `/api/v1/tickets/${tSecond.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
+		await api(s.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
 
-		// pilotSecond lists, labels, files, updates, and edits labels ONLY in repo-second (refused in repo-tower!).
-		const listSecond = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(pilotSecond));
-		expect(listSecond.body.tickets.map(t => t.ticket.id)).toEqual([tSecond.id]);
-		expect((await api(s.url, "/api/v1/tickets?place=repo-tower", "GET", bearer(pilotSecond))).status).toBe(403);
-		expect((await api(s.url, "/api/v1/labels", "GET", bearer(pilotSecond))).body).toEqual({
-			labels: [expect.objectContaining({ name: "sec", open: 1 })],
+		// Pilot lists, labels, files, updates, and edits labels ONLY in repo-tower (refused in repo-other).
+		const listPilot = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(pilot1));
+		expect(listPilot.body.tickets.map(t => t.ticket.id)).toEqual([tTower.id]);
+		expect((await api(s.url, "/api/v1/tickets?place=repo-other", "GET", bearer(pilot1))).status).toBe(403);
+		expect((await api(s.url, "/api/v1/labels", "GET", bearer(pilot1))).body).toEqual({
+			labels: [expect.objectContaining({ name: "tw", open: 1 })],
 		});
-		expect((await api(s.url, "/api/v1/tickets", "POST", bearer(pilotSecond), { place_key: "repo-tower", place_label: "T", title: "No", body: "No" })).status).toBe(403);
-		// Pilot may file in its own flight's place with waits_for referencing a ticket in another place.
-		const pilotFiledCrossWait = await api<Ticket>(s.url, "/api/v1/tickets", "POST", bearer(pilotSecond), {
-			place_key: "repo-second",
-			place_label: "S",
-			title: "Yes",
+		expect((await api(s.url, "/api/v1/tickets", "POST", bearer(pilot1), { place_key: "repo-other", place_label: "O", title: "No", body: "No" })).status).toBe(403);
+		expect((await api(s.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "no" })).status).toBe(403);
+		expect((await api(s.url, `/api/v1/tickets/${tOther.id}/metadata`, "PATCH", bearer(pilot1), { labels: ["x"] })).status).toBe(403);
+		expect((await api(s.url, `/api/v1/tickets/${tTower.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "yes" })).status).toBe(201);
+
+		// Pilot may file in its own tower's place with waits_for referencing a ticket in another place, and read any ticket by id.
+		const pilotFiledCrossWait = await api<Ticket>(s.url, "/api/v1/tickets", "POST", bearer(pilot1), {
+			place_key: "repo-tower",
+			place_label: "T",
+			title: "Waits on other repo",
 			body: "Yes",
-			waits_for: [tTower.id],
+			waits_for: [tOther.id],
 		});
 		expect(pilotFiledCrossWait.status).toBe(201);
-		const pilotFiledView = await api<TicketView>(s.url, `/api/v1/tickets/${pilotFiledCrossWait.body.id}`, "GET", bearer(pilotSecond));
+		const pilotFiledView = await api<TicketView>(s.url, `/api/v1/tickets/${pilotFiledCrossWait.body.id}`, "GET", bearer(pilot1));
 		expect(pilotFiledView.status).toBe(200);
-		expect(pilotFiledView.body.waits_for.map(w => w.id)).toEqual([tTower.id]);
-		expect((await api(s.url, `/api/v1/tickets/${tTower.id}/updates`, "POST", bearer(pilotSecond), { state: "claimed", text: "no" })).status).toBe(403);
-		expect((await api(s.url, `/api/v1/tickets/${tSecond.id}/updates`, "POST", bearer(pilotSecond), { state: "claimed", text: "yes" })).status).toBe(201);
+		expect(pilotFiledView.body.waits_for.map(w => w.id)).toEqual([tOther.id]);
 
-		// Reading any ticket by id (e.g. waits_for target in repo-tower) is allowed for pilotSecond.
-		const readOther = await api<TicketView>(s.url, `/api/v1/tickets/${tTower.id}`, "GET", bearer(pilotSecond));
+		const readOther = await api<TicketView>(s.url, `/api/v1/tickets/${tOther.id}`, "GET", bearer(pilot1));
 		expect(readOther.status).toBe(200);
-		expect(readOther.body.ticket.id).toBe(tTower.id);
-
-		// pilotNoFlight (no row in flights) falls back to repo-tower.
-		const listFallback = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(pilotNoFlight));
-		expect(listFallback.body.tickets.map(t => t.ticket.id)).toEqual([tTower.id]);
+		expect(readOther.body.ticket.id).toBe(tOther.id);
 	});
 
-	test("two towers sharing a place isolate held tickets, assignments, and release-all, while SSE delivers shared-place ticket events to both towers and not a third", async () => {
+	test("two towers sharing a place isolate held tickets, assignments, and release-all, while SSE delivers all 4 ticket event types to both towers and not a third", async () => {
 		const s = await startServer();
 		await mkTower(s.url, s.humanToken, "t1", "repo-shared");
-		await mkTower(s.url, s.humanToken, "t2", "repo-t2");
+		await mkTower(s.url, s.humanToken, "t2", "repo-shared");
 		await mkTower(s.url, s.humanToken, "t3", "repo-t3");
-		await mkFlight(s.url, s.humanToken, "t1", "f1", "repo-shared", "term1");
-		await mkFlight(s.url, s.humanToken, "t2", "f2", "repo-shared", "term2");
 
 		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
 		const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
@@ -305,23 +262,39 @@ describe("multi-place towers, flight-scoped pilots, and shared-place isolation",
 		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f2", terminal_key: "term2" });
 		const ctrl3 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
 
-		// Subscribe with explicit ?tower_id=t2 to verify non-human callers still receive shared-place events stamped with t1.
+		// Subscribe with explicit ?tower_id=t2 so non-human ?tower_id filtering is also exercised.
 		const sse2 = await openSse(s.url, ctrl2, "?tower_id=t2");
 		const sse3 = await openSse(s.url, ctrl3, "?tower_id=t3");
 		try {
-			// Tower 1 files in repo-shared -> Tower 2 (whose flight f2 is in repo-shared) sees the SSE event; Tower 3 does not.
+			// 1. ticket_created reaches t2 (same own place), never t3.
 			const shared = await mkTicket(s.url, ctrl1, { place_key: "repo-shared", title: "Shared work" });
-			const ev2 = await sse2.nextEvent();
-			expect(ev2).not.toBeNull();
-			expect(ev2!.type).toBe("ticket_created");
-			const ev3 = await sse3.nextEvent(250);
-			expect(ev3).toBeNull();
+			const evCreated = await sse2.nextEvent();
+			expect(evCreated?.type).toBe("ticket_created");
 
-			// Tower 1 promotes and Pilot 1 claims it.
+			// 2. ticket_updated reaches t2 (promote + claim).
 			await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
+			const evReady = await sse2.nextEvent();
+			expect(evReady?.type).toBe("ticket_updated");
 			await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "t1 working" });
+			const evClaimed = await sse2.nextEvent();
+			expect(evClaimed?.type).toBe("ticket_updated");
 
-			// Tower 2 (controller and pilot) cannot claim, write same-state, block, mark done, release, or release-all Tower 1's held ticket.
+			// 3. ticket_metadata_updated reaches t2.
+			expect((await api(s.url, `/api/v1/tickets/${shared.id}/metadata`, "PATCH", bearer(ctrl1), { labels: ["shared"] })).status).toBe(200);
+			const evMeta = await sse2.nextEvent();
+			expect(evMeta?.type).toBe("ticket_metadata_updated");
+
+			// 4. ticket_assigned reaches t2.
+			const unheld = await mkTicket(s.url, ctrl1, { place_key: "repo-shared", title: "Unheld" });
+			expect((await sse2.nextEvent())?.type).toBe("ticket_created");
+			expect((await api(s.url, `/api/v1/tickets/${unheld.id}/assignment`, "PUT", bearer(ctrl1), { terminal_key: "term1" })).status).toBe(200);
+			const evAssigned = await sse2.nextEvent();
+			expect(evAssigned?.type).toBe("ticket_assigned");
+
+			// Tower 3 (different own place) received none of the shared-place events.
+			expect(await sse3.nextEvent(250)).toBeNull();
+
+			// Between-tower guards: t2 cannot claim, write same-state, block, mark done, release, close, or release-all t1's held ticket.
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot2), { state: "claimed", text: "steal" })).status).toBe(403);
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "claimed", text: "intrude" })).status).toBe(403);
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot2), { state: "blocked", text: "no" })).status).toBe(403);
@@ -329,19 +302,18 @@ describe("multi-place towers, flight-scoped pilots, and shared-place isolation",
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "ready", text: "release" })).status).toBe(409);
 			expect((await api(s.url, "/api/v1/tickets/release-all", "POST", bearer(ctrl2), { holder: "t1/f1@term1", reason: "no" })).status).toBe(403);
 
-			// Tower 2 cannot overwrite Tower 1's holder on PUT /assignment (even passing seen_holder) and cannot assign to Tower 1's terminal.
+			// t2 cannot overwrite t1's holder on PUT /assignment (even with seen_holder) and cannot assign to t1's terminal.
 			const badAssignHolder = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(ctrl2), {
 				terminal_key: "term2",
 				seen_holder: "t1/f1@term1",
 			});
 			expect(badAssignHolder.status).toBe(403);
-			const unheld = await mkTicket(s.url, ctrl1, { place_key: "repo-shared", title: "Unheld" });
 			const badAssignTerm = await api(s.url, `/api/v1/tickets/${unheld.id}/assignment`, "PUT", bearer(ctrl2), {
 				terminal_key: "term1",
 			});
 			expect(badAssignTerm.status).toBe(403);
 
-			// Blocked→Blocked, Done→Done, and Done→Closed by Tower 2's controller on Tower 1's flight's ticket are all refused (403).
+			// Blocked→Blocked, Done→Done, and Done→Closed by t2's controller on t1's flight's ticket are all refused (403).
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "blocked", text: "waiting" })).status).toBe(201);
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "blocked", text: "ctrl2 note" })).status).toBe(403);
 			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "done", text: "finished" })).status).toBe(201);

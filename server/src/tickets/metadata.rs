@@ -9,7 +9,7 @@ use crate::tickets::contract::{
 use crate::tickets::store::{
     CallerScope, build_ticket_view, check_place_access, event_tower_for_place, fetch_stored_ticket,
     holder_belongs_to_other_tower, labels_of, require_ticket, set_labels_tx, set_waits_tx,
-    tower_places, validate_waits_for,
+    tower_place, validate_waits_for,
 };
 use crate::tickets::text::{
     MAX_ASSIGN_TEXT_LEN, colour_to_str, normalize_label_single, normalize_labels, str_to_colour,
@@ -456,59 +456,39 @@ pub fn list_labels(
         ));
     }
     store.with_conn(|conn| {
-        let allowed_places: Option<Vec<String>> = match caller.role {
-            TokenRole::Pilot => caller.place_key.clone().map(|p| vec![p]),
-            TokenRole::Controller => {
-                if let Some(p) = place_param {
-                    Some(vec![p])
-                } else {
+        let allowed_place: Option<String> = match caller.role {
+            TokenRole::Pilot => caller.place_key.clone(),
+            TokenRole::Controller => match place_param {
+                Some(p) => Some(p),
+                None => {
                     let tid = caller.tower_id.as_deref().expect("controller has tower_id");
-                    Some(tower_places(conn, tid)?)
+                    tower_place(conn, tid)?
                 }
-            }
-            TokenRole::Human => place_param.map(|p| vec![p]),
+            },
+            TokenRole::Human => place_param,
         };
         let mut stmt = conn
             .prepare(
-                "SELECT l.name, l.colour, t.place_key
+                "SELECT l.name, l.colour, COUNT(*) AS open
                  FROM labels l
                  JOIN ticket_labels g ON g.label = l.name
                  JOIN tickets t ON t.id = g.ticket_id
                  WHERE t.state <> 'closed'
+                   AND (?1 IS NULL OR t.place_key = ?1)
+                 GROUP BY l.name
                  ORDER BY l.name ASC",
             )
             .map_err(internal)?;
-        let mut counts: std::collections::BTreeMap<String, (LabelColour, i64)> =
-            std::collections::BTreeMap::new();
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    str_to_colour(&r.get::<_, String>(1)?)?,
-                    r.get::<_, String>(2)?,
-                ))
+        stmt.query_map(params![allowed_place], |r| {
+            Ok(LabelInUse {
+                name: LabelName(r.get(0)?),
+                colour: str_to_colour(&r.get::<_, String>(1)?)?,
+                open: r.get(2)?,
             })
-            .map_err(internal)?;
-        for row in rows {
-            let (name, colour, place_key) = row.map_err(internal)?;
-            if allowed_places
-                .as_ref()
-                .is_none_or(|ps| ps.iter().any(|p| p == &place_key))
-            {
-                counts
-                    .entry(name)
-                    .and_modify(|e| e.1 += 1)
-                    .or_insert((colour, 1));
-            }
-        }
-        Ok(counts
-            .into_iter()
-            .map(|(name, (colour, open))| LabelInUse {
-                name: LabelName(name),
-                colour,
-                open,
-            })
-            .collect())
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
     })
 }
 
