@@ -236,6 +236,11 @@ impl Store {
             taken_from: None,
             reports_enabled: false,
             created_at: at,
+            label: None,
+            folder: None,
+            space_folder: None,
+            repo: None,
+            controller: None,
         };
         let mut conn = self
             .conn
@@ -375,12 +380,17 @@ fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         taken_from: r.get(5)?,
         reports_enabled: r.get::<_, i64>(6)? != 0,
         created_at: r.get(7)?,
+        label: None,
+        folder: None,
+        space_folder: None,
+        repo: None,
+        controller: None,
     })
 }
 
 fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServerEvent> {
     let payload: String = r.get(4)?;
-    serde_json::from_str(&payload).map_err(|e| {
+    crate::contract::parse_server_event(&payload).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
     })
 }
