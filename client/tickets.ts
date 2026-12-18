@@ -36,7 +36,7 @@ export interface TicketsClient {
 	get(ticketId: number): Promise<TicketView>;
 	postUpdate(ticketId: number, req: PostTicketUpdateRequest): Promise<PostTicketUpdateResponse>;
 	updateMetadata(ticketId: number, req: TicketMetadataUpdateRequest): Promise<TicketView>;
-	assign(ticketId: number, req: AssignTicketRequest, opts?: { wait?: boolean }): Promise<AssignTicketResponse>;
+	assign(ticketId: number, req: AssignTicketRequest, opts?: { wait?: boolean; signal?: AbortSignal }): Promise<AssignTicketResponse>;
 	withdrawAssignment(ticketId: number): Promise<Ticket>;
 	releaseAll(req: ReleaseAllTicketsRequest): Promise<Ticket[]>;
 	listPlaces(filedBy?: string): Promise<TicketPlace[]>;
@@ -97,6 +97,7 @@ export function createTicketsClient(http: HttpClient): TicketsClient {
 				path: `/api/v1/tickets/${encodeSegment(ticketId)}/assignment`,
 				query: { wait: opts?.wait },
 				body: req,
+				signal: opts?.signal,
 				errorClass: TicketError,
 			});
 		},

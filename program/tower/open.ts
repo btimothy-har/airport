@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type Context, appJson, hcJson } from "../../core/host/run.ts";
-import { AirportError, load, paths } from "../../core/store/store.ts";
+import { AirportError } from "../../core/store/store.ts";
+import { openProgramStore } from "../store.ts";
 import { CHOOSERS } from "./choosers.ts";
 import { giveTower } from "./give-tower.ts";
 import type { AppSpace, Interactive } from "./types.ts";
@@ -114,7 +115,12 @@ export async function choose(ctx: Context, name: string | undefined, cwd: string
 		return await giveTower(ctx, false, async () => (made = (await appJson<{ space: string }>(ctx.run, ["do", "space.new", JSON.stringify({ folder })])).space));
 	} catch (error) {
 		if (made === undefined || !(error instanceof AirportError)) throw error;
-		const layout = load(paths(ctx.home, made))?.controller ? "made with an incomplete tower layout" : "made without its tower";
-		throw new AirportError(`${error.message}; the workspace ${made} was ${layout}: run airport open tower in it`);
+		const store = openProgramStore(ctx);
+		try {
+			const layout = (await store.loadTower(made))?.controller ? "made with an incomplete tower layout" : "made without its tower";
+			throw new AirportError(`${error.message}; the workspace ${made} was ${layout}: run airport open tower in it`);
+		} finally {
+			store.dispose();
+		}
 	}
 }

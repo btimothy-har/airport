@@ -130,11 +130,12 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 		const root = path.join(source, folder);
 		for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
 			const file = path.join(folder, path.relative(root, path.join(entry.parentPath, entry.name)));
-			if (entry.isFile() && !file.split(path.sep).includes("tests") && wanted(file)) copy(path.join(source, file), path.join(program, path.dirname(file)));
+			const parts = file.split(path.sep);
+			if (entry.isFile() && !parts.includes("tests") && !parts.includes("node_modules") && wanted(file)) copy(path.join(source, file), path.join(program, path.dirname(file)));
 		}
 	};
 	// The program: its `.ts` files (the compiled program's entry and its macros are the program itself, not files it runs) and the controller's start script. The omp side, the flight plan engine with its kinds too, which a flight loads with `--extension`.
-	for (const folder of ["core", "program"]) copyTree(folder, file => file !== path.join("program", "cli", "binary.ts") && file !== path.join("program", "install", "payload.ts") && (isProgram(path.basename(file)) || file === path.join("program", "tower", "controller.sh")));
+	for (const folder of ["client", "core", "program"]) copyTree(folder, file => file !== path.join("program", "cli", "binary.ts") && file !== path.join("program", "install", "payload.ts") && (isProgram(path.basename(file)) || file === path.join("program", "tower", "controller.sh")));
 	copyTree("omp-session", () => true);
 	// The folders omp reads as plugin roots (`--plugin-dir`), every file in each at the same paths: `prompts/commands/` (skills and commands for controllers alone) and `prompts/` itself, whose `agents/` and `skills/` both roles load.
 	for (const folder of ["commands", "agents", "skills"]) copyTree(path.join("prompts", folder), () => true);

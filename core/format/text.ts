@@ -80,7 +80,7 @@ export function flightCharter(flight: Flight, launch: Launch): string {
 	return `${restart === "" ? "" : `${restart}\n\n`}# Assigned scope: ${flight.title}\n\n${flight.charter}`;
 }
 
-export interface FlightView { flight: Flight; session: "starting" | "live" | "ended" | "unknown"; activity: string | null; worktree?: string; omp?: string; sessionFile?: string; condition?: Condition; plan?: string; planHolds?: number; holds: { id: number; state: "claimed" | "done" }[]; given: number[] } // plan: the flight plan's line (`planLine`), read from the store; planHolds: the plan's hold count while it is held; given: assigned to its current session and not claimed yet
+export interface FlightView { flight: Flight; session: "starting" | "live" | "ended" | "unknown"; activity: string | null; worktree?: string; omp?: string; sessionFile?: string; condition?: Condition; plan?: string; planHolds?: number; holds: { id: number; state: "claimed" | "blocked" | "done" }[]; given: number[] } // plan: the flight plan's line (`planLine`), read from the store; planHolds: the plan's hold count while it is held; given: assigned to its current session and not claimed yet
 export interface QueueView { label: string; ready: number[]; fresh: number[]; done: { id: number; flight: string }[] } // fresh: the `new` tickets
 export interface StatusView { label: string; version: string; flights: FlightView[]; queues: QueueView[]; unreadable: boolean } // unreadable: the terminal list could not be read
 
@@ -194,7 +194,7 @@ export interface ListingView { label: string; space: string; repos: { label: str
 
 const SECTIONS: { head: string; states: readonly TicketState[] }[] = [
 	{ head: "ready, in queue order:", states: ["ready"] },
-	{ head: "claimed and done:", states: ["claimed", "done"] },
+	{ head: "claimed and done:", states: ["claimed", "blocked", "done"] },
 	{ head: "new:", states: ["new"] },
 	{ head: "closed:", states: ["closed"] },
 ];
@@ -214,7 +214,7 @@ export function labelsText(labels: Label[]): string {
 }
 
 function listingLine(ticket: ListedTicket, indent: number, showParent: boolean, space: string, flights: readonly TitledFlight[]): string {
-	const word = ticket.state === "closed" ? ticket.closedAs : ticket.state === "claimed" || ticket.state === "done" ? ticket.state : null;
+	const word = ticket.state === "closed" ? ticket.closedAs : ticket.state === "claimed" || ticket.state === "blocked" || ticket.state === "done" ? ticket.state : null;
 	const facts: string[] = [];
 	if (showParent && ticket.parent !== undefined) facts.push(`under #${ticket.parent}`);
 	if (ticket.labels) facts.push(labelsText(ticket.labels));
