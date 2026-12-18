@@ -1,6 +1,6 @@
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::routes::{AppState, map_store_error};
+use crate::routes::{AppState, map_err};
 use crate::scratchpad::contract::{
     CreateScratchpadEntryRequest, StrikeScratchpadEntryRequest, TakeUpScratchpadRequest,
 };
@@ -132,7 +132,7 @@ async fn list_scratchpad(
 
     match result {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -151,7 +151,7 @@ async fn create_scratchpad_entry(
     };
     match store::create_entry(&state.store, &state.events_tx, &tower_id, req) {
         Ok(entry) => (StatusCode::CREATED, Json(entry)).into_response(),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -191,7 +191,7 @@ async fn strike_scratchpad_entry(
             "not_found",
             format!("no entry S{entry_id}"),
         ),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }
 
@@ -215,6 +215,6 @@ async fn take_up_scratchpad(
         &req.from_tower_id,
     ) {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
-        Err(e) => map_store_error(e),
+        Err(e) => map_err(e),
     }
 }

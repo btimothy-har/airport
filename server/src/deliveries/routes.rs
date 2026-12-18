@@ -26,13 +26,7 @@ const MAX_WAIT_TTL_MS: i64 = 60_000;
 const MAX_GRACE_MS: i64 = 5_000;
 
 fn map_store_err(err: StoreError) -> Response {
-    match err {
-        StoreError::BadRequest(m) => api_error(StatusCode::BAD_REQUEST, "bad_request", m),
-        StoreError::Conflict(m) => api_error(StatusCode::CONFLICT, "conflict", m),
-        StoreError::Internal(m) => {
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", m)
-        }
-    }
+    crate::routes::map_err(err)
 }
 
 fn bad_request(msg: &str) -> Response {
