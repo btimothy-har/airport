@@ -8,7 +8,7 @@ import { buildText, readBuild } from "../../core/host/build.ts";
 import { spawnRun } from "../../core/host/run.ts";
 import { type Tower, AirportError, reposOf } from "../../core/store/store.ts";
 import { sessionName } from "../../core/store/tickets/names.ts";
-import { OPEN_STATES, TicketError, type TicketState } from "../../core/store/tickets/types.ts";
+import { TicketError } from "../../core/store/tickets/types.ts";
 import type { Known } from "../reporter/publish.ts";
 import { type RawReport, REPORT_REPO } from "../reporter/reporter.ts";
 import { type AirportSession } from "./session.ts";
@@ -47,15 +47,13 @@ export function registerReportTool(s: AirportSession): void {
 		const titles = tower?.flights.map(flight => flight.title) ?? [];
 		const sessions = [sessionId];
 		try {
-			// Without a readable tower a controller still knows the places it filed into. A flight knows its own place and, since
-			// flights of other places message it, every place of its tower.
+			// Without a readable tower a controller still knows the places it filed into. In local mode a flight knows every place
+			// of its tower; in server mode the server limits pilot ticket listings to the pilot's own place.
 			const own = { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
 			const places = controller ? (tower ? reposOf(tower, await store.placesFiledBy(space, self)) : await store.placesFiledBy(space, self)) : [own, ...(tower ? reposOf(tower) : [])];
 			labels.push(...places.map(place => place.label));
 			const ticketPlaces = !controller && store.mode === "server" ? [own.key] : places.map(place => place.key);
-			const states: readonly TicketState[] = store.mode === "server" ? [...OPEN_STATES, "blocked", "closed"] : [...OPEN_STATES, "closed"];
-			titles.push(...(await store.listTickets(space, ticketPlaces, states)).map(found => found.title));
-			// `flight status` shows each flight's omp session id.
+			titles.push(...(await store.listTickets(space, ticketPlaces)).map(found => found.title));
 			for (const flight of tower?.flights ?? []) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
 		} catch (error) {
 			// In server mode fail closed rather than posting a public issue without ticket-title scrubbing.
@@ -123,8 +121,8 @@ export function registerReportTool(s: AirportSession): void {
 		try {
 			tower = await store.loadTower(space);
 		} catch (error) {
-			// A report may be about the unreadable store itself.
-			if (!(error instanceof AirportError)) throw error;
+			// In server mode fail closed rather than posting a public issue without tower/flight-title scrubbing.
+			if (!(error instanceof AirportError) || store.mode === "server") throw error;
 		}
 		const version = await spawnRun(["omp", "--version"]);
 		const place = controller ? (tower ? (tower.repo ? "a repository" : "a folder") : "unknown") : "a repository";

@@ -11,12 +11,12 @@ description: "How a pilot works and the airport it works in: the tower and its t
 - The tools' own descriptions and answers hold the details.
 
 # When a ticket tracks the work
-- Claim it with `ticket claim` when you start, not before: claiming says you are working on it now. Read it first, and when a claim is refused, do not work on it: tell the controller and wait.
+- Claim it with `ticket claim` when you start, not before: claiming says you are working on it now. Read it first, claim only a ticket the controller assigned you or a related one no other flight was assigned, and when a claim is refused, do not work on it: tell the controller and wait.
 - A note is what another session needs to take the work up: what you decided and why, and where it stands. Your first note records your branch. The status of the moment, and what the ticket or GitHub already show, are no notes.
 - A `ticket note` tells the controller nothing: a change of scope, or a decision others build on, is a note and a message. `ticket block`, `ticket done` and `ticket release` tell the controller.
-- The ticket says where your part ends. Stop there and report `done` once, with what was done, how you checked it, the pull request, your decisions, the tickets you filed, and each review finding with what became of it. Reporting `done` ends your hold on the ticket; a push after `done` is a message to the controller.
+- The ticket says where your part ends. Stop there and report `done` once, with what was done, how you checked it, the pull request, your decisions, the tickets you filed, and each review finding with what became of it. Reporting `done` ends your hold on the ticket and you write nothing more on it (no note); a push or further update after `done` is a message to the controller.
 - A ticket that comes back is assigned again and claimed again, by whoever it is given to: same branch and pull request when continuing that work, `done` again with the new head.
-- When work stops and needs someone, mark the ticket `blocked` with `ticket block` and say what blocks it; claim it again when unblocked. With several tickets, keep the order the controller gave, and let one go with `ticket release` when the controller asks, or when it is not your scope.
+- When work stops and needs someone, mark the ticket `blocked` with `ticket block` (keeping your hold) and say what blocks it; claim it again when unblocked. With several tickets, keep the order the controller gave, and let one go with `ticket release` when the controller asks, or when it is not your scope.
 
 # Branches
 - Work on the branch the work names. When it names none, cut one from the default branch. When it names one to start from, cut yours from that, and your pull request goes against it.

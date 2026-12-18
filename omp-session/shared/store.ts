@@ -96,7 +96,7 @@ export interface SessionStore {
 	ackDelivery(deliveryId: number, mode: AckMode): Promise<Delivery>;
 	subscribeDeliveries(towerId: string, options: DeliveryStreamOptions): Promise<EventStream>;
 
-	// Tickets (`now`, `by`, and `explicitBranch` are local-store only; the server derives actor from the token and stamps times itself)
+	// Tickets (`now` and `by` are local-store only; `explicitBranch` is read by both backends; `text` on claim/ready/close is recorded only in server mode; `blockTicket` refuses in local mode; `readyTickets`'s `repo` is local-only)
 	listTickets(space: string, repos: string[], states?: readonly TicketState[]): Promise<ListedTicket[]>;
 	getTicket(space: string, id: number): Promise<TicketDetail>;
 	fileTicket(space: string, input: FileTicketInput, now: number): Promise<Ticket>;

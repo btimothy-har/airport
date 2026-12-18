@@ -29,25 +29,18 @@ function sessionTicketError(error: unknown): never {
 	if (error instanceof ClientError) throw new TicketError(fixedServerErrorMessage(error));
 	throw error;
 }
-
 /** Runs one server call per ticket in order; when a later ticket fails, names which earlier ones succeeded. */
 async function runBatch<T>(ids: readonly number[], act: (id: number, index: number) => Promise<T>): Promise<T[]> {
 	const results: T[] = [];
-	const succeeded: number[] = [];
 	for (let i = 0; i < ids.length; i++) {
 		const id = ids[i];
 		try {
 			results.push(await act(id, i));
-			succeeded.push(id);
 		} catch (error) {
-			if (error instanceof ClientError) {
-				const msg = fixedServerErrorMessage(error);
-				if (succeeded.length > 0) {
-					throw new TicketError(`${msg} (succeeded: ${succeeded.map(n => `#${n}`).join(", ")}; failed at #${id})`);
-				}
-				throw new TicketError(msg);
+			if (error instanceof ClientError && i > 0) {
+				throw new TicketError(`${fixedServerErrorMessage(error)} (succeeded: ${ids.slice(0, i).map(n => `#${n}`).join(", ")}; failed at #${id})`);
 			}
-			throw error;
+			sessionTicketError(error);
 		}
 	}
 	return results;
@@ -118,10 +111,26 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async noteTicket(_space, id, _by, text, _now, branch, explicitBranch) {
+		async noteTicket(_space, id, by, text, _now, branch, explicitBranch) {
 			try {
 				const current = await client.tickets.get(id);
-				const sendBranch = explicitBranch ? branch : current.ticket.branch ? undefined : branch;
+				let lastClaimIdx = -1;
+				let prevState: string | undefined;
+				let holder: string | undefined;
+				for (let i = 0; i < current.updates.length; i++) {
+					const u = current.updates[i];
+					const admin = u.author === "human" || u.author.startsWith("controller:");
+					if (u.state === "claimed" && (prevState !== "claimed" || (!admin && holder !== u.author))) {
+						lastClaimIdx = i;
+						holder = u.author;
+					}
+					prevState = u.state;
+				}
+				const firstNoteAfterClaim =
+					lastClaimIdx >= 0 &&
+					current.updates[lastClaimIdx].author === by &&
+					!current.updates.slice(lastClaimIdx + 1).some(u => u.author === by);
+				const sendBranch = explicitBranch || firstNoteAfterClaim || !current.ticket.branch ? branch : undefined;
 				const res = await client.tickets.postUpdate(id, {
 					state: current.ticket.state,
 					text,
@@ -197,13 +206,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 
 		async afterTicket(_space, id, after) {
 			try {
-				const view = await client.tickets.updateMetadata(id, { waits_for: after });
-				return view.waits_for.map(w => ({
-					id: w.id,
-					state: w.state,
-					title: w.title,
-					closedAs: w.closed_as ?? null,
-				}));
+				return toTicketView(await client.tickets.updateMetadata(id, { waits_for: after })).after;
 			} catch (error) {
 				sessionTicketError(error);
 			}
@@ -241,7 +244,6 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 
 		async labelsInUse(_space, repos) {
 			const unique = [...new Set(repos)];
-			if (unique.length === 0) return [];
 			try {
 				const counts = new Map<string, LabelInUse>();
 				for (const place of unique) {

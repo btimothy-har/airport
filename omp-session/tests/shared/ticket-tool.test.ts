@@ -422,6 +422,14 @@ describe("ticket: a flight's operations", () => {
 		expect(flight.tickets.get(id)).not.toHaveProperty("parent");
 		expect(flight.tickets.get(id).after).toEqual([]);
 	});
+
+	test("a flight's block op is refused in local mode", async () => {
+		const rig = await boot(FLIGHT_ENV);
+		const id = claimed(rig.tickets);
+		expect(await rig.run("ticket", { op: "block", ticket: id, text: "waiting on review" })).toEqual(refused("block is only available in server mode"));
+		expect(await rig.run("ticket", { op: "block", ticket: id, text: "" })).toEqual(refused("block needs ticket, text"));
+		expect(rig.tickets.get(id).state).toBe("claimed");
+	});
 });
 
 describe("ticket: the controller's operations", () => {
@@ -803,13 +811,5 @@ describe("ticket: the controller's operations", () => {
 		expect(controller.tickets.get(id)).toMatchObject({ state: "new", holder: null, pull: null });
 		expect(controller.tickets.get(id).log.map(entry => entry.kind)).toEqual(["filed"]);
 		expect(controller.tickets.get(id).notes).toEqual([]);
-	});
-
-	test("a flight's block op is refused in local mode", async () => {
-		const rig = await boot(FLIGHT_ENV);
-		const id = claimed(rig.tickets);
-		expect(await rig.run("ticket", { op: "block", ticket: id, text: "waiting on review" })).toEqual(refused("block is only available in server mode"));
-		expect(await rig.run("ticket", { op: "block", ticket: id, text: "" })).toEqual(refused("block needs ticket, text"));
-		expect(rig.tickets.get(id).state).toBe("claimed");
 	});
 });

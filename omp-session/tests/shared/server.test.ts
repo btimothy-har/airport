@@ -12,7 +12,7 @@ import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../co
 import { wakeFolder } from "../../../core/store/deliveries.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
-import { gitSandbox } from "../../../testing/world.ts";
+import { git, gitSandbox } from "../../../testing/world.ts";
 import { timedFetch } from "../../shared/server/index.ts";
 import { localSessionStore, openSessionStore } from "../../shared/store.ts";
 
@@ -34,6 +34,7 @@ const {
 	CONTROLLER_MD,
 	CREATED,
 	FLIGHT_ENV,
+	makeRepo,
 	OPAQUE_ZOD,
 	PULL,
 	refused,
@@ -109,7 +110,7 @@ describe("omp-session server mode", () => {
 		expect(controller.active).not.toContain("report");
 	});
 
-	test("controller report in server mode scrubs open and blocked ticket titles from the server", async () => {
+	test("controller report in server mode scrubs ticket titles listed from the server", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
 		expect(await controller.run("ticket", { op: "file", title: "SecretControllerTitle", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
@@ -145,6 +146,13 @@ describe("omp-session server mode", () => {
 		expect(await flight.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
 		expect(flight.ghBody()).toContain("<title>");
 		expect(flight.ghBody()).not.toContain("SecretFlightBlockedTitle");
+	});
+
+	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
+		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.key, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
+		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
+		expect(await flight.run("report", REPORT)).toEqual(refused("the airport server refused this action"));
+		expect(flight.ghCalls()).toEqual([]);
 	});
 
 	test("flight sessions register, place, and identify themselves on the server, and sessionRow matches exact key", async () => {
@@ -480,112 +488,165 @@ describe("omp-session server mode", () => {
 		);
 	});
 
-	test("controller ticket operations work end to end against the server: file, ready, list, read, note, under, after, label, colour, and close", async () => {
+	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
+		await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
+			id: "b",
+			title: "Second place flight",
+			charter: "Work in bravo",
+			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
+			terminal: "t9",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
+		});
+		await controller.server!.admin.tickets.create({
+			place_key: BRAVO.key,
+			place_label: BRAVO.label,
+			title: "Bravo task",
+			body: "Other repo",
+			labels: ["area-one"],
+		});
 
 		expect(await controller.run("ticket", { op: "file", title: "Parent epic", text: "Goal", labels: ["Area-One"] })).toEqual({
-			text: "filed #1, with 1 label",
+			text: "filed #2, with 1 label",
 		});
-		expect(await controller.run("ticket", { op: "file", title: "First task", text: "Do first", parent: 1 })).toEqual({
-			text: "filed #2 under #1",
+		expect(await controller.run("ticket", { op: "file", title: "Earlier ready", text: "Baseline" })).toEqual({
+			text: "filed #3",
 		});
-		expect(await controller.run("ticket", { op: "file", title: "Second task", text: "Do second", after: [2] })).toEqual({
-			text: "filed #3, waiting for #2",
+		expect(await controller.run("ticket", { op: "file", title: "First task", text: "Do first", parent: 2 })).toEqual({
+			text: "filed #4 under #2",
+		});
+		expect(await controller.run("ticket", { op: "file", title: "Second task", text: "Do second", after: [4] })).toEqual({
+			text: "filed #5, waiting for #4",
 		});
 
-		expect(await controller.run("ticket", { op: "ready", tickets: [3, 2], text: "queued together" })).toEqual({
-			text: "ready, in this order: #3, #2",
+		// #3 is readied first; readying [5, 4] puts them at the top of the queue in that exact order: #5, #4, #3.
+		expect(await controller.run("ticket", { op: "ready", ticket: 3 })).toEqual({ text: "ready, in this order: #3" });
+		expect(await controller.run("ticket", { op: "ready", tickets: [5, 4], text: "queued together" })).toEqual({
+			text: "ready, in this order: #5, #4",
 		});
-		const listed = await controller.run("ticket", { op: "list" });
-		expect(listed.isError).toBeUndefined();
-		expect(listed.text.indexOf("#3 [ready] Second task")).toBeLessThan(listed.text.indexOf("#2 [ready] First task"));
-		expect(listed.text).toContain("Labels in use: area-one (");
+		const readyList = await controller.run("ticket", { op: "list", state: "ready" });
+		expect(readyList.isError).toBeUndefined();
+		expect(readyList.text.indexOf("#5 [ready] Second task")).toBeLessThan(readyList.text.indexOf("#4 [ready] First task"));
+		expect(readyList.text.indexOf("#4 [ready] First task")).toBeLessThan(readyList.text.indexOf("#3 [ready] Earlier ready"));
+		// Multi-place labelsInUse merges open counts across ALPHA (#2) and BRAVO (#1).
+		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 2 open\)/);
 
-		expect(await controller.run("ticket", { op: "under", tickets: [3], parent: 1 })).toEqual({ text: "#3 is under #1" });
-		expect(await controller.run("ticket", { op: "under", tickets: [3] })).toEqual({ text: "#3 has no parent now" });
-		expect(await controller.run("ticket", { op: "after", ticket: 3, after: [] })).toEqual({ text: "#3 waits for no ticket now" });
-		expect(await controller.run("ticket", { op: "label", ticket: 3, labels: ["bug", "area-one"] })).toEqual({
-			text: "#3 has 2 labels now: `ticket read` shows them",
+		expect(await controller.run("ticket", { op: "under", tickets: [5], parent: 2 })).toEqual({ text: "#5 is under #2" });
+		expect((await controller.run("ticket", { op: "read", ticket: 5 })).text).toContain("under #2: Parent epic");
+		expect(await controller.run("ticket", { op: "under", tickets: [5] })).toEqual({ text: "#5 has no parent now" });
+		expect((await controller.run("ticket", { op: "read", ticket: 5 })).text).not.toContain("under #2:");
+
+		expect(await controller.run("ticket", { op: "after", ticket: 5, after: [] })).toEqual({ text: "#5 waits for no ticket now" });
+		expect(await controller.run("ticket", { op: "label", ticket: 5, labels: ["bug", "area-one"] })).toEqual({
+			text: "#5 has 2 labels now: `ticket read` shows them",
 		});
 		expect(await controller.run("ticket", { op: "colour", label: "bug", colour: "red" })).toEqual({
 			text: "the label is red now",
 		});
-		expect(await controller.run("ticket", { op: "note", ticket: 3, text: "controller update" })).toEqual({
-			text: "noted on #3",
+		expect(await controller.run("ticket", { op: "note", ticket: 5, text: "controller update" })).toEqual({
+			text: "noted on #5",
 		});
 
-		const read3 = await controller.run("ticket", { op: "read", ticket: 3 });
-		expect(read3.text).toContain("Title: Second task");
-		expect(read3.text).toContain("labels area-one, bug");
-		expect(read3.text).toContain("| controller update");
+		const read5 = await controller.run("ticket", { op: "read", ticket: 5 });
+		expect(read5.text).toContain("Title: Second task");
+		expect(read5.text).toContain("labels area-one, bug");
+		expect(read5.text).toContain("| queued together");
+		expect(read5.text).toContain("| controller update");
 
-		expect(await controller.run("ticket", { op: "close", ticket: 2, as: "completed" })).toEqual({
-			text: "closed #2 as completed",
+		expect(await controller.run("ticket", { op: "close", ticket: 4, as: "completed" })).toEqual({
+			text: "closed #4 as completed",
 		});
-		expect(await controller.run("ticket", { op: "close", ticket: 3, as: "dropped", text: "not needed" })).toEqual({
-			text: "closed #3 as dropped",
+		expect(await controller.run("ticket", { op: "close", ticket: 5, as: "dropped", text: "not needed" })).toEqual({
+			text: "closed #5 as dropped",
 		});
+		const read4 = await controller.run("ticket", { op: "read", ticket: 4 });
+		expect(read4.text).toContain("closed as completed");
+		const read5Closed = await controller.run("ticket", { op: "read", ticket: 5 });
+		expect(read5Closed.text).toContain("closed as dropped by controller:sp1");
+		expect(read5Closed.text).toContain("| not needed");
 		const closedList = await controller.run("ticket", { op: "list", state: "closed" });
-		expect(closedList.text).toContain("#2 [closed] First task");
-		expect(closedList.text).toContain("#3 [closed] Second task");
-		expect(await controller.run("ticket", { op: "block", ticket: 1, text: "x" })).toEqual(refused("a controller cannot block"));
+		expect(closedList.text).toContain("#4 [closed] First task");
+		expect(closedList.text).toContain("#5 [closed] Second task");
 	});
 
-	test("flight ticket operations work end to end against the server: claim, note, block, reclaim, release, done, and blocked in list", async () => {
+	test("flight ticket operations work end to end against the server: claim, branch preservation on note/release, block, reclaim, done, and blocked in list", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const repo = makeRepo(flight.dir, "work-repo").main;
+		git(repo, "checkout", "-b", "feat/worktree-a");
+		const ctxA = flight.ctx({ cwd: repo });
 
-		expect(await flight.run("ticket", { op: "file", title: "Flight work", text: "Details" })).toEqual({
+		expect(await flight.run("ticket", { op: "file", title: "Flight work", text: "Details" }, ctxA)).toEqual({
 			text: "filed #1: the controller decides when it is ready",
 		});
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 
-		expect(await flight.run("ticket", { op: "claim", ticket: 1, text: "starting now" })).toEqual({ text: "claimed #1" });
-		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "first progress", branch: "feat/one" })).toEqual({
+		expect(await flight.run("ticket", { op: "claim", ticket: 1, text: "starting now" }, ctxA)).toEqual({ text: "claimed #1" });
+		// First implicit note after claim records the checkout's branch.
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "first progress" }, ctxA)).toEqual({
 			text: "noted on #1",
 		});
-		// Implicit note does not overwrite an already-recorded branch.
-		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "second progress" })).toEqual({
+		expect((await flight.run("ticket", { op: "read", ticket: 1 }, ctxA)).text).toContain("Branch: feat/worktree-a");
+
+		// Explicit branch overrides, and a subsequent implicit note does not overwrite it back to feat/worktree-a.
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "moved branch", branch: "feat/one" }, ctxA)).toEqual({
 			text: "noted on #1",
 		});
-		const afterNote = await flight.run("ticket", { op: "read", ticket: 1 });
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "second progress" }, ctxA)).toEqual({
+			text: "noted on #1",
+		});
+		const afterNote = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
 		expect(afterNote.text).toContain("Branch: feat/one");
+		expect(afterNote.text).toContain("| starting now");
 		expect(afterNote.text).toContain("| first progress");
 		expect(afterNote.text).toContain("| second progress");
 
-		expect(await flight.run("ticket", { op: "block", ticket: 1, text: "blocked on upstream" })).toEqual({
+		// Block records explicit branch and log text, and shows in default open list and state=blocked but not state=claimed.
+		expect(await flight.run("ticket", { op: "block", ticket: 1, text: "blocked on upstream", branch: "feat/blocked" }, ctxA)).toEqual({
 			text: "blocked #1",
 		});
-		const openList = await flight.run("ticket", { op: "list" });
-		expect(openList.text).toContain("#1 [blocked] Flight work");
-		const blockedOnly = await flight.run("ticket", { op: "list", state: "blocked" });
-		expect(blockedOnly.text).toContain("#1 [blocked] Flight work");
-		const claimedOnly = await flight.run("ticket", { op: "list", state: "claimed" });
-		expect(claimedOnly.text).toBe("No tickets.");
+		const afterBlock = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
+		expect(afterBlock.text).toContain("Branch: feat/blocked");
+		expect(afterBlock.text).toContain(`blocked by ${SESSION_NAME}: blocked on upstream`);
+		expect((await flight.run("ticket", { op: "list" }, ctxA)).text).toContain("#1 [blocked] Flight work");
+		expect((await flight.run("ticket", { op: "list", state: "blocked" }, ctxA)).text).toContain("#1 [blocked] Flight work");
+		expect((await flight.run("ticket", { op: "list", state: "claimed" }, ctxA)).text).toBe("No tickets.");
 
-		// Reclaim from blocked, release preserving branch, claim again and report done.
-		expect(await flight.run("ticket", { op: "claim", ticket: 1, text: "unblocked" })).toEqual({ text: "claimed #1" });
-		expect(await flight.run("ticket", { op: "release", ticket: 1, text: "pausing" })).toEqual({
+		// Reclaim from blocked with text, then implicit release from feat/worktree-a preserves Branch: feat/blocked.
+		expect(await flight.run("ticket", { op: "claim", ticket: 1, text: "unblocked" }, ctxA)).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "release", ticket: 1, text: "pausing" }, ctxA)).toEqual({
 			text: "released #1: it is back in the queue",
 		});
-		const afterRelease = await flight.run("ticket", { op: "read", ticket: 1 });
-		expect(afterRelease.text).toContain("Branch: feat/one");
+		const afterRelease = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
+		expect(afterRelease.text).toContain("Branch: feat/blocked");
+		expect(afterRelease.text).toContain("| unblocked");
 
-		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
-		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "all green", pull: PULL, branch: "feat/one" })).toEqual({
+		// Reclaim on a new branch: first implicit note after the new claim records the new checkout's branch.
+		git(repo, "checkout", "-b", "feat/worktree-b");
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 }, ctxA)).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "resumed on b" }, ctxA)).toEqual({ text: "noted on #1" });
+		expect((await flight.run("ticket", { op: "read", ticket: 1 }, ctxA)).text).toContain("Branch: feat/worktree-b");
+
+		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "all green", pull: PULL, branch: "feat/worktree-b" }, ctxA)).toEqual({
 			text: "done: #1",
 		});
-		const afterDone = await flight.run("ticket", { op: "read", ticket: 1 });
+		const afterDone = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
 		expect(afterDone.text).toContain(`Pull request: ${PULL}`);
 		expect(afterDone.text).toContain("| all green");
 	});
 
-	test("multi-ticket operations report which tickets succeeded when a later ticket fails, using fixed server error words", async () => {
+	test("single-ticket and multi-ticket server refusals use fixed words and report earlier successes on partial failure", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
 
 		await controller.run("ticket", { op: "file", title: "One", text: "a" });
 		await controller.run("ticket", { op: "file", title: "Two", text: "b" });
+
+		// Single-ticket conflict maps to fixed words (no raw server message).
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("the airport server reported a conflict"));
+		// First ticket failing in a batch has no succeeded suffix.
+		expect(await controller.run("ticket", { op: "ready", tickets: [999, 1] })).toEqual(refused("not found on the airport server"));
 
 		const partialReady = await controller.run("ticket", { op: "ready", tickets: [1, 999] });
 		expect(partialReady).toEqual(refused("not found on the airport server (succeeded: #1; failed at #999)"));
