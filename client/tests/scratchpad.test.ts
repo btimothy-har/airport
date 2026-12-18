@@ -1,8 +1,10 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import { createClient, ScratchpadError } from "../index.ts";
-import { mintTokenFile, mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 describe("scratchpad client", () => {
 	test("create, list (search, standing_rule, ids, struck, all), strike, and takeUp work end to end against the real server", async () => {
