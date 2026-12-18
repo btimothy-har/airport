@@ -96,3 +96,17 @@ pub(crate) fn require_pilot_terminal(auth: &AuthUser, terminal: &str) -> Result<
     }
     Ok(())
 }
+
+pub(crate) fn tower_exists(
+    conn: &rusqlite::Connection,
+    tower_id: &str,
+) -> Result<bool, StoreError> {
+    conn.query_row(
+        "SELECT 1 FROM towers WHERE id = ?1",
+        params![tower_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .optional()
+    .map(|v| v.is_some())
+    .map_err(|e| StoreError::Internal(e.to_string()))
+}

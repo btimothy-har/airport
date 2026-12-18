@@ -94,14 +94,11 @@ pub async fn forget_sessions(
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    let Some(prefix) = query.prefix.filter(|p| !p.is_empty()) else {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "prefix query parameter is required",
-        );
-    };
-    match store::forget_sessions(&state.store, &tower_id, &prefix) {
+    match store::forget_sessions(
+        &state.store,
+        &tower_id,
+        query.prefix.as_deref().unwrap_or(""),
+    ) {
         Ok(Some(_)) => StatusCode::NO_CONTENT.into_response(),
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
