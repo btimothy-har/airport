@@ -93,6 +93,77 @@ fn write_server_url(home: &Path, addr: SocketAddr) -> Result<String, String> {
     Ok(url)
 }
 
+fn remove_server_url_if_matches(home: &Path, expected: &str) {
+    let dst = home.join("server.url");
+    if let Ok(current) = std::fs::read_to_string(&dst)
+        && current == expected
+    {
+        let _ = std::fs::remove_file(&dst);
+    }
+}
+
+fn parse_loopback_url(raw: &str) -> Option<(String, SocketAddr)> {
+    let trimmed = raw.trim();
+    let authority = trimmed.strip_prefix("http://")?;
+    let addr: SocketAddr = authority.parse().ok()?;
+    if !addr.ip().is_loopback() {
+        return None;
+    }
+    Some((trimmed.to_string(), addr))
+}
+
+async fn check_health(authority: &str, addr: SocketAddr) -> bool {
+    let probe = async {
+        let mut stream = TcpStream::connect(addr).await.ok()?;
+        let req = format!(
+            "GET /api/v1/health HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.ok()?;
+        let mut buf = Vec::new();
+        stream.take(8192).read_to_end(&mut buf).await.ok()?;
+        let text = std::str::from_utf8(&buf).ok()?;
+        let (head, body) = text.split_once("\r\n\r\n")?;
+        let mut status_parts = head.lines().next()?.split_whitespace();
+        if !matches!(
+            (status_parts.next(), status_parts.next()),
+            (Some("HTTP/1.1" | "HTTP/1.0"), Some("200"))
+        ) {
+            return None;
+        }
+        let parsed: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+        (parsed.get("status").and_then(|s| s.as_str()) == Some("ok")).then_some(())
+    };
+    tokio::time::timeout(Duration::from_secs(2), probe)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+async fn status() -> Result<String, String> {
+    let home = server_home()?;
+    let lock_file = match File::open(home.join("server.lock")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err("not running".into()),
+        Err(e) => return Err(format!("open server.lock: {e}")),
+    };
+    match lock_file.try_lock_shared() {
+        Ok(()) => return Err("not running".into()),
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(e)) => return Err(format!("check server.lock: {e}")),
+    }
+    drop(lock_file);
+
+    let raw_url =
+        std::fs::read_to_string(home.join("server.url")).map_err(|_| "not running".to_string())?;
+    let (url, addr) = parse_loopback_url(&raw_url).ok_or_else(|| "not running".to_string())?;
+    let authority = url.strip_prefix("http://").unwrap_or("");
+    if check_health(authority, addr).await {
+        Ok(url)
+    } else {
+        Err("not running".into())
+    }
+}
 async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
