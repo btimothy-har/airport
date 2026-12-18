@@ -11,6 +11,13 @@ type Ticket = components["schemas"]["Ticket"];
 type TicketListResponse = components["schemas"]["TicketListResponse"];
 type TicketPlaceListResponse = components["schemas"]["TicketPlaceListResponse"];
 type TicketUpdatedEventData = components["schemas"]["TicketUpdatedEventData"];
+type TicketCreatedEventData = components["schemas"]["TicketCreatedEventData"];
+type TicketMetadataUpdatedEventData = components["schemas"]["TicketMetadataUpdatedEventData"];
+type TicketAssignedEventData = components["schemas"]["TicketAssignedEventData"];
+type AssignTicketResponse = components["schemas"]["AssignTicketResponse"];
+type LabelListResponse = components["schemas"]["LabelListResponse"];
+type TicketLabel = components["schemas"]["TicketLabel"];
+type DeliveryCreatedData = components["schemas"]["DeliveryCreatedData"];
 type TicketView = components["schemas"]["TicketView"];
 type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
 type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
@@ -221,7 +228,11 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			const ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_created");
 			expect(ev.tower_id).toBe("t1");
-			expect((ev.data as Ticket).id).toBe(1);
+			expect(ev.data as TicketCreatedEventData).toEqual({
+				ticket_id: 1,
+				state: "new",
+				place_key: "repo-t1",
+			});
 
 			const view = await api<TicketView>(w.url, "/api/v1/tickets/1", "GET", bearer(w.ctrl1));
 			expect(view.status).toBe(200);
@@ -650,5 +661,301 @@ describe("tickets lifecycle HTTP behaviour", () => {
 				})
 			).status,
 		).toBe(403);
+	});
+});
+
+describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
+	test("metadata update mutates parent, waits_for, and labels without adding history, skips no-ops, and clears parent", async () => {
+		const w = await setupWorld();
+		const p1 = await mkTicket(w.url, w.ctrl1, { title: "Parent" });
+		const t2 = await mkTicket(w.url, w.ctrl1, { title: "Child" });
+		const sse = await openSse(w.url, w.ctrl1);
+		try {
+			const first = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
+				parent: p1.id,
+				waits_for: [p1.id],
+				labels: ["Ops"],
+			});
+			expect(first.status).toBe(200);
+			expect(first.body.ticket.parent).toBe(p1.id);
+			expect(first.body.parent_ref?.id).toBe(p1.id);
+			expect(first.body.waits_for.map(x => x.id)).toEqual([p1.id]);
+			expect(first.body.labels.map(l => l.name)).toEqual(["ops"]);
+			expect(first.body.updates).toHaveLength(1);
+			const ev = await sse.nextEvent();
+			expect(ev.type).toBe("ticket_metadata_updated");
+			expect(ev.tower_id).toBe("t1");
+			expect(ev.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
+
+			// Identical repeat is a no-op: updated_at unchanged and no event emitted before the next real change.
+			const repeat = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
+				parent: p1.id,
+				waits_for: [p1.id],
+				labels: ["ops"],
+			});
+			expect(repeat.status).toBe(200);
+			expect(repeat.body.ticket.updated_at).toBe(first.body.ticket.updated_at);
+
+			const cleared = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
+				clear_parent: true,
+			});
+			expect(cleared.status).toBe(200);
+			expect(cleared.body.ticket.parent).toBeNull();
+			expect(cleared.body.parent_ref).toBeNull();
+			const clearEv = await sse.nextEvent();
+			expect(clearEv.type).toBe("ticket_metadata_updated");
+			expect(clearEv.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
+
+			const conflictParams = await api<ErrBody>(
+				w.url,
+				`/api/v1/tickets/${t2.id}/metadata`,
+				"PATCH",
+				bearer(w.ctrl1),
+				{ parent: p1.id, clear_parent: true },
+			);
+			expect(conflictParams.status).toBe(400);
+		} finally {
+			sse.close();
+		}
+	});
+
+	test("metadata update rejects invalid parent and waits_for structures with 400", async () => {
+		const w = await setupWorld();
+		const p1 = await mkTicket(w.url, w.ctrl1, { title: "Top" });
+		const c1 = await mkTicket(w.url, w.ctrl1, { title: "Child", parent: p1.id });
+		const t3 = await mkTicket(w.url, w.ctrl1, { title: "Standalone" });
+		const other = await mkTicket(w.url, w.ctrl2, {
+			place_key: "repo-t2",
+			place_label: "Repo T2",
+			title: "Other place",
+		});
+		const closedParent = await mkTicket(w.url, w.ctrl1, { title: "Closed" });
+		await postUpdate(w.url, w.ctrl1, closedParent.id, { state: "closed", text: "done", closed_as: "dropped" });
+
+		const cases: [string, number, Record<string, unknown>][] = [
+			["self parent", p1.id, { parent: p1.id }],
+			["self waits_for", c1.id, { waits_for: [c1.id] }],
+			["reparent ticket with children", p1.id, { parent: t3.id }],
+			["two-level parent", t3.id, { parent: c1.id }],
+			["cross-place parent", t3.id, { parent: other.id }],
+			["open ticket under closed parent", t3.id, { parent: closedParent.id }],
+		];
+		for (const [name, id, body] of cases) {
+			const r = await api<ErrBody>(w.url, `/api/v1/tickets/${id}/metadata`, "PATCH", bearer(w.humanToken), body);
+			expect(r.status, name).toBe(400);
+		}
+	});
+
+	test("assignment with wait=true records on ack and rolls back when delivery is withdrawn", async () => {
+		const w = await setupWorld();
+		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Assign ack" });
+		const t2 = await mkTicket(w.url, w.ctrl1, { title: "Assign withdraw" });
+		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
+		await postUpdate(w.url, w.ctrl1, t2.id, { state: "ready", text: "ready" });
+
+		const pilotSse = await openSse(w.url, w.pilot1a);
+		const ctrlSse = await openSse(w.url, w.ctrl1);
+		try {
+			const assignPromise = api<AssignTicketResponse>(
+				w.url,
+				`/api/v1/tickets/${t1.id}/assignment?wait=true`,
+				"PUT",
+				bearer(w.ctrl1),
+				{ terminal_key: "term1", text: "take this" },
+			);
+			const delivEv = await pilotSse.nextEvent();
+			expect(delivEv.type).toBe("delivery_created");
+			const did = (delivEv.data as DeliveryCreatedData).delivery_id;
+			expect((await api(w.url, `/api/v1/deliveries/${did}/claim`, "POST", bearer(w.pilot1a))).status).toBe(200);
+			expect(
+				(await api(w.url, `/api/v1/deliveries/${did}/ack`, "POST", bearer(w.pilot1a), { mode: "idle_started" }))
+					.status,
+			).toBe(200);
+
+			const assigned = await assignPromise;
+			expect(assigned.status).toBe(200);
+			expect(assigned.body.recorded).toBe(true);
+			expect(assigned.body.ticket.assigned_to).toBe("term1");
+			expect(assigned.body.delivery_id).toBe(did);
+			expect(assigned.body.delivery_outcome).toBe("idle_started");
+
+			const assignedEv = await ctrlSse.nextEvent();
+			expect(assignedEv.type).toBe("ticket_assigned");
+			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1" });
+
+			// Now trigger wait=true and withdraw the pending delivery deterministically -> rollback assigned_to to null.
+			const withdrawPromise = api<AssignTicketResponse>(
+				w.url,
+				`/api/v1/tickets/${t2.id}/assignment?wait=true`,
+				"PUT",
+				bearer(w.ctrl1),
+				{ terminal_key: "term1", text: "will withdraw" },
+			);
+			const delivEv2 = await pilotSse.nextEvent();
+			const did2 = (delivEv2.data as DeliveryCreatedData).delivery_id;
+			expect((await api(w.url, `/api/v1/deliveries/${did2}/withdraw`, "POST", bearer(w.ctrl1))).status).toBe(200);
+			const rolledBack = await withdrawPromise;
+			expect(rolledBack.status).toBe(200);
+			expect(rolledBack.body.recorded).toBe(false);
+			expect(rolledBack.body.ticket.assigned_to).toBeNull();
+			expect(rolledBack.body.delivery_outcome).toBe("withdrawn");
+		} finally {
+			pilotSse.close();
+			ctrlSse.close();
+		}
+	});
+
+	test("withdrawing assignment blocks pilot claim with 403 until re-assigned, and seen_holder/closed guards hold", async () => {
+		const w = await setupWorld();
+		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Withdraw test" });
+		const t2 = await mkTicket(w.url, w.ctrl1, { title: "Closed test" });
+		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
+		await postUpdate(w.url, w.ctrl1, t2.id, { state: "closed", text: "done", closed_as: "dropped" });
+
+		const a1 = await api<AssignTicketResponse>(
+			w.url,
+			`/api/v1/tickets/${t1.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term1" },
+		);
+		expect(a1.status).toBe(200);
+		expect(a1.body.recorded).toBe(true);
+
+		const w1 = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1));
+		expect(w1.status).toBe(200);
+		expect(w1.body.assigned_to).toBeNull();
+		// Idempotent second delete
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1))).status).toBe(200);
+
+		// Withdrawn pilot is refused with 403
+		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "try" })).status).toBe(403);
+
+		// Re-assign unblocks claim
+		const a2 = await api<AssignTicketResponse>(
+			w.url,
+			`/api/v1/tickets/${t1.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term1" },
+		);
+		expect(a2.status).toBe(200);
+		expect(a2.body.recorded).toBe(true);
+		const claimed = await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "claimed" });
+		expect(claimed.status).toBe(201);
+		expect(claimed.body.ticket.assigned_to).toBeNull();
+
+		// seen_holder mismatch returns recorded: false; matching seen_holder records and lets term2 take over
+		const mismatch = await api<AssignTicketResponse>(
+			w.url,
+			`/api/v1/tickets/${t1.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term2" },
+		);
+		expect(mismatch.status).toBe(200);
+		expect(mismatch.body.recorded).toBe(false);
+		expect(mismatch.body.delivery_id).toBeNull();
+
+		const handoff = await api<AssignTicketResponse>(
+			w.url,
+			`/api/v1/tickets/${t1.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term2", seen_holder: "t1/f1@term1", sent_back: true },
+		);
+		expect(handoff.status).toBe(200);
+		expect(handoff.body.recorded).toBe(true);
+		expect(handoff.body.ticket.assigned_to).toBe("term2");
+		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "takeover" })).status).toBe(201);
+
+		// Closed ticket assignment returns 409
+		expect(
+			(
+				await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "PUT", bearer(w.ctrl1), {
+					terminal_key: "term1",
+				})
+			).status,
+		).toBe(409);
+	});
+
+	test("labels list counts open tickets only, preserves colours across untag/retag, and recolours without echoing missing names", async () => {
+		const w = await setupWorld();
+		const open = await mkTicket(w.url, w.ctrl1, { title: "Open", labels: ["bug"] });
+		const closed = await mkTicket(w.url, w.ctrl1, { title: "Closed", labels: ["bug", "old"] });
+		await postUpdate(w.url, w.ctrl1, closed.id, { state: "closed", text: "done", closed_as: "completed" });
+
+		const listed = await api<LabelListResponse>(w.url, "/api/v1/labels", "GET", bearer(w.ctrl1));
+		expect(listed.status).toBe(200);
+		expect(listed.body.labels).toHaveLength(1);
+		expect(listed.body.labels[0]?.name).toBe("bug");
+		expect(listed.body.labels[0]?.open).toBe(1);
+
+		const recoloured = await api<TicketLabel>(w.url, "/api/v1/labels/Bug", "PATCH", bearer(w.ctrl1), {
+			colour: "red",
+		});
+		expect(recoloured.status).toBe(200);
+		expect(recoloured.body).toEqual({ name: "bug", colour: "red" });
+
+		// Untag then retag preserves colour "red"
+		expect((await api(w.url, `/api/v1/tickets/${open.id}/metadata`, "PATCH", bearer(w.ctrl1), { labels: [] })).status).toBe(200);
+		const retagged = await api<TicketView>(
+			w.url,
+			`/api/v1/tickets/${open.id}/metadata`,
+			"PATCH",
+			bearer(w.ctrl1),
+			{ labels: ["bug"] },
+		);
+		expect(retagged.status).toBe(200);
+		expect(retagged.body.labels).toEqual([{ name: "bug", colour: "red" }]);
+
+		const missing = await api<ErrBody>(w.url, "/api/v1/labels/missing-label", "PATCH", bearer(w.ctrl1), {
+			colour: "blue",
+		});
+		expect(missing.status).toBe(404);
+		expect(missing.body.message).not.toContain("missing-label");
+	});
+
+	test("metadata, assignment, and labels role matrix enforces 401/403 and allows pilot own-place reads and labels", async () => {
+		const w = await setupWorld();
+		const t1 = await mkTicket(w.url, w.ctrl1, { title: "T1", labels: ["only-t1"] });
+		const t2 = await mkTicket(w.url, w.ctrl2, { place_key: "repo-t2", place_label: "Repo T2", title: "T2" });
+
+		for (const [method, route] of [
+			["PATCH", `/api/v1/tickets/${t1.id}/metadata`],
+			["PUT", `/api/v1/tickets/${t1.id}/assignment`],
+			["DELETE", `/api/v1/tickets/${t1.id}/assignment`],
+			["GET", "/api/v1/labels"],
+			["PATCH", "/api/v1/labels/only-t1"],
+		] as const) {
+			expect((await api(w.url, route, method)).status, `401 ${method} ${route}`).toBe(401);
+		}
+
+		// Pilot A allowed: own-place GET list, GET view, GET labels, PATCH metadata labels-only
+		expect((await api(w.url, "/api/v1/tickets?open=true", "GET", bearer(w.pilot1a))).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}`, "GET", bearer(w.pilot1a))).status).toBe(200);
+		expect((await api(w.url, "/api/v1/labels", "GET", bearer(w.pilot1a))).status).toBe(200);
+		expect(
+			(await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { labels: ["only-t1", "ui"] }))
+				.status,
+		).toBe(200);
+
+		// Pilot A forbidden: parent/clear_parent/waits_for, assign/withdraw, recolour
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { parent: t1.id })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { clear_parent: true })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { waits_for: [] })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot1a), { terminal_key: "term1" })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.pilot1a))).status).toBe(403);
+		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.pilot1a), { colour: "green" })).status).toBe(403);
+
+		// Cross-tower Controller B & Pilot B forbidden on Tower A's metadata, assignment, labels, and cross-place waits_for
+		for (const tok of [w.ctrl2, w.pilot2]) {
+			expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(tok), { labels: ["x"] })).status).toBe(403);
+			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(tok), { terminal_key: "term9" })).status).toBe(403);
+			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(tok))).status).toBe(403);
+			expect((await api(w.url, "/api/v1/labels?place=repo-t1", "GET", bearer(tok))).status).toBe(403);
+			expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(tok), { colour: "cyan" })).status).toBe(403);
+		}
+		expect((await api(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl2), { waits_for: [t1.id] })).status).toBe(403);
 	});
 });

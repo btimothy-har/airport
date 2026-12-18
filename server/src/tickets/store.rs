@@ -2,8 +2,13 @@ use crate::auth::{AuthIdentity, TokenRole};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, now_ms};
 use crate::tickets::contract::{
-    CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket, TicketLabel,
-    TicketPlace, TicketRef, TicketState, TicketUnderCount, TicketUpdate, TicketView, TicketWaitRef,
+    CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
+    TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
+    TicketUpdate, TicketView, TicketWaitRef,
+};
+pub use crate::tickets::metadata::{
+    list_labels, record_assignment, rollback_assignment, update_label_colour,
+    update_ticket_metadata, withdraw_assignment,
 };
 use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, normalize_labels, state_to_str,
@@ -96,9 +101,10 @@ pub struct CallerScope {
 
 #[derive(Debug, Clone, Default)]
 pub struct ListTicketsFilter {
-    pub place: Option<String>,
+    pub places: Vec<String>,
     pub tower_id: Option<String>,
-    pub state: Option<TicketState>,
+    pub states: Vec<TicketState>,
+    pub open: Option<bool>,
     pub holder: Option<String>,
     pub assigned_to: Option<String>,
     pub label: Option<String>,
@@ -598,7 +604,11 @@ pub fn create_ticket(
             EventType::TicketCreated,
             ev_tower,
             now,
-            ServerEventData::TicketCreated(created.clone()),
+            ServerEventData::TicketCreated(TicketCreatedEventData {
+                ticket_id: created.id,
+                state: created.state,
+                place_key: created.place_key.clone(),
+            }),
         )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
@@ -619,10 +629,12 @@ pub fn list_tickets(
     caller: &CallerScope,
     filter: ListTicketsFilter,
 ) -> Result<Vec<ListedTicket>, StoreError> {
-    let place_param = filter
-        .place
+    let places_param: Vec<String> = filter
+        .places
+        .into_iter()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .collect();
     let tower_param = filter
         .tower_id
         .map(|s| s.trim().to_string())
@@ -649,19 +661,21 @@ pub fn list_tickets(
         ));
     }
     if let Some(caller_place) = &caller.place_key
-        && let Some(req_place) = &place_param
-        && req_place != caller_place
+        && places_param.iter().any(|p| p != caller_place)
     {
         return Err(StoreError::Forbidden(
             "cannot list tickets for another place".into(),
         ));
     }
 
+    let open_only = filter.open.unwrap_or(false);
+    let state_strs: Vec<&'static str> = filter.states.iter().copied().map(state_to_str).collect();
+
     store.with_conn(|conn| {
-        let effective_place: Option<String> = match &caller.place_key {
-            Some(p) => Some(p.clone()),
-            None => match (&tower_param, &place_param) {
-                (Some(tid), opt_p) => {
+        let effective_places: Option<Vec<String>> = match &caller.place_key {
+            Some(p) => Some(vec![p.clone()]),
+            None => match &tower_param {
+                Some(tid) => {
                     let tower_place: Option<String> = conn
                         .query_row(
                             "SELECT place_key FROM towers WHERE id = ?1",
@@ -670,25 +684,27 @@ pub fn list_tickets(
                         )
                         .optional()
                         .map_err(internal)?;
-                    match (tower_place, opt_p) {
-                        (None, _) => return Ok(Vec::new()),
-                        (Some(tp), Some(p)) if tp != *p => return Ok(Vec::new()),
-                        (Some(tp), _) => Some(tp),
+                    let Some(tp) = tower_place else {
+                        return Ok(Vec::new());
+                    };
+                    if !places_param.is_empty() && !places_param.iter().any(|p| p == &tp) {
+                        return Ok(Vec::new());
                     }
+                    Some(vec![tp])
                 }
-                (None, opt_p) => opt_p.clone(),
+                None if !places_param.is_empty() => Some(places_param),
+                None => None,
             },
         };
 
-        let tickets = conn
+        let tickets: Vec<StoredTicket> = conn
             .prepare(&format!(
                 "SELECT {TICKET_COLS} FROM tickets t
-                 WHERE (?1 IS NULL OR t.place_key = ?1)
-                   AND (?2 IS NULL OR t.state = ?2)
-                   AND (?3 IS NULL OR t.holder = ?3)
-                   AND (?4 IS NULL OR t.assigned_to = ?4)
-                   AND (?5 IS NULL OR EXISTS (
-                       SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?5
+                 WHERE (?1 = 0 OR t.state <> 'closed')
+                   AND (?2 IS NULL OR t.holder = ?2)
+                   AND (?3 IS NULL OR t.assigned_to = ?3)
+                   AND (?4 IS NULL OR EXISTS (
+                       SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?4
                    ))
                  ORDER BY (t.state <> 'ready') ASC,
                           CASE t.state WHEN 'ready' THEN t.rank END ASC,
@@ -697,18 +713,24 @@ pub fn list_tickets(
             .map_err(internal)?
             .query_map(
                 params![
-                    effective_place,
-                    filter.state.map(state_to_str),
+                    i64::from(open_only),
                     holder_param,
                     assigned_param,
-                    label_param,
+                    label_param
                 ],
                 row_to_stored_ticket,
             )
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-
+            .map_err(internal)?
+            .into_iter()
+            .filter(|s| {
+                effective_places
+                    .as_ref()
+                    .is_none_or(|ps| ps.iter().any(|p| p == &s.ticket.place_key))
+            })
+            .filter(|s| state_strs.is_empty() || state_strs.contains(&state_to_str(s.ticket.state)))
+            .collect();
         let mut out = Vec::with_capacity(tickets.len());
         for stored in tickets {
             let tid = stored.ticket.id;
@@ -743,7 +765,7 @@ pub fn list_tickets(
             let labels = labels_of(conn, tid)?;
             out.push(ListedTicket {
                 ticket: stored.ticket,
-                latest_update,
+                latest_update: Some(latest_update),
                 under: (under_all > 0).then_some(TicketUnderCount {
                     all: under_all,
                     closed: under_closed,

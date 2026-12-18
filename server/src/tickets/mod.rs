@@ -1,4 +1,5 @@
 pub mod contract;
+pub mod metadata;
 pub mod routes;
 pub mod store;
 pub mod text;
