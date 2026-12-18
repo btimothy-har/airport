@@ -100,6 +100,7 @@ export async function ensureController(ctx: Context, space: AppSpace, restore: b
 		const index = controller ? space.tabs.findIndex(tab => tab.terminals.some(entry => entry.terminal === controller.terminal)) : -1;
 		if (!tower || !controller || index < 0) {
 			const found = await findControllerTab(ctx, p, space);
+			if (tower && !restore && !found) return "kept";
 			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
 			if (!found) {
 				const takenFrom = !tower ? await takeUpEarlier(ctx, p, base, listed, earlier, store) : undefined;
