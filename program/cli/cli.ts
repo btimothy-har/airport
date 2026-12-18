@@ -73,7 +73,7 @@ function optionOf(argv: string[], name: string, from = 2): string | undefined {
 
 export async function main(
 	argv: string[],
-	io: { run: Run; interactive: Interactive; anyKey: () => Promise<void>; env: NodeJS.ProcessEnv; cwd: string; install: string; userHome: string; stdin: () => Promise<string>; out: (text: string) => void; err: (text: string) => void; now: () => number; random: () => number; sleep: (ms: number) => Promise<void>; columns?: number; binary?: string; build?: Build; platform?: NodeJS.Platform; uid?: number },
+	io: { run: Run; interactive: Interactive; anyKey: () => Promise<void>; env: NodeJS.ProcessEnv; cwd: string; install: string; userHome: string; stdin: () => Promise<string>; out: (text: string) => void; err: (text: string) => void; now: () => number; random: () => number; sleep: (ms: number) => Promise<void>; columns?: number; binary?: string; build?: Build },
 ): Promise<number> {
 	const [command, herdrHome] = argv;
 	const stop = new AbortController();
@@ -146,7 +146,7 @@ export async function main(
 			if ((action !== "on" && action !== "off" && action !== "status") || argv.length !== 2) {
 				throw new AirportError("server-agent needs on | off | status");
 			}
-			io.out(await serverAgent(action, { install: io.install, userHome: io.userHome, env: io.env, run: io.run, platform: io.platform, uid: io.uid }));
+			io.out(await serverAgent(action, { install: io.install, userHome: io.userHome, env: io.env, run: io.run }));
 		} else if (command === "park") {
 			io.out(await park(ctx));
 		} else if (command === "version") {
