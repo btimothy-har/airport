@@ -228,7 +228,7 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
     })
 }
 
-fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
+pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
     let closed_as = r
         .get::<_, Option<String>>(7)?
         .map(|s| str_to_close(&s))
@@ -824,118 +824,4 @@ pub fn list_ticket_places(
         }
         Ok(places)
     })
-}
-
-const WORKSPACE_GONE: &str = "its tower's workspace is gone";
-
-const KNOWN_PLACE_SQL: &str = "(
-    t.place_key IN (SELECT value FROM json_each(:places))
-    OR t.place_key IN (
-        SELECT place_key FROM tickets WHERE state <> 'closed' AND filed_by = :controller
-    )
-)";
-
-pub fn controller_news(
-    conn: &Connection,
-    tower_id: &str,
-    places: &[String],
-    place: Option<&str>,
-    after: Option<i64>,
-) -> Result<(Vec<TicketUpdate>, i64), StoreError> {
-    let newest: i64 = conn
-        .query_row("SELECT COALESCE(MAX(id), 0) FROM ticket_updates", [], |r| {
-            r.get(0)
-        })
-        .map_err(internal)?;
-    let Some(after) = after else {
-        return Ok((Vec::new(), newest));
-    };
-
-    let place_filter = place.map(str::trim).filter(|s| !s.is_empty());
-    let places_json = serde_json::to_string(places).map_err(internal)?;
-    let own_pilot_prefix = format!("{tower_id}/");
-    let controller_actor = format!("controller:{tower_id}");
-
-    let sql = format!(
-        "SELECT u.id, u.ticket_id, u.state, u.author, u.text, u.branch, u.pull, u.closed_as, u.at
-         FROM ticket_updates u
-         JOIN tickets t ON t.id = u.ticket_id
-         WHERE u.id > :after
-           AND t.state <> 'closed'
-           AND {KNOWN_PLACE_SQL}
-           AND (:place IS NULL OR t.place_key = :place)
-           AND (
-               (
-                   u.state IN ('done', 'ready')
-                   AND instr(u.author, 'controller:') <> 1
-                   AND instr(u.author, :own_pilot) = 1
-                   AND instr(substr(u.author, length(:own_pilot) + 1), '@') > 0
-               )
-               OR (
-                   u.state = 'new'
-                   AND instr(u.author, 'controller:') <> 1
-                   AND u.author <> 'human'
-                   AND instr(u.author, '/') > 1
-                   AND instr(substr(u.author, instr(u.author, '/') + 1), '@') > 0
-                   AND NOT EXISTS (
-                       SELECT 1 FROM ticket_updates u2
-                       WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                   )
-               )
-               OR (
-                   u.state = 'ready'
-                   AND u.author = :controller
-                   AND instr(u.text, :workspace_gone) = 1
-               )
-           )
-         ORDER BY u.id ASC"
-    );
-
-    let updates = conn
-        .prepare(&sql)
-        .map_err(internal)?
-        .query_map(
-            rusqlite::named_params! {
-                ":after": after,
-                ":places": places_json,
-                ":controller": controller_actor,
-                ":place": place_filter,
-                ":own_pilot": own_pilot_prefix,
-                ":workspace_gone": WORKSPACE_GONE,
-            },
-            row_to_update,
-        )
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-
-    Ok((updates, newest))
-}
-
-pub fn open_ticket_titles(
-    conn: &Connection,
-    tower_id: &str,
-    places: &[String],
-) -> Result<Vec<String>, StoreError> {
-    let places_json = serde_json::to_string(places).map_err(internal)?;
-    let controller_actor = format!("controller:{tower_id}");
-    let sql = format!(
-        "SELECT t.title
-         FROM tickets t
-         WHERE t.state <> 'closed'
-           AND {KNOWN_PLACE_SQL}
-         ORDER BY t.id ASC"
-    );
-    conn.prepare(&sql)
-        .map_err(internal)?
-        .query_map(
-            rusqlite::named_params! {
-                ":places": places_json,
-                ":controller": controller_actor,
-            },
-            |r| r.get(0),
-        )
-        .map_err(internal)?
-        .collect::<Result<Vec<String>, _>>()
-        .map_err(internal)
 }
