@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { AirportError, createClient } from "../index.ts";
-import { mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mkHome, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 async function agentsAtTower() {
 	const srv = await startServer(mkHome());

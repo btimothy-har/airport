@@ -4,7 +4,7 @@ import type { Context } from "../../core/host/run.ts";
 import { AirportError, tryLock } from "../../core/store/store.ts";
 
 const TICK_LOCK_STALE_MS = 180_000;
-// `open tower`, `open inbox` and `choose` wait this long, in steps, for a tick that holds the lock.
+// `open tower` and `choose` wait this long, in steps, for a tick that holds the lock.
 const TICK_LOCK_WAIT_MS = 60_000;
 const TICK_LOCK_POLL_MS = 500;
 

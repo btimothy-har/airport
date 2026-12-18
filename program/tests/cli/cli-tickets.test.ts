@@ -443,17 +443,6 @@ describe("airport scratchpad", () => {
 	});
 });
 
-describe("airport inbox", () => {
-	test("runs a person's inbox command for a workspace's tower, and in an airport session refuses it in words and exits 1", async () => {
-		const person = await inController();
-		expect(await main(["inbox", "list", "sp1"], person.io)).toBe(0);
-		expect(JSON.parse(person.out[0])).toMatchObject({ v: 1, space: "sp1", label: "alpha", newestUnread: 0, threads: [] });
-		const session = await inController("", { AIRPORT_ROLE: "controller" });
-		expect(await main(["inbox", "list", "sp1"], session.io)).toBe(1);
-		expect(session.err).toEqual(["the inbox's commands write as the user: the controller writes to it with its inbox tool"]);
-	});
-});
-
 describe("airport board and ticket --json", () => {
 	const REFUSED = "airport sessions read tickets with the ticket tool";
 	const AGENT_SHELL = "the ticket board's data is for the board: in an agent's shell use airport tickets and airport ticket <n>, which mark agents' text";

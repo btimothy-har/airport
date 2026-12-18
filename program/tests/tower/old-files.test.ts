@@ -73,22 +73,12 @@ describe("sessions on old files", () => {
 		const f = await staffed();
 		const controller = f.world.terminal(controllerOf(f, "sp1").terminal);
 		const role = `--system-prompt-template=${paths(f.state, "sp1").role}`;
-		const inbox = `--extension=${path.join(f.install, "omp-session", "controller", "extension.ts")}`;
 		controller.foreground = { ...controller.foreground, argv: ["omp"] };
-		controller.argv = ["omp", role, inbox];
+		controller.argv = ["omp", role];
 		expect(await sessionsOnOldFiles(f.ctx)).toEqual([controllerName(f)]);
 		controller.argv = ["omp"];
-		controller.foreground = { ...controller.foreground, argv: ["omp", role, inbox] };
+		controller.foreground = { ...controller.foreground, argv: ["omp", role] };
 		expect(await sessionsOnOldFiles(f.ctx)).toEqual([controllerName(f)]);
-	});
-
-	test("says a controller whose command has no inbox extension has its omp ended, since /restart keeps that command", async () => {
-		const f = await staffed();
-		const controller = f.world.terminal(controllerOf(f, "sp1").terminal);
-		const role = `--system-prompt-template=${paths(f.state, "sp1").role}`;
-		controller.argv = ["omp", role, `--extension=${path.join(f.install, "omp-session", "shared", "extension.ts")}`];
-		controller.foreground = { ...controller.foreground, argv: controller.argv };
-		expect(await sessionsOnOldFiles(f.ctx)).toEqual([`${controllerName(f)}: it lacks the inbox extension, which /restart would not add: end its omp instead, and the airport starts it again when Herdr next starts, while one of the tower's flights is live, or when you run airport.tower`]);
 	});
 
 	test("leaves out the one session whose hc get fails and names the others", async () => {
