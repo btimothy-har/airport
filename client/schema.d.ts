@@ -3433,7 +3433,10 @@ export interface operations {
     };
     upsert_flight: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record */
+                expected_terminal?: string;
+            };
             header?: never;
             path: {
                 tower_id: string;
@@ -3471,6 +3474,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -3483,7 +3494,10 @@ export interface operations {
     };
     delete_flight: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record */
+                expected_terminal?: string;
+            };
             header?: never;
             path: {
                 tower_id: string;
@@ -3499,6 +3513,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3508,6 +3530,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -605,4 +605,64 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			).status,
 		).toBe(403);
 	});
+
+	test("release-all keeps an assignment to another terminal and clears one to the released holder's own terminal", async () => {
+		const w = await setupWorld();
+		const fileTicket = async (title: string): Promise<Ticket> => {
+			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
+				place_key: "repo-t1",
+				place_label: "Repo T1",
+				title,
+				body: "Body",
+			});
+			expect(res.status).toBe(201);
+			return res.body;
+		};
+
+		// Ticket 1: claimed by ended session pilot1a (term1), then reassigned to pilot1b (term2) before release-all.
+		const tReassigned = await fileTicket("Reassigned while ended");
+		expect((await postUpdate(w.url, w.ctrl1, tReassigned.id, { state: "ready", text: "go" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a, tReassigned.id, { state: "claimed", text: "start" })).status).toBe(201);
+
+		const assignRes = await api<{ recorded: boolean; ticket: Ticket }>(
+			w.url,
+			`/api/v1/tickets/${tReassigned.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{
+				terminal_key: "term2",
+				seen_holder: "t1/f1@term1",
+				text: "take over from ended session",
+			},
+		);
+		expect(assignRes.status).toBe(200);
+		expect(assignRes.body.recorded).toBe(true);
+
+		// Ticket 2: claimed by pilot1a (term1), then assigned to term1 itself so assigned_to is set before release-all.
+		const tOwn = await fileTicket("Assigned to own terminal");
+		expect((await postUpdate(w.url, w.ctrl1, tOwn.id, { state: "ready", text: "go" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a, tOwn.id, { state: "claimed", text: "start" })).status).toBe(201);
+		const assignOwn = await api<{ recorded: boolean; ticket: Ticket }>(
+			w.url,
+			`/api/v1/tickets/${tOwn.id}/assignment`,
+			"PUT",
+			bearer(w.ctrl1),
+			{ terminal_key: "term1" },
+		);
+		expect(assignOwn.status).toBe(200);
+		expect(assignOwn.body.ticket.assigned_to).toBe("term1");
+		// Release everything held by t1/f1@term1.
+		const relRes = await api<{ tickets: Ticket[] }>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+			holder: "t1/f1@term1",
+			reason: "session ended",
+		});
+		expect(relRes.status).toBe(200);
+		expect(relRes.body.tickets.find(t => t.id === tReassigned.id)?.assigned_to).toBe("term2");
+		expect(relRes.body.tickets.find(t => t.id === tOwn.id)?.assigned_to).toBeNull();
+
+		// Second flight (pilot1b on term2) can claim the reassigned ticket.
+		const claimRes = await postUpdate(w.url, w.pilot1b, tReassigned.id, { state: "claimed", text: "taking over" });
+		expect(claimRes.status).toBe(201);
+		expect(claimRes.body.ticket.holder).toBe("t1/f2@term2");
+	});
 });

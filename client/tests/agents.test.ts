@@ -51,9 +51,9 @@ describe("agents client", () => {
 		expect(await agents.getScrubContext("t1")).toMatchObject({ reports_enabled: true, place_paths: ["/tmp/t1"] });
 	});
 
-	test("flight records can be put, listed and deleted", async () => {
+	test("flight records can be put, listed, guarded with expectedTerminal, and deleted", async () => {
 		const agents = await agentsAtTower();
-		await agents.upsertFlight("t1", "f1", {
+		const base = {
 			id: "f1",
 			title: "Test flight",
 			charter: "Build client",
@@ -61,9 +61,19 @@ describe("agents client", () => {
 			terminal: "p1",
 			launched: 1000,
 			copy: { path: "/tmp/wt/f1", branch: "work", base: "main" },
-		});
+		};
+		await agents.upsertFlight("t1", "f1", base, { expectedTerminal: "none" });
 		expect(await agents.listFlights("t1")).toMatchObject([{ id: "f1", terminal: "p1", title: "Test flight" }]);
-		await agents.deleteFlight("t1", "f1");
+		await expect(
+			agents.upsertFlight("t1", "f1", { ...base, terminal: "p2" }, { expectedTerminal: "none" }),
+		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
+		await agents.upsertFlight("t1", "f1", { ...base, terminal: "p2" }, { expectedTerminal: "p1" });
+		await expect(agents.deleteFlight("t1", "f1", { expectedTerminal: "p1" })).rejects.toMatchObject({
+			status: 409,
+			code: "conflict",
+			kind: "conflict",
+		});
+		await agents.deleteFlight("t1", "f1", { expectedTerminal: "p2" });
 		expect(await agents.listFlights("t1")).toEqual([]);
 	});
 

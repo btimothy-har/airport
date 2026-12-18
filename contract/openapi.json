@@ -2384,6 +2384,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "expected_terminal",
+            "in": "query",
+            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2427,6 +2436,16 @@
               }
             }
           },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "501": {
             "description": "",
             "content": {
@@ -2460,11 +2479,30 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "expected_terminal",
+            "in": "query",
+            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "204": {
             "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "description": "",
@@ -2477,6 +2515,16 @@
             }
           },
           "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "",
             "content": {
               "application/json": {
