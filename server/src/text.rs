@@ -1,10 +1,17 @@
-use crate::workspace::WorkspaceAuthor;
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_TEXT: usize = 8_000;
 pub const MAX_SUBJECT: usize = 120;
+
+/// Who wrote a piece of text: a person's input is cleaned in place, while an
+/// agent's input is refused when it contains control characters or forbidden tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextOrigin {
+    Human,
+    Agent,
+}
 
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -39,7 +46,7 @@ fn length_in(text: &str, most: usize) -> bool {
     !text.is_empty() && text.chars().count() <= most
 }
 
-fn check_controller_text(what: &str, text: &str) -> Result<(), String> {
+fn check_agent_text(what: &str, text: &str) -> Result<(), String> {
     if text.chars().any(is_control) {
         return Err(format!(
             "{what} holds a control character or a line or paragraph separator"
@@ -51,9 +58,9 @@ fn check_controller_text(what: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn clean_message_text(author: WorkspaceAuthor, given: &str) -> Result<String, String> {
-    let text = match author {
-        WorkspaceAuthor::Human => {
+pub fn clean_message_text(origin: TextOrigin, given: &str) -> Result<String, String> {
+    let text = match origin {
+        TextOrigin::Human => {
             let normalized = given.replace("\r\n", "\n").replace('\r', "\n");
             normalized
                 .chars()
@@ -62,22 +69,22 @@ pub fn clean_message_text(author: WorkspaceAuthor, given: &str) -> Result<String
                 .trim_matches(is_ws)
                 .to_string()
         }
-        WorkspaceAuthor::Controller => given.trim_matches(is_ws).to_string(),
+        TextOrigin::Agent => given.trim_matches(is_ws).to_string(),
     };
     if !length_in(&text, MAX_TEXT) {
         return Err(format!(
             "a message needs a text of 1 to {MAX_TEXT} characters"
         ));
     }
-    if author == WorkspaceAuthor::Controller {
-        check_controller_text("the text", &text)?;
+    if origin == TextOrigin::Agent {
+        check_agent_text("the text", &text)?;
     }
     Ok(text)
 }
 
-pub fn clean_subject(author: WorkspaceAuthor, given: &str) -> Result<String, String> {
-    let subject = match author {
-        WorkspaceAuthor::Human => {
+pub fn clean_subject(origin: TextOrigin, given: &str) -> Result<String, String> {
+    let subject = match origin {
+        TextOrigin::Human => {
             let mut collapsed = String::with_capacity(given.len());
             let mut in_ws = false;
             for c in given.chars() {
@@ -93,15 +100,15 @@ pub fn clean_subject(author: WorkspaceAuthor, given: &str) -> Result<String, Str
             }
             collapsed.trim_matches(is_ws).to_string()
         }
-        WorkspaceAuthor::Controller => given.trim_matches(is_ws).to_string(),
+        TextOrigin::Agent => given.trim_matches(is_ws).to_string(),
     };
     if !length_in(&subject, MAX_SUBJECT) || subject.contains('\n') || subject.contains('\t') {
         return Err(format!(
             "a subject is one line of 1 to {MAX_SUBJECT} characters"
         ));
     }
-    if author == WorkspaceAuthor::Controller {
-        check_controller_text("the subject", &subject)?;
+    if origin == TextOrigin::Agent {
+        check_agent_text("the subject", &subject)?;
     }
     Ok(subject)
 }

@@ -1,6 +1,7 @@
 use crate::auth::AuthUser;
 use crate::contract::api_error;
 use crate::deliveries::{CreateDeliveryRequest, DeliveryKind, WaitOutcome, create_delivery_op};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::routes::{AppState, map_err};
 use crate::tickets::contract::{
     AssignTicketRequest, AssignTicketResponse, CreateTicketRequest, LabelListResponse,
@@ -11,7 +12,6 @@ use crate::tickets::contract::{
 use crate::tickets::metadata::AssignmentRollback;
 use crate::tickets::store::{self, CallerScope, ListTicketsFilter};
 use crate::tickets::text::str_to_state;
-use crate::workspace::routes::{ApiJson, ApiPath, ApiQuery};
 use axum::{
     Json, Router,
     extract::State,
