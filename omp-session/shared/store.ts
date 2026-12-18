@@ -4,7 +4,17 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AckMode, Delivery, EventStream, EventStreamOptions } from "../../client/index.ts";
+import type {
+	AckMode,
+	CreateMessageBoardTopicRequest,
+	Delivery,
+	EventStream,
+	EventStreamOptions,
+	MessageBoardPost,
+	MessageBoardTopicSummary,
+	MessageBoardTopicView,
+	PostMessageBoardMessageRequest,
+} from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
 import { DeliveryError } from "../../core/store/deliveries.ts";
 import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
@@ -121,6 +131,14 @@ export interface SessionStore {
 	forgetConditions(space: string, cleared: ReadCondition[]): Promise<void>;
 	watch(space: string): Promise<number>;
 	setWatch(space: string, seconds: number): Promise<void>;
+
+	// Message board (server mode only)
+	listBoardTopics(space: string, ticketId?: number): Promise<MessageBoardTopicSummary[]>;
+	createBoardTopic(space: string, req: CreateMessageBoardTopicRequest): Promise<MessageBoardTopicView>;
+	getBoardTopic(topicId: number): Promise<MessageBoardTopicView>;
+	postBoardMessage(topicId: number, req: PostMessageBoardMessageRequest): Promise<MessageBoardPost>;
+	subscribeBoardTopic(topicId: number): Promise<void>;
+	unsubscribeBoardTopic(topicId: number): Promise<void>;
 
 	dispose(): void;
 }
@@ -305,6 +323,25 @@ export function localSessionStore(home: string): SessionStore {
 		},
 		async setWatch(space, seconds) {
 			tickets().setWatch(space, seconds);
+		},
+
+		async listBoardTopics() {
+			throw new AirportError("the message board is only available in server mode");
+		},
+		async createBoardTopic() {
+			throw new AirportError("the message board is only available in server mode");
+		},
+		async getBoardTopic() {
+			throw new AirportError("the message board is only available in server mode");
+		},
+		async postBoardMessage() {
+			throw new AirportError("the message board is only available in server mode");
+		},
+		async subscribeBoardTopic() {
+			throw new AirportError("the message board is only available in server mode");
+		},
+		async unsubscribeBoardTopic() {
+			throw new AirportError("the message board is only available in server mode");
 		},
 
 		dispose() {

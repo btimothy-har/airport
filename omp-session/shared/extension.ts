@@ -15,6 +15,7 @@
  */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { createSession } from "./session.ts";
+import { registerBoardTool } from "./board-tool.ts";
 import { registerTicketTool } from "./ticket-tool.ts";
 import { registerReportTool } from "./report-tool.ts";
 import { registerLifecycle } from "./lifecycle.ts";
@@ -26,6 +27,7 @@ export default function airportExtension(pi: ExtensionAPI): void {
 	if (!s) return;
 	registerLifecycle(s);
 	registerTicketTool(s);
+	if (s.store.mode === "server") registerBoardTool(s);
 	registerReportTool(s);
 	if (s.controller) registerController(s);
 	else registerFlight(s);

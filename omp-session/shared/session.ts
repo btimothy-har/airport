@@ -76,7 +76,7 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 		// A controller has no work tool; a flight has no `ask`: a dialog stops its turn with nobody to answer, and a decision goes to the controller with `flight send`.
 		const allowReport = store.mode === "server" ? !(await store.reportsOff(space)) : reportable;
 		const kept = pi.getActiveTools().filter(name => name !== "report" && !(controller ? WORK_TOOLS.includes(name) : name === "ask"));
-		await pi.setActiveTools([...new Set([...kept, "ticket", "flight", ...(controller ? ["scratchpad", "flightplan"] : []), ...(allowReport ? ["report"] : [])])]);
+		await pi.setActiveTools([...new Set([...kept, "ticket", "flight", ...(store.mode === "server" ? ["board"] : []), ...(controller ? ["scratchpad", "flightplan"] : []), ...(allowReport ? ["report"] : [])])]);
 	};
 	const install = path.join(import.meta.dir, "..", "..");
 	const started = readBuild(install);

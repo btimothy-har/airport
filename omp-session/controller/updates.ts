@@ -15,6 +15,8 @@ import { runAirport } from "../shared/airport-process.ts";
 const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry, label: (author: string) => string, space: string) => string>> = {
 	done: (entry, label) =>
 		`Flight ${label(entry.author)} reports done on #${entry.ticket}: judge its done note against the ticket and the change (checks green on its head, the diff does what the ticket asks within its size, lean and proven, each review finding fixed, declined for a reason that holds, or filed); a missing or thin review, or an airport ticket number in the pull request, sends the ticket back; then rank what of it is the user's decision, and bring it with your judgement.`,
+	blocked: (entry, label) =>
+		`Flight ${label(entry.author)} marked #${entry.ticket} blocked: read it with \`ticket read\` to see what blocks it, then decide or bring it to the user.`,
 	filed: (entry, label, space) =>
 		`${entry.author.startsWith(sessionPrefix(space)) ? `Flight ${label(entry.author)}` : "A flight of another tower"} filed #${entry.ticket}: read it; it waits its turn under one topic at a time unless it ranks at the top of what goes to the user.`,
 	released: (entry, label) => entry.text.startsWith(WORKSPACE_GONE)
@@ -103,13 +105,20 @@ export const unreadIn = async (s: AirportSession, status: StatusJson | undefined
 		if (!terminals.has(id)) return `${id} (closed)`;
 		return terminals.get(id) === terminalOfSession(author) ? labelOf(id) : `${id} (an earlier session)`;
 	};
+	const postAuthorLabel = (author: string): string => {
+		if (store.mode === "server" && !author.includes("/")) {
+			if (!status) return author;
+			return terminals.has(author) ? labelOf(author) : `${author} (closed)`;
+		}
+		return authorLabel(author);
+	};
 	const news: Unread["news"] = [];
 	for (const entry of heard.entries) {
 		const line = LOG_NEWS[entry.kind]?.(entry, authorLabel, space);
 		// One line per entry, even when two read the same, so a pull cut short passes exactly what it showed.
 		if (line) news.push({ line, id: entry.id });
 	}
-	const messages = heard.posts.map(message => ({ from: authorLabel(message.author), at: message.at, text: message.text, id: message.id }));
+	const messages = heard.posts.map(message => ({ from: postAuthorLabel(message.author), at: message.at, text: message.text, id: message.id }));
 	const readByKey = new Map(read.map(entry => [entry.flight_terminal, entry]));
 	const cleared: ReadCondition[] = [];
 	const conditions: ReadCondition[] = [];
