@@ -35,10 +35,10 @@ export interface ProgramStore {
 
 	// Tower take-up & controller state
 	hasTicketStore(): boolean;
+	checkTicketStore(): void;
 	hasScratchpadEntries(space: string): Promise<boolean>;
 	takeUpTower(toSpace: string, fromSpace: string): Promise<void>;
 	startNews(space: string): Promise<void>;
-
 	// Sessions
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 	sessionRows(space: string, prefix: string): Promise<SessionRow[]>;
@@ -60,8 +60,7 @@ export interface ProgramStore {
 		flight: Flight,
 		id: number,
 		input: { session: string; back: boolean; text: string; holder: string | null; state: TicketState; ownFlight: string },
-	): Promise<{ recorded: boolean; ticket: Ticket; queued: string }>;
-
+	): Promise<{ recorded: boolean; delivered: boolean; ticket: Ticket; queued: string }>;
 	// Deliveries & message board
 	deliver(ctx: Context, tower: Tower, flight: Flight, sender: string, text: string, kind?: "direct" | "plan_hold"): Promise<void>;
 	sendToController(tower: Tower, fromFlight: string, terminal: string, text: string, now: number): Promise<void>;
@@ -144,6 +143,9 @@ function localStore(home: string): ProgramStore {
 			return fs.existsSync(path.join(home, TICKET_FILE));
 		},
 
+		checkTicketStore() {
+			tickets();
+		},
 		async hasScratchpadEntries(space) {
 			const padFile = path.join(home, SCRATCHPAD_FILE);
 			if (!fs.existsSync(padFile)) return false;
@@ -241,7 +243,7 @@ function localStore(home: string): ProgramStore {
 				}
 			}
 			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder);
-			return { ...given, queued };
+			return { ...given, delivered: true, queued };
 		},
 
 		async deliver(ctx, tower, flight, sender, text) {

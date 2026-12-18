@@ -28,7 +28,13 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 			entry => fs.existsSync(entry.marker) || (entry.tower?.controller && entry.tower.flights.length > 0 && entries.some(other => other.id !== entry.id && other.tower && other.tower.folder === entry.tower?.folder)),
 		);
 		if (!worth || !store.hasTicketStore()) return [];
-
+		// Open the ticket store before touching any gone-since marker so an unreadable store fails cleanly without side effects.
+		try {
+			store.checkTicketStore();
+		} catch (error) {
+			if (!(error instanceof TicketError || error instanceof AirportError)) throw error;
+			return [error.message];
+		}
 		let spaces: AppSpace[];
 		let live: Live;
 		try {

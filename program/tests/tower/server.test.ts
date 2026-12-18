@@ -6,6 +6,7 @@ import { type Context } from "../../../core/host/run.ts";
 import { paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
+import { runOp } from "../../flights/ops.ts";
 import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
 import { giveTower } from "../../tower/give-tower.ts";
@@ -159,20 +160,95 @@ describe("program/tower server mode", () => {
 		expect(typeof state.log_cursor).toBe("number");
 	});
 
-	test("serverConfigOf ignores AIRPORT_HOME and server mode refuses host operations when no host token exists", async () => {
+	test("A5: serverConfigOf ignores AIRPORT_HOME and URL-only server mode is refused at start when host home is unknown", async () => {
 		expect(serverConfigOf({ AIRPORT_HOME: "/tmp/live-airport" })).toBeUndefined();
 
 		const srv = await startServer(mkHome());
 		const f = fixture();
-		// Pass only AIRPORT_SERVER_URL (no urlFile, no AIRPORT_SERVER_HOME, no AIRPORT_ADMIN_TOKEN_FILE): no host token can be found.
-		const store = openProgramStore({
-			home: f.state,
-			env: { AIRPORT_SERVER_URL: srv.url },
+		expect(() =>
+			openProgramStore({
+				home: f.state,
+				env: { AIRPORT_SERVER_URL: srv.url },
+			}),
+		).toThrow("AIRPORT_SERVER_HOME");
+	});
+
+	test("A4 & A8: take-up stays retriable while taken-from exists and checks earlier scratchpad without minting an earlier controller token", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.agents.createTower({
+			id: "sp-old",
+			place_key: `${f.repo}/.git`,
+			place_path: f.repo,
+			repo_label: "alpha",
+			controller_terminal_key: "controller:sp-old",
 		});
+		await admin.agents.updateTower("sp-old", {
+			label: "alpha",
+			folder: f.repo,
+			space_folder: f.repo,
+			controller: { terminal: "t-old", tab: "tab-old", since: 1, launched: 1 },
+		});
+		const oldMinted = await admin.http.mintToken({ role: "controller", tower_id: "sp-old", flight_id: null, terminal_key: "controller:sp-old" });
+		await createClient({ baseUrl: srv.url, tokenFile: oldMinted.token_file }).scratchpad.create("sp-old", { text: "Carry this note forward", standing_rule: false });
+
+		// Open a new workspace on the same folder: giveTower takes up sp-old without leaving sp-old/controller.token on disk.
+		showSpace(f, "sp-new", f.repo);
+		await giveTower(ctx, false);
+		expect(fs.existsSync(path.join(paths(f.state, "sp-old").dir, "controller.token"))).toBe(false);
+		const spNewToken = path.join(paths(f.state, "sp-new").dir, "controller.token");
+		const ctrlNew = createClient({ baseUrl: srv.url, tokenFile: spNewToken });
+		expect((await ctrlNew.scratchpad.list("sp-new", { all: true })).entries.map(e => e.text)).toContain("Carry this note forward");
+
+		// If a taken-from marker was left behind after controller save (e.g. failed takeUpTower), the next tick retries and removes it.
+		const f3 = fixture();
+		const ctx3 = serverCtx(f3.ctx, srv);
+		await admin.agents.createTower({
+			id: "sp-src3",
+			place_key: `${f3.repo}/.git`,
+			place_path: f3.repo,
+			repo_label: "gamma",
+			controller_terminal_key: "controller:sp-src3",
+		});
+		const src3Minted = await admin.http.mintToken({ role: "controller", tower_id: "sp-src3", flight_id: null, terminal_key: "controller:sp-src3" });
+		await createClient({ baseUrl: srv.url, tokenFile: src3Minted.token_file }).scratchpad.create("sp-src3", { text: "Deferred retry note", standing_rule: false });
+		const spDst3 = f3.world.space("sp-dst3", f3.repo);
+		f3.world.shown = { space: "sp-dst3", tab: spDst3.tabs[0].id };
+		const dstStore = openProgramStore(ctx3);
 		try {
-			await expect(store.ensureControllerToken("sp1")).rejects.toThrow("human-token");
+			await dstStore.saveController(
+				"sp-dst3",
+				{ version: 2, space: "sp-dst3", label: "gamma", folder: f3.repo, spaceFolder: f3.repo, repo: { key: `${f3.repo}/.git`, label: "gamma", main: f3.repo }, flights: [] },
+				{ terminal: spDst3.tabs[0].terminals[0], tab: spDst3.tabs[0].id, since: 1, launched: 1 },
+			);
 		} finally {
-			store.dispose();
+			dstStore.dispose();
 		}
+		const marker3 = path.join(paths(f3.state, "sp-dst3").dir, "taken-from");
+		fs.mkdirSync(paths(f3.state, "sp-dst3").dir, { recursive: true });
+		fs.writeFileSync(marker3, "sp-src3");
+		const res3 = await tick(ctx3, false);
+		expect(res3.errors).toEqual([]);
+		expect(fs.existsSync(marker3)).toBe(false);
+		const dst3Token = path.join(paths(f3.state, "sp-dst3").dir, "controller.token");
+		expect((await createClient({ baseUrl: srv.url, tokenFile: dst3Token }).scratchpad.list("sp-dst3", { all: true })).entries.map(e => e.text)).toContain("Deferred retry note");
+	});
+
+	test("B: local-mode closeEarlierFlights opens ticket store before writing gone-since marker", async () => {
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		await giveTower(f.ctx, false);
+		const localCtrlCtx: Context = { ...f.ctx, env: { ...f.ctx.env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] } };
+		await runOp("new", { input: { id: "f1", title: "Earlier flight", charter: "Work" } }, localCtrlCtx);
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		showSpace(f, "sp2", f.repo);
+		await giveTower(f.ctx, false);
+		// Corrupt local airport.db so openTickets fails before touching gone-since.
+		fs.writeFileSync(path.join(f.state, "airport.db"), "corrupt-db");
+		const marker = path.join(paths(f.state, "sp1").dir, "gone-since");
+		await expect(closeEarlierFlights(f.ctx)).rejects.toThrow();
+		expect(fs.existsSync(marker)).toBe(false);
 	});
 });

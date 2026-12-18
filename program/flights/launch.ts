@@ -132,14 +132,17 @@ export async function launchFlight(
 		await record({ ...flight, terminal: address, launched: ctx.now() });
 	} catch (error) {
 		const left = await endTerminal(ctx, address);
+		let revokeError: string | undefined;
 		try {
 			await store.revokeFlightToken(tower.space, flight.id);
-		} catch {
-			// Best-effort token revoke during launch rollback so terminal cleanup error is preserved.
+		} catch (err) {
+			revokeError = err instanceof Error ? err.message : String(err);
 		}
+		const revokeNote = revokeError ? `; token could not be revoked (${revokeError})` : "";
 		// A session that may still run can claim under its name after a release: nothing is released while its terminal could not be ended (the next `status` puts it back once the terminal is gone).
-		if (left && !exited) throw new AirportError(`${error instanceof Error ? error.message : String(error)}; terminal ${address} may still run: it could not be ended (${left}); end it in Herdr`, "still-running");
+		if (left && !exited) throw new AirportError(`${error instanceof Error ? error.message : String(error)}; terminal ${address} may still run: it could not be ended (${left}); end it in Herdr${revokeNote}`, "still-running");
 		await store.releaseAllTickets(tower.space, session, controllerName(tower.space), "the flight did not start", ctx.now());
+		if (revokeError) throw new AirportError(`${error instanceof Error ? error.message : String(error)}${revokeNote}`);
 		throw error;
 	}
 	return address;

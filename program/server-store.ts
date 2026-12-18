@@ -4,6 +4,7 @@ import {
 	type AirportClient,
 	ClientError,
 	createClient,
+	type Delivery,
 	type FlightRecord,
 	type ListedTicket as ServerListedTicket,
 	type Plan as ServerPlan,
@@ -19,10 +20,9 @@ import { DELIVERY_MS } from "../core/store/deliveries.ts";
 import type { Plan } from "../core/store/plans.ts";
 import { AirportError, type Flight, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
-import { OPEN_STATES, type ListedTicket, type LogEntry, type Note, type SessionRow, type Ticket, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
+import { OPEN_STATES, type ListedTicket, type LogEntry, type LogKind, type Note, type SessionRow, type Ticket, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { type ProgramStore, STOPPED_SEND } from "./store.ts";
-
 function asAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
 	throw error;
@@ -89,8 +89,21 @@ function toSessionRow(rec: SessionRecord): SessionRow {
 	};
 }
 
-function toLocalTicketState(state: ServerTicketState): TicketState {
-	return state === "blocked" ? "claimed" : state;
+function toLogKind(state: ServerTicketState): LogKind {
+	switch (state) {
+		case "new":
+			return "filed";
+		case "ready":
+			return "promoted";
+		case "claimed":
+			return "claimed";
+		case "blocked":
+			return "blocked";
+		case "done":
+			return "done";
+		case "closed":
+			return "closed";
+	}
 }
 
 function toTicket(t: ServerTicket): Ticket {
@@ -100,7 +113,7 @@ function toTicket(t: ServerTicket): Ticket {
 		repoLabel: t.place_label,
 		title: t.title,
 		body: t.body,
-		state: toLocalTicketState(t.state),
+		state: t.state,
 		rank: t.rank ?? null,
 		filedBy: t.filed_by,
 		holder: t.holder ?? null,
@@ -117,7 +130,9 @@ function toTicket(t: ServerTicket): Ticket {
 function toListedTicket(item: ServerListedTicket): ListedTicket {
 	const ticket = toTicket(item.ticket);
 	const latest: ListedTicket["latest"] = item.latest_update
-		? { type: "note", author: item.latest_update.author, at: item.latest_update.at }
+		? item.latest_update.state
+			? { type: "log", kind: toLogKind(item.latest_update.state), author: item.latest_update.author, text: item.latest_update.text, at: item.latest_update.at }
+			: { type: "note", author: item.latest_update.author, at: item.latest_update.at }
 		: { type: "log", kind: "filed", author: ticket.filedBy, text: "", at: ticket.created };
 	return {
 		...ticket,
@@ -130,26 +145,25 @@ function toListedTicket(item: ServerListedTicket): ListedTicket {
 
 function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	const ticket = toTicket(view.ticket);
-	const notes: Note[] = view.updates.map(u => ({
-		type: "note",
-		id: u.id,
-		ticket: u.ticket_id,
-		author: u.author,
-		body: u.text,
-		at: u.at,
-	}));
+	const notes: Note[] = [];
 	const log: LogEntry[] = [];
+	for (const u of view.updates) {
+		if (u.state) {
+			log.push({ type: "log", ticket: u.ticket_id, kind: toLogKind(u.state), author: u.author, text: u.text, at: u.at });
+		} else {
+			notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
+		}
+	}
 	return {
 		...ticket,
 		notes,
 		log,
-		children: view.children.map(c => ({ id: c.id, state: toLocalTicketState(c.state), title: c.title })),
-		...(view.parent_ref ? { above: { id: view.parent_ref.id, state: toLocalTicketState(view.parent_ref.state), title: view.parent_ref.title } } : {}),
-		after: view.waits_for.map(w => ({ id: w.id, state: toLocalTicketState(w.state), title: w.title, closedAs: w.closed_as ?? null })),
+		children: view.children.map(c => ({ id: c.id, state: c.state, title: c.title })),
+		...(view.parent_ref ? { above: { id: view.parent_ref.id, state: view.parent_ref.state, title: view.parent_ref.title } } : {}),
+		after: view.waits_for.map(w => ({ id: w.id, state: w.state, title: w.title, closedAs: w.closed_as ?? null })),
 		labels: view.labels,
 	};
 }
-
 function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
@@ -213,7 +227,29 @@ function throwForWaitOutcome(outcome: WaitOutcome | null | undefined, flightId: 
 	throw new AirportError(`flight ${flightId} took the message but did not confirm it: it may have arrived; check its status before you send it again`);
 }
 
+async function throwForStoppedDelivery(
+	c: AirportClient,
+	terminalKey: string,
+	flightId: string,
+	match: (d: Delivery) => boolean,
+): Promise<never> {
+	const deliveries = await c.deliveries.list(terminalKey).catch(() => [] as Delivery[]);
+	const row = deliveries.filter(match).sort((a, b) => b.id - a.id)[0];
+	if (!row) throw new AirportError(STOPPED_SEND);
+	if (row.state === "pending") {
+		await c.deliveries.withdraw(row.id).catch(() => undefined);
+	}
+	const final = await c.deliveries.get(row.id).catch(() => row);
+	if (final.state === "withdrawn" || final.state === "failed") {
+		throw new AirportError(STOPPED_SEND);
+	}
+	throw new AirportError(`flight ${flightId} took the message but did not confirm it: it may have arrived; check its status before you send it again`);
+}
+
 export function serverStore(config: ServerConfig, home: string, env: NodeJS.ProcessEnv): ProgramStore {
+	if (!config.urlFile && !config.adminTokenFile && !env.AIRPORT_SERVER_HOME?.trim() && !env.AIRPORT_FLIGHT) {
+		throw new AirportError(`${SERVER_URL_ENV} requires ${SERVER_URL_FILE_ENV} or AIRPORT_SERVER_HOME so the host token can be found`);
+	}
 	const baseUrl = config.url ?? readUrlFile(config.urlFile!);
 	const clientFor = (tokenFile: string): AirportClient => createClient({ baseUrl, tokenFile });
 	const resolveHostTokenFile = (): string | undefined => {
@@ -298,11 +334,15 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		serverEnvForLaunch(tokenFile) {
 			return {
-				...(config.url ? { [SERVER_URL_ENV]: config.url } : { [SERVER_URL_FILE_ENV]: config.urlFile! }),
+				...(config.urlFile
+					? { [SERVER_URL_FILE_ENV]: config.urlFile }
+					: {
+							[SERVER_URL_ENV]: config.url!,
+							...(env.AIRPORT_SERVER_HOME?.trim() ? { AIRPORT_SERVER_HOME: env.AIRPORT_SERVER_HOME.trim() } : {}),
+						}),
 				[TOKEN_FILE_ENV]: tokenFile,
 			};
 		},
-
 		async loadTower(space) {
 			const c = await callerClient(space);
 			try {
@@ -400,9 +440,9 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				});
 				const link = flightTokenLink(space, flightId);
 				const idFile = flightTokenIdFile(space, flightId);
-				fs.mkdirSync(path.dirname(idFile), { recursive: true, mode: 0o700 });
-				fs.writeFileSync(idFile, `${minted.token_id}\n`, { mode: 0o600 });
 				try {
+					fs.mkdirSync(path.dirname(idFile), { recursive: true, mode: 0o700 });
+					fs.writeFileSync(idFile, `${minted.token_id}\n`, { mode: 0o600 });
 					atomicSymlink(minted.token_file, link);
 				} catch (err) {
 					fs.rmSync(idFile, { force: true });
@@ -413,7 +453,6 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				asAirportError(error);
 			}
 		},
-
 		async revokeFlightToken(space, flightId) {
 			const link = flightTokenLink(space, flightId);
 			const idFile = flightTokenIdFile(space, flightId);
@@ -431,17 +470,37 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		hasTicketStore() {
 			return true;
 		},
+		checkTicketStore() {},
 
 		async hasScratchpadEntries(space) {
+			const existing = controllerTokenLink(space);
+			if (fs.existsSync(existing) || (config.tokenFile && !env.AIRPORT_FLIGHT && env.AIRPORT_SPACE === space)) {
+				try {
+					const ctrl = await controllerClient(space);
+					const res = await ctrl.scratchpad.list(space, { all: true, limit: 1 });
+					return res.entries.length > 0;
+				} catch (error) {
+					asAirportError(error);
+				}
+			}
+			// Mint an ephemeral controller token only for this check and revoke it immediately so dead earlier towers leave no tokens behind.
 			try {
-				const ctrl = await controllerClient(space);
-				const res = await ctrl.scratchpad.list(space, { all: true, limit: 1 });
-				return res.entries.length > 0;
+				const minted = await adminClient().http.mintToken({
+					role: "controller",
+					tower_id: space,
+					flight_id: null,
+					terminal_key: controllerName(space),
+				});
+				try {
+					const res = await clientFor(minted.token_file).scratchpad.list(space, { all: true, limit: 1 });
+					return res.entries.length > 0;
+				} finally {
+					await adminClient().http.revokeToken(minted.token_id).catch(() => undefined);
+				}
 			} catch (error) {
 				asAirportError(error);
 			}
 		},
-
 		async takeUpTower(toSpace, fromSpace) {
 			try {
 				const ctrl = await controllerClient(toSpace);
@@ -594,8 +653,8 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async assignTicket(ctx, tower, flight, id, input) {
 			// The server accepts seen_holder on a claimed ticket and lets the assigned pilot claim it directly without releasing the ended holder's claims.
+			const ctrl = await controllerClient(tower.space);
 			try {
-				const ctrl = await controllerClient(tower.space);
 				const res = await ctrl.tickets.assign(
 					id,
 					{
@@ -609,9 +668,14 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				if (res.delivery_outcome) {
 					throwForWaitOutcome(res.delivery_outcome, flight.id, false);
 				}
-				return { recorded: res.recorded, ticket: toTicket(res.ticket), queued: "" };
+				return { recorded: res.recorded, delivered: Boolean(res.delivery_id || res.delivery_outcome), ticket: toTicket(res.ticket), queued: "" };
 			} catch (error) {
-				if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
+				if (ctx.signal?.aborted) {
+					await throwForStoppedDelivery(ctrl, flight.terminal, flight.id, d => {
+						const text = typeof d.payload === "string" ? d.payload : JSON.stringify(d.payload);
+						return d.kind === "assignment" && text.includes(`#${id}`);
+					});
+				}
 				asAirportError(error);
 			}
 		},
@@ -619,8 +683,8 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async deliver(ctx, tower, flight, sender, text, kind = "direct") {
 			const fromFlight = Boolean(ctx.env.AIRPORT_FLIGHT);
 			if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
+			const c = fromFlight ? await callerClient(tower.space) : await controllerClient(tower.space);
 			try {
-				const c = fromFlight ? await callerClient(tower.space) : await controllerClient(tower.space);
 				const res = await c.deliveries.create(
 					{
 						tower_id: tower.space,
@@ -634,11 +698,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				);
 				throwForWaitOutcome(res.outcome, flight.id, fromFlight);
 			} catch (error) {
-				if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
+				if (ctx.signal?.aborted) {
+					await throwForStoppedDelivery(c, flight.terminal, flight.id, d => d.kind === kind && d.sender === sender && d.payload === text);
+				}
 				asAirportError(error);
 			}
 		},
-
 		async sendToController(tower, fromFlight, _terminal, text) {
 			try {
 				const pilot = await callerClient(tower.space);

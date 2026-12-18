@@ -5,7 +5,7 @@ import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { AGENT_TEXT_MARK, OPEN_STATES, TicketError, type Tickets } from "../../core/store/tickets/types.ts";
 import { ScratchpadError } from "../../core/store/scratchpad.ts";
 import { type Context, spaceOf } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Repo, paths, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Repo, paths, placeOf, reposOf } from "../../core/store/store.ts";
 import { listingText, scratchpadText, ticketText } from "../../core/format/text.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 
@@ -51,8 +51,13 @@ export async function listTickets(ctx: Context, closed: boolean, width?: number)
 	try {
 		const tower = await store.loadTower(space);
 		if (!tower) throw new AirportError("this workspace has no tower yet");
-		const places = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
-		const repos = shownPlaces(tower, places, await store.listTickets(tower.space, places.map(repo => repo.key), OPEN_STATES));
+		let repos: Pick<Repo, "key" | "label">[];
+		if (store.mode === "server") {
+			repos = [placeOf(tower)];
+		} else {
+			const places = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
+			repos = shownPlaces(tower, places, await store.listTickets(tower.space, places.map(repo => repo.key), OPEN_STATES));
+		}
 		const listed = await store.listTickets(tower.space, repos.map(repo => repo.key), closed ? undefined : OPEN_STATES);
 		return markedForModels(
 			ctx,
@@ -78,7 +83,7 @@ export async function showTicket(ctx: Context, id: number, width?: number): Prom
 	}
 	const store = openProgramStore(ctx);
 	try {
-		const flights = space ? ((await store.loadTower(space).catch(() => undefined))?.flights ?? []) : [];
+		const flights = space ? ((await store.loadTower(space).catch(error => { if (!(error instanceof AirportError)) throw error; return undefined; }))?.flights ?? []) : [];
 		return markedForModels(ctx, ticketText(await store.getTicket(space, id), space, width, flights));
 	} catch (error) {
 		throw error instanceof TicketError ? new AirportError(error.message) : error;

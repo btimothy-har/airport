@@ -8,6 +8,8 @@ import { assignedLine, endTerminal, flightOf, flightOmp } from "./flight-state.t
 
 export async function close(ctx: Context, tower: Tower, store: ProgramStore, id: string): Promise<string> {
 	const flight = flightOf(tower, id);
+	// Open the ticket store before ending the terminal so an unreadable store refuses without side effects.
+	store.checkTicketStore();
 	// Ended first: a session that still runs could claim again under its name after the release.
 	const left = await endTerminal(ctx, flight.terminal);
 	if (left) throw new AirportError(`flight ${id}: terminal ${flight.terminal} could not be ended (${left}): end it, then close again`);
@@ -19,7 +21,7 @@ export async function close(ctx: Context, tower: Tower, store: ProgramStore, id:
 	// Removed only while it is the flight this command read: one started again meanwhile has a session of its own.
 	await store.removeFlight(tower.space, id, flight.terminal);
 	// The copy is cleaned once the flight has left the store and its terminal is ended, so no git runs before.
-	const copyLine = (await removeCopy(ctx, flight.repo, flight.copy)).line;
+	const copyLine = flight.repo.folder ? "" : (await removeCopy(ctx, flight.repo, flight.copy)).line;
 	const file = omp ? sessionFiles(ctx, [omp]).get(omp) : undefined;
 	return [
 		`closed ${id}`,

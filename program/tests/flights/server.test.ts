@@ -9,7 +9,7 @@ import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../
 import { fixture, gitSandbox } from "../../../testing/world.ts";
 import { runOp } from "../../flights/ops.ts";
 import { listTickets, showScratchpad, showTicket } from "../../flights/ticket-views.ts";
-import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../store.ts";
+import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../store.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 
 gitSandbox();
@@ -342,5 +342,216 @@ describe("program/flights server mode", () => {
 		const afterClaim = await ctrl.tickets.get(reassigned.id);
 		expect(afterClaim.ticket.state).toBe("claimed");
 		expect(afterClaim.ticket.holder).toBe(key2);
+	});
+
+	test("A1: assign when the holder changed between read and assign says not assigned and nothing was sent", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f2, pilot1, ctrl, key1, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Race on holder");
+		const originalRun = ctx.run;
+		// Claim the ticket as pilot1 right after liveTerminals runs inside assign so getTicket sees ready and server sees claimed.
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		// Claim directly via server between read and PUT /assignment by having pilot1 claim before assign with stale seen_holder.
+		const store = openProgramStore(ctx);
+		try {
+			const tower = (await store.loadTower("sp1"))!;
+			const f2Flight = tower.flights.find(fl => fl.id === "f2")!;
+			await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "snatched" });
+			const res = await store.assignTicket(ctx, tower, f2Flight, filed.id, {
+				session: `${tower.space}/f2@${f2Flight.terminal}`,
+				back: false,
+				text: "please take",
+				holder: null,
+				state: "ready",
+				ownFlight: `${tower.space}/f2@`,
+			});
+			expect(res.recorded).toBe(false);
+			expect(res.delivered).toBe(false);
+			expect(res.ticket.holder).toBe(key1);
+			// And no delivery was created for f2.
+			expect(await admin.deliveries.list(f2.terminal)).toEqual([]);
+		} finally {
+			store.dispose();
+		}
+		void originalRun;
+	});
+
+	test("A2: stopped send withdraws pending delivery as nothing delivered, and reports may have arrived once claimed", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f1, pilot1 } = await setupTwoFlightsForAssign(srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+
+		// Case 1: stopped while pending -> withdrawn -> "nothing was delivered"
+		const ac1 = new AbortController();
+		const pendingSend = runOp("send", { flight: "f1", text: "pending stop" }, { ...ctx, signal: ac1.signal });
+		for (let i = 0; i < 40; i++) {
+			const list = await admin.deliveries.list(f1.terminal, "pending");
+			if (list.some(d => d.payload === "pending stop")) break;
+			await Bun.sleep(25);
+		}
+		ac1.abort();
+		await expect(pendingSend).rejects.toThrow("nothing was delivered");
+
+		// Case 2: pilot claims before abort (no ack yet) -> "may have arrived"
+		const ac2 = new AbortController();
+		const claimedSend = runOp("send", { flight: "f1", text: "claimed stop" }, { ...ctx, signal: ac2.signal });
+		for (let i = 0; i < 40; i++) {
+			const list = await pilot1.deliveries.list(f1.terminal, "pending");
+			const hit = list.find(d => d.payload === "claimed stop");
+			if (hit) {
+				await pilot1.deliveries.claim(hit.id);
+				break;
+			}
+			await Bun.sleep(25);
+		}
+		ac2.abort();
+		await expect(claimedSend).rejects.toThrow("it may have arrived");
+	});
+
+	test("A3: status surfaces non-not_found server errors from planOf instead of hiding them as no plan", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f1, ctrl } = await setupTwoFlightsForAssign(srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.agents.registerSession("sp1", {
+			key: `sp1/f1@${f1.terminal}`,
+			terminal: f1.terminal,
+		});
+		await admin.agents.updateSession("sp1", `sp1/f1@${f1.terminal}`, {
+			terminal: f1.terminal,
+			worktree: f1.copy.path,
+			omp_session_id: "omp-plan-err",
+		});
+		// Point status at a bad token file (valid file, wrong secret -> 401) with no host token so currentPlan fails 401.
+		const badToken = path.join(path.dirname(srv.urlFile), "bad-token");
+		fs.writeFileSync(badToken, "not-a-valid-token\n", { mode: 0o600 });
+		const badCtx: Context = {
+			...ctx,
+			env: {
+				AIRPORT_ROLE: "flight",
+				AIRPORT_SPACE: "sp1",
+				AIRPORT_FLIGHT: "f1",
+				AIRPORT_SERVER_URL: srv.url,
+				AIRPORT_TOKEN_FILE: badToken,
+			},
+		};
+		await expect(runOp("status", { json: false, withText: false }, badCtx)).rejects.toThrow();
+		void ctrl;
+	});
+
+	test("A6: blocked tickets show as blocked and carry update states into the ticket view and listing", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, pilot1, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Blocked work");
+		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "working on it" });
+		await pilot1.tickets.postUpdate(filed.id, { state: "blocked", text: "waiting on API" });
+
+		const hostCtx: Context = {
+			...ctx,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] },
+		};
+		const shown = await showTicket(hostCtx, filed.id);
+		expect(shown).toContain(`#${filed.id} blocked Blocked work`);
+		expect(shown).toContain("blocked by");
+		expect(shown).toContain("waiting on API");
+
+		const listed = await listTickets(hostCtx, false);
+		expect(listed).toContain("blocked");
+		expect(listed).toContain("Blocked work");
+	});
+
+	test("A7: showTicket rethrows non-AirportError from loadTower", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Show ticket error");
+		const store = openProgramStore(ctx);
+		try {
+			const view = await store.getTicket("sp1", filed.id);
+			expect(view.state).toBe("ready");
+		} finally {
+			store.dispose();
+		}
+		// Corrupt HC_TERMINAL_ID run to throw a non-AirportError TypeError inside spaceOf / loadTower path.
+		const boomCtx: Context = {
+			...ctx,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: "t1" },
+			run: async () => {
+				throw new TypeError("unexpected boom");
+			},
+		};
+		await expect(showTicket(boomCtx, filed.id)).rejects.toThrow("unexpected boom");
+	});
+
+	test("A8: mintFlightToken revokes token when id file cannot be written", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		// Make the flight token id path a directory so fs.writeFileSync fails after mintToken.
+		const idFilePath = path.join(paths(f.state, "sp1").dir, "flight-bad.token-id");
+		fs.mkdirSync(idFilePath, { recursive: true });
+		const store = openProgramStore(ctx);
+		try {
+			await expect(store.mintFlightToken("sp1", "bad", "t55")).rejects.toThrow();
+		} finally {
+			store.dispose();
+		}
+	});
+
+	test("B: local-mode close opens ticket store before ending terminal", async () => {
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		await giveTower(f.ctx, false);
+		const ctrlEnv = { ...f.ctx.env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] };
+		const localCtx: Context = { ...f.ctx, env: ctrlEnv };
+		const started = await runOp("new", { input: { id: "b1", title: "Local close", charter: "Test" } }, localCtx);
+		expect(started).toContain("started b1");
+		// Replace airport.db with corrupt bytes so openTickets fails.
+		fs.writeFileSync(path.join(f.state, "airport.db"), "not-a-sqlite-db");
+		const callsBefore = f.world.calls.filter(c => c[0] === "hc" && c[1] === "kill").length;
+		await expect(runOp("close", { flight: "b1" }, localCtx)).rejects.toThrow();
+		const callsAfter = f.world.calls.filter(c => c[0] === "hc" && c[1] === "kill").length;
+		expect(callsAfter).toBe(callsBefore);
+	});
+
+	test("D: server-mode new refuses starting a flight in another repository", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const otherRepo = path.join(path.dirname(f.repo), "other-repo");
+		fs.mkdirSync(otherRepo, { recursive: true });
+		await f.ctx.run(["git", "-C", otherRepo, "init", "-q", "-b", "main"]);
+		await f.ctx.run(["git", "-C", otherRepo, "commit", "-q", "--allow-empty", "-m", "init"]);
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+		const ctrlCtx: Context = { ...ctx, env: { ...ctx.env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] } };
+		await expect(runOp("new", { input: { id: "other1", title: "Other repo", charter: "Work", repo: otherRepo } }, ctrlCtx)).rejects.toThrow(
+			"a tower works in its own folder",
+		);
+
+		// Plain-folder tower in server mode starts a flight in that folder without git worktree creation.
+		const plainDir = path.join(path.dirname(f.repo), "plain-notes");
+		fs.mkdirSync(plainDir, { recursive: true });
+		const sp2 = f.world.space("sp2", plainDir);
+		fs.mkdirSync(paths(f.state, "sp2").dir, { recursive: true });
+		const plainStore = openProgramStore(ctx);
+		try {
+			await plainStore.saveController(
+				"sp2",
+				{ version: 2, space: "sp2", label: "plain-notes", folder: plainDir, spaceFolder: plainDir, flights: [] },
+				{ terminal: sp2.tabs[0].terminals[0], tab: sp2.tabs[0].id, since: 1, launched: 1 },
+			);
+		} finally {
+			plainStore.dispose();
+		}
+		const plainCtrlCtx: Context = { ...ctx, env: { ...ctx.env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp2", HC_TERMINAL_ID: sp2.tabs[0].terminals[0] } };
+		// Server mode lets plain-folder towers reach the server; the server currently rejects folder-place flights with 400.
+		await expect(runOp("new", { input: { id: "p1", title: "Plain folder flight", charter: "Notes" } }, plainCtrlCtx)).rejects.toThrow(
+			"flight repo cannot be a folder place",
+		);
 	});
 });

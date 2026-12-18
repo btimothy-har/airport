@@ -153,9 +153,9 @@ const STATE_ABOUT: Record<Exclude<TicketState, "closed">, string> = {
 	new: "Filed, not in the queue yet",
 	ready: "In the queue, in the order flights take them",
 	claimed: "Claimed by a flight",
+	blocked: "Blocked while held by a flight",
 	done: "Reported done by its flight; the controller closes it or sends it back",
 };
-
 const QUEUES: { id: QueueId; name: string; about: string; empty: string; inColumns: boolean }[] = [
 	{ id: "new", name: "New", about: STATE_ABOUT.new, empty: "No new tickets.", inColumns: false },
 	{ id: "ready", name: "Ready", about: STATE_ABOUT.ready, empty: "No ready tickets.", inColumns: true },
@@ -164,7 +164,7 @@ const QUEUES: { id: QueueId; name: string; about: string; empty: string; inColum
 	{ id: "closed", name: "Closed", about: "Merged, dropped, or completed with nothing to merge", empty: "Nothing closed.", inColumns: false },
 ];
 
-const QUEUE_OF: Record<TicketState, QueueId> = { new: "new", ready: "ready", claimed: "progress", done: "done", closed: "closed" };
+const QUEUE_OF: Record<TicketState, QueueId> = { new: "new", ready: "ready", claimed: "progress", blocked: "progress", done: "done", closed: "closed" };
 
 const badge = (text: string, tone: Tone, about: string): Badge => ({ text, tone, about });
 
@@ -191,8 +191,9 @@ function stateBadge({ state, closedAs }: { state: TicketState; closedAs: CloseRe
 			return badge("ready", "accent", STATE_ABOUT.ready);
 		case "claimed":
 			return badge("in progress", "working", STATE_ABOUT.claimed);
+		case "blocked":
+			return badge("blocked", "ansi3", STATE_ABOUT.blocked);
 		case "done":
-			return badge("done", "done", STATE_ABOUT.done);
 		case "closed":
 			return CLOSED_BADGES[closedAs ?? "dropped"];
 	}
@@ -201,7 +202,7 @@ function stateBadge({ state, closedAs }: { state: TicketState; closedAs: CloseRe
 const NOTE_BADGE = badge("note", "ansi4", "A note: a controller's or a flight's, or the report a flight wrote when it reported done");
 
 /** The colour of an event's dot; its words are `logLine`'s. */
-const LOG_TONES: Record<LogKind, Tone> = { filed: "dim", promoted: "accent", given: "accent", claimed: "working", "sent back": "accent", released: "ansi3", "let go": "ansi3", done: "done", closed: "ansi5" };
+const LOG_TONES: Record<LogKind, Tone> = { filed: "dim", promoted: "accent", given: "accent", claimed: "working", blocked: "ansi3", "sent back": "accent", released: "ansi3", "let go": "ansi3", done: "done", closed: "ansi5" };
 
 /** A label's colour as the theme's ANSI colour of that name. */
 const LABEL_TONES: Record<LabelColour, Tone> = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", magenta: "ansi5", cyan: "ansi6" };

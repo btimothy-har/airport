@@ -2,7 +2,7 @@ import { MAX_MESSAGE_LENGTH } from "../../core/store/tickets/limits.ts";
 import { flightOfSession, mayTake, terminalOfSession, sessionName, sessionPrefix } from "../../core/store/tickets/names.ts";
 import { type TicketState } from "../../core/store/tickets/types.ts";
 import { type Context, type Live, liveTerminals } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Flight, placeOf } from "../../core/store/store.ts";
 import { CONTROLLER_SENDER, unfitSender, unfitText } from "../../core/format/text.ts";
 import { DELIVERY_POLL_MS, type ProgramStore, STOPPED_SEND } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOf, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
@@ -84,7 +84,8 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	if (isMain(flight, row.worktree)) throw new AirportError(`flight ${id} got no worktree: start it again`);
 	const { repo, state, holder: heldBy } = await store.getTicket(tower.space, ticket);
 	let holder = heldBy;
-	if (repo !== flight.repo.key) throw new AirportError(`ticket #${ticket} is in another place`);
+	const expectedPlace = store.mode === "server" ? placeOf(tower).key : flight.repo.key;
+	if (repo !== expectedPlace) throw new AirportError(`ticket #${ticket} is in another place`);
 	if (state === "new") throw new AirportError(`ticket #${ticket} is new: promote it with \`ticket ready\` first`);
 	if (state === "closed") throw new AirportError(`ticket #${ticket} is closed`);
 	const ownSpace = sessionPrefix(tower.space);
@@ -120,6 +121,7 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	const given = await store.assignTicket(ctx, tower, flight, ticket, { session: name, back, text, holder, state, ownFlight });
 	if (!given.recorded) {
 		const why = given.ticket.state === "closed" ? "it was closed meanwhile" : `${given.ticket.holder} holds it now`;
+		if (!given.delivered) throw new AirportError(`#${ticket} was not assigned to ${id} and nothing was sent: ${why}`);
 		throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}${given.queued}`);
 	}
 	return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${given.queued}`;

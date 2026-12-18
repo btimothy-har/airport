@@ -1,11 +1,11 @@
 import { flightOfSession, controllerName, terminalOfSession, sessionName, sessionPrefix } from "../../core/store/tickets/names.ts";
 import { OPEN_STATES } from "../../core/store/tickets/types.ts";
+import { PlanError } from "../../core/store/plan-store.ts";
 import { type Plan, planLine } from "../../core/store/plans.ts";
 import { buildText, readBuild } from "../../core/host/build.ts";
-import { PlanError } from "../../core/store/plan-store.ts";
 import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
+import { type Tower, AirportError, type Condition, type Flight, type StatusJson, placeOf, reposOf } from "../../core/store/store.ts";
 import { sessionFiles } from "./sessions.ts";
-import { type Tower, AirportError, type Condition, type Flight, type StatusJson, reposOf } from "../../core/store/store.ts";
 import { type FlightView, type QueueView, statusText } from "../../core/format/text.ts";
 import type { ProgramStore } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOmp, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
@@ -37,7 +37,7 @@ async function planOf(store: ProgramStore, space: string, omp: string | undefine
 	try {
 		return await store.currentPlan(space, omp);
 	} catch (error) {
-		if (!(error instanceof PlanError || error instanceof AirportError)) throw error;
+		if (!(error instanceof PlanError || (error instanceof AirportError && (error.kind === "not_found" || error.kind === "unreadable")))) throw error;
 		return undefined;
 	}
 }
@@ -51,7 +51,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 	const now = ctx.now();
 	const reading = Boolean(ctx.env.AIRPORT_FLIGHT); // a flight's status only reads: the controller's settles
 	const views: Omit<FlightView, "holds" | "given">[] = [];
-	const repos = reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
+	const repos = store.mode === "server" ? [placeOf(tower)] : reposOf(tower, await store.placesFiledBy(tower.space, controllerName(tower.space)));
 	// The holders of claimed tickets, read once and only when a flight sits idle.
 	let claimed: Set<string> | undefined;
 	const claimedHolders = async (): Promise<Set<string>> => (claimed ??= new Set((await store.listTickets(tower.space, repos.map(repo => repo.key), ["claimed"])).flatMap(({ holder }) => (holder ? [holder] : []))));
@@ -111,7 +111,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			return {
 				...view,
 				sessionFile: omp ? files.get(omp) : undefined,
-				holds: held.flatMap(({ id, state, holder }) => (holder?.startsWith(prefix) && (state === "claimed" || state === "done") ? [{ id, state }] : [])),
+				holds: held.flatMap(({ id, state, holder }) => (holder?.startsWith(prefix) && (state === "claimed" || state === "blocked" || state === "done") ? [{ id, state }] : [])),
 				given: await store.assignedTickets(tower.space, sessionName(tower.space, view.flight.id, view.flight.terminal), view.flight.terminal),
 			};
 		}),
