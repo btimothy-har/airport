@@ -572,15 +572,27 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.pilot1a))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.pilot1a), { colour: "green" })).status).toBe(403);
 
-		// Cross-tower Controller B & Pilot B forbidden on Tower A's metadata, assignment, labels, and cross-place waits_for
-		for (const tok of [w.ctrl2, w.pilot2]) {
-			expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(tok), { labels: ["x"] })).status).toBe(403);
-			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(tok), { terminal_key: "term9" })).status).toBe(403);
-			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(tok))).status).toBe(403);
-			expect((await api(w.url, "/api/v1/labels?place=repo-t1", "GET", bearer(tok))).status).toBe(403);
-			expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(tok), { colour: "cyan" })).status).toBe(403);
-		}
-		expect((await api(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl2), { waits_for: [t1.id] })).status).toBe(403);
+		// Cross-place Pilot B forbidden on Tower A's metadata, assignment, labels, and recolour.
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot2), { labels: ["x"] })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot2), { terminal_key: "term9" })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.pilot2))).status).toBe(403);
+		expect((await api(w.url, "/api/v1/labels?place=repo-t1", "GET", bearer(w.pilot2))).status).toBe(403);
+		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.pilot2), { colour: "cyan" })).status).toBe(403);
+
+		// Controller B may act on unheld tickets/labels across places, wait_for across places, and list explicit place,
+		// but cannot assign to another tower's terminal.
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl2), { terminal_key: "term1" })).status).toBe(403);
+		const crossAssign = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl2), { terminal_key: "term9" });
+		expect(crossAssign.status).toBe(200);
+		expect(crossAssign.body.recorded).toBe(true);
+		expect(crossAssign.body.ticket.assigned_to).toBe("term9");
+		const crossWithdraw = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl2));
+		expect(crossWithdraw.status).toBe(200);
+		expect(crossWithdraw.body.assigned_to).toBeNull();
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.ctrl2), { labels: ["only-t1", "x"] })).status).toBe(200);
+		expect((await api(w.url, "/api/v1/labels?place=repo-t1", "GET", bearer(w.ctrl2))).status).toBe(200);
+		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.ctrl2), { colour: "cyan" })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl2), { waits_for: [t1.id] })).status).toBe(200);
 	});
 
 	test("list tickets filters by open, repeated state, repeated place, holder, assigned_to, label, and tower_id", async () => {
