@@ -16,36 +16,19 @@ pub(crate) fn newest_update_id(conn: &Connection) -> Result<i64, StoreError> {
     .map_err(internal)
 }
 
-pub(crate) fn controller_filed_open_places(
-    conn: &Connection,
-    tower_id: &str,
-) -> Result<Vec<String>, StoreError> {
-    let controller_actor = format!("controller:{tower_id}");
-    conn.prepare(
-        "SELECT DISTINCT place_key
-         FROM tickets
-         WHERE state <> 'closed' AND filed_by = ?1
-         ORDER BY place_key ASC",
-    )
-    .map_err(internal)?
-    .query_map(params![controller_actor], |r| r.get(0))
-    .map_err(internal)?
-    .collect::<Result<Vec<String>, _>>()
-    .map_err(internal)
-}
-
-// Only other pilots' initial filings are subject to known places and the place selector.
-// Own-pilot reports (including blocked) and workspace-gone releases can be in any place.
 pub(crate) fn controller_news(
     conn: &Connection,
     tower_id: &str,
-    places: &[String],
-    place: Option<&str>,
+    tower_place: &str,
+    place_param: Option<&str>,
     after: i64,
 ) -> Result<Vec<TicketUpdate>, StoreError> {
-    let place_filter = place.map(str::trim).filter(|s| !s.is_empty());
-    let places_json = serde_json::to_string(places).map_err(internal)?;
-    let own_pilot_prefix = format!("{tower_id}/");
+    if place_param
+        .map(str::trim)
+        .is_some_and(|key| !key.is_empty() && key != tower_place)
+    {
+        return Ok(Vec::new());
+    }
     let controller_actor = format!("controller:{tower_id}");
 
     conn.prepare(
@@ -54,11 +37,12 @@ pub(crate) fn controller_news(
          JOIN tickets t ON t.id = u.ticket_id
          WHERE u.id > ?1
            AND t.state <> 'closed'
+           AND t.place_key = ?2
            AND (
                (
                    instr(u.author, 'controller:') <> 1
-                   AND instr(u.author, ?4) = 1
-                   AND instr(substr(u.author, length(?4) + 1), '@') > 0
+                   AND instr(u.author, '/') > 1
+                   AND instr(substr(u.author, instr(u.author, '/') + 1), '@') > 0
                    AND (
                        u.state IN ('blocked', 'done', 'ready')
                        OR (
@@ -71,37 +55,16 @@ pub(crate) fn controller_news(
                    )
                )
                OR (
-                   u.state = 'new'
-                   AND instr(u.author, 'controller:') <> 1
-                   AND u.author <> 'human'
-                   AND instr(u.author, ?4) <> 1
-                   AND instr(u.author, '/') > 1
-                   AND instr(substr(u.author, instr(u.author, '/') + 1), '@') > 0
-                   AND t.place_key IN (SELECT value FROM json_each(?2))
-                   AND (?3 IS NULL OR t.place_key = ?3)
-                   AND NOT EXISTS (
-                       SELECT 1 FROM ticket_updates u2
-                       WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                   )
-               )
-               OR (
                    u.state = 'ready'
-                   AND u.author = ?5
-                   AND instr(u.text, ?6) = 1
+                   AND u.author = ?3
+                   AND instr(u.text, ?4) = 1
                )
            )
          ORDER BY u.id ASC",
     )
     .map_err(internal)?
     .query_map(
-        params![
-            after,
-            places_json,
-            place_filter,
-            own_pilot_prefix,
-            controller_actor,
-            WORKSPACE_GONE,
-        ],
+        params![after, tower_place, controller_actor, WORKSPACE_GONE],
         row_to_update,
     )
     .map_err(internal)?
@@ -111,18 +74,17 @@ pub(crate) fn controller_news(
 
 pub(crate) fn open_ticket_titles(
     conn: &Connection,
-    places: &[String],
+    tower_place: &str,
 ) -> Result<Vec<String>, StoreError> {
-    let places_json = serde_json::to_string(places).map_err(internal)?;
     conn.prepare(
         "SELECT t.title
          FROM tickets t
          WHERE t.state <> 'closed'
-           AND t.place_key IN (SELECT value FROM json_each(?1))
+           AND t.place_key = ?1
          ORDER BY t.id ASC",
     )
     .map_err(internal)?
-    .query_map(params![places_json], |r| r.get(0))
+    .query_map(params![tower_place], |r| r.get(0))
     .map_err(internal)?
     .collect::<Result<Vec<String>, _>>()
     .map_err(internal)
