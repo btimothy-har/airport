@@ -60,7 +60,7 @@ export const FLIGHT_ENV = { AIRPORT_ROLE: "flight", AIRPORT_SPACE: SPACE, AIRPOR
 export const ROLE_VARS = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", "HC_TERMINAL_ID"];
 const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
 export const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
-export const TICKET_OPS = ["list", "read", "file", "claim", "note", "done", "release", "ready", "close", "under", "after", "label", "colour"];
+export const TICKET_OPS = ["list", "read", "file", "claim", "block", "note", "done", "release", "ready", "close", "under", "after", "label", "colour"];
 export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch"];
 const REAL_GIT = Bun.which("git") ?? "git";
 /** The session names the airport gives in the rig's tower: Nerd Fonts' `nf-md-airport` and `nf-md-airplane` head them. */

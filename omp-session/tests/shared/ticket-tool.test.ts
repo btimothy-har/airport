@@ -793,14 +793,23 @@ describe("ticket: the controller's operations", () => {
 		expect([parent, child].map(id => store.get(id).state)).toEqual(["new", "new"]);
 	});
 
-	test("a controller cannot claim, done or release, whatever else it gives, and the ticket stays as it was", async () => {
+	test("a controller cannot claim, block, done or release, whatever else it gives, and the ticket stays as it was", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const id = filed(controller.tickets);
 		expect(await controller.run("ticket", { op: "claim", ticket: id, tickets: [id], text: "x" })).toEqual(refused("a controller cannot claim"));
+		expect(await controller.run("ticket", { op: "block", ticket: id, text: "x" })).toEqual(refused("a controller cannot block"));
 		expect(await controller.run("ticket", { op: "done", tickets: [id], text: "x", pull: PULL })).toEqual(refused("a controller cannot report tickets done"));
 		expect(await controller.run("ticket", { op: "release", ticket: id, text: "x" })).toEqual(refused("a controller cannot release"));
 		expect(controller.tickets.get(id)).toMatchObject({ state: "new", holder: null, pull: null });
 		expect(controller.tickets.get(id).log.map(entry => entry.kind)).toEqual(["filed"]);
 		expect(controller.tickets.get(id).notes).toEqual([]);
+	});
+
+	test("a flight's block op is refused in local mode", async () => {
+		const rig = await boot(FLIGHT_ENV);
+		const id = claimed(rig.tickets);
+		expect(await rig.run("ticket", { op: "block", ticket: id, text: "waiting on review" })).toEqual(refused("block is only available in server mode"));
+		expect(await rig.run("ticket", { op: "block", ticket: id, text: "" })).toEqual(refused("block needs ticket, text"));
+		expect(rig.tickets.get(id).state).toBe("claimed");
 	});
 });

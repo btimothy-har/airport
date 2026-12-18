@@ -8,7 +8,7 @@ import { buildText, readBuild } from "../../core/host/build.ts";
 import { spawnRun } from "../../core/host/run.ts";
 import { type Tower, AirportError, reposOf } from "../../core/store/store.ts";
 import { sessionName } from "../../core/store/tickets/names.ts";
-import { OPEN_STATES, TicketError } from "../../core/store/tickets/types.ts";
+import { OPEN_STATES, TicketError, type TicketState } from "../../core/store/tickets/types.ts";
 import type { Known } from "../reporter/publish.ts";
 import { type RawReport, REPORT_REPO } from "../reporter/reporter.ts";
 import { type AirportSession } from "./session.ts";
@@ -52,7 +52,9 @@ export function registerReportTool(s: AirportSession): void {
 			const own = { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
 			const places = controller ? (tower ? reposOf(tower, await store.placesFiledBy(space, self)) : await store.placesFiledBy(space, self)) : [own, ...(tower ? reposOf(tower) : [])];
 			labels.push(...places.map(place => place.label));
-			titles.push(...(await store.listTickets(space, places.map(place => place.key), [...OPEN_STATES, "closed"])).map(found => found.title));
+			const ticketPlaces = !controller && store.mode === "server" ? [own.key] : places.map(place => place.key);
+			const states: readonly TicketState[] = store.mode === "server" ? [...OPEN_STATES, "blocked", "closed"] : [...OPEN_STATES, "closed"];
+			titles.push(...(await store.listTickets(space, ticketPlaces, states)).map(found => found.title));
 			// `flight status` shows each flight's omp session id.
 			for (const flight of tower?.flights ?? []) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
 		} catch (error) {
