@@ -224,7 +224,7 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 		start = `${quote(tools.bun)} ${quote(path.join(program, "program", "cli", "cli.ts"))}`;
 	}
 	if (tools.server !== undefined) {
-		// Staged and renamed into place like bin/airport; kept by the sweep when laid and removed by it on a `--local` install.
+		// Staged and renamed into place like bin/airport; kept by the sweep when laid or kept, and removed by it on any install that ends in local mode.
 		const staged = `${serverBinary}.new-${process.pid}`;
 		fs.mkdirSync(path.dirname(serverBinary), { recursive: true });
 		fs.copyFileSync(tools.server, staged);

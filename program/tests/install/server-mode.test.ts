@@ -3,11 +3,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Run } from "../../../core/host/run.ts";
-import { builtTemplates } from "../../../testing/templates.ts";
+import { checkoutWithTemplates } from "../../../testing/templates.ts";
 import { install } from "../../install/install.ts";
 import { AGENT_DIR_ENV, AGENT_LABEL_ENV, AGENT_LAUNCHCTL_ENV } from "../../install/server-agent.ts";
 
-const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "install");
 const tempDirs: string[] = [];
 
 afterAll(() => {
@@ -20,15 +19,7 @@ const MAIN = {
 	children: [{ id: "work", type: "column", children: [] }],
 };
 
-const SOURCE = ((): string => {
-	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-srv-source-")));
-	tempDirs.push(root);
-	const copy = path.join(root, "airport");
-	fs.cpSync(path.join(SOURCE_DIR, "..", ".."), copy, { recursive: true, filter: file => !["node_modules", ".git", "extras"].includes(path.basename(file)) && !file.endsWith(".test.ts") });
-	fs.mkdirSync(path.join(copy, "prompts", "templates"), { recursive: true });
-	fs.writeFileSync(path.join(copy, "prompts", "templates", "FLIGHT_TEMPLATE.md"), builtTemplates().flight);
-	return copy;
-})();
+const SOURCE = checkoutWithTemplates();
 
 const FOUND: Record<string, string> = { hc: "/opt/h/bin/hc", "herdr-app": "/opt/h/bin/herdr-app", git: "/usr/bin/git" };
 const BUILD = { version: "0.2.0", commit: "0123456789abcdef" };
@@ -99,22 +90,25 @@ describe("server mode install", () => {
 		);
 	});
 
-	test("plain install keeps server mode and bin/airport-server; --server again reports replacedServer", async () => {
+	test("plain install keeps server mode (with quoted home wrapper round-trip) and bin/airport-server; --server again reports replacedServer", async () => {
 		const s = sandbox();
-		const srvHome = path.join(s.root, "srv-home");
+		const srvHome = path.join(s.root, "srv'home");
 		const v1 = s.fakeServer("srv-v1", "#!/bin/sh\necho v1\n");
 		const v2 = s.fakeServer("srv-v2", "#!/bin/sh\necho v2\n");
 		const laid = path.join(s.home, "airport", "bin", "airport-server");
+		const wrapperPath = path.join(s.home, "airport", "airport");
 
 		await install(s.home, SOURCE, { ...tools(), server: v1, userHome: s.userHome }, s.run, { AIRPORT_HOME: s.state, HOME: s.userHome, AIRPORT_SERVER_HOME: srvHome });
+		const firstWrapper = fs.readFileSync(wrapperPath, "utf8");
 
-		// Plain install with no server env vars still keeps the recorded server mode and binary.
+		// Plain install with no server env vars still keeps the recorded server mode, exact wrapper, and binary.
 		const kept = await install(s.home, SOURCE, { ...tools(), userHome: s.userHome }, s.run, { AIRPORT_HOME: s.state, HOME: s.userHome });
 		expect(kept.mode).toBe("server");
 		expect(kept.previousMode).toBe("server");
 		expect(kept.keptServer).toBe(true);
 		expect(kept.replacedServer).toBe(false);
 		expect(kept.serverUrlFile).toBe(path.join(srvHome, "server.url"));
+		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(firstWrapper);
 		expect(fs.readFileSync(laid, "utf8")).toBe("#!/bin/sh\necho v1\n");
 
 		// Re-installing with --server replaces the binary and sets replacedServer.

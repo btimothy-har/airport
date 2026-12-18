@@ -167,7 +167,7 @@ describe("airport install, upgrade and version", () => {
 	});
 
 	const MODE_ADVICE =
-		"Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+		"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
 
 	const modeSandbox = (failLs = false) => {
 		const s = installing(cmd => {
@@ -207,7 +207,7 @@ describe("airport install, upgrade and version", () => {
 	});
 
 	test("server -> server plain install keeps server mode, prints kept line, lists via server store, and omits mode-change advice", async () => {
-		const { s, srvHome, srvBin } = modeSandbox();
+		const { s, srvBin } = modeSandbox();
 		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
 		s.out.length = 0;
 		delete s.io.env.AIRPORT_SERVER_HOME;
@@ -232,10 +232,29 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out).toEqual([
 			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
 			`Mode: server (${path.join(srvHome, "server.url")}).`,
-			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`${path.join(program, "bin", "airport-server")} serve\`).`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${path.join(program, "bin", "airport-server")} serve\`).`,
 			NO_EXTRAS,
 			NO_KEYS(s.home),
 			"Could not list the live sessions (AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
+			REOPEN,
+		]);
+	});
+
+	test("server -> server with a new AIRPORT_SERVER_HOME prints mode-change advice", async () => {
+		const { s, srvBin } = modeSandbox(true);
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		s.out.length = 0;
+		const nextHome = path.join(path.dirname(s.home), "srv-home-2");
+		s.io.env.AIRPORT_SERVER_HOME = nextHome;
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			`Mode: server (${path.join(nextHome, "server.url")}).`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${nextHome} ${path.join(program, "bin", "airport-server")} serve\`).`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			`Could not list the live sessions (hc ls failed: herdr is not running). ${MODE_ADVICE}.`,
 			REOPEN,
 		]);
 	});

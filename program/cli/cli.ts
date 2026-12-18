@@ -107,7 +107,7 @@ export async function main(
 			const bin = io.env.XDG_BIN_HOME || path.join(io.env.HOME || io.userHome, ".local", "bin");
 			// The board's script of an earlier install: an open tab keeps running its script after the install replaces it.
 			const earlier = fs.existsSync(path.join(home, "mods", "airport-tickets", "main.js"));
-			const { written, notes, keys, mode, previousMode, serverUrlFile, previousServerUrlFile, keptServer, replacedServer } = await install(
+			const { written, notes, keys, previousMode, serverUrlFile, previousServerUrlFile, keptServer, replacedServer } = await install(
 				home,
 				io.install,
 				{ ...runner, server, local, userHome: io.userHome, which: name => Bun.which(name), build, bin },
@@ -116,16 +116,16 @@ export async function main(
 			);
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
 			io.out(keptServer ? "Mode: server (kept; the server binary was not rebuilt)." : serverUrlFile ? `Mode: server (${serverUrlFile}).` : "Mode: local.");
-			if (replacedServer) {
-				io.out(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`${path.join(home, "airport", "bin", "airport-server")} serve\`).`);
+			if (replacedServer && serverUrlFile) {
+				io.out(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${path.dirname(serverUrlFile)} ${path.join(home, "airport", "bin", "airport-server")} serve\`).`);
 			}
 			for (const note of notes) io.out(note);
 			for (const line of keys) io.out(line);
 			const app: Run = (cmd, options) => io.run(cmd, { ...options, env: { ...options?.env, HERDR_APP_HOME: home } });
 			// An open board cannot be listed: its line goes with the restart lines, or alone when the install replaced an earlier one's files and names no session.
 			const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
-			const modeChanged = previousMode !== undefined && (previousMode !== mode || previousServerUrlFile !== serverUrlFile);
-			const modeAdvice = "Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+			const modeChanged = previousMode !== undefined && previousServerUrlFile !== serverUrlFile;
+			const modeAdvice = "Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
 			const listingUrlFile = previousMode !== undefined ? previousServerUrlFile : serverUrlFile;
 			const listingEnv: NodeJS.ProcessEnv = listingUrlFile
 				? { ...io.env, [SERVER_URL_ENV]: undefined, [SERVER_URL_FILE_ENV]: listingUrlFile }

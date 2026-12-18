@@ -113,7 +113,7 @@ export async function serverAgent(
 		replace(plistPath, plist);
 		fs.chmodSync(plistPath, 0o644);
 		if (loadedBefore) {
-			await opts.run([launchctl, "bootout", service]);
+			const bootout = await opts.run([launchctl, "bootout", service]);
 			const sleep = opts.sleep ?? Bun.sleep;
 			let gone = false;
 			for (let attempt = 0; attempt < BOOTOUT_WAIT_ATTEMPTS; attempt++) {
@@ -124,7 +124,8 @@ export async function serverAgent(
 				await sleep(BOOTOUT_WAIT_MS);
 			}
 			if (!gone) {
-				throw new AirportError(`airport server-agent: ${label} did not unload after bootout; plist kept at ${plistPath} and the agent is off`);
+				const detail = bootout.code !== 0 ? ` (${(bootout.stderr || bootout.stdout).trim() || `exit ${bootout.code}`})` : "";
+				throw new AirportError(`airport server-agent: ${label} did not unload after bootout${detail} (it is still loaded); plist kept at ${plistPath}: run \`airport server-agent off\`, then \`on\``);
 			}
 		}
 		const loaded = await opts.run([launchctl, "bootstrap", domain, plistPath]);
@@ -137,12 +138,9 @@ export async function serverAgent(
 
 	if (action === "off") {
 		const out = await opts.run([launchctl, "bootout", service]);
-		if (out.code !== 0) {
+		if (out.code !== 0 && out.code !== 3 && out.code !== 113) {
 			const detail = (out.stderr || out.stdout).trim();
-			const notLoaded = out.code === 3 || out.code === 113 || /could not find service|no such process|not loaded/i.test(detail);
-			if (!notLoaded) {
-				throw new AirportError(`airport server-agent: launchctl bootout failed: ${detail || `exit ${out.code}`}`);
-			}
+			throw new AirportError(`airport server-agent: launchctl bootout failed: ${detail || `exit ${out.code}`}`);
 		}
 		fs.rmSync(plistPath, { force: true });
 		return `Server agent off: ${label}.`;
