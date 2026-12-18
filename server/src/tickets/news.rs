@@ -52,21 +52,31 @@ pub(crate) fn controller_news(
          JOIN tickets t ON t.id = u.ticket_id
          WHERE u.id > ?1
            AND t.state <> 'closed'
-           AND t.place_key IN (SELECT value FROM json_each(?2))
-           AND (?3 IS NULL OR t.place_key = ?3)
            AND (
                (
-                   u.state IN ('done', 'ready')
-                   AND instr(u.author, 'controller:') <> 1
+                   instr(u.author, 'controller:') <> 1
                    AND instr(u.author, ?4) = 1
                    AND instr(substr(u.author, length(?4) + 1), '@') > 0
+                   AND (
+                       u.state IN ('blocked', 'done', 'ready')
+                       OR (
+                           u.state = 'new'
+                           AND NOT EXISTS (
+                               SELECT 1 FROM ticket_updates u2
+                               WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
+                           )
+                       )
+                   )
                )
                OR (
                    u.state = 'new'
                    AND instr(u.author, 'controller:') <> 1
                    AND u.author <> 'human'
+                   AND instr(u.author, ?4) <> 1
                    AND instr(u.author, '/') > 1
                    AND instr(substr(u.author, instr(u.author, '/') + 1), '@') > 0
+                   AND t.place_key IN (SELECT value FROM json_each(?2))
+                   AND (?3 IS NULL OR t.place_key = ?3)
                    AND NOT EXISTS (
                        SELECT 1 FROM ticket_updates u2
                        WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id

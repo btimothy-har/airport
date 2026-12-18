@@ -1,0 +1,158 @@
+import { expect } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { components } from "../../client/schema.d.ts";
+
+type ErrBody = components["schemas"]["ErrorResponse"];
+type MintResp = components["schemas"]["MintTokenResponse"];
+type Ticket = components["schemas"]["Ticket"];
+type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
+
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
+
+export const bearer = (tok: string) => ({ "content-type": "application/json", authorization: `Bearer ${tok}` });
+
+export async function api<T>(
+	url: string,
+	p: string,
+	method = "GET",
+	headers: Record<string, string> = {},
+	body?: unknown,
+) {
+	const res = await fetch(`${url}${p}`, {
+		method,
+		headers,
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	return { status: res.status, body: (res.status === 204 ? undefined : await res.json()) as T };
+}
+
+export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
+	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), body);
+	expect(r.status).toBe(201);
+	return fs.readFileSync(r.body.token_file, "utf8").trim();
+}
+
+export async function mkTower(url: string, tok: string, id: string, placeKey = `repo-${id}`) {
+	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), {
+		id,
+		place_key: placeKey,
+		place_path: `/tmp/${id}`,
+	});
+	expect(r.status).toBe(201);
+}
+
+export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
+	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
+		place_key: "repo-t1",
+		place_label: "Repo T1",
+		title: "Work item",
+		body: "Details",
+		...overrides,
+	});
+	expect(r.status).toBe(201);
+	return r.body;
+}
+
+export async function postUpdate(
+	url: string,
+	tok: string,
+	id: number,
+	body: Record<string, unknown>,
+): Promise<{ status: number; body: PostTicketUpdateResponse & ErrBody }> {
+	return api(url, `/api/v1/tickets/${id}/updates`, "POST", bearer(tok), body);
+}
+
+export function createTicketHarness(prefix = "airport-tickets-") {
+	const temps: string[] = [];
+	const procs: Bun.Subprocess[] = [];
+
+	async function cleanup() {
+		while (procs.length) {
+			const p = procs.pop()!;
+			try {
+				p.kill("SIGKILL");
+				await p.exited;
+			} catch {
+				// Best-effort cleanup: process may already have exited.
+			}
+		}
+		while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
+	}
+
+	async function startServer() {
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+		temps.push(home);
+		const urlFile = path.join(home, "server.url");
+		const proc = Bun.spawn([BIN, "serve"], {
+			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		procs.push(proc);
+		const deadline = Date.now() + 5000;
+		while (Date.now() < deadline) {
+			if (fs.existsSync(urlFile)) {
+				const url = fs.readFileSync(urlFile, "utf8").trim();
+				if (url) {
+					try {
+						if ((await fetch(`${url}/api/v1/health`)).ok) {
+							const humanToken = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
+							return { url, proc, humanToken, home };
+						}
+					} catch {
+						// Server socket not accepting connections yet.
+					}
+				}
+			}
+			if (proc.exitCode !== null) break;
+			await Bun.sleep(20); // Poll subprocess startup until server.url and /health respond.
+		}
+		const stderr = await new Response(proc.stderr as ReadableStream).text().catch(() => "");
+		throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
+	}
+
+	async function setupWorld() {
+		const s = await startServer();
+		await mkTower(s.url, s.humanToken, "t1", "repo-t1");
+		await mkTower(s.url, s.humanToken, "t2", "repo-t2");
+		const ctrl1 = await mintToken(s.url, s.humanToken, {
+			role: "controller",
+			tower_id: "t1",
+			terminal_key: "ctrl1",
+		});
+		const pilot1a = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "term1",
+		});
+		const pilot1a2 = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "term1b",
+		});
+		const pilot1b = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f2",
+			terminal_key: "term2",
+		});
+		const ctrl2 = await mintToken(s.url, s.humanToken, {
+			role: "controller",
+			tower_id: "t2",
+			terminal_key: "ctrl2",
+		});
+		const pilot2 = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "t2",
+			flight_id: "f9",
+			terminal_key: "term9",
+		});
+		return { ...s, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	}
+
+	return { startServer, setupWorld, cleanup };
+}
