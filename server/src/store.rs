@@ -48,6 +48,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "auth_and_deliveries",
         ddl: &[crate::auth::TOKENS_DDL, crate::deliveries::DELIVERIES_DDL],
     },
+    SchemaStep {
+        name: "scratchpad",
+        ddl: &[crate::scratchpad::SCRATCHPAD_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]

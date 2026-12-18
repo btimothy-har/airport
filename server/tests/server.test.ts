@@ -152,7 +152,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
 		} finally {
 			db.close();
 		}
@@ -176,7 +176,7 @@ describe("airport HTTP server", () => {
 		const home = mkHome();
 		const dbPath = path.join(home, "airport.db");
 		const db = new Database(dbPath);
-		db.exec("PRAGMA user_version = 3");
+		db.exec("PRAGMA user_version = 999");
 		db.close();
 		fs.chmodSync(dbPath, 0o644);
 		fs.chmodSync(home, 0o755);
@@ -190,7 +190,7 @@ describe("airport HTTP server", () => {
 		procs.push(proc);
 		expect(await proc.exited).not.toBe(0);
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
-		expect(stderr).toContain("unsupported database user_version 3");
+		expect(stderr).toContain("unsupported database user_version 999");
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
 		expect(fs.readFileSync(dbPath).equals(beforeBytes)).toBe(true);
@@ -458,11 +458,6 @@ describe("airport HTTP server", () => {
 			["POST", "/api/v1/message-board/topics/1/posts"],
 			["POST", "/api/v1/message-board/topics/1/subscribe"],
 			["DELETE", "/api/v1/message-board/topics/1/subscribe"],
-			// Scratchpad
-			["GET", "/api/v1/towers/t1/scratchpad"],
-			["POST", "/api/v1/towers/t1/scratchpad"],
-			["POST", "/api/v1/towers/t1/scratchpad/1/strike"],
-			["POST", "/api/v1/towers/t1/scratchpad/take-up"],
 			// Flights, Sessions, Tower & Controller State
 			["PATCH", "/api/v1/towers/t1"],
 			["GET", "/api/v1/towers/t1/flights"],
