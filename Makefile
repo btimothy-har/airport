@@ -3,7 +3,7 @@ CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
-TESTS ?= core/tests $(shell find program/tests omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' | sort) herdr-views/tests prompts/tests extras/tests imports.test.ts
+TESTS ?= core/tests $(shell find program/tests omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' | sort) herdr-views/tests prompts/tests extras/tests imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share
 # one. It does not cover what the build pulls: the base image, apt and npm packages, or what `latest` names.
@@ -26,15 +26,15 @@ template: image
 image:
 	$(CONTAINER) build -q $(if $(OMP_VERSION),--no-cache --build-arg OMP_VERSION=$(OMP_VERSION)) -t $(IMAGE) -f Containerfile .
 
-# Tests and typecheck run only in the container: a host omp carries machine state
-# (settings, installed plugins, rewritten skill descriptions) that changes the results.
+# Local-mode tests and typecheck run in the container so host omp state never leaks into them;
+# server-check installs the pinned omp from ci/package.json into server/target/omp and isolates its env per test.
 check: image
 	$(RUN) bun test $(TESTS)
 
 typecheck: image
 	$(RUN) tsc -p .
 
-# Rust server checks, OpenAPI/TypeScript schema freshness, and HTTP behaviour tests run natively on the host/runner.
+# Rust server checks, OpenAPI/TypeScript schema freshness, HTTP behaviour tests, and live pinned-omp server tests run natively on the host/runner.
 server-check:
 	cd server && cargo fmt --check
 	cd server && cargo clippy --all-targets -- -D warnings
@@ -43,4 +43,5 @@ server-check:
 	bun install --cwd client --frozen-lockfile
 	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
 	cd server && cargo build
-	bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/flight/server.test.ts
+	mkdir -p server/target/omp && cp ci/package.json server/target/omp/ && bun install --cwd server/target/omp --minimum-release-age=0 $(if $(OMP_VERSION),&& bun add --cwd server/target/omp --minimum-release-age=0 @oh-my-pi/pi-coding-agent@$(OMP_VERSION))
+	PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" ANTHROPIC_API_KEY=placeholder-no-requests-are-sent bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts
