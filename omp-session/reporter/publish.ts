@@ -13,7 +13,7 @@ const KEPT = new Set([
 	...REPORT_REPO.toLowerCase().split("/"),
 	..."airport omp hc herdr gh git ticket tickets flight flights report reports controller tower status home list read file claim note done release ready close under new start assign send watch".split(" "),
 	..."after label labels colour updates".split(" "),
-	..."filed promoted given claimed sent back released let go done closed message messages".split(" "),
+	..."filed promoted given claimed blocked sent back released let go done closed message messages".split(" "),
 	..."path url email user host repository branch organisation title session state terminal".split(" "),
 ]);
 /** A shorter name carries nothing, and replacing it would take apart the words it is part of. */

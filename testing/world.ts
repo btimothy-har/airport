@@ -158,7 +158,7 @@ function parseRun(args: string[]): LaunchCall | undefined {
 	const rest = flags.slice(fixed.length);
 	const parent = rest[0] === "--parent" ? rest.splice(0, 2)[1] : undefined;
 	if (rest.length !== 6 || rest[0] !== "--name" || rest[2] !== "--cwd" || rest[4] !== "--label") return undefined;
-	if (argv.length < 15 || argv.length > 16 || argv[1] !== "-lic" || argv[3] !== "flight") return undefined;
+	if (argv.length < 15 || argv.length > 18 || argv[1] !== "-lic" || argv[3] !== "flight") return undefined;
 	const [key, ...value] = rest[5].split("=");
 	return { parent, name: rest[1], cwd: rest[3], labels: { [key]: value.join("=") }, argv };
 }

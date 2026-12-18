@@ -3,7 +3,7 @@ CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
-TESTS ?= core/tests program/tests omp-session/tests herdr-views/tests prompts/tests extras/tests imports.test.ts
+TESTS ?= core/tests $(shell find program/tests -name '*.test.ts' ! -name 'server.test.ts' | sort) omp-session/tests herdr-views/tests prompts/tests extras/tests imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share
 # one. It does not cover what the build pulls: the base image, apt and npm packages, or what `latest` names.
@@ -43,4 +43,4 @@ server-check:
 	bun install --cwd client --frozen-lockfile
 	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
 	cd server && cargo build
-	bun test server/tests client/tests
+	bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts

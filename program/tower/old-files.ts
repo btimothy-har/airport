@@ -1,5 +1,6 @@
 import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
-import { AirportError, stores } from "../../core/store/store.ts";
+import { AirportError } from "../../core/store/store.ts";
+import { openProgramStore } from "../store.ts";
 import { writeRole } from "./controller-command.ts";
 
 /**
@@ -21,12 +22,17 @@ export async function sessionsOnOldFiles(ctx: Context): Promise<string[]> {
 			if (!(error instanceof AirportError)) throw error;
 		}
 	};
-	for (const { paths: p, tower } of stores(ctx.home)) {
-		if (!tower) continue;
-		writeRole(ctx, p, tower);
-		const role = `--system-prompt-template=${p.role}`;
-		if (tower.controller) await name(`${tower.label}'s controller`, tower.controller.terminal, info => Boolean(info.argv?.includes(role) || info.foreground?.argv?.includes(role)));
-		for (const flight of tower.flights) await name(`${tower.label}'s flight ${flight.id}`, flight.terminal, info => info.labels?.flight === flight.id);
+	const store = openProgramStore(ctx);
+	try {
+		for (const { paths: p, tower } of await store.listTowers()) {
+			if (!tower) continue;
+			writeRole(ctx, p, tower);
+			const role = `--system-prompt-template=${p.role}`;
+			if (tower.controller) await name(`${tower.label}'s controller`, tower.controller.terminal, info => Boolean(info.argv?.includes(role) || info.foreground?.argv?.includes(role)));
+			for (const flight of tower.flights) await name(`${tower.label}'s flight ${flight.id}`, flight.terminal, info => info.labels?.flight === flight.id);
+		}
+		return named;
+	} finally {
+		store.dispose();
 	}
-	return named;
 }

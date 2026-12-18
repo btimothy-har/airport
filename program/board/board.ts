@@ -1,15 +1,12 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { httpsUrl } from "../../core/format/links.ts";
 import { logLine, timeline } from "../../core/store/tickets/entries.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { type CloseReason, type EntryKind, type Label, type LabelColour, type ListedTicket, type LogEntry, type LogKind, type Note, type TicketState, type Tickets } from "../../core/store/tickets/types.ts";
-import { flightsOf, loaded } from "../flights/flight-state.ts";
-import { readTickets, towerPlaces } from "../flights/ticket-views.ts";
+import { TicketError, type CloseReason, type EntryKind, type Label, type LabelColour, type ListedTicket, type LogEntry, type LogKind, type Note, type TicketState, type Tickets } from "../../core/store/tickets/types.ts";
+import { towerPlaces } from "../flights/ticket-views.ts";
 import type { Context } from "../../core/host/run.ts";
-import { AirportError, type Tower, folderKey, paths } from "../../core/store/store.ts";
+import { AirportError, type Tower, folderKey } from "../../core/store/store.ts";
 import { type TitledFlight, ago, holderText, moreText, scrub, SHOWN, stamp, waitsForText, who } from "../../core/format/text.ts";
-
+import { openProgramStore } from "../store.ts";
 // The Herdr mod `airport-tickets` draws what these types say: which tickets, in which state and order, the filters and their choices, and the badges' words, colours and meanings are chosen here. The mod's own buttons and labels are its chrome.
 
 /** A Herdr theme colour name; the mod draws `theme()[tone]`. */
@@ -153,9 +150,9 @@ const STATE_ABOUT: Record<Exclude<TicketState, "closed">, string> = {
 	new: "Filed, not in the queue yet",
 	ready: "In the queue, in the order flights take them",
 	claimed: "Claimed by a flight",
+	blocked: "Blocked while held by a flight",
 	done: "Reported done by its flight; the controller closes it or sends it back",
 };
-
 const QUEUES: { id: QueueId; name: string; about: string; empty: string; inColumns: boolean }[] = [
 	{ id: "new", name: "New", about: STATE_ABOUT.new, empty: "No new tickets.", inColumns: false },
 	{ id: "ready", name: "Ready", about: STATE_ABOUT.ready, empty: "No ready tickets.", inColumns: true },
@@ -164,7 +161,7 @@ const QUEUES: { id: QueueId; name: string; about: string; empty: string; inColum
 	{ id: "closed", name: "Closed", about: "Merged, dropped, or completed with nothing to merge", empty: "Nothing closed.", inColumns: false },
 ];
 
-const QUEUE_OF: Record<TicketState, QueueId> = { new: "new", ready: "ready", claimed: "progress", done: "done", closed: "closed" };
+const QUEUE_OF: Record<TicketState, QueueId> = { new: "new", ready: "ready", claimed: "progress", blocked: "progress", done: "done", closed: "closed" };
 
 const badge = (text: string, tone: Tone, about: string): Badge => ({ text, tone, about });
 
@@ -191,6 +188,8 @@ function stateBadge({ state, closedAs }: { state: TicketState; closedAs: CloseRe
 			return badge("ready", "accent", STATE_ABOUT.ready);
 		case "claimed":
 			return badge("in progress", "working", STATE_ABOUT.claimed);
+		case "blocked":
+			return badge("blocked", "ansi3", STATE_ABOUT.blocked);
 		case "done":
 			return badge("done", "done", STATE_ABOUT.done);
 		case "closed":
@@ -201,7 +200,7 @@ function stateBadge({ state, closedAs }: { state: TicketState; closedAs: CloseRe
 const NOTE_BADGE = badge("note", "ansi4", "A note: a controller's or a flight's, or the report a flight wrote when it reported done");
 
 /** The colour of an event's dot; its words are `logLine`'s. */
-const LOG_TONES: Record<LogKind, Tone> = { filed: "dim", promoted: "accent", given: "accent", claimed: "working", "sent back": "accent", released: "ansi3", "let go": "ansi3", done: "done", closed: "ansi5" };
+const LOG_TONES: Record<LogKind, Tone> = { filed: "dim", promoted: "accent", given: "accent", claimed: "working", blocked: "ansi3", "sent back": "accent", released: "ansi3", "let go": "ansi3", done: "done", closed: "ansi5" };
 
 /** A label's colour as the theme's ANSI colour of that name. */
 const LABEL_TONES: Record<LabelColour, Tone> = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", magenta: "ansi5", cyan: "ansi6" };
@@ -215,21 +214,28 @@ function nested(list: ListedTicket[]): { ticket: ListedTicket; depth: 0 | 1 }[] 
 		.flatMap(top => [{ ticket: top, depth: 0 as const }, ...list.filter(ticket => ticket.parent === top.id).map(ticket => ({ ticket, depth: 1 as const }))]);
 }
 
-/**
- * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
- * `watch` is what the mod watches for changes.
- */
-export function buildBoard(tickets: Tickets, tower: Tower, now: number, watch: Pick<Board, "watch" | "watchFile">, query: BoardQuery = {}): Board {
-	const { space } = tower;
-	const towerRepos = towerPlaces(tower, tickets);
-	const ticketRepos = tickets.repos();
+export function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], query: BoardQuery): { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] } {
 	const scopes = scopeRows({ towerRepos, ticketRepos });
 	const scope = query.scope ?? "tower";
 	const chosen = scopes.find(row => row.id === scope);
 	if (!chosen) throw new AirportError(`no repository ${scope} has tickets`);
-	const repos = scopeRepos(chosen.scope, { towerRepos, ticketRepos });
+	return { scopes, scope, chosen, repos: scopeRepos(chosen.scope, { towerRepos, ticketRepos }) };
+}
+
+/**
+ * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
+ * `watch` is what the mod watches for changes.
+ */
+export function formatBoard(
+	tower: Tower,
+	{ scopes, scope, chosen, repos }: { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] },
+	listed: ListedTicket[],
+	now: number,
+	watch: Pick<Board, "watch" | "watchFile">,
+	query: BoardQuery,
+): Board {
+	const { space } = tower;
 	const repoLabels = new Map(repos.map(repo => [repo.key, repo.label]));
-	const listed = tickets.list(repos.map(repo => repo.key));
 	const titles = new Map(listed.map(ticket => [ticket.id, ticket.title]));
 	const assigneeOf = (ticket: ListedTicket): string | undefined => (ticket.holder === null ? undefined : scrub(who(ticket.holder, space)));
 	const names = [...new Set(listed.flatMap(ticket => assigneeOf(ticket) ?? []))].sort();
@@ -338,9 +344,13 @@ function entryOf(entry: Note | LogEntry, space: string | undefined, now: number)
 	return { ...at, style: "event", tone: LOG_TONES[entry.kind], text: scrub(logLine(entry, author => who(author, space))) };
 }
 
-/** The page of ticket `id`; `space` is the workspace whose controller and flights are named short, absent when names show whole. */
-export function buildPage(tickets: Tickets, id: number, space: string | undefined, now: number, flights: readonly TitledFlight[] = []): Page {
-	const ticket = tickets.get(id);
+export function formatPage(
+	ticket: ReturnType<Tickets["get"]>,
+	children: readonly ReturnType<Tickets["get"]>[],
+	space: string | undefined,
+	now: number,
+	flights: readonly TitledFlight[],
+): Page {
 	const entries = timeline(ticket);
 	const branch = ticket.branch === null ? undefined : scrub(ticket.branch);
 	const pull = httpsUrl(ticket.pull);
@@ -364,28 +374,41 @@ export function buildPage(tickets: Tickets, id: number, space: string | undefine
 		facts,
 		labels: chipsOf(ticket.labels),
 		// A child's badge needs how it closed, which `children` does not carry.
-		under: ticket.children.map(({ id: child }) => {
-			const kid = tickets.get(child);
-			return { id: kid.id, title: scrub(kid.title), badge: stateBadge(kid) };
-		}),
+		under: children.map(kid => ({ id: kid.id, title: scrub(kid.title), badge: stateBadge(kid) })),
 		body: clean(ticket.body),
 		timeline: entries.map(entry => entryOf(entry, space, now)),
 	};
 }
 
-/** `airport board`: the board's JSON. It reads the ticket file and the tower's store, reads no terminal list and changes no ticket. */
-export function boardJson(ctx: Context, space: string, query: BoardQuery): string {
-	const tower = loaded(paths(ctx.home, space));
-	return JSON.stringify(
-		readTickets(ctx, tickets => {
-			// Watched by its real path, so the paths Herdr reports under it start with `watchFile` whatever link (`/tmp`) leads to it.
-			const home = fs.realpathSync(ctx.home);
-			return buildBoard(tickets, tower, ctx.now(), { watch: home, watchFile: path.join(home, TICKET_FILE) }, query);
-		}),
-	);
+/** `airport board`: the board's JSON. It reads no terminal list and changes no ticket. */
+export async function boardJson(ctx: Context, space: string, query: BoardQuery): Promise<string> {
+	const store = openProgramStore(ctx);
+	try {
+		const tower = await store.loadTower(space);
+		if (!tower) throw new AirportError("this workspace has no tower yet");
+		const towerRepos = await towerPlaces(store, tower);
+		const ticketRepos = await store.ticketRepos(space);
+		const resolved = resolveScope(towerRepos, ticketRepos, query);
+		const listed = resolved.repos.length === 0 ? [] : await store.listTickets(space, resolved.repos.map(repo => repo.key));
+		return JSON.stringify(formatBoard(tower, resolved, listed, ctx.now(), store.boardWatch(), query));
+	} catch (error) {
+		throw error instanceof TicketError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
+	}
 }
 
 /** `airport ticket <n> --json`: the page's JSON. It reads no terminal list. */
-export function pageJson(ctx: Context, id: number, space: string | undefined): string {
-	return JSON.stringify(readTickets(ctx, tickets => buildPage(tickets, id, space, ctx.now(), flightsOf(ctx, space))));
+export async function pageJson(ctx: Context, id: number, space: string | undefined): Promise<string> {
+	const store = openProgramStore(ctx);
+	try {
+		const ticket = await store.getTicket(space, id);
+		const children = await Promise.all(ticket.children.map(({ id: child }) => store.getTicket(space, child)));
+		const flights = space ? ((await store.loadTower(space).catch(error => { if (!(error instanceof AirportError)) throw error; return undefined; }))?.flights ?? []) : [];
+		return JSON.stringify(formatPage(ticket, children, space, ctx.now(), flights));
+	} catch (error) {
+		throw error instanceof TicketError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
+	}
 }

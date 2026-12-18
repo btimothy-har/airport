@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { syncLayout } from "../install/install.ts";
 import { type Context, type Live, appJson, liveTerminals } from "../../core/host/run.ts";
-import { AirportError, paths, stores } from "../../core/store/store.ts";
+import { AirportError, paths } from "../../core/store/store.ts";
+import { openProgramStore } from "../store.ts";
 import { closeEarlierFlights } from "./earlier-flights.ts";
 import { earlierTowerOf } from "./take-up.ts";
 import { takeTickLock } from "./tick-lock.ts";
@@ -57,42 +58,46 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 		}
 	}
 
-	const known = new Map(stores(ctx.home).map(entry => [path.basename(entry.paths.dir), entry]));
-	const listed = new Set(spaces.map(candidate => candidate.id));
-	// One `hc ls` for the loop: a failed one is not run again, and every later reader of the loop gets its error. The closing of earlier flights (below) reads its own, fresh.
-	let reading: Promise<Live> | undefined;
-	for (const space of spaces.filter(candidate => candidate.machine === null)) {
-		const entry = known.get(space.id);
-		if (entry?.error) {
-			errors.push(`${space.id}: ${entry.error}`);
-			continue;
-		}
-		const store = entry?.tower;
-		try {
-			// A workspace with no store has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
-			// back with an earlier controller's terminal.
-			let earlier: string | undefined;
-			if (!store && !fs.existsSync(path.join(paths(ctx.home, space.id).dir, "taken-from"))) {
-				earlier = await earlierTowerOf(ctx, space, known, listed);
-				if (earlier === undefined) continue;
+	const store = openProgramStore(ctx);
+	try {
+		const known = new Map((await store.listTowers()).map(entry => [path.basename(entry.paths.dir), entry]));
+		const listed = new Set(spaces.map(candidate => candidate.id));
+		// One `hc ls` for the loop: a failed one is not run again, and every later reader of the loop gets its error. The closing of earlier flights (below) reads its own, fresh.
+		let reading: Promise<Live> | undefined;
+		for (const space of spaces.filter(candidate => candidate.machine === null)) {
+			const entry = known.get(space.id);
+			if (entry?.error) {
+				errors.push(`${space.id}: ${entry.error}`);
+				continue;
 			}
-			const terminals = store?.flights.map(flight => flight.terminal) ?? [];
-			let restore = boot;
-			if (!restore && terminals.length > 0) {
-				const live = await (reading ??= liveTerminals(ctx.run));
-				restore = terminals.some(terminal => live.get(terminal)?.state === "live");
+			const tower = entry?.tower;
+			try {
+				// A workspace with no store has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
+				// back with an earlier controller's terminal.
+				let earlier: string | undefined;
+				if (!tower && !fs.existsSync(path.join(paths(ctx.home, space.id).dir, "taken-from"))) {
+					earlier = await earlierTowerOf(ctx, space, known, listed);
+					if (earlier === undefined) continue;
+				}
+				const terminals = tower?.flights.map(flight => flight.terminal) ?? [];
+				let restore = boot;
+				if (!restore && terminals.length > 0) {
+					const live = await (reading ??= liveTerminals(ctx.run));
+					restore = terminals.some(terminal => live.get(terminal)?.state === "live");
+				}
+				const outcome = await ensureController(ctx, space, restore, listed, earlier, store);
+				if (outcome === "created") created.push(space.id);
+				if (outcome === "pending") pending = true;
+			} catch (error) {
+				note(tower?.label ?? space.id, error);
+				pending = true;
 			}
-			const outcome = await ensureController(ctx, space, restore, listed, earlier);
-			if (outcome === "created") created.push(space.id);
-			if (outcome === "pending") pending = true;
-		} catch (error) {
-			note(store?.label ?? space.id, error);
-			pending = true;
 		}
+
+		errors.push(...(await closeEarlierFlights(ctx, store)));
+	} finally {
+		store.dispose();
 	}
-
-	errors.push(...(await closeEarlierFlights(ctx)));
-
 	// A boot tick that could not put every controller back says so: the keeper then runs another boot tick.
 	return { created, errors, active: false, ...(boot && pending ? { pending: true } : {}) };
 }
