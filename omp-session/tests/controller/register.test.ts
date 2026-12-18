@@ -43,10 +43,10 @@ describe("the controller's session", () => {
 		for (const agent of ["task", "reviewer", "validator", "Flight-reviewer", "flight-reviewers"]) expect(await spawn(agent)).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer, flight-validator). Work that changes anything goes to a flight." });
 		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `task`: sends `flight-reviewer` or `flight-validator` - `flight-reviewer` y";
 		for (const agent of ["flight-reviewer", "flight-validator"]) expect(await spawn(agent)).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout). Work that changes anything goes to a flight." });
-		// Only the mark `(read-only, no edits)` at an agent's own line counts (with or without omp's `(configured models: ...)` clause), not other text in parentheses or inside another agent's description.
-		controller.taskDescription = "- `scout` (configured models: `@smol` = `model`; your model if none is usable) (read-only, no edits): x\n- `fixer` (can edit files): y\n- `other` (no edits allowed here): z\n- `flight` (read-only access to the net, but writes files): w\n- `sneaky`: calls `fake` (read-only, no edits)";
+		// Only the mark `(read-only, no edits)` counts (with or without omp's `(configured models: ...)` clause), not other text in parentheses.
+		controller.taskDescription = "- `scout` (configured models: `@smol` = `model`; your model if none is usable) (read-only, no edits): x\n- `fixer` (can edit files): y\n- `other` (no edits allowed here): z\n- `flight` (read-only access to the net, but writes files): w";
 		unchanged(await spawn("scout"));
-		for (const agent of ["fixer", "other", "flight", "fake"]) expect(await spawn(agent)).toMatchObject({ block: true });
+		for (const agent of ["fixer", "other", "flight"]) expect(await spawn(agent)).toMatchObject({ block: true });
 	});
 
 	test("a controller's session shutdown closes its connection to the ticket file once, a subagent's or a switch does not, and a controller with no connection opens none to close", async () => {

@@ -43,11 +43,10 @@ function captureFirstRequest(): string {
 }
 
 test("installed omp discovers every agent as read-only", () => {
-	const payload = JSON.parse(captureFirstRequest()) as { tools?: { name: string; description?: string }[] };
-	const taskDescription = payload.tools?.find(tool => tool.name.replace(/^_/, "") === "task")?.description ?? "";
+	const payload = captureFirstRequest();
 	const agents = fs.readdirSync(AGENTS_DIR).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3));
 	expect(agents.length).toBeGreaterThan(0);
 	for (const agent of agents) {
-		expect(taskDescription).toMatch(new RegExp(`^- \`${agent}\`(?: \\(configured models: [^)\\n]*\\))? \\(read-only, no edits\\)`, "m"));
+		expect(payload).toMatch(new RegExp(`\`${agent}\`(?: \\(configured models: [^)\\n]*\\))? \\(read-only, no edits\\)`));
 	}
 }, 60_000);

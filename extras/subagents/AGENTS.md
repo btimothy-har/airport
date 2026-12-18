@@ -33,4 +33,4 @@ Run: `image=$(make -s image) && podman run --rm -v "$PWD":/repo:ro "$image" bun 
 
 - `agents.test.ts` spawns the real `omp` headless with `--plugin-dir <this directory>` and a capture extension that exits at `before_provider_request`, so no model call is made. The container sets a placeholder `ANTHROPIC_API_KEY` for this.
 - It reads `CAPTURE_OUT` (set by the test) and writes only under `os.tmpdir()`.
-- It asserts every `agents/*.md` appears as read-only in the `task` tool description (`` - `<name>` `` with optional `(configured models: ...)` before `(read-only, no edits)`). A new agent file is covered with no test change; a new tool list or a non-read-only agent needs the test changed.
+- It asserts every `agents/*.md` appears as read-only in the provider payload (`` `<name>` `` with optional `(configured models: ...)` before `(read-only, no edits)`). A new agent file is covered with no test change; a new tool list or a non-read-only agent needs the test changed.
