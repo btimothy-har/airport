@@ -25,23 +25,25 @@
 
 ## The scratch window
 
-A second Herdr with its own herdr-core, so nothing reaches your own window:
+A second Herdr with its own herdr-core, so nothing reaches your own window.
+
+- **First rule — empty environment and scratch `HOME`:** Start the scratch `herdr-core`, the scratch Herdr app, and every scratch command through `env -i` (passing only the listed variables) with a scratch `HOME=$r/home`, before the first session is started: a real `HOME` (or inherited host variables) puts the host's `omp`, shell startup files, and provider settings in front of the scratch ones. Before opening any session, verify in that clean environment which `omp` resolves (`which omp && omp --version`) and which provider URL it has (`ANTHROPIC_BASE_URL` / `$r/omp/models.yml`), and confirm `herdr-app ls` and `hc ls --all` are empty and `hc server status` shows a distinct core id.
 
 ```sh
 r=$(mktemp -d /tmp/apc.XXXX)                 # short: a socket path over 103 bytes is refused
-unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SOCKET AIRPORT_FLIGHT AIRPORT_HOME AIRPORT_ROLE
-export HC_SESSION=apc XDG_STATE_HOME=$r/state XDG_CONFIG_HOME=$r/config XDG_DATA_HOME=$r/data \
-       XDG_RUNTIME_DIR=$r/run XDG_CACHE_HOME=$r/cache HERDR_APP_HOME=$r/app \
-       XDG_BIN_HOME=$r/bin TMPDIR=$r/tmp \
-       PI_CODING_AGENT_DIR=$r/omp PI_CONFIG_DIR=$r/cfg ANTHROPIC_API_KEY=placeholder-no-requests-are-sent
-mkdir -p $r/app $r/omp $r/cfg $r/bin $r/tmp && printf '{"frame.welcomed":"finished"}' > $r/app/shared.json
+mkdir -p $r/home $r/app $r/omp $r/cfg $r/bin $r/tmp $r/state $r/config $r/data $r/run $r/cache
+printf '{"frame.welcomed":"finished"}' > $r/app/shared.json
 printf 'setupVersion: 2\nstartup:\n  setupWizard: false\nworktree:\n  base: %s/wt\n' $r > $r/omp/config.yml
-env -u CI -u CLAUDECODE -u GIT_EDITOR -u GPG_TTY -u NO_COLOR SHELL=/bin/zsh hc server start
-/path/to/Herdr.app/Contents/MacOS/Herdr &    # the Herdr app's binary; it can stay in the foreground
-make airport HERDR_HOME=$r/app
+# Run hc, Herdr, and make airport through env -i with only these variables (plus PATH with the pinned omp first):
+env -i "PATH=$PATH" HOME=$r/home SHELL=/bin/zsh TMPDIR=$r/tmp \
+       HC_SESSION=apc XDG_STATE_HOME=$r/state XDG_CONFIG_HOME=$r/config XDG_DATA_HOME=$r/data \
+       XDG_RUNTIME_DIR=$r/run XDG_CACHE_HOME=$r/cache HERDR_APP_HOME=$r/app XDG_BIN_HOME=$r/bin \
+       PI_CODING_AGENT_DIR=$r/omp PI_CONFIG_DIR=$r/cfg ANTHROPIC_API_KEY=placeholder-no-requests-are-sent \
+       hc server start
+# Start /path/to/Herdr.app/Contents/MacOS/Herdr & and `make -o template airport HERDR_HOME=$r/app` with the same env -i wrapper.
 ```
 
-- First check that `herdr-app ls` and `hc ls --all` there list none of your own spaces and terminals, and note the core id from `hc server status`; stop if they do. Start the core before the app and from a clean environment: terminals inherit its environment. The two omp variables give every controller and flight an omp with no credentials, so nothing is spent (a turn fails at once with a 401). `startup.setupWizard: false` keeps a flight's first start from stopping at omp's setup screen. `worktree.base` keeps flight worktrees out of your own `~/.omp/wt`; for a run with your real omp settings, export `OMP_WORKTREE_DIR=$r/wt` before the core starts instead.
+- Start the core before the app and from that `env -i` environment: terminals inherit its environment. The two omp variables give every controller and flight an omp with no credentials, so nothing is spent (a turn fails at once with a 401), or point `ANTHROPIC_BASE_URL` at a local stand-in provider. `startup.setupWizard: false` keeps a flight's first start from stopping at omp's setup screen. `worktree.base` keeps flight worktrees out of your own `~/.omp/wt`; for a run with your real omp settings, export `OMP_WORKTREE_DIR=$r/wt` before the core starts instead.
 - `PI_CONFIG_DIR` (an absolute path; a relative one is taken under your home) keeps the omp plugins you installed (`~/.omp/plugins`) out of the scratch omp: without it their skills would sit beside the extras and every count of what a session lists would be doubled. With it, `omp plugin list` there says `No plugins installed`.
 - `XDG_BIN_HOME` and `TMPDIR` keep an install test off your own machine: without them the install links your `~/.local/bin/airport`, and the install's temporary folders (`airport-install-*`) land in your temp folder. Install and `airport upgrade` need no gh login, so give the scratch shell none. To try a release install: `curl -fsSL https://github.com/btimothy-har/airport/releases/latest/download/install.sh | sh -s -- $r/app`. It takes the newest release; to try an upgrade, move back first with `$r/app/airport/airport upgrade <previous version>`, then run `$r/app/airport/airport upgrade`. The install there lays the extras into `$r/omp` (`PI_CODING_AGENT_DIR`).
 - `make airport` there would run podman with the moved `XDG_*` folders. Run `make template` in a shell with none of the scratch variables first, then `make -o template airport HERDR_HOME=$r/app` in the scratch one.
