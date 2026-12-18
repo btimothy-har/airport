@@ -28,14 +28,19 @@ fn is_withdrawn(conn: &Connection, ticket_id: i64, terminal_key: &str) -> Result
     Ok(found.is_some())
 }
 
+pub(crate) const ARCHIVED_HOLDER_FLIGHT: &str = "archived";
+
+fn is_exact_holder(caller: &CallerScope, stored: &StoredTicket) -> bool {
+    stored.holder_flight.as_deref() != Some(ARCHIVED_HOLDER_FLIGHT)
+        && stored.ticket.holder.as_deref() == Some(caller.actor.as_str())
+}
+
 fn same_holder_or_flight(caller: &CallerScope, stored: &StoredTicket) -> bool {
-    if stored.ticket.holder.as_deref() == Some(caller.actor.as_str()) {
-        return true;
-    }
-    matches!(
-        (&caller.flight_key, &stored.holder_flight),
-        (Some(cf), Some(hf)) if cf == hf
-    )
+    is_exact_holder(caller, stored)
+        || matches!(
+            (&caller.flight_key, &stored.holder_flight),
+            (Some(cf), Some(hf)) if cf == hf
+        )
 }
 
 fn place_in_ready_queue(
@@ -99,7 +104,7 @@ fn plan_transition(
 
     let is_admin = matches!(caller.role, TokenRole::Human | TokenRole::Controller);
     let is_holder_or_flight = same_holder_or_flight(caller, stored);
-    let is_exact_holder = stored.ticket.holder.as_deref() == Some(caller.actor.as_str());
+    let is_exact_holder = is_exact_holder(caller, stored);
     let is_assigned_to_caller = caller.terminal_key.is_some()
         && stored.ticket.assigned_to.as_deref() == caller.terminal_key.as_deref();
     let holder_desc = stored.ticket.holder.as_deref().unwrap_or("another session");
@@ -534,4 +539,260 @@ pub fn release_all_tickets(
         }
         Ok(released)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::StoreConfig;
+    use crate::tickets::contract::AssignTicketRequest;
+    use crate::tickets::metadata::record_assignment;
+    use crate::tickets::store::get_ticket;
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    const HOLDER: &str = "west/fern@seat1";
+
+    enum ErrKind {
+        Conflict,
+        Forbidden,
+    }
+
+    struct TempStore {
+        dir: PathBuf,
+        store: Store,
+        events_tx: broadcast::Sender<ServerEvent>,
+    }
+
+    impl TempStore {
+        fn new(label: &str) -> Self {
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "airport-ticket-updates-{label}-{}-{n}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("create temp dir");
+            let store = Store::open(&dir.join("airport.db"), &dir, StoreConfig::default())
+                .expect("open store");
+            store
+                .with_conn(|c| {
+                    c.execute(
+                        "INSERT INTO towers (id, place_key, place_path, created_at)
+                     VALUES ('west', 'repo-west', '/sample/main', 100)",
+                        [],
+                    )
+                    .map(|_| ())
+                    .map_err(internal)
+                })
+                .expect("seed tower");
+            let (events_tx, _) = broadcast::channel(16);
+            Self {
+                dir,
+                store,
+                events_tx,
+            }
+        }
+
+        fn seed(
+            &self,
+            id: i64,
+            state: &str,
+            holder: Option<&str>,
+            flight: Option<&str>,
+            closed_as: Option<&str>,
+            parent: Option<i64>,
+        ) {
+            self.store
+                .with_conn(|c| {
+                    c.execute(
+                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by,
+                        holder, holder_flight, closed_as, parent, created_at, updated_at)
+                     VALUES (?1, 'repo-west', 'West', 'Ticket', 'Body', ?2, 'controller:west',
+                        ?3, ?4, ?5, ?6, 100, 200)",
+                    params![id, state, holder, flight, closed_as, parent],
+                ).map(|_| ()).map_err(internal)
+                })
+                .expect("seed ticket");
+        }
+
+        fn archived_done(&self, id: i64) {
+            self.seed(
+                id,
+                "done",
+                Some(HOLDER),
+                Some(ARCHIVED_HOLDER_FLIGHT),
+                None,
+                None,
+            );
+        }
+
+        fn update(
+            &self,
+            caller: &CallerScope,
+            id: i64,
+            state: TicketState,
+            closed_as: Option<CloseReason>,
+        ) -> Result<PostTicketUpdateResponse, StoreError> {
+            post_ticket_update(
+                &self.store,
+                &self.events_tx,
+                caller,
+                id,
+                PostTicketUpdateRequest {
+                    state,
+                    text: "update".into(),
+                    rank: None,
+                    branch: None,
+                    pull: None,
+                    closed_as,
+                },
+            )
+        }
+    }
+
+    impl Drop for TempStore {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn caller(role: TokenRole, actor: &str, flight_key: Option<&str>, term: &str) -> CallerScope {
+        CallerScope {
+            role,
+            actor: actor.into(),
+            tower_id: Some("west".into()),
+            place_key: Some("repo-west".into()),
+            flight_key: flight_key.map(Into::into),
+            terminal_key: Some(term.into()),
+        }
+    }
+
+    fn pilot_west_fern() -> CallerScope {
+        caller(TokenRole::Pilot, HOLDER, Some("west\0fern"), "seat1")
+    }
+
+    fn controller_west() -> CallerScope {
+        caller(TokenRole::Controller, "controller:west", None, "tower")
+    }
+
+    fn assert_err<T>(case: &str, res: Result<T, StoreError>, expected: ErrKind) {
+        match (expected, res) {
+            (ErrKind::Conflict, Err(StoreError::Conflict(_)))
+            | (ErrKind::Forbidden, Err(StoreError::Forbidden(_))) => {}
+            (_, Ok(_)) => panic!("{case}: expected error, got Ok"),
+            (_, Err(err)) => panic!("{case}: unexpected error {err:?}"),
+        }
+    }
+
+    #[test]
+    fn archived_done_holder_denies_authority_to_matching_pilot_while_keeping_holder_text() {
+        let env = TempStore::new("archived-deny");
+        env.archived_done(9);
+        let pilot = pilot_west_fern();
+
+        let view = get_ticket(&env.store, &pilot, 9).expect("read ticket");
+        assert_eq!(view.ticket.holder.as_deref(), Some(HOLDER));
+
+        for (label, state, expected) in [
+            ("done->ready", TicketState::Ready, ErrKind::Conflict),
+            ("done->claimed", TicketState::Claimed, ErrKind::Conflict),
+            (
+                "same-state done note",
+                TicketState::Done,
+                ErrKind::Forbidden,
+            ),
+        ] {
+            assert_err(label, env.update(&pilot, 9, state, None), expected);
+        }
+    }
+
+    #[test]
+    fn controller_can_assign_or_close_archived_done_ticket_under_normal_rules() {
+        let env = TempStore::new("archived-controller");
+        env.archived_done(9);
+        env.archived_done(10);
+        env.seed(11, "ready", None, None, None, Some(10));
+        let (controller, pilot) = (controller_west(), pilot_west_fern());
+
+        let assigned = record_assignment(
+            &env.store,
+            &env.events_tx,
+            &controller,
+            9,
+            AssignTicketRequest {
+                terminal_key: "seat1".into(),
+                sent_back: None,
+                text: Some("recheck".into()),
+                seen_holder: Some(HOLDER.into()),
+            },
+            false,
+        )
+        .expect("assign archived done ticket");
+        assert!(assigned.recorded);
+
+        let claimed = env
+            .update(&pilot, 9, TicketState::Claimed, None)
+            .expect("claim");
+        assert_eq!(claimed.ticket.state, TicketState::Claimed);
+        assert!(env.update(&pilot, 9, TicketState::Claimed, None).is_ok());
+
+        assert_err(
+            "close parent with open child",
+            env.update(
+                &controller,
+                10,
+                TicketState::Closed,
+                Some(CloseReason::Completed),
+            ),
+            ErrKind::Conflict,
+        );
+        env.update(
+            &controller,
+            11,
+            TicketState::Closed,
+            Some(CloseReason::Dropped),
+        )
+        .expect("close child");
+        let closed = env
+            .update(
+                &controller,
+                10,
+                TicketState::Closed,
+                Some(CloseReason::Completed),
+            )
+            .expect("close archived done parent");
+        assert_eq!(closed.ticket.state, TicketState::Closed);
+    }
+
+    #[test]
+    fn native_exact_holder_keeps_authority_and_archived_closed_stays_immutable() {
+        let env = TempStore::new("native-vs-archived");
+        env.seed(1, "done", Some(HOLDER), Some("west\0fern"), None, None);
+        env.seed(2, "done", Some("controller:west"), None, None, None);
+        env.seed(
+            3,
+            "closed",
+            Some(HOLDER),
+            Some(ARCHIVED_HOLDER_FLIGHT),
+            Some("merged"),
+            None,
+        );
+        let (pilot, controller) = (pilot_west_fern(), controller_west());
+
+        assert!(env.update(&pilot, 1, TicketState::Done, None).is_ok());
+        assert!(env.update(&pilot, 1, TicketState::Ready, None).is_ok());
+        assert!(env.update(&controller, 2, TicketState::Ready, None).is_ok());
+
+        let closed_view = get_ticket(&env.store, &controller, 3).expect("read closed ticket");
+        assert_eq!(closed_view.ticket.holder.as_deref(), Some(HOLDER));
+        assert_err(
+            "reopen archived closed",
+            env.update(&controller, 3, TicketState::Ready, None),
+            ErrKind::Conflict,
+        );
+    }
 }

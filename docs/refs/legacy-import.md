@@ -1,0 +1,36 @@
+# Prepare a legacy backup for migration
+
+Use the Rust server binary’s `migrate` command on a copy, never on the old state directory. First finish or let go of flights, read any pending pilot messages, and stop legacy writers. Keep them stopped while copying both databases and the tower snapshots so those files describe the same point in time.
+
+Set `LEGACY_HOME` to the absolute path of the quiescent legacy state and `SERVER_BIN` to the absolute path of the built Rust server binary. Choose separate, private copy and destination directories outside the legacy and server state directories. Keep the server stopped against the destination until migration exits.
+
+```sh
+umask 077
+COPY=$(mktemp -d) || exit 1
+DEST=$(mktemp -d) || exit 1
+(
+    set -e
+    cd "$COPY"
+    mkdir spaces
+    for db in airport.db scratchpad.db; do
+        sqlite3 -readonly "$LEGACY_HOME/$db" ".backup $db"
+        test "$(sqlite3 "$db" 'PRAGMA journal_mode=DELETE;')" = delete
+        test ! -e "$db-wal" && test ! -e "$db-journal" || exit 1
+        # Apple's sqlite3 can leave shared memory after closing a DELETE-mode backup.
+        rm -f "$db-shm"
+    done
+)
+```
+
+If backup preparation fails, stop and prepare a fresh copy. Do not copy a SQLite main file with `cp`: committed rows may still be in its WAL. Remove a leftover `-shm` only from the new private backup, after SQLite has closed it, confirmed DELETE mode, and left neither a WAL nor a rollback journal. The importer accepts `airport.db` version 3 and `scratchpad.db` version 1.
+
+Copy each regular legacy `spaces/<id>/store.json` into the matching directory under `$COPY/spaces`. Copy only the JSON files, not links, lock files, sessions, or worktrees. Each JSON snapshot must be version 2. Leave the `spaces` directory empty if there are no tower snapshots. After both database backups and all tower copies are complete, mark the copy and run the import:
+
+```sh
+printf 'airport-import-copy-v1\n' > "$COPY/.airport-import-copy"
+"$SERVER_BIN" migrate --from "$COPY" --to "$DEST/airport.db"
+```
+
+The destination filename must not exist, even as a dangling link. Migration publishes a complete database only after the count and maximum-ID comparisons, integrity check, and foreign-key check pass. It does not bootstrap credentials or start the server. Keep the copy and the proof output for verification. The proof lists operational state intentionally left behind, including inbox threads, deliveries, and live flights and sessions.
+
+If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override. After an interrupted run, confirm it has exited before removing its private `.airport-import-*` staging directory. Never open its `database` in SQLite: it may be a second link to the published file, and SQLite would use different journal filenames. A cleanup warning after publication means the destination was already created; do not delete or overwrite it as part of a retry.

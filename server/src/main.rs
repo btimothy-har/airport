@@ -122,7 +122,8 @@ async fn serve() -> Result<(), String> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("openapi") => {
             print!("{}", airport_server::openapi::openapi_json());
             ExitCode::SUCCESS
@@ -134,8 +135,21 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("migrate") => match airport_server::import::migrate(args, server_home().ok()) {
+            Ok(report) => {
+                for warning in report.warnings {
+                    eprintln!("airport migrate: warning: {warning}");
+                }
+                print!("{}", report.proof);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("airport migrate: {e}");
+                ExitCode::FAILURE
+            }
+        },
         _ => {
-            eprintln!("usage: airport <serve|openapi>");
+            eprintln!("usage: airport <serve|openapi|migrate>");
             ExitCode::FAILURE
         }
     }

@@ -169,7 +169,6 @@ fn apply_schema_steps(conn: &mut Connection, from_version: usize) -> Result<(), 
     Ok(())
 }
 
-#[cfg(all(test, unix))]
 pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), String> {
     let version = schema_version(conn)?;
     apply_schema_steps(conn, version)

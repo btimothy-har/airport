@@ -1,0 +1,280 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
+import { type ImportFixture, importFixture, runMigrate } from "./import-fixture.ts";
+
+function snapshotTree(root: string) {
+	return fs.readdirSync(root, { recursive: true, encoding: "utf8" }).sort().map(entry => {
+		const file = path.join(root, entry);
+		return fs.lstatSync(file).isDirectory()
+			? [`${entry}/`]
+			: [entry, new Bun.CryptoHasher("sha256").update(fs.readFileSync(file)).digest("hex")];
+	});
+}
+
+function expectRefusal(fixture: ImportFixture, stderr: string, target?: string): void {
+	const { copyDir, destDir } = fixture;
+	const beforeSource = snapshotTree(copyDir);
+	const beforeDest = snapshotTree(destDir);
+
+	expect(fixture.migrate(target)).toEqual({ exitCode: 1, stdout: "", stderr });
+	expect(snapshotTree(copyDir)).toEqual(beforeSource);
+	expect(snapshotTree(destDir)).toEqual(beforeDest);
+}
+
+function aliasCopy(copyDir: string, stateDir: string): void {
+	fs.mkdirSync(stateDir, { recursive: true });
+	fs.symlinkSync(copyDir, path.join(stateDir, "airport"));
+}
+
+function proofReport(kind: "empty" | "normal"): string {
+	const normal = kind === "normal";
+	const counts = {
+		towers: 2,
+		"watch settings": 1,
+		tickets: 5,
+		"tickets new": 1,
+		"tickets ready": 1,
+		"tickets claimed": 0,
+		"tickets blocked": 0,
+		"tickets done": 2,
+		"tickets closed": 1,
+		"ticket updates": 15,
+		labels: 2,
+		"ticket labels": 1,
+		"ticket waits": 1,
+		"ticket parents": 1,
+		scratchpad: 2,
+		"scratchpad unstruck": 1,
+		"scratchpad struck": 1,
+		"flight plans": 2,
+		"flight plans complete": 1,
+		"flight plans ended": 1,
+	};
+	const row = (name: string, value: number | "none") => `${name}\t${value}\t${value}`;
+	return [
+		"kind\told\tnew",
+		...Object.entries(counts).map(([name, count]) => row(name, normal ? count : 0)),
+		row("highest ticket id", normal ? 5 : "none"),
+		row("highest scratchpad id", normal ? 2 : "none"),
+		"integrity_check: ok",
+		"foreign_key_check: ok",
+		"Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; unread pilot messages; " +
+			"legacy conditions and cursors; assignment and withdrawal state; inbox pane and report markers; " +
+			(normal ? "1 active and 1 held flight plans." : "0 active and 0 held flight plans."),
+		"",
+	].join("\n");
+}
+
+describe("airport migrate CLI", () => {
+	test.each([
+		["no arguments", []],
+		["missing --to", ["--from", "copy"]],
+		["duplicate --to", ["--from", "copy", "--to", "one", "--to", "two"]],
+		["unsupported --allow-claimed flag", ["--from", "copy", "--to", "new.db", "--allow-claimed"]],
+	])("refuses invalid arguments (%s) with exact usage", (_label, args) => {
+		expect(runMigrate(args, {})).toEqual({
+			exitCode: 1, stdout: "", stderr: "airport migrate: usage: airport migrate --from <copy-dir> --to <new-db-path>\n",
+		});
+	});
+
+	const copyOverlap = "unsafe copy: overlaps a live directory";
+	test.each([
+		["HOME default live root", ({ root, copyDir, env }) => {
+			env.HOME = path.join(root, "home");
+			aliasCopy(copyDir, path.join(env.HOME, ".local", "state"));
+		}, copyOverlap],
+		["XDG_STATE_HOME live root", ({ root, copyDir, env }) => {
+			env.XDG_STATE_HOME = path.join(root, "xdg");
+			aliasCopy(copyDir, env.XDG_STATE_HOME);
+		}, copyOverlap],
+		["AIRPORT_HOME live root", ({ copyDir, env }) => { env.AIRPORT_HOME = copyDir; }, copyOverlap],
+		["AIRPORT_SERVER_HOME live root", ({ destDir, env }) => { env.AIRPORT_SERVER_HOME = destDir; },
+			"unsafe destination: inside a live directory"],
+		["AIRPORT_SERVER_DB_PATH inside copy", ({ copyDir, env }) => { env.AIRPORT_SERVER_DB_PATH = path.join(copyDir, TICKET_FILE); },
+			"unsafe copy: contains the configured server database"],
+	] satisfies [string, (fixture: ImportFixture) => void, string][])(
+		"refuses env-derived live path (%s) without changing copy or destination", (_label, configure, diagnostic) => {
+			const fixture = importFixture();
+			configure(fixture);
+			expectRefusal(fixture, `airport migrate: ${diagnostic}\n`);
+		},
+	);
+
+	test.each([
+		["trailing slash", "new.db/"],
+		["dot segment", "."],
+		["parent segment", ".."],
+	])("refuses malformed destination target (%s) without changing copy or destination", (_label, suffix) => {
+		const fixture = importFixture();
+		expectRefusal(fixture, "airport migrate: unsafe destination: expected a database filename\n", `${fixture.destDir}/${suffix}`);
+	});
+
+	test("empty admitted copy succeeds with exact zero/none proof, exclusions, and no bootstrap files or events", () => {
+		const { destDir, targetDb, unusedHome, migrate } = importFixture();
+
+		expect(migrate()).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("empty") });
+		expect(fs.readdirSync(destDir).sort()).toEqual(["airport.db"]);
+		expect(snapshotTree(unusedHome)).toEqual([]);
+
+		using db = new Database(targetDb, { readonly: true });
+		expect(db.query(`SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM tokens),
+			(SELECT count(*) FROM towers)`).values()).toEqual([[0, 0, 0]]);
+	});
+
+	test("normal invented copy migrates counts, durable fields, history, and seeds tower cursors to MAX update id", () => {
+		const { copyDir, targetDb, env } = importFixture("normal");
+
+		const result = runMigrate(["--to", targetDb, "--from", copyDir], env);
+
+		expect(result).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("normal") });
+		using db = new Database(targetDb, { readonly: true });
+		expect(db.query(`SELECT id, place_key, place_path, repo_label, label, folder, space_folder, created_at
+			FROM towers ORDER BY id`).values()).toEqual([
+			["east", "folder:/sample/east", "/sample/east", "East", "East", "/sample/east", "/sample/east-space", 0],
+			["west", "repo-west", "/sample/main", "West", "West", "/sample/west", "/sample/west-space", 70],
+		]);
+		expect(db.query(`SELECT id, repo_json, controller_json, controller_terminal_key FROM towers ORDER BY id`).values()
+			.map(([id, repo, controller, key]) => [id, JSON.parse(String(repo)), JSON.parse(String(controller)), key])).toEqual([
+			["east", null, null, null],
+			["west", { key: "repo-west", label: "West", main: "/sample/main", folder: null },
+				{ terminal: "seat1", tab: "tab1", since: 70, launched: 80 }, "seat1"],
+		]);
+		expect(db.query("SELECT tower_id, watch_seconds, log_cursor FROM controller_state ORDER BY tower_id").values()).toEqual([
+			["east", 0, 15], ["west", null, 15],
+		]);
+
+		expect(db.query(`SELECT id, place_key, place_label, title, body, state, rank, filed_by, parent, created_at, updated_at
+			FROM tickets ORDER BY id`).values()).toEqual([
+			[1, "repo-west", "West", "Parent work", "Top body", "new", null, "west", null, 100, 106],
+			[2, "repo-west", "West", "Queued child", "Child body", "ready", 2, "west", 1, 110, 225],
+			[3, "repo-west", "West", "First done", "Done one", "done", 1, "west", null, 130, 160],
+			[4, "folder:/sample/east", "East", "Second done", "Done two", "done", 1, "east", null, 170, 200],
+			[5, "folder:/sample/east", "East", "Closed item", "Closed body", "closed", null, "east", null, 210, 220],
+		]);
+		expect(db.query(`SELECT id, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as
+			FROM tickets ORDER BY id`).values()).toEqual([
+			[1, null, null, null, null, null, null, null],
+			[2, null, null, null, null, null, null, null],
+			[3, "west/fern@seat1", "archived", null, 150, "work/fern", "https://example.test/pull/3", null],
+			[4, "east/rail@seat2", "archived", null, 190, null, null, null],
+			[5, null, null, null, null, null, null, "dropped"],
+		]);
+		expect(db.query(`SELECT ticket_id, state, author, text, closed_as, at
+			FROM ticket_updates ORDER BY ticket_id, id`).values()).toEqual([
+			[1, "new", "west", "filed", null, 100],
+			[2, "new", "west", "filed", null, 110],
+			[2, "ready", "west", "promoted", null, 120],
+			[3, "new", "west", "filed", null, 130],
+			[3, "ready", "west", "promoted", null, 140],
+			[3, "claimed", "west/fern@seat1", "claimed", null, 150],
+			[3, "claimed", "west/fern@seat1", "Shipped one", null, 160],
+			[3, "done", "west/fern@seat1", "done", null, 160],
+			[4, "new", "east", "filed", null, 170],
+			[4, "ready", "east", "promoted", null, 180],
+			[4, "claimed", "east/rail@seat2", "claimed", null, 190],
+			[4, "claimed", "east/rail@seat2", "Shipped two", null, 200],
+			[4, "done", "east/rail@seat2", "done", null, 200],
+			[5, "new", "east", "filed", null, 210],
+			[5, "closed", "east", "closed: dropped", "dropped", 220],
+		]);
+		expect(db.query("SELECT name, colour FROM labels ORDER BY name").values()).toEqual([["bug", "red"], ["spare", "cyan"]]);
+		expect(db.query("SELECT ticket_id, label FROM ticket_labels").values()).toEqual([[2, "bug"]]);
+		expect(db.query("SELECT ticket_id, waits_for FROM ticket_waits").values()).toEqual([[2, 5]]);
+		expect(db.query(`SELECT id, tower_id, text, at, standing_rule, struck_at, reason, evidence
+			FROM scratchpad_entries ORDER BY id`).values()).toEqual([
+			[1, "west", "Keep rollback backups", 300, 1, null, null, "from docs"],
+			[2, "east", "Old note", 310, 0, 320, "obsolete", null],
+		]);
+		expect(db.query("SELECT id, omp_session_id, state, tower_id FROM flight_plans ORDER BY id").values()).toEqual([
+			[1, "sess-complete", "complete", null], [2, "sess-ended", "ended", null],
+		]);
+		const plan = db.query<{ doc: string }, []>("SELECT doc FROM flight_plans WHERE id = 1").get()!;
+		const { omp_session_id, session, objectives, steps } = JSON.parse(plan.doc);
+		expect([omp_session_id, session, objectives]).toStrictEqual(["sess-complete", undefined, ["Ship feature"]]);
+		expect([steps[0].holds_at, steps[0].holdsAt]).toStrictEqual([2, undefined]);
+		expect(db.query("SELECT seq FROM sqlite_sequence WHERE name = 'flight_plans'").values()).toEqual([[4]]);
+	});
+
+	test("tower cursor starts at 0 when imported history is empty", () => {
+		const { targetDb, migrate } = importFixture("solo");
+		expect(migrate().exitCode).toBe(0);
+
+		using db = new Database(targetDb, { readonly: true });
+		expect(db.query("SELECT tower_id, watch_seconds, log_cursor FROM controller_state").values()).toEqual([["solo", null, 0]]);
+	});
+
+	test("successful migration leaves source tree entries and file bytes identical", () => {
+		const { copyDir, migrate } = importFixture("sample");
+		const before = snapshotTree(copyDir);
+
+		const result = migrate();
+
+		expect(result.exitCode).toBe(0);
+		expect(result.stderr).toBe("");
+		expect(snapshotTree(copyDir)).toEqual(before);
+	});
+
+	test("claimed tickets refuse migration with all claims in numeric order and leave source and target parent unchanged", () => {
+		expectRefusal(importFixture("claims"), [
+			"airport migrate: claimed tickets must be drained before migration:",
+			'#3 place="folder:/sample/east" holder="east/rail@seat2"',
+			'#8 place="repo-west" holder="west/fern@seat1"',
+			"",
+		].join("\n"));
+	});
+
+	test("stamped v3 airport.db missing tickets refuses migration without changing source or destination", () => {
+		const fixture = importFixture();
+		const ticketDbPath = path.join(fixture.copyDir, TICKET_FILE);
+		fs.rmSync(ticketDbPath);
+		{
+			using emptyV3 = new Database(ticketDbPath);
+			emptyV3.exec("PRAGMA journal_mode = DELETE; PRAGMA user_version = 3;");
+		}
+
+		expectRefusal(fixture, "airport migrate: invalid legacy schema: missing table tickets\n");
+	});
+
+	test("explicit serve starts against an empty migrated database in a disposable home and bootstraps auth", async () => {
+		const { unusedHome, migrate, serve } = importFixture();
+		expect(migrate().exitCode).toBe(0);
+
+		const deadline = AbortSignal.timeout(4000);
+		const stopWatching = new AbortController();
+		const proc = serve();
+		try {
+			const urlFile = path.join(unusedHome, "server.url");
+			const { promise: published, resolve, reject } = Promise.withResolvers<string>();
+			const readUrl = () => {
+				if (fs.existsSync(urlFile)) resolve(fs.readFileSync(urlFile, "utf8").trim());
+			};
+			fs.watch(unusedHome, { signal: stopWatching.signal }, readUrl).on("error", reject);
+			readUrl();
+			deadline.addEventListener("abort", () => resolve(""), { once: true });
+			const url = await Promise.race([published, proc.exited.then(() => "")]);
+			if (!url) {
+				const exitCode = proc.exitCode;
+				proc.kill("SIGKILL");
+				throw new Error(`server failed to start (exit=${exitCode}): ${await new Response(proc.stderr).text()}`);
+			}
+			expect((await fetch(`${url}/api/v1/health`, { signal: deadline })).ok).toBe(true);
+
+			const tokenPath = path.join(unusedHome, "human-token");
+			expect(fs.existsSync(tokenPath)).toBe(true);
+			const token = fs.readFileSync(tokenPath, "utf8").trim();
+			expect(token.length).toBeGreaterThan(0);
+			const unauth = await fetch(`${url}/api/v1/towers`);
+			expect(unauth.status).toBe(401);
+			const authed = await fetch(`${url}/api/v1/towers`, { headers: { authorization: `Bearer ${token}` } });
+			expect(authed.status).toBe(200);
+			expect(await authed.json()).toEqual({ towers: [] });
+		} finally {
+			stopWatching.abort();
+			proc.kill("SIGKILL");
+			await proc.exited;
+		}
+	});
+});
