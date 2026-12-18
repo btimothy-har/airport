@@ -1,6 +1,6 @@
 import { ScratchpadError } from "./errors.ts";
 import { encodeSegment, type HttpClient } from "./http.ts";
-import type { components } from "./schema.d.ts";
+import type { components, operations } from "./schema.d.ts";
 
 export type ScratchpadEntry = components["schemas"]["ScratchpadEntry"];
 export type ScratchpadListResponse = components["schemas"]["ScratchpadListResponse"];
@@ -9,14 +9,7 @@ export type StrikeScratchpadEntryRequest = components["schemas"]["StrikeScratchp
 export type TakeUpScratchpadRequest = components["schemas"]["TakeUpScratchpadRequest"];
 export type TakeUpScratchpadResponse = components["schemas"]["TakeUpScratchpadResponse"];
 
-export interface ScratchpadListQuery {
-	text?: string;
-	standing_rule?: boolean;
-	struck?: boolean;
-	all?: boolean;
-	limit?: number;
-	ids?: readonly number[];
-}
+export type ScratchpadListQuery = NonNullable<operations["list_scratchpad"]["parameters"]["query"]>;
 
 export interface ScratchpadClient {
 	list(towerId: string, query?: ScratchpadListQuery): Promise<ScratchpadListResponse>;
@@ -31,16 +24,7 @@ export function createScratchpadClient(http: HttpClient): ScratchpadClient {
 			return http.request<ScratchpadListResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/scratchpad`,
-				query: query
-					? {
-							text: query.text,
-							standing_rule: query.standing_rule,
-							struck: query.struck,
-							all: query.all,
-							limit: query.limit,
-							ids: query.ids && query.ids.length > 0 ? query.ids.join(",") : undefined,
-						}
-					: undefined,
+				query,
 				errorClass: ScratchpadError,
 			});
 		},

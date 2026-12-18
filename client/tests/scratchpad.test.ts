@@ -5,17 +5,10 @@ import { mkHome, recordFetch, startServer } from "./helpers.ts";
 describe("scratchpad client", () => {
 	test.each<[string, string, string, (c: AirportClient) => Promise<unknown>, unknown]>([
 		[
-			"list with filters and comma-joined ids",
+			"list with filters and comma-separated ids",
 			"GET",
 			"/api/v1/towers/t1/scratchpad?text=deploy&standing_rule=true&struck=false&limit=10&ids=3%2C5%2C8",
-			c => c.scratchpad.list("t1", { text: "deploy", standing_rule: true, struck: false, limit: 10, ids: [3, 5, 8] }),
-			undefined,
-		],
-		[
-			"list omits empty ids array",
-			"GET",
-			"/api/v1/towers/t1/scratchpad?all=true",
-			c => c.scratchpad.list("t1", { all: true, ids: [] }),
+			c => c.scratchpad.list("t1", { text: "deploy", standing_rule: true, struck: false, limit: 10, ids: "3,5,8" }),
 			undefined,
 		],
 		[

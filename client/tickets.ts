@@ -1,6 +1,6 @@
 import { TicketError } from "./errors.ts";
 import { encodeSegment, type HttpClient } from "./http.ts";
-import type { components } from "./schema.d.ts";
+import type { components, operations } from "./schema.d.ts";
 
 export type Ticket = components["schemas"]["Ticket"];
 export type TicketState = components["schemas"]["TicketState"];
@@ -28,15 +28,7 @@ export type AssignTicketResponse = components["schemas"]["AssignTicketResponse"]
 export type ReleaseAllTicketsRequest = components["schemas"]["ReleaseAllTicketsRequest"];
 export type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
 
-export interface TicketListQuery {
-	place?: string | readonly string[];
-	tower_id?: string;
-	state?: TicketState | readonly TicketState[];
-	open?: boolean;
-	holder?: string;
-	assigned_to?: string;
-	label?: string;
-}
+export type TicketListQuery = NonNullable<operations["list_tickets"]["parameters"]["query"]>;
 
 export interface TicketsClient {
 	list(query?: TicketListQuery): Promise<ListedTicket[]>;
@@ -58,17 +50,7 @@ export function createTicketsClient(http: HttpClient): TicketsClient {
 			const res = await http.request<TicketListResponse>({
 				method: "GET",
 				path: "/api/v1/tickets",
-				query: query
-					? {
-							place: query.place,
-							tower_id: query.tower_id,
-							state: query.state,
-							open: query.open,
-							holder: query.holder,
-							assigned_to: query.assigned_to,
-							label: query.label,
-						}
-					: undefined,
+				query,
 				errorClass: TicketError,
 			});
 			return res.tickets;
