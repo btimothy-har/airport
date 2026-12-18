@@ -58,10 +58,15 @@ pub fn migrate(
     )?;
     require_tables(&input.scratch, &["entries"])?;
     tickets::refuse_claims(&input.legacy)?;
-    let towers = archive::towers(&input.towers)?;
-    let expected = proof::expected(&input.legacy, &input.scratch, towers.len())?;
+    let copy_root = input
+        .towers
+        .parent()
+        .ok_or_else(|| "unsafe copy: missing copy root".to_owned())?;
+    let towers = archive::towers(copy_root)?;
+    let tower_ids: Vec<&str> = towers.iter().map(archive::LegacyTower::id).collect();
+    let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids)?;
     let (report, warnings) = publish_verified(&input.target, |tx| {
-        archive::copy(tx, &input.legacy, &input.scratch, &towers)?;
+        let summary = archive::copy(tx, &input.legacy, &input.scratch, &towers)?;
         tickets::copy(tx, &input.legacy)?;
         tx.execute_batch(
             "INSERT INTO controller_state (tower_id, log_cursor)
@@ -69,7 +74,7 @@ pub fn migrate(
              ON CONFLICT(tower_id) DO UPDATE SET log_cursor = excluded.log_cursor;",
         )
         .map_err(|e| format!("seed controller news cursors: {e}"))?;
-        proof::verify(tx, &expected)
+        proof::verify(tx, &expected, &summary)
     })?;
     Ok(ImportReport {
         proof: report,

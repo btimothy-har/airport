@@ -24,7 +24,7 @@ DEST=$(mktemp -d) || exit 1
 
 If backup preparation fails, stop and prepare a fresh copy. Do not copy a SQLite main file with `cp`: committed rows may still be in its WAL. Remove a leftover `-shm` only from the new private backup, after SQLite has closed it, confirmed DELETE mode, and left neither a WAL nor a rollback journal. The importer accepts `airport.db` version 3 and `scratchpad.db` version 1.
 
-Copy each regular legacy `spaces/<id>/store.json` into the matching directory under `$COPY/spaces`. Copy only the JSON files, not links, lock files, sessions, or worktrees. Each JSON snapshot must be version 2. Leave the `spaces` directory empty if there are no tower snapshots. After both database backups and all tower copies are complete, mark the copy and run the import:
+Copy each regular legacy `spaces/<id>/store.json` into the matching directory under `$COPY/spaces`. Also copy any regular `reports` or `no-reports` marker files at the legacy root (`$LEGACY_HOME/reports`, `$LEGACY_HOME/no-reports`) into `$COPY/` and inside each copied tower directory (`$LEGACY_HOME/spaces/<id>/reports`, `$LEGACY_HOME/spaces/<id>/no-reports`) into `$COPY/spaces/<id>/`. Reject nonregular files (such as symlinks, hard links, directories, or FIFOs) for `store.json` and for `reports`/`no-reports` markers; the importer refuses symlinks and any nonregular or hard-linked snapshot or marker file. Copy only those regular files, not lock files, sessions, or worktrees. Each JSON snapshot must be version 2. Leave the `spaces` directory empty if there are no tower snapshots. After both database backups and all tower and marker copies are complete, mark the copy and run the import:
 
 ```sh
 printf 'airport-import-copy-v1\n' > "$COPY/.airport-import-copy"
@@ -33,4 +33,13 @@ printf 'airport-import-copy-v1\n' > "$COPY/.airport-import-copy"
 
 The destination filename must not exist, even as a dangling link. Migration publishes a complete database only after the count and maximum-ID comparisons, integrity check, and foreign-key check pass. It does not bootstrap credentials or start the server. Keep the copy and the proof output for verification. The proof lists operational state intentionally left behind, including inbox threads, deliveries, and live flights and sessions.
 
-If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override. After an interrupted run, confirm it has exited before removing its private `.airport-import-*` staging directory. Never open its `database` in SQLite: it may be a second link to the published file, and SQLite would use different journal filenames. A cleanup warning after publication means the destination was already created; do not delete or overwrite it as part of a retry.
+If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override.
+
+### Staging cleanup
+
+Migration stages the new database inside a private `$DEST/.airport-import-*` directory beside the destination before hard-linking it into place and removing the staging directory. On success, the importer warns about any leftover `.airport-import-*` directory beside the destination and names the exact path if post-publish cleanup fails.
+
+- Confirm no `airport migrate` process is still running against `$DEST` before removing any leftover `.airport-import-*` directory (wait for any interrupted run to exit and verify with `pgrep -f 'airport.*migrate'` or your job controller).
+- Never open `<staging-dir>/database` in SQLite: after publication it may be a second hard link to `$DEST/airport.db`, and SQLite would use different journal/WAL filenames.
+- Once you have confirmed no importer is running, remove only the named leftover staging directory (for example `rm -rf "$DEST/.airport-import-<id>"`).
+- A cleanup warning after publication means `$DEST/airport.db` was already created; do not delete or overwrite it as part of a retry.

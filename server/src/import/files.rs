@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 const MARKER: &[u8] = b"airport-import-copy-v1\n";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+const STAGING_PREFIX: &str = ".airport-import-";
+
+fn quote_path(path: &Path) -> String {
+    format!("{path:?}")
+}
 
 pub(super) struct Inputs {
     pub legacy: Connection,
@@ -40,16 +45,25 @@ pub(super) fn admit(
     }
     require_no_sidecars(&target, "unsafe destination", "destination database")?;
     if within(&destination, &copy)? {
-        return Err("unsafe destination: inside the copy".into());
+        return Err(format!(
+            "unsafe destination: inside the copy: {}",
+            quote_path(&copy)
+        ));
     }
     for forbidden in forbidden_dirs {
         let live = canonical_location(forbidden)
             .map_err(|e| format!("unsafe copy or destination: resolve live directory: {e}"))?;
         if within(&copy, &live)? || within(&live, &copy)? {
-            return Err("unsafe copy: overlaps a live directory".into());
+            return Err(format!(
+                "unsafe copy: overlaps a live directory: {}",
+                quote_path(forbidden)
+            ));
         }
         if within(&destination, &live)? {
-            return Err("unsafe destination: inside a live directory".into());
+            return Err(format!(
+                "unsafe destination: inside a live directory: {}",
+                quote_path(forbidden)
+            ));
         }
     }
     if let Some(db) = server_db {
@@ -57,7 +71,10 @@ pub(super) fn admit(
             let resolved = canonical_location(path)
                 .map_err(|e| format!("unsafe copy: resolve configured server database: {e}"))?;
             if within(&resolved, &copy)? {
-                return Err("unsafe copy: contains the configured server database".into());
+                return Err(format!(
+                    "unsafe copy: contains the configured server database: {}",
+                    quote_path(db)
+                ));
             }
         }
     }
@@ -226,7 +243,7 @@ pub(super) struct Staging {
 
 impl Staging {
     pub(super) fn new(target: &Path) -> Result<Self, String> {
-        let directory = parent_or_dot(target).join(format!(".airport-import-{}", random_hex(16)?));
+        let directory = parent_or_dot(target).join(format!("{STAGING_PREFIX}{}", random_hex(16)?));
         DirBuilder::new()
             .mode(0o700)
             .create(&directory)
@@ -273,16 +290,23 @@ impl Staging {
         })?;
 
         let mut warnings = Vec::new();
+        let staging_dir = self.directory.clone();
         if let Err(e) = self.cleanup() {
+            let dir = staging_dir
+                .as_deref()
+                .map(quote_path)
+                .unwrap_or_else(|| quote_path(parent_or_dot(&self.database)));
             warnings.push(format!(
-                "destination published; could not remove private staging: {e}"
+                "destination published; could not remove private staging {dir}: {e}; safe to remove only after confirming no importer is running, and never open its database in SQLite"
             ));
         }
-        if let Err(e) = File::open(parent_or_dot(target)).and_then(|dir| dir.sync_all()) {
+        let target_dir = parent_or_dot(target);
+        if let Err(e) = File::open(target_dir).and_then(|dir| dir.sync_all()) {
             warnings.push(format!(
                 "destination published; could not sync destination directory: {e}"
             ));
         }
+        report_leftover_staging(target_dir, staging_dir.as_deref(), &mut warnings);
         Ok(warnings)
     }
 
@@ -291,6 +315,49 @@ impl Staging {
             existing(fs::remove_dir_all(directory))?;
         }
         Ok(())
+    }
+}
+
+fn report_leftover_staging(target_dir: &Path, own_dir: Option<&Path>, warnings: &mut Vec<String>) {
+    let entries = match fs::read_dir(target_dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warnings.push(format!(
+                "destination published; could not inspect destination directory for leftover staging directories: {e}"
+            ));
+            return;
+        }
+    };
+    let own_name = own_dir.and_then(Path::file_name);
+    let mut leftovers = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                warnings.push(format!(
+                    "destination published; could not inspect destination directory for leftover staging directories: {e}"
+                ));
+                return;
+            }
+        };
+        let name = entry.file_name();
+        if own_name == Some(name.as_os_str())
+            || !name
+                .as_encoded_bytes()
+                .starts_with(STAGING_PREFIX.as_bytes())
+        {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            leftovers.push(entry.path());
+        }
+    }
+    leftovers.sort();
+    for path in leftovers {
+        warnings.push(format!(
+            "leftover staging directory beside destination: {}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
+            quote_path(&path)
+        ));
     }
 }
 
@@ -486,31 +553,33 @@ mod tests {
         let other_alias = f.root.join("other-alias");
         symlink(&output, &other_alias).unwrap();
         fs::create_dir(f.copy.join("nested-live-root")).unwrap();
+        let nested = alias.join("nested-live-root");
+        let configured_db = alias.join("airport.db");
 
-        for (case, copy, target, forbidden, server_db, diagnostic) in [
+        for (case, copy, target, forbidden, server_db, expected) in [
             (
                 "source aliases a live root",
                 alias.clone(),
                 f.target.clone(),
                 vec![f.copy.clone()],
                 None,
-                "live directory",
+                format!("unsafe copy: overlaps a live directory: {:?}", f.copy),
             ),
             (
                 "source encloses a live root",
                 f.copy.clone(),
                 f.target.clone(),
-                vec![alias.join("nested-live-root")],
+                vec![nested.clone()],
                 None,
-                "live directory",
+                format!("unsafe copy: overlaps a live directory: {nested:?}"),
             ),
             (
                 "source encloses a configured DB",
                 f.copy.clone(),
                 f.target.clone(),
                 vec![],
-                Some(alias.join("airport.db")),
-                "configured server database",
+                Some(configured_db.clone()),
+                format!("unsafe copy: contains the configured server database: {configured_db:?}"),
             ),
             (
                 "target parent aliases source",
@@ -518,22 +587,42 @@ mod tests {
                 alias.join("server.db"),
                 vec![],
                 None,
-                "inside the copy",
+                format!("unsafe destination: inside the copy: {:?}", f.copy),
             ),
             (
                 "target parent aliases a live root",
                 f.copy.clone(),
                 other_alias.join("server.db"),
-                vec![output],
+                vec![output.clone()],
                 None,
-                "inside a live directory",
+                format!("unsafe destination: inside a live directory: {output:?}"),
             ),
         ] {
             let err = admit(&copy, &target, &forbidden, server_db.as_deref())
                 .err()
                 .expect(case);
-            assert!(err.contains(diagnostic), "{case}: {err}");
+            assert_eq!(err, expected, "{case}");
         }
+    }
+
+    #[test]
+    fn refusal_diagnostics_quote_and_escape_terminal_characters_in_forbidden_paths() {
+        let f = Fixture::new();
+        let tricky = f.root.join("live-\x1b[31m\r\n\u{9b}dir");
+        symlink(&f.copy, &tricky).unwrap();
+
+        let err = admit(&f.copy, &f.target, std::slice::from_ref(&tricky), None)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            format!("unsafe copy: overlaps a live directory: {tricky:?}")
+        );
+        assert!(!err.chars().any(char::is_control), "{err}");
+        assert!(
+            err.contains(r"\u{1b}[31m\r\n\u{9b}"),
+            "expected escaped terminal chars in {err}"
+        );
     }
 
     #[test]
@@ -646,10 +735,52 @@ mod tests {
         let warnings = result.unwrap();
         assert_eq!(warnings.len(), 1);
         assert!(
-            warnings[0].contains("destination published; could not remove private staging"),
+            warnings[0].starts_with(&format!(
+                "destination published; could not remove private staging {staging_dir:?}: "
+            )),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[0].contains("confirming no importer is running")
+                && warnings[0].contains("never open its database in SQLite"),
             "{warnings:?}"
         );
         assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
         assert!(staging_dir.exists());
+    }
+
+    #[test]
+    fn publish_warns_about_leftover_staging_directories_beside_target_without_opening_them() {
+        let f = Fixture::new();
+        let dest_dir = f.target.parent().unwrap();
+        let stale_a = dest_dir.join(".airport-import-aaa");
+        let stale_b = dest_dir.join(".airport-import-b\x1b[31m");
+        fs::create_dir(&stale_a).unwrap();
+        fs::create_dir(&stale_b).unwrap();
+        let stale_db = stale_a.join("database");
+        fs::write(&stale_db, b"not-sqlite").unwrap();
+        fs::write(dest_dir.join(".airport-import-file"), b"ignored").unwrap();
+        symlink(&stale_a, dest_dir.join(".airport-import-link")).unwrap();
+        fs::create_dir(dest_dir.join("other-dir")).unwrap();
+
+        let (stage, staging_dir) = f.stage();
+        fs::write(stage.database(), b"verified output").unwrap();
+        let warnings = stage.publish(&f.target).unwrap();
+
+        assert_eq!(
+            warnings,
+            vec![
+                format!(
+                    "leftover staging directory beside destination: {stale_a:?}; safe to remove only after confirming no importer is running, and never open its database in SQLite"
+                ),
+                format!(
+                    "leftover staging directory beside destination: {stale_b:?}; safe to remove only after confirming no importer is running, and never open its database in SQLite"
+                ),
+            ]
+        );
+        assert!(!warnings[1].chars().any(char::is_control), "{warnings:?}");
+        assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
+        assert_eq!(fs::read(&stale_db).unwrap(), b"not-sqlite");
+        assert!(!staging_dir.exists());
     }
 }

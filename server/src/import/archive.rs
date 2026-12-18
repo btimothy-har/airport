@@ -120,6 +120,12 @@ pub(super) struct LegacyTower {
     dropped_unknown_keys: Vec<String>,
 }
 
+impl LegacyTower {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 pub(super) fn towers(copy_root: &Path) -> Result<Vec<LegacyTower>, String> {
     let spaces = copy_root.join("spaces");
     let spaces_ft = fs::symlink_metadata(&spaces)

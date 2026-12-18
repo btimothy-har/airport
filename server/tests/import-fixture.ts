@@ -12,8 +12,10 @@ import type { Tickets } from "../../core/store/tickets/types.ts";
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
 const roots: string[] = [];
+const cleanups: (() => void)[] = [];
 
 afterEach(() => {
+	for (const cleanup of cleanups.splice(0)) cleanup();
 	for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -42,32 +44,64 @@ function fileTicket(
 }
 
 function writePlans(tickets: Tickets): void {
-	const steps = [
+	const simpleSteps = [
 		{ id: "research", kind: "research" as const, goal: "Check context", criteria: [] },
+		{ id: "review", kind: "review" as const, goal: "Review", criteria: [] },
+	];
+	const completeSteps = [
+		{ id: "research", kind: "research" as const, goal: "Check context", criteria: [] },
+		{ id: "build", kind: "build" as const, goal: "Implement change", criteria: ["Passes checks"] },
+		{ id: "extra", kind: "research" as const, goal: "Optional pass", criteria: [] },
 		{ id: "review", kind: "review" as const, goal: "Review", criteria: [] },
 	];
 	const mustPlan = (r: PlanResult): void => {
 		if ("why" in r) throw new Error(`unexpected plan refusal: ${r.why}`);
 	};
-	const filePlan = (session: string, objective: string, ticket: number, base: string, at: number) =>
+	const act = (
+		session: string,
+		action: Parameters<Tickets["plans"]["act"]>[1],
+		by: Parameters<Tickets["plans"]["act"]>[2],
+		at: number,
+	) => mustPlan(tickets.plans.act(session, action, by, at));
+	const filePlan = (session: string, objective: string, ticket: number, base: string, at: number, steps: Parameters<Tickets["plans"]["file"]>[1]["steps"] = simpleSteps) =>
 		mustPlan(tickets.plans.file(session, { objectives: [objective], tickets: [ticket], steps, base }, at));
 
-	filePlan("sess-complete", "Ship feature", 3, "abc123", 400);
-	for (const [id, start, end, result] of [["research", 405, 408, "Found"], ["review", 410, 420, "Clean"]] as const) {
-		mustPlan(tickets.plans.act("sess-complete", { do: "start", id }, "pilot", start));
-		mustPlan(tickets.plans.act("sess-complete", { do: "end", id, result, commits: [] }, "pilot", end));
-	}
+	tickets.register({ key: "west/fern@seat1", terminal: "seat1" });
+	tickets.identify("west/fern@seat1", "seat1", "sess-complete");
+
+	filePlan("sess-complete", "Ship feature", 3, "abc123", 400, completeSteps);
+	act("sess-complete", { do: "start", id: "research" }, "pilot", 405);
+	act("sess-complete", { do: "end", id: "research", result: "Found", commits: [] }, "pilot", 408);
+	act("sess-complete", { do: "start", id: "build", spec: "local://spec.md" }, "pilot", 410);
+	act("sess-complete", { do: "end", id: "build", result: "First attempt", commits: ["c111111"] }, "pilot", 412);
+	act("sess-complete", {
+		do: "verdict", id: "build", n: 1, verdict: "fail", explanation: "Missing guard",
+		findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42" }],
+		corrections: ["Add guard"], checker: "chk-1",
+	}, "checker", 414);
+	act("sess-complete", { do: "end", id: "build", result: "Added guard", commits: ["c222222"] }, "pilot", 416);
+	act("sess-complete", {
+		do: "verdict", id: "build", n: 2, verdict: "pass", explanation: "Guard verified",
+		findings: [], corrections: [], checker: "chk-2",
+	}, "checker", 418);
+	act("sess-complete", { do: "drop", id: "extra", reason: "covered in research" }, "pilot", 419);
+	act("sess-complete", { do: "start", id: "review" }, "pilot", 420);
+	act("sess-complete", { do: "end", id: "review", result: "Clean", commits: [] }, "pilot", 425);
+
 	filePlan("sess-ended", "Try approach", 5, "def456", 430);
-	mustPlan(tickets.plans.act("sess-ended", { do: "stop", reason: "superseded" }, "controller", 440));
+	act("sess-ended", { do: "stop", reason: "superseded" }, "controller", 440);
 	filePlan("sess-active", "In flight", 2, "ghi789", 450);
 	filePlan("sess-held", "Needs approval", 1, "jkl012", 460);
-	mustPlan(tickets.plans.act("sess-held", { do: "objective", objectives: ["Revised"], reason: "scope changed" }, "pilot", 470));
+	act("sess-held", { do: "objective", objectives: ["Revised"], reason: "scope changed" }, "pilot", 470);
 }
 
 function writeNormal(liveDir: string, tickets: Tickets, scratchpad: Scratchpad): void {
 	writeTower(liveDir, "west", { repo: westRepo, controller: { terminal: "seat1", tab: "tab1", since: 70, launched: 80 } });
 	writeTower(liveDir, "east");
+	fs.writeFileSync(path.join(liveDir, "reports"), "");
+	fs.writeFileSync(path.join(liveDir, "spaces", "east", "no-reports"), "");
 	tickets.setWatch("east", 0);
+	tickets.setWatch("west", 45);
 
 	fileTicket(tickets, "west", "Parent work", "Top body", 100);
 	tickets.label(1, ["spare"], 105);
@@ -157,6 +191,7 @@ export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "cl
 		using db = new Database(path.join(liveDir, file));
 		db.query("VACUUM INTO ?").run(path.join(copyDir, file));
 	}
+	copyMarkers(liveDir, copyDir);
 	if (fs.existsSync(liveSpaces)) {
 		for (const id of fs.readdirSync(liveSpaces).sort()) {
 			const source = path.join(liveSpaces, id, "store.json");
@@ -164,18 +199,12 @@ export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "cl
 			const dest = path.join(copySpaces, id);
 			fs.mkdirSync(dest);
 			fs.copyFileSync(source, path.join(dest, "store.json"));
+			copyMarkers(path.join(liveSpaces, id), dest);
 		}
 	}
 	fs.writeFileSync(path.join(copyDir, ".airport-import-copy"), "airport-import-copy-v1\n");
 
-	const env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined && key !== "AIRPORT_SERVER_DB_PATH") env[key] = value;
-	}
-	env.AIRPORT_HOME = path.join(unusedHome, "legacy");
-	env.AIRPORT_SERVER_HOME = path.join(unusedHome, "server");
-	env.XDG_STATE_HOME = path.join(unusedHome, "state");
-
+	const env = isolatedEnv(unusedHome);
 	return {
 		root, copyDir, destDir, targetDb, unusedHome, env,
 		migrate: (target = targetDb) => runMigrate(["--from", copyDir, "--to", target], env),
@@ -184,4 +213,84 @@ export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "cl
 			stdin: "ignore", stdout: "pipe", stderr: "pipe",
 		}),
 	};
+}
+
+function copyMarkers(fromDir: string, toDir: string): void {
+	for (const name of ["reports", "no-reports"]) {
+		const source = path.join(fromDir, name);
+		if (fs.existsSync(source)) fs.copyFileSync(source, path.join(toDir, name));
+	}
+}
+
+function isolatedEnv(unusedHome: string): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const [key, value] of Object.entries(process.env)) {
+		if (value !== undefined && key !== "AIRPORT_SERVER_DB_PATH") env[key] = value;
+	}
+	env.AIRPORT_HOME = path.join(unusedHome, "legacy");
+	env.AIRPORT_SERVER_HOME = path.join(unusedHome, "server");
+	env.XDG_STATE_HOME = path.join(unusedHome, "state");
+	return env;
+}
+
+export interface WalLiveFixture {
+	root: string;
+	liveDir: string;
+	copyDir: string;
+	destDir: string;
+	targetDb: string;
+	env: Record<string, string>;
+	releaseReaders(): void;
+}
+
+export function walLiveFixture(): WalLiveFixture {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "airport-import-wal-"));
+	roots.push(root);
+	const liveDir = path.join(root, "live");
+	const copyDir = path.join(root, "copy");
+	const destDir = path.join(root, "dest");
+	const unusedHome = path.join(root, "unused-home");
+	const targetDb = path.join(destDir, "airport.db");
+	for (const dir of [liveDir, copyDir, destDir, unusedHome]) fs.mkdirSync(dir, { recursive: true });
+
+	const ticketPath = path.join(liveDir, TICKET_FILE);
+	const scratchPath = path.join(liveDir, SCRATCHPAD_FILE);
+	const tickets = openTickets(ticketPath, () => 0);
+	let scratchpad: Scratchpad | undefined;
+	let ticketReader: Database | undefined;
+	let scratchReader: Database | undefined;
+	let closed = false;
+	const releaseReaders = () => {
+		if (closed) return;
+		closed = true;
+		for (const reader of [ticketReader, scratchReader]) reader?.close();
+	};
+	cleanups.push(releaseReaders);
+	try {
+		scratchpad = openScratchpad(scratchPath);
+		writeTower(liveDir, "west", { repo: westRepo });
+		fs.writeFileSync(path.join(liveDir, "reports"), "");
+		fileTicket(tickets, "west", "Main ticket", "Checkpointed body", 100);
+		scratchpad.write("west", "Checkpointed note", false, 105);
+		for (const file of [ticketPath, scratchPath]) {
+			using db = new Database(file);
+			db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+		}
+
+		// Hold read snapshots so later commits stay uncheckpointed in the WAL files after writers close.
+		ticketReader = new Database(ticketPath, { readonly: true });
+		ticketReader.run("BEGIN");
+		ticketReader.query("SELECT count(*) FROM tickets").get();
+		scratchReader = new Database(scratchPath, { readonly: true });
+		scratchReader.run("BEGIN");
+		scratchReader.query("SELECT count(*) FROM entries").get();
+
+		fileTicket(tickets, "west", "WAL ticket", "Only in WAL until backed up", 110);
+		scratchpad.write("west", "WAL note", true, 115, "from wal");
+	} finally {
+		tickets.dispose();
+		scratchpad?.dispose();
+	}
+
+	return { root, liveDir, copyDir, destDir, targetDb, env: isolatedEnv(unusedHome), releaseReaders };
 }

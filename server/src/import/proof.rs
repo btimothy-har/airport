@@ -1,13 +1,10 @@
+use super::archive::ImportSummary;
 use rusqlite::Connection;
+use std::collections::HashSet;
 use std::fmt::Write;
 
 // Both sides are queried rather than counting successful insert calls.
 const METRICS: &[(&str, &str, &str)] = &[
-    (
-        "watch settings",
-        "count(*) FROM controllers WHERE watch IS NOT NULL",
-        "count(*) FROM controller_state WHERE watch_seconds IS NOT NULL",
-    ),
     ("tickets", "count(*) FROM tickets", "count(*) FROM tickets"),
     (
         "tickets new",
@@ -119,16 +116,44 @@ fn measure(conn: &Connection, name: &str, query: &str) -> Result<Option<i64>, St
         .map_err(|_| format!("cannot measure {name}: invalid database schema or record"))
 }
 
+fn count_imported_watches(legacy: &Connection, tower_ids: &HashSet<&str>) -> Result<i64, String> {
+    let err = |_| "cannot measure watch settings: invalid database schema or record".to_owned();
+    let mut stmt = legacy
+        .prepare("SELECT space FROM controllers WHERE watch IS NOT NULL")
+        .map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    let mut count = 0;
+    while let Some(row) = rows.next().map_err(err)? {
+        if row
+            .get::<_, Option<String>>(0)
+            .map_err(err)?
+            .as_deref()
+            .is_some_and(|space| tower_ids.contains(space))
+        {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 pub(super) fn expected(
     legacy: &Connection,
     scratch: &Connection,
-    towers: usize,
+    tower_ids: &[&str],
 ) -> Result<Expected, String> {
-    let mut rows = vec![Metric {
-        name: "towers",
-        query: "count(*) FROM towers",
-        old: Some(towers as i64),
-    }];
+    let imported: HashSet<&str> = tower_ids.iter().copied().collect();
+    let mut rows = vec![
+        Metric {
+            name: "towers",
+            query: "count(*) FROM towers",
+            old: Some(tower_ids.len() as i64),
+        },
+        Metric {
+            name: "watch settings",
+            query: "count(*) FROM controller_state WHERE watch_seconds IS NOT NULL",
+            old: Some(count_imported_watches(legacy, &imported)?),
+        },
+    ];
     for &(name, source, query) in METRICS {
         let conn = if name.starts_with("scratchpad") || name == "highest scratchpad id" {
             scratch
@@ -157,7 +182,11 @@ pub(super) fn expected(
     })
 }
 
-pub(super) fn verify(conn: &Connection, expected: &Expected) -> Result<String, String> {
+pub(super) fn verify(
+    conn: &Connection,
+    expected: &Expected,
+    summary: &ImportSummary,
+) -> Result<String, String> {
     let mut report = String::from("kind\told\tnew\n");
     let format_value = |value: Option<i64>| value.map_or_else(|| "none".into(), |n| n.to_string());
     for row in &expected.rows {
@@ -195,9 +224,12 @@ pub(super) fn verify(conn: &Connection, expected: &Expected) -> Result<String, S
     }
     report.push_str("integrity_check: ok\nforeign_key_check: ok\n");
     writeln!(report,
-        "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; unread pilot messages; legacy conditions and cursors; assignment and withdrawal state; inbox pane and report markers; {} active and {} held flight plans.",
+        "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; unread pilot messages; legacy conditions and cursors; assignment and withdrawal state; inbox pane; {} active and {} held flight plans.",
         expected.active_plans, expected.held_plans,
     ).unwrap();
+    let summary_json =
+        serde_json::to_string(summary).map_err(|e| format!("serialize archive summary: {e}"))?;
+    writeln!(report, "archive summary: {summary_json}").unwrap();
     Ok(report)
 }
 
@@ -314,7 +346,7 @@ mod tests {
             let expected = expected_rows(rows);
             let err = publish_verified(&target, |tx| {
                 seed(tx);
-                verify(tx, &expected)
+                verify(tx, &expected, &ImportSummary::default())
             })
             .unwrap_err();
             assert_eq!(err, expected_err, "{case}: diagnostic");
@@ -326,5 +358,109 @@ mod tests {
             );
             fs::remove_dir(root).unwrap();
         }
+    }
+
+    #[test]
+    fn staging_enforces_foreign_keys_immediately_and_cleans_up_on_violation() {
+        let (root, target) = temp_root();
+        let err = publish_verified(&target, |tx| {
+            tx.execute(
+                "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
+                 VALUES (999, 'new', 'human', 'orphan', 1)",
+                [],
+            )
+            .map(|_| String::new())
+            .map_err(|e| format!("insert failed: {e}"))
+        })
+        .unwrap_err();
+        assert!(
+            err.contains("FOREIGN KEY constraint failed"),
+            "expected immediate FK error, got: {err}"
+        );
+        assert!(!target.exists(), "target must not exist");
+        assert_eq!(
+            fs::read_dir(&root).unwrap().count(),
+            0,
+            "no staging files left behind"
+        );
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn expected_watch_count_includes_clamped_and_excludes_non_imported_towers() {
+        let legacy = Connection::open_in_memory().unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER);
+                 CREATE TABLE tickets (id INTEGER PRIMARY KEY, state TEXT, parent INTEGER);
+                 CREATE TABLE notes (id INTEGER PRIMARY KEY);
+                 CREATE TABLE log (id INTEGER PRIMARY KEY);
+                 CREATE TABLE labels (name TEXT PRIMARY KEY);
+                 CREATE TABLE tagged (ticket INTEGER, label TEXT);
+                 CREATE TABLE waits (ticket INTEGER, on_ticket INTEGER);
+                 CREATE TABLE flight_plans (id INTEGER PRIMARY KEY, state TEXT);
+                 INSERT INTO controllers (space, watch) VALUES
+                   ('west', 30),
+                   ('east', 100000),
+                   ('ghost', 60),
+                   ('nullwatch', NULL);",
+            )
+            .unwrap();
+        let scratch = Connection::open_in_memory().unwrap();
+        scratch
+            .execute_batch("CREATE TABLE entries (id INTEGER PRIMARY KEY, struck INTEGER);")
+            .unwrap();
+
+        let got = expected(&legacy, &scratch, &["west", "east", "nullwatch"]).unwrap();
+        let metric = |name: &str| got.rows.iter().find(|m| m.name == name).unwrap().old;
+        assert_eq!(metric("towers"), Some(3));
+        assert_eq!(metric("watch settings"), Some(2));
+    }
+
+    #[test]
+    fn verify_appends_compact_archive_summary_json_line() {
+        use crate::import::archive::{AdjustedWatch, ImportedCounts, SkippedWatch};
+
+        let (root, target) = temp_root();
+        let summary = ImportSummary {
+            imported: ImportedCounts {
+                towers: 1,
+                watches: 1,
+                scratchpad_entries: 0,
+                plans: 0,
+            },
+            adjusted_watches: vec![AdjustedWatch {
+                tower_id: "east".into(),
+                from_seconds: 100_000,
+                to_seconds: 86_400,
+            }],
+            skipped_watches: vec![SkippedWatch {
+                tower_id: "ghost".into(),
+                watch_seconds: 60,
+            }],
+            ..ImportSummary::default()
+        };
+        let (report, warnings) =
+            publish_verified(&target, |tx| verify(tx, &expected_rows(vec![]), &summary)).unwrap();
+        assert!(warnings.is_empty());
+        assert!(target.exists());
+        let lines: Vec<&str> = report.lines().collect();
+        assert!(
+            lines[lines.len() - 2].starts_with("Left behind:"),
+            "expected Left behind line before summary: {lines:?}"
+        );
+        assert_eq!(
+            lines.last().copied(),
+            Some(concat!(
+                "archive summary: ",
+                r#"{"imported":{"towers":1,"watches":1,"scratchpad_entries":0,"plans":0},"#,
+                r#""skipped_plans":[],"towers_with_flights":[],"dropped_cursors":[],"#,
+                r#""dropped_unknown_keys":[],"#,
+                r#""adjusted_watches":[{"tower_id":"east","from_seconds":100000,"to_seconds":86400}],"#,
+                r#""skipped_watches":[{"tower_id":"ghost","watch_seconds":60}],"#,
+                r#""unowned_plans":[]}"#
+            ))
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

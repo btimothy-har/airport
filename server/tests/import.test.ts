@@ -2,8 +2,9 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { type ImportFixture, importFixture, runMigrate } from "./import-fixture.ts";
+import { type ImportFixture, importFixture, runMigrate, walLiveFixture } from "./import-fixture.ts";
 
 function snapshotTree(root: string) {
 	return fs.readdirSync(root, { recursive: true, encoding: "utf8" }).sort().map(entry => {
@@ -29,11 +30,48 @@ function aliasCopy(copyDir: string, stateDir: string): void {
 	fs.symlinkSync(copyDir, path.join(stateDir, "airport"));
 }
 
+function archiveSummary(kind: "empty" | "normal") {
+	if (kind === "empty") {
+		return {
+			imported: { towers: 0, watches: 0, scratchpad_entries: 0, plans: 0 },
+			skipped_plans: [],
+			towers_with_flights: [],
+			dropped_cursors: [],
+			dropped_unknown_keys: [],
+			adjusted_watches: [],
+			skipped_watches: [],
+			unowned_plans: [],
+		};
+	}
+	return {
+		imported: { towers: 2, watches: 2, scratchpad_entries: 2, plans: 2 },
+		skipped_plans: [
+			{ id: 3, omp_session_id: "sess-active", state: "active" },
+			{ id: 4, omp_session_id: "sess-held", state: "held" },
+		],
+		towers_with_flights: [],
+		dropped_cursors: [],
+		dropped_unknown_keys: [],
+		adjusted_watches: [],
+		skipped_watches: [],
+		unowned_plans: [{ id: 2, omp_session_id: "sess-ended" }],
+	};
+}
+
+function parseArchiveSummary(stdout: string): unknown {
+	const line = stdout.trimEnd().split("\n").at(-1) ?? "";
+	expect(line.startsWith("archive summary: ")).toBe(true);
+	const raw = line.slice("archive summary: ".length);
+	const parsed = JSON.parse(raw);
+	expect(raw).toBe(JSON.stringify(parsed));
+	return parsed;
+}
+
 function proofReport(kind: "empty" | "normal"): string {
 	const normal = kind === "normal";
 	const counts = {
 		towers: 2,
-		"watch settings": 1,
+		"watch settings": 2,
 		tickets: 5,
 		"tickets new": 1,
 		"tickets ready": 1,
@@ -62,8 +100,9 @@ function proofReport(kind: "empty" | "normal"): string {
 		"integrity_check: ok",
 		"foreign_key_check: ok",
 		"Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; unread pilot messages; " +
-			"legacy conditions and cursors; assignment and withdrawal state; inbox pane and report markers; " +
+			"legacy conditions and cursors; assignment and withdrawal state; inbox pane; " +
 			(normal ? "1 active and 1 held flight plans." : "0 active and 0 held flight plans."),
+		`archive summary: ${JSON.stringify(archiveSummary(kind))}`,
 		"",
 	].join("\n");
 }
@@ -80,26 +119,34 @@ describe("airport migrate CLI", () => {
 		});
 	});
 
-	const copyOverlap = "unsafe copy: overlaps a live directory";
 	test.each([
 		["HOME default live root", ({ root, copyDir, env }) => {
 			env.HOME = path.join(root, "home");
 			aliasCopy(copyDir, path.join(env.HOME, ".local", "state"));
-		}, copyOverlap],
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(path.join(env.HOME, ".local", "state", "airport"))}`;
+		}],
 		["XDG_STATE_HOME live root", ({ root, copyDir, env }) => {
 			env.XDG_STATE_HOME = path.join(root, "xdg");
 			aliasCopy(copyDir, env.XDG_STATE_HOME);
-		}, copyOverlap],
-		["AIRPORT_HOME live root", ({ copyDir, env }) => { env.AIRPORT_HOME = copyDir; }, copyOverlap],
-		["AIRPORT_SERVER_HOME live root", ({ destDir, env }) => { env.AIRPORT_SERVER_HOME = destDir; },
-			"unsafe destination: inside a live directory"],
-		["AIRPORT_SERVER_DB_PATH inside copy", ({ copyDir, env }) => { env.AIRPORT_SERVER_DB_PATH = path.join(copyDir, TICKET_FILE); },
-			"unsafe copy: contains the configured server database"],
-	] satisfies [string, (fixture: ImportFixture) => void, string][])(
-		"refuses env-derived live path (%s) without changing copy or destination", (_label, configure, diagnostic) => {
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(path.join(env.XDG_STATE_HOME, "airport"))}`;
+		}],
+		["AIRPORT_HOME live root", ({ copyDir, env }) => {
+			env.AIRPORT_HOME = copyDir;
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(copyDir)}`;
+		}],
+		["AIRPORT_SERVER_HOME live root", ({ destDir, env }) => {
+			env.AIRPORT_SERVER_HOME = destDir;
+			return `unsafe destination: inside a live directory: ${JSON.stringify(destDir)}`;
+		}],
+		["AIRPORT_SERVER_DB_PATH inside copy", ({ copyDir, env }) => {
+			const dbPath = path.join(copyDir, TICKET_FILE);
+			env.AIRPORT_SERVER_DB_PATH = dbPath;
+			return `unsafe copy: contains the configured server database: ${JSON.stringify(dbPath)}`;
+		}],
+	] satisfies [string, (fixture: ImportFixture) => string][])(
+		"refuses env-derived live path (%s) without changing copy or destination", (_label, configure) => {
 			const fixture = importFixture();
-			configure(fixture);
-			expectRefusal(fixture, `airport migrate: ${diagnostic}\n`);
+			expectRefusal(fixture, `airport migrate: ${configure(fixture)}\n`);
 		},
 	);
 
@@ -115,7 +162,9 @@ describe("airport migrate CLI", () => {
 	test("empty admitted copy succeeds with exact zero/none proof, exclusions, and no bootstrap files or events", () => {
 		const { destDir, targetDb, unusedHome, migrate } = importFixture();
 
-		expect(migrate()).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("empty") });
+		const result = migrate();
+		expect(result).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("empty") });
+		expect(parseArchiveSummary(result.stdout)).toEqual(archiveSummary("empty"));
 		expect(fs.readdirSync(destDir).sort()).toEqual(["airport.db"]);
 		expect(snapshotTree(unusedHome)).toEqual([]);
 
@@ -130,11 +179,12 @@ describe("airport migrate CLI", () => {
 		const result = runMigrate(["--to", targetDb, "--from", copyDir], env);
 
 		expect(result).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("normal") });
+		expect(parseArchiveSummary(result.stdout)).toEqual(archiveSummary("normal"));
 		using db = new Database(targetDb, { readonly: true });
-		expect(db.query(`SELECT id, place_key, place_path, repo_label, label, folder, space_folder, created_at
+		expect(db.query(`SELECT id, place_key, place_path, repo_label, label, folder, space_folder, reports_enabled, created_at
 			FROM towers ORDER BY id`).values()).toEqual([
-			["east", "folder:/sample/east", "/sample/east", "East", "East", "/sample/east", "/sample/east-space", 0],
-			["west", "repo-west", "/sample/main", "West", "West", "/sample/west", "/sample/west-space", 70],
+			["east", "folder:/sample/east", "/sample/east", "East", "East", "/sample/east", "/sample/east-space", 0, 0],
+			["west", "repo-west", "/sample/main", "West", "West", "/sample/west", "/sample/west-space", 1, 70],
 		]);
 		expect(db.query(`SELECT id, repo_json, controller_json, controller_terminal_key FROM towers ORDER BY id`).values()
 			.map(([id, repo, controller, key]) => [id, JSON.parse(String(repo)), JSON.parse(String(controller)), key])).toEqual([
@@ -143,7 +193,7 @@ describe("airport migrate CLI", () => {
 				{ terminal: "seat1", tab: "tab1", since: 70, launched: 80 }, "seat1"],
 		]);
 		expect(db.query("SELECT tower_id, watch_seconds, log_cursor FROM controller_state ORDER BY tower_id").values()).toEqual([
-			["east", 0, 15], ["west", null, 15],
+			["east", 0, 15], ["west", 45, 15],
 		]);
 
 		expect(db.query(`SELECT id, place_key, place_label, title, body, state, rank, filed_by, parent, created_at, updated_at
@@ -189,12 +239,32 @@ describe("airport migrate CLI", () => {
 			[2, "east", "Old note", 310, 0, 320, "obsolete", null],
 		]);
 		expect(db.query("SELECT id, omp_session_id, state, tower_id FROM flight_plans ORDER BY id").values()).toEqual([
-			[1, "sess-complete", "complete", null], [2, "sess-ended", "ended", null],
+			[1, "sess-complete", "complete", "west"], [2, "sess-ended", "ended", null],
 		]);
 		const plan = db.query<{ doc: string }, []>("SELECT doc FROM flight_plans WHERE id = 1").get()!;
 		const { omp_session_id, session, objectives, steps } = JSON.parse(plan.doc);
 		expect([omp_session_id, session, objectives]).toStrictEqual(["sess-complete", undefined, ["Ship feature"]]);
-		expect([steps[0].holds_at, steps[0].holdsAt]).toStrictEqual([2, undefined]);
+		expect(steps.map((s: Record<string, unknown>) => ({
+			id: s.id, state: s.state, spec: s.spec, result: s.result, dropped: s.dropped,
+			fails: s.fails, holds_at: s.holds_at, holdsAt: s.holdsAt,
+		}))).toStrictEqual([
+			{ id: "research", state: "completed", spec: undefined, result: "Found", dropped: undefined, fails: 0, holds_at: 2, holdsAt: undefined },
+			{ id: "build", state: "completed", spec: "local://spec.md", result: "Added guard", dropped: undefined, fails: 1, holds_at: 2, holdsAt: undefined },
+			{ id: "extra", state: "dropped", spec: undefined, result: undefined, dropped: "covered in research", fails: 0, holds_at: 2, holdsAt: undefined },
+			{ id: "review", state: "completed", spec: undefined, result: "Clean", dropped: undefined, fails: 0, holds_at: 2, holdsAt: undefined },
+		]);
+		expect(steps[1].checks).toEqual([
+			{
+				n: 1, started: 412, commits: ["c111111"], verdict: "fail", at: 414,
+				explanation: "Missing guard",
+				findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42" }],
+				corrections: ["Add guard"], commands: [], checker: "chk-1",
+			},
+			{
+				n: 2, started: 416, commits: ["c222222"], verdict: "pass", at: 418,
+				explanation: "Guard verified", findings: [], corrections: [], commands: [], checker: "chk-2",
+			},
+		]);
 		expect(db.query("SELECT seq FROM sqlite_sequence WHERE name = 'flight_plans'").values()).toEqual([[4]]);
 	});
 
@@ -236,6 +306,75 @@ describe("airport migrate CLI", () => {
 		}
 
 		expectRefusal(fixture, "airport migrate: invalid legacy schema: missing table tickets\n");
+	});
+
+	test("documented sqlite3 WAL backup commands prepare a DELETE-mode copy whose WAL-only rows migrate", () => {
+		const fixture = walLiveFixture();
+		try {
+			for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
+				const walPath = path.join(fixture.liveDir, `${file}-wal`);
+				expect(fs.existsSync(walPath)).toBe(true);
+				expect(fs.statSync(walPath).size).toBeGreaterThan(0);
+			}
+
+			const prepare = Bun.spawnSync(
+				[
+					"sh",
+					"-eu",
+					"-c",
+					`umask 077
+					cd "$1"
+					mkdir -p spaces/west
+					for db in airport.db scratchpad.db; do
+						sqlite3 -readonly "$2/$db" ".backup $db"
+						test "$(sqlite3 "$db" 'PRAGMA journal_mode=DELETE;')" = delete
+						test ! -e "$db-wal" && test ! -e "$db-journal" || exit 1
+						rm -f "$db-shm"
+					done
+					cp "$2/spaces/west/store.json" "spaces/west/store.json"
+					cp "$2/reports" "reports"
+					printf 'airport-import-copy-v1\\n' > .airport-import-copy`,
+					"prepare-copy",
+					fixture.copyDir,
+					fixture.liveDir,
+				],
+				{ stdout: "pipe", stderr: "pipe" },
+			);
+			expect({ exitCode: prepare.exitCode, stderr: prepare.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
+		} finally {
+			fixture.releaseReaders();
+		}
+
+		for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
+			for (const suffix of ["-wal", "-journal", "-shm"]) {
+				expect(fs.existsSync(path.join(fixture.copyDir, `${file}${suffix}`))).toBe(false);
+			}
+		}
+
+		const result = runMigrate(["--from", fixture.copyDir, "--to", fixture.targetDb], fixture.env);
+		expect(result.exitCode).toBe(0);
+		expect(result.stderr).toBe("");
+		expect(parseArchiveSummary(result.stdout)).toEqual({
+			imported: { towers: 1, watches: 0, scratchpad_entries: 2, plans: 0 },
+			skipped_plans: [],
+			towers_with_flights: [],
+			dropped_cursors: [],
+			dropped_unknown_keys: [],
+			adjusted_watches: [],
+			skipped_watches: [],
+			unowned_plans: [],
+		});
+
+		using db = new Database(fixture.targetDb, { readonly: true });
+		expect(db.query("SELECT id, title, body FROM tickets ORDER BY id").values()).toEqual([
+			[1, "Main ticket", "Checkpointed body"],
+			[2, "WAL ticket", "Only in WAL until backed up"],
+		]);
+		expect(db.query("SELECT id, text, standing_rule, evidence FROM scratchpad_entries ORDER BY id").values()).toEqual([
+			[1, "Checkpointed note", 0, null],
+			[2, "WAL note", 1, "from wal"],
+		]);
+		expect(db.query("SELECT id, reports_enabled FROM towers").values()).toEqual([["west", 1]]);
 	});
 
 	test("explicit serve starts against an empty migrated database in a disposable home and bootstraps auth", async () => {
