@@ -240,7 +240,8 @@ pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
         TokenRole::Pilot => matches!(
             &ev.data,
             ServerEventData::DeliveryCreated(d)
-                if Some(d.terminal_key.as_str()) == id.terminal_key.as_deref()
+                if ev.tower_id.as_deref() == id.tower_id.as_deref()
+                    && Some(d.terminal_key.as_str()) == id.terminal_key.as_deref()
         ),
     }
 }
