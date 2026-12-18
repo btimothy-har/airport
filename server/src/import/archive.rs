@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
+use std::fmt::{Display, Write};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -75,6 +75,33 @@ pub(super) struct SkippedWatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct MalformedWatch {
+    pub row_position: usize,
+    pub reason: MalformedWatchReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum MalformedWatchReason {
+    InvalidSpace,
+    InvalidWatch,
+    NegativeWatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct SkippedTowerDirectory {
+    pub directory_position: usize,
+    pub reason: SkippedTowerDirectoryReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SkippedTowerDirectoryReason {
+    InvalidName,
+    MissingStore,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct UnownedPlan {
     pub id: i64,
     pub omp_session_id: String,
@@ -90,6 +117,8 @@ pub(super) struct ImportSummary {
     pub adjusted_watches: Vec<AdjustedWatch>,
     pub skipped_watches: Vec<SkippedWatch>,
     pub unowned_plans: Vec<UnownedPlan>,
+    pub malformed_watches: Vec<MalformedWatch>,
+    pub skipped_tower_directories: Vec<SkippedTowerDirectory>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,7 +155,13 @@ impl LegacyTower {
     }
 }
 
-pub(super) fn towers(copy_root: &Path) -> Result<Vec<LegacyTower>, String> {
+#[derive(Debug, Default)]
+pub(super) struct TowerScan {
+    pub towers: Vec<LegacyTower>,
+    skipped_tower_directories: Vec<SkippedTowerDirectory>,
+}
+
+pub(super) fn towers(copy_root: &Path) -> Result<TowerScan, String> {
     let spaces = copy_root.join("spaces");
 
     let root_on = marker_exists(copy_root, "reports", "reports")?;
@@ -136,22 +171,36 @@ pub(super) fn towers(copy_root: &Path) -> Result<Vec<LegacyTower>, String> {
     visit_no_symlinks(&spaces, Some(&mut dirs))?;
     dirs.sort();
 
-    let mut parsed = Vec::new();
-    for dir_path in dirs {
-        let dir_name = dir_path
+    let mut scan = TowerScan::default();
+    for (index, dir_path) in dirs.iter().enumerate() {
+        let directory_position = index + 1;
+        let Some(dir_name) = dir_path
             .file_name()
             .and_then(|n| n.to_str())
-            .expect("visit_no_symlinks only collects valid ASCII tower dirs");
+            .filter(|n| is_valid_tower_dir(n))
+        else {
+            scan.skipped_tower_directories.push(SkippedTowerDirectory {
+                directory_position,
+                reason: SkippedTowerDirectoryReason::InvalidName,
+            });
+            continue;
+        };
         let store_path = dir_path.join("store.json");
         match fs::symlink_metadata(&store_path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                scan.skipped_tower_directories.push(SkippedTowerDirectory {
+                    directory_position,
+                    reason: SkippedTowerDirectoryReason::MissingStore,
+                });
+                continue;
+            }
             Err(e) => return Err(format!("I/O failure inspecting tower store.json: {e}")),
             Ok(_) => {}
         }
         super::files::regular_file(&store_path)?;
-        let tower_on = marker_exists(&dir_path, "reports", &format!("spaces/{dir_name}/reports"))?;
+        let tower_on = marker_exists(dir_path, "reports", &format!("spaces/{dir_name}/reports"))?;
         let tower_off = marker_exists(
-            &dir_path,
+            dir_path,
             "no-reports",
             &format!("spaces/{dir_name}/no-reports"),
         )?;
@@ -160,9 +209,14 @@ pub(super) fn towers(copy_root: &Path) -> Result<Vec<LegacyTower>, String> {
         let reports_enabled = (root_on || tower_on) && !(root_off || tower_off);
         let raw_json = fs::read_to_string(&store_path)
             .map_err(|e| format!("I/O failure reading spaces/{dir_name}/store.json: {e}"))?;
-        parsed.push(parse_tower(dir_name, &raw_json, reports_enabled)?);
+        scan.towers.push(parse_tower(
+            dir_name,
+            directory_position,
+            &raw_json,
+            reports_enabled,
+        )?);
     }
-    Ok(parsed)
+    Ok(scan)
 }
 
 /// Legacy workspace directory rule (`core/store/store.ts::SPACE_ID`): `/^[A-Za-z0-9_-]{1,80}$/`.
@@ -202,14 +256,14 @@ fn visit_no_symlinks(dir: &Path, mut collect: Option<&mut Vec<PathBuf>>) -> Resu
         }
         if ft.is_dir() {
             if let Some(dirs) = collect.as_deref_mut() {
-                if !path
+                // Non-tower directories are reported, but their contents are not import inputs.
+                if path
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(is_valid_tower_dir)
                 {
-                    continue;
+                    visit_no_symlinks(&path, None)?;
                 }
-                visit_no_symlinks(&path, None)?;
                 dirs.push(path);
             } else {
                 visit_no_symlinks(&path, None)?;
@@ -221,10 +275,11 @@ fn visit_no_symlinks(dir: &Path, mut collect: Option<&mut Vec<PathBuf>>) -> Resu
 
 fn parse_tower(
     dir_name: &str,
+    directory_position: usize,
     raw_json: &str,
     reports_enabled: bool,
 ) -> Result<LegacyTower, String> {
-    let logical = format!("spaces/{dir_name}/store.json");
+    let logical = format!("tower directory {directory_position} (spaces/{dir_name}/store.json)");
     let invalid = |msg: &str| format!("invalid legacy record: {logical} {msg}");
     let value: Value = serde_json::from_str(raw_json).map_err(|e| {
         invalid(&format!(
@@ -253,8 +308,11 @@ fn parse_tower(
 
     let parsed: ParsedTower = deserialize_value(&value)
         .map_err(|err| invalid(&decode_failure_msg("has invalid fields", err)))?;
-    validate_tower_identifier("space", &parsed.id)
-        .map_err(|_| "invalid legacy record: tower store.json has invalid space".to_owned())?;
+    validate_tower_identifier("space", &parsed.id).map_err(|_| {
+        format!(
+            "invalid legacy record: tower directory {directory_position} store.json has invalid space"
+        )
+    })?;
     if is_blank(&parsed.id) || parsed.id != dir_name {
         return Err(invalid("space does not match directory"));
     }
@@ -317,10 +375,13 @@ pub(super) fn copy(
     tx: &Connection,
     legacy: &Connection,
     scratch: &Connection,
-    towers: &[LegacyTower],
+    scan: TowerScan,
 ) -> Result<ImportSummary, String> {
-    let mut summary = ImportSummary::default();
-    let tower_ids = copy_towers_and_watch(tx, legacy, towers, &mut summary)?;
+    let mut summary = ImportSummary {
+        skipped_tower_directories: scan.skipped_tower_directories,
+        ..ImportSummary::default()
+    };
+    let tower_ids = copy_towers_and_watch(tx, legacy, &scan.towers, &mut summary)?;
     copy_scratchpad(tx, scratch, &mut summary)?;
     copy_plans(tx, legacy, &tower_ids, &mut summary)?;
     Ok(summary)
@@ -369,7 +430,7 @@ fn copy_towers_and_watch<'a>(
                 repo_json,
                 ctrl_json,
             ])
-            .map_err(|e| format!("SQL failure inserting tower {}: {e}", t.id))?;
+            .map_err(|e| sql_err(format_args!("inserting tower {}", t.id))(e))?;
         summary.imported.towers += 1;
         if t.dropped_flights > 0 {
             summary.towers_with_flights.push(DroppedTowerFlights {
@@ -392,12 +453,35 @@ fn copy_towers_and_watch<'a>(
     let mut rows = select_controllers
         .query([])
         .map_err(sql_err("querying controllers"))?;
-    while let Some(r) = rows.next().map_err(sql_err("reading controllers"))? {
-        let decode = |e| format!("invalid legacy record: controllers row: {e}");
-        let space: String = r.get(0).map_err(decode)?;
-        let watch: Option<i64> = r.get(1).map_err(decode)?;
-        let log_cursor: Option<i64> = r.get(2).map_err(decode)?;
-        let message_cursor: Option<i64> = r.get(3).map_err(decode)?;
+    for position in 1.. {
+        let Some(r) = rows
+            .next()
+            .map_err(|e| read_row_error("controllers", position, e))?
+        else {
+            break;
+        };
+        let decoded = match r.get::<_, String>(0) {
+            Err(_) => Err(MalformedWatchReason::InvalidSpace),
+            Ok(space) => match r.get::<_, Option<i64>>(1) {
+                Ok(Some(watch)) if watch < 0 => Err(MalformedWatchReason::NegativeWatch),
+                Ok(watch) => Ok((space, watch)),
+                Err(_) => Err(MalformedWatchReason::InvalidWatch),
+            },
+        };
+        let (space, watch) = match decoded {
+            Ok(decoded) => decoded,
+            Err(reason) => {
+                summary.malformed_watches.push(MalformedWatch {
+                    row_position: position,
+                    reason,
+                });
+                continue;
+            }
+        };
+        let decode =
+            |field| move |e| invalid_field(format_args!("controllers row {position}"), field, e);
+        let log_cursor: Option<i64> = r.get(2).map_err(decode("logCursor"))?;
+        let message_cursor: Option<i64> = r.get(3).map_err(decode("messageCursor"))?;
         if log_cursor.is_some() || message_cursor.is_some() {
             summary.dropped_cursors.push(DroppedCursor {
                 tower_id: space.clone(),
@@ -408,11 +492,6 @@ fn copy_towers_and_watch<'a>(
         let Some(watch) = watch else {
             continue;
         };
-        if watch < 0 {
-            return Err(format!(
-                "invalid legacy record: controllers watch {watch} outside 0..={MAX_WATCH_SECONDS}"
-            ));
-        }
         if !tower_ids.contains(space.as_str()) {
             summary.skipped_watches.push(SkippedWatch {
                 tower_id: space,
@@ -458,13 +537,22 @@ fn copy_scratchpad(
         .query([])
         .map_err(sql_err("querying scratchpad entries"))?;
     let mut max_id = None;
-    while let Some(r) = rows.next().map_err(sql_err("reading scratchpad entries"))? {
-        let decode = |e| format!("invalid legacy record: scratchpad entry row: {e}");
-        let id: i64 = r.get(0).map_err(decode)?;
-        let standing_rule: i64 = r.get(4).map_err(decode)?;
-        super::safe_id(id, "scratchpad entry")?;
+    for position in 1.. {
+        let Some(r) = rows
+            .next()
+            .map_err(|e| read_row_error("scratchpad entries", position, e))?
+        else {
+            break;
+        };
+        let id: i64 = r
+            .get(0)
+            .map_err(|e| invalid_field(format_args!("scratchpad entry row {position}"), "id", e))?;
+        check_id(id, format_args!("scratchpad entry row {position}"))?;
+        let decode =
+            |field| move |e| invalid_field(format_args!("scratchpad entry {id}"), field, e);
+        let standing_rule: i64 = r.get(4).map_err(decode("standingRule"))?;
         let invalid = |msg: &str| format!("invalid legacy record: scratchpad entry {id} {msg}");
-        let space: String = r.get(1).map_err(|_| invalid("has invalid space owner"))?;
+        let space: String = r.get(1).map_err(decode("space owner"))?;
         if is_blank(&space) {
             return Err(invalid("has empty owner"));
         }
@@ -477,24 +565,18 @@ fn copy_scratchpad(
             .execute(params![
                 id,
                 space,
-                r.get::<_, String>(2).map_err(decode)?,
-                r.get::<_, i64>(3).map_err(decode)?,
+                r.get::<_, String>(2).map_err(decode("text"))?,
+                r.get::<_, i64>(3).map_err(decode("at"))?,
                 standing_rule,
-                r.get::<_, Option<i64>>(5).map_err(decode)?,
-                r.get::<_, Option<String>>(6).map_err(decode)?,
-                r.get::<_, Option<String>>(7).map_err(decode)?,
+                r.get::<_, Option<i64>>(5).map_err(decode("struck"))?,
+                r.get::<_, Option<String>>(6).map_err(decode("reason"))?,
+                r.get::<_, Option<String>>(7).map_err(decode("evidence"))?,
             ])
-            .map_err(|e| format!("SQL failure inserting scratchpad entry {id}: {e}"))?;
+            .map_err(|e| sql_err(format_args!("inserting scratchpad entry {id}"))(e))?;
         summary.imported.scratchpad_entries += 1;
         max_id = max_id.max(Some(id));
     }
-    sync_sequence(
-        tx,
-        scratch,
-        ("entries", "scratchpad_entries"),
-        "scratchpad",
-        max_id,
-    )
+    sync_sequence(tx, scratch, ("entries", "scratchpad_entries"), max_id)
 }
 
 enum SessionOwner {
@@ -510,14 +592,21 @@ fn session_owners(
     tower_ids: &HashSet<&str>,
 ) -> Result<HashMap<String, SessionOwner>, String> {
     let mut select = legacy
-        .prepare("SELECT key, omp FROM sessions WHERE omp IS NOT NULL")
+        .prepare("SELECT key, omp FROM sessions WHERE omp IS NOT NULL ORDER BY key, omp")
         .map_err(sql_err("reading sessions"))?;
     let mut rows = select.query([]).map_err(sql_err("querying sessions"))?;
     let mut owners: HashMap<String, SessionOwner> = HashMap::new();
-    while let Some(r) = rows.next().map_err(sql_err("reading sessions"))? {
-        let decode = |e| format!("invalid legacy record: session row: {e}");
-        let key: String = r.get(0).map_err(decode)?;
-        let omp: String = r.get(1).map_err(decode)?;
+    for position in 1.. {
+        let Some(r) = rows
+            .next()
+            .map_err(|e| read_row_error("sessions", position, e))?
+        else {
+            break;
+        };
+        let decode =
+            |field| move |e| invalid_field(format_args!("session row {position}"), field, e);
+        let key: String = r.get(0).map_err(decode("key"))?;
+        let omp: String = r.get(1).map_err(decode("omp"))?;
         if is_blank(&omp) {
             continue;
         }
@@ -561,14 +650,23 @@ fn copy_plans(
         .map_err(sql_err("preparing flight_plans insert"))?;
     let mut rows = select.query([]).map_err(sql_err("querying flight_plans"))?;
     let mut max_id = None;
-    while let Some(r) = rows.next().map_err(sql_err("reading flight_plans"))? {
-        let decode = |e| format!("invalid legacy record: flight plan row: {e}");
-        let id: i64 = r.get(0).map_err(decode)?;
-        let session: String = r.get(1).map_err(decode)?;
-        let state: String = r.get(2).map_err(decode)?;
-        let holds: i64 = r.get(3).map_err(decode)?;
-        let raw_doc: String = r.get(4).map_err(decode)?;
-        super::safe_id(id, "flight plan")?;
+    for position in 1.. {
+        let Some(r) = rows
+            .next()
+            .map_err(|e| read_row_error("flight_plans", position, e))?
+        else {
+            break;
+        };
+        let id: i64 = r
+            .get(0)
+            .map_err(|e| invalid_field(format_args!("flight plan row {position}"), "id", e))?;
+        // Even skipped plans need safe IDs so their high-water mark can be preserved.
+        check_id(id, format_args!("flight plan row {position}"))?;
+        let decode = |field| move |e| invalid_field(format_args!("flight plan {id}"), field, e);
+        let session: String = r.get(1).map_err(decode("session"))?;
+        let state: String = r.get(2).map_err(decode("state"))?;
+        let holds: i64 = r.get(3).map_err(decode("holds"))?;
+        let raw_doc: String = r.get(4).map_err(decode("doc"))?;
         max_id = max_id.max(Some(id));
         let invalid = |msg: &str| format!("invalid legacy record: flight plan {id} {msg}");
         let expected_state = match state.as_str() {
@@ -605,7 +703,7 @@ fn copy_plans(
         };
         insert
             .execute(params![id, session, tower_id, state, holds, doc_json])
-            .map_err(|e| format!("SQL failure inserting flight plan {id}: {e}"))?;
+            .map_err(|e| sql_err(format_args!("inserting flight plan {id}"))(e))?;
         summary.imported.plans += 1;
         if tower_id.is_none() {
             summary.unowned_plans.push(UnownedPlan {
@@ -614,13 +712,7 @@ fn copy_plans(
             });
         }
     }
-    sync_sequence(
-        tx,
-        legacy,
-        ("flight_plans", "flight_plans"),
-        "flight plan",
-        max_id,
-    )
+    sync_sequence(tx, legacy, ("flight_plans", "flight_plans"), max_id)
 }
 
 fn transform_plan_doc(
@@ -698,7 +790,6 @@ fn sync_sequence(
     tx: &Connection,
     source: &Connection,
     (source_table, target_table): (&str, &str),
-    kind: &str,
     max_id: Option<i64>,
 ) -> Result<(), String> {
     let has_seq: bool = source
@@ -717,13 +808,13 @@ fn sync_sequence(
             )
             .optional()
             .map_err(|e| {
-                format!("invalid legacy record: sqlite_sequence for {source_table}: {e}")
+                invalid_field(format_args!("sqlite_sequence for {source_table}"), "seq", e)
             })?
     } else {
         None
     };
     if let Some(seq) = legacy_seq {
-        super::safe_id(seq, &format!("{kind} sequence"))?;
+        check_id(seq, format_args!("sqlite_sequence for {source_table}"))?;
     }
     let Some(high_water) = max_id.max(legacy_seq) else {
         return Ok(());
@@ -734,13 +825,13 @@ fn sync_sequence(
             "UPDATE sqlite_sequence SET seq = MAX(seq, ?2) WHERE name = ?1",
             params![target_table, high_water],
         )
-        .map_err(|e| format!("SQL failure updating sequence for {target_table}: {e}"))?;
+        .map_err(|e| sql_err(format_args!("updating sequence for {target_table}"))(e))?;
     if updated == 0 {
         tx.execute(
             "INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)",
             params![target_table, high_water],
         )
-        .map_err(|e| format!("SQL failure inserting sequence for {target_table}: {e}"))?;
+        .map_err(|e| sql_err(format_args!("inserting sequence for {target_table}"))(e))?;
     }
     Ok(())
 }
@@ -757,8 +848,25 @@ fn opt_json<T: Serialize>(value: &Option<T>, tower_id: &str) -> Result<Option<St
         .map_err(|e| format!("serialize tower {tower_id}: {e}"))
 }
 
-fn sql_err(ctx: &str) -> impl FnOnce(rusqlite::Error) -> String + '_ {
-    move |e| format!("SQL failure {ctx}: {e}")
+fn check_id(id: i64, location: impl Display) -> Result<(), String> {
+    super::safe_id(id, "archive")
+        .map_err(|_| format!("invalid {location}: no safe id or next-id headroom"))
+}
+
+fn sql_err(ctx: impl Display) -> impl FnOnce(rusqlite::Error) -> String {
+    // SQLite diagnostics can contain source data or names from a malformed schema.
+    move |e| format!("SQL failure {ctx}: {:?}", e.sqlite_error_code())
+}
+
+fn read_row_error(table: &str, position: usize, error: rusqlite::Error) -> String {
+    sql_err(format_args!("reading {table} row {position}"))(error)
+}
+
+fn invalid_field(row: impl Display, field: &str, error: rusqlite::Error) -> String {
+    match error.sqlite_error_code() {
+        Some(code) => format!("invalid legacy record: {row} has invalid {field}: {code:?}"),
+        None => format!("invalid legacy record: {row} has invalid {field}"),
+    }
 }
 
 fn deserialize_value<T: DeserializeOwned>(value: &Value) -> Result<T, String> {

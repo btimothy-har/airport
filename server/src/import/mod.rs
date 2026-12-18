@@ -5,7 +5,7 @@ mod tickets;
 
 use crate::scratchpad::store::MAX_IMPORT_ID;
 use crate::store::initialize_import_schema;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -58,11 +58,11 @@ pub fn migrate(
     )?;
     require_tables(&input.scratch, &["entries"])?;
     tickets::refuse_claims(&input.legacy)?;
-    let towers = archive::towers(&input.copy_root)?;
-    let tower_ids: Vec<&str> = towers.iter().map(archive::LegacyTower::id).collect();
+    let scan = archive::towers(&input.copy_root)?;
+    let tower_ids: Vec<&str> = scan.towers.iter().map(archive::LegacyTower::id).collect();
     let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids)?;
     let (report, warnings) = publish_verified(&input.target, |tx| {
-        let summary = archive::copy(tx, &input.legacy, &input.scratch, &towers)?;
+        let summary = archive::copy(tx, &input.legacy, &input.scratch, scan)?;
         tickets::copy(tx, &input.legacy)?;
         tx.execute_batch(
             "INSERT INTO controller_state (tower_id, log_cursor)
@@ -83,10 +83,8 @@ fn publish_verified(
     fill_and_verify: impl FnOnce(&Connection) -> Result<String, String>,
 ) -> Result<(String, Vec<String>), String> {
     let staging = files::Staging::new(target)?;
-    let mut conn =
-        Connection::open_with_flags(staging.database(), OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|e| format!("open staged database: {e}"))?;
-    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE;")
+    let mut conn = staging.open_database()?;
+    conn.execute_batch("PRAGMA journal_mode = DELETE;")
         .map_err(|e| format!("configure staged database: {e}"))?;
     initialize_import_schema(&mut conn)?;
     let tx = conn

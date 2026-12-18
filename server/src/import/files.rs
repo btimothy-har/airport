@@ -89,8 +89,7 @@ pub(super) fn admit(
         return Err("unprepared copy: .airport-import-copy has the wrong contents".into());
     }
 
-    let spaces = copy.join("spaces");
-    if !fs::symlink_metadata(&spaces)
+    if !fs::symlink_metadata(copy.join("spaces"))
         .map_err(|e| format!("unprepared copy: spaces: {e}"))?
         .is_dir()
     {
@@ -263,6 +262,16 @@ impl Staging {
 
     pub(super) fn database(&self) -> &Path {
         &self.database
+    }
+
+    /// Opens the staged database for read-write access with `PRAGMA foreign_keys = ON`.
+    pub(super) fn open_database(&self) -> Result<Connection, String> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(&self.database, flags)
+            .map_err(|e| format!("SQL failure opening staged database: {e}"))?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|e| format!("SQL failure configuring staged database: {e}"))?;
+        Ok(conn)
     }
 
     pub(super) fn publish(mut self, target: &Path) -> Result<Vec<String>, String> {
@@ -697,6 +706,27 @@ mod tests {
         assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
         assert_eq!(fs::metadata(&f.target).unwrap().mode() & 0o777, 0o600);
         assert!(!staging_dir.exists());
+    }
+
+    #[test]
+    fn opening_the_staged_database_enforces_foreign_keys() {
+        let f = Fixture::new();
+        let (stage, _staging_dir) = f.stage();
+        let conn = stage.open_database().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (parent_id INTEGER NOT NULL REFERENCES parent(id));",
+        )
+        .unwrap();
+
+        let err = conn
+            .execute("INSERT INTO child (parent_id) VALUES (999)", [])
+            .unwrap_err();
+        assert_eq!(
+            err.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ConstraintViolation)
+        );
+        assert!(!f.target.exists());
     }
 
     #[test]

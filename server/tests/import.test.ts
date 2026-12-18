@@ -41,6 +41,8 @@ function archiveSummary(kind: "empty" | "normal") {
 			adjusted_watches: [],
 			skipped_watches: [],
 			unowned_plans: [],
+			malformed_watches: [],
+			skipped_tower_directories: [],
 		};
 	}
 	return {
@@ -55,6 +57,8 @@ function archiveSummary(kind: "empty" | "normal") {
 		adjusted_watches: [{ tower_id: "east", from_seconds: 100000, to_seconds: 86400 }],
 		skipped_watches: [{ tower_id: "ghost", watch_seconds: 60 }],
 		unowned_plans: [{ id: 2, omp_session_id: "sess-ended" }],
+		malformed_watches: [],
+		skipped_tower_directories: [],
 	};
 }
 
@@ -364,6 +368,8 @@ describe("airport migrate CLI", () => {
 			adjusted_watches: [],
 			skipped_watches: [],
 			unowned_plans: [],
+			malformed_watches: [],
+			skipped_tower_directories: [],
 		});
 
 		using db = new Database(fixture.targetDb, { readonly: true });

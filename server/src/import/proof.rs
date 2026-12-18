@@ -119,14 +119,14 @@ fn measure(conn: &Connection, name: &str, query: &str) -> Result<Option<i64>, St
 fn count_imported_watches(legacy: &Connection, tower_ids: &HashSet<&str>) -> Result<i64, String> {
     let err = |_| "cannot measure watch settings: invalid database schema or record".to_owned();
     let mut stmt = legacy
-        .prepare("SELECT space FROM controllers WHERE watch IS NOT NULL")
+        .prepare("SELECT space FROM controllers WHERE typeof(watch) = 'integer' AND watch >= 0 AND typeof(space) = 'text'")
         .map_err(err)?;
     let mut rows = stmt.query([]).map_err(err)?;
     let mut count = 0;
     while let Some(row) = rows.next().map_err(err)? {
         if row
-            .get::<_, Option<String>>(0)
-            .map_err(err)?
+            .get::<_, String>(0)
+            .ok()
             .as_deref()
             .is_some_and(|space| tower_ids.contains(space))
         {
@@ -244,6 +244,7 @@ mod tests {
         getrandom::getrandom(&mut nonce).unwrap();
         let root = temp_dir().join(format!("airport-proof-{:016x}", u64::from_ne_bytes(nonce)));
         fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
         let target = root.join("new.db");
         (root, target)
     }
@@ -403,7 +404,11 @@ mod tests {
                    ('west', 30),
                    ('east', 100000),
                    ('ghost', 60),
-                   ('nullwatch', NULL);",
+                   ('nullwatch', NULL),
+                   ('negative', -1),
+                   ('noninteger', 'invalid'),
+                   (NULL, 20),
+                   (X'41', 20);",
             )
             .unwrap();
         let scratch = Connection::open_in_memory().unwrap();
@@ -411,9 +416,14 @@ mod tests {
             .execute_batch("CREATE TABLE entries (id INTEGER PRIMARY KEY, struck INTEGER);")
             .unwrap();
 
-        let got = expected(&legacy, &scratch, &["west", "east", "nullwatch"]).unwrap();
+        let got = expected(
+            &legacy,
+            &scratch,
+            &["west", "east", "nullwatch", "negative", "noninteger"],
+        )
+        .unwrap();
         let metric = |name: &str| got.rows.iter().find(|m| m.name == name).unwrap().old;
-        assert_eq!(metric("towers"), Some(3));
+        assert_eq!(metric("towers"), Some(5));
         assert_eq!(metric("watch settings"), Some(2));
     }
 
@@ -458,7 +468,7 @@ mod tests {
                 r#""dropped_unknown_keys":[],"#,
                 r#""adjusted_watches":[{"tower_id":"east","from_seconds":100000,"to_seconds":86400}],"#,
                 r#""skipped_watches":[{"tower_id":"ghost","watch_seconds":60}],"#,
-                r#""unowned_plans":[]}"#
+                r#""unowned_plans":[],"malformed_watches":[],"skipped_tower_directories":[]}"#
             ))
         );
         fs::remove_dir_all(root).unwrap();
