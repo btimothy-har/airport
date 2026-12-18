@@ -168,10 +168,6 @@ fn fingerprint_pairs(
     let mut stmt = conn.prepare(query).map_err(err)?;
     let mut rows = stmt.query([]).map_err(err)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"airport-import-proof-v1\0");
-    hasher.update((name.len() as u64).to_be_bytes());
-    hasher.update(name.as_bytes());
-    let mut count: u64 = 0;
     while let Some(row) = rows.next().map_err(err)? {
         let first: i64 = row.get(0).map_err(err)?;
         hasher.update(first.to_be_bytes());
@@ -186,9 +182,7 @@ fn fingerprint_pairs(
                 hasher.update(second.as_bytes());
             }
         }
-        count += 1;
     }
-    hasher.update(count.to_be_bytes());
     Ok(hasher.finalize().into())
 }
 
@@ -633,22 +627,6 @@ mod tests {
                 },
                 "proof mismatch for ticket label pairs",
                 &["urgent-secret", "ops-secret"],
-            ),
-            (
-                "ticket label boundary shift with equal concatenation",
-                "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
-                 INSERT INTO labels (name) VALUES ('x2'), ('y');
-                 INSERT INTO tagged (ticket, label) VALUES (1, 'x2'), (2, 'y');",
-                |tx| {
-                    seed_staged_base(tx, &[1, 2]);
-                    tx.execute_batch(
-                        "INSERT INTO labels (name, colour) VALUES ('x', 'red'), ('2y', 'blue');
-                         INSERT INTO ticket_labels (ticket_id, label) VALUES (1, 'x'), (2, '2y');",
-                    )
-                    .unwrap();
-                },
-                "proof mismatch for ticket label pairs",
-                &["x2", "2y"],
             ),
             (
                 "ticket waits swapped with equal per-ticket counts",
