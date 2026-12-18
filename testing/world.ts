@@ -473,11 +473,6 @@ export class World {
 				const tab = found.tab;
 				tab.tree ??= terminalLeaf(tab.terminals[0]);
 				const kind = a.direction === "down" ? "column" : "row";
-				if (typeof a.mod === "string") {
-					const leaf: PaneNode = { kind: "mod", pane: `pm${++this.#next}`, mod: a.mod, props: a.props };
-					tab.tree = splitLeaf(tab.tree, String(a.pane), leaf, kind);
-					return reply({ pane: leaf.pane });
-				}
 				const source = tab.terminals.find(entry => `p-${entry}` === String(a.pane)) ?? tab.terminals[0];
 				const terminal = this.shell(this.terminals.get(source)?.cwd ?? "/");
 				tab.terminals.push(terminal);

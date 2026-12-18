@@ -17,7 +17,11 @@ describe("towers only where asked", () => {
 		const CANONICAL: Layout = ["column", "controller", "shell"];
 		const tabOf = (f: Fixture, id = "sp1") => f.world.spaces.find(space => space.id === id)!.tabs.find(tab => tab.id === controllerOf(f, id).tab)!;
 		const layoutOf = (f: Fixture, id = "sp1"): Layout => {
-			const name = (node: PaneNode): Layout => (node.kind === "terminal" ? (node.terminal === controllerOf(f, id).terminal ? "controller" : "shell") : node.kind === "mod" ? node.mod : [node.kind, name(node.children[0]), name(node.children[1])]);
+			const name = (node: PaneNode): Layout => {
+				if (node.kind === "terminal") return node.terminal === controllerOf(f, id).terminal ? "controller" : "shell";
+				if (node.kind === "column" || node.kind === "row") return [node.kind, name(node.children[0]), name(node.children[1])];
+				throw new Error(`unexpected pane kind: ${node.kind}`);
+			};
 			return name(f.world.treeOf(controllerOf(f, id).tab)!);
 		};
 		const shellPaneOf = (f: Fixture): string => `p-${tabOf(f).terminals.find(terminal => terminal !== controllerOf(f, "sp1").terminal)}`;
