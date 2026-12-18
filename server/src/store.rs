@@ -117,6 +117,8 @@ impl Store {
             .map_err(|e| format!("init schema: {e}"))?;
             tx.execute_batch(crate::auth::TOKENS_DDL)
                 .map_err(|e| format!("init tokens schema: {e}"))?;
+            tx.execute_batch(crate::deliveries::DELIVERIES_DDL)
+                .map_err(|e| format!("init deliveries schema: {e}"))?;
             tx.execute_batch("PRAGMA user_version = 2;")
                 .map_err(|e| format!("set user_version: {e}"))?;
             tx.commit().map_err(|e| format!("init commit: {e}"))?;

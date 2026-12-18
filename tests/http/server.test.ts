@@ -429,12 +429,6 @@ describe("airport HTTP server", () => {
 		const home = mkHome();
 		const { url } = await startServer(home);
 		const routes: [string, string][] = [
-			["GET", "/api/v1/deliveries?terminal_key=k"],
-			["POST", "/api/v1/deliveries"],
-			["GET", "/api/v1/deliveries/1"],
-			["POST", "/api/v1/deliveries/1/claim"],
-			["POST", "/api/v1/deliveries/1/ack"],
-			["POST", "/api/v1/deliveries/1/withdraw"],
 			["GET", "/api/v1/towers/t1/workspace/channels"],
 			["POST", "/api/v1/towers/t1/workspace/channels"],
 			["GET", "/api/v1/towers/t1/workspace/channels/1"],
