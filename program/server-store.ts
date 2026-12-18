@@ -181,7 +181,7 @@ function classifyTicketUpdate(
 	};
 }
 
-export function toListedTicket(item: ServerListedTicket): ListedTicket {
+function toListedTicket(item: ServerListedTicket): ListedTicket {
 	const ticket = toTicket(item.ticket);
 	const u = item.latest_update;
 	const isTakeover =
@@ -203,7 +203,7 @@ export function toListedTicket(item: ServerListedTicket): ListedTicket {
 	};
 }
 
-export function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
+function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	const ticket = toTicket(view.ticket);
 	const notes: Note[] = [];
 	const log: LogEntry[] = [];
