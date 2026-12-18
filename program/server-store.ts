@@ -126,7 +126,7 @@ function classifyTicketUpdate(
 	fallbackClosedAs: string | null | undefined,
 	isTakeover: boolean,
 ): ClassifiedUpdate {
-	if (previousState !== null && previousState !== undefined && u.state === previousState && !isTakeover) {
+	if (u.state === previousState && !isTakeover) {
 		return {
 			note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at },
 			latest: { type: "note", author: u.author, at: u.at },
@@ -216,7 +216,6 @@ export function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]>
 		if (classified.log) {
 			log.push(classified.log);
 			if (classified.log.kind === "claimed") holder = u.author;
-			else if (classified.log.kind === "released" || classified.log.kind === "closed") holder = undefined;
 		}
 		prev = u.state;
 	}

@@ -132,6 +132,20 @@ describe("program/server-store shared ticket update classifier", () => {
 			expectedViewNoteBodies: ["taking over"],
 		},
 		{
+			name: "note by new holder after take-over",
+			ticket: { state: "claimed", holder: "sp1/f2@t2", claimed_at: 170 },
+			updates: [
+				makeUpdate({ id: 1, state: "new", at: 100 }),
+				makeUpdate({ id: 2, state: "ready", at: 120 }),
+				makeUpdate({ id: 3, state: "claimed", author: "sp1/f1@t1", at: 140 }),
+				makeUpdate({ id: 4, state: "claimed", author: "sp1/f2@t2", text: "taking over", at: 170 }),
+				makeUpdate({ id: 5, state: "claimed", author: "sp1/f2@t2", text: "progress update", at: 180 }),
+			],
+			expectedLatest: { type: "note", author: "sp1/f2@t2", at: 180 },
+			expectedViewLogKinds: ["filed", "promoted", "claimed", "claimed"],
+			expectedViewNoteBodies: ["taking over", "progress update"],
+		},
+		{
 			name: "note on blocked",
 			ticket: { state: "blocked", holder: "sp1/f1@t1", claimed_at: 140 },
 			updates: [
