@@ -548,7 +548,13 @@ describe("airport HTTP server", () => {
 		await killed.proc.exited;
 		expect(fs.existsSync(path.join(killedHome, "server.url"))).toBe(true);
 
-		for (const home of [missingHome, emptyHome, stoppedHome, killedHome]) {
+		// Unlocked home whose server.url points at a live healthy server must still report not running.
+		const live = await startServer(mkHome());
+		const unlockedHome = mkHome();
+		fs.writeFileSync(path.join(unlockedHome, "server.lock"), "");
+		fs.writeFileSync(path.join(unlockedHome, "server.url"), `${live.url}\n`);
+
+		for (const home of [missingHome, emptyHome, stoppedHome, killedHome, unlockedHome]) {
 			expect(await runCli(["status"], { AIRPORT_SERVER_HOME: home })).toEqual({
 				exitCode: 1,
 				stdout: "",
@@ -577,6 +583,11 @@ describe("airport HTTP server", () => {
 		const { value } = await reader.read();
 		expect(new TextDecoder().decode(value).trim()).toBe("locked");
 
+		const nonLoopbackHealthy = Bun.serve({
+			hostname: "0.0.0.0",
+			port: 0,
+			fetch: () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+		});
 		const badStatus = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
@@ -590,7 +601,7 @@ describe("airport HTTP server", () => {
 		try {
 			const cases: [string, string | null][] = [
 				["missing server.url", null],
-				["non-loopback url", "http://192.0.2.1:7420\n"],
+				["non-loopback url", `http://0.0.0.0:${nonLoopbackHealthy.port}\n`],
 				["closed loopback port", "http://127.0.0.1:1\n"],
 				["non-200 health response", `http://127.0.0.1:${badStatus.port}\n`],
 				["non-ok health payload", `http://127.0.0.1:${badBody.port}\n`],
@@ -605,6 +616,7 @@ describe("airport HTTP server", () => {
 				});
 			}
 		} finally {
+			nonLoopbackHealthy.stop(true);
 			badStatus.stop(true);
 			badBody.stop(true);
 		}
