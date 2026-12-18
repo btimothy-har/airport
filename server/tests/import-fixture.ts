@@ -225,7 +225,6 @@ export async function startServed(env: Record<string, string>, home: string, tar
 	const stopWatching = new AbortController();
 	const serveEnv: Record<string, string> = { ...env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" };
 	if (targetDb !== undefined) serveEnv.AIRPORT_SERVER_DB_PATH = targetDb;
-	else delete serveEnv.AIRPORT_SERVER_DB_PATH;
 	const proc = Bun.spawn([BIN, "serve"], {
 		env: serveEnv,
 		stdin: "ignore",
