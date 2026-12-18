@@ -448,7 +448,8 @@ describe("install", () => {
 	test("a relative AIRPORT_HOME is written to the wrapper as the absolute folder the guard checked", async () => {
 		const home = herdrHome();
 		const relative = path.relative(process.cwd(), stateOf(home));
-		await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: relative });
+		const result = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: relative });
+		expect(result.stateFolder).toBe(stateOf(home));
 		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8")).toContain(`AIRPORT_HOME='${stateOf(home)}'`);
 	});
 
@@ -654,6 +655,23 @@ describe("install", () => {
 		expect(fs.existsSync(lock)).toBe(false);
 		await refusal(install(home, SOURCE, tools("git"), herdrWindow(home).run, { AIRPORT_HOME: stateOf(home) }));
 		expect(fs.existsSync(lock)).toBe(false);
+	});
+
+	test("install reports the recorded state folder and the earlier wrapper's state folder across reinstalls", async () => {
+		const home = herdrHome();
+		const firstState = path.join(path.dirname(home), "first's state");
+		const secondState = path.join(path.dirname(home), "second state");
+		const first = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: firstState });
+		expect(first.stateFolder).toBe(firstState);
+		expect(first.previousStateFolder).toBeUndefined();
+
+		const same = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: firstState });
+		expect(same.stateFolder).toBe(firstState);
+		expect(same.previousStateFolder).toBe(firstState);
+
+		const moved = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: secondState });
+		expect(moved.stateFolder).toBe(secondState);
+		expect(moved.previousStateFolder).toBe(firstState);
 	});
 });
 
