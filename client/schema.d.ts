@@ -1046,10 +1046,15 @@ export interface components {
             /** Format: int64 */
             topic_id: number;
         };
+        /** @description Count-only notification emitted when a post is added; carries no post text. */
         MessageBoardPostEventData: {
-            post: components["schemas"]["MessageBoardPost"];
+            /** Format: int64 */
+            post_count: number;
+            /** Format: int64 */
+            post_id: number;
             /** Format: int64 */
             topic_id: number;
+            tower_id: string;
         };
         MessageBoardTopicEventData: {
             /** Format: int64 */

@@ -74,9 +74,11 @@ pub struct MessageBoardTopicEventData {
     pub topic_id: i64,
     pub tower_id: String,
 }
-
+/// Count-only notification emitted when a post is added; carries no post text.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MessageBoardPostEventData {
+    pub tower_id: String,
     pub topic_id: i64,
-    pub post: MessageBoardPost,
+    pub post_id: i64,
+    pub post_count: i64,
 }

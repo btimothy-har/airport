@@ -22,13 +22,7 @@ pub struct AuthUser {
 }
 
 fn map_store_err(err: StoreError) -> Response {
-    match err {
-        StoreError::BadRequest(m) => api_error(StatusCode::BAD_REQUEST, "bad_request", m),
-        StoreError::Conflict(m) => api_error(StatusCode::CONFLICT, "conflict", m),
-        StoreError::Internal(m) => {
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", m)
-        }
-    }
+    crate::routes::map_err(err)
 }
 
 fn forbidden(msg: &str) -> Response {

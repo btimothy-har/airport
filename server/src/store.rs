@@ -48,6 +48,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "auth_and_deliveries",
         ddl: &[crate::auth::TOKENS_DDL, crate::deliveries::DELIVERIES_DDL],
     },
+    SchemaStep {
+        name: "workspace_core",
+        ddl: &[crate::workspace::store::WORKSPACE_CORE_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -68,6 +72,8 @@ impl Default for StoreConfig {
 #[derive(Debug)]
 pub enum StoreError {
     BadRequest(String),
+    Forbidden(String),
+    NotFound(String),
     Conflict(String),
     Internal(String),
 }
@@ -355,7 +361,7 @@ impl Store {
     }
 }
 
-fn internal(e: impl std::fmt::Display) -> StoreError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
 
