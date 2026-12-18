@@ -126,8 +126,6 @@ jobs:
           fi
           echo "$PWD/server/target/omp/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Run HTTP behaviour and live omp server tests
-        env:
-          ANTHROPIC_API_KEY: placeholder-no-requests-are-sent
         run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts
 
   check:

@@ -44,4 +44,4 @@ server-check:
 	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
 	cd server && cargo build
 	mkdir -p server/target/omp && cp ci/package.json server/target/omp/ && bun install --cwd server/target/omp --minimum-release-age=0 $(if $(OMP_VERSION),&& bun add --cwd server/target/omp --minimum-release-age=0 @oh-my-pi/pi-coding-agent@$(OMP_VERSION))
-	PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" ANTHROPIC_API_KEY=placeholder-no-requests-are-sent bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts
+	PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts

@@ -86,8 +86,6 @@ const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
 	requests.filter(r => r.tools?.length && !userTexts(r).some(t => t.includes("<composer-prediction>")));
 
 interface TestWorld {
-	dir: string;
-	home: string;
 	repo: string;
 	placeKey: string;
 	worktree: string;
@@ -95,8 +93,6 @@ interface TestWorld {
 	human: AirportClient;
 	controller: AirportClient;
 	pilot: AirportClient;
-	controllerTokenFile: string;
-	pilotTokenFile: string;
 	controllerEnv: (providerUrl: string) => Record<string, string | undefined>;
 	pilotEnv: (providerUrl: string) => Record<string, string | undefined>;
 	restartServer: () => Promise<RunningServer>;
@@ -164,8 +160,6 @@ async function startWorld(): Promise<TestWorld> {
 	const pilot = createClient({ baseUrl: server.url, tokenFile: pilotMint.tokenFile });
 
 	return {
-		dir,
-		home,
 		repo,
 		placeKey,
 		worktree,
@@ -175,8 +169,6 @@ async function startWorld(): Promise<TestWorld> {
 		human,
 		controller,
 		pilot,
-		controllerTokenFile: controllerMint.tokenFile,
-		pilotTokenFile: pilotMint.tokenFile,
 		controllerEnv: (providerUrl: string) => ({
 			...isolatedOmpEnv(dir, `controller-${Math.random().toString(36).slice(2, 8)}`, providerUrl),
 			AIRPORT_ROLE: "controller",
@@ -218,14 +210,7 @@ async function spawnInteractive(cwd: string, env: Record<string, string | undefi
 	openProcs.push(proc);
 	await until("omp's first terminal title", () => output.includes("\x1b]0;π"));
 	return {
-		proc,
-		rawScreen: () => output,
 		screen: () => stripAnsi(output),
-		say: async (text: string) => {
-			proc.terminal!.write(text);
-			await Bun.sleep(200);
-			proc.terminal!.write("\r");
-		},
 		stop: async () => {
 			proc.kill();
 			await proc.exited;
@@ -233,7 +218,7 @@ async function spawnInteractive(cwd: string, env: Record<string, string | undefi
 	};
 }
 
-/** Runs a real omp in print mode to completion and returns its provider requests with tools. */
+/** Runs a real omp in print mode to completion. */
 async function runPrint(cwd: string, env: Record<string, string | undefined>, prompt = "hi"): Promise<void> {
 	const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, prompt], {
 		cwd,
