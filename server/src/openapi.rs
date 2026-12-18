@@ -142,25 +142,8 @@ pub fn openapi_json() -> String {
 }
 
 pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
-    use axum::routing::{get, post};
+    use axum::routing::post;
     axum::Router::new()
-        .route(
-            "/api/v1/deliveries",
-            get(not_implemented).post(not_implemented),
-        )
-        .route("/api/v1/deliveries/{delivery_id}", get(not_implemented))
-        .route(
-            "/api/v1/deliveries/{delivery_id}/claim",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/deliveries/{delivery_id}/ack",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/deliveries/{delivery_id}/withdraw",
-            post(not_implemented),
-        )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
             post(not_implemented),
@@ -220,6 +203,11 @@ mod tests {
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
             "/api/v1/towers/{tower_id}/workspace/seen",
             "/api/v1/towers/{tower_id}/workspace/unread",
+            "/api/v1/deliveries",
+            "/api/v1/deliveries/{delivery_id}",
+            "/api/v1/deliveries/{delivery_id}/claim",
+            "/api/v1/deliveries/{delivery_id}/ack",
+            "/api/v1/deliveries/{delivery_id}/withdraw",
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -253,6 +241,6 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 8);
+        assert_eq!(tested, 2);
     }
 }
