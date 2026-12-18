@@ -63,7 +63,7 @@ jobs:
               TESTS="./omp-session/tests/shared/extension-omp.test.ts"
               ;;
             omp-session)
-              TESTS=$(find ./omp-session/tests -name '*.test.ts' ! -path './omp-session/tests/shared/extension-omp.test.ts' ! -name 'server.test.ts' | sort | paste -sd ' ' -)
+              TESTS=$(find ./omp-session/tests -name '*.test.ts' ! -path './omp-session/tests/shared/extension-omp.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' | sort | paste -sd ' ' -)
               ;;
             core)
               TESTS="./core/tests"
@@ -79,9 +79,12 @@ jobs:
           make check TESTS="$TESTS"
 
   rust:
+    needs: resolve-omp
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
       CARGO_INCREMENTAL: "0"
+      OMP_VERSION: ${{ needs.resolve-omp.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -113,8 +116,17 @@ jobs:
       - name: Build server binary
         working-directory: server
         run: cargo build
-      - name: Run HTTP behaviour tests
-        run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/flight/server.test.ts
+      - name: Install pinned omp for live server-mode tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/omp"
+          cp ci/package.json "$RUNNER_TEMP/omp/"
+          bun install --cwd "$RUNNER_TEMP/omp"
+          if [ -n "${OMP_VERSION:-}" ]; then
+            bun add --cwd "$RUNNER_TEMP/omp" "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"
+          fi
+          echo "$RUNNER_TEMP/omp/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Run HTTP behaviour and live omp server tests
+        run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts
 
   check:
     needs: [typecheck, test, rust]
