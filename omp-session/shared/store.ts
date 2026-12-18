@@ -26,6 +26,7 @@ import {
 	type SessionRow,
 	type Ticket,
 	type TicketDetail,
+	TicketError,
 	type Tickets,
 	type TicketState,
 	type WaitRef,
@@ -95,20 +96,21 @@ export interface SessionStore {
 	ackDelivery(deliveryId: number, mode: AckMode): Promise<Delivery>;
 	subscribeDeliveries(towerId: string, options: DeliveryStreamOptions): Promise<EventStream>;
 
-	// Tickets (`now`, `by`, and `explicitBranch` are local-store only; the server derives actor from the token and stamps times itself)
+	// Tickets (`now` and `by` are local-store only; `explicitBranch` is read by both backends; `text` on claim/ready/close is recorded only in server mode; `blockTicket` refuses in local mode; `readyTickets`'s `repo` is local-only)
 	listTickets(space: string, repos: string[], states?: readonly TicketState[]): Promise<ListedTicket[]>;
 	getTicket(space: string, id: number): Promise<TicketDetail>;
 	fileTicket(space: string, input: FileTicketInput, now: number): Promise<Ticket>;
-	claimTicket(space: string, id: number, by: string, now: number): Promise<Ticket>;
+	claimTicket(space: string, id: number, by: string, now: number, text?: string): Promise<Ticket>;
+	blockTicket(space: string, id: number, by: string, text: string, branch: string | undefined, now: number): Promise<Ticket>;
 	noteTicket(space: string, id: number, by: string, text: string, now: number, branch?: string, explicitBranch?: boolean): Promise<Note>;
 	doneTickets(space: string, ids: number[], by: string, text: string, opts: { pull?: string; branch?: string }, now: number): Promise<Ticket[]>;
 	releaseTicket(space: string, id: number, by: string, text: string, branch: string | undefined, now: number, explicitBranch: boolean): Promise<Ticket>;
-	readyTickets(space: string, repo: string, ids: number[], by: string, now: number): Promise<Ticket[]>;
+	readyTickets(space: string, repo: string, ids: number[], by: string, now: number, text?: string): Promise<Ticket[]>;
 	underTickets(space: string, ids: number[], parent: number | null, now: number): Promise<Ticket[]>;
 	afterTicket(space: string, id: number, after: number[], now: number): Promise<WaitRef[]>;
 	labelTicket(space: string, id: number, labels: string[], now: number): Promise<Label[]>;
 	colourLabel(space: string, name: string, colour: LabelColour): Promise<Label>;
-	closeTicket(space: string, id: number, by: string, as: CloseReason, now: number): Promise<Ticket>;
+	closeTicket(space: string, id: number, by: string, as: CloseReason, now: number, text?: string): Promise<Ticket>;
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 
@@ -241,6 +243,9 @@ export function localSessionStore(home: string): SessionStore {
 		},
 		async claimTicket(space, id, by, now) {
 			return tickets().claim(id, by, now, other => mayTake(by, other, needTowerSync(space).flights.map(found => found.id)));
+		},
+		async blockTicket() {
+			throw new TicketError("block is only available in server mode");
 		},
 		async noteTicket(_space, id, by, text, now, branch, explicitBranch) {
 			return tickets().note(id, by, text, now, branch, explicitBranch);

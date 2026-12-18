@@ -9,10 +9,9 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { wakeFolder } from "../../../core/store/deliveries.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
-import { gitSandbox } from "../../../testing/world.ts";
+import { git, gitSandbox } from "../../../testing/world.ts";
 import { timedFetch } from "../../shared/server/index.ts";
 import { localSessionStore, openSessionStore } from "../../shared/store.ts";
 
@@ -28,11 +27,15 @@ const { default: flightplanEntry } = await import("../../flight/index.ts");
 const {
 	ALPHA,
 	boot,
+	BRAVO,
 	closeRigs,
 	CONTROLLER_ENV,
 	CONTROLLER_MD,
+	CREATED,
 	FLIGHT_ENV,
+	makeRepo,
 	OPAQUE_ZOD,
+	PULL,
 	refused,
 	REPORT,
 	scriptReporter,
@@ -41,6 +44,7 @@ const {
 	summaryFile,
 	TOWER_NAME,
 } = await import("../../../testing/extension-rig.ts");
+const { until } = await import("../../../testing/extension-mailbox.ts");
 
 gitSandbox();
 afterEach(async () => {
@@ -106,12 +110,49 @@ describe("omp-session server mode", () => {
 		expect(controller.active).not.toContain("report");
 	});
 
-	test("report fails closed in server mode while tickets are unported so no unscrubbed issue is posted", async () => {
+	test("controller report in server mode scrubs ticket titles listed from the server", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
-		scriptReporter(controller, summaryFile({ evidence: "saw a ticket title" }));
+		expect(await controller.run("ticket", { op: "file", title: "SecretControllerTitle", text: "body" })).toEqual({ text: "filed #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 
-		expect(await controller.run("report", REPORT)).toEqual(refused("tickets is not yet available in server mode"));
-		expect(controller.ghCalls()).toEqual([]);
+		scriptReporter(controller, summaryFile({ evidence: "saw SecretControllerTitle in log" }));
+		expect(await controller.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		expect(controller.ghBody()).toContain("<title>");
+		expect(controller.ghBody()).not.toContain("SecretControllerTitle");
+	});
+
+	test("flight report in server mode scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
+		const flight = await boot(FLIGHT_ENV, { server: { reportsEnabled: true } });
+		await flight.server!.admin.agents.upsertFlight(SPACE, "b", {
+			id: "b",
+			title: "Other repo flight",
+			charter: "Work elsewhere",
+			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
+			terminal: "t9",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
+		});
+		const created = await flight.server!.admin.tickets.create({
+			place_key: ALPHA.key,
+			place_label: ALPHA.label,
+			title: "SecretFlightBlockedTitle",
+			body: "body",
+		});
+		await flight.server!.admin.tickets.postUpdate(created.id, { state: "ready", text: "ready" });
+		expect(await flight.run("ticket", { op: "claim", ticket: created.id })).toEqual({ text: `claimed #${created.id}` });
+		expect(await flight.run("ticket", { op: "block", ticket: created.id, text: "waiting on spec" })).toEqual({ text: `blocked #${created.id}` });
+
+		scriptReporter(flight, summaryFile({ evidence: "flight saw SecretFlightBlockedTitle" }));
+		expect(await flight.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		expect(flight.ghBody()).toContain("<title>");
+		expect(flight.ghBody()).not.toContain("SecretFlightBlockedTitle");
+	});
+
+	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
+		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.key, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
+		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
+		expect(await flight.run("report", REPORT)).toEqual(refused("cannot list tickets for another place"));
+		expect(flight.ghCalls()).toEqual([]);
 	});
 
 	test("flight sessions register, place, and identify themselves on the server, and sessionRow matches exact key", async () => {
@@ -164,11 +205,10 @@ describe("omp-session server mode", () => {
 
 		await flight.fire("session_start");
 		expect(flight.notifications).toContainEqual(["airport: the airport server could not be reached", "warning"]);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
-
+		await until(
+			"mailbox error notice while server is unreachable",
+			() => flight.notifications.some(([msg, level]) => msg === "the airport's mailbox: the airport server could not be reached" && level === "error"),
+		);
 		// A turn and a session_switch while the server is still down do not reject, and notify with fixed words.
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		flight.sessionId = "omp-2";
@@ -191,22 +231,11 @@ describe("omp-session server mode", () => {
 	});
 
 	test.each([
-		["ticket list", "ticket", { op: "list" }, "tickets is not yet available in server mode"],
 		["scratchpad search", "scratchpad", { op: "search" }, "scratchpad is not yet available in server mode"],
 		["flight watch", "flight", { op: "watch", seconds: 30 }, "news is not yet available in server mode"],
 	] as const)("unported server domain refuses %s in fixed words", async (_case, tool, params, expected) => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		expect(await controller.run(tool, params)).toEqual(refused(expected));
-	});
-
-	test("server-mode flight mailbox notifies without creating local wake folders", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
-		await flight.fire("session_start");
-		expect(fs.existsSync(wakeFolder(flight.home))).toBe(false);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
 	});
 
 	test("flightplanEntry in server mode refuses without syncPlans on SessionStore and guards /flightplan", async () => {
@@ -445,6 +474,207 @@ describe("omp-session server mode", () => {
 		expect(controller.active).not.toContain("report");
 		expect(await controller.run("report", REPORT)).toEqual(
 			refused("reporting is turned off here. Tell the user what you saw instead."),
+		);
+	});
+
+	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
+			id: "b",
+			title: "Second place flight",
+			charter: "Work in bravo",
+			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
+			terminal: "t9",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
+		});
+		await controller.server!.admin.tickets.create({
+			place_key: BRAVO.key,
+			place_label: BRAVO.label,
+			title: "Bravo task",
+			body: "Other repo",
+			labels: ["area-one"],
+		});
+
+		expect(await controller.run("ticket", { op: "file", title: "Parent epic", text: "Goal", labels: ["Area-One"] })).toEqual({
+			text: "filed #2, with 1 label",
+		});
+		expect(await controller.run("ticket", { op: "file", title: "Earlier ready", text: "Baseline" })).toEqual({
+			text: "filed #3",
+		});
+		expect(await controller.run("ticket", { op: "file", title: "First task", text: "Do first", parent: 2 })).toEqual({
+			text: "filed #4 under #2",
+		});
+		expect(await controller.run("ticket", { op: "file", title: "Second task", text: "Do second", after: [4] })).toEqual({
+			text: "filed #5, waiting for #4",
+		});
+
+		// #3 is readied first; readying [5, 4] puts them at the top of the queue in that exact order: #5, #4, #3.
+		expect(await controller.run("ticket", { op: "ready", ticket: 3 })).toEqual({ text: "ready, in this order: #3" });
+		expect(await controller.run("ticket", { op: "ready", tickets: [5, 4], text: "queued together" })).toEqual({
+			text: "ready, in this order: #5, #4",
+		});
+		const readyList = await controller.run("ticket", { op: "list", state: "ready" });
+		expect(readyList.isError).toBeUndefined();
+		expect(readyList.text.indexOf("#5 [ready] Second task")).toBeLessThan(readyList.text.indexOf("#4 [ready] First task"));
+		expect(readyList.text.indexOf("#4 [ready] First task")).toBeLessThan(readyList.text.indexOf("#3 [ready] Earlier ready"));
+		// Multi-place labelsInUse merges open counts across ALPHA (#2) and BRAVO (#1).
+		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 2 open\)/);
+
+		expect(await controller.run("ticket", { op: "under", tickets: [5], parent: 2 })).toEqual({ text: "#5 is under #2" });
+		expect((await controller.run("ticket", { op: "read", ticket: 5 })).text).toContain("under #2: Parent epic");
+		expect(await controller.run("ticket", { op: "under", tickets: [5] })).toEqual({ text: "#5 has no parent now" });
+		expect((await controller.run("ticket", { op: "read", ticket: 5 })).text).not.toContain("under #2:");
+
+		expect(await controller.run("ticket", { op: "after", ticket: 5, after: [] })).toEqual({ text: "#5 waits for no ticket now" });
+		expect(await controller.run("ticket", { op: "label", ticket: 5, labels: ["bug", "area-one"] })).toEqual({
+			text: "#5 has 2 labels now: `ticket read` shows them",
+		});
+		expect(await controller.run("ticket", { op: "colour", label: "bug", colour: "red" })).toEqual({
+			text: "the label is red now",
+		});
+		expect(await controller.run("ticket", { op: "note", ticket: 5, text: "controller update" })).toEqual({
+			text: "noted on #5",
+		});
+
+		const read5 = await controller.run("ticket", { op: "read", ticket: 5 });
+		expect(read5.text).toContain("Title: Second task");
+		expect(read5.text).toContain("labels area-one, bug");
+		expect(read5.text).toContain("| queued together");
+		expect(read5.text).toContain("| controller update");
+
+		expect(await controller.run("ticket", { op: "close", ticket: 4, as: "completed" })).toEqual({
+			text: "closed #4 as completed",
+		});
+		expect(await controller.run("ticket", { op: "close", ticket: 5, as: "dropped", text: "not needed" })).toEqual({
+			text: "closed #5 as dropped",
+		});
+		const read4 = await controller.run("ticket", { op: "read", ticket: 4 });
+		expect(read4.text).toContain("closed as completed");
+		const read5Closed = await controller.run("ticket", { op: "read", ticket: 5 });
+		expect(read5Closed.text).toContain("closed as dropped by controller:sp1");
+		expect(read5Closed.text).toContain("| not needed");
+		const closedList = await controller.run("ticket", { op: "list", state: "closed" });
+		expect(closedList.text).toContain("#4 [closed] First task");
+		expect(closedList.text).toContain("#5 [closed] Second task");
+	});
+
+	test("flight ticket operations work end to end against the server: claim, branch preservation on note/release, block, reclaim, done, and blocked in list", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const repo = makeRepo(flight.dir, "work-repo").main;
+		git(repo, "checkout", "-b", "feat/worktree-a");
+		const ctxA = flight.ctx({ cwd: repo });
+
+		expect(await flight.run("ticket", { op: "file", title: "Flight work", text: "Details" }, ctxA)).toEqual({
+			text: "filed #1: the controller decides when it is ready",
+		});
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+
+		expect(await flight.run("ticket", { op: "claim", ticket: 1, text: "starting now" }, ctxA)).toEqual({ text: "claimed #1" });
+		// First implicit note after claim records the checkout's branch.
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "first progress" }, ctxA)).toEqual({
+			text: "noted on #1",
+		});
+		expect((await flight.run("ticket", { op: "read", ticket: 1 }, ctxA)).text).toContain("Branch: feat/worktree-a");
+
+		// Explicit branch overrides, and a subsequent implicit note does not overwrite it back to feat/worktree-a.
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "moved branch", branch: "feat/one" }, ctxA)).toEqual({
+			text: "noted on #1",
+		});
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "second progress" }, ctxA)).toEqual({
+			text: "noted on #1",
+		});
+		const afterNote = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
+		expect(afterNote.text).toContain("Branch: feat/one");
+		expect(afterNote.text).toContain("| starting now");
+		expect(afterNote.text).toContain("| first progress");
+		expect(afterNote.text).toContain("| second progress");
+
+		// Block records explicit branch and log text, and shows in default open list and state=blocked but not state=claimed.
+		expect(await flight.run("ticket", { op: "block", ticket: 1, text: "blocked on upstream", branch: "feat/blocked" }, ctxA)).toEqual({
+			text: "blocked #1",
+		});
+		const afterBlock = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
+		expect(afterBlock.text).toContain("Branch: feat/blocked");
+		expect(afterBlock.text).toContain(`blocked by ${SESSION_NAME}: blocked on upstream`);
+		expect((await flight.run("ticket", { op: "list" }, ctxA)).text).toContain("#1 [blocked] Flight work");
+		expect((await flight.run("ticket", { op: "list", state: "blocked" }, ctxA)).text).toContain("#1 [blocked] Flight work");
+		expect((await flight.run("ticket", { op: "list", state: "claimed" }, ctxA)).text).toBe("No tickets.");
+
+		// Reclaim from blocked with text, then implicit release from feat/worktree-a preserves Branch: feat/blocked.
+		expect(await flight.run("ticket", { op: "claim", ticket: 1, text: "unblocked" }, ctxA)).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "release", ticket: 1, text: "pausing" }, ctxA)).toEqual({
+			text: "released #1: it is back in the queue",
+		});
+		const afterRelease = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
+		expect(afterRelease.text).toContain("Branch: feat/blocked");
+		expect(afterRelease.text).toContain("| unblocked");
+
+		// Reclaim on a new branch: first implicit note after the new claim records the new checkout's branch.
+		git(repo, "checkout", "-b", "feat/worktree-b");
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 }, ctxA)).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "resumed on b" }, ctxA)).toEqual({ text: "noted on #1" });
+		expect((await flight.run("ticket", { op: "read", ticket: 1 }, ctxA)).text).toContain("Branch: feat/worktree-b");
+
+		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "all green", pull: PULL, branch: "feat/worktree-b" }, ctxA)).toEqual({
+			text: "done: #1",
+		});
+		const afterDone = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
+		expect(afterDone.text).toContain(`Pull request: ${PULL}`);
+		expect(afterDone.text).toContain("| all green");
+	});
+
+	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const otherFlight = await boot(
+			{ ...FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
+			{ server: { running: controller.server!.running } },
+		);
+
+		await controller.run("ticket", { op: "file", title: "One", text: "a" });
+		await controller.run("ticket", { op: "file", title: "Two", text: "b" });
+		await controller.run("ticket", { op: "file", title: "Child of one", text: "c", parent: 1 });
+		const bravo = await controller.server!.admin.tickets.create({
+			place_key: BRAVO.key,
+			place_label: BRAVO.label,
+			title: "Bravo ticket",
+			body: "elsewhere",
+		});
+
+		// Close with open children names the open child.
+		expect(await controller.run("ticket", { op: "close", ticket: 1, as: "completed" })).toEqual(
+			refused("ticket #1 has open tickets under it: #3"),
+		);
+
+		// Pilot write on another place's ticket says so.
+		expect(await flight.run("ticket", { op: "block", ticket: bravo.id, text: "blocked" })).toEqual(
+			refused("ticket belongs to another place"),
+		);
+
+		// Claim of a new ticket says why; first ticket failing in a batch has no succeeded suffix (404 stays fixed words).
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("ticket #1 is new; promote to ready first"));
+		expect(await controller.run("ticket", { op: "ready", tickets: [999, 1] })).toEqual(refused("not found on the airport server"));
+
+		// Partial ready failure keeps fixed 404 wording + succeeded list.
+		expect(await controller.run("ticket", { op: "ready", tickets: [1, 999] })).toEqual(
+			refused("not found on the airport server (succeeded: #1; failed at #999)"),
+		);
+
+		// Claim of a held ticket names the holder.
+		await controller.run("ticket", { op: "ready", ticket: 2 });
+		expect(await otherFlight.run("ticket", { op: "claim", ticket: 2 })).toEqual({ text: "claimed #2" });
+		expect(await flight.run("ticket", { op: "claim", ticket: 2 })).toEqual(refused(`ticket #2 is held by ${SPACE}/b@t9`));
+
+		// Partial done failure keeps both the server's refusal reason and what succeeded.
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "done", tickets: [1, 2], text: "finished" })).toEqual(
+			refused(`ticket #2 is held by ${SPACE}/b@t9 (succeeded: #1; failed at #2)`),
+		);
+
+		expect(await controller.run("ticket", { op: "under", tickets: [2, 999], parent: 1 })).toEqual(
+			refused("not found on the airport server (succeeded: #2; failed at #999)"),
 		);
 	});
 });

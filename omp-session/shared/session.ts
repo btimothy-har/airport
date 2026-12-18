@@ -40,7 +40,7 @@ export interface AirportSession {
 	started: Build | undefined;
 	/** Reports started in this conversation; `/new` starts another. */
 	reports: number;
-	/** What the 60 s tick does besides the version check: a flight arms its mailbox again, with a new watcher and a new handle on the deliveries file. It never throws. */
+	/** What the 60 s tick does besides the version check: a flight's mailbox repairs itself (local: arms again with a new watcher and deliveries handle; server: reopens the delivery event stream from its last event id and drains). It never throws. */
 	repairMailbox: (() => void) | undefined;
 }
 
