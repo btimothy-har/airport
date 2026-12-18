@@ -110,29 +110,90 @@ function toTicket(t: ServerTicket): Ticket {
 	};
 }
 
+function isAdminAuthor(author: string): boolean {
+	return author === "human" || author.startsWith("controller:");
+}
+
+type ClassifiedUpdate = {
+	note?: Note;
+	log?: LogEntry;
+	latest: ListedTicket["latest"];
+};
+
+function classifyTicketUpdate(
+	u: ServerTicketView["updates"][number],
+	previousState: ServerTicketState | null | undefined,
+	fallbackClosedAs: string | null | undefined,
+	isTakeover: boolean,
+): ClassifiedUpdate {
+	if (u.state === previousState && !isTakeover) {
+		return {
+			note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at },
+			latest: { type: "note", author: u.author, at: u.at },
+		};
+	}
+	if (u.state === "new") {
+		return {
+			log: { type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at },
+			latest: { type: "log", kind: "filed", author: u.author, text: "", at: u.at },
+		};
+	}
+	if (u.state === "ready") {
+		const released = previousState === "claimed" || previousState === "blocked" || previousState === "done";
+		const kind = released ? "released" : "promoted";
+		return {
+			...(!released && u.text.trim() !== ""
+				? { note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at } }
+				: {}),
+			log: { type: "log", ticket: u.ticket_id, kind, author: u.author, text: u.text, at: u.at },
+			latest: { type: "log", kind, author: u.author, text: u.text, at: u.at },
+		};
+	}
+	if (u.state === "claimed") {
+		return {
+			...(u.text.trim() !== ""
+				? { note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at } }
+				: {}),
+			log: { type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at },
+			latest: { type: "log", kind: "claimed", author: u.author, text: "", at: u.at },
+		};
+	}
+	if (u.state === "blocked") {
+		return {
+			log: { type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at },
+			latest: { type: "log", kind: "blocked", author: u.author, text: u.text, at: u.at },
+		};
+	}
+	if (u.state === "done") {
+		return {
+			...(u.text.trim() !== ""
+				? { note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at } }
+				: {}),
+			log: { type: "log", ticket: u.ticket_id, kind: "done", author: u.author, text: "", at: u.at },
+			latest: { type: "log", kind: "done", author: u.author, text: "", at: u.at },
+		};
+	}
+	const reason = u.closed_as ?? fallbackClosedAs ?? "dropped";
+	const closeText = u.text.trim() ? `${reason}\n${u.text}` : reason;
+	return {
+		log: { type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at },
+		latest: { type: "log", kind: "closed", author: u.author, text: reason, at: u.at },
+	};
+}
+
 function toListedTicket(item: ServerListedTicket): ListedTicket {
 	const ticket = toTicket(item.ticket);
 	const u = item.latest_update;
-	let latest: ListedTicket["latest"];
-	if (!u) {
-		latest = { type: "log", kind: "filed", author: ticket.filedBy, text: "", at: ticket.created };
-	} else if (u.state === "closed") {
-		latest = { type: "log", kind: "closed", author: u.author, text: u.closed_as ?? ticket.closedAs ?? "dropped", at: u.at };
-	} else if (u.state === "done") {
-		latest = { type: "log", kind: "done", author: u.author, text: "", at: u.at };
-	} else if (u.state === "blocked") {
-		latest = { type: "log", kind: "blocked", author: u.author, text: u.text, at: u.at };
-	} else if (u.state === "claimed") {
-		latest = u.at > (ticket.claimedAt ?? 0)
-			? { type: "note", author: u.author, at: u.at }
-			: { type: "log", kind: "claimed", author: u.author, text: "", at: u.at };
-	} else if (u.state === "new") {
-		latest = u.at > ticket.created
-			? { type: "note", author: u.author, at: u.at }
-			: { type: "log", kind: "filed", author: u.author, text: "", at: u.at };
-	} else {
-		latest = { type: "log", kind: "promoted", author: u.author, text: u.text, at: u.at };
-	}
+	const isTakeover =
+		u !== null &&
+		u !== undefined &&
+		u.state === "claimed" &&
+		item.previous_state === "claimed" &&
+		u.author === ticket.holder &&
+		u.at === ticket.claimedAt;
+	const latest = u
+		? classifyTicketUpdate(u, item.previous_state, ticket.closedAs, isTakeover).latest
+		: { type: "log" as const, kind: "filed" as const, author: ticket.filedBy, text: "", at: ticket.created };
 	return {
 		...ticket,
 		latest,
@@ -142,10 +203,6 @@ function toListedTicket(item: ServerListedTicket): ListedTicket {
 	};
 }
 
-function isAdminAuthor(author: string): boolean {
-	return author === "human" || author.startsWith("controller:");
-}
-
 function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	const ticket = toTicket(view.ticket);
 	const notes: Note[] = [];
@@ -153,37 +210,12 @@ function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	let prev: ServerTicketState | undefined;
 	let holder: string | undefined;
 	for (const u of view.updates) {
-		const sameState = prev !== undefined && u.state === prev;
-		const takeoverClaim = sameState && u.state === "claimed" && holder !== undefined && u.author !== holder && !isAdminAuthor(u.author);
-		if (sameState && !takeoverClaim) {
-			notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
-		} else if (u.state === "new") {
-			log.push({ type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at });
-		} else if (u.state === "ready") {
-			const released = prev === "claimed" || prev === "blocked" || prev === "done";
-			if (!released && u.text.trim() !== "") {
-				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
-			}
-			log.push({ type: "log", ticket: u.ticket_id, kind: released ? "released" : "promoted", author: u.author, text: u.text, at: u.at });
-			holder = undefined;
-		} else if (u.state === "claimed") {
-			if (u.text.trim() !== "") {
-				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
-			}
-			log.push({ type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at });
-			holder = u.author;
-		} else if (u.state === "blocked") {
-			log.push({ type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at });
-		} else if (u.state === "done") {
-			if (u.text.trim() !== "") {
-				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
-			}
-			log.push({ type: "log", ticket: u.ticket_id, kind: "done", author: u.author, text: "", at: u.at });
-		} else {
-			const reason = u.closed_as ?? view.ticket.closed_as ?? "dropped";
-			const closeText = u.text.trim() ? `${reason}\n${u.text}` : reason;
-			log.push({ type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at });
-			holder = undefined;
+		const isTakeover = prev === "claimed" && u.state === "claimed" && holder !== undefined && u.author !== holder && !isAdminAuthor(u.author);
+		const classified = classifyTicketUpdate(u, prev, view.ticket.closed_as, isTakeover);
+		if (classified.note) notes.push(classified.note);
+		if (classified.log) {
+			log.push(classified.log);
+			if (classified.log.kind === "claimed") holder = u.author;
 		}
 		prev = u.state;
 	}
@@ -697,6 +729,19 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			} catch (error) {
 				asAirportError(error);
 			}
+		},
+
+		async ticketRepos(space) {
+			try {
+				const c = await callerClient(space);
+				return await c.tickets.listPlaces();
+			} catch (error) {
+				asAirportError(error);
+			}
+		},
+
+		boardWatch() {
+			return { watch: "", watchFile: "" };
 		},
 
 		async assignTicket(ctx, tower, flight, id, input) {

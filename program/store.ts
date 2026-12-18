@@ -52,6 +52,8 @@ export interface ProgramStore {
 	handedTo(space: string, id: number): Promise<string | null>;
 	releaseStaleHolders(space: string, stale: { id: number; holder: string }[], reason: string, now: number): Promise<void>;
 	releaseAllTickets(space: string, holder: string, author: string, reason: string, now: number): Promise<Ticket[]>;
+	ticketRepos(space: string): Promise<{ key: string; label: string }[]>;
+	boardWatch(): { watch: string; watchFile: string };
 	assignedTickets(space: string, session: string, terminal: string): Promise<number[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 	assignTicket(
@@ -224,6 +226,15 @@ function localStore(home: string): ProgramStore {
 			return tickets().placesFiledBy(author);
 		},
 
+		async ticketRepos() {
+			return tickets().repos();
+		},
+
+		boardWatch() {
+			// Watched by its real path, so the paths Herdr reports under it start with `watchFile` whatever link (`/tmp`) leads to it.
+			const dir = fs.realpathSync(home);
+			return { watch: dir, watchFile: path.join(dir, TICKET_FILE) };
+		},
 		async assignTicket(ctx, tower, flight, id, input) {
 			// Nothing changes before the delivery is confirmed.
 			await this.deliver(ctx, tower, flight, CONTROLLER_SENDER, assignText(id, input.back, input.text));

@@ -1,32 +1,13 @@
-import * as path from "node:path";
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
 import { type Context, type Live, hcJson, liveTerminals, real } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Flight, type Paths, type SessionState, load, paths } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Flight, type SessionState } from "../../core/store/store.ts";
 import type { ProgramStore } from "../store.ts";
-const NO_TOWER = "this workspace has no tower yet";
 
 // How long a terminal may run without an agent showing before its session counts as ended.
 export const STARTING_MS = 120_000;
 
 // Why a session's claims go back to the queue, whichever command finds it ended.
 export const SESSION_ENDED = "the flight's session ended";
-
-export function loaded(p: Paths): Tower {
-	const tower = load(p);
-	if (!tower) throw new AirportError(NO_TOWER);
-	return tower;
-}
-
-/** The flights that title a holder in a view of workspace `space`: none when there is no workspace, no tower or its store cannot be read, so the view shows holders as without titles. */
-export function flightsOf(ctx: Context, space: string | undefined): Flight[] {
-	if (space === undefined) return [];
-	try {
-		return load(paths(ctx.home, space))?.flights ?? [];
-	} catch (error) {
-		if (!(error instanceof AirportError)) throw error;
-		return [];
-	}
-}
 
 export function flightOf(tower: Tower, id: string): Flight {
 	const flight = tower.flights.find(candidate => candidate.id === id);

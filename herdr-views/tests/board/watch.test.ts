@@ -89,6 +89,13 @@ test("a write while its run is going is read once more after it", async () => {
 	await settle();
 	expect(runs.toSorted()).toEqual([BOARD_READ]);
 });
+test("an empty watch folder (server mode) starts no file watcher", async () => {
+	watchers = [];
+	const board = Object.assign(Object.create(Board.prototype), { loading: false, again: false, quietUntil: 0, open: null, readSpace: null, scope: "tower", assignee: "", find: { value: () => "" }, watched: null });
+	board.watch({ watch: "", watchFile: "" }, cx);
+	await settle();
+	expect(watchers).toEqual([]);
+});
 
 test("the keeper runs airport open with each command's name unchanged, tower among them, and lists no names of its own", async () => {
 	const keeper = Object.assign(Object.create(Keeper.prototype), { kick: () => {} });

@@ -134,12 +134,12 @@ export async function main(
 			if (json) refuseInAgentShell(ctx);
 			const ticket = parseTicket(argv[1]);
 			if (ticket === undefined) throw new AirportError("ticket needs a ticket number");
-			io.out(json ? pageJson(ctx, ticket, optionOf(argv, "--space")) : await showTicket(ctx, ticket, io.columns));
+			io.out(json ? await pageJson(ctx, ticket, optionOf(argv, "--space")) : await showTicket(ctx, ticket, io.columns));
 		} else if (command === "board") {
 			refuseInSession(ctx);
 			refuseInAgentShell(ctx);
 			if (!argv[1]) throw new AirportError("board needs <space id>");
-			io.out(boardJson(ctx, argv[1], { scope: optionOf(argv, "--scope"), assignee: optionOf(argv, "--assignee"), label: optionOf(argv, "--label"), find: optionOf(argv, "--find") }));
+			io.out(await boardJson(ctx, argv[1], { scope: optionOf(argv, "--scope"), assignee: optionOf(argv, "--assignee"), label: optionOf(argv, "--label"), find: optionOf(argv, "--find") }));
 		} else if (command === "scratchpad") {
 			refuseAsAgent(ctx, "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own");
 			io.out(await showScratchpad(ctx, optionOf(argv, "--space", 1), argv.includes("--struck"), io.columns));
