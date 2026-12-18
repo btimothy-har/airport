@@ -48,8 +48,8 @@ describe("plans client", () => {
 			"act",
 			"POST",
 			"/api/v1/plans/15/act",
-			c => c.plans.act(15, { by: "pilot", act: { do: "start", id: "build" } }),
-			{ by: "pilot", act: { do: "start", id: "build" } },
+			c => c.plans.act(15, { by: "pilot", act: { op: "start", id: "build" } }),
+			{ by: "pilot", act: { op: "start", id: "build" } },
 		],
 	])("route %s sends expected request and throws NotImplementedError on 501", async (_name, method, pathWithQuery, call, expectedBody) => {
 		const home = mkHome();
