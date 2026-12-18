@@ -332,7 +332,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 	test("two towers in one place see each other's newly filed pilot tickets but not each other's done, blocked, or ready updates", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
+		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl-1b" });
 		const pilot1bOther = await mintToken(w.url, w.humanToken, {
 			role: "pilot",
@@ -344,7 +344,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await getNews(w.url, ctrl1b, "t1b")).status).toBe(200);
 
 		// Pilot of t1b files a ticket in shared place repo-t1 -> both towers hear the filing.
-		const filed = await mkTicket(w.url, pilot1bOther, { place_key: "repo-t1", place_label: "Repo T1", title: "Filed by t1b" });
+		const filed = await mkTicket(w.url, pilot1bOther, { place_key: "/work/repo-t1", place_label: "Repo T1", title: "Filed by t1b" });
 		const filedId = await firstUpdateId(w.url, w.ctrl1, filed.id);
 		expect((await postUpdate(w.url, ctrl1b, filed.id, { state: "ready", text: "promote" })).status).toBe(201);
 		expect((await postUpdate(w.url, pilot1bOther, filed.id, { state: "claimed", text: "claim" })).status).toBe(201);
@@ -364,7 +364,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 	test("release-all for a tower's pilot surfaces as news via controller or human token, while deliberate returns and other towers stay silent", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
+		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl-1b" });
 		const pilot1bOther = await mintToken(w.url, w.humanToken, {
 			role: "pilot",
@@ -379,7 +379,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const tCtrlRel = await mkTicket(w.url, w.ctrl1, { title: "Controller release-all" });
 		const tHumanRel = await mkTicket(w.url, w.ctrl1, { title: "Human release-all" });
 		const tSelf = await mkTicket(w.url, w.ctrl1, { title: "Controller self-claim and done return" });
-		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "repo-t1", place_label: "Repo T1", title: "Other tower pilot" });
+		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1", place_label: "Repo T1", title: "Other tower pilot" });
 		for (const t of [tCtrlRel, tHumanRel, tSelf, tOtherTower]) {
 			expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "promote" })).status).toBe(201);
 		}

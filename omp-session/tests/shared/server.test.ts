@@ -569,7 +569,7 @@ describe("omp-session server mode", () => {
 			// `airport flightplan resume` refuses a plan belonging to another tower.
 			await flight.server!.admin.agents.createTower({
 				id: "other-space",
-				place_key: ALPHA.key,
+				place_key: ALPHA.main,
 				place_path: ALPHA.main,
 				repo_label: ALPHA.label,
 			});

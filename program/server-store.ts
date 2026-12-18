@@ -153,7 +153,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			await admin.agents.createTower({
 				id: base.space,
 				place_key: placeKey,
-				place_path: base.folder,
+				place_path: placeOf(base).main,
 				repo_label: base.label,
 				controller_terminal_key: controllerName(base.space),
 			});
