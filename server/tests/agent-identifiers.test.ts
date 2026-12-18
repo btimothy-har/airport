@@ -90,7 +90,7 @@ async function mintRawToken(url: string, auth: Record<string, string>, body: Rec
 async function createTower(url: string, auth: Record<string, string>, id: string) {
 	const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
 		id,
-		place_key: `repo-${id}`,
+		place_key: `/work/repo-${id}`,
 		place_path: `/tmp/${id}`,
 	});
 	expect(res.status).toBe(201);
@@ -139,7 +139,7 @@ describe("tower registration identifiers", () => {
 			const { url, auth } = await startServer(mkHome());
 			const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
 				id: badId,
-				place_key: "repo-a",
+				place_key: "/work/repo-a",
 				place_path: "/tmp/a",
 			});
 			await expectError(res, 400, "bad_request");
@@ -150,7 +150,7 @@ describe("tower registration identifiers", () => {
 		const { url, auth } = await startServer(mkHome());
 		const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
 			id,
-			place_key: "repo-a",
+			place_key: "/work/repo-a",
 			place_path: "/tmp/a",
 		});
 		expect(res.status).toBe(201);
@@ -167,7 +167,7 @@ describe("tower registration identifiers", () => {
 		});
 		const res = await jsonReq("POST", `${url}/api/v1/towers`, bearer(pilotTok), {
 			id: "x@y",
-			place_key: "repo-a",
+			place_key: "/work/repo-a",
 			place_path: "/tmp/a",
 		});
 		await expectError(res, 403, "forbidden");
@@ -260,7 +260,7 @@ describe("token minting identifiers", () => {
 		const { url, auth } = await startServer(mkHome());
 		const towerRes = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
 			id: "human-demo",
-			place_key: "repo-a",
+			place_key: "/work/repo-a",
 			place_path: "/tmp/a",
 		});
 		expect(towerRes.status).toBe(201);

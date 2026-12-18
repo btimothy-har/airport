@@ -11,7 +11,8 @@ import {
 } from "../client/index.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
 import { asAirportError, fromFlight, toListedTicket, toPlan, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
-import { AirportError, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
+import { real } from "../core/host/run.ts";
+import { AirportError, type Paths, paths, type Repo, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
@@ -66,6 +67,15 @@ async function throwForStoppedDelivery(
 		throw new AirportError(STOPPED_SEND);
 	}
 	return mayHaveArrived();
+}
+
+/** The canonical folder `place_key` for a tower in server mode: the server's immutable key when loaded, else the real normalised `spaceFolder`. */
+export function serverPlaceKey(tower: Pick<Tower, "spaceFolder" | "placeKey">): string {
+	return tower.placeKey ?? path.resolve(real(tower.spaceFolder));
+}
+
+export function serverPlaceOf(tower: Pick<Tower, "spaceFolder" | "placeKey" | "label">): Pick<Repo, "key" | "label"> {
+	return { key: serverPlaceKey(tower), label: tower.label };
 }
 
 export function serverStore(config: ServerConfig, home: string, env: NodeJS.ProcessEnv): ProgramStore {
@@ -137,12 +147,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 	const ensureTowerExists = async (base: Tower): Promise<void> => {
 		const admin = adminClient();
-		const place = placeOf(base);
+		const placeKey = serverPlaceKey(base);
 		try {
 			await admin.agents.createTower({
 				id: base.space,
-				place_key: place.key,
-				place_path: place.main,
+				place_key: placeKey,
+				place_path: placeKey,
 				repo_label: base.label,
 				controller_terminal_key: controllerName(base.space),
 			});
@@ -198,7 +208,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				await adminClient().agents.updateTower(space, {
 					label: base.label,
 					folder: base.folder,
-					space_folder: base.spaceFolder,
+					space_folder: serverPlaceKey(base),
 					repo: base.repo ? { key: base.repo.key, label: base.repo.label, main: base.repo.main, folder: base.repo.folder ? true : undefined } : null,
 					controller,
 				});

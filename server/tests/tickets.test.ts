@@ -73,7 +73,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const sse = await openSse(w.url, w.ctrl1);
 		try {
 			const created = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
-				place_key: "repo-t1",
+				place_key: "/work/repo-t1",
 				place_label: "Repo T1",
 				title: "  Fix parser  ",
 				body: "  Details  ",
@@ -95,7 +95,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(ev.data as TicketCreatedEventData).toEqual({
 				ticket_id: 1,
 				state: "new",
-				place_key: "repo-t1",
+				place_key: "/work/repo-t1",
 			});
 
 			const view = await api<TicketView>(w.url, "/api/v1/tickets/1", "GET", bearer(w.ctrl1));
@@ -133,7 +133,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const w = await setupWorld();
 		const first = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			id: 42,
-			place_key: "repo-t1",
+			place_key: "/work/repo-t1",
 			place_label: "Repo T1",
 			title: "Imported",
 			body: "From old db",
@@ -143,7 +143,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		const dup = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			id: 42,
-			place_key: "repo-t1",
+			place_key: "/work/repo-t1",
 			place_label: "Repo T1",
 			title: "Duplicate",
 			body: "Body",
@@ -152,7 +152,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		const ctrlExplicit = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 			id: 43,
-			place_key: "repo-t1",
+			place_key: "/work/repo-t1",
 			place_label: "Repo T1",
 			title: "Forbidden id",
 			body: "Body",
@@ -161,7 +161,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		const zero = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			id: 0,
-			place_key: "repo-t1",
+			place_key: "/work/repo-t1",
 			place_label: "Repo T1",
 			title: "Zero",
 			body: "Body",
@@ -181,7 +181,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 	])("creating a ticket rejects %s with 400", async (_label, patch) => {
 		const w = await setupWorld();
 		const r = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
-			place_key: "repo-t1",
+			place_key: "/work/repo-t1",
 			place_label: "Repo T1",
 			title: "Valid title",
 			body: "Valid body",
@@ -199,7 +199,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(grandchild.parent).toBe(p1.id);
 
 		const otherPlace = await mkTicket(w.url, w.ctrl2, {
-			place_key: "repo-t2",
+			place_key: "/work/repo-t2",
 			place_label: "Repo T2",
 			title: "Other",
 		});
@@ -210,7 +210,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		for (const badParent of [otherPlace.id, closed.id, 9999]) {
 			const r = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
-				place_key: "repo-t1",
+				place_key: "/work/repo-t1",
 				place_label: "Repo T1",
 				title: "Bad parent",
 				body: "Body",
@@ -440,8 +440,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 	test("release-all rejects another tower whose ID shares a prefix and releases only its own holder", async () => {
 		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "a", "demo");
-		await mkTower(s.url, s.humanToken, "ab", "demo");
+		await mkTower(s.url, s.humanToken, "a", "/work/demo");
+		await mkTower(s.url, s.humanToken, "ab", "/work/demo");
 		const ctrlA = await mintToken(s.url, s.humanToken, {
 			role: "controller",
 			tower_id: "a",
@@ -460,8 +460,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			terminal_key: "p",
 		});
 
-		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "demo", place_label: "Demo", title: "Tower a work" });
-		const ticketAB = await mkTicket(s.url, ctrlA, { place_key: "demo", place_label: "Demo", title: "Tower ab work" });
+		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "/work/demo", place_label: "Demo", title: "Tower a work" });
+		const ticketAB = await mkTicket(s.url, ctrlA, { place_key: "/work/demo", place_label: "Demo", title: "Tower ab work" });
 		await postUpdate(s.url, ctrlA, ticketA.id, { state: "ready", text: "ready" });
 		await postUpdate(s.url, ctrlA, ticketAB.id, { state: "ready", text: "ready" });
 		await postUpdate(s.url, pilotA, ticketA.id, { state: "claimed", text: "claim a" });
@@ -505,13 +505,13 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 	test("places endpoint returns newest label overall and earliest label per filed_by", async () => {
 		const w = await setupWorld();
-		await mkTicket(w.url, w.humanToken, { place_key: "repo-t1", place_label: "Old Label", title: "A" });
-		await mkTicket(w.url, w.humanToken, { place_key: "repo-t1", place_label: "New Label", title: "B" });
-		await mkTicket(w.url, w.ctrl1, { place_key: "repo-t1", place_label: "Newest", title: "C" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t1", place_label: "Old Label", title: "A" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t1", place_label: "New Label", title: "B" });
+		await mkTicket(w.url, w.ctrl1, { place_key: "/work/repo-t1", place_label: "Newest", title: "C" });
 
 		const all = await api<TicketPlaceListResponse>(w.url, "/api/v1/tickets/places", "GET", bearer(w.humanToken));
 		expect(all.status).toBe(200);
-		expect(all.body.places).toEqual([{ key: "repo-t1", label: "Newest" }]);
+		expect(all.body.places).toEqual([{ key: "/work/repo-t1", label: "Newest" }]);
 
 		const byHuman = await api<TicketPlaceListResponse>(
 			w.url,
@@ -520,7 +520,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			bearer(w.humanToken),
 		);
 		expect(byHuman.status).toBe(200);
-		expect(byHuman.body.places).toEqual([{ key: "repo-t1", label: "Old Label" }]);
+		expect(byHuman.body.places).toEqual([{ key: "/work/repo-t1", label: "Old Label" }]);
 	});
 
 	test("lifecycle role matrix enforces 401 unauthenticated and 403 cross-tower / pilot restrictions", async () => {
@@ -548,7 +548,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
 					id: 99,
-					place_key: "repo-t1",
+					place_key: "/work/repo-t1",
 					place_label: "Repo T1",
 					title: "Pilot explicit id",
 					body: "No",
@@ -561,7 +561,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
-					place_key: "repo-t1",
+					place_key: "/work/repo-t1",
 					place_label: "Repo T1",
 					title: "Pilot own place",
 					body: "Allowed",
@@ -572,7 +572,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot2), {
-					place_key: "repo-t1",
+					place_key: "/work/repo-t1",
 					place_label: "Repo T1",
 					title: "Pilot cross-place",
 					body: "No",
@@ -582,7 +582,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
-					place_key: "repo-t1",
+					place_key: "/work/repo-t1",
 					place_label: "Repo T1",
 					title: "Controller files in another place",
 					body: "Allowed",
@@ -608,7 +608,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
-					place_key: "repo-t2",
+					place_key: "/work/repo-t2",
 					place_label: "Repo T2",
 					title: "Cross waits_for",
 					body: "Allowed",
@@ -622,7 +622,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const w = await setupWorld();
 		const fileTicket = async (title: string): Promise<Ticket> => {
 			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
-				place_key: "repo-t1",
+				place_key: "/work/repo-t1",
 				place_label: "Repo T1",
 				title,
 				body: "Body",
@@ -682,7 +682,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const w = await setupWorld();
 		const fileTicket = async (title: string): Promise<Ticket> => {
 			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
-				place_key: "repo-t1",
+				place_key: "/work/repo-t1",
 				place_label: "Repo T1",
 				title,
 				body: "body",
@@ -795,7 +795,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			(
 				await api(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
 					id: "t1b",
-					place_key: "repo-t1",
+					place_key: "/work/repo-t1",
 					place_label: "Repo T1",
 					place_path: "/tmp/t1b",
 				})

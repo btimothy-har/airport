@@ -5,6 +5,7 @@ import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
 import { FLIGHT_TEMPLATE } from "../../core/host/templates.ts";
 import { type Tower, AirportError, type Effort, type Flight, type Paths, tryLock } from "../../core/store/store.ts";
 import { type Launch, flightCharter, flightRole } from "../../core/format/text.ts";
+import { serverPlaceKey } from "../server-store.ts";
 import { ADMIN_TOKEN_FILE_ENV, type ProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../store.ts";
 import { endTerminal, isMain, othersInWorktree } from "./flight-state.ts";
 
@@ -105,7 +106,7 @@ export async function launchFlight(
 			...(nested ? ["--parent", controller.terminal] : []),
 			"--name", name, "--cwd", launch.worktree ?? launch.main, "--label", `flight=${flight.id}`,
 			"--", ctx.shell, "-lic", line, "flight", flightCharter(flight, launch), flight.id, path.join(ctx.install, "omp-session", "flight", "flight.yml"),
-			ctx.home, tower.space, path.join(ctx.install, "omp-session", "shared", "extension.ts"), flight.repo.key, flight.repo.label, flight.repo.main, rolePath, flight.title,
+			ctx.home, tower.space, path.join(ctx.install, "omp-session", "shared", "extension.ts"), store.mode === "server" ? serverPlaceKey(tower) : flight.repo.key, store.mode === "server" ? tower.label : flight.repo.label, flight.repo.main, rolePath, flight.title,
 			...serverArgs,
 		]),
 	);

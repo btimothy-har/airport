@@ -133,7 +133,7 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		const created = await flight.server!.admin.tickets.create({
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_label: ALPHA.label,
 			title: "SecretFlightBlockedTitle",
 			body: "body",
@@ -149,7 +149,7 @@ describe("omp-session server mode", () => {
 	});
 
 	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.key, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
+		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.main, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
 		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
 		expect(await flight.run("report", REPORT)).toEqual(refused("cannot list tickets for another place"));
 		expect(flight.ghCalls()).toEqual([]);
@@ -198,7 +198,7 @@ describe("omp-session server mode", () => {
 		const flight = await boot({ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 		await flight.server!.admin.agents.createTower({
 			id: SPACE,
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
 		});
@@ -476,6 +476,19 @@ describe("omp-session server mode", () => {
 		);
 	});
 
+	test("controller ticket file in server mode uses the tower's folder place_key rather than repo.key", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		const tower = await controller.server!.admin.agents.getTower(SPACE);
+		expect(tower.place_key).toBe(ALPHA.main);
+		expect(tower.repo).toMatchObject({ key: ALPHA.key, label: ALPHA.label, main: ALPHA.main });
+
+		expect(await controller.run("ticket", { op: "file", title: "Folder place key", text: "body" })).toEqual({
+			text: "filed #1",
+		});
+		const created = await controller.server!.admin.tickets.get(1);
+		expect(created.ticket.place_key).toBe(ALPHA.main);
+	});
+
 	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
@@ -488,7 +501,7 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		await controller.server!.admin.tickets.create({
-			place_key: BRAVO.key,
+			place_key: BRAVO.main,
 			place_label: BRAVO.label,
 			title: "Bravo task",
 			body: "Other repo",
@@ -517,8 +530,8 @@ describe("omp-session server mode", () => {
 		expect(readyList.isError).toBeUndefined();
 		expect(readyList.text.indexOf("#5 [ready] Second task")).toBeLessThan(readyList.text.indexOf("#4 [ready] First task"));
 		expect(readyList.text.indexOf("#4 [ready] First task")).toBeLessThan(readyList.text.indexOf("#3 [ready] Earlier ready"));
-		// Multi-place labelsInUse merges open counts across ALPHA (#2) and BRAVO (#1).
-		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 2 open\)/);
+		// Server-mode list scopes to the tower's own place_key, excluding another place's ticket even when a flight names it.
+		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 1 open\)/);
 
 		expect(await controller.run("ticket", { op: "under", tickets: [5], parent: 2 })).toEqual({ text: "#5 is under #2" });
 		expect((await controller.run("ticket", { op: "read", ticket: 5 })).text).toContain("under #2: Parent epic");
@@ -636,7 +649,7 @@ describe("omp-session server mode", () => {
 		await controller.run("ticket", { op: "file", title: "Two", text: "b" });
 		await controller.run("ticket", { op: "file", title: "Child of one", text: "c", parent: 1 });
 		const bravo = await controller.server!.admin.tickets.create({
-			place_key: BRAVO.key,
+			place_key: BRAVO.main,
 			place_label: BRAVO.label,
 			title: "Bravo ticket",
 			body: "elsewhere",
@@ -687,7 +700,7 @@ describe("omp-session server mode", () => {
 
 	function statusJson(condition?: string, planHolds?: number, listed = true): string {
 		return JSON.stringify({
-			repos: [{ key: ALPHA.key, label: ALPHA.label }],
+			repos: [{ key: ALPHA.main, label: ALPHA.label }],
 			flights: listed
 				? [{ id: "a", title: "Build board", terminal: "t7", session: "live", ...(condition ? { condition } : {}), ...(planHolds !== undefined ? { planHolds } : {}) }]
 				: [],
@@ -806,7 +819,7 @@ describe("omp-session server mode", () => {
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 		await controller.server!.admin.agents.createTower({
 			id: "sp2",
-			place_key: ALPHA.key,
+			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
 		});

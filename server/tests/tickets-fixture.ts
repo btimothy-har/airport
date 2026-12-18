@@ -34,7 +34,7 @@ export async function mintToken(url: string, adminTok: string, body: Record<stri
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
 
-export async function mkTower(url: string, tok: string, id: string, placeKey = `repo-${id}`) {
+export async function mkTower(url: string, tok: string, id: string, placeKey = `/work/repo-${id}`) {
 	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), {
 		id,
 		place_key: placeKey,
@@ -45,7 +45,7 @@ export async function mkTower(url: string, tok: string, id: string, placeKey = `
 
 export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
-		place_key: "repo-t1",
+		place_key: "/work/repo-t1",
 		place_label: "Repo T1",
 		title: "Work item",
 		body: "Details",
@@ -115,8 +115,8 @@ export function createTicketHarness(prefix: string) {
 
 	async function setupWorld() {
 		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "t1", "repo-t1");
-		await mkTower(s.url, s.humanToken, "t2", "repo-t2");
+		await mkTower(s.url, s.humanToken, "t1", "/work/repo-t1");
+		await mkTower(s.url, s.humanToken, "t2", "/work/repo-t2");
 		const ctrl1 = await mintToken(s.url, s.humanToken, {
 			role: "controller",
 			tower_id: "t1",

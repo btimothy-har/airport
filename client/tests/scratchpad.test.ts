@@ -11,8 +11,8 @@ describe("scratchpad client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
-		await human.agents.createTower({ id: "t2", place_key: "repo-t1", place_path: "/tmp/t1" });
+		await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		await human.agents.createTower({ id: "t2", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 		const db = new Database(path.join(home, "airport.db"));
 		db.query("UPDATE towers SET taken_from = ? WHERE id = ?").run("t1", "t2");
 		db.close();
@@ -64,7 +64,7 @@ describe("scratchpad client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/tmp/t1" });
+		await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 
 		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });

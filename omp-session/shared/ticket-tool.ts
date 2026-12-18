@@ -2,7 +2,8 @@
  * The `ticket` tool, both roles': what each role may do, the operations on the ticket store, and the tool's description.
  */
 import * as os from "node:os";
-import { repoFor, repoPath, spawnRun } from "../../core/host/run.ts";
+import * as path from "node:path";
+import { real, repoFor, repoPath, spawnRun } from "../../core/host/run.ts";
 import { AirportError, type Repo, placeOf, reposOf } from "../../core/store/store.ts";
 import { MAX_LABEL_LENGTH, MAX_LABELS } from "../../core/store/tickets/labels.ts";
 import { CLOSE_REASONS, type CloseReason, LABEL_COLOURS, type LabelColour, OPEN_STATES, TicketError, type TicketState } from "../../core/store/tickets/types.ts";
@@ -85,15 +86,23 @@ export function registerTicketTool(s: AirportSession): void {
 		// The controller's `read` needs no tower; `list` and `file` are about its own tower's places; `ready`, `note` and
 		// `close` take any ticket by number (also one filed in a place that has no flight yet).
 		const own = controller && op !== "read" ? await needTower() : undefined;
-		let named: Repo | undefined;
+		let named: Pick<Repo, "key" | "label"> | undefined;
 		if (own && repo && (op === "list" || op === "file")) {
-			named = await repoFor(repoPath(repo, own.folder, os.homedir()), spawnRun, os.homedir());
-			if (!named) throw new AirportError(`${repo} names no folder, or a bare repository`);
+			const dir = repoPath(repo, own.folder, os.homedir());
+			const found = await repoFor(dir, spawnRun, os.homedir());
+			if (!found) throw new AirportError(`${repo} names no folder, or a bare repository`);
+			named = own.placeKey ? { key: path.resolve(real(dir)), label: found.label } : found;
 		}
 		const now = Date.now();
 		switch (op) {
 			case "list": {
-				const repos = own ? (named ? [named] : reposOf(own, await store.placesFiledBy(space, self))).map(found => found.key) : [value("AIRPORT_REPO")];
+				const repos = own
+					? named
+						? [named.key]
+						: own.placeKey
+							? [...new Set([own.placeKey, ...(await store.placesFiledBy(space, self)).map(found => found.key)])]
+							: reposOf(own, await store.placesFiledBy(space, self)).map(found => found.key)
+					: [value("AIRPORT_REPO")];
 				const found = await store.listTickets(space, repos, state ? [state] : [...OPEN_STATES, "blocked"]);
 				const inUse = await store.labelsInUse(space, repos);
 				if (found.length === 0 && inUse.length === 0) return "No tickets.";
@@ -113,7 +122,7 @@ export function registerTicketTool(s: AirportSession): void {
 			case "read":
 				return ticketText(await store.getTicket(space, ticket), self, await holderLabeller());
 			case "file": {
-				const target: Pick<Repo, "key" | "label"> = own ? (named ?? placeOf(own)) : { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
+				const target: Pick<Repo, "key" | "label"> = own ? (named ?? (own.placeKey ? { key: own.placeKey, label: own.label } : placeOf(own))) : { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
 				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels }, now);
 				const shown = await store.getTicket(space, filed.id);
 				// A label is agents' text, shown only below `list`'s and `read`'s marking line: the reply counts them.

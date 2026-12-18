@@ -327,7 +327,7 @@ describe("server sign-in tokens and role auth", () => {
 				await fetch(`${url}/api/v1/towers`, {
 					method: "POST",
 					headers: { ...bearer(pilotTok), "content-type": "application/json" },
-					body: JSON.stringify({ id: "t1", place_key: "r", place_path: "/tmp/r" }),
+					body: JSON.stringify({ id: "t1", place_key: "/work/r", place_path: "/tmp/r" }),
 				})
 			).status,
 		).toBe(403);
@@ -346,7 +346,7 @@ describe("server sign-in tokens and role auth", () => {
 			const created = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ id, place_key: `r-${id}`, place_path: `/tmp/${id}` }),
+				body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/tmp/${id}` }),
 			});
 			expect(created.status).toBe(201);
 		}

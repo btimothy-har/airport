@@ -2,8 +2,9 @@ import { MAX_MESSAGE_LENGTH } from "../../core/store/tickets/limits.ts";
 import { flightOfSession, mayTake, terminalOfSession, sessionName, sessionPrefix } from "../../core/store/tickets/names.ts";
 import { type TicketState } from "../../core/store/tickets/types.ts";
 import { type Context, type Live, liveTerminals } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Flight, placeOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { CONTROLLER_SENDER, unfitSender, unfitText } from "../../core/format/text.ts";
+import { serverPlaceOf } from "../server-store.ts";
 import { DELIVERY_POLL_MS, type ProgramStore, STOPPED_SEND } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOf, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 
@@ -84,7 +85,7 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	if (isMain(flight, row.worktree)) throw new AirportError(`flight ${id} got no worktree: start it again`);
 	const { repo, state, holder: heldBy, log } = await store.getTicket(tower.space, ticket);
 	let holder = heldBy;
-	const expectedPlace = store.mode === "server" ? placeOf(tower).key : flight.repo.key;
+	const expectedPlace = store.mode === "server" ? serverPlaceOf(tower).key : flight.repo.key;
 	if (repo !== expectedPlace) throw new AirportError(`ticket #${ticket} is in another place`);
 	if (state === "new") throw new AirportError(`ticket #${ticket} is new: promote it with \`ticket ready\` first`);
 	if (state === "closed") throw new AirportError(`ticket #${ticket} is closed`);

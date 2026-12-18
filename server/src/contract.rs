@@ -224,7 +224,7 @@ mod tests {
                 EventType::TowerCreated,
                 ServerEventData::TowerCreated(Tower {
                     id: "t1".into(),
-                    place_key: "repo".into(),
+                    place_key: "/tmp/repo".into(),
                     place_path: "/tmp/repo".into(),
                     repo_label: None,
                     controller_terminal_key: None,
@@ -291,7 +291,7 @@ mod tests {
                 ServerEventData::TicketCreated(TicketCreatedEventData {
                     ticket_id: 10,
                     state: TicketState::New,
-                    place_key: "repo".into(),
+                    place_key: "/tmp/repo".into(),
                 }),
             ),
             (

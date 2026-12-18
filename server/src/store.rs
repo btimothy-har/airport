@@ -259,13 +259,14 @@ impl Store {
         crate::identifiers::validate_tower_identifier("tower id", &req.id)
             .map_err(StoreError::BadRequest)?;
         let id = req.id.trim().to_string();
-        let place_key = req.place_key.trim().to_string();
         let place_path = req.place_path.trim().to_string();
-        if id.is_empty() || place_key.is_empty() || place_path.is_empty() {
+        if id.is_empty() || place_path.is_empty() {
             return Err(StoreError::BadRequest(
                 "id, place_key, and place_path must be non-empty".into(),
             ));
         }
+        let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
+            .map_err(StoreError::BadRequest)?;
         let at = now_ms();
         let tower = Tower {
             id,

@@ -391,7 +391,7 @@ export async function boot(
 		if (shouldCreate) {
 			await admin.agents.createTower({
 				id: space,
-				place_key: ALPHA.key,
+				place_key: ALPHA.main,
 				place_path: ALPHA.main,
 				repo_label: ALPHA.label,
 			});
@@ -427,7 +427,15 @@ export async function boot(
 	const hooks: Hooks = { calls: [], override: {} };
 	ticketHooks.set(file, hooks);
 	const saved = ENV_NAMES.map(name => [name, process.env[name]] as const);
-	const vars: Record<string, string | undefined> = { AIRPORT_HOME: home, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, OMPCODE: "1", ...serverVars, ...env };
+	const vars: Record<string, string | undefined> = {
+		AIRPORT_HOME: home,
+		HOME: userHome,
+		PATH: `${bin}:${process.env.PATH}`,
+		OMPCODE: "1",
+		...serverVars,
+		...env,
+		...(server && env.AIRPORT_ROLE === "flight" && env.AIRPORT_REPO === ALPHA.key ? { AIRPORT_REPO: ALPHA.main } : {}),
+	};
 	for (const name of ENV_NAMES) {
 		if (vars[name] === undefined) delete process.env[name];
 		else process.env[name] = vars[name];

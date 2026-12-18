@@ -115,8 +115,8 @@ interface Places { towerRepos: RepoLabel[]; ticketRepos: RepoLabel[] }
 
 const FOLDER_PREFIX = folderKey("");
 
-// A repository's key is its git common dir, `<main checkout>/.git`, shown as the folder that holds the checkout; a folder place's key is `folder:<folder>`, shown as the folder.
-const folderOf = (key: string): string => (key.startsWith(FOLDER_PREFIX) ? key.slice(FOLDER_PREFIX.length) : path.dirname(path.dirname(key)));
+// A repository's legacy key is `<main checkout>/.git`, a legacy folder place's key is `folder:<folder>`, and a server place's key is the folder itself.
+const folderOf = (key: string): string => (key.startsWith(FOLDER_PREFIX) ? key.slice(FOLDER_PREFIX.length) : key.endsWith("/.git") ? path.dirname(path.dirname(key)) : key);
 
 /** `repo` as it shows among `repos`: a label that another repository has too is followed by the folder holding the main checkout, so the rows differ. */
 const labelAmong = ({ key, label }: RepoLabel, repos: RepoLabel[]): RepoLabel => ({ key, label: repos.some(other => other.key !== key && other.label === label) ? `${label} (${folderOf(key)})` : label });

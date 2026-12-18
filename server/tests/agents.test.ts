@@ -77,7 +77,7 @@ async function createTower(url: string, auth: Record<string, string>, id: string
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ id, place_key: `repo-${id}`, place_path: `/tmp/${id}` }),
+		body: JSON.stringify({ id, place_key: `/work/repo-${id}`, place_path: `/tmp/${id}` }),
 	});
 	expect(res.status).toBe(201);
 }
@@ -751,7 +751,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(tower.space_folder).toBe("/tmp/space-t1");
 		expect(tower.repo).toEqual(repoRef);
 		// place_key stays immutable from creation; repo_label and place_path reflect merged repo deterministically.
-		expect(tower.place_key).toBe("repo-t1");
+		expect(tower.place_key).toBe("/work/repo-t1");
 		expect(tower.repo_label).toBe("repo-main");
 		expect(tower.place_path).toBe("/tmp/repo-main");
 		const flightsAfter = await fetch(`${second.url}/api/v1/towers/t1/flights`, { headers: second.auth });
@@ -764,10 +764,10 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const { url, auth } = first;
 		// Create three towers for the same place_key and one tower for a different place_key.
 		for (const [id, place_key] of [
-			["t1", "repo-shared"],
-			["t2", "repo-shared"],
-			["t2b", "repo-shared"],
-			["t3", "repo-other"],
+			["t1", "/work/repo-shared"],
+			["t2", "/work/repo-shared"],
+			["t2b", "/work/repo-shared"],
+			["t3", "/work/repo-other"],
 		]) {
 			const res = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
@@ -1023,7 +1023,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(res.status).toBe(200);
 		expect((await res.json()) as ScrubContextResponse).toEqual({
 			reports_enabled: true,
-			place_paths: ["/tmp/repo-a", "/tmp/folder-t1", "/tmp/space-t1", "/tmp/repo-b"],
+			place_paths: ["/work/repo-t1", "/tmp/repo-a", "/tmp/folder-t1", "/tmp/space-t1", "/tmp/repo-b"],
 			worktrees: ["/tmp/wt/falcon-10", "/tmp/wt/heron-20", "/tmp/wt/extra"],
 			flight_titles: ["Secret Flight Title", "Second Flight"],
 			ticket_titles: [],
@@ -1035,9 +1035,9 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const home = mkHome();
 		const { url, auth: humanAuth } = await startServer(home);
 		for (const [id, place_key] of [
-			["t1", "repo-same"],
-			["t1-old", "repo-same"],
-			["t2", "repo-other"],
+			["t1", "/work/repo-same"],
+			["t1-old", "/work/repo-same"],
+			["t2", "/work/repo-other"],
 		]) {
 			const res = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",

@@ -541,6 +541,11 @@ pub fn get_scrub_context(
 
         let mut place_paths = Vec::new();
         let mut seen_paths = HashSet::new();
+        push_unique(
+            &mut place_paths,
+            &mut seen_paths,
+            Some(tower.place_key.clone()),
+        );
         push_unique(&mut place_paths, &mut seen_paths, Some(tower.place_path));
         push_unique(&mut place_paths, &mut seen_paths, tower.folder);
         push_unique(&mut place_paths, &mut seen_paths, tower.space_folder);

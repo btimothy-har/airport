@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type Context, type Live, hcJson, liveTerminals } from "../../core/host/run.ts";
 import { AirportError, type Paths, type Tower } from "../../core/store/store.ts";
+import { serverPlaceKey } from "../server-store.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 import type { AppSpace } from "./types.ts";
 
@@ -26,8 +27,10 @@ export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed:
 	try {
 		const candidates = (await store.listTowers())
 			.flatMap(({ paths: from, tower }) => {
+				if (!tower) return [];
 				const id = path.basename(from.dir);
-				return tower && (begun ? id === begun : tower.folder === base.folder) && !listed.has(id) ? [{ id, from, tower }] : [];
+				const samePlace = store.mode === "server" ? serverPlaceKey(tower) === serverPlaceKey(base) : tower.folder === base.folder;
+				return (begun ? id === begun : samePlace) && !listed.has(id) ? [{ id, from, tower }] : [];
 			})
 			.sort((a, b) => named(b.id) - named(a.id) || rank(b.tower) - rank(a.tower) || (b.tower.controller?.since ?? 0) - (a.tower.controller?.since ?? 0));
 		let live: Live | undefined;

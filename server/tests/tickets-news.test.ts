@@ -27,7 +27,7 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 		id: flightId,
 		title: `Work ${flightId}`,
 		charter: `Charter ${flightId}`,
-		repo: { key: repoKey, label: repoKey, main: `/tmp/${repoKey}`, folder: null },
+		repo: { key: repoKey, label: repoKey, main: repoKey, folder: null },
 		effort: "med",
 		terminal: `term-${flightId}`,
 		launched: 1700000000000,
@@ -38,21 +38,21 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 
 async function setupNewsHistory() {
 	const w = await setupWorld();
-	await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
-	await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "repo-t2");
+	await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
+	await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "/work/repo-t2");
 	// Legacy history includes away tickets written by this tower and an update on a since-closed ticket.
 	const db = new Database(path.join(w.home, "airport.db"));
 	try {
 		db.exec(`
 			WITH history(id, place_key, title, state, filed_by) AS (VALUES
-				(1, 'repo-t1', 'Pilot filing', 'claimed', 't1b/fb@termb'),
-				(2, 'repo-t1', 'Other pilot reports', 'ready', 'human'),
-				(3, 'repo-t1', 'Same-state done', 'done', 'human'),
-				(4, 'repo-t1', 'Workspace gone at home', 'ready', 'human'),
-				(5, 'repo-t2', 'Done away', 'done', 'controller:t1'),
-				(6, 'repo-t2', 'Workspace gone away', 'ready', 'controller:t1'),
-				(7, 'repo-t1', 'Human filing', 'new', 'human'),
-				(8, 'repo-t1', 'Closed after done', 'closed', 'human')
+				(1, '/work/repo-t1', 'Pilot filing', 'claimed', 't1b/fb@termb'),
+				(2, '/work/repo-t1', 'Other pilot reports', 'ready', 'human'),
+				(3, '/work/repo-t1', 'Same-state done', 'done', 'human'),
+				(4, '/work/repo-t1', 'Workspace gone at home', 'ready', 'human'),
+				(5, '/work/repo-t2', 'Done away', 'done', 'controller:t1'),
+				(6, '/work/repo-t2', 'Workspace gone away', 'ready', 'controller:t1'),
+				(7, '/work/repo-t1', 'Human filing', 'new', 'human'),
+				(8, '/work/repo-t1', 'Closed after done', 'closed', 'human')
 			)
 			INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
 			SELECT id, place_key, place_key, title, 'Details', state, filed_by, 0, 0 FROM history;
@@ -112,7 +112,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 	test("controllers of prefix-sharing towers hear only updates in their own place", async () => {
 		const { url, humanToken } = await startServer();
 		const holders: { tower: string; controller: string; pilot: string; ticketId: number }[] = [];
-		for (const [tower, place] of [["a", "demo-a"], ["ab", "demo-ab"]] as const) {
+		for (const [tower, place] of [["a", "/work/demo-a"], ["ab", "/work/demo-ab"]] as const) {
 			await mkTower(url, humanToken, tower, place);
 			const controller = await mintToken(url, humanToken, { role: "controller", tower_id: tower, terminal_key: "c" });
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id: tower, flight_id: "f1", terminal_key: "p" });
@@ -140,10 +140,10 @@ describe("controller news and scrub context HTTP behaviour", () => {
 	const homeUpdates = [11, 12, 13, 14, 15, 16];
 	test.each([
 		["omitted", undefined, homeUpdates],
-		["home", "repo-t1", homeUpdates],
+		["home", "/work/repo-t1", homeUpdates],
 		["empty", "", homeUpdates],
 		["whitespace", " ", homeUpdates],
-		["away", "repo-t2", []],
+		["away", "/work/repo-t2", []],
 	] as const)("news returns only eligible home updates with place filter %s", async (_label, place, expected) => {
 		const w = await setupNewsHistory();
 		const news = await getNews(w.url, w.ctrl1, "t1", place);
@@ -156,7 +156,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 	test("a flight repository and controller filing history do not bring in away pilot filings", async () => {
 		const w = await setupNewsHistory();
 		expect((await markRead(w.url, w.ctrl1, { cursor: 23 })).status).toBe(204);
-		await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "Away filing" });
+		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Away filing" });
 		const news = await getNews(w.url, w.ctrl1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates).toEqual([]);
@@ -178,7 +178,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 	test("seeding sets first pull and explicit start_news to newest update id while repeated start leaves initialized cursor alone", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t3", "repo-t1");
+		await mkTower(w.url, w.humanToken, "t3", "/work/repo-t1");
 		const ctrl3 = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
 
 		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
@@ -190,7 +190,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		});
 
 		// Create eligible historical news for both t2 (repo-t2) and t3 (repo-t1) before either initializes.
-		await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "History t2" });
+		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "History t2" });
 		const histT3 = await mkTicket(w.url, w.pilot1a, { title: "History t3" });
 		const histCursor = await firstUpdateId(w.url, w.ctrl1, histT3.id);
 
@@ -222,7 +222,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			conditions: [],
 		});
 		// Further eligible updates arrive; t2 sees only post-seed news, and repeated start_news leaves t3's cursor alone.
-		const t2After = await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "After seed" });
+		const t2After = await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "After seed" });
 		const t2AfterId = await firstUpdateId(w.url, w.ctrl2, t2After.id);
 		const t3After = await mkTicket(w.url, w.pilot1a, { title: "After start" });
 		const t3AfterId = await firstUpdateId(w.url, w.ctrl1, t3After.id);
@@ -289,9 +289,9 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		["no open home tickets", []],
 	] as const)("scrub lists only open home titles in ticket-ID order with %s", async (_label, expected) => {
 		const w = await setupWorld();
-		await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "repo-flight");
-		await mkTicket(w.url, w.humanToken, { place_key: "repo-flight", place_label: "Flight", title: "Flight repository ticket" });
-		const away = await mkTicket(w.url, w.humanToken, { place_key: "repo-t2", place_label: "Repo T2", title: "Historical controller filing" });
+		await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "/work/repo-flight");
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-flight", place_label: "Flight", title: "Flight repository ticket" });
+		const away = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Historical controller filing" });
 		const db = new Database(path.join(w.home, "airport.db"));
 		try {
 			db.query("UPDATE tickets SET filed_by = ?1 WHERE id = ?2").run("controller:t1", away.id);

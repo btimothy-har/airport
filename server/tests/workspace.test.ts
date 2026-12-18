@@ -75,7 +75,7 @@ async function mintToken(url: string, adminTok: string, body: Record<string, unk
 }
 
 async function mkTower(url: string, tok: string, id: string) {
-	expect((await api(url, "/api/v1/towers", "POST", bearer(tok), { id, place_key: `r-${id}`, place_path: `/tmp/${id}` })).status).toBe(201);
+	expect((await api(url, "/api/v1/towers", "POST", bearer(tok), { id, place_key: `/work/r-${id}`, place_path: `/tmp/${id}` })).status).toBe(201);
 }
 
 async function mkChan(url: string, t: string, tok: string, body: Record<string, unknown>) {

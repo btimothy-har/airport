@@ -123,7 +123,7 @@ async function seedTower(
 	const { res } = await postJson(url, "/api/v1/towers", human, {
 		id,
 		place_key: placeKey,
-		place_path: `/tmp/${placeKey}`,
+		place_path: placeKey,
 	});
 	expect(res.status).toBe(201);
 	if (takenFrom !== undefined) {
@@ -582,13 +582,13 @@ describe("scratchpad HTTP API", () => {
 
 	test("take-up enforces same place_key and taken_from, moves entries preserving state, and refuses non-empty destination", async () => {
 		const { home, url, human, ctrl1, ctrl2, ctrl3 } = await setupWorld();
-		await seedTower(url, home, human, "t1", "place-a");
-		await seedTower(url, home, human, "t2", "place-a", "t1");
-		await seedTower(url, home, human, "t3", "place-a", "t2");
-		await seedTower(url, home, human, "t-other-place", "place-b", "t1");
-		await seedTower(url, home, human, "t-no-record", "place-a");
-		await seedTower(url, home, human, "t-empty", "place-c");
-		await seedTower(url, home, human, "t4", "place-c", "t-empty");
+		await seedTower(url, home, human, "t1", "/work/place-a");
+		await seedTower(url, home, human, "t2", "/work/place-a", "t1");
+		await seedTower(url, home, human, "t3", "/work/place-a", "t2");
+		await seedTower(url, home, human, "t-other-place", "/work/place-b", "t1");
+		await seedTower(url, home, human, "t-no-record", "/work/place-a");
+		await seedTower(url, home, human, "t-empty", "/work/place-c");
+		await seedTower(url, home, human, "t4", "/work/place-c", "t-empty");
 
 		const [ctrlOtherPlace, ctrlNoRecord, ctrl4] = await Promise.all([
 			mintRole(url, human, { role: "controller", tower_id: "t-other-place", flight_id: null, terminal_key: "controller:t-other-place" }),

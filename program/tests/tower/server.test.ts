@@ -104,6 +104,35 @@ describe("program/tower server mode", () => {
 		expect(pad.entries.map(e => e.text)).toEqual(["keep this note across workspace ids"]);
 	});
 
+	test("takeUpEarlier in server mode does not take up an unlisted earlier tower from a sibling nested folder of the same git repository", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const pkgA = path.join(f.repo, "packages", "a");
+		const pkgB = path.join(f.repo, "packages", "b");
+		fs.mkdirSync(pkgA, { recursive: true });
+		fs.mkdirSync(pkgB, { recursive: true });
+		showSpace(f, "sp-a", pkgA);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const spAToken = path.join(paths(f.state, "sp-a").dir, "controller.token");
+		const ctrlA = createClient({ baseUrl: srv.url, tokenFile: spAToken });
+		await ctrlA.scratchpad.create("sp-a", { text: "note from package a", standing_rule: false });
+
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		showSpace(f, "sp-b", pkgB);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const spBTower = await admin.agents.getTower("sp-b");
+		expect(spBTower.place_key).toBe(pkgB);
+		expect(spBTower.taken_from).toBeNull();
+		const spBToken = path.join(paths(f.state, "sp-b").dir, "controller.token");
+		const padB = await createClient({ baseUrl: srv.url, tokenFile: spBToken }).scratchpad.list("sp-b");
+		expect(padB.entries).toEqual([]);
+		expect((await ctrlA.scratchpad.list("sp-a")).entries.map(e => e.text)).toEqual(["note from package a"]);
+	});
+
 	test("sessionsOnOldFiles and tick operate against server towers without local store.json or airport.db", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
@@ -181,7 +210,7 @@ describe("program/tower server mode", () => {
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		await admin.agents.createTower({
 			id: "sp-old",
-			place_key: `${f.repo}/.git`,
+			place_key: f.repo,
 			place_path: f.repo,
 			repo_label: "alpha",
 			controller_terminal_key: "controller:sp-old",
@@ -208,7 +237,7 @@ describe("program/tower server mode", () => {
 		const ctx3 = serverCtx(f3.ctx, srv);
 		await admin.agents.createTower({
 			id: "sp-src3",
-			place_key: `${f3.repo}/.git`,
+			place_key: f3.repo,
 			place_path: f3.repo,
 			repo_label: "gamma",
 			controller_terminal_key: "controller:sp-src3",
@@ -249,7 +278,7 @@ describe("program/tower server mode", () => {
 		const ctx4 = serverCtx(f4.ctx, srv);
 		await admin.agents.createTower({
 			id: "sp-src4",
-			place_key: `${f4.repo}/.git`,
+			place_key: f4.repo,
 			place_path: f4.repo,
 			repo_label: "delta",
 			controller_terminal_key: "controller:sp-src4",

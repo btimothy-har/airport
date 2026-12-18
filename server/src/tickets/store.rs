@@ -551,7 +551,8 @@ pub fn create_ticket(
             crate::scratchpad::store::MAX_IMPORT_ID
         )));
     }
-    let place_key = validate_non_empty(&req.place_key, "place_key")?;
+    let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
+        .map_err(StoreError::BadRequest)?;
     let place_label = validate_non_empty(&req.place_label, "place_label")?;
     check_place_access(caller, &place_key)?;
     let title = validate_title(&req.title)?;

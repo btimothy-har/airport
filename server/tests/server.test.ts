@@ -70,7 +70,7 @@ async function createTower(url: string, auth: Record<string, string>, id: string
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ id, place_key: `repo-${id}`, place_path: `/tmp/${id}` }),
+		body: JSON.stringify({ id, place_key: `/work/repo-${id}`, place_path: `/tmp/${id}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;
@@ -251,13 +251,13 @@ describe("airport HTTP server", () => {
 		const dup = await fetch(`${first.url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...first.auth, "content-type": "application/json" },
-			body: JSON.stringify({ id: "tower-1", place_key: "repo-a", place_path: "/tmp/a" }),
+			body: JSON.stringify({ id: "tower-1", place_key: "/work/repo-a", place_path: "/tmp/a" }),
 		});
 		expect(dup.status).toBe(409);
 		expect(((await dup.json()) as ErrorResponse).error).toBe("conflict");
 
 		for (const [body, contentType] of [
-			[JSON.stringify({ id: "   ", place_key: "repo-a", place_path: "/tmp/a" }), "application/json"],
+			[JSON.stringify({ id: "   ", place_key: "/work/repo-a", place_path: "/tmp/a" }), "application/json"],
 			[JSON.stringify({ id: "tower-missing-fields" }), "application/json"],
 			["not json", "text/plain"],
 		]) {
