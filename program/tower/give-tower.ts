@@ -5,7 +5,7 @@ import { AirportError, load, paths, stores } from "../../core/store/store.ts";
 import { controllerFolder } from "./controller-command.ts";
 import { earlierTowerOf } from "./take-up.ts";
 import { withTickLock } from "./tick-lock.ts";
-import { ensureController, ensureTowerPanes, freshSpace, INBOX_MOD, towerTab } from "./tower-tab.ts";
+import { ensureController, ensureTowerPanes, freshSpace, towerTab } from "./tower-tab.ts";
 import type { AppSpace } from "./types.ts";
 
 const PLAIN_TAB = "omp";
@@ -42,7 +42,7 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 		if (!tower || !controller) return;
 		// The tower tab is made without showing it, so the workspace shown is as it was. The tower was asked for: show it.
 		if (outcome !== "created" && restore) {
-			await ensureTowerPanes(ctx, p, tower, controller, space, { shell: "always", focus: "controller" });
+			await ensureTowerPanes(ctx, controller, space, "controller");
 			return;
 		}
 		const shown = outcome === "created" ? await freshSpace(ctx, space.id) : space;
@@ -50,23 +50,4 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 		await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);
 	});
 	return plain === undefined ? undefined : `${plainPlaceText(ctx.userHome, plain)} A plain omp session is open there.`;
-}
-
-/** Shows the tower tab's inbox pane and gives it the keyboard, making what is missing of the tower's panes. A workspace with no tower, or whose tower tab is closed, is for `open tower`. */
-export async function openInboxPane(ctx: Context): Promise<void> {
-	await withTickLock(ctx, async () => {
-		const { spaces } = await appJson<{ spaces: (AppSpace & { active: boolean })[] }>(ctx.run, ["ls"]);
-		const space = spaces.find(candidate => candidate.active);
-		if (!space) throw new AirportError("open inbox needs a workspace");
-		if (space.machine !== null) throw new AirportError("a workspace on another machine gets no tower");
-		const p = paths(ctx.home, space.id);
-		const tower = load(p);
-		const controller = tower?.controller;
-		if (!tower || !controller) throw new AirportError("no tower in this workspace: run airport open tower first");
-		const tab = space.tabs.find(each => each.terminals.some(entry => entry.terminal === controller.terminal));
-		if (!tab) throw new AirportError("the tower tab is closed: run airport open tower first");
-		// A closed shell stays closed while the inbox pane lives; when both are gone, down then right restores the canonical tree.
-		await ensureTowerPanes(ctx, p, tower, controller, space, { shell: "if-no-inbox", focus: "inbox" });
-		await appJson(ctx.run, ["do", `${INBOX_MOD}.focus`]);
-	});
 }

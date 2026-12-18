@@ -106,9 +106,9 @@ export const emptyWindow = (userHome: () => string, controller: { app: string; s
 	};
 };
 
-export const USAGE = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | inbox list <space id> [--archived] | inbox thread <space id> <thread> [--seen] | inbox write <space id> --text <text> [--thread <id> | --subject <text>] [--send-now] | inbox move <space id> <message> --subject <text> | inbox set <space id> <thread> [--labels a,b] [--archive <message> | --unarchive] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|inbox|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version";
+export const USAGE = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version";
 export const NEW_USAGE = "new needs JSON on stdin: {id?, title, charter, repo?, effort?}";
-export const REOPEN = "Close and reopen an open ticket board or inbox pane: it keeps the earlier version's script.";
+export const REOPEN = "Close and reopen an open ticket board: it keeps the earlier version's script.";
 export const FLIGHT_STDIN = JSON.stringify({ id: "a", title: "Checkout flow", charter: "Build the checkout." });
 
 export interface InController {

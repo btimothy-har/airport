@@ -6,15 +6,9 @@ import { AirportError, type Paths, type Repo, type Tower } from "../../core/stor
 import { CONTROLLER_ROLE, controllerRole } from "../../core/format/text.ts";
 import type { AppSpace } from "./types.ts";
 
-/** The `--extension` flag that gives a controller its inbox tool. */
-export const inboxFlag = (install: string): string => `--extension=${path.join(install, "omp-session", "controller", "extension.ts")}`;
-
-/** What a controller whose command has no inbox extension is told: `/restart` keeps its command line, so its omp is ended and the airport starts it again. */
-export const END_ITS_OMP = "end its omp instead, and the airport starts it again when Herdr next starts, while one of the tower's flights is live, or when you run airport.tower";
-
-/** The controller's command: the start script, which runs omp with the role file as its system prompt template, the extension that takes the work tools away, the inbox's extension that gives it its inbox tool, the plugin folder that holds the controller's skills and commands, the airport's own plugin root (the agents and skills both roles share) and the settings overlay that keeps omp out of a session worktree. `env` gives it the airport's home and workspace for the extension. */
+/** The controller's command: the start script, which runs omp with the role file as its system prompt template, the extension that takes the work tools away, the plugin folder that holds the controller's skills and commands, the airport's own plugin root (the agents and skills both roles share) and the settings overlay that keeps omp out of a session worktree. `env` gives it the airport's home and workspace for the extension. */
 export function controllerArgv(install: string, home: string, space: string, p: Paths, atHome: boolean): string[] {
-	return ["env", `AIRPORT_ROLE=${CONTROLLER_ROLE}`, `AIRPORT_HOME=${home}`, `AIRPORT_SPACE=${space}`, path.join(install, "program", "tower", "controller.sh"), ...(atHome ? ["--allow-home"] : []), `--system-prompt-template=${p.role}`, `--extension=${path.join(install, "omp-session", "shared", "extension.ts")}`, inboxFlag(install), `--plugin-dir=${path.join(install, "prompts", "commands")}`, `--plugin-dir=${path.join(install, "prompts")}`, `--config=${path.join(install, "omp-session", "controller", "controller.yml")}`, `--session-dir=${p.ompSessions}`, "--continue"];
+	return ["env", `AIRPORT_ROLE=${CONTROLLER_ROLE}`, `AIRPORT_HOME=${home}`, `AIRPORT_SPACE=${space}`, path.join(install, "program", "tower", "controller.sh"), ...(atHome ? ["--allow-home"] : []), `--system-prompt-template=${p.role}`, `--extension=${path.join(install, "omp-session", "shared", "extension.ts")}`, `--plugin-dir=${path.join(install, "prompts", "commands")}`, `--plugin-dir=${path.join(install, "prompts")}`, `--config=${path.join(install, "omp-session", "controller", "controller.yml")}`, `--session-dir=${p.ompSessions}`, "--continue"];
 }
 
 /** `argv` as one line for a POSIX shell: quoted only where a shell would split or expand. */

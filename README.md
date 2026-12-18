@@ -1,6 +1,6 @@
 # Airport
 
-The airport is for people who run several coding agents at once and want one of them to coordinate the rest. It extends Herdr (a terminal workspace manager): where you ask for it, a workspace gets a `tower` tab with a controller agent on the top left, an inbox on the top right where you and the controller write to each other, and a shell below. You tell the controller what you want. It writes the work down as tickets and hands them to flights, agents that each work in a copy of your repository of their own.
+The airport is for people who run several coding agents at once and want one of them to coordinate the rest. It extends Herdr (a terminal workspace manager): where you ask for it, a workspace gets a `tower` tab with a controller agent on top and a shell below. You tell the controller what you want. It writes the work down as tickets and hands them to flights, agents that each work in a copy of your repository of their own.
 
 - **Controller**: the agent that coordinates a tower. It does not do the work itself.
 - **Flight**: an agent that works one assigned scope in a working copy of its own, on its own branch.
@@ -27,10 +27,10 @@ No GitHub login is needed. [Install, upgrade and uninstall](docs/install-and-upg
 ## A first session
 
 1. In Herdr, press `cmd-shift-n`. A folder chooser opens (yazi); pick a git repository that has at least one commit. A new workspace opens on it with its `tower` tab. (`cmd-n` is Herdr's own and makes a plain workspace without one; `airport open tower` gives the workspace you are in a tower.)
-2. The controller sits at the top left and waits. It sends nothing to a model until you type. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
+2. The controller sits at the top and waits. It sends nothing to a model until you type. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
 3. The controller works out the task with you, then files it as a ticket and starts a flight for it. The flight appears nested under the controller in Herdr's agents list and works in its own copy of the repository, under `~/.airport/wt/`.
 4. The flight reports back through its ticket, usually with a draft pull request. The controller tells you what needs your decision; it merges nothing without your yes.
-5. Look at the tickets with `cmd-shift-t` (the board) or `airport tickets` in any terminal. Replies from the controller that wait for you show in the inbox pane.
+5. Look at the tickets with `cmd-shift-t` (the board) or `airport tickets` in any terminal.
 
 When a flight is finished, `airport close <flight>` ends it. It saves what was not committed as a patch and deletes no branch.
 
@@ -41,7 +41,6 @@ You run these in a terminal of your own (the controller runs the rest through it
 | Command | What it does |
 |---|---|
 | `airport open tower` | Gives the workspace you are in a tower, or puts a closed tab or pane back. |
-| `airport open inbox` | Focuses the inbox pane. |
 | `airport status` | Lists the tower's flights, what each holds and each queue. |
 | `airport tickets` / `airport ticket <n>` | Lists the tickets / shows one with its log and notes. |
 | `airport start <flight>` | Starts a flight whose session ended, in the same working copy. |
@@ -63,7 +62,7 @@ All of them, with their output and refusals, are in [Commands](docs/commands.md)
 - [Towers](docs/towers.md): when a workspace gets one, what comes back by itself.
 - [The controller](docs/controller.md) and [what it is told](docs/controller-updates.md).
 - [Flights](docs/flights.md): how they start, where they work and how they end.
-- [Tickets](docs/tickets.md), [the ticket board](docs/ticket-board.md) and [the inbox](docs/inbox.md).
+- [Tickets](docs/tickets.md) and [the ticket board](docs/ticket-board.md).
 - [The scratchpad](docs/scratchpad.md), [extras](docs/extras.md) and [reporting a problem with the airport](docs/reporting.md).
 - [Where files are kept](docs/where-files-are-kept.md).
 - [Running the tests](docs/tests.md).

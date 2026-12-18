@@ -427,7 +427,6 @@ export class World {
 			}));
 			return reply({ spaces, recent: [] });
 		}
-		if (args.length === 2 && args[0] === "do" && args[1] === "airport-inbox.focus") return reply({ ok: true });
 		if (args[0] !== "do" || args.length !== 3) throw new Error(`unexpected command: herdr-app ${args.join(" ")}`);
 		const command = args[1];
 		const a = JSON.parse(args[2]) as Args;
