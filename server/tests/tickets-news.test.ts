@@ -181,7 +181,13 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		await mkTower(w.url, w.humanToken, "t3", "repo-t1");
 		const ctrl3 = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
 
-		expect((await getNews(w.url, w.ctrl1)).body).toEqual({ updates: [], cursor: 0, conditions: [] });
+		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
+			updates: [],
+			cursor: 0,
+			posts: [],
+			post_cursor: 0,
+			conditions: [],
+		});
 
 		// Create eligible historical news for both t2 (repo-t2) and t3 (repo-t1) before either initializes.
 		await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "History t2" });
@@ -189,15 +195,32 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const histCursor = await firstUpdateId(w.url, w.ctrl1, histT3.id);
 
 		// Untouched tower t2 seeds to newest update id on first GET, skipping eligible history; second pull stays seeded.
-		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({ updates: [], cursor: histCursor, conditions: [] });
-		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({ updates: [], cursor: histCursor, conditions: [] });
+		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({
+			updates: [],
+			cursor: histCursor,
+			posts: [],
+			post_cursor: 0,
+			conditions: [],
+		});
+		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({
+			updates: [],
+			cursor: histCursor,
+			posts: [],
+			post_cursor: 0,
+			conditions: [],
+		});
 
 		// Uninitialized tower t3 with prior watch_seconds seeds to newest update id on explicit start_news.
 		expect((await patchCtrl(w.url, ctrl3, { watch_seconds: 60 }, "t3")).status).toBe(200);
 		const started = await patchCtrl(w.url, ctrl3, { start_news: true }, "t3");
 		expect(started.status).toBe(200);
-		expect(started.body).toEqual({ tower_id: "t3", watch_seconds: 60, log_cursor: histCursor, conditions: [] });
-
+		expect(started.body).toEqual({
+			tower_id: "t3",
+			watch_seconds: 60,
+			log_cursor: histCursor,
+			post_cursor: 0,
+			conditions: [],
+		});
 		// Further eligible updates arrive; t2 sees only post-seed news, and repeated start_news leaves t3's cursor alone.
 		const t2After = await mkTicket(w.url, w.pilot2, { place_key: "repo-t2", place_label: "Repo T2", title: "After seed" });
 		const t2AfterId = await firstUpdateId(w.url, w.ctrl2, t2After.id);
@@ -245,6 +268,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
 			updates: [],
 			cursor: u2,
+			posts: [],
+			post_cursor: 0,
 			conditions: [],
 		});
 
@@ -253,6 +278,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
 			updates: [],
 			cursor: u2 + 50,
+			posts: [],
+			post_cursor: 0,
 			conditions: [],
 		});
 	});

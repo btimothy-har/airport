@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS flight_conditions (
 );
 ";
 
+pub const CONTROLLER_SESSION_NEEDS_DDL: &str = "
+ALTER TABLE controller_state ADD COLUMN post_cursor INTEGER;
+ALTER TABLE flight_conditions ADD COLUMN hold_number INTEGER;
+";
+
 pub(crate) fn require_tower_access(
     auth: &AuthUser,
     tower_id: &str,

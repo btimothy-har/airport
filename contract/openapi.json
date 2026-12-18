@@ -4078,6 +4078,13 @@
           },
           "flight_terminal": {
             "type": "string"
+          },
+          "hold_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -4086,6 +4093,8 @@
         "required": [
           "updates",
           "cursor",
+          "posts",
+          "post_cursor",
           "conditions"
         ],
         "properties": {
@@ -4098,6 +4107,16 @@
           "cursor": {
             "type": "integer",
             "format": "int64"
+          },
+          "post_cursor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBoardPost"
+            }
           },
           "updates": {
             "type": "array",
@@ -4138,6 +4157,7 @@
           "tower_id",
           "watch_seconds",
           "log_cursor",
+          "post_cursor",
           "conditions"
         ],
         "properties": {
@@ -4148,6 +4168,10 @@
             }
           },
           "log_cursor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "post_cursor": {
             "type": "integer",
             "format": "int64"
           },
@@ -4883,6 +4907,13 @@
           },
           "cursor": {
             "type": "integer",
+            "format": "int64"
+          },
+          "post_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           }
         }

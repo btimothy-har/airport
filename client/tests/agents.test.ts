@@ -89,11 +89,16 @@ describe("agents client", () => {
 		expect((await agents.listSessions("t1")).map(s => s.key)).toEqual(["t1/f2@p2"]);
 	});
 
-	test("controller news returns recorded read marks and conditions", async () => {
+	test("controller news returns recorded read marks, post_cursor, and hold_number conditions", async () => {
 		const agents = await agentsAtTower();
-		const conditions = [{ flight_terminal: "f1@p1", condition: "idle" }] as const;
-		await agents.markControllerRead("t1", { cursor: 7, conditions: [...conditions] });
-		expect(await agents.getControllerNews("t1", "repo-t1")).toMatchObject({ cursor: 7, conditions });
+		const conditions = [{ flight_terminal: "f1@p1", condition: "held", hold_number: 2 }] as const;
+		await agents.markControllerRead("t1", { cursor: 7, post_cursor: 4, conditions: [...conditions] });
+		expect(await agents.getControllerNews("t1", "repo-t1")).toMatchObject({
+			cursor: 7,
+			post_cursor: 4,
+			posts: [],
+			conditions,
+		});
 	});
 
 	test("controller take-up transfers watch settings and cursor to the destination", async () => {
