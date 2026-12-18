@@ -119,14 +119,18 @@ pub fn update_tower(
             "space_folder must be non-empty".into(),
         ));
     }
-    if let Some(repo) = &req.repo
-        && (repo.key.trim().is_empty()
-            || repo.label.trim().is_empty()
-            || repo.main.trim().is_empty())
-    {
-        return Err(StoreError::BadRequest(
-            "repo key, label, and main must be non-empty".into(),
-        ));
+    if let Some(repo) = &req.repo {
+        if repo.folder == Some(true) {
+            return Err(StoreError::BadRequest(
+                "tower repo cannot be a folder place".into(),
+            ));
+        }
+        if repo.key.trim().is_empty() || repo.label.trim().is_empty() || repo.main.trim().is_empty()
+        {
+            return Err(StoreError::BadRequest(
+                "repo key, label, and main must be non-empty".into(),
+            ));
+        }
     }
     if let Some(ctrl) = &req.controller
         && (ctrl.terminal.trim().is_empty() || ctrl.tab.trim().is_empty())
