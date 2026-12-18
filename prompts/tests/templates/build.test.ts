@@ -121,7 +121,7 @@ const renderRows: RenderRow[] = [
 		name: "flight, main session",
 		template: () => builtTemplates().flight,
 		tools: flightTools,
-		present: ["You are the pilot of flight", "# Your work", "# Git", "Stop when the work is done and checked", "Never stop processes by name or pattern", fragment("personality.md").split("\n")[0]],
+		present: ["You are the pilot of flight", "- Final chat MAY use", "# Your work", "# Git", "Stop when the work is done and checked", "Never stop processes by name or pattern", fragment("personality.md").split("\n")[0]],
 		absent: ["You are a senior engineer, and the work in front of you"],
 	},
 ];
