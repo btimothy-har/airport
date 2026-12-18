@@ -5,7 +5,7 @@ import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { AGENT_TEXT_MARK, OPEN_STATES, TicketError, type Tickets } from "../../core/store/tickets/types.ts";
 import { ScratchpadError } from "../../core/store/scratchpad.ts";
 import { type Context, spaceOf } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Repo, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Repo, paths, reposOf } from "../../core/store/store.ts";
 import { listingText, scratchpadText, ticketText } from "../../core/format/text.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 
@@ -90,6 +90,7 @@ export async function showTicket(ctx: Context, id: number, width?: number): Prom
 /** `airport scratchpad`: the whole log of a tower as text, for a person; `space` is the one `--space` names, else the workspace of this terminal. */
 export async function showScratchpad(ctx: Context, space: string | undefined, struck: boolean, width?: number): Promise<string> {
 	const id = space ?? (await spaceOf(ctx));
+	paths(ctx.home, id);
 	const store = openProgramStore(ctx);
 	try {
 		// A tower whose store is gone or cannot be read still has its entries: they show under the workspace's id.
