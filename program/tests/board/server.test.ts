@@ -145,6 +145,10 @@ describe("program/board and program/cli server mode", () => {
 		const board = JSON.parse(await boardJson(ctx, "sp1", { scope: "tower" })) as Board;
 		const titles = board.queues.flatMap(q => q.rows.map(r => r.title));
 		expect(titles).toEqual(["Own place ticket"]);
+		expect(board.filters[0].choices.map(c => c.id)).toEqual(["tower", `${f.repo}/.git`, "/other/repo/.git", "all"]);
+
+		const allBoard = JSON.parse(await boardJson(ctx, "sp1", { scope: "all" })) as Board;
+		expect(allBoard.queues.flatMap(q => q.rows.map(r => r.title)).sort()).toEqual(["Other place ticket", "Own place ticket"]);
 	});
 	test("pageJson rethrows a non-AirportError from loadTower", async () => {
 		const srv = await startServer(mkHome());

@@ -922,6 +922,18 @@ describe("boardJson", () => {
 		await expect(boardJson(f.ctx, "sp9", {})).rejects.toThrow("this workspace has no tower yet");
 	});
 
+	test("boardJson lists closed tickets and exposes scope choices across repositories", async () => {
+		const f = await staffed();
+		const tickets = openTickets(path.join(f.state, TICKET_FILE));
+		const closedId = tickets.file({ repo: `${f.repo}/.git`, repoLabel: "alpha", title: "Closed item", body: "Body", by: "controller:sp1" }, NOW).id;
+		tickets.closeTicket(closedId, "controller:sp1", "completed", NOW + 1);
+		tickets.file({ repo: "/other/repo/.git", repoLabel: "beta", title: "Other repo item", body: "Body", by: "controller:sp2" }, NOW + 2);
+		tickets.dispose();
+		const board = JSON.parse(await boardJson(f.ctx, "sp1", {})) as Board;
+		expect(board.queues.find(q => q.id === "closed")?.rows.map(r => r.title)).toEqual(["Closed item"]);
+		expect(board.filters[0].choices.map(c => c.id)).toContain("/other/repo/.git");
+	});
+
 	test("pageJson falls back to no flight titles when the tower store is unreadable", async () => {
 		const f = await staffed();
 		const tickets = openTickets(path.join(f.state, TICKET_FILE));

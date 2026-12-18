@@ -231,10 +231,10 @@ function localStore(home: string): ProgramStore {
 		},
 
 		boardWatch() {
+			// Watched by its real path, so the paths Herdr reports under it start with `watchFile` whatever link (`/tmp`) leads to it.
 			const dir = fs.realpathSync(home);
 			return { watch: dir, watchFile: path.join(dir, TICKET_FILE) };
 		},
-
 		async assignTicket(ctx, tower, flight, id, input) {
 			// Nothing changes before the delivery is confirmed.
 			await this.deliver(ctx, tower, flight, CONTROLLER_SENDER, assignText(id, input.back, input.text));

@@ -214,10 +214,6 @@ function nested(list: ListedTicket[]): { ticket: ListedTicket; depth: 0 | 1 }[] 
 		.flatMap(top => [{ ticket: top, depth: 0 as const }, ...list.filter(ticket => ticket.parent === top.id).map(ticket => ({ ticket, depth: 1 as const }))]);
 }
 
-/**
- * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
- * `watch` is what the mod watches for changes.
- */
 export function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], query: BoardQuery): { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] } {
 	const scopes = scopeRows({ towerRepos, ticketRepos });
 	const scope = query.scope ?? "tower";
@@ -226,6 +222,10 @@ export function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], 
 	return { scopes, scope, chosen, repos: scopeRepos(chosen.scope, { towerRepos, ticketRepos }) };
 }
 
+/**
+ * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
+ * `watch` is what the mod watches for changes.
+ */
 export function formatBoard(
 	tower: Tower,
 	{ scopes, scope, chosen, repos }: { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] },
@@ -389,7 +389,7 @@ export async function boardJson(ctx: Context, space: string, query: BoardQuery):
 		const towerRepos = await towerPlaces(store, tower);
 		const ticketRepos = await store.ticketRepos(space);
 		const resolved = resolveScope(towerRepos, ticketRepos, query);
-		const listed = await store.listTickets(space, resolved.repos.map(repo => repo.key));
+		const listed = resolved.repos.length === 0 ? [] : await store.listTickets(space, resolved.repos.map(repo => repo.key));
 		return JSON.stringify(formatBoard(tower, resolved, listed, ctx.now(), store.boardWatch(), query));
 	} catch (error) {
 		throw error instanceof TicketError ? new AirportError(error.message) : error;
