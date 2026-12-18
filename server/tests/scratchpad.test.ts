@@ -106,7 +106,7 @@ async function setupWorld() {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		}),
 	]);
 	return { home, ...srv, ctrl1, ctrl2, ctrl3, pilot1 };

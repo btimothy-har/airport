@@ -9,7 +9,7 @@ describe("deliveries client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
@@ -17,7 +17,7 @@ describe("deliveries client", () => {
 		// Create -> list -> get -> claim -> ack
 		const created = await ctrlClient.deliveries.create({
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: "hello pilot",
@@ -25,7 +25,7 @@ describe("deliveries client", () => {
 		expect(created.delivery.state).toBe("pending");
 		expect(created.delivery.payload).toBe("hello pilot");
 
-		const pending = await pilotClient.deliveries.list("t1/f1@p1", "pending");
+		const pending = await pilotClient.deliveries.list("p1", "pending");
 		expect(pending.map(d => d.id)).toEqual([created.delivery.id]);
 
 		const fetched = await ctrlClient.deliveries.get(created.delivery.id);
@@ -41,13 +41,13 @@ describe("deliveries client", () => {
 		// Create -> withdraw
 		const second = await ctrlClient.deliveries.create({
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: "cancel me",
 		});
 		// Confirm state filter excludes the already-delivered first row.
-		const pendingAfterAck = await pilotClient.deliveries.list("t1/f1@p1", "pending");
+		const pendingAfterAck = await pilotClient.deliveries.list("p1", "pending");
 		expect(pendingAfterAck.map(d => d.id)).toEqual([second.delivery.id]);
 		const withdrawn = await ctrlClient.deliveries.withdraw(second.delivery.id);
 		expect(withdrawn.state).toBe("withdrawn");
@@ -57,7 +57,7 @@ describe("deliveries client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
@@ -65,7 +65,7 @@ describe("deliveries client", () => {
 		const waiting = ctrlClient.deliveries.create(
 			{
 				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+				terminal_key: "p1",
 				kind: "assignment",
 				sender: "controller",
 				payload: "take ticket",
@@ -77,7 +77,7 @@ describe("deliveries client", () => {
 		let foundId: number | undefined;
 		const deadline = Date.now() + 2000;
 		while (Date.now() < deadline && foundId === undefined) {
-			const rows = await pilotClient.deliveries.list("t1/f1@p1", "pending");
+			const rows = await pilotClient.deliveries.list("p1", "pending");
 			foundId = rows[0]?.id;
 			if (foundId === undefined) await Bun.sleep(15);
 		}
@@ -94,7 +94,7 @@ describe("deliveries client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
@@ -104,7 +104,7 @@ describe("deliveries client", () => {
 
 		const created = await ctrlClient.deliveries.create({
 			tower_id: "t1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 			kind: "direct",
 			sender: "controller",
 			payload: "once",

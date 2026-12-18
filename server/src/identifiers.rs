@@ -1,14 +1,41 @@
+fn is_identifier_delimiter(c: char) -> bool {
+    matches!(c, '/' | '@')
+}
+
 /// Validates a raw tower or flight identifier before trimming or lookup.
 /// Rejects `/`, `@`, and Unicode control characters U+0000–U+001F and U+007F–U+009F.
 /// These delimiters separate tower and flight IDs in stored holder and session keys.
 pub fn validate_agent_identifier(label: &str, raw: &str) -> Result<(), String> {
     if raw
         .chars()
-        .any(|c| matches!(c, '/' | '@') || c.is_control())
+        .any(|c| is_identifier_delimiter(c) || c.is_control())
     {
         return Err(format!(
             "{label} must not contain '/', '@', or control characters"
         ));
+    }
+    Ok(())
+}
+
+/// Validates a raw tower identifier before trimming or lookup.
+/// Enforces `validate_agent_identifier` and rejects the case-sensitive reserved names
+/// `human` and anything beginning with `controller:` after trimming.
+pub fn validate_tower_identifier(label: &str, raw: &str) -> Result<(), String> {
+    validate_agent_identifier(label, raw)?;
+    let trimmed = raw.trim();
+    if trimmed == "human" || trimmed.starts_with("controller:") {
+        return Err(format!(
+            "{label} must not be 'human' or start with 'controller:'"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates a raw token terminal key before trimming or issuance.
+/// Rejects `/` and `@` without changing control-character handling for terminal keys.
+pub fn validate_terminal_key(label: &str, raw: &str) -> Result<(), String> {
+    if raw.chars().any(is_identifier_delimiter) {
+        return Err(format!("{label} must not contain '/' or '@'"));
     }
     Ok(())
 }

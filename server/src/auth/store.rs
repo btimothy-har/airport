@@ -249,11 +249,15 @@ fn non_empty_opt(v: Option<String>) -> Option<String> {
 
 pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenResponse, StoreError> {
     if let Some(raw) = req.tower_id.as_deref() {
-        crate::identifiers::validate_agent_identifier("tower_id", raw)
+        crate::identifiers::validate_tower_identifier("tower_id", raw)
             .map_err(StoreError::BadRequest)?;
     }
     if let Some(raw) = req.flight_id.as_deref() {
         crate::identifiers::validate_agent_identifier("flight_id", raw)
+            .map_err(StoreError::BadRequest)?;
+    }
+    if let Some(raw) = req.terminal_key.as_deref() {
+        crate::identifiers::validate_terminal_key("terminal_key", raw)
             .map_err(StoreError::BadRequest)?;
     }
     let tower_id = non_empty_opt(req.tower_id);

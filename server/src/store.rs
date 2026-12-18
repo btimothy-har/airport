@@ -236,7 +236,7 @@ impl Store {
         req: CreateTowerRequest,
         events_tx: &broadcast::Sender<ServerEvent>,
     ) -> Result<Tower, StoreError> {
-        crate::identifiers::validate_agent_identifier("tower id", &req.id)
+        crate::identifiers::validate_tower_identifier("tower id", &req.id)
             .map_err(StoreError::BadRequest)?;
         let id = req.id.trim().to_string();
         let place_key = req.place_key.trim().to_string();

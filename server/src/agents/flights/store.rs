@@ -3,7 +3,7 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::identifiers::validate_agent_identifier;
+use crate::identifiers::validate_tower_identifier;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use rusqlite::params;
 use tokio::sync::broadcast;
@@ -105,7 +105,7 @@ pub fn upsert_flight(
     flight_id: &str,
     req: FlightRecord,
 ) -> Result<FlightRecord, StoreError> {
-    validate_agent_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
+    validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
     if req.id != flight_id {
         return Err(StoreError::BadRequest(
             "flight id in body must match path".into(),
