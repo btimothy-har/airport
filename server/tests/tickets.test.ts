@@ -557,6 +557,71 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		}
 	});
 
+	test("release-all rejects another tower whose ID shares a prefix and releases only its own holder", async () => {
+		const s = await startServer();
+		await mkTower(s.url, s.humanToken, "a", "demo");
+		await mkTower(s.url, s.humanToken, "ab", "demo");
+		const ctrlA = await mintToken(s.url, s.humanToken, {
+			role: "controller",
+			tower_id: "a",
+			terminal_key: "ctrl-a",
+		});
+		const pilotA = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "a",
+			flight_id: "f1",
+			terminal_key: "p",
+		});
+		const pilotAB = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: "ab",
+			flight_id: "f1",
+			terminal_key: "p",
+		});
+
+		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "demo", place_label: "Demo", title: "Tower a work" });
+		const ticketAB = await mkTicket(s.url, ctrlA, { place_key: "demo", place_label: "Demo", title: "Tower ab work" });
+		await postUpdate(s.url, ctrlA, ticketA.id, { state: "ready", text: "ready" });
+		await postUpdate(s.url, ctrlA, ticketAB.id, { state: "ready", text: "ready" });
+		await postUpdate(s.url, pilotA, ticketA.id, { state: "claimed", text: "claim a" });
+		await postUpdate(s.url, pilotAB, ticketAB.id, { state: "claimed", text: "claim ab" });
+
+		const crossRes = await api<ReleaseAllTicketsResponse & ErrBody>(
+			s.url,
+			"/api/v1/tickets/release-all",
+			"POST",
+			bearer(ctrlA),
+			{ holder: "ab/f1@p", reason: "cross-tower release" },
+		);
+		expect(crossRes.status).toBe(403);
+
+		const afterCrossA = await api<TicketView>(s.url, `/api/v1/tickets/${ticketA.id}`, "GET", bearer(ctrlA));
+		const afterCrossAB = await api<TicketView>(s.url, `/api/v1/tickets/${ticketAB.id}`, "GET", bearer(ctrlA));
+		expect(afterCrossA.body.ticket.state).toBe("claimed");
+		expect(afterCrossA.body.ticket.holder).toBe("a/f1@p");
+		expect(afterCrossAB.body.ticket.state).toBe("claimed");
+		expect(afterCrossAB.body.ticket.holder).toBe("ab/f1@p");
+
+		const ownRes = await api<ReleaseAllTicketsResponse>(
+			s.url,
+			"/api/v1/tickets/release-all",
+			"POST",
+			bearer(ctrlA),
+			{ holder: "a/f1@p", reason: "own release" },
+		);
+		expect(ownRes.status).toBe(200);
+		expect(ownRes.body.tickets.map(t => t.id)).toEqual([ticketA.id]);
+		expect(ownRes.body.tickets[0]?.state).toBe("ready");
+		expect(ownRes.body.tickets[0]?.holder).toBeNull();
+
+		const afterOwnA = await api<TicketView>(s.url, `/api/v1/tickets/${ticketA.id}`, "GET", bearer(ctrlA));
+		const afterOwnAB = await api<TicketView>(s.url, `/api/v1/tickets/${ticketAB.id}`, "GET", bearer(ctrlA));
+		expect(afterOwnA.body.ticket.state).toBe("ready");
+		expect(afterOwnA.body.ticket.holder).toBeNull();
+		expect(afterOwnAB.body.ticket.state).toBe("claimed");
+		expect(afterOwnAB.body.ticket.holder).toBe("ab/f1@p");
+	});
+
 	test("places endpoint returns newest label overall and earliest label per filed_by", async () => {
 		const w = await setupWorld();
 		await mkTicket(w.url, w.humanToken, { place_key: "repo-t1", place_label: "Old Label", title: "A" });

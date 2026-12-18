@@ -3,6 +3,7 @@ pub mod auth;
 pub mod contract;
 pub mod deliveries;
 pub mod extract;
+pub mod identifiers;
 pub mod message_board;
 pub mod openapi;
 pub mod plans;
