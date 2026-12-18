@@ -107,7 +107,7 @@ describe("http client", () => {
 
 		let caught: unknown;
 		try {
-			await client.plans.getBySession("omp-1");
+			await client.tickets.list();
 		} catch (error) {
 			caught = error;
 		}
@@ -117,7 +117,7 @@ describe("http client", () => {
 		expect(err.status).toBe(501);
 		expect(err.code).toBe("not_implemented");
 		expect(err.method).toBe("GET");
-		expect(err.path).toBe("/api/v1/plans/by-session/omp-1");
+		expect(err.path).toBe("/api/v1/tickets");
 	});
 
 	test("non-JSON error responses and network failures map to ClientError", async () => {
