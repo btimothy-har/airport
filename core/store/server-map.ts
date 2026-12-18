@@ -11,6 +11,7 @@ import {
 	type SessionRecord,
 	type Ticket as ServerTicket,
 	type TicketState as ServerTicketState,
+	type TicketUpdate as ServerTicketUpdate,
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
@@ -18,8 +19,8 @@ import { scrub } from "../format/text.ts";
 import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
-import type { ListedTicket, LogEntry, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
-
+import { isControllerName } from "./tickets/names.ts";
+import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
 export function asAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
 	throw error;
@@ -186,6 +187,7 @@ export function toListedTicket(item: ServerListedTicket): ListedTicket {
 	return {
 		...ticket,
 		latest,
+		...(item.done_by ? { doneBy: item.done_by } : {}),
 		...(item.under ? { under: item.under } : {}),
 		...(item.open_waits_for.length > 0 ? { openAfter: item.open_waits_for } : {}),
 		...(item.labels.length > 0 ? { labels: item.labels } : {}),
@@ -338,4 +340,27 @@ export async function actOnServerPlan(
 		}
 		options.onError(error);
 	}
+}
+
+/** Maps a server controller-news ticket update to a local `LogEntry` with its id. */
+export function toNewsEntry(u: ServerTicketUpdate): LogEntry & { id: number } {
+	const kind: LogKind =
+		u.state === "done"
+			? "done"
+			: u.state === "blocked"
+				? "blocked"
+				: u.state === "ready"
+					? isControllerName(u.author)
+						? "released"
+						: "let go"
+					: "filed";
+	return {
+		type: "log",
+		id: u.id,
+		ticket: u.ticket_id,
+		at: u.at,
+		author: u.author,
+		kind,
+		text: u.text,
+	};
 }

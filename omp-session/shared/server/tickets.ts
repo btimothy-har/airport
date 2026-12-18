@@ -1,10 +1,9 @@
 /** Server implementation of the `tickets` domain over `client.tickets`. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
-import { scrub } from "../../../core/format/text.ts";
 import { toListedTicket, toTicket, toTicketView } from "../../../core/store/server-map.ts";
 import { type LabelInUse, TicketError } from "../../../core/store/tickets/types.ts";
 import type { SessionStore } from "../store.ts";
-import { fixedServerErrorMessage } from "./index.ts";
+import { ruleRefusalMessage } from "./index.ts";
 type TicketsDomain = Pick<
 	SessionStore,
 	| "listTickets"
@@ -25,16 +24,8 @@ type TicketsDomain = Pick<
 	| "placesFiledBy"
 >;
 
-/** Rule refusals from a ticket route (400, 403, 409) carry the server's own scrubbed reason; transport, token, 404, and 5xx errors stay fixed words. */
-function ticketErrorMessage(error: ClientError): string {
-	if ((error.status === 400 || error.status === 403 || error.status === 409) && error.message.trim() !== "") {
-		return scrub(error.message.trim());
-	}
-	return fixedServerErrorMessage(error);
-}
-
 function sessionTicketError(error: unknown): never {
-	if (error instanceof ClientError) throw new TicketError(ticketErrorMessage(error));
+	if (error instanceof ClientError) throw new TicketError(ruleRefusalMessage(error));
 	throw error;
 }
 /** Runs one server call per ticket in order; when a later ticket fails, names which earlier ones succeeded. */
@@ -46,7 +37,7 @@ async function runBatch<T>(ids: readonly number[], act: (id: number, index: numb
 			results.push(await act(id, i));
 		} catch (error) {
 			if (error instanceof ClientError && i > 0) {
-				throw new TicketError(`${ticketErrorMessage(error)} (succeeded: ${ids.slice(0, i).map(n => `#${n}`).join(", ")}; failed at #${id})`);
+				throw new TicketError(`${ruleRefusalMessage(error)} (succeeded: ${ids.slice(0, i).map(n => `#${n}`).join(", ")}; failed at #${id})`);
 			}
 			sessionTicketError(error);
 		}

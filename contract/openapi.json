@@ -4839,6 +4839,12 @@
           "labels"
         ],
         "properties": {
+          "done_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "labels": {
             "type": "array",
             "items": {
@@ -6154,8 +6160,7 @@
           },
           "text": {
             "type": "string",
-            "maxLength": 8000,
-            "minLength": 1
+            "maxLength": 8000
           }
         }
       },

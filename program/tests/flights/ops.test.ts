@@ -465,7 +465,8 @@ describe("always", () => {
 			t.note(waiting, "controller:sp1", "CONTROLLERMARK", f.clock.now);
 			t.message(session, "MESSAGEMARK", f.clock.now);
 			const text = await runOp("status", {}, f.ctx);
-			expect(text).toContain(`holds: #${claimed} claimed, #${reported} done`);
+			expect(text).toContain(`holds: #${claimed} claimed`);
+			expect(text).toContain(`done: #${reported} (a)`);
 			expect(text).toContain("ready: #");
 			expect(text).not.toMatch(/MARK/);
 			expect(await runOp("status", { json: true }, f.ctx)).not.toMatch(/MARK/);

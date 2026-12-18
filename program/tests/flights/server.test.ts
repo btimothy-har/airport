@@ -51,6 +51,9 @@ async function setupTower(srv: RunningServer): Promise<{ f: ReturnType<typeof fi
 	};
 }
 
+// The test budget includes fixture setup and up to two real delivery waits.
+const ACK_TEST_TIMEOUT_MS = 20_000;
+
 async function ackNextDelivery(srv: RunningServer, tokenFile: string, terminal: string, mode: "idle_started" | "failed" = "idle_started"): Promise<void> {
 	const pilot = createClient({ baseUrl: srv.url, tokenFile });
 	const deadline = Date.now() + 3000;
@@ -164,7 +167,7 @@ describe("program/flights server mode", () => {
 		const ac = new AbortController();
 		setTimeout(() => ac.abort(), 80);
 		await expect(runOp("send", { flight: "f1", text: "will abort" }, { ...ctx, signal: ac.signal })).rejects.toThrow("the send was stopped: nothing was delivered");
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 	test("assign, status stale-holder releaseAll, ticket-views, and flightplan work end to end against the server", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx } = await setupTower(srv);
@@ -234,7 +237,7 @@ describe("program/flights server mode", () => {
 		const afterStatus = await ctrl.tickets.get(filed.id);
 		expect(afterStatus.ticket.state).toBe("ready");
 		expect(afterStatus.ticket.holder).toBeNull();
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	async function setupTwoFlightsForAssign(srv: RunningServer) {
 		const { f, ctx } = await setupTower(srv);
@@ -281,7 +284,7 @@ describe("program/flights server mode", () => {
 		const after = await ctrl.tickets.get(filed.id);
 		expect(after.ticket.state).toBe("ready");
 		expect(after.ticket.holder).toBeNull();
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	test("assign honours AbortSignal and withdraws without modifying the ticket", async () => {
 		const srv = await startServer(mkHome());
@@ -309,7 +312,7 @@ describe("program/flights server mode", () => {
 		const stillClaimed = await ctrl.tickets.get(filed.id);
 		expect(stillClaimed.ticket.state).toBe("claimed");
 		expect(stillClaimed.ticket.holder).toBe(key1);
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	test("reassigning from an ended holder keeps the assignment, lets the new pilot claim, and leaves the ended holder's other claim untouched", async () => {
 		const srv = await startServer(mkHome());
@@ -342,7 +345,7 @@ describe("program/flights server mode", () => {
 		const afterClaim = await ctrl.tickets.get(reassigned.id);
 		expect(afterClaim.ticket.state).toBe("claimed");
 		expect(afterClaim.ticket.holder).toBe(key2);
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	test("assign when the holder changed between read and assign says not assigned and nothing was sent", async () => {
 		const srv = await startServer(mkHome());
@@ -656,7 +659,7 @@ describe("program/flights server mode", () => {
 		expect(shown).toContain("reported done by f1");
 		expect(shown).toContain("closed as merged by controller");
 		expect(shown).toContain("merged in pr#99");
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	test("stopped assign withdraws pending assignment delivery by ticket_id as nothing delivered, and reports may have arrived once claimed", async () => {
 		const srv = await startServer(mkHome());
@@ -729,7 +732,7 @@ describe("program/flights server mode", () => {
 			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
 		]);
 		expect(out).toBe(`assigned #${filed.id} to f2`);
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	test("half-way launch failure revokes minted pilot token (401) and leaves no flight stored", async () => {
 		const srv = await startServer(mkHome());
@@ -805,7 +808,7 @@ describe("program/flights server mode", () => {
 		await runOp("status", { json: false, withText: false }, ctx);
 		expect((await ctrl.tickets.get(f2Held.id)).ticket.state).toBe("ready");
 		expect((await ctrl.tickets.get(reassigned.id)).ticket.assigned_to).toBe(f3.terminal);
-	});
+	}, ACK_TEST_TIMEOUT_MS);
 
 	test("flightplan answer refused by server surfaces the refusal text, leaves the plan unchanged, and creates no delivery", async () => {
 		const srv = await startServer(mkHome());
@@ -869,5 +872,55 @@ describe("program/flights server mode", () => {
 
 		await expect(runOp("assign", { flight: f2.id, ticket: other.id, text: "nope" }, ctx)).rejects.toThrow("is in another place");
 		void own;
+	});
+
+	test("server-mode status reads done-by from the latest done update (not holder) and assign hands a done ticket to another flight or sends it back", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f1, f2, f1Token, f2Token, pilot1, pilot2, ctrl, key2, fileReady } = await setupTwoFlightsForAssign(srv);
+		const ticket = await fileReady("Done ticket in server mode");
+		await pilot1.tickets.postUpdate(ticket.id, { state: "claimed", text: "working" });
+		await pilot1.tickets.postUpdate(ticket.id, { state: "done", text: "finished" });
+		// A controller note after done must not hide who reported done.
+		await ctrl.tickets.postUpdate(ticket.id, { state: "done", text: "controller review note" });
+
+		const statusText = await runOp("status", {}, ctx);
+		expect(statusText).not.toContain(`holds: #${ticket.id} done`);
+		expect(statusText).toContain(`done: #${ticket.id} (${f1.id})`);
+
+		// Sending back to the reporting flight uses the done update author, and assigning to another flight works without closing f1.
+		const [sentBack] = await Promise.all([
+			runOp("assign", { flight: f1.id, ticket: ticket.id, text: "please tweak" }, ctx),
+			ackNextDelivery(srv, f1Token, f1.terminal, "idle_started"),
+		]);
+		expect(sentBack).toBe(`sent #${ticket.id} back to ${f1.id}`);
+		const [assignedOther] = await Promise.all([
+			runOp("assign", { flight: f2.id, ticket: ticket.id, text: "take over" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		expect(assignedOther).toBe(
+			`assigned #${ticket.id} to ${f2.id}; it was assigned to ${f1.id} too, which has not claimed it: tell its pilot with \`flight send\``,
+		);
+		const claimed = await pilot2.tickets.postUpdate(ticket.id, { state: "claimed", text: "picking up" });
+		expect(claimed.ticket.holder).toBe(key2);
+
+		// Second done update by f2 becomes the latest done author for both status and assign send-back.
+		await pilot2.tickets.postUpdate(ticket.id, { state: "done", text: "second finish" });
+		expect(await runOp("status", {}, ctx)).toContain(`done: #${ticket.id} (${f2.id})`);
+		const [sentBackF2] = await Promise.all([
+			runOp("assign", { flight: f2.id, ticket: ticket.id, text: "tweak f2" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		expect(sentBackF2).toBe(`sent #${ticket.id} back to ${f2.id}`);
+		const [assignedF1] = await Promise.all([
+			runOp("assign", { flight: f1.id, ticket: ticket.id, text: "hand to f1" }, ctx),
+			ackNextDelivery(srv, f1Token, f1.terminal, "idle_started"),
+		]);
+		expect(assignedF1).toBe(
+			`assigned #${ticket.id} to ${f1.id}; it was assigned to ${f2.id} too, which has not claimed it: tell its pilot with \`flight send\``,
+		);
+
+		// Closing f2 leaves its done ticket open, so f2's name stays reserved in `new`.
+		await runOp("close", { flight: f2.id }, ctx);
+		await expect(runOp("new", { input: { id: f2.id, title: "Reuse name", charter: "Work" } }, ctx)).rejects.toThrow("still holds open tickets");
 	});
 });

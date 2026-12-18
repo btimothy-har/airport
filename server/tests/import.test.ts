@@ -479,8 +479,8 @@ describe("airport migrate CLI", () => {
 			FROM tickets ORDER BY id`).values()).toEqual([
 			[1, null, null, null, null, null, null, null],
 			[2, null, null, null, null, "work/letgo", null, null],
-			[3, "west/fern@seat1", "archived", null, 150, "work/fern", "https://example.test/pull/3", null],
-			[4, "east/rail@seat2", "archived", null, 190, null, null, "merged"],
+			[3, null, null, null, null, "work/fern", "https://example.test/pull/3", null],
+			[4, null, null, null, null, null, null, "merged"],
 			[5, null, null, null, null, null, null, "dropped"],
 		]);
 		expect(db.query(`SELECT ticket_id, state, author, text, closed_as, at

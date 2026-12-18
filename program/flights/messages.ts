@@ -82,7 +82,7 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	if (!row) throw new AirportError(ctx.now() - flight.launched < STARTING_MS ? `flight ${id} is still starting: try again shortly` : `flight ${id}'s session did not report in: close the flight and make it again`);
 	if (!row.worktree) throw new AirportError(`flight ${id} is still starting: try again shortly`);
 	if (isMain(flight, row.worktree)) throw new AirportError(`flight ${id} got no worktree: start it again`);
-	const { repo, state, holder: heldBy } = await store.getTicket(tower.space, ticket);
+	const { repo, state, holder: heldBy, log } = await store.getTicket(tower.space, ticket);
 	let holder = heldBy;
 	const expectedPlace = store.mode === "server" ? placeOf(tower).key : flight.repo.key;
 	if (repo !== expectedPlace) throw new AirportError(`ticket #${ticket} is in another place`);
@@ -95,25 +95,25 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	// The pilot's claim rule (another flight's ticket is free once that flight is closed), a session of another workspace whose
 	// terminal is gone, and a claim of a listed flight's ended session, all of which `status` puts back too: the hand-over this
 	// records lets the pilot claim it. A closed flight's terminal that still runs may be a failed launch that could not be ended,
-	// and nothing is released on a guess. A ticket reported done stays with its flight, ended or not.
+	// and nothing is released on a guess.
 	const endedHolder = (other: string): boolean => {
 		const owner = ownerOf(other);
 		return owner !== undefined && sessionName(tower.space, owner.id, owner.terminal) === other && sessionStateOf(owner, live, ctx.now()) === "ended";
 	};
 	const free = (other: string): boolean =>
 		other.startsWith(ownFlight) || ((state === "claimed" || state === "blocked") && endedHolder(other)) || (!runs(other) && (mayTake(name, other, tower.flights.map(listed => listed.id)) || !other.startsWith(ownSpace)));
-	const heldRefusal = (by: string, as: TicketState): AirportError => {
-		const did = `ticket #${ticket} ${as === "done" ? "was reported done by" : "is held by"} ${by}`;
+	const heldRefusal = (by: string): AirportError => {
+		const did = `ticket #${ticket} is held by ${by}`;
 		const owner = ownerOf(by);
 		if (!owner && by.startsWith(ownSpace)) return new AirportError(`${did}, whose terminal ${terminalOfSession(by)} may still run: end it in Herdr`);
 		if (!owner) return new AirportError(`${did}, a flight of another tower: bring it to the user`);
 		// A listed flight whose session has ended has no pilot to ask; starting it again is the user's to say.
 		return new AirportError(`${did}: ${sessionStateOf(owner, live, ctx.now()) === "ended" ? `the session of flight ${owner.id} has ended: close that flight, or start it again on the user's yes` : "ask its pilot to let it go"}`);
 	};
-	if (holder && !free(holder)) throw heldRefusal(holder, state);
-	// Back only to the flight that reported it done, in any of its sessions: another flight takes a done ticket as a first assignment.
-	const back = state === "done" && !!holder?.startsWith(ownFlight);
-	// Assigned to another live flight's current session and not claimed since (the newest entry by write order): its pilot still takes the ticket for its own.
+	if (holder && state !== "done" && !free(holder)) throw heldRefusal(holder);
+	// Back only to the flight that reported it done (from the latest done update), in any of its sessions: another flight takes a done ticket as a first assignment.
+	const doneBy = log.findLast(entry => entry.kind === "done")?.author;
+	const back = state === "done" && !!doneBy?.startsWith(ownFlight);
 	const handedTo = await store.handedTo(tower.space, ticket);
 	const rival = handedTo === null || handedTo.startsWith(ownFlight) ? undefined : ownerOf(handedTo);
 	const also = rival && sessionName(tower.space, rival.id, rival.terminal) === handedTo && sessionStateOf(rival, live, ctx.now()) !== "ended" ? `; it was assigned to ${rival.id} too, which has not claimed it: tell its pilot with \`flight send\`` : "";

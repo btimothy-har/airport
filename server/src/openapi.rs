@@ -488,18 +488,15 @@ mod tests {
     }
 
     #[test]
-    fn ticket_update_response_allows_empty_text_while_request_requires_non_empty() {
+    fn ticket_update_request_and_response_allow_empty_text() {
         let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
-        let response_text = &doc["components"]["schemas"]["TicketUpdate"]["properties"]["text"];
-        assert!(
-            response_text.get("minLength").is_none(),
-            "TicketUpdate.text must not declare minLength: {response_text}"
-        );
-        assert_eq!(response_text["maxLength"], 8000);
-
-        let request_text =
-            &doc["components"]["schemas"]["PostTicketUpdateRequest"]["properties"]["text"];
-        assert_eq!(request_text["minLength"], 1);
-        assert_eq!(request_text["maxLength"], 8000);
+        for schema in ["TicketUpdate", "PostTicketUpdateRequest"] {
+            let text = &doc["components"]["schemas"][schema]["properties"]["text"];
+            assert!(
+                text.get("minLength").is_none(),
+                "{schema}.text must not declare minLength: {text}"
+            );
+            assert_eq!(text["maxLength"], 8000);
+        }
     }
 }

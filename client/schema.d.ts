@@ -1023,6 +1023,7 @@ export interface components {
         };
         LabelName: string;
         ListedTicket: {
+            done_by?: string | null;
             labels: components["schemas"]["TicketLabel"][];
             latest_update?: null | components["schemas"]["TicketUpdate"];
             open_waits_for: number[];

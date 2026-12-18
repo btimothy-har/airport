@@ -16,9 +16,11 @@ function gitIn(ctx: Context, dir: string): Git {
 export async function create(ctx: Context, p: Paths, tower: Tower, store: ProgramStore, input: NewFlight): Promise<string> {
 	const { charter, repo: given } = input;
 	const who = input.id === undefined ? "new flight" : `flight ${input.id}`;
-	// A closed flight of this tower may still hold open tickets under its name, in any place: a new flight of that name would be taken for it.
-	const reserved = (await store.listAllOpenTickets(tower.space))
-		.flatMap(({ holder }) => (holder?.startsWith(sessionPrefix(tower.space)) ? [flightOfSession(holder)] : []));
+	// A closed flight of this tower may still hold open tickets or have reported an open done ticket under its name, in any place: a new flight of that name would be taken for it.
+	const reserved = (await store.listAllOpenTickets(tower.space)).flatMap(({ holder, doneBy }) => {
+		const who = holder ?? doneBy;
+		return who?.startsWith(sessionPrefix(tower.space)) ? [flightOfSession(who)] : [];
+	});
 	if (input.id !== undefined) {
 		if (!FLIGHT_ID.test(input.id)) throw new AirportError(`flight id "${input.id}" must match ${FLIGHT_ID.source}`);
 		if (PRODUCT_WORDS.some(word => word === input.id)) throw new AirportError(`flight ${input.id}: ${input.id} is a word of the airport (${PRODUCT_WORDS.join(", ")}): give another name, or leave the name out for a callsign`);

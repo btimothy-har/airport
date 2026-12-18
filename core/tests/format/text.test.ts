@@ -184,7 +184,7 @@ describe("statusText", () => {
 			worktree: "/w/a",
 			holds: [
 				{ id: 3, state: "claimed" },
-				{ id: 5, state: "done" },
+				{ id: 5, state: "blocked" },
 			],
 		});
 		const b = viewOf(flightOf("b", { title: "Search", terminal: "t9" }), { session: "ended", condition: "ended" });
@@ -194,7 +194,7 @@ describe("statusText", () => {
 			"- a [live] Checkout flow",
 			"  repo r, terminal t7 (working), worktree /w/a",
 			COPY,
-			"  holds: #3 claimed, #5 done",
+			"  holds: #3 claimed, #5 blocked",
 			"- b [ended] Search",
 			"  repo r, terminal t9",
 			COPY,
@@ -302,9 +302,9 @@ describe("statusText", () => {
 	});
 
 	test("the condition line comes before the holds line", () => {
-		const view = viewOf(flightOf("a"), { session: "ended", condition: "ended", holds: [{ id: 5, state: "done" }] });
+		const view = viewOf(flightOf("a"), { session: "ended", condition: "ended", holds: [{ id: 5, state: "blocked" }] });
 		expect(statusText(statusOf({ flights: [view] }))).toBe(
-			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [ended] Title a", "  repo r, terminal t1", COPY, "  condition: ended", "  holds: #5 done"].join("\n"),
+			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [ended] Title a", "  repo r, terminal t1", COPY, "  condition: ended", "  holds: #5 blocked"].join("\n"),
 		);
 	});
 
