@@ -1,6 +1,5 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { inboxFile, openInbox } from "../../core/store/inbox/store.ts";
 import { openScratchpad, SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
 import { openTickets } from "../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
@@ -33,7 +32,6 @@ export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed:
 		.sort((a, b) => named(b.id) - named(a.id) || rank(b.tower) - rank(a.tower) || (b.tower.controller?.since ?? 0) - (a.tower.controller?.since ?? 0));
 	const padFile = path.join(ctx.home, SCRATCHPAD_FILE);
 	const ticketFile = path.join(ctx.home, TICKET_FILE);
-	const threadsFile = inboxFile(ctx.home);
 	const pad = candidates.length > 0 && fs.existsSync(padFile) ? openScratchpad(padFile) : undefined;
 	try {
 		let live: Live | undefined;
@@ -54,15 +52,6 @@ export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed:
 					tickets.moveController(id, base.space);
 				} finally {
 					tickets.dispose();
-				}
-			}
-			// Before the scratchpad: the next try finds the candidate by its scratchpad entries, so a refused move must leave them.
-			if (fs.existsSync(threadsFile)) {
-				const inbox = openInbox(threadsFile);
-				try {
-					inbox.moveSpace(id, base.space);
-				} finally {
-					inbox.dispose();
 				}
 			}
 			pad?.move(id, base.space);

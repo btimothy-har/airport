@@ -23,8 +23,7 @@ export type Effort = (typeof EFFORTS)[number];
 /** A flight's working copy as the airport made it: where it is, its branch, and the ref it was cut from (`refs/remotes/origin/<d>`, or `refs/heads/<d>` in a place with no origin). */
 export interface WorkingCopy { path: string; branch: string; base: string; custom?: string }
 export interface Flight { id: string; title: string; charter: string; repo: Repo; effort?: Effort; terminal: string; launched: number; copy: WorkingCopy }
-/** `inboxPane`: the tower tab's inbox pane, once its split succeeded; Herdr lists no mod pane, so the airport keeps its id. */
-export interface Controller { terminal: string; tab: string; since: number; launched: number; inboxPane?: string }
+export interface Controller { terminal: string; tab: string; since: number; launched: number }
 /** `spaceFolder`: the folder Herdr gave the workspace when the tower was made (a workspace's own, where `folder` is its repository's). */
 export interface Tower { version: 2; space: string; label: string; folder: string; spaceFolder: string; repo?: Repo; controller?: Controller; flights: Flight[] }
 export interface Paths { dir: string; store: string; ompSessions: string; role: string; flightRole: (id: string) => string }

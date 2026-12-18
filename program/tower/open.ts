@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { type Context, appJson, hcJson } from "../../core/host/run.ts";
 import { AirportError, load, paths } from "../../core/store/store.ts";
 import { CHOOSERS } from "./choosers.ts";
-import { giveTower, openInboxPane } from "./give-tower.ts";
+import { giveTower } from "./give-tower.ts";
 import type { AppSpace, Interactive } from "./types.ts";
 
 
@@ -58,15 +58,14 @@ async function kill(ctx: Context, address: string): Promise<void> {
  * Shows a folder chooser over the shown workspace: a terminal without a tab that runs `choose`, started in that
  * workspace's folder and peeked at. Herdr closes the peek when the terminal ends. One chooser runs at a time, and
  * asked again while its panel shows, the command closes the chooser instead, as Herdr's own palette and help close.
- * `tickets` and `tickets-tab` show the ticket board instead; `inbox` shows the tower tab's inbox pane (`openInboxPane`); `tower` gives the shown workspace a tower, or shows the one it has (`giveTower`).
+ * `tickets` and `tickets-tab` show the ticket board instead; `tower` gives the shown workspace a tower, or shows the one it has (`giveTower`).
  */
 export async function open(ctx: Context, name: string | undefined): Promise<string | void> {
 	if (name === "tower") return giveTower(ctx, true);
-	if (name === "inbox") return openInboxPane(ctx);
 	const form = VIEW_FORMS[name ?? ""];
 	if (form) return openView(ctx, ...form);
 	const chooser = CHOOSERS[name ?? ""];
-	if (!chooser || !name) throw new AirportError(`open needs a chooser, a board or the tower: ${[...Object.keys(CHOOSERS), ...Object.keys(VIEW_FORMS), "inbox", "tower"].join(" or ")}`);
+	if (!chooser || !name) throw new AirportError(`open needs a chooser, a board or the tower: ${[...Object.keys(CHOOSERS), ...Object.keys(VIEW_FORMS), "tower"].join(" or ")}`);
 	const { spaces } = await appJson<{ spaces: { folder: string; active: boolean }[] }>(ctx.run, ["ls"]);
 	const folder = spaces.find(space => space.active)?.folder || ctx.userHome;
 	// Herdr shows one peek. A chooser under another, or one whose panel was closed, would run on unseen, in the folder

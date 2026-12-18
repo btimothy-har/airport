@@ -213,7 +213,7 @@ describe("the folder chooser", () => {
 		await expect(open(broken.ctx, "yazi")).rejects.toThrow("hc run failed: no such folder");
 		expect(broken.calls).toHaveLength(3);
 		const unknown = scripted(() => undefined);
-		await expect(open(unknown.ctx, "finder")).rejects.toThrow("open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or inbox or tower");
+		await expect(open(unknown.ctx, "finder")).rejects.toThrow("open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower");
 		expect(unknown.calls).toEqual([]);
 	});
 

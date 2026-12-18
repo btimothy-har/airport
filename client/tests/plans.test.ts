@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createClient, PlanError } from "../index.ts";
-import { mintTokenFile, mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 describe("plans client", () => {
 	test("create, get, getBySession (including encoded ids), and act work end to end against the real server", async () => {

@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { main } from "../../cli/cli.ts";
-import { END_ITS_OMP } from "../../tower/controller-command.ts";
 import { type Run } from "../../../core/host/run.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { checkoutWithTemplates } from "../../../testing/templates.ts";
@@ -60,14 +59,13 @@ describe("airport install, upgrade and version", () => {
 		`Did not set up the airport's keys: ${path.join(home, "keys.json")} does not exist. Add them to its "layout:airport" section: "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-shift-t": "airport.tickets".`;
 	// These installs have no agent folder in their environment, and the source they install has no extras folder to lay.
 	const NO_EXTRAS = "extras: no omp agent folder (set PI_CODING_AGENT_DIR or HOME): extras were not laid";
-	const SESSIONS_INTRO = "Running the files they started with (type /restart in each controller when its input box is empty, unless its command has no inbox extension, which marks it to be ended instead; end each flight's omp and start the flight again with `airport start <id>`):";
-	const NO_INBOX = `: it lacks the inbox extension, which /restart would not add: ${END_ITS_OMP}`;
+	const SESSIONS_INTRO = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):";
 
 	test("install prints the Installed line with the build's text, then its notes, the line for keys it could not set up, then the sessions on the files they started with, and sends nothing into a terminal", async () => {
 		const s: Installing = installing(cmd => {
 			if (cmd[0] !== "hc") return undefined;
 			if (cmd[1] === "ls") return json({ terminals: [{ address: "t1", state: "live", status: "idle" }, { address: "t2", state: "live", status: "working" }, { address: "t3", state: "finished", status: null }] });
-			if (cmd[1] === "get" && cmd[2] === "t1") return json({ argv: ["omp", `--system-prompt-template=${paths(s.state, "sp1").role}`, `--extension=${path.join(s.home, "airport", "omp-session", "controller", "extension.ts")}`] });
+			if (cmd[1] === "get" && cmd[2] === "t1") return json({ argv: ["omp", `--system-prompt-template=${paths(s.state, "sp1").role}`] });
 			if (cmd[1] === "get" && cmd[2] === "t2") return json({ labels: { flight: "door" } });
 			if (cmd[1] === "send" || cmd[1] === "keys") return json({ ok: true });
 			return undefined;
@@ -115,7 +113,7 @@ describe("airport install, upgrade and version", () => {
 		fs.writeFileSync(p.store, JSON.stringify({ version: 2, space: "sp1", label: "repo", folder: "/r", controller: { terminal: "t1", tab: "tb1", since: 0, launched: 0 }, flights: [] }));
 		return s;
 	};
-	const RUNNING = [SESSIONS_INTRO, `- repo's controller (terminal t1)${NO_INBOX}`, REOPEN];
+	const RUNNING = [SESSIONS_INTRO, "- repo's controller (terminal t1)", REOPEN];
 
 	test("install prints the Installed line, then the notes, the key lines and the sessions block", async () => {
 		const s = onOldFiles();
@@ -137,7 +135,7 @@ describe("airport install, upgrade and version", () => {
 		const s = installing(cmd => (cmd[0] === "hc" && cmd[1] === "ls" ? { code: 1, stderr: "herdr is not running" } : undefined));
 		s.io.env.XDG_BIN_HOME = path.join(path.dirname(s.home), "bin");
 		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out.slice(-2)).toEqual([`Could not list the live sessions (hc ls failed: herdr is not running): type /restart in each controller when its input box is empty, unless its command has no inbox extension: ${END_ITS_OMP}; end each flight's omp and start the flight again with \`airport start <id>\``, REOPEN]);
+		expect(s.out.slice(-2)).toEqual(["Could not list the live sessions (hc ls failed: herdr is not running): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`", REOPEN]);
 		expect(s.err).toEqual([]);
 	});
 
@@ -163,16 +161,6 @@ describe("airport install, upgrade and version", () => {
 		expect(await main(["install", s.home], s.io)).toBe(0);
 		expect(s.out.at(-1)).toBe(REOPEN);
 		expect(s.out.join("\n")).not.toContain("Running the files");
-	});
-
-	test("an install over an earlier one whose only script is the inbox's still says to reopen an open pane", async () => {
-		const s = installing(cmd => (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "layout.switch" ? json({ ok: true }) : undefined));
-		s.io.env.XDG_BIN_HOME = path.join(path.dirname(s.home), "bin");
-		expect(await main(["install", s.home], s.io)).toBe(0);
-		fs.rmSync(path.join(s.home, "mods", "airport-tickets", "main.js"));
-		s.out.length = 0;
-		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out.at(-1)).toBe(REOPEN);
 	});
 
 	test("run from a checkout, with no build of its own, install is the build dev at the commit git names for the product's folder, or unknown when git fails", async () => {
@@ -319,10 +307,10 @@ const ioOf = (f: Fixture, run: Run = f.world.run): { io: Harness["io"]; out: str
 };
 
 describe("airport open tower", () => {
-	test("an unknown open name lists the tower among the names, and the usage line offers open <yazi|lazygit|tickets|tickets-tab|inbox|tower>", async () => {
+	test("an unknown open name lists the tower among the names, and the usage line offers open <yazi|lazygit|tickets|tickets-tab|tower>", async () => {
 		const finder = harness(() => ({}));
 		expect(await main(["open", "finder"], finder.io)).toBe(1);
-		expect(finder.err).toEqual(["open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or inbox or tower"]);
+		expect(finder.err).toEqual(["open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower"]);
 		expect(finder.out).toEqual([]);
 		expect(finder.calls).toEqual([]);
 		const unknown = harness(() => ({}));

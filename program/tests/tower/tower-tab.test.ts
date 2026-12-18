@@ -6,7 +6,6 @@ import { tick } from "../../tower/tick.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, fixture, gitSandbox, giveTowers, IN_REPO, flight, launchLine, lose, NO_REPO, staffed, controllerOf, three } from "../../../testing/world.ts";
-import { modPaneOf } from "../../../testing/tower.ts";
 
 gitSandbox();
 
@@ -48,7 +47,7 @@ describe("the tower tab", () => {
 			folder: f.repo,
 			spaceFolder: f.repo,
 			repo: { key: path.join(f.repo, ".git"), label: "alpha", main: f.repo },
-			controller: { terminal: tab.terminals[0], tab: tab.id, since: 1_000_000, launched: 1_000_000, inboxPane: modPaneOf(f, tab.id) },
+			controller: { terminal: tab.terminals[0], tab: tab.id, since: 1_000_000, launched: 1_000_000 },
 			flights: [],
 		});
 		expect(fs.readFileSync(p.role, "utf8")).toBe(`controller of alpha\n${IN_REPO}\n`);
@@ -293,7 +292,7 @@ describe("the tower tab", () => {
 		expect(f.world.did("tab.new")[1]).toEqual({ space: "sp1", name: "tower", folder: f.repo, argv: controllerArgv(f.install, f.state, "sp1", paths(f.state, "sp1"), false), focus: false });
 		const controller = controllerOf(f, "sp1");
 		expect(controller.terminal).not.toBe(old.terminal);
-		expect(controller).toEqual({ terminal: f.world.spaces[0].tabs[0].terminals[0], tab: f.world.spaces[0].tabs[0].id, since: f.clock.now, launched: f.clock.now, inboxPane: modPaneOf(f, f.world.spaces[0].tabs[0].id) });
+		expect(controller).toEqual({ terminal: f.world.spaces[0].tabs[0].terminals[0], tab: f.world.spaces[0].tabs[0].id, since: f.clock.now, launched: f.clock.now });
 		expect(f.world.spaces[0].tabs.map(tab => tab.name)).toEqual(["tower", "1"]);
 		expect(fs.existsSync(paths(f.state, "sp1").role)).toBe(true);
 	});
@@ -464,7 +463,7 @@ describe("the tower tab", () => {
 		f.clock.now += 60_001;
 		await tick(f.ctx, true);
 		const p = paths(f.state, "sp1");
-		expect(f.world.sent().map(call => call[4])).toEqual([`env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=sp1 ${path.join(f.install, "program", "tower", "controller.sh")} --allow-home --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --extension=${path.join(f.install, "omp-session", "controller", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`]);
+		expect(f.world.sent().map(call => call[4])).toEqual([`env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=sp1 ${path.join(f.install, "program", "tower", "controller.sh")} --allow-home --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`]);
 	});
 
 	test("a flight another command records while the restart line is typed stays in the store", async () => {

@@ -11,7 +11,6 @@
 | [layout-install.md](layout-install.md) | install, upgrade, the compiled program, extras, the release scripts |
 | [layout-omp-session.md](layout-omp-session.md) | the omp extensions, the flight plan engine, the reporter |
 | [layout-prompts.md](layout-prompts.md) | the role prompts and their builder, the plugin roots, skills and agents |
-| [inbox.md](inbox.md) | the inbox: its store, its commands, its mod pane, the controller's hearing and tool |
 | [tests.md](tests.md) | how the tests are run, the helpers under `testing/`, the scratch Herdr window |
 
 ## Rules that must hold
@@ -53,4 +52,3 @@ The text refers to a section by its bold name, for example "see **Delivery and k
 | Herdr facts | observed/herdr.md |
 | omp facts, The `/scratchpad` view | observed/omp.md |
 | Releasing | releasing.md |
-| The inbox | inbox.md |

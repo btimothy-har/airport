@@ -42,7 +42,7 @@ export const assignText = (ticket: number, back: boolean, text = ""): string =>
 export const CONTROLLER_SENDER = "controller";
 
 /** A control character but newline and tab, or a line or paragraph separator. */
-export const CONTROL = /[^\P{Cc}\n\t]|[\u2028\u2029]/u;
+const CONTROL = /[^\P{Cc}\n\t]|[\u2028\u2029]/u;
 
 // What may stand between a tag's `<`, its slash and its name without hiding it from the reader: whitespace, an invisible format character, another default-ignorable one (a joiner, a variation selector, a filler) or a combining mark.
 const GAP = "[\\s\\p{Cf}\\p{Default_Ignorable_Code_Point}\\p{Mn}]*";

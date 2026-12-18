@@ -125,7 +125,6 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	for (const file of ["main.js", "mod.json"]) copy(path.join(source, "herdr-views", "keeper", file), path.join(herdrHome, "mods", "airport"));
 	for (const file of ["main.js", "mod.json"]) copy(path.join(source, "herdr-views", "board", file), path.join(herdrHome, "mods", "airport-tickets"));
 	// The compiled program's entry and its macros are the program itself, not files it runs.
-	for (const file of ["main.js", "list.js", "thread.js", "mod.json"]) copy(path.join(source, "herdr-views", "inbox", file), path.join(herdrHome, "mods", "airport-inbox"));
 	// Every file of a folder, at the same path under the program, but those in its `tests` folder; `wanted` picks among them by path from `source`.
 	const copyTree = (folder: string, wanted: (file: string) => boolean): void => {
 		const root = path.join(source, folder);

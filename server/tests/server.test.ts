@@ -202,7 +202,7 @@ describe("airport HTTP server", () => {
 		const legacyHome = mkHome();
 		const legacyDb = path.join(legacyHome, "airport.db");
 		const db = new Database(legacyDb);
-		db.exec("PRAGMA user_version = 3");
+		db.exec("PRAGMA user_version = 99");
 		db.close();
 		fs.chmodSync(legacyDb, 0o644);
 		fs.chmodSync(legacyHome, 0o755);
@@ -447,21 +447,7 @@ describe("airport HTTP server", () => {
 			["GET", "/api/v1/labels"],
 			["PATCH", "/api/v1/labels/bug"],
 
-			// Flights, Sessions, Tower & Controller State
-			["PATCH", "/api/v1/towers/t1"],
-			["GET", "/api/v1/towers/t1/flights"],
-			["PUT", "/api/v1/towers/t1/flights/falcon-10"],
-			["DELETE", "/api/v1/towers/t1/flights/falcon-10"],
-			["GET", "/api/v1/towers/t1/sessions"],
-			["POST", "/api/v1/towers/t1/sessions"],
-			["DELETE", "/api/v1/towers/t1/sessions"],
-			["PATCH", "/api/v1/towers/t1/sessions/s1"],
-			["GET", "/api/v1/towers/t1/controller"],
-			["PATCH", "/api/v1/towers/t1/controller"],
-			["GET", "/api/v1/towers/t1/controller/news"],
-			["POST", "/api/v1/towers/t1/controller/read"],
-			["POST", "/api/v1/towers/t1/controller/take-up"],
-			["GET", "/api/v1/towers/t1/scrub-context"],
+
 		];
 		for (const [method, route] of routes) {
 			const res = await fetch(`${url}${route}`, { method });

@@ -1,4 +1,3 @@
-import { afterEach } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,7 +7,8 @@ const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 
-afterEach(async () => {
+/** Kills every spawned test server and deletes temp homes; each test file registers `afterEach(cleanupTestServers)`. */
+export async function cleanupTestServers(): Promise<void> {
 	while (procs.length) {
 		const p = procs.pop()!;
 		try {
@@ -21,8 +21,7 @@ afterEach(async () => {
 	while (temps.length) {
 		fs.rmSync(temps.pop()!, { recursive: true, force: true });
 	}
-});
-
+}
 export function mkHome(): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-client-"));
 	temps.push(dir);
