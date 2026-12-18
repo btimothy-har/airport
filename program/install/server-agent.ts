@@ -1,20 +1,21 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Run } from "../../core/host/run.ts";
-import { SERVER_HOME_ENV, serverHome } from "../../core/host/server-env.ts";
+import { SERVER_HOME_ENV, SERVER_URL_FILE_ENV, serverHome } from "../../core/host/server-env.ts";
+import { replace } from "./extras.ts";
 import { AirportError } from "../../core/store/store.ts";
 
 export const DEFAULT_AGENT_LABEL = "com.btimothy-har.airport.server";
 export const AGENT_LABEL_ENV = "AIRPORT_SERVER_AGENT_LABEL";
 export const AGENT_DIR_ENV = "AIRPORT_SERVER_AGENT_DIR";
 
-export type ServerAgentAction = "on" | "off" | "status";
+type ServerAgentAction = "on" | "off" | "status";
 
 const escapeXml = (value: string): string =>
 	value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 
 /** Renders a macOS launchd plist that runs `<binary> serve` with `env`, started at login and kept alive. */
-export function renderAgentPlist(opts: { label: string; binary: string; serverHome: string; env: Record<string, string> }): string {
+function renderAgentPlist(opts: { label: string; binary: string; serverHome: string; env: Record<string, string> }): string {
 	const logPath = path.join(opts.serverHome, "server.log");
 	const envEntries = Object.entries(opts.env)
 		.sort(([a], [b]) => a.localeCompare(b))
@@ -65,7 +66,8 @@ export async function serverAgent(
 	const domain = `gui/${uid}`;
 	const service = `${domain}/${label}`;
 	const serverBin = path.join(opts.install, "bin", "airport-server");
-	const resolvedServerHome = path.resolve(serverHome(opts.env));
+	const urlFile = opts.env[SERVER_URL_FILE_ENV]?.trim();
+	const resolvedServerHome = path.resolve(urlFile ? path.dirname(urlFile) : serverHome(opts.env));
 
 	if (action === "on") {
 		if (!fs.statSync(serverBin, { throwIfNoEntry: false })?.isFile()) {
@@ -77,13 +79,13 @@ export async function serverAgent(
 		const bind = opts.env.AIRPORT_BIND?.trim();
 		if (bind) plistEnv.AIRPORT_BIND = bind;
 		const plist = renderAgentPlist({ label, binary: serverBin, serverHome: resolvedServerHome, env: plistEnv });
-		const staged = `${plistPath}.new-${process.pid}`;
-		fs.writeFileSync(staged, plist, { mode: 0o644 });
-		fs.renameSync(staged, plistPath);
+		replace(plistPath, plist);
+		fs.chmodSync(plistPath, 0o644);
 		// Unload any prior instance so re-running `on` reloads the updated plist cleanly.
 		await opts.run(["launchctl", "bootout", service]);
 		const loaded = await opts.run(["launchctl", "bootstrap", domain, plistPath]);
 		if (loaded.code !== 0) {
+			fs.rmSync(plistPath, { force: true });
 			const detail = (loaded.stderr || loaded.stdout).trim() || `exit ${loaded.code}`;
 			throw new AirportError(`airport server-agent: launchctl bootstrap failed: ${detail}`);
 		}

@@ -7,7 +7,7 @@ import { sessionsOnOldFiles } from "../tower/old-files.ts";
 import { tick } from "../tower/tick.ts";
 import type { Interactive } from "../tower/types.ts";
 import { type Build, buildText, readBuild } from "../../core/host/build.ts";
-import { SERVER_URL_FILE_ENV } from "../../core/host/server-env.ts";
+import { SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV } from "../../core/host/server-env.ts";
 import { install } from "../install/install.ts";
 import { serverAgent } from "../install/server-agent.ts";
 import { flightplanPerson, type PersonPlanAsk, type PlanAsk } from "../flights/flightplan.ts";
@@ -107,19 +107,25 @@ export async function main(
 			// The board's script of an earlier install: an open tab keeps running its script after the install replaces it.
 			const earlier = fs.existsSync(path.join(home, "mods", "airport-tickets", "main.js"));
 			const wrapperPath = path.join(home, "airport", "airport");
-			const prevMode = fs.existsSync(wrapperPath) ? (fs.readFileSync(wrapperPath, "utf8").includes(`${SERVER_URL_FILE_ENV}=`) ? "server" : "local") : undefined;
-			const { written, notes, keys, mode, serverHome: installedServerHome } = await install(home, io.install, { ...runner, ...(server ? { server } : {}), which: name => Bun.which(name), build, bin }, io.run, io.env);
+			const prevWrapper = fs.existsSync(wrapperPath) ? fs.readFileSync(wrapperPath, "utf8") : undefined;
+			const prevUrlFile = prevWrapper?.match(new RegExp(`${SERVER_URL_FILE_ENV}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'");
+			const { written, notes, keys, serverHome: installedServerHome } = await install(home, io.install, { ...runner, server, which: name => Bun.which(name), build, bin }, io.run, io.env);
+			const newUrlFile = installedServerHome ? path.join(installedServerHome, "server.url") : undefined;
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
-			io.out(mode === "server" ? `Mode: server (${path.join(installedServerHome!, "server.url")}).` : "Mode: local.");
+			io.out(newUrlFile ? `Mode: server (${newUrlFile}).` : "Mode: local.");
 			for (const note of notes) io.out(note);
 			for (const line of keys) io.out(line);
 			const app: Run = (cmd, options) => io.run(cmd, { ...options, env: { ...options?.env, HERDR_APP_HOME: home } });
 			// An open board cannot be listed: its line goes with the restart lines, or alone when the install replaced an earlier one's files and names no session.
 			const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
-			const modeChanged = prevMode !== undefined && prevMode !== mode;
-			const modeAdvice = "Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's and flight's omp so they start again)";
+			const modeChanged = prevWrapper !== undefined && prevUrlFile !== newUrlFile;
+			const modeAdvice = "Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+			const listingUrlFile = prevWrapper !== undefined ? prevUrlFile : newUrlFile;
+			const listingEnv: NodeJS.ProcessEnv = listingUrlFile
+				? { ...io.env, [SERVER_URL_ENV]: undefined, [SERVER_URL_FILE_ENV]: listingUrlFile, [SERVER_HOME_ENV]: path.dirname(listingUrlFile) }
+				: { ...io.env, [SERVER_URL_ENV]: undefined, [SERVER_URL_FILE_ENV]: undefined };
 			try {
-				const old = await sessionsOnOldFiles({ ...ctx, run: app, install: path.join(home, "airport") });
+				const old = await sessionsOnOldFiles({ ...ctx, env: listingEnv, run: app, install: path.join(home, "airport") });
 				if (modeChanged) {
 					io.out(old.length > 0 ? [`${modeAdvice}:`, ...old.map(name => `- ${name}`), reopen].join("\n") : [`${modeAdvice}.`, reopen].join("\n"));
 				} else if (old.length > 0) {
@@ -130,7 +136,7 @@ export async function main(
 			} catch (error) {
 				if (!(error instanceof AirportError)) throw error;
 				if (modeChanged) {
-					io.out(`${modeAdvice}.`);
+					io.out(`Could not list the live sessions (${error.message}). ${modeAdvice}.`);
 				} else {
 					io.out(`Could not list the live sessions (${error.message}): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with \`airport start <id>\``);
 				}

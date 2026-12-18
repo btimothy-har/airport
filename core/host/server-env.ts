@@ -28,12 +28,12 @@ export function serverConfigOf(env: NodeJS.ProcessEnv): ServerConfig | undefined
 }
 
 /** The server's default home folder under `HOME` (ignoring `AIRPORT_SERVER_HOME` and `XDG_STATE_HOME`). */
-export function defaultServerHome(env: NodeJS.ProcessEnv = process.env): string {
+export function defaultServerHome(env: NodeJS.ProcessEnv): string {
 	return path.join(env.HOME || os.homedir(), ".local", "state", "airport-server");
 }
 
 /** Resolves the server home the same way `airport-server` does: `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. */
-export function serverHome(env: NodeJS.ProcessEnv = process.env): string {
+export function serverHome(env: NodeJS.ProcessEnv): string {
 	const explicit = env[SERVER_HOME_ENV]?.trim();
 	if (explicit) return explicit;
 	const xdg = env.XDG_STATE_HOME?.trim();

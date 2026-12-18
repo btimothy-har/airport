@@ -49,7 +49,8 @@ describe("server-agent", () => {
 		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, platform: "darwin", uid: 501 })).toBe(
 			`Server agent on: com.example.airport.test (${plistPath}).`,
 		);
-		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, platform: "darwin", uid: 501 })).toBe(
+		const updatedEnv = { ...env, AIRPORT_BIND: "127.0.0.1:7421" };
+		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env: updatedEnv, run, platform: "darwin", uid: 501 })).toBe(
 			`Server agent on: com.example.airport.test (${plistPath}).`,
 		);
 
@@ -59,16 +60,64 @@ describe("server-agent", () => {
 			["launchctl", "bootout", "gui/501/com.example.airport.test"],
 			["launchctl", "bootstrap", "gui/501", plistPath],
 		]);
-		const plist = fs.readFileSync(plistPath, "utf8");
-		expect(plist).toContain("<string>com.example.airport.test</string>");
-		expect(plist).toContain(`<string>${box.binary}</string>\n\t\t<string>serve</string>`);
-		expect(plist).toContain(`<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>${box.serverHome}</string>`);
-		expect(plist).toContain("<key>AIRPORT_BIND</key>\n\t\t<string>127.0.0.1:0</string>");
-		expect(plist).toContain("<key>RunAtLoad</key>\n\t<true/>");
-		expect(plist).toContain("<key>KeepAlive</key>\n\t<true/>");
-		expect(plist).toContain(`<key>StandardOutPath</key>\n\t<string>${path.join(box.serverHome, "server.log")}</string>`);
+		const logPath = path.join(box.serverHome, "server.log");
+		expect(fs.readFileSync(plistPath, "utf8")).toBe(
+			[
+				'<?xml version="1.0" encoding="UTF-8"?>',
+				'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+				'<plist version="1.0">',
+				"<dict>",
+				"\t<key>Label</key>",
+				"\t<string>com.example.airport.test</string>",
+				"\t<key>ProgramArguments</key>",
+				"\t<array>",
+				`\t\t<string>${box.binary}</string>`,
+				"\t\t<string>serve</string>",
+				"\t</array>",
+				"\t<key>EnvironmentVariables</key>",
+				"\t<dict>",
+				"\t\t<key>AIRPORT_BIND</key>",
+				"\t\t<string>127.0.0.1:7421</string>",
+				"\t\t<key>AIRPORT_SERVER_HOME</key>",
+				`\t\t<string>${box.serverHome}</string>`,
+				"\t</dict>",
+				"\t<key>RunAtLoad</key>",
+				"\t<true/>",
+				"\t<key>KeepAlive</key>",
+				"\t<true/>",
+				"\t<key>StandardOutPath</key>",
+				`\t<string>${logPath}</string>`,
+				"\t<key>StandardErrorPath</key>",
+				`\t<string>${logPath}</string>`,
+				"</dict>",
+				"</plist>",
+				"",
+			].join("\n"),
+		);
 		expect(fs.statSync(box.serverHome).mode & 0o777).toBe(0o700);
 		expect(fs.existsSync(path.join(box.userHome, "Library"))).toBe(false);
+	});
+
+	test("on uses default LaunchAgents folder and HOME server home when overrides are absent, and pins to AIRPORT_SERVER_URL_FILE when set", async () => {
+		const box = sandbox();
+		const run: Run = async () => ({ code: 0, stdout: "", stderr: "" });
+		const defaultPlist = path.join(box.userHome, "Library", "LaunchAgents", `${DEFAULT_AGENT_LABEL}.plist`);
+		const defaultSrvHome = path.join(box.userHome, ".local", "state", "airport-server");
+		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env: { HOME: box.userHome }, run, platform: "darwin", uid: 501 })).toBe(
+			`Server agent on: ${DEFAULT_AGENT_LABEL} (${defaultPlist}).`,
+		);
+		expect(fs.readFileSync(defaultPlist, "utf8")).toContain(`<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>${defaultSrvHome}</string>`);
+
+		const pinnedHome = path.join(box.root, "pinned-srv");
+		await serverAgent("on", {
+			install: box.install,
+			userHome: box.userHome,
+			env: { HOME: box.userHome, XDG_STATE_HOME: path.join(box.root, "other-xdg"), AIRPORT_SERVER_URL_FILE: path.join(pinnedHome, "server.url") },
+			run,
+			platform: "darwin",
+			uid: 501,
+		});
+		expect(fs.readFileSync(defaultPlist, "utf8")).toContain(`<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>${pinnedHome}</string>`);
 	});
 
 	test("on XML-escapes special characters in label and paths", async () => {
@@ -101,9 +150,11 @@ describe("server-agent", () => {
 		expect(fs.existsSync(missing.agentDir)).toBe(false);
 
 		const present = sandbox(true);
+		const failedPlist = path.join(present.agentDir, `${DEFAULT_AGENT_LABEL}.plist`);
 		await expect(
 			serverAgent("on", { install: present.install, userHome: present.userHome, env: { AIRPORT_SERVER_HOME: present.serverHome, [AGENT_DIR_ENV]: present.agentDir }, run, platform: "darwin", uid: 501 }),
 		).rejects.toThrow("airport server-agent: launchctl bootstrap failed: bootstrap refused");
+		expect(fs.existsSync(failedPlist)).toBe(false);
 	});
 
 	test("off unloads and removes the plist and is idempotent when already absent", async () => {
