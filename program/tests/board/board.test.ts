@@ -5,8 +5,8 @@ import * as path from "node:path";
 import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import { type LabelColour, LABEL_COLOURS, type Tickets } from "../../../core/store/tickets/types.ts";
-import { type Badge, type Board, type BoardQuery, type Filter, type QueueId, NO_TICKETS_ANYWHERE, boardJson, buildBoard, buildPage, pullText } from "../../board/board.ts";
-import { AirportError, type Repo, type Tower } from "../../../core/store/store.ts";
+import { type Badge, type Board, type BoardQuery, type Filter, type Page, type QueueId, NO_TICKETS_ANYWHERE, boardJson, buildBoard, buildPage, pageJson, pullText } from "../../board/board.ts";
+import { AirportError, paths, type Repo, type Tower } from "../../../core/store/store.ts";
 import { ago, since } from "../../../core/format/text.ts";
 import { addFlight, flight, gitSandbox, staffed } from "../../../testing/world.ts";
 
@@ -908,5 +908,15 @@ describe("boardJson", () => {
 	test("a workspace with no tower is refused", async () => {
 		const f = await staffed();
 		await expect(boardJson(f.ctx, "sp9", {})).rejects.toThrow("this workspace has no tower yet");
+	});
+
+	test("pageJson falls back to no flight titles when the tower store is unreadable", async () => {
+		const f = await staffed();
+		const tickets = openTickets(path.join(f.state, TICKET_FILE));
+		const id = tickets.file({ repo: `${f.repo}/.git`, repoLabel: "alpha", title: "Corrupt tower page", body: "Body", by: "controller:sp1" }, NOW).id;
+		tickets.dispose();
+		fs.writeFileSync(paths(f.state, "sp1").store, "{corrupt json");
+		const page = JSON.parse(await pageJson(f.ctx, id, "sp1")) as Page;
+		expect(page.title).toBe("Corrupt tower page");
 	});
 });

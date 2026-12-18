@@ -1,10 +1,9 @@
-import * as fs from "node:fs";
+import { Database } from "bun:sqlite";
 import * as path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { paths } from "../../../core/store/store.ts";
-import { openTickets } from "../../../core/store/tickets/open.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
 import { type Board, boardJson, type Page, pageJson } from "../../board/board.ts";
@@ -112,41 +111,72 @@ describe("program/board and program/cli server mode", () => {
 		expect(page.title).toBe("CLI board ticket");
 	});
 
-	test("server-mode boardJson scopes towerRepos to the tower's own place without querying placesFiledBy", async () => {
+	test("server-mode boardJson tower scope excludes a controller ticket filed under another place", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const sp = f.world.space("sp1", f.repo);
 		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
 		const ctx = serverCtx(f.ctx, srv);
 		await giveTower(ctx, false);
-		const urls: string[] = [];
+
+		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await ctrl.tickets.create({
+			place_key: `${f.repo}/.git`,
+			place_label: "alpha",
+			title: "Own place ticket",
+			body: "Body",
+		});
+		const other = await admin.tickets.create({
+			place_key: "/other/repo/.git",
+			place_label: "beta",
+			title: "Other place ticket",
+			body: "Body",
+		});
+		// Simulate a legacy/migrated ticket filed by controller:sp1 in another place.
+		const db = new Database(path.join(srv.home, "airport.db"));
+		try {
+			db.run("UPDATE tickets SET filed_by = ? WHERE id = ?", ["controller:sp1", other.id]);
+		} finally {
+			db.close();
+		}
+
+		const board = JSON.parse(await boardJson(ctx, "sp1", { scope: "tower" })) as Board;
+		const titles = board.queues.flatMap(q => q.rows.map(r => r.title));
+		expect(titles).toEqual(["Own place ticket"]);
+	});
+	test("pageJson rethrows a non-AirportError from loadTower", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
+		const ticket = await ctrl.tickets.create({
+			place_key: `${f.repo}/.git`,
+			place_label: "alpha",
+			title: "Non-AirportError propagation",
+			body: "Body",
+		});
+
 		const originalFetch = globalThis.fetch;
 		globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-			urls.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/towers/sp1")) {
+				const err = new Error("tower load aborted");
+				err.name = "AbortError";
+				return Promise.reject(err);
+			}
 			return originalFetch(input, init);
 		}) as typeof fetch;
 		try {
-			const board = JSON.parse(await boardJson(ctx, "sp1", { scope: "tower" })) as Board;
-			expect(board.queues).toHaveLength(5);
-			expect(urls.some(url => url.includes("filed_by="))).toBe(false);
+			await expect(pageJson(ctx, ticket.id, "sp1")).rejects.toThrow("tower load aborted");
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
-	});
-
-	test("pageJson falls back to no flight titles when loadTower throws AirportError", async () => {
-		const localFixture = fixture();
-		const spLocal = localFixture.world.space("sp1", localFixture.repo);
-		localFixture.world.shown = { space: "sp1", tab: spLocal.tabs[0].id };
-		await giveTower(localFixture.ctx, false);
-		const localTickets = openTickets(path.join(localFixture.state, "airport.db"));
-		const localId = localTickets.file(
-			{ repo: `${localFixture.repo}/.git`, repoLabel: "alpha", title: "Corrupt tower page", body: "Body", by: "controller:sp1" },
-			1000,
-		).id;
-		localTickets.dispose();
-		fs.writeFileSync(paths(localFixture.state, "sp1").store, "{corrupt json");
-		const page = JSON.parse(await pageJson(localFixture.ctx, localId, "sp1")) as Page;
-		expect(page.title).toBe("Corrupt tower page");
 	});
 });
