@@ -76,7 +76,7 @@ fn place_in_ready_queue(
 
 enum TransitionAction {
     SameState { rerank: bool },
-    ExactHolderSameState,
+    ClaimNoOp,
     Promote,
     Claim { preserve_claimed_at: bool },
     HolderState,
@@ -146,9 +146,9 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
-            if is_exact_holder {
-                Ok(TransitionAction::ExactHolderSameState)
-            } else if is_admin && !is_holder_or_flight {
+            if is_exact_holder && req.text.trim().is_empty() {
+                Ok(TransitionAction::ClaimNoOp)
+            } else if is_exact_holder || (is_admin && !is_holder_or_flight) {
                 Ok(TransitionAction::SameState { rerank: false })
             } else if is_holder_or_flight || is_assigned_to_caller {
                 check_withdrawal()?;
@@ -358,7 +358,7 @@ pub fn post_ticket_update(
         let stored = require_ticket(&tx, ticket_id)?;
         check_place_access(caller, &stored.ticket.place_key)?;
         let action = plan_transition(&tx, caller, &stored, &req)?;
-        if matches!(action, TransitionAction::ExactHolderSameState) && text.is_empty() {
+        if matches!(action, TransitionAction::ClaimNoOp) {
             let update = tx
                 .query_row(
                     "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
@@ -397,13 +397,7 @@ pub fn post_ticket_update(
                 )
                 .map_err(internal)?;
             }
-            TransitionAction::ExactHolderSameState => {
-                tx.execute(
-                    "UPDATE tickets SET branch = COALESCE(?1, branch), pull = COALESCE(?2, pull), updated_at = ?3 WHERE id = ?4",
-                    params![branch, pull, now, ticket_id],
-                )
-                .map_err(internal)?;
-            }
+            TransitionAction::ClaimNoOp => unreachable!("handled before mutation"),
             TransitionAction::Promote => {
                 place_in_ready_queue(&tx, ticket_id, &stored.ticket.place_key, req.rank, now)?;
                 tx.execute(
