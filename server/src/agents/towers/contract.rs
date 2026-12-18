@@ -72,7 +72,6 @@ pub struct ControllerState {
     #[schema(minimum = 0, maximum = 86400)]
     pub watch_seconds: i64,
     pub log_cursor: i64,
-    #[serde(default)]
     pub post_cursor: i64,
     pub conditions: Vec<ConditionEntry>,
 }

@@ -867,7 +867,7 @@ export interface components {
             /** Format: int64 */
             log_cursor: number;
             /** Format: int64 */
-            post_cursor?: number;
+            post_cursor: number;
             tower_id: string;
             /** Format: int64 */
             watch_seconds: number;

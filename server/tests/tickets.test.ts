@@ -848,5 +848,16 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(closedSelf.status).toBe(201);
 		expect(closedSelf.body.ticket.state).toBe("closed");
 		expect(closedByHuman.body.ticket.state).toBe("closed");
+
+		// A human-held ticket cannot be closed by a controller (409), only by a human.
+		const tHumanHeld = await mkTicket(w.url, w.humanToken, { title: "Held by human" });
+		expect((await postUpdate(w.url, w.humanToken, tHumanHeld.id, { state: "ready", text: "ready" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.humanToken, tHumanHeld.id, { state: "claimed", text: "mine" })).status).toBe(201);
+		expect(
+			(await postUpdate(w.url, w.ctrl1, tHumanHeld.id, { state: "closed", text: "nope", closed_as: "dropped" })).status,
+		).toBe(409);
+		expect(
+			(await postUpdate(w.url, w.humanToken, tHumanHeld.id, { state: "closed", text: "done", closed_as: "completed" })).status,
+		).toBe(201);
 	});
 });

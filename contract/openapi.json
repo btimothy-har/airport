@@ -4157,6 +4157,7 @@
           "tower_id",
           "watch_seconds",
           "log_cursor",
+          "post_cursor",
           "conditions"
         ],
         "properties": {
