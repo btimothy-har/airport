@@ -11,7 +11,7 @@ The airport is for people who run several coding agents at once and want one of 
 On `PATH`:
 
 - [Herdr](https://github.com/herdrdev/herdr-app) 0.1.16 or newer, running (it provides `herdr-app` and `hc`; it is never installed for you).
-- `omp` ([oh-my-pi](https://github.com/can1357/oh-my-pi), the npm package `@oh-my-pi/pi-coding-agent`), the coding agent every controller and flight runs. Nothing checks its version; the airport is tested with omp 19.4.1.
+- `omp` ([oh-my-pi](https://github.com/can1357/oh-my-pi), the npm package `@oh-my-pi/pi-coding-agent`), the coding agent every controller and flight runs. Nothing checks its version; the airport is tested with omp 19.7.1.
 - [bun](https://bun.sh), which omp runs on, and [git](https://git-scm.com).
 - A POSIX login shell such as zsh or bash (not fish).
 - `gh`, logged in, only if you want the controller to check pull requests.

@@ -16,7 +16,7 @@ import { registerScratchpadCommand } from "./scratchpad-command.ts";
 /** omp's closing block tells an agent to go on until the task is complete and to verify by running it; a controller ends its turn once its flights are started. */
 const OMP_CRITICAL = /\n*<critical>\n- Each response MUST advance the task[\s\S]*?<\/critical>/;
 /** How the description of omp's `task` tool marks an agent whose tools only read. */
-const READ_ONLY_AGENT = /`([\w-]+)` \(read-only, no edits\)/g;
+const READ_ONLY_AGENT = /`([\w-]+)`(?: \(configured models: [^)\n]*\))? \(read-only, no edits\)/g;
 /** An agent the description of omp's `task` tool lists, read-only or not. */
 const LISTED_AGENT = /^- `([\w-]+)`/gm;
 /** Agents a controller may send though omp does not mark them read-only: they have a shell but no edit tool, and read and check a change without making one. */

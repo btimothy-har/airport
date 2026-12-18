@@ -41,7 +41,7 @@ const OUTPUTS: Output[] = [
 		file: "FLIGHT_TEMPLATE.md",
 		replacements: [
 			{ fragment: "flight/role.md", end: "# Engineering" },
-			{ fragment: "engineering.md", start: "# Engineering", end: "- Final chat MAY use" },
+			{ fragment: "engineering.md", start: "# Engineering", end: "{% if interactiveChrome %}" },
 			{ fragment: "flight/how-you-work.md", start: "⁂ Workflow", lines: 1 },
 			{ fragment: "how-you-work.md", start: "# 1. Before Editing", end: "⁂ Delivery", skip: 1 },
 			{ fragment: "flight/tool-io.md", after: "- XML tags inject" },

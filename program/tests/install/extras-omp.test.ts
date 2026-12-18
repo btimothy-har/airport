@@ -54,7 +54,7 @@ test("/pr runs the laid command with the words after it where $ARGUMENTS stands"
 test("a plain session lists the laid skills and the laid agent, and omp's rule engine lists every laid rule", () => {
 	const request = firstRequest("hi");
 	for (const skill of ["pull-request", "browser-checks"]) expect(request).toContain(`${skill}: `);
-	expect(request).toContain("`data-model-specialist` (read-only, no edits)");
+	expect(request).toMatch(/`data-model-specialist`(?: \(configured models: [^)\n]*\))? \(read-only, no edits\)/);
 	const listed = Bun.spawnSync([Bun.which("omp")!, "ttsr", "list", "--json"], { cwd: scratch, env: { ...process.env, PI_CODING_AGENT_DIR: agent } });
 	const names = (JSON.parse(listed.stdout.toString()) as { name: string }[]).map(rule => rule.name).sort();
 	const laid = fs.readdirSync(path.join(ROOT, "extras", "code-standards", "rules")).map(file => file.replace(/\.md$/, "")).sort();
