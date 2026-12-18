@@ -1,9 +1,10 @@
 /**
  * The `ticket` tool, both roles': what each role may do, the operations on the ticket store, and the tool's description.
  */
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { real, repoFor, repoPath, spawnRun } from "../../core/host/run.ts";
+import { folderPlaceKey, repoFor, repoPath, spawnRun } from "../../core/host/run.ts";
 import { AirportError, type Repo, placeOf, reposOf } from "../../core/store/store.ts";
 import { MAX_LABEL_LENGTH, MAX_LABELS } from "../../core/store/tickets/labels.ts";
 import { CLOSE_REASONS, type CloseReason, LABEL_COLOURS, type LabelColour, OPEN_STATES, TicketError, type TicketState } from "../../core/store/tickets/types.ts";
@@ -88,10 +89,16 @@ export function registerTicketTool(s: AirportSession): void {
 		const own = controller && op !== "read" ? await needTower() : undefined;
 		let named: Pick<Repo, "key" | "label"> | undefined;
 		if (own && repo && (op === "list" || op === "file")) {
-			const dir = repoPath(repo, own.folder, os.homedir());
-			const found = await repoFor(dir, spawnRun, os.homedir());
-			if (!found) throw new AirportError(`${repo} names no folder, or a bare repository`);
-			named = own.placeKey ? { key: path.resolve(real(dir)), label: found.label } : found;
+			if (own.placeKey) {
+				const dir = repoPath(repo, own.placeKey, os.homedir());
+				if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new AirportError(`${repo} names no folder`);
+				const key = folderPlaceKey(dir);
+				named = { key, label: key === folderPlaceKey(os.homedir()) ? "~" : path.basename(key) };
+			} else {
+				const found = await repoFor(repoPath(repo, own.folder, os.homedir()), spawnRun, os.homedir());
+				if (!found) throw new AirportError(`${repo} names no folder, or a bare repository`);
+				named = found;
+			}
 		}
 		const now = Date.now();
 		switch (op) {

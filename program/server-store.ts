@@ -12,7 +12,7 @@ import {
 } from "../client/index.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
 import { actOnServerPlan, asAirportError, fromFlight, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
-import { real } from "../core/host/run.ts";
+import { folderPlaceKey } from "../core/host/run.ts";
 import { AirportError, type Paths, paths, placeOf, type Repo, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
@@ -72,7 +72,7 @@ async function throwForStoppedDelivery(
 
 /** The canonical folder `place_key` for a tower in server mode: the server's immutable key when loaded, else the real normalised `spaceFolder`. */
 export function serverPlaceKey(tower: Pick<Tower, "spaceFolder" | "placeKey">): string {
-	return tower.placeKey ?? path.resolve(real(tower.spaceFolder));
+	return tower.placeKey ?? folderPlaceKey(tower.spaceFolder);
 }
 
 export function serverPlaceOf(tower: Pick<Tower, "spaceFolder" | "placeKey" | "label">): Pick<Repo, "key" | "label"> {

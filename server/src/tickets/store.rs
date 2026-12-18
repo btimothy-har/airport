@@ -668,12 +668,15 @@ pub fn list_tickets(
     caller: &CallerScope,
     filter: ListTicketsFilter,
 ) -> Result<Vec<ListedTicket>, StoreError> {
-    let places_param: Vec<String> = filter
-        .places
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let mut places_param: Vec<String> = Vec::new();
+    for raw in filter.places {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let place = crate::identifiers::validate_place_key("place", &raw)
+            .map_err(StoreError::BadRequest)?;
+        places_param.push(place);
+    }
     let tower_param = filter
         .tower_id
         .map(|s| s.trim().to_string())

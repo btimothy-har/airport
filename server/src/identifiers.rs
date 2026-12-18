@@ -41,28 +41,31 @@ pub fn validate_terminal_key(label: &str, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates a canonical folder `place_key`: rejects control characters before trimming,
-/// then requires an absolute, normalised POSIX path with no trailing slash, no `folder:` prefix,
-/// no `.git` segment, and no final segment ending in `.git`.
+/// Validates a canonical folder `place_key`: rejects control characters, empty input,
+/// leading or trailing whitespace, the legacy `folder:` prefix, relative paths, trailing
+/// slashes, unnormalised segments (`//`, `.`, `..`), and any `.git` path segment.
 pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(format!("{label} must not contain control characters"));
     }
-    let key = raw.trim();
-    if key.is_empty() {
+    if raw.trim().is_empty() {
         return Err(format!("{label} must be non-empty"));
     }
-    if key.starts_with("folder:") {
+    if raw.trim() != raw {
+        return Err(format!(
+            "{label} must not have leading or trailing whitespace"
+        ));
+    }
+    if raw.starts_with("folder:") {
         return Err(format!("{label} must not use the legacy 'folder:' prefix"));
     }
-    if !key.starts_with('/') {
+    if !raw.starts_with('/') {
         return Err(format!("{label} must be an absolute path"));
     }
-    if key.ends_with('/') {
+    if raw.ends_with('/') {
         return Err(format!("{label} must not end with '/'"));
     }
-    let mut last = "";
-    for segment in key[1..].split('/') {
+    for segment in raw[1..].split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(format!(
                 "{label} must be a normalised path without '//', '.', or '..' segments"
@@ -73,12 +76,8 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
                 "{label} must not point inside or end in a git folder"
             ));
         }
-        last = segment;
     }
-    if last.ends_with(".git") {
-        return Err(format!("{label} must not end in a git folder"));
-    }
-    Ok(key.to_owned())
+    Ok(raw.to_owned())
 }
 
 #[cfg(test)]
@@ -91,7 +90,7 @@ mod tests {
             ("/work/repo", "/work/repo"),
             ("/work/monorepo/packages/app", "/work/monorepo/packages/app"),
             ("/work/my.project", "/work/my.project"),
-            ("  /work/repo  ", "/work/repo"),
+            ("/work/site.git", "/work/site.git"),
         ] {
             assert_eq!(
                 validate_place_key("place_key", raw),
@@ -106,6 +105,16 @@ mod tests {
         for (case, raw, expected_fragment) in [
             ("empty", "", "place_key must be non-empty"),
             ("whitespace only", "   ", "place_key must be non-empty"),
+            (
+                "leading space",
+                " /work/repo",
+                "leading or trailing whitespace",
+            ),
+            (
+                "trailing space",
+                "/work/repo ",
+                "leading or trailing whitespace",
+            ),
             ("newline", "/work/repo\n", "control characters"),
             ("nul byte", "/work/\0repo", "control characters"),
             ("tab", "/work/\trepo", "control characters"),
@@ -119,7 +128,6 @@ mod tests {
             ("dot segment", "/work/./repo", "normalised"),
             ("dotdot segment", "/work/../repo", "normalised"),
             ("git dir suffix", "/work/repo/.git", "git folder"),
-            ("bare git suffix", "/work/repo.git", "git folder"),
             (
                 "submodule gitdir",
                 "/work/repo/.git/modules/sub",

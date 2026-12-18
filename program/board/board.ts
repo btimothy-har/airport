@@ -116,15 +116,15 @@ interface Places { towerRepos: RepoLabel[]; ticketRepos: RepoLabel[] }
 const FOLDER_PREFIX = folderKey("");
 
 // A repository's legacy key is `<main checkout>/.git`, a legacy folder place's key is `folder:<folder>`, and a server place's key is the folder itself.
-const folderOf = (key: string): string => (key.startsWith(FOLDER_PREFIX) ? key.slice(FOLDER_PREFIX.length) : key.endsWith("/.git") ? path.dirname(path.dirname(key)) : key);
+const folderOf = (key: string, server: boolean): string => (server ? key : key.startsWith(FOLDER_PREFIX) ? key.slice(FOLDER_PREFIX.length) : path.dirname(path.dirname(key)));
 
 /** `repo` as it shows among `repos`: a label that another place has too is followed by its folder (for a local repository key, the folder holding the main checkout), so the rows differ. */
-const labelAmong = ({ key, label }: RepoLabel, repos: RepoLabel[]): RepoLabel => ({ key, label: repos.some(other => other.key !== key && other.label === label) ? `${label} (${folderOf(key)})` : label });
+const labelAmong = ({ key, label }: RepoLabel, repos: RepoLabel[], server: boolean): RepoLabel => ({ key, label: repos.some(other => other.key !== key && other.label === label) ? `${label} (${folderOf(key, server)})` : label });
 
-const scopeRepos = (scope: Scope, places: Places): RepoLabel[] => {
-	if (scope.kind === "repo") return [labelAmong(scope, places.ticketRepos)];
+const scopeRepos = (scope: Scope, places: Places, server: boolean): RepoLabel[] => {
+	if (scope.kind === "repo") return [labelAmong(scope, places.ticketRepos, server)];
 	const repos = scope.kind === "tower" ? places.towerRepos : places.ticketRepos;
-	return repos.map(repo => labelAmong(repo, repos));
+	return repos.map(repo => labelAmong(repo, repos, server));
 };
 
 interface ScopeRow {
@@ -134,11 +134,11 @@ interface ScopeRow {
 	scope: Scope;
 }
 
-const scopeRows = (places: Places): ScopeRow[] => {
+const scopeRows = (places: Places, server: boolean): ScopeRow[] => {
 	const labels = places.towerRepos.map(repo => repo.label).join(", ");
 	return [
 		{ id: "tower", text: `this tower (${labels})`, scope: { kind: "tower" } },
-		...places.ticketRepos.map((repo): ScopeRow => ({ id: repo.key, text: labelAmong(repo, places.ticketRepos).label, scope: { kind: "repo", key: repo.key, label: repo.label } })),
+		...places.ticketRepos.map((repo): ScopeRow => ({ id: repo.key, text: labelAmong(repo, places.ticketRepos, server).label, scope: { kind: "repo", key: repo.key, label: repo.label } })),
 		{ id: "all", text: "every repository", scope: { kind: "all" } },
 	];
 };
@@ -214,12 +214,12 @@ function nested(list: ListedTicket[]): { ticket: ListedTicket; depth: 0 | 1 }[] 
 		.flatMap(top => [{ ticket: top, depth: 0 as const }, ...list.filter(ticket => ticket.parent === top.id).map(ticket => ({ ticket, depth: 1 as const }))]);
 }
 
-export function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], query: BoardQuery): { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] } {
-	const scopes = scopeRows({ towerRepos, ticketRepos });
+export function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], query: BoardQuery, server = false): { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] } {
+	const scopes = scopeRows({ towerRepos, ticketRepos }, server);
 	const scope = query.scope ?? "tower";
 	const chosen = scopes.find(row => row.id === scope);
 	if (!chosen) throw new AirportError(`no repository ${scope} has tickets`);
-	return { scopes, scope, chosen, repos: scopeRepos(chosen.scope, { towerRepos, ticketRepos }) };
+	return { scopes, scope, chosen, repos: scopeRepos(chosen.scope, { towerRepos, ticketRepos }, server) };
 }
 
 /**
@@ -388,7 +388,7 @@ export async function boardJson(ctx: Context, space: string, query: BoardQuery):
 		if (!tower) throw new AirportError("this workspace has no tower yet");
 		const towerRepos = await towerPlaces(store, tower);
 		const ticketRepos = await store.ticketRepos(space);
-		const resolved = resolveScope(towerRepos, ticketRepos, query);
+		const resolved = resolveScope(towerRepos, ticketRepos, query, store.mode === "server");
 		const listed = resolved.repos.length === 0 ? [] : await store.listTickets(space, resolved.repos.map(repo => repo.key));
 		return JSON.stringify(formatBoard(tower, resolved, listed, ctx.now(), store.boardWatch(), query));
 	} catch (error) {

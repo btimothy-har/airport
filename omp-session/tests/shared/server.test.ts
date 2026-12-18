@@ -35,7 +35,7 @@ const {
 	CONTROLLER_ENV,
 	CONTROLLER_MD,
 	CREATED,
-	FLIGHT_ENV,
+	SERVER_FLIGHT_ENV,
 	makeRepo,
 	OPAQUE_ZOD,
 	PULL,
@@ -76,7 +76,7 @@ describe("omp-session server mode", () => {
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		await flight.fire("session_start");
 		expect(flight.session.name).toBe("\u{f001d} A: Build seam");
 		expect(fs.existsSync(paths(flight.home, SPACE).store)).toBe(false);
@@ -125,7 +125,7 @@ describe("omp-session server mode", () => {
 	});
 
 	test("flight report in server mode scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: { reportsEnabled: true } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { reportsEnabled: true } });
 		await flight.server!.admin.agents.upsertFlight(SPACE, "b", {
 			id: "b",
 			title: "Other repo flight",
@@ -152,14 +152,14 @@ describe("omp-session server mode", () => {
 	});
 
 	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.main, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: BRAVO.main, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
 		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
 		expect(await flight.run("report", REPORT)).toEqual(refused("cannot list tickets for another place"));
 		expect(flight.ghCalls()).toEqual([]);
 	});
 
 	test("flight sessions register, place, and identify themselves on the server, and sessionRow matches exact key", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 
 		const initial = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
@@ -198,7 +198,7 @@ describe("omp-session server mode", () => {
 		const running = await startServer(mkHome());
 		const urlFile = path.join(running.home, "dynamic.url");
 		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
-		const flight = await boot({ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 		await flight.server!.admin.agents.createTower({
 			id: SPACE,
 			place_key: ALPHA.main,
@@ -330,7 +330,7 @@ describe("omp-session server mode", () => {
 	});
 
 	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
@@ -970,7 +970,7 @@ describe("omp-session server mode", () => {
 
 	test("flight ticket operations work end to end against the server: claim, branch preservation on note/release, block, reclaim, done, and blocked in list", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		const repo = makeRepo(flight.dir, "work-repo").main;
 		git(repo, "checkout", "-b", "feat/worktree-a");
 		const ctxA = flight.ctx({ cwd: repo });
@@ -1061,9 +1061,9 @@ describe("omp-session server mode", () => {
 
 	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		const otherFlight = await boot(
-			{ ...FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
 			{ server: { running: controller.server!.running } },
 		);
 
@@ -1114,7 +1114,7 @@ describe("omp-session server mode", () => {
 
 	async function bootPair() {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		await controller.fire("session_start");
 		await flight.fire("session_start");
 		return { controller, flight };
@@ -1246,7 +1246,7 @@ describe("omp-session server mode", () => {
 			repo_label: ALPHA.label,
 		});
 		const foreignFlight = await boot(
-			{ ...FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
 			{ server: { running: controller.server!.running } },
 		);
 		expect(await foreignFlight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
@@ -1375,23 +1375,52 @@ describe("omp-session server mode", () => {
 		expect(controller.ghBody()).not.toContain("SecretHumanFolderTitle");
 	});
 
-	test("server-mode controller resolves a symlinked nested repo path without folding for file and list", async () => {
-		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const other = makeRepo(controller.dir, "other").main;
-		const sub = path.join(other, "packages", "app");
-		fs.mkdirSync(sub, { recursive: true });
-		const repoLink = path.join(controller.dir, "other-link");
-		fs.symlinkSync(other, repoLink);
-		const link = path.join(repoLink, "packages", "app");
-		const expectedKey = fs.realpathSync(sub);
+	test("server-mode controller resolves an explicit repo relative to its own nested folder and labels by folder name", async () => {
+		const base = await boot(CONTROLLER_ENV, { server: true });
+		const mono = makeRepo(base.dir, "mono").main;
+		const appDir = path.join(mono, "packages", "app");
+		const webDir = path.join(mono, "packages", "web");
+		const plainDir = path.join(base.dir, "plain-notes");
+		fs.mkdirSync(appDir, { recursive: true });
+		fs.mkdirSync(webDir, { recursive: true });
+		fs.mkdirSync(plainDir, { recursive: true });
+		const appKey = fs.realpathSync.native(appDir);
+		await base.server!.admin.agents.createTower({
+			id: "sp-nested",
+			place_key: appKey,
+			place_path: appKey,
+			repo_label: "app",
+			controller_terminal_key: "controller:sp-nested",
+		});
+		await base.server!.admin.agents.updateTower("sp-nested", {
+			label: "app",
+			folder: fs.realpathSync.native(mono),
+			space_folder: appKey,
+		});
+		const controller = await boot(
+			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-nested" },
+			{ server: { running: base.server!.running } },
+		);
 
-		expect(await controller.run("ticket", { op: "file", repo: link, title: "ExplicitNestedTask", text: "Details" })).toEqual({
+		// Relative path resolves against the tower's own folder (packages/app), not the repository top (mono), and labels by folder name.
+		expect(await controller.run("ticket", { op: "file", repo: "../web", title: "RelativeSiblingTask", text: "Details" })).toEqual({
 			text: "filed #1",
 		});
-		const stored = await controller.server!.admin.tickets.get(1);
-		expect(stored.ticket.place_key).toBe(expectedKey);
+		const webTicket = await base.server!.admin.tickets.get(1);
+		expect(webTicket.ticket.place_key).toBe(fs.realpathSync.native(webDir));
+		expect(webTicket.ticket.place_label).toBe("web");
 
-		const listedExplicit = await controller.run("ticket", { op: "list", repo: link });
-		expect(listedExplicit.text).toContain("#1 [new] ExplicitNestedTask");
+		const listedWeb = await controller.run("ticket", { op: "list", repo: "../web" });
+		expect(listedWeb.text).toContain("#1 [new] RelativeSiblingTask");
+
+		// Also accepts a plain non-git folder through a symlink, resolved via native realpath and labelled by folder name.
+		const plainLink = path.join(base.dir, "plain-link");
+		fs.symlinkSync(plainDir, plainLink);
+		expect(await controller.run("ticket", { op: "file", repo: plainLink, title: "PlainFolderTask", text: "Details" })).toEqual({
+			text: "filed #2",
+		});
+		const plainTicket = await base.server!.admin.tickets.get(2);
+		expect(plainTicket.ticket.place_key).toBe(fs.realpathSync.native(plainDir));
+		expect(plainTicket.ticket.place_label).toBe("plain-notes");
 	});
 });

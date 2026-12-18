@@ -18,6 +18,11 @@ export function real(target: string): string {
 	return fs.existsSync(target) ? fs.realpathSync(target) : target;
 }
 
+/** The canonical folder `place_key` for `dir`: its native realpath when it exists (one spelling on case-insensitive volumes), else `path.resolve(dir)`. */
+export function folderPlaceKey(dir: string): string {
+	return fs.existsSync(dir) ? fs.realpathSync.native(dir) : path.resolve(dir);
+}
+
 /**
  * Runs a program to the end; one that cannot be started answers like a shell's "command not found", and one that outlives
  * its limit is ended (code 124): SIGTERM, then SIGKILL two seconds later.

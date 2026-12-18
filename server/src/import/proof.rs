@@ -4,7 +4,7 @@ use super::tickets::is_terminal_escape;
 use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write;
 
 // Both sides are queried rather than counting successful insert calls.
@@ -152,7 +152,6 @@ struct Fingerprint {
 pub(super) struct Expected {
     rows: Vec<Metric>,
     fingerprints: Vec<Fingerprint>,
-    tickets_per_place: BTreeMap<String, i64>,
     ticket_place_pairs: [u8; 32],
     active_plans: i64,
     held_plans: i64,
@@ -171,6 +170,12 @@ fn measure(conn: &Connection, name: &str, query: &str) -> Result<Option<i64>, St
         .map_err(|_| format!("cannot measure {name}: invalid database schema or record"))
 }
 
+fn hash_int_text(hasher: &mut Sha256, first: i64, second: &str) {
+    hasher.update(first.to_be_bytes());
+    hasher.update((second.len() as u64).to_be_bytes());
+    hasher.update(second.as_bytes());
+}
+
 fn fingerprint_pairs(
     conn: &Connection,
     name: &str,
@@ -183,16 +188,15 @@ fn fingerprint_pairs(
     let mut hasher = Sha256::new();
     while let Some(row) = rows.next().map_err(err)? {
         let first: i64 = row.get(0).map_err(err)?;
-        hasher.update(first.to_be_bytes());
         match kind {
             PairKind::IntInt => {
+                hasher.update(first.to_be_bytes());
                 let second: i64 = row.get(1).map_err(err)?;
                 hasher.update(second.to_be_bytes());
             }
             PairKind::IntText => {
                 let second: String = row.get(1).map_err(err)?;
-                hasher.update((second.len() as u64).to_be_bytes());
-                hasher.update(second.as_bytes());
+                hash_int_text(&mut hasher, first, &second);
             }
         }
     }
@@ -251,42 +255,23 @@ fn escape_json_terminal(raw: &str) -> String {
     out
 }
 
-fn legacy_ticket_places(
+fn legacy_ticket_place_pairs(
     legacy: &Connection,
     place_map: &PlaceMap,
-) -> Result<(BTreeMap<String, i64>, [u8; 32]), String> {
+) -> Result<[u8; 32], String> {
     let err = |_| "cannot measure ticket places: invalid database schema or record".to_owned();
     let mut stmt = legacy
         .prepare("SELECT id, repo FROM tickets ORDER BY id ASC")
         .map_err(err)?;
     let mut rows = stmt.query([]).map_err(err)?;
-    let mut per_place: BTreeMap<String, i64> = BTreeMap::new();
     let mut hasher = Sha256::new();
     while let Some(row) = rows.next().map_err(err)? {
         let id: i64 = row.get(0).map_err(err)?;
         let raw_place: String = row.get(1).map_err(err)?;
         let mapped = place_map.ticket_place(&raw_place)?;
-        *per_place.entry(mapped.to_owned()).or_default() += 1;
-        hasher.update(id.to_be_bytes());
-        hasher.update((mapped.len() as u64).to_be_bytes());
-        hasher.update(mapped.as_bytes());
+        hash_int_text(&mut hasher, id, mapped);
     }
-    Ok((per_place, hasher.finalize().into()))
-}
-
-fn actual_tickets_per_place(conn: &Connection) -> Result<BTreeMap<String, i64>, String> {
-    let err = |_| "cannot measure tickets per place: invalid database schema or record".to_owned();
-    let mut stmt = conn
-        .prepare("SELECT place_key, count(*) FROM tickets GROUP BY place_key")
-        .map_err(err)?;
-    let mut rows = stmt.query([]).map_err(err)?;
-    let mut per_place = BTreeMap::new();
-    while let Some(row) = rows.next().map_err(err)? {
-        let place: String = row.get(0).map_err(err)?;
-        let count: i64 = row.get(1).map_err(err)?;
-        per_place.insert(place, count);
-    }
-    Ok(per_place)
+    Ok(hasher.finalize().into())
 }
 
 pub(super) fn expected(
@@ -338,11 +323,10 @@ pub(super) fn expected(
             )
             .map_err(|_| "cannot measure excluded plans".to_owned())
     };
-    let (tickets_per_place, ticket_place_pairs) = legacy_ticket_places(legacy, place_map)?;
+    let ticket_place_pairs = legacy_ticket_place_pairs(legacy, place_map)?;
     Ok(Expected {
         rows,
         fingerprints,
-        tickets_per_place,
         ticket_place_pairs,
         active_plans: plan_count("active")?,
         held_plans: plan_count("held")?,
@@ -375,10 +359,6 @@ pub(super) fn verify(
             return Err(format!("proof mismatch for {}", check.name));
         }
     }
-    let actual_per_place = actual_tickets_per_place(conn)?;
-    if actual_per_place != expected.tickets_per_place {
-        return Err("proof mismatch for tickets per place".into());
-    }
     let actual_place_pairs = fingerprint_pairs(
         conn,
         "ticket place pairs",
@@ -388,6 +368,13 @@ pub(super) fn verify(
     if actual_place_pairs != expected.ticket_place_pairs {
         return Err("proof mismatch for ticket place pairs".into());
     }
+    let place_count: i64 = conn
+        .query_row("SELECT count(DISTINCT place_key) FROM tickets", [], |r| {
+            r.get(0)
+        })
+        .map_err(|_| {
+            "cannot measure tickets per place: invalid database schema or record".to_owned()
+        })?;
     let mut integrity = conn
         .prepare("PRAGMA integrity_check")
         .map_err(|e| format!("integrity_check: {e}"))?;
@@ -409,12 +396,7 @@ pub(super) fn verify(
     ) {
         return Err("foreign_key_check failed".into());
     }
-    writeln!(
-        report,
-        "tickets per place: ok ({} places)",
-        actual_per_place.len()
-    )
-    .unwrap();
+    writeln!(report, "tickets per place: ok ({place_count} places)").unwrap();
     report.push_str("integrity_check: ok\nforeign_key_check: ok\n");
     writeln!(report,
         "Left behind: inbox threads; deliveries; wake files; locks; live flights and sessions; pilot messages (all); legacy conditions and cursors; assignment and withdrawal state; inbox pane; {} active and {} held flight plans.",

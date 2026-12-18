@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
-import { type Context, real, repoFor, repoPath } from "../../core/host/run.ts";
+import { type Context, folderPlaceKey, real, repoFor, repoPath } from "../../core/host/run.ts";
 import { plainPlaceText } from "../../core/host/places.ts";
 import { couldNotMake, dropFresh, makeCopy } from "./copies.ts";
 import { type Tower, AirportError, EFFORTS, FLIGHT_ID, type Flight, type NewFlight, PRODUCT_WORDS, type Paths, birdOf, pickCallsign, placeOf } from "../../core/store/store.ts";
+import { serverPlaceKey } from "../server-store.ts";
 import type { ProgramStore } from "../store.ts";
 import { launchFlight } from "./launch.ts";
 
@@ -48,12 +49,12 @@ export async function create(ctx: Context, p: Paths, tower: Tower, store: Progra
 			throw error instanceof AirportError ? new AirportError(`flight ${id}: ${error.message}`) : error;
 		});
 	if (given) {
-		const dir = repoPath(given, tower.folder, ctx.userHome);
+		const dir = repoPath(given, store.mode === "server" ? serverPlaceKey(tower) : tower.folder, ctx.userHome);
 		const found = await ask(dir);
 		// A checkout that is a worktree of a bare store is plain omp, as a folder in no git is; a bare repository itself is not a place.
 		if (!found && fs.existsSync(dir) && fs.statSync(dir).isDirectory() && (await gitIn(ctx, dir)(["rev-parse", "--is-inside-work-tree"])).stdout.trim() === "true") throw new AirportError(`flight ${id}: ${plainPlaceText(ctx.userHome, real(dir))}`);
 		if (!found) throw new AirportError(`flight ${id}: ${given} names no folder, or a bare repository`);
-		if (store.mode === "server" && found.key !== repo.key) {
+		if (store.mode === "server" && folderPlaceKey(dir) !== serverPlaceKey(tower)) {
 			throw new AirportError(`flight ${id}: a tower works in its own folder (${repo.label}) only, not ${found.label}`);
 		}
 		repo = found;

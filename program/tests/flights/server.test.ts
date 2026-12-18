@@ -961,6 +961,20 @@ describe("program/flights server mode", () => {
 		expect(runCmd![zero + 7]).toBe(nested);
 	});
 
+	test("a nested-folder tower refuses a new flight whose --repo names a different folder in the same repository", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const appDir = path.join(f.repo, "packages", "app");
+		const otherDir = path.join(f.repo, "packages", "other");
+		fs.mkdirSync(appDir, { recursive: true });
+		fs.mkdirSync(otherDir, { recursive: true });
+		const sp = f.world.space("sp-nested-refuse", appDir);
+		f.world.shown = { space: "sp-nested-refuse", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-nested-refuse", HC_TERMINAL_ID: sp.tabs[0].terminals[0] });
+		await giveTower(ctx, false);
+		await expect(runOp("new", { input: { id: "f1", title: "Other", charter: "Work.", repo: otherDir } }, ctx)).rejects.toThrow("a tower works in its own folder");
+	});
+
 	test("status in server mode renders the tower's queue section when zero open tickets exist", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx } = await setupTower(srv);

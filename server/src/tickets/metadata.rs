@@ -449,9 +449,13 @@ pub fn list_labels(
     caller: &CallerScope,
     place: Option<String>,
 ) -> Result<Vec<LabelInUse>, StoreError> {
-    let place_param = place
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let place_param = match place {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            crate::identifiers::validate_place_key("place", &raw)
+                .map_err(StoreError::BadRequest)?,
+        ),
+        _ => None,
+    };
     if let Some(caller_place) = &caller.place_key
         && let Some(req_place) = &place_param
         && req_place != caller_place

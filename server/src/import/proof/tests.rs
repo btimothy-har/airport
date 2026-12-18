@@ -25,7 +25,6 @@ fn expected_rows(rows: Vec<Metric>) -> Expected {
     Expected {
         rows,
         fingerprints: Vec::new(),
-        tickets_per_place: BTreeMap::new(),
         ticket_place_pairs: Sha256::new().finalize().into(),
         active_plans: 0,
         held_plans: 0,
@@ -357,7 +356,7 @@ fn matching_totals_with_differing_per_ticket_details_fail_prepublication_without
                     .unwrap();
                 }
             },
-            "proof mismatch for tickets per place",
+            "proof mismatch for ticket place pairs",
             &["/sample/a", "/sample/b"],
         ),
         (

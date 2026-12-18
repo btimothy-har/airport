@@ -419,7 +419,6 @@ describe("single-place towers, cross-place controller access, and shared-place i
 
 	test.each([
 		["a .git segment", "/work/repo/.git"],
-		["a final segment ending in .git", "/work/repo.git"],
 		["a nested .git segment", "/work/repo/.git/modules/sub"],
 		["a legacy folder: prefix", "folder:/work/notes"],
 		["a bare non-path name", "repo-a"],
@@ -427,6 +426,8 @@ describe("single-place towers, cross-place controller access, and shared-place i
 		["the filesystem root", "/"],
 		["an empty path segment", "/work//repo"],
 		["a parent-directory segment", "/work/../repo"],
+		["leading whitespace", " /work/repo"],
+		["trailing whitespace", "/work/repo "],
 	] as const)("refuses malformed place_key (%s) with 400 on tower and ticket creation without creating rows", async (_label, badPlaceKey) => {
 		const s = await startServer();
 		const towerRes = await api<{ error: string }>(s.url, "/api/v1/towers", "POST", bearer(s.humanToken), {
@@ -453,6 +454,43 @@ describe("single-place towers, cross-place controller access, and shared-place i
 		const tickets = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(s.humanToken));
 		expect(tickets.status).toBe(200);
 		expect(tickets.body.tickets).toEqual([]);
+	});
+
+	test("accepts a folder whose name ends in .git on tower and ticket creation", async () => {
+		const s = await startServer();
+		const towerRes = await api<{ place_key: string }>(s.url, "/api/v1/towers", "POST", bearer(s.humanToken), {
+			id: "dotgit-tower",
+			place_key: "/work/site.git",
+			place_path: "/work/site.git",
+		});
+		expect(towerRes.status).toBe(201);
+		expect(towerRes.body.place_key).toBe("/work/site.git");
+
+		const ticketRes = await api<{ place_key: string }>(s.url, "/api/v1/tickets", "POST", bearer(s.humanToken), {
+			place_key: "/work/site.git",
+			place_label: "site.git",
+			title: "Site work",
+			body: "Details",
+		});
+		expect(ticketRes.status).toBe(201);
+		expect(ticketRes.body.place_key).toBe("/work/site.git");
+	});
+
+	test.each([
+		["ticket list", (bad: string) => `/api/v1/tickets?place=${encodeURIComponent(bad)}`, false],
+		["labels list", (bad: string) => `/api/v1/labels?place=${encodeURIComponent(bad)}`, false],
+		["controller news", (bad: string) => `/api/v1/towers/t1/controller/news?place=${encodeURIComponent(bad)}`, true],
+	] as const)("refuses invalid place query filter on %s with 400", async (_label, pathFor, useController) => {
+		const s = await startServer();
+		await mkTower(s.url, s.humanToken, "t1", "/work/repo");
+		const token = useController
+			? await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" })
+			: s.humanToken;
+		for (const bad of ["/work/repo/.git", "folder:/work/notes", " /work/repo"]) {
+			const res = await api<{ error: string }>(s.url, pathFor(bad), "GET", bearer(token));
+			expect(res.status).toBe(400);
+			expect(res.body.error).toBe("bad_request");
+		}
 	});
 
 	test("two towers at the same folder share the ticket queue across listing and pilot claiming", async () => {

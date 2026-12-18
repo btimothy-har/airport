@@ -92,6 +92,15 @@ impl PlaceMap {
             }
         }
 
+        let mut sources_per_target: HashMap<&str, usize> = HashMap::new();
+        for target in ticket_places.values() {
+            *sources_per_target.entry(target.as_str()).or_default() += 1;
+        }
+        let merged = sources_per_target.values().filter(|&&n| n > 1).count();
+        if merged > 0 {
+            *refusals.entry("merged_places").or_default() += merged;
+        }
+
         if !refusals.is_empty() {
             let summary: Vec<String> = refusals
                 .into_iter()

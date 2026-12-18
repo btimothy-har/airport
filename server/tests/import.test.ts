@@ -709,6 +709,7 @@ describe("airport migrate CLI", () => {
 			["west", { version: 2, space: "west", label: "West", folder: "/sample/west", spaceFolder: "/sample/west", repo: { key: "/sample/west/.git", label: "West", main: "/sample/west" }, flights: [] }],
 			["sub", { version: 2, space: "sub", label: "Sub", folder: "/sample/sub", spaceFolder: "/sample/sub", repo: { key: "/sample/parent/.git/modules/sub", label: "Sub", main: "/sample/sub" }, flights: [] }],
 			["notes", { version: 2, space: "notes", label: "Notes", folder: "/sample/notes", spaceFolder: "/sample/notes", flights: [] }],
+			["site", { version: 2, space: "site", label: "site.git", folder: "/sample/site.git", spaceFolder: "/sample/site.git", flights: [] }],
 		] as const) {
 			const dir = path.join(copyDir, "spaces", id);
 			fs.mkdirSync(dir, { recursive: true });
@@ -729,16 +730,18 @@ describe("airport migrate CLI", () => {
 			add(3, "/sample/parent/.git/modules/sub", "Sub");
 			add(4, "/sample/orphan-repo/.git", "OrphanRepo");
 			add(5, "folder:/sample/orphan-dir", "OrphanDir");
+			add(6, "folder:/sample/site.git", "site.git");
 		}
 
 		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
 		expect(result.exitCode).toBe(0);
 		expect(result.stderr).toBe("");
-		expect(result.stdout).toContain("tickets per place: ok (4 places)\nintegrity_check: ok\n");
+		expect(result.stdout).toContain("tickets per place: ok (5 places)\nintegrity_check: ok\n");
 
 		using db = new Database(targetDb, { readonly: true });
 		expect(db.query("SELECT id, place_key, place_path FROM towers ORDER BY id").values()).toEqual([
 			["notes", "/sample/notes", "/sample/notes"],
+			["site", "/sample/site.git", "/sample/site.git"],
 			["sub", "/sample/sub", "/sample/sub"],
 			["west", "/sample/west", "/sample/west"],
 		]);
@@ -748,6 +751,7 @@ describe("airport migrate CLI", () => {
 			[3, "/sample/sub"],
 			[4, "/sample/orphan-repo"],
 			[5, "/sample/orphan-dir"],
+			[6, "/sample/site.git"],
 		]);
 	});
 
@@ -804,6 +808,32 @@ describe("airport migrate CLI", () => {
 		for (const raw of ["/sample/a", "/sample/b", "relative/folder", "relative/main"]) {
 			expect(result.stderr).not.toContain(raw);
 		}
+		expect(fs.existsSync(targetDb)).toBe(false);
+		expect(fs.readdirSync(destDir)).toEqual([]);
+	});
+
+	test("refuses two legacy ticket keys that would merge into one target place before writing anything", () => {
+		const { copyDir, targetDb, destDir, env } = importFixture();
+		{
+			using legacy = new Database(path.join(copyDir, "airport.db"));
+			for (const [id, repo] of [
+				[1, "/sample/both/.git"],
+				[2, "folder:/sample/both"],
+			] as const) {
+				legacy.run(
+					`INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated)
+					 VALUES (?, ?, 'Both', ?, 'Body', 'new', 'controller:west', 100, 100)`,
+					[id, repo, `Ticket ${id}`],
+				);
+				legacy.run("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'filed', 'controller:west', '', 100)", [id]);
+			}
+		}
+
+		const result = runMigrate(["--from", copyDir, "--to", targetDb], env);
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("merged_places=1");
+		expect(result.stderr).not.toContain("/sample/both");
 		expect(fs.existsSync(targetDb)).toBe(false);
 		expect(fs.readdirSync(destDir)).toEqual([]);
 	});
