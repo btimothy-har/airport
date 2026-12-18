@@ -72,7 +72,7 @@ async function setupNewsHistory() {
 		db.query(`
 			INSERT INTO ticket_updates (id, ticket_id, state, author, text, at) VALUES
 				(11, 1, 'new', 't1b/fb@termb', '', 0),
-				(12, 2, 'blocked', 't1b/fb@termb', '', 0),
+				(12, 2, 'blocked', 't2/f9@term9', '', 0),
 				(13, 2, 'done', 't1b/fb@termb', '', 0),
 				(14, 2, 'ready', 't1b/fb@termb', '', 0),
 				(15, 3, 'done', 't1/f1@term1', '', 0),

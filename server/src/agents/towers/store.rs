@@ -507,13 +507,11 @@ pub fn get_scrub_context(
             push_unique(&mut place_paths, &mut seen_paths, Some(repo.main.clone()));
         }
 
-        let flights = list_flights_conn(conn, tower_id)?;
-
         let mut worktrees = Vec::new();
         let mut seen_worktrees = HashSet::new();
         let mut flight_titles = Vec::new();
 
-        for flight in flights {
+        for flight in list_flights_conn(conn, tower_id)? {
             flight_titles.push(flight.title);
             push_unique(&mut place_paths, &mut seen_paths, Some(flight.repo.main));
             push_unique(&mut worktrees, &mut seen_worktrees, Some(flight.copy.path));
