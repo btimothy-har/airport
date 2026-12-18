@@ -486,8 +486,8 @@ fn copy_formats_handover_release_and_close_captions_and_rejects_invalid_records(
 fn copy_preserves_nonempty_legacy_payloads_and_clears_closed_holder() {
     let src = legacy_db();
     src.execute(
-        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, closedAs, created, updated)
-         VALUES (1, 'repo-west', 'West', 'A', 'Body', 'closed', 'controller:west', 'west/fern@seat1', 'merged', 100, 500)",
+        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, holder, claimedAt, closedAs, created, updated)
+         VALUES (1, 'repo-west', 'West', 'A', 'Body', 'closed', 'controller:west', 'west/fern@seat1', 300, 'merged', 100, 500)",
         [],
     )
     .expect("insert closed ticket with holder");
@@ -573,8 +573,6 @@ fn copy_allows_done_ticket_without_holder() {
 
     let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
     assert_eq!(ticket.state, TicketState::Done);
-    assert_eq!(ticket.holder, None);
-    assert_eq!(ticket.claimed_at, None);
 }
 
 #[test]

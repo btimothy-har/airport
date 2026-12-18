@@ -558,7 +558,7 @@ describe("sessions: worked examples", () => {
 		expect(Math.max(...lengths)).toBeLessThanOrEqual(8192);
 	});
 
-	test("a flight's held tickets are only the open ones it claimed or blocked, ascending by number; done, closed and ready ones are not", async () => {
+	test("a flight's held tickets are only the open ones it claimed, ascending by number; done, closed and ready ones are not", async () => {
 		const w = world();
 		const text = await ask(w.f);
 		expect(text).toContain("- gone [closed] GONE: Old work");

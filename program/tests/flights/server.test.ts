@@ -899,5 +899,21 @@ describe("program/flights server mode", () => {
 		);
 		const claimed = await pilot2.tickets.postUpdate(ticket.id, { state: "claimed", text: "picking up" });
 		expect(claimed.ticket.holder).toBe(key2);
+
+		// Second done update by f2 becomes the latest done author for both status and assign send-back.
+		await pilot2.tickets.postUpdate(ticket.id, { state: "done", text: "second finish" });
+		expect(await runOp("status", {}, ctx)).toContain(`done: #${ticket.id} (${f2.id})`);
+		const [sentBackF2] = await Promise.all([
+			runOp("assign", { flight: f2.id, ticket: ticket.id, text: "tweak f2" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		expect(sentBackF2).toBe(`sent #${ticket.id} back to ${f2.id}`);
+		const [assignedF1] = await Promise.all([
+			runOp("assign", { flight: f1.id, ticket: ticket.id, text: "hand to f1" }, ctx),
+			ackNextDelivery(srv, f1Token, f1.terminal, "idle_started"),
+		]);
+		expect(assignedF1).toBe(
+			`assigned #${ticket.id} to ${f1.id}; it was assigned to ${f2.id} too, which has not claimed it: tell its pilot with \`flight send\``,
+		);
 	});
 });

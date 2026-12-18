@@ -309,12 +309,14 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(unblocked.status).toBe(201);
 		expect(unblocked.body.ticket.claimed_at).toBe(claimedAt);
 
-		// Done clears holder and claimed_at; controller can return done -> ready (201).
+		// Done clears holder and claimed_at; controller can return done -> ready (201) with rank.
 		const done = await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "finished" });
 		expect(done.status).toBe(201);
 		expect(done.body.ticket.holder).toBeNull();
 		expect(done.body.ticket.claimed_at).toBeNull();
-		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "take back" })).status).toBe(201);
+		const returned = await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "take back" });
+		expect(returned.status).toBe(201);
+		expect(returned.body.ticket).toMatchObject({ state: "ready", holder: null, rank: 1 });
 	});
 
 	test("same-flight session takeover, blocked/done/release transitions, open-child close guard, and terminal closed state", async () => {
@@ -355,6 +357,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			).status,
 		).toBe(200);
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "rework" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "pause" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "blocked", text: "nope" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "claimed", text: "steal blocked" })).status).toBe(409);
 		const released = await postUpdate(w.url, w.pilot1a2, child.id, { state: "ready", text: "letting go" });
@@ -880,10 +883,13 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Done lifecycle" });
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
-		await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			terminal_key: "term1b",
+			seen_holder: "t1/f1@term1",
 			text: "handover",
 		});
+		expect(preDoneAssign.status).toBe(200);
+		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
 
 		const done = await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "shipped" });
 		expect(done.status).toBe(201);
@@ -894,14 +900,15 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			assigned_to: null,
 		});
 
-		// Pilot writes nothing on a done ticket except claiming when assigned to its flight.
+		// Pilot writes nothing on a done ticket except claiming when assigned to its flight (and prior assignment was cleared).
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "afterthought" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "done", text: "other note" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "ready", text: "release done" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "self reclaim" })).status).toBe(409);
+		expect((await postUpdate(w.url, w.pilot1a2, t1.id, { state: "claimed", text: "stale assign" })).status).toBe(409);
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "other claim" })).status).toBe(409);
 
-		// Controller and human may note on a done ticket; another tower's controller may also act on a done ticket.
+		// Controller and human may note on a done ticket.
 		expect((await postUpdate(w.url, w.ctrl1, t1.id, { state: "done", text: "controller note" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.humanToken, t1.id, { state: "done", text: "human note" })).status).toBe(201);
 
@@ -917,11 +924,21 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(claimed.body.ticket.holder).toBe("t1/f2@term2");
 		expect(claimed.body.ticket.assigned_to).toBeNull();
 
+		// Human may return a done ticket to ready.
+		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "done", text: "done again" })).status).toBe(201);
+		const humanReturned = await postUpdate(w.url, w.humanToken, t1.id, { state: "ready", text: "requeue" });
+		expect(humanReturned.status).toBe(201);
+		expect(humanReturned.body.ticket).toMatchObject({ state: "ready", holder: null });
+		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "reclaim" })).status).toBe(201);
+
 		// Closing a claimed ticket clears holder, claimed_at, and assigned_to.
-		await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term1a",
+		const preCloseAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term1",
+			seen_holder: "t1/f2@term2",
 			text: "queued handover",
 		});
+		expect(preCloseAssign.status).toBe(200);
+		expect(preCloseAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1" } });
 		const closed = await postUpdate(w.url, w.ctrl1, t1.id, {
 			state: "closed",
 			text: "merged",
@@ -945,7 +962,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		["done claimed->done", "claimed", "pilot", "done", undefined, 400],
 		["release claimed->ready", "claimed", "pilot", "ready", undefined, 400],
 	] as const)(
-		"empty update text on %s returns %i",
+		"empty update text on %s returns %d",
 		async (_label, startState, callerKind, nextState, closedAs, expectedStatus) => {
 			const w = await setupWorld();
 			const t = await mkTicket(w.url, w.ctrl1, { title: "Empty text test" });
@@ -967,4 +984,11 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			}
 		},
 	);
+
+	test("update text rejects more than 8000 characters with 400", async () => {
+		const w = await setupWorld();
+		const t = await mkTicket(w.url, w.ctrl1, { title: "Long update text" });
+		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "x".repeat(8001) })).status).toBe(400);
+		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "x".repeat(8000) })).status).toBe(201);
+	});
 });
