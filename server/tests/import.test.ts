@@ -5,18 +5,31 @@ import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
 import { SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { type ImportFixture, importFixture, runMigrate, walLiveFixture } from "./import-fixture.ts";
+import { type ImportFixture, importFixture, type MigrationCopyFixture, migrationCopyFixture, runMigrate, runMigrationCopy, walLiveFixture } from "./import-fixture.ts";
 import { api, bearer, mintToken } from "./tickets-fixture.ts";
 
 type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
 
-function snapshotTree(root: string) {
-	return fs.readdirSync(root, { recursive: true, encoding: "utf8" }).sort().map(entry => {
-		const file = path.join(root, entry);
-		return fs.lstatSync(file).isDirectory()
-			? [`${entry}/`]
-			: [entry, new Bun.CryptoHasher("sha256").update(fs.readFileSync(file)).digest("hex")];
-	});
+function snapshotTree(root: string, excluded: string[] = []): string[][] {
+	const entries: string[][] = [];
+	const visit = (prefix: string): void => {
+		for (const name of fs.readdirSync(path.join(root, prefix)).sort()) {
+			const entry = path.join(prefix, name);
+			if (excluded.includes(entry)) continue;
+			const file = path.join(root, entry);
+			const stat = fs.lstatSync(file);
+			if (stat.isDirectory()) {
+				entries.push([`${entry}/`, stat.mode.toString(8)]);
+				visit(entry);
+			} else if (stat.isSymbolicLink()) {
+				entries.push([entry, fs.readlinkSync(file)]);
+			} else {
+				entries.push([entry, stat.mode.toString(8), new Bun.CryptoHasher("sha256").update(fs.readFileSync(file)).digest("hex")]);
+			}
+		}
+	};
+	visit("");
+	return entries;
 }
 
 function expectRefusal(fixture: ImportFixture, stderr: string, target?: string): void {
@@ -116,6 +129,255 @@ function proofReport(kind: "empty" | "normal"): string {
 		"",
 	].join("\n");
 }
+
+function expectIncompleteCopy({ copyDir, targetDb, destDir, env }: MigrationCopyFixture): void {
+	const before = snapshotTree(copyDir);
+	expect(fs.readdirSync(copyDir)).not.toContain(".airport-import-copy");
+	const migrated = runMigrate(["--from", copyDir, "--to", targetDb], env);
+	expect(migrated).toMatchObject({ exitCode: 1, stdout: "" });
+	expect(migrated.stderr).toContain("unprepared copy: .airport-import-copy:");
+	expect(snapshotTree(copyDir)).toEqual(before);
+	expect(snapshotTree(destDir)).toEqual([]);
+}
+
+describe("airport-migration-copy CLI", () => {
+	test.each([
+		["no paths", []],
+		["empty source", ["", "copy"]],
+		["empty destination", ["source", ""]],
+		["extra argument", ["source", "copy", "extra"]],
+	])("rejects invalid arguments (%s) with usage and creates nothing", (_label, args) => {
+		const { root } = migrationCopyFixture();
+		const before = snapshotTree(root);
+
+		const result = runMigrationCopy(args, root);
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stderr).toContain("usage: airport-migration-copy OLD_STATE COPY");
+		expect(result.stdout).toBe("");
+		expect(snapshotTree(root)).toEqual(before);
+	});
+
+	test.each([
+		["missing source", "source validation", ({ copyDir }) => ["missing\x1b[2J\nsource", copyDir]],
+		["missing destination parent", "destination validation", ({ liveDir }) => [liveDir, "missing\x1b[2J\nparent/copy"]],
+		["trailing slash", "destination validation", ({ liveDir, copyDir }) => [liveDir, `${copyDir}/`]],
+		["dot name", "destination validation", ({ liveDir }) => [liveDir, "."]],
+		["dot component", "destination validation", ({ liveDir, root }) => [liveDir, `${root}/.`]],
+		["parent component", "destination validation", ({ liveDir, root }) => [liveDir, `${root}/..`]],
+		["existing directory", "destination validation", ({ liveDir, copyDir }) => {
+			fs.mkdirSync(copyDir);
+			fs.writeFileSync(path.join(copyDir, "keep"), "unchanged bytes");
+			return [liveDir, copyDir];
+		}],
+		["dangling destination link", "destination validation", ({ liveDir, copyDir }) => {
+			fs.symlinkSync("missing", copyDir);
+			return [liveDir, copyDir];
+		}],
+		["destination is the source", "destination validation", ({ liveDir }) => [liveDir, liveDir]],
+		["destination below an alias of the source parent", "destination validation", ({ root, liveDir }) => {
+			fs.symlinkSync(root, path.join(root, "alias"));
+			fs.mkdirSync(path.join(liveDir, "nested"));
+			return [liveDir, `alias/${path.basename(liveDir)}/nested/copy`];
+		}],
+	] satisfies [string, string, (fixture: MigrationCopyFixture) => string[]][])(
+		"rejects unsafe paths (%s) without changing either tree", (_label, step, args) => {
+			const fixture = migrationCopyFixture();
+			const paths = args(fixture);
+			const before = snapshotTree(fixture.root);
+
+			const result = runMigrationCopy(paths, fixture.root);
+
+			expect(result.exitCode).not.toBe(0);
+			expect(result.stderr).toContain(step);
+			expect(result.stderr).not.toMatch(/[\x1b\r]|missing\n/);
+			expect(result.stdout).toBe("");
+			expect(snapshotTree(fixture.root)).toEqual(before);
+		},
+	);
+
+	test("copies only eligible stores and report markers, with private modes and local report suppression", () => {
+		const { root, liveDir, copyDir, targetDb, env } = migrationCopyFixture("west");
+		const store = fs.readFileSync(path.join(liveDir, "spaces/west/store.json"));
+		const eligible = `-${"a".repeat(79)}`;
+		fs.chmodSync(root, 0o2700); // A child must not keep an inherited setgid bit.
+		const boundaryStore = JSON.stringify({ ...JSON.parse(store.toString()), space: eligible, repo: undefined });
+		for (const id of [eligible, `-${"a".repeat(80)}`, "bad tower", "empty"]) {
+			const dir = path.join(liveDir, "spaces", id);
+			fs.mkdirSync(dir);
+			if (id !== "empty") fs.writeFileSync(path.join(dir, "store.json"), boundaryStore, { mode: 0o400 });
+		}
+		fs.symlinkSync("missing", path.join(liveDir, "spaces/also invalid"));
+		fs.writeFileSync(path.join(liveDir, "spaces/empty/no-reports"), "ignore: no snapshot");
+		fs.writeFileSync(path.join(liveDir, "spaces/west/lock"), "ignore: live lock");
+		fs.writeFileSync(path.join(liveDir, "unrelated"), "ignore: not on allowlist");
+		fs.writeFileSync(path.join(liveDir, "reports"), "root marker\n", { mode: 0o444 });
+		fs.writeFileSync(path.join(liveDir, "spaces/west/no-reports"), "tower marker\n", { mode: 0o400 });
+		fs.chmodSync(path.join(liveDir, "spaces/west/store.json"), 0o444);
+
+		const prepared = runMigrationCopy([liveDir, copyDir], root);
+		expect(prepared).toMatchObject({ exitCode: 0 });
+		const entries = ["", ...fs.readdirSync(copyDir, { recursive: true, encoding: "utf8" }).sort()];
+		expect(entries.map(entry => [entry, fs.lstatSync(path.join(copyDir, entry)).mode & 0o7777])).toEqual([
+			["", 0o700],
+			[".airport-import-copy", 0o600],
+			["airport.db", 0o600],
+			["reports", 0o600],
+			["scratchpad.db", 0o600],
+			["spaces", 0o700],
+			[`spaces/${eligible}`, 0o700],
+			[`spaces/${eligible}/store.json`, 0o600],
+			["spaces/west", 0o700],
+			["spaces/west/no-reports", 0o600],
+			["spaces/west/store.json", 0o600],
+		]);
+		expect(fs.readFileSync(path.join(copyDir, "spaces/west/store.json"))).toEqual(store);
+		expect(fs.readFileSync(path.join(copyDir, "spaces", eligible, "store.json"), "utf8")).toBe(boundaryStore);
+		expect(fs.readFileSync(path.join(copyDir, "reports"), "utf8")).toBe("root marker\n");
+		expect(fs.readFileSync(path.join(copyDir, "spaces/west/no-reports"), "utf8")).toBe("tower marker\n");
+
+		const migrated = runMigrate(["--from", copyDir, "--to", targetDb], env);
+		expect(migrated).toMatchObject({ exitCode: 0 });
+		using db = new Database(targetDb, { readonly: true });
+		expect(db.query("SELECT reports_enabled FROM towers WHERE id = 'west'").values()).toEqual([[0]]);
+	});
+
+	function leaveUncheckpointedWal(sourceDb: string, root: string): void {
+		const writer = Bun.spawnSync([process.execPath, "-e", `
+			import { Database } from 'bun:sqlite';
+			const db = new Database(process.env.TEST_DB);
+			db.exec('PRAGMA journal_mode=WAL; CREATE TABLE wal_only (id); INSERT INTO wal_only VALUES (1)');
+			process.kill(process.pid, 'SIGKILL');
+		`], { cwd: root, env: { TEST_DB: sourceDb } });
+		expect(writer.signalCode).toBe("SIGKILL");
+		expect(fs.statSync(`${sourceDb}-wal`).size).toBeGreaterThan(0);
+	}
+
+	test.each([
+		["missing", null],
+		["corrupt", "Not a database\n"],
+	])("leaves an unadmitted copy when scratchpad.db is %s", (_label, contents) => {
+		const fixture = migrationCopyFixture("databases");
+		// With no reader holding the WAL open, a writeable backup connection can checkpoint on close.
+		leaveUncheckpointedWal(path.join(fixture.liveDir, TICKET_FILE), fixture.root);
+		const allowedShm = [`${TICKET_FILE}-shm`];
+		const sourceDb = path.join(fixture.liveDir, SCRATCHPAD_FILE);
+		fs.unlinkSync(sourceDb);
+		if (contents !== null) fs.writeFileSync(sourceDb, contents);
+		const before = snapshotTree(fixture.liveDir, allowedShm);
+		const result = runMigrationCopy([fixture.liveDir, fixture.copyDir], fixture.root);
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("SQLite backup: scratchpad.db");
+		expect(fs.readdirSync(fixture.copyDir)).toContain(TICKET_FILE);
+		expect(snapshotTree(fixture.liveDir, allowedShm)).toEqual(before);
+		expectIncompleteCopy(fixture);
+	});
+
+	test.skipIf(process.getuid?.() === 0)("refuses a WAL source when SQLite cannot create its missing SHM", () => {
+		const fixture = migrationCopyFixture("databases");
+		const sourceDb = path.join(fixture.liveDir, SCRATCHPAD_FILE);
+		leaveUncheckpointedWal(sourceDb, fixture.root);
+		fs.unlinkSync(`${sourceDb}-shm`);
+		fs.chmodSync(fixture.liveDir, 0o500);
+		try {
+			const before = snapshotTree(fixture.liveDir);
+			const result = runMigrationCopy([fixture.liveDir, fixture.copyDir], fixture.root);
+			expect(result.exitCode).not.toBe(0);
+			expect(result.stdout).toBe("");
+			expect(result.stderr).toContain("SQLite backup: scratchpad.db");
+			expect(snapshotTree(fixture.liveDir)).toEqual(before);
+			expect(fs.statSync(fixture.liveDir).mode & 0o777).toBe(0o500);
+			expectIncompleteCopy(fixture);
+		} finally {
+			fs.chmodSync(fixture.liveDir, 0o700);
+		}
+	});
+
+	function runWithFault({ root, liveDir, copyDir }: MigrationCopyFixture, command: string, body: string) {
+		const shim = path.join(root, "commands");
+		fs.mkdirSync(shim);
+		fs.writeFileSync(path.join(shim, command), `#!/bin/bash\n${body}\n`, { mode: 0o700 });
+		return runMigrationCopy([liveDir, copyDir], root, { PATH: `${shim}:${process.env.PATH}` });
+	}
+
+	test.each([
+		["mkdir", "destination creation"],
+		["cp", "snapshot copying"],
+		["mv", "admission-marker publication"],
+	])("reports the failed step when %s fails, without exposing terminal input", (command, step) => {
+		const fixture = migrationCopyFixture("west");
+
+		const result = runWithFault(fixture, command, `printf 'raw diagnostic\\033[2J\\n%s\\n' "$@" >&2; exit 1`);
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stderr).toContain(step);
+		expect(result.stderr).not.toMatch(/raw diagnostic|\x1b/);
+		expect(result.stdout).toBe("");
+		if (command === "mkdir") expect(fs.existsSync(fixture.copyDir)).toBe(false);
+		else expectIncompleteCopy(fixture);
+	});
+
+	test("an interruption during snapshot copying leaves no admission marker", () => {
+		const fixture = migrationCopyFixture("west");
+		const result = runWithFault(fixture, "cp", 'kill -TERM "$PPID"\nexit 1');
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stdout).toBe("");
+		expect(fs.readdirSync(fixture.copyDir).sort()).toEqual(["airport.db", "scratchpad.db", "spaces"]);
+		expectIncompleteCopy(fixture);
+	});
+
+	test.each([
+		["spaces", "link", "snapshot copying: spaces"],
+		["spaces/west", "link", "snapshot copying: tower"],
+		["spaces/east", "dangling", "snapshot copying: tower"],
+		["spaces/west/store.json", "link", "snapshot copying: store.json"],
+		["spaces/west/store.json", "hardlink", "snapshot copying: store.json"],
+		["spaces/west/store.json", "fifo", "snapshot copying: store.json"],
+		["reports", "dangling", "marker copying: reports"],
+		["no-reports", "hardlink", "marker copying: no-reports"],
+		["spaces/west/reports", "directory", "marker copying: reports"],
+		["spaces/west/no-reports", "dangling", "marker copying: no-reports"],
+		["airport.db", "link", "SQLite backup: airport.db"],
+		["scratchpad.db", "hardlink", "SQLite backup: scratchpad.db"],
+		["airport.db", "directory", "SQLite backup: airport.db"],
+		["airport.db-wal", "dangling", "SQLite backup: airport.db"],
+		["scratchpad.db-wal", "directory", "SQLite backup: scratchpad.db"],
+		["airport.db-shm", "hardlink", "SQLite backup: airport.db"],
+		["scratchpad.db-shm", "directory", "SQLite backup: scratchpad.db"],
+		["airport.db-journal", "file", "SQLite backup: airport.db"],
+		["scratchpad.db-journal", "dangling", "SQLite backup: scratchpad.db"],
+	])("refuses unsafe source %s (%s) without publishing a marker", (relative, kind, step) => {
+		const { root, liveDir, copyDir } = migrationCopyFixture("west");
+		const target = path.join(liveDir, relative);
+		const original = path.join(root, "original");
+		if (fs.existsSync(target)) fs.renameSync(target, original);
+		switch (kind) {
+			case "link": fs.symlinkSync(original, target); break;
+			case "dangling": fs.symlinkSync("missing", target); break;
+			case "hardlink":
+				if (!fs.existsSync(original)) fs.writeFileSync(original, "linked bytes");
+				fs.linkSync(original, target);
+				break;
+			case "directory": fs.mkdirSync(target); break;
+			case "file": fs.writeFileSync(target, ""); break;
+			case "fifo": expect(Bun.spawnSync(["mkfifo", target]).exitCode).toBe(0); break;
+		}
+
+		const result = runMigrationCopy([liveDir, copyDir], root);
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stderr).toContain(step);
+		expect(result.stdout).toBe("");
+		expect(fs.readdirSync(copyDir)).not.toContain(".airport-import-copy");
+	});
+
+	test("creates an empty spaces directory when the source has no spaces or report markers", () => {
+		const { root, liveDir, copyDir } = migrationCopyFixture("databases");
+
+		expect(runMigrationCopy([liveDir, copyDir], root)).toMatchObject({ exitCode: 0 });
+		expect(fs.readdirSync(copyDir).sort()).toEqual([".airport-import-copy", "airport.db", "scratchpad.db", "spaces"]);
+		expect(fs.readdirSync(path.join(copyDir, "spaces"))).toEqual([]);
+	});
+});
 
 describe("airport migrate CLI", () => {
 	test.each([
@@ -330,11 +592,10 @@ describe("airport migrate CLI", () => {
 		expectRefusal(fixture, "airport migrate: invalid legacy schema: missing table tickets\n");
 	});
 
-	test("documented sqlite3 WAL backup commands prepare a DELETE-mode copy whose WAL-only rows migrate", () => {
-		if (!Bun.which("sqlite3")) {
-			throw new Error("sqlite3 CLI is required on PATH to run the WAL backup migration test");
-		}
+	test("prepares and imports exactly the committed WAL snapshots without changing source record bytes", () => {
 		const fixture = walLiveFixture();
+		const rootShm = ["airport.db-shm", "scratchpad.db-shm"];
+		fs.writeFileSync(path.join(fixture.home, ".sqliterc"), ".quit\n");
 		try {
 			for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
 				const walPath = path.join(fixture.liveDir, `${file}-wal`);
@@ -342,35 +603,36 @@ describe("airport migrate CLI", () => {
 				expect(fs.statSync(walPath).size).toBeGreaterThan(0);
 			}
 
-			const prepare = Bun.spawnSync(
-				[
-					"sh",
-					"-eu",
-					"-c",
-					`umask 077
-					cd "$1"
-					mkdir -p spaces/west
-					for db in airport.db scratchpad.db; do
-						sqlite3 -readonly "$2/$db" ".backup $db"
-						test "$(sqlite3 "$db" 'PRAGMA journal_mode=DELETE;')" = delete
-						test ! -e "$db-wal" && test ! -e "$db-journal" || exit 1
-						rm -f "$db-shm"
-					done
-					cp "$2/spaces/west/store.json" "spaces/west/store.json"
-					cp "$2/reports" "reports"
-					printf 'airport-import-copy-v1\\n' > .airport-import-copy`,
-					"prepare-copy",
-					fixture.copyDir,
-					fixture.liveDir,
-				],
-				{ stdout: "pipe", stderr: "pipe" },
-			);
-			expect({ exitCode: prepare.exitCode, stderr: prepare.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
+			const before = snapshotTree(fixture.liveDir, rootShm);
+			const prepare = runMigrationCopy([path.basename(fixture.liveDir), path.basename(fixture.copyDir)], fixture.root);
+			expect(snapshotTree(fixture.liveDir, rootShm)).toEqual(before);
+			expect(prepare).toMatchObject({ exitCode: 0 });
+			expect(prepare.stderr).toContain("Finish or let go of flights and stop writers before copying");
+			expect(prepare.stdout).not.toContain("\x1b");
+			const lines = prepare.stdout.split("\n");
+			expect(lines).toHaveLength(3);
+			const [copyPath, command, end] = lines;
+			expect(command).toStartWith("airport migrate ");
+			expect(end).toBe("");
+			const printed = Bun.spawnSync(["/bin/bash", "-c", `printf '%s\\0' ${copyPath}\nairport() { printf '%s\\0' "$@"; }\n${command}`], {
+				env: { DEST: fixture.destDir }, stdout: "pipe", stderr: "pipe",
+			});
+			expect(printed.exitCode).toBe(0);
+			expect(printed.stdout.toString().split("\0")).toEqual([
+				fixture.copyDir, "migrate", "--from", fixture.copyDir, "--to", fixture.targetDb, "",
+			]);
 		} finally {
-			fixture.releaseReaders();
+			fixture.releaseConnections();
 		}
+		expect(snapshotTree(fixture.destDir)).toEqual([]);
+		expect(fs.readFileSync(path.join(fixture.copyDir, ".airport-import-copy"), "utf8")).toBe("airport-import-copy-v1\n");
 
 		for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
+			using copyDb = new Database(path.join(fixture.copyDir, file), { readonly: true });
+			expect(copyDb.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+			expect(copyDb.query("PRAGMA journal_mode").values()).toEqual([["delete"]]);
+			const table = file === TICKET_FILE ? "tickets" : "entries";
+			expect(copyDb.query(`SELECT id FROM ${table} ORDER BY id`).values()).toEqual([[1], [2]]);
 			for (const suffix of ["-wal", "-journal", "-shm"]) {
 				expect(fs.existsSync(path.join(fixture.copyDir, `${file}${suffix}`))).toBe(false);
 			}

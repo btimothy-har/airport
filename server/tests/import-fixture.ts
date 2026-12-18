@@ -162,6 +162,48 @@ export function runMigrate(args: string[], env: Record<string, string>) {
 	return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
 }
 
+export interface MigrationCopyFixture {
+	root: string;
+	liveDir: string;
+	copyDir: string;
+	destDir: string;
+	targetDb: string;
+	env: Record<string, string>;
+	home: string;
+}
+
+export function migrationCopyFixture(seed?: "databases" | "west"): MigrationCopyFixture {
+	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-migration-copy-")));
+	roots.push(root);
+	const liveDir = path.join(root, "-legacy's state\n");
+	const copyDir = path.join(root, "-prepared's copy\x1b[2J\n");
+	const destDir = path.join(root, "dest");
+	const home = path.join(root, "home");
+	for (const dir of [liveDir, destDir, home]) fs.mkdirSync(dir);
+	if (seed) {
+		openTickets(path.join(liveDir, TICKET_FILE), () => 0).dispose();
+		openScratchpad(path.join(liveDir, SCRATCHPAD_FILE)).dispose();
+		for (const name of [TICKET_FILE, SCRATCHPAD_FILE]) {
+			const file = path.join(liveDir, name);
+			{
+				using db = new Database(file);
+				db.run("PRAGMA journal_mode=DELETE");
+			}
+			fs.rmSync(`${file}-shm`, { force: true });
+		}
+	}
+	if (seed === "west") writeTower(liveDir, "west", { repo: westRepo });
+	return { root, liveDir, copyDir, destDir, targetDb: path.join(destDir, "airport.db"), env: isolatedEnv(home), home };
+}
+
+export function runMigrationCopy(args: string[], cwd: string, env: Record<string, string> = {}) {
+	const script = path.resolve(import.meta.dir, "../../bin/airport-migration-copy");
+	const { exitCode, stdout, stderr } = Bun.spawnSync([script, ...args], {
+		cwd, env: { ...isolatedEnv(path.join(cwd, "home")), HOME: path.join(cwd, "home"), ...env }, stdout: "pipe", stderr: "pipe",
+	});
+	return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
+}
+
 export interface ServedImport {
 	url: string;
 	humanToken: string;
@@ -296,25 +338,13 @@ function isolatedEnv(unusedHome: string): Record<string, string> {
 	return env;
 }
 
-export interface WalLiveFixture {
-	root: string;
-	liveDir: string;
-	copyDir: string;
-	destDir: string;
-	targetDb: string;
-	env: Record<string, string>;
-	releaseReaders(): void;
+export interface WalLiveFixture extends MigrationCopyFixture {
+	releaseConnections(): void;
 }
 
 export function walLiveFixture(): WalLiveFixture {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "airport-import-wal-"));
-	roots.push(root);
-	const liveDir = path.join(root, "live");
-	const copyDir = path.join(root, "copy");
-	const destDir = path.join(root, "dest");
-	const unusedHome = path.join(root, "unused-home");
-	const targetDb = path.join(destDir, "airport.db");
-	for (const dir of [liveDir, copyDir, destDir, unusedHome]) fs.mkdirSync(dir, { recursive: true });
+	const fixture = migrationCopyFixture();
+	const { liveDir } = fixture;
 
 	const ticketPath = path.join(liveDir, TICKET_FILE);
 	const scratchPath = path.join(liveDir, SCRATCHPAD_FILE);
@@ -322,13 +352,16 @@ export function walLiveFixture(): WalLiveFixture {
 	let scratchpad: Scratchpad | undefined;
 	let ticketReader: Database | undefined;
 	let scratchReader: Database | undefined;
+	let ticketWriter: Database | undefined;
 	let closed = false;
-	const releaseReaders = () => {
+	const releaseConnections = () => {
 		if (closed) return;
 		closed = true;
+		if (ticketWriter?.inTransaction) ticketWriter.run("ROLLBACK");
+		ticketWriter?.close();
 		for (const reader of [ticketReader, scratchReader]) reader?.close();
 	};
-	cleanups.push(releaseReaders);
+	cleanups.push(releaseConnections);
 	try {
 		scratchpad = openScratchpad(scratchPath);
 		writeTower(liveDir, "west", { repo: westRepo });
@@ -355,5 +388,10 @@ export function walLiveFixture(): WalLiveFixture {
 		scratchpad?.dispose();
 	}
 
-	return { root, liveDir, copyDir, destDir, targetDb, env: isolatedEnv(unusedHome), releaseReaders };
+	ticketWriter = new Database(ticketPath);
+	ticketWriter.run("BEGIN IMMEDIATE");
+	ticketWriter.run(`INSERT INTO tickets (id, repo, repoLabel, title, body, filedBy, created, updated)
+		VALUES (3, 'repo-west', 'West', 'Pending ticket', 'Uncommitted body', 'west', 120, 120)`);
+
+	return { ...fixture, releaseConnections };
 }
