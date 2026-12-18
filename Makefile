@@ -2,15 +2,15 @@ HERDR_HOME ?= $(HOME)/.config/herdr-app
 CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
-# Empty runs every test; CI passes one area's folders or files.
-TESTS ?=
+# Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
+TESTS ?= core/tests program/tests omp-session/tests herdr-views/tests prompts/tests extras/tests imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share
 # one. It does not cover what the build pulls: the base image, apt and npm packages, or what `latest` names.
 IMAGE := airport-ci:$(shell { cat Containerfile ci/package.json; echo '$(OMP_VERSION)'; } | git hash-object --stdin | cut -c1-12)
 RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 
-.PHONY: airport template image check typecheck
+.PHONY: airport template image check typecheck server-check
 
 # The development install: runs this checkout's sources on bun and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 # A release is installed with program/install/scripts/install.sh and upgraded with `airport upgrade`.
@@ -33,3 +33,14 @@ check: image
 
 typecheck: image
 	$(RUN) tsc -p .
+
+# Rust server checks, OpenAPI/TypeScript schema freshness, and HTTP behaviour tests run natively on the host/runner.
+server-check:
+	cd server && cargo fmt --check
+	cd server && cargo clippy --all-targets -- -D warnings
+	cd server && cargo test
+	cd server && cargo run -- openapi | diff -u ../openapi.json -
+	bun install --cwd client --frozen-lockfile
+	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
+	cd server && cargo build
+	bun test tests/http
