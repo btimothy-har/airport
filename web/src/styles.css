@@ -95,7 +95,7 @@ a { color: var(--accent); }
 .placeholder { padding: 2rem 1rem; text-align: center; color: var(--muted); }
 .back-btn { display: none; }
 
-@media (max-width: 640px) {
+@media (max-width: 639.98px) {
   .workspace[data-pane="list"] .pane { display: none; }
   .workspace[data-pane="detail"] .sidebar { display: none; }
   .sidebar { width: 100%; border-right: none; }

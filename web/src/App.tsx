@@ -31,6 +31,7 @@ export function resolveWorkspaceKey(e: {
 
 export interface AppProps {
 	apiClient?: ReturnType<typeof createApi>;
+	createBus?: typeof createEventBus;
 	initialTab?: TabId;
 	initialStatus?: ConnectionStatus;
 	initialTowers?: Tower[];
@@ -239,7 +240,7 @@ export function App(props: AppProps = {}) {
 
 	useEffect(() => {
 		void refreshAll();
-		const bus = createEventBus({
+		const bus = (props.createBus ?? createEventBus)({
 			onEvent: (ev: ServerEvent) => {
 				if (ev.type === "tower_created") { void refreshAll(); return; }
 				const data = ev.data as { tower_id?: string; channel_id?: number };
