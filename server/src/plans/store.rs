@@ -1,7 +1,7 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::contract::{CreatePlanRequest, Plan, PlanActRequest, PlanEventData, PlanState};
 use crate::plans::rules::{apply_act, new_plan};
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
@@ -34,9 +34,6 @@ pub struct PlanRecord {
     pub plan: Plan,
     pub owner: PlanOwner,
 }
-fn internal(e: impl std::fmt::Display) -> StoreError {
-    StoreError::Internal(e.to_string())
-}
 
 fn state_to_str(s: PlanState) -> &'static str {
     match s {
@@ -47,18 +44,22 @@ fn state_to_str(s: PlanState) -> &'static str {
     }
 }
 
-fn parse_record(
-    id: i64,
-    session: String,
-    tower_id: Option<String>,
-    flight_id: Option<String>,
-    terminal_key: Option<String>,
-    doc: String,
-) -> Result<PlanRecord, StoreError> {
+const SELECT_COLS: &str = "id, omp_session_id, tower_id, flight_id, terminal_key, doc";
+
+fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
+    let id: i64 = r.get(0)?;
+    let session: String = r.get(1)?;
+    let tower_id: Option<String> = r.get(2)?;
+    let flight_id: Option<String> = r.get(3)?;
+    let terminal_key: Option<String> = r.get(4)?;
+    let doc: String = r.get(5)?;
     let plan: Plan = serde_json::from_str(&doc).map_err(|_| {
-        StoreError::Internal(format!(
-            "flight plan {id} of {session} cannot be read: its document is not JSON"
-        ))
+        rusqlite::Error::FromSqlConversionFailure(
+            5,
+            rusqlite::types::Type::Text,
+            format!("flight plan {id} of {session} cannot be read: its document is not JSON")
+                .into(),
+        )
     })?;
     Ok(PlanRecord {
         plan,
@@ -126,35 +127,20 @@ pub fn create_plan(
             ));
         }
 
-        let insert_res: rusqlite::Result<(i64, i64)> = match explicit_id {
-            Some(eid) => tx.query_row(
-                "INSERT INTO flight_plans (id, omp_session_id, tower_id, flight_id, terminal_key, state, holds, doc)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT COALESCE(MAX(holds), 0) FROM flight_plans WHERE omp_session_id = ?2), '{}')
-                 RETURNING id, holds",
-                params![
-                    eid,
-                    &plan.omp_session_id,
-                    &owner.tower_id,
-                    &owner.flight_id,
-                    &owner.terminal_key,
-                    state_to_str(plan.state)
-                ],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ),
-            None => tx.query_row(
-                "INSERT INTO flight_plans (omp_session_id, tower_id, flight_id, terminal_key, state, holds, doc)
-                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(holds), 0) FROM flight_plans WHERE omp_session_id = ?1), '{}')
-                 RETURNING id, holds",
-                params![
-                    &plan.omp_session_id,
-                    &owner.tower_id,
-                    &owner.flight_id,
-                    &owner.terminal_key,
-                    state_to_str(plan.state)
-                ],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ),
-        };
+        let insert_res: rusqlite::Result<(i64, i64)> = tx.query_row(
+            "INSERT INTO flight_plans (id, omp_session_id, tower_id, flight_id, terminal_key, state, holds, doc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT COALESCE(MAX(holds), 0) FROM flight_plans WHERE omp_session_id = ?2), '{}')
+             RETURNING id, holds",
+            params![
+                explicit_id,
+                &plan.omp_session_id,
+                &owner.tower_id,
+                &owner.flight_id,
+                &owner.terminal_key,
+                state_to_str(plan.state)
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        );
 
         let (id, holds) = match insert_res {
             Ok(pair) => pair,
@@ -172,8 +158,8 @@ pub fn create_plan(
         plan.holds = holds;
         let doc = serde_json::to_string(&plan).map_err(internal)?;
         tx.execute(
-            "UPDATE flight_plans SET state = ?1, holds = ?2, doc = ?3 WHERE id = ?4",
-            params![state_to_str(plan.state), plan.holds, doc, plan.id],
+            "UPDATE flight_plans SET doc = ?1 WHERE id = ?2",
+            params![doc, plan.id],
         )
         .map_err(internal)?;
 
@@ -193,26 +179,13 @@ pub fn create_plan(
 
 pub fn get_plan(store: &Store, plan_id: i64) -> Result<Option<PlanRecord>, StoreError> {
     store.with_conn(|conn| {
-        let row = conn
-            .query_row(
-                "SELECT id, omp_session_id, tower_id, flight_id, terminal_key, doc
-                 FROM flight_plans WHERE id = ?1",
-                params![plan_id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(internal)?;
-        row.map(|(id, sess, tid, fid, tkey, doc)| parse_record(id, sess, tid, fid, tkey, doc))
-            .transpose()
+        conn.query_row(
+            &format!("SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1"),
+            params![plan_id],
+            row_to_record,
+        )
+        .optional()
+        .map_err(internal)
     })
 }
 
@@ -221,27 +194,16 @@ pub fn get_plan_by_session(
     omp_session_id: &str,
 ) -> Result<Option<PlanRecord>, StoreError> {
     store.with_conn(|conn| {
-        let row = conn
-            .query_row(
-                "SELECT id, omp_session_id, tower_id, flight_id, terminal_key, doc
-                 FROM flight_plans WHERE omp_session_id = ?1
-                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                params![omp_session_id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(internal)?;
-        row.map(|(id, sess, tid, fid, tkey, doc)| parse_record(id, sess, tid, fid, tkey, doc))
-            .transpose()
+        conn.query_row(
+            &format!(
+                "SELECT {SELECT_COLS} FROM flight_plans WHERE omp_session_id = ?1
+                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
+            ),
+            params![omp_session_id],
+            row_to_record,
+        )
+        .optional()
+        .map_err(internal)
     })
 }
 
@@ -260,29 +222,17 @@ pub fn act_on_plan(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
 
-        let row = tx
+        let Some(record) = tx
             .query_row(
-                "SELECT id, omp_session_id, tower_id, flight_id, terminal_key, doc
-                 FROM flight_plans WHERE id = ?1",
+                &format!("SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1"),
                 params![plan_id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                },
+                row_to_record,
             )
             .optional()
-            .map_err(internal)?;
-
-        let Some((id, sess, tid, fid, tkey, doc)) = row else {
+            .map_err(internal)?
+        else {
             return Err(StoreError::NotFound(format!("plan {plan_id} not found")));
         };
-        let record = parse_record(id, sess, tid, fid, tkey, doc)?;
         authorize(&record.owner, &req)?;
 
         let outcome = apply_act(&record.plan, req.act, req.by, at)?;

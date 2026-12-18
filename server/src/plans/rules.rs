@@ -285,10 +285,13 @@ fn hold_plan(
 }
 
 pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
+    const MAX_IMPORT_ID: i64 = (1_i64 << 53) - 1;
     if let Some(id) = req.id
-        && id < 1
+        && !(1..=MAX_IMPORT_ID).contains(&id)
     {
-        return Err(StoreError::BadRequest("id must be >= 1".into()));
+        return Err(StoreError::BadRequest(format!(
+            "plan id must be between 1 and {MAX_IMPORT_ID}"
+        )));
     }
     let session = req.omp_session_id.trim().to_string();
     if session.is_empty() {
@@ -319,6 +322,7 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
                 step.id
             )));
         }
+        check_len(&step.id, "id")?;
         if !seen.insert(step.id.clone()) {
             return Err(StoreError::BadRequest(format!(
                 "step id \"{}\" repeats; give each step its own id",

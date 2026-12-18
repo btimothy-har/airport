@@ -31,7 +31,7 @@ fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {
     }
 }
 
-fn can_read(owner: &PlanOwner, id: &AuthIdentity) -> bool {
+fn in_plan_scope(owner: &PlanOwner, id: &AuthIdentity) -> bool {
     match id.role {
         TokenRole::Human => true,
         TokenRole::Controller => owner.tower_id.is_some() && owner.tower_id == id.tower_id,
@@ -55,7 +55,7 @@ fn authorize_act(
     id: &AuthIdentity,
     req: &PlanActRequest,
 ) -> Result<(), StoreError> {
-    if !can_read(owner, id) {
+    if !in_plan_scope(owner, id) {
         return Err(StoreError::Forbidden(
             "cannot act on a plan outside your scope".into(),
         ));
@@ -117,7 +117,7 @@ async fn create_plan(
     let owner = owner_from_identity(&auth.identity);
     let identity = auth.identity;
     match store::create_plan(&state.store, &state.events_tx, req, owner, |open_owner| {
-        can_read(open_owner, &identity)
+        in_plan_scope(open_owner, &identity)
     }) {
         Ok(plan) => (StatusCode::CREATED, Json(plan)).into_response(),
         Err(e) => map_err(e),
@@ -131,7 +131,7 @@ async fn get_plan(
 ) -> Response {
     match store::get_plan(&state.store, plan_id) {
         Ok(Some(rec)) => {
-            if !can_read(&rec.owner, &auth.identity) {
+            if !in_plan_scope(&rec.owner, &auth.identity) {
                 return api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
@@ -156,7 +156,7 @@ async fn get_plan_by_session(
 ) -> Response {
     match store::get_plan_by_session(&state.store, &omp_session_id) {
         Ok(Some(rec)) => {
-            if !can_read(&rec.owner, &auth.identity) {
+            if !in_plan_scope(&rec.owner, &auth.identity) {
                 return api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",

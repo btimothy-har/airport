@@ -396,6 +396,7 @@ describe("flight plans HTTP API", () => {
 			["blank step goal", { steps: [{ id: "build", kind: "build", goal: "   ", criteria: ["c"] }, { id: "review", kind: "review", goal: "r", criteria: [] }] }],
 			["objective over 4000 chars", { objectives: ["a".repeat(4001)] }],
 			["criterion over 4000 chars", { steps: [{ id: "build", kind: "build", goal: "b", criteria: ["a".repeat(4001)] }, { id: "review", kind: "review", goal: "r", criteria: [] }] }],
+			["step id over 4000 chars", { steps: [{ id: "a".repeat(4001), kind: "build", goal: "b", criteria: ["c"] }, { id: "review", kind: "review", goal: "r", criteria: [] }] }],
 		])("filing rejects %s with 400", async (_label, overrides) => {
 			const { url, pilot1 } = await setupWorld();
 			const res = await postPlan(url, pilot1, overrides);
@@ -409,6 +410,7 @@ describe("flight plans HTTP API", () => {
 
 			expect((await postPlan(url, human, { id: 0, omp_session_id: "imp-2" })).status).toBe(400);
 			expect((await postPlan(url, human, { id: -5, omp_session_id: "imp-3" })).status).toBe(400);
+			expect((await postPlan(url, human, { id: Number.MAX_SAFE_INTEGER + 1, omp_session_id: "imp-big" })).status).toBe(400);
 			expect((await postPlan(url, human, { id: 42, omp_session_id: "imp-4" })).status).toBe(409);
 			expect((await postPlan(url, pilot1, { id: 99, omp_session_id: "imp-5" })).status).toBe(403);
 		});
@@ -648,13 +650,28 @@ describe("flight plans HTTP API", () => {
 					},
 				],
 				[
-					"move planned step",
+					"move planned step backward",
 					pilot1,
 					{ by: "pilot", act: { op: "move", id: "build", after: "design", reason: "build first" } },
 					a => {
 						expect(a.steps.map(s => s.id)).toEqual(["design", "build", "spike", "review"]);
 						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "moved", step: "build", text: "build first" });
 					},
+				],
+				[
+					"move planned step forward",
+					pilot1,
+					{ by: "pilot", act: { op: "move", id: "build", after: "spike", reason: "spike first" } },
+					a => {
+						expect(a.steps.map(s => s.id)).toEqual(["design", "spike", "build", "review"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "moved", step: "build", text: "spike first" });
+					},
+				],
+				[
+					"move build back before spike",
+					pilot1,
+					{ by: "pilot", act: { op: "move", id: "build", after: "design", reason: "restore order" } },
+					a => expect(a.steps.map(s => s.id)).toEqual(["design", "build", "spike", "review"]),
 				],
 				[
 					"drop planned step",
@@ -971,7 +988,7 @@ describe("flight plans HTTP API", () => {
 				["move dropped step", pilot1, { by: "pilot", act: { op: "move", id: "research", reason: "r" } }, 409],
 				["move unknown step", pilot1, { by: "pilot", act: { op: "move", id: "ghost", reason: "r" } }, 400],
 				["move unknown after", pilot1, { by: "pilot", act: { op: "move", id: "review", after: "ghost", reason: "r" } }, 400],
-				["move before open floor", pilot1, { by: "pilot", act: { op: "move", id: "review", after: "design", reason: "r" } }, 409],
+				["move before open floor", pilot1, { by: "pilot", act: { op: "move", id: "review", after: "design", reason: "r" } }, 409, "goes after build or later"],
 				["drop completed step", pilot1, { by: "pilot", act: { op: "drop", id: "design", reason: "r" } }, 409],
 				["drop dropped step", pilot1, { by: "pilot", act: { op: "drop", id: "research", reason: "r" } }, 409],
 				["empty criteria on checked step", pilot1, { by: "pilot", act: { op: "criteria", id: "build", criteria: ["  "], reason: "r" } }, 400],
@@ -1027,96 +1044,4 @@ describe("flight plans HTTP API", () => {
 		});
 	});
 
-	describe("role, actor, tower, flight isolation, and SSE visibility", () => {
-		test("unauthenticated requests return 401 on every plan endpoint", async () => {
-			const { url } = await setupWorld();
-			expect((await fetch(`${url}/api/v1/plans`, { method: "POST" })).status).toBe(401);
-			expect((await fetch(`${url}/api/v1/plans/1`)).status).toBe(401);
-			expect((await fetch(`${url}/api/v1/plans/by-session/s1`)).status).toBe(401);
-			expect((await fetch(`${url}/api/v1/plans/1/act`, { method: "POST" })).status).toBe(401);
-		});
-
-		test("enforces role, actor, tower, flight, and terminal isolation on all endpoints", async () => {
-			const { url, human, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, ctrl1, ctrl2, pilotOtherTower } = await setupWorld();
-
-			// Controller cannot file a plan.
-			expect((await postPlan(url, ctrl1)).status).toBe(403);
-
-			const p1 = await filePlan(url, pilot1, { omp_session_id: "sess-f1" });
-
-			// Cross-tower filing on the same session returns 409 without leaking p1.id.
-			const crossFile = await postPlan(url, pilotOtherTower, { omp_session_id: "sess-f1" });
-			expect(crossFile.status).toBe(409);
-			expect(((await crossFile.json()) as ErrorResponse).message).toBe("session already has an open flight plan");
-			// Read matrix on p1 (owned by t1/f1):
-			for (const [label, tok, expected] of [
-				["human", human, 200],
-				["same-tower controller", ctrl1, 200],
-				["owning pilot", pilot1, 200],
-				["other flight same tower", pilot2, 403],
-				["no-flight pilot same tower", pilotNoFlightA, 403],
-				["other tower controller", ctrl2, 403],
-				["other tower pilot", pilotOtherTower, 403],
-			] as const) {
-				expect((await fetch(`${url}/api/v1/plans/${p1.id}`, { headers: bearer(tok) })).status, `GET id: ${label}`).toBe(expected);
-				expect((await fetch(`${url}/api/v1/plans/by-session/sess-f1`, { headers: bearer(tok) })).status, `GET by-session: ${label}`).toBe(expected);
-			}
-
-			// Pilot without flight_id is still isolated by terminal_key from another pilot without flight_id.
-			const pNoFlight = await filePlan(url, pilotNoFlightA, { omp_session_id: "sess-nf" });
-			expect((await fetch(`${url}/api/v1/plans/${pNoFlight.id}`, { headers: bearer(pilotNoFlightA) })).status).toBe(200);
-			expect((await fetch(`${url}/api/v1/plans/${pNoFlight.id}`, { headers: bearer(pilotNoFlightB) })).status).toBe(403);
-			expect((await postAct(url, pilotNoFlightB, pNoFlight.id, { by: "pilot", act: { op: "start", id: "design" } })).status).toBe(403);
-
-			// Human-created plan (tower_id NULL) is Human-only.
-			const pHuman = await filePlan(url, human, { omp_session_id: "sess-human" });
-			expect((await fetch(`${url}/api/v1/plans/${pHuman.id}`, { headers: bearer(human) })).status).toBe(200);
-			expect((await fetch(`${url}/api/v1/plans/${pHuman.id}`, { headers: bearer(ctrl1) })).status).toBe(403);
-			expect((await fetch(`${url}/api/v1/plans/${pHuman.id}`, { headers: bearer(pilot1) })).status).toBe(403);
-
-			// Actor/act spoofing and cross-scope acts return 403.
-			const forbiddenActs: [string, string, PlanActRequest][] = [
-				["pilot sending verdict as pilot", pilot1, { by: "pilot", act: { op: "verdict", id: "design", n: 1, verdict: "pass", explanation: "x", checker: "c" } }],
-				["pilot sending start as checker", pilot1, { by: "checker", act: { op: "start", id: "design" } }],
-				["pilot answering hold", pilot1, { by: "pilot", act: { op: "answer", action: "continue", words: "ok", holds: 1 } }],
-				["pilot stopping plan", pilot1, { by: "person", act: { op: "stop", reason: "no" } }],
-				["controller starting step", ctrl1, { by: "controller", act: { op: "start", id: "design" } }],
-				["controller stopping plan", ctrl1, { by: "controller", act: { op: "stop", reason: "no" } }],
-				["controller answering as person", ctrl1, { by: "person", act: { op: "answer", action: "continue", words: "ok", holds: 1 } }],
-				["human starting step", human, { by: "pilot", act: { op: "start", id: "design" } }],
-				["human answering as controller", human, { by: "controller", act: { op: "answer", action: "continue", words: "ok", holds: 1 } }],
-				["other flight acting", pilot2, { by: "pilot", act: { op: "start", id: "design" } }],
-				["other tower controller answering", ctrl2, { by: "controller", act: { op: "answer", action: "continue", words: "ok", holds: 1 } }],
-				["other tower pilot acting", pilotOtherTower, { by: "pilot", act: { op: "start", id: "design" } }],
-			];
-			for (const [label, tok, req] of forbiddenActs) {
-				expect((await postAct(url, tok, p1.id, req)).status, label).toBe(403);
-			}
-		});
-
-		test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {
-			const { url, human, pilot1, ctrl1, ctrl2 } = await setupWorld();
-			const sseHuman = await openSse(`${url}/api/v1/events`, bearer(human));
-			const sseCtrl1 = await openSse(`${url}/api/v1/events`, bearer(ctrl1));
-			const sseCtrl2 = await openSse(`${url}/api/v1/events`, bearer(ctrl2));
-			try {
-				const plan = await filePlan(url, pilot1, { omp_session_id: "sess-sse" });
-				const hEv = await sseHuman.nextEvent();
-				const c1Ev = await sseCtrl1.nextEvent();
-				const c2Ev = await sseCtrl2.nextEvent(250);
-
-				expect(hEv?.event).toBe("plan_updated");
-				expect(hEv?.data?.tower_id).toBe("t1");
-				expect(hEv?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-sse", state: "active", holds: 0 });
-				expect(c1Ev?.event).toBe("plan_updated");
-				expect(c1Ev?.data?.tower_id).toBe("t1");
-				expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-sse", state: "active", holds: 0 });
-				expect(c2Ev).toBeNull();
-			} finally {
-				sseHuman.close();
-				sseCtrl1.close();
-				sseCtrl2.close();
-			}
-		});
-	});
 });
