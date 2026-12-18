@@ -1,23 +1,15 @@
-use crate::agents::flights::{ConditionEntry, FlightCondition, PlaceRef, WorkingCopyRecord};
-use crate::agents::tower_exists;
+use crate::agents::flights::{ConditionEntry, FlightCondition, store::list_flights_conn};
 use crate::agents::towers::contract::{
     ControllerNewsResponse, ControllerState, MarkControllerReadRequest, ScrubContextResponse,
     Tower, UpdateControllerStateRequest, UpdateTowerRequest,
 };
-use crate::store::{Store, StoreError, internal, row_to_tower};
-use crate::tickets::{CloseReason, TicketState, TicketUpdate};
+use crate::store::{Store, StoreError, TOWER_COLS, internal, row_to_tower};
+use crate::workspace::store::require_tower;
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
 const DEFAULT_WATCH_SECONDS: i64 = 30;
 const MAX_WATCH_SECONDS: i64 = 86_400;
-
-const TOWER_SELECT: &str = "SELECT id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json FROM towers WHERE id = ?1";
-
-pub enum TakeUpOutcome {
-    Moved,
-    Forbidden,
-}
 
 fn condition_to_str(c: FlightCondition) -> &'static str {
     match c {
@@ -50,18 +42,7 @@ fn str_to_condition(s: &str) -> rusqlite::Result<FlightCondition> {
     }
 }
 
-fn table_exists(conn: &rusqlite::Connection, name: &str) -> Result<bool, StoreError> {
-    conn.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        params![name],
-        |r| r.get::<_, i64>(0),
-    )
-    .optional()
-    .map(|v| v.is_some())
-    .map_err(internal)
-}
-
-fn read_conditions_tx(
+fn read_conditions(
     conn: &rusqlite::Connection,
     tower_id: &str,
 ) -> Result<Vec<ConditionEntry>, StoreError> {
@@ -82,7 +63,7 @@ fn read_conditions_tx(
     .map_err(internal)
 }
 
-fn read_controller_state_tx(
+fn read_controller_state(
     conn: &rusqlite::Connection,
     tower_id: &str,
 ) -> Result<ControllerState, StoreError> {
@@ -95,7 +76,7 @@ fn read_controller_state_tx(
         .optional()
         .map_err(internal)?;
     let (watch, cursor) = row.unwrap_or((None, None));
-    let conditions = read_conditions_tx(conn, tower_id)?;
+    let conditions = read_conditions(conn, tower_id)?;
     Ok(ControllerState {
         tower_id: tower_id.to_string(),
         watch_seconds: watch.unwrap_or(DEFAULT_WATCH_SECONDS),
@@ -104,21 +85,25 @@ fn read_controller_state_tx(
     })
 }
 
-fn newest_ticket_update_id(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
-    if !table_exists(conn, "ticket_updates")? {
-        return Ok(0);
-    }
-    conn.query_row("SELECT COALESCE(MAX(id), 0) FROM ticket_updates", [], |r| {
-        r.get(0)
-    })
-    .map_err(internal)
+fn seed_log_cursor(
+    tx: &rusqlite::Transaction<'_>,
+    tower_id: &str,
+    cursor: i64,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO controller_state (tower_id, log_cursor) VALUES (?1, ?2)
+         ON CONFLICT (tower_id) DO UPDATE SET log_cursor = COALESCE(log_cursor, excluded.log_cursor)",
+        params![tower_id, cursor],
+    )
+    .map_err(internal)?;
+    Ok(())
 }
 
 pub fn update_tower(
     store: &Store,
     tower_id: &str,
     req: UpdateTowerRequest,
-) -> Result<Option<Tower>, StoreError> {
+) -> Result<Tower, StoreError> {
     if req.label.as_deref().is_some_and(|s| s.trim().is_empty()) {
         return Err(StoreError::BadRequest("label must be non-empty".into()));
     }
@@ -163,30 +148,40 @@ pub fn update_tower(
         .transpose()
         .map_err(internal)?;
 
+    let select_sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
         let Some(existing) = tx
-            .query_row(TOWER_SELECT, params![tower_id], row_to_tower)
+            .query_row(&select_sql, params![tower_id], row_to_tower)
             .optional()
             .map_err(internal)?
         else {
-            return Ok(None);
+            return Err(StoreError::NotFound(format!(
+                "tower '{tower_id}' not found"
+            )));
         };
 
-        let next_place_key = req
-            .repo
-            .as_ref()
-            .map(|r| r.key.clone())
-            .unwrap_or(existing.place_key);
-        let next_place_path = req
-            .folder
-            .clone()
-            .or_else(|| req.repo.as_ref().map(|r| r.main.clone()))
+        if let (Some(prev), Some(next)) = (&existing.repo, &req.repo)
+            && prev.key != next.key
+        {
+            return Err(StoreError::BadRequest(
+                "tower repo cannot be changed to a different repository".into(),
+            ));
+        }
+
+        // Derive legacy columns from the merged state so concurrent PATCHes are order-independent,
+        // and keep place_key immutable after creation.
+        let merged_repo = req.repo.as_ref().or(existing.repo.as_ref());
+        let merged_label = req.label.as_ref().or(existing.label.as_ref());
+        let merged_folder = req.folder.as_ref().or(existing.folder.as_ref());
+
+        let next_place_path = merged_repo
+            .map(|r| r.main.clone())
+            .or_else(|| merged_folder.cloned())
             .unwrap_or(existing.place_path);
-        let next_repo_label = req
-            .label
-            .clone()
-            .or_else(|| req.repo.as_ref().map(|r| r.label.clone()))
+        let next_repo_label = merged_repo
+            .map(|r| r.label.clone())
+            .or_else(|| merged_label.cloned())
             .or(existing.repo_label);
         let next_ctrl_term = req
             .controller
@@ -197,20 +192,18 @@ pub fn update_tower(
 
         tx.execute(
             "UPDATE towers
-             SET place_key = ?2,
-                 place_path = ?3,
-                 repo_label = ?4,
-                 controller_terminal_key = ?5,
-                 reports_enabled = ?6,
-                 label = COALESCE(?7, label),
-                 folder = COALESCE(?8, folder),
-                 space_folder = COALESCE(?9, space_folder),
-                 repo_json = COALESCE(?10, repo_json),
-                 controller_json = COALESCE(?11, controller_json)
+             SET place_path = ?2,
+                 repo_label = ?3,
+                 controller_terminal_key = ?4,
+                 reports_enabled = ?5,
+                 label = COALESCE(?6, label),
+                 folder = COALESCE(?7, folder),
+                 space_folder = COALESCE(?8, space_folder),
+                 repo_json = COALESCE(?9, repo_json),
+                 controller_json = COALESCE(?10, controller_json)
              WHERE id = ?1",
             params![
                 tower_id,
-                next_place_key,
                 next_place_path,
                 next_repo_label,
                 next_ctrl_term,
@@ -225,22 +218,17 @@ pub fn update_tower(
         .map_err(internal)?;
 
         let updated = tx
-            .query_row(TOWER_SELECT, params![tower_id], row_to_tower)
+            .query_row(&select_sql, params![tower_id], row_to_tower)
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        Ok(Some(updated))
+        Ok(updated)
     })
 }
 
-pub fn get_controller_state(
-    store: &Store,
-    tower_id: &str,
-) -> Result<Option<ControllerState>, StoreError> {
+pub fn get_controller_state(store: &Store, tower_id: &str) -> Result<ControllerState, StoreError> {
     store.with_conn(|conn| {
-        if !tower_exists(conn, tower_id)? {
-            return Ok(None);
-        }
-        read_controller_state_tx(conn, tower_id).map(Some)
+        require_tower(conn, tower_id)?;
+        read_controller_state(conn, tower_id)
     })
 }
 
@@ -248,7 +236,7 @@ pub fn update_controller_state(
     store: &Store,
     tower_id: &str,
     req: UpdateControllerStateRequest,
-) -> Result<Option<ControllerState>, StoreError> {
+) -> Result<ControllerState, StoreError> {
     if let Some(secs) = req.watch_seconds
         && !(0..=MAX_WATCH_SECONDS).contains(&secs)
     {
@@ -258,9 +246,7 @@ pub fn update_controller_state(
     }
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        if !tower_exists(&tx, tower_id)? {
-            return Ok(None);
-        }
+        require_tower(&tx, tower_id)?;
         if let Some(secs) = req.watch_seconds {
             tx.execute(
                 "INSERT INTO controller_state (tower_id, watch_seconds) VALUES (?1, ?2)
@@ -270,142 +256,37 @@ pub fn update_controller_state(
             .map_err(internal)?;
         }
         if req.start_news == Some(true) {
-            let current: Option<i64> = tx
-                .query_row(
-                    "SELECT log_cursor FROM controller_state WHERE tower_id = ?1",
-                    params![tower_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)?
-                .flatten();
-            if current.is_none() {
-                let newest = newest_ticket_update_id(&tx)?;
-                tx.execute(
-                    "INSERT INTO controller_state (tower_id, log_cursor) VALUES (?1, ?2)
-                     ON CONFLICT (tower_id) DO UPDATE SET log_cursor = MAX(COALESCE(log_cursor, 0), excluded.log_cursor)",
-                    params![tower_id, newest],
-                )
-                .map_err(internal)?;
-            }
+            seed_log_cursor(&tx, tower_id, 0)?;
         }
-        let state = read_controller_state_tx(&tx, tower_id)?;
+        let state = read_controller_state(&tx, tower_id)?;
         tx.commit().map_err(internal)?;
-        Ok(Some(state))
+        Ok(state)
     })
-}
-
-fn str_to_ticket_state(s: &str) -> rusqlite::Result<TicketState> {
-    match s {
-        "new" => Ok(TicketState::New),
-        "ready" => Ok(TicketState::Ready),
-        "claimed" => Ok(TicketState::Claimed),
-        "blocked" => Ok(TicketState::Blocked),
-        "done" => Ok(TicketState::Done),
-        "closed" => Ok(TicketState::Closed),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "state".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
-}
-
-fn str_to_close_reason(s: &str) -> rusqlite::Result<CloseReason> {
-    match s {
-        "merged" => Ok(CloseReason::Merged),
-        "dropped" => Ok(CloseReason::Dropped),
-        "completed" => Ok(CloseReason::Completed),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "closed_as".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
 }
 
 pub fn get_controller_news(
     store: &Store,
     tower_id: &str,
-    place: Option<&str>,
-) -> Result<Option<ControllerNewsResponse>, StoreError> {
+    _place: Option<&str>,
+) -> Result<ControllerNewsResponse, StoreError> {
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        if !tower_exists(&tx, tower_id)? {
-            return Ok(None);
-        }
-        let conditions = read_conditions_tx(&tx, tower_id)?;
-        let has_tickets =
-            table_exists(&tx, "tickets")? && table_exists(&tx, "ticket_updates")?;
-        let newest = if has_tickets {
-            newest_ticket_update_id(&tx)?
-        } else {
-            0
-        };
-        let current_cursor: Option<i64> = tx
+        require_tower(&tx, tower_id)?;
+        let conditions = read_conditions(&tx, tower_id)?;
+        seed_log_cursor(&tx, tower_id, 0)?;
+        let cursor: i64 = tx
             .query_row(
-                "SELECT log_cursor FROM controller_state WHERE tower_id = ?1",
+                "SELECT COALESCE(log_cursor, 0) FROM controller_state WHERE tower_id = ?1",
                 params![tower_id],
                 |r| r.get(0),
             )
-            .optional()
-            .map_err(internal)?
-            .flatten();
-
-        let updates = match current_cursor {
-            None => {
-                // First news read seeds log_cursor to newest so pre-existing history is skipped.
-                tx.execute(
-                    "INSERT INTO controller_state (tower_id, log_cursor) VALUES (?1, ?2)
-                     ON CONFLICT (tower_id) DO UPDATE SET log_cursor = MAX(COALESCE(log_cursor, 0), excluded.log_cursor)",
-                    params![tower_id, newest],
-                )
-                .map_err(internal)?;
-                Vec::new()
-            }
-            Some(cursor) if has_tickets => {
-                let prefix = format!("{tower_id}/");
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT u.id, u.ticket_id, u.state, u.author, u.text, u.branch, u.pull, u.closed_as, u.at
-                         FROM ticket_updates u
-                         JOIN tickets t ON t.id = u.ticket_id
-                         WHERE u.id > ?1 AND t.state <> 'closed'
-                           AND (instr(u.author, ?2) = 1 OR (?3 IS NOT NULL AND t.place_key = ?3))
-                         ORDER BY u.id ASC",
-                    )
-                    .map_err(internal)?;
-                stmt.query_map(params![cursor, prefix, place], |r| {
-                    let closed_as = r
-                        .get::<_, Option<String>>(7)?
-                        .map(|s| str_to_close_reason(&s))
-                        .transpose()?;
-                    Ok(TicketUpdate {
-                        id: r.get(0)?,
-                        ticket_id: r.get(1)?,
-                        state: str_to_ticket_state(&r.get::<_, String>(2)?)?,
-                        author: r.get(3)?,
-                        text: r.get(4)?,
-                        branch: r.get(5)?,
-                        pull: r.get(6)?,
-                        closed_as,
-                        at: r.get(8)?,
-                    })
-                })
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?
-            }
-            Some(_) => Vec::new(),
-        };
-
-        let cursor = newest.max(current_cursor.unwrap_or(0));
+            .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        Ok(Some(ControllerNewsResponse {
-            updates,
+        Ok(ControllerNewsResponse {
+            updates: Vec::new(),
             cursor,
             conditions,
-        }))
+        })
     })
 }
 
@@ -413,7 +294,7 @@ pub fn mark_controller_read(
     store: &Store,
     tower_id: &str,
     req: MarkControllerReadRequest,
-) -> Result<bool, StoreError> {
+) -> Result<(), StoreError> {
     if req.cursor < 0 {
         return Err(StoreError::BadRequest("cursor must be 0 or greater".into()));
     }
@@ -429,9 +310,7 @@ pub fn mark_controller_read(
     }
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        if !tower_exists(&tx, tower_id)? {
-            return Ok(false);
-        }
+        require_tower(&tx, tower_id)?;
         tx.execute(
             "INSERT INTO controller_state (tower_id, log_cursor) VALUES (?1, ?2)
              ON CONFLICT (tower_id) DO UPDATE SET log_cursor = MAX(COALESCE(log_cursor, 0), excluded.log_cursor)",
@@ -442,7 +321,11 @@ pub fn mark_controller_read(
             tx.execute(
                 "INSERT OR REPLACE INTO flight_conditions (tower_id, flight_terminal, condition)
                  VALUES (?1, ?2, ?3)",
-                params![tower_id, entry.flight_terminal, condition_to_str(entry.condition)],
+                params![
+                    tower_id,
+                    entry.flight_terminal,
+                    condition_to_str(entry.condition)
+                ],
             )
             .map_err(internal)?;
         }
@@ -450,12 +333,16 @@ pub fn mark_controller_read(
             tx.execute(
                 "DELETE FROM flight_conditions
                  WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = ?3",
-                params![tower_id, entry.flight_terminal, condition_to_str(entry.condition)],
+                params![
+                    tower_id,
+                    entry.flight_terminal,
+                    condition_to_str(entry.condition)
+                ],
             )
             .map_err(internal)?;
         }
         tx.commit().map_err(internal)?;
-        Ok(true)
+        Ok(())
     })
 }
 
@@ -463,7 +350,7 @@ pub fn take_up_controller(
     store: &Store,
     tower_id: &str,
     from_tower_id: &str,
-) -> Result<TakeUpOutcome, StoreError> {
+) -> Result<(), StoreError> {
     if from_tower_id.trim().is_empty() {
         return Err(StoreError::BadRequest(
             "from_tower_id must be non-empty".into(),
@@ -484,29 +371,50 @@ pub fn take_up_controller(
             )
             .optional()
             .map_err(internal)?;
-        let src_place: Option<String> = tx
+        let src: Option<(String, i64)> = tx
             .query_row(
-                "SELECT place_key FROM towers WHERE id = ?1",
+                "SELECT place_key, reports_enabled FROM towers WHERE id = ?1",
                 params![from_tower_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        let (Some((dest_place, dest_taken_from)), Some(src_place)) = (dest, src_place) else {
-            return Ok(TakeUpOutcome::Forbidden);
+        let (Some((dest_place, dest_taken_from)), Some((src_place, src_reports))) = (dest, src)
+        else {
+            return Err(StoreError::Forbidden(
+                "cannot take up controller from that tower".into(),
+            ));
         };
         if dest_place != src_place {
-            return Ok(TakeUpOutcome::Forbidden);
+            return Err(StoreError::Forbidden(
+                "cannot take up controller from a tower in another place".into(),
+            ));
         }
         if dest_taken_from
             .as_deref()
             .is_some_and(|existing| existing != from_tower_id)
         {
-            return Ok(TakeUpOutcome::Forbidden);
+            return Err(StoreError::Forbidden(
+                "tower already took up another controller".into(),
+            ));
+        }
+        let already_taken_by_other: bool = tx
+            .query_row(
+                "SELECT 1 FROM towers WHERE taken_from = ?1 AND id <> ?2 LIMIT 1",
+                params![from_tower_id, tower_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(internal)?
+            .is_some();
+        if already_taken_by_other {
+            return Err(StoreError::Forbidden(
+                "source tower was already taken up by another tower".into(),
+            ));
         }
         tx.execute(
-            "UPDATE towers SET taken_from = ?2 WHERE id = ?1",
-            params![tower_id, from_tower_id],
+            "UPDATE towers SET taken_from = ?2, reports_enabled = ?3 WHERE id = ?1",
+            params![tower_id, from_tower_id, src_reports],
         )
         .map_err(internal)?;
         tx.execute(
@@ -521,7 +429,7 @@ pub fn take_up_controller(
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        Ok(TakeUpOutcome::Moved)
+        Ok(())
     })
 }
 
@@ -537,26 +445,25 @@ fn push_unique(out: &mut Vec<String>, seen: &mut HashSet<String>, value: Option<
 pub fn get_scrub_context(
     store: &Store,
     tower_id: &str,
-) -> Result<Option<ScrubContextResponse>, StoreError> {
+) -> Result<ScrubContextResponse, StoreError> {
+    let select_sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
     store.with_conn(|conn| {
         let Some(tower) = conn
-            .query_row(TOWER_SELECT, params![tower_id], row_to_tower)
+            .query_row(&select_sql, params![tower_id], row_to_tower)
             .optional()
             .map_err(internal)?
         else {
-            return Ok(None);
+            return Err(StoreError::NotFound(format!(
+                "tower '{tower_id}' not found"
+            )));
         };
 
         let mut place_paths = Vec::new();
         let mut seen_paths = HashSet::new();
-        let mut place_keys = HashSet::new();
-        place_keys.insert(tower.place_key.clone());
-
         push_unique(&mut place_paths, &mut seen_paths, Some(tower.place_path));
         push_unique(&mut place_paths, &mut seen_paths, tower.folder);
         push_unique(&mut place_paths, &mut seen_paths, tower.space_folder);
         if let Some(repo) = &tower.repo {
-            place_keys.insert(repo.key.clone());
             push_unique(&mut place_paths, &mut seen_paths, Some(repo.main.clone()));
         }
 
@@ -564,66 +471,30 @@ pub fn get_scrub_context(
         let mut seen_worktrees = HashSet::new();
         let mut flight_titles = Vec::new();
 
-        {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT title, repo_json, copy_json FROM flights
-                     WHERE tower_id = ?1 ORDER BY launched ASC, id ASC",
-                )
-                .map_err(internal)?;
-            let mut rows = stmt.query(params![tower_id]).map_err(internal)?;
-            while let Some(row) = rows.next().map_err(internal)? {
-                let title: String = row.get(0).map_err(internal)?;
-                let repo_s: String = row.get(1).map_err(internal)?;
-                let copy_s: String = row.get(2).map_err(internal)?;
-                flight_titles.push(title);
-                if let Ok(repo) = serde_json::from_str::<PlaceRef>(&repo_s) {
-                    place_keys.insert(repo.key);
-                    push_unique(&mut place_paths, &mut seen_paths, Some(repo.main));
-                }
-                if let Ok(copy) = serde_json::from_str::<WorkingCopyRecord>(&copy_s) {
-                    push_unique(&mut worktrees, &mut seen_worktrees, Some(copy.path));
-                }
-            }
+        for flight in list_flights_conn(conn, tower_id)? {
+            flight_titles.push(flight.title);
+            push_unique(&mut place_paths, &mut seen_paths, Some(flight.repo.main));
+            push_unique(&mut worktrees, &mut seen_worktrees, Some(flight.copy.path));
         }
 
-        {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT worktree FROM sessions
-                     WHERE tower_id = ?1 AND worktree IS NOT NULL ORDER BY rowid DESC",
-                )
-                .map_err(internal)?;
-            let mut rows = stmt.query(params![tower_id]).map_err(internal)?;
-            while let Some(row) = rows.next().map_err(internal)? {
-                let wt: Option<String> = row.get(0).map_err(internal)?;
-                push_unique(&mut worktrees, &mut seen_worktrees, wt);
-            }
+        let mut stmt = conn
+            .prepare(
+                "SELECT worktree FROM sessions
+                 WHERE tower_id = ?1 AND worktree IS NOT NULL ORDER BY rowid DESC",
+            )
+            .map_err(internal)?;
+        let mut rows = stmt.query(params![tower_id]).map_err(internal)?;
+        while let Some(row) = rows.next().map_err(internal)? {
+            let wt: Option<String> = row.get(0).map_err(internal)?;
+            push_unique(&mut worktrees, &mut seen_worktrees, wt);
         }
 
-        let mut ticket_titles = Vec::new();
-        if table_exists(conn, "tickets")? {
-            let mut seen_titles = HashSet::new();
-            let mut stmt = conn
-                .prepare("SELECT title FROM tickets WHERE place_key = ?1 ORDER BY id ASC")
-                .map_err(internal)?;
-            let mut sorted_keys: Vec<String> = place_keys.into_iter().collect();
-            sorted_keys.sort();
-            for key in sorted_keys {
-                let mut rows = stmt.query(params![key]).map_err(internal)?;
-                while let Some(row) = rows.next().map_err(internal)? {
-                    let title: String = row.get(0).map_err(internal)?;
-                    push_unique(&mut ticket_titles, &mut seen_titles, Some(title));
-                }
-            }
-        }
-
-        Ok(Some(ScrubContextResponse {
+        Ok(ScrubContextResponse {
             reports_enabled: tower.reports_enabled,
             place_paths,
             worktrees,
             flight_titles,
-            ticket_titles,
-        }))
+            ticket_titles: Vec::new(),
+        })
     })
 }

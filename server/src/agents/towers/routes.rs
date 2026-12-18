@@ -104,13 +104,15 @@ pub async fn update_tower(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
+    if req.reports_enabled.is_some() && auth.identity.role != TokenRole::Human {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only human tokens can change reports_enabled",
+        );
+    }
     match store::update_tower(&state.store, &tower_id, req) {
-        Ok(Some(tower)) => (StatusCode::OK, Json(tower)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(tower) => (StatusCode::OK, Json(tower)).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -124,12 +126,7 @@ pub async fn get_controller_state(
         return resp;
     }
     match store::get_controller_state(&state.store, &tower_id) {
-        Ok(Some(cs)) => (StatusCode::OK, Json(cs)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(cs) => (StatusCode::OK, Json(cs)).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -148,12 +145,7 @@ pub async fn update_controller_state(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::update_controller_state(&state.store, &tower_id, req) {
-        Ok(Some(cs)) => (StatusCode::OK, Json(cs)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(cs) => (StatusCode::OK, Json(cs)).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -168,12 +160,7 @@ pub async fn get_controller_news(
         return resp;
     }
     match store::get_controller_news(&state.store, &tower_id, query.place.as_deref()) {
-        Ok(Some(news)) => (StatusCode::OK, Json(news)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(news) => (StatusCode::OK, Json(news)).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -192,12 +179,7 @@ pub async fn mark_controller_read(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::mark_controller_read(&state.store, &tower_id, req) {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -211,12 +193,7 @@ pub async fn get_scrub_context(
         return resp;
     }
     match store::get_scrub_context(&state.store, &tower_id) {
-        Ok(Some(ctx)) => (StatusCode::OK, Json(ctx)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(ctx) => (StatusCode::OK, Json(ctx)).into_response(),
         Err(e) => map_err(e),
     }
 }

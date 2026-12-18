@@ -1,13 +1,15 @@
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
-use crate::agents::tower_exists;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::workspace::store::require_tower;
 use rusqlite::params;
 use tokio::sync::broadcast;
 
 const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
+const MAX_TITLE_CHARS: usize = 80;
+const MAX_CHARTER_CHARS: usize = 8000;
 
 fn is_valid_flight_id(id: &str) -> bool {
     let bytes = id.as_bytes();
@@ -72,26 +74,26 @@ fn row_to_flight(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRecord> {
     })
 }
 
-pub fn list_flights(
-    store: &Store,
+pub(crate) fn list_flights_conn(
+    conn: &rusqlite::Connection,
     tower_id: &str,
-) -> Result<Option<Vec<FlightRecord>>, StoreError> {
+) -> Result<Vec<FlightRecord>, StoreError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, title, charter, repo_json, effort, terminal, launched, copy_json
+             FROM flights WHERE tower_id = ?1 ORDER BY launched ASC, id ASC",
+        )
+        .map_err(internal)?;
+    stmt.query_map(params![tower_id], row_to_flight)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
+}
+
+pub fn list_flights(store: &Store, tower_id: &str) -> Result<Vec<FlightRecord>, StoreError> {
     store.with_conn(|conn| {
-        if !tower_exists(conn, tower_id)? {
-            return Ok(None);
-        }
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, title, charter, repo_json, effort, terminal, launched, copy_json
-                 FROM flights WHERE tower_id = ?1 ORDER BY launched ASC, id ASC",
-            )
-            .map_err(internal)?;
-        let rows = stmt
-            .query_map(params![tower_id], row_to_flight)
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        Ok(Some(rows))
+        require_tower(conn, tower_id)?;
+        list_flights_conn(conn, tower_id)
     })
 }
 
@@ -101,7 +103,7 @@ pub fn upsert_flight(
     tower_id: &str,
     flight_id: &str,
     req: FlightRecord,
-) -> Result<Option<FlightRecord>, StoreError> {
+) -> Result<FlightRecord, StoreError> {
     if req.id != flight_id {
         return Err(StoreError::BadRequest(
             "flight id in body must match path".into(),
@@ -112,9 +114,28 @@ pub fn upsert_flight(
             "invalid flight id '{flight_id}'"
         )));
     }
-    if req.title.trim().is_empty()
-        || req.charter.trim().is_empty()
-        || req.terminal.trim().is_empty()
+    let title_trimmed = req.title.trim();
+    if title_trimmed.is_empty()
+        || title_trimmed.contains('\n')
+        || title_trimmed.contains('\r')
+        || title_trimmed.chars().count() > MAX_TITLE_CHARS
+    {
+        return Err(StoreError::BadRequest(format!(
+            "flight title must be one line of 1 to {MAX_TITLE_CHARS} characters"
+        )));
+    }
+    let charter_trimmed = req.charter.trim();
+    if charter_trimmed.is_empty() || charter_trimmed.chars().count() > MAX_CHARTER_CHARS {
+        return Err(StoreError::BadRequest(format!(
+            "flight charter must be 1 to {MAX_CHARTER_CHARS} characters"
+        )));
+    }
+    if req.repo.folder == Some(true) {
+        return Err(StoreError::BadRequest(
+            "flight repo cannot be a folder place".into(),
+        ));
+    }
+    if req.terminal.trim().is_empty()
         || req.repo.key.trim().is_empty()
         || req.repo.label.trim().is_empty()
         || req.repo.main.trim().is_empty()
@@ -123,7 +144,7 @@ pub fn upsert_flight(
         || req.copy.base.trim().is_empty()
     {
         return Err(StoreError::BadRequest(
-            "flight title, charter, terminal, repo, and copy fields must be non-empty".into(),
+            "flight terminal, repo, and copy fields must be non-empty".into(),
         ));
     }
     let repo_json = serde_json::to_string(&req.repo).map_err(internal)?;
@@ -133,9 +154,7 @@ pub fn upsert_flight(
     let at = now_ms();
 
     store.with_conn(|conn| {
-        if !tower_exists(conn, tower_id)? {
-            return Ok(None);
-        }
+        require_tower(conn, tower_id)?;
         let tx = conn.transaction().map_err(internal)?;
         tx.execute(
             "INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
@@ -175,7 +194,7 @@ pub fn upsert_flight(
         )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
-        Ok(Some(req))
+        Ok(req)
     })
 }
 
@@ -184,7 +203,7 @@ pub fn delete_flight(
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     flight_id: &str,
-) -> Result<bool, StoreError> {
+) -> Result<(), StoreError> {
     let cfg = store.cfg();
     let at = now_ms();
     store.with_conn(|conn| {
@@ -196,7 +215,9 @@ pub fn delete_flight(
             )
             .map_err(internal)?;
         if changed == 0 {
-            return Ok(false);
+            return Err(StoreError::NotFound(format!(
+                "flight '{flight_id}' not found in tower '{tower_id}'"
+            )));
         }
         let event = insert_event_tx(
             &tx,
@@ -212,6 +233,6 @@ pub fn delete_flight(
         )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
-        Ok(true)
+        Ok(())
     })
 }

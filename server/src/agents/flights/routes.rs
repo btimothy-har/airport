@@ -30,12 +30,7 @@ pub async fn list_flights(
         return resp;
     }
     match store::list_flights(&state.store, &tower_id) {
-        Ok(Some(flights)) => (StatusCode::OK, Json(FlightListResponse { flights })).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(flights) => (StatusCode::OK, Json(FlightListResponse { flights })).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -54,12 +49,7 @@ pub async fn upsert_flight(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::upsert_flight(&state.store, &state.events_tx, &tower_id, &flight_id, req) {
-        Ok(Some(flight)) => (StatusCode::OK, Json(flight)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
+        Ok(flight) => (StatusCode::OK, Json(flight)).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -73,12 +63,7 @@ pub async fn delete_flight(
         return resp;
     }
     match store::delete_flight(&state.store, &state.events_tx, &tower_id, &flight_id) {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("flight '{flight_id}' not found in tower '{tower_id}'"),
-        ),
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => map_err(e),
     }
 }

@@ -4,9 +4,7 @@ pub mod towers;
 
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::store::StoreError;
 use axum::{http::StatusCode, response::Response};
-use rusqlite::{OptionalExtension, params};
 
 pub const AGENTS_DDL: &str = "
 ALTER TABLE towers ADD COLUMN label TEXT;
@@ -52,63 +50,59 @@ pub(crate) fn require_tower_access(
     tower_id: &str,
     allow_pilot: bool,
 ) -> Result<(), Response> {
-    match auth.identity.role {
-        TokenRole::Human => Ok(()),
-        TokenRole::Controller => {
-            if auth.identity.tower_id.as_deref() == Some(tower_id) {
-                Ok(())
-            } else {
-                Err(api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "cannot access another tower",
-                ))
-            }
-        }
-        TokenRole::Pilot => {
-            if !allow_pilot {
-                return Err(api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "pilots cannot perform this action",
-                ));
-            }
-            if auth.identity.tower_id.as_deref() == Some(tower_id) {
-                Ok(())
-            } else {
-                Err(api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "cannot access another tower",
-                ))
-            }
-        }
+    if auth.identity.role == TokenRole::Human {
+        return Ok(());
     }
+    if auth.identity.role == TokenRole::Pilot && !allow_pilot {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots cannot perform this action",
+        ));
+    }
+    if auth.identity.tower_id.as_deref() != Some(tower_id) {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "cannot access another tower",
+        ));
+    }
+    Ok(())
 }
 
-pub(crate) fn require_pilot_terminal(auth: &AuthUser, terminal: &str) -> Result<(), Response> {
-    if auth.identity.role == TokenRole::Pilot
-        && auth.identity.terminal_key.as_deref() != Some(terminal)
-    {
+pub(crate) fn require_pilot_session(
+    auth: &AuthUser,
+    tower_id: &str,
+    key: &str,
+    terminal: &str,
+) -> Result<(), Response> {
+    if auth.identity.role != TokenRole::Pilot {
+        return Ok(());
+    }
+    let Some(own_term) = auth.identity.terminal_key.as_deref() else {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilot token missing terminal_key",
+        ));
+    };
+    if terminal != own_term {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",
             "pilots can only update their own terminal session",
         ));
     }
+    let key_matches = match auth.identity.flight_id.as_deref() {
+        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{own_term}"),
+        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{own_term}")),
+    };
+    if !key_matches {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots can only update their own session key",
+        ));
+    }
     Ok(())
-}
-
-pub(crate) fn tower_exists(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-) -> Result<bool, StoreError> {
-    conn.query_row(
-        "SELECT 1 FROM towers WHERE id = ?1",
-        params![tower_id],
-        |r| r.get::<_, i64>(0),
-    )
-    .optional()
-    .map(|v| v.is_some())
-    .map_err(|e| StoreError::Internal(e.to_string()))
 }

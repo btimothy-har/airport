@@ -1,9 +1,11 @@
 use crate::agents::sessions::contract::{
     RegisterSessionRequest, SessionRecord, UpdateSessionRequest,
 };
-use crate::agents::tower_exists;
 use crate::store::{Store, StoreError, internal};
+use crate::workspace::store::require_tower;
 use rusqlite::params;
+
+const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id";
 
 fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
     Ok(SessionRecord {
@@ -18,24 +20,20 @@ pub fn list_sessions(
     store: &Store,
     tower_id: &str,
     prefix: Option<&str>,
-) -> Result<Option<Vec<SessionRecord>>, StoreError> {
+) -> Result<Vec<SessionRecord>, StoreError> {
     store.with_conn(|conn| {
-        if !tower_exists(conn, tower_id)? {
-            return Ok(None);
-        }
+        require_tower(conn, tower_id)?;
         let mut stmt = conn
-            .prepare(
-                "SELECT key, terminal, worktree, omp_session_id
+            .prepare(&format!(
+                "SELECT {SESSION_COLS}
                  FROM sessions WHERE tower_id = ?1 AND instr(key, ?2) = 1
-                 ORDER BY rowid DESC",
-            )
+                 ORDER BY rowid DESC"
+            ))
             .map_err(internal)?;
-        let rows = stmt
-            .query_map(params![tower_id, prefix.unwrap_or("")], row_to_session)
+        stmt.query_map(params![tower_id, prefix.unwrap_or("")], row_to_session)
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        Ok(Some(rows))
+            .map_err(internal)
     })
 }
 
@@ -43,50 +41,41 @@ pub fn register_session(
     store: &Store,
     tower_id: &str,
     req: RegisterSessionRequest,
-) -> Result<Option<SessionRecord>, StoreError> {
+) -> Result<SessionRecord, StoreError> {
     if req.key.trim().is_empty() || req.terminal.trim().is_empty() {
         return Err(StoreError::BadRequest(
             "session key and terminal must be non-empty".into(),
         ));
     }
     store.with_conn(|conn| {
-        if !tower_exists(conn, tower_id)? {
-            return Ok(None);
-        }
+        require_tower(conn, tower_id)?;
         conn.execute(
             "INSERT OR REPLACE INTO sessions (tower_id, key, terminal, worktree, omp_session_id)
              VALUES (?1, ?2, ?3, NULL, NULL)",
             params![tower_id, req.key, req.terminal],
         )
         .map_err(internal)?;
-        Ok(Some(SessionRecord {
+        Ok(SessionRecord {
             key: req.key,
             terminal: req.terminal,
             worktree: None,
             omp_session_id: None,
-        }))
+        })
     })
 }
 
-pub fn forget_sessions(
-    store: &Store,
-    tower_id: &str,
-    prefix: &str,
-) -> Result<Option<usize>, StoreError> {
+pub fn forget_sessions(store: &Store, tower_id: &str, prefix: &str) -> Result<(), StoreError> {
     if prefix.is_empty() {
         return Err(StoreError::BadRequest("prefix must be non-empty".into()));
     }
     store.with_conn(|conn| {
-        if !tower_exists(conn, tower_id)? {
-            return Ok(None);
-        }
-        let changed = conn
-            .execute(
-                "DELETE FROM sessions WHERE tower_id = ?1 AND instr(key, ?2) = 1",
-                params![tower_id, prefix],
-            )
-            .map_err(internal)?;
-        Ok(Some(changed))
+        require_tower(conn, tower_id)?;
+        conn.execute(
+            "DELETE FROM sessions WHERE tower_id = ?1 AND instr(key, ?2) = 1",
+            params![tower_id, prefix],
+        )
+        .map_err(internal)?;
+        Ok(())
     })
 }
 
@@ -95,7 +84,7 @@ pub fn update_session(
     tower_id: &str,
     session_key: &str,
     req: UpdateSessionRequest,
-) -> Result<Option<SessionRecord>, StoreError> {
+) -> Result<SessionRecord, StoreError> {
     if req.terminal.trim().is_empty() {
         return Err(StoreError::BadRequest("terminal must be non-empty".into()));
     }
@@ -129,17 +118,18 @@ pub fn update_session(
             )
             .map_err(internal)?;
         if changed == 0 {
-            return Ok(None);
+            return Err(StoreError::NotFound(format!(
+                "session '{session_key}' for terminal not found in tower '{tower_id}'"
+            )));
         }
         let updated = tx
             .query_row(
-                "SELECT key, terminal, worktree, omp_session_id
-                 FROM sessions WHERE tower_id = ?1 AND key = ?2",
+                &format!("SELECT {SESSION_COLS} FROM sessions WHERE tower_id = ?1 AND key = ?2"),
                 params![tower_id, session_key],
                 row_to_session,
             )
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        Ok(Some(updated))
+        Ok(updated)
     })
 }
