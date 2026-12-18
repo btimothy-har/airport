@@ -221,7 +221,7 @@ describe("server-mode flight mailbox", () => {
 		);
 	});
 
-	test("unknown kind workspace_send_now is refused, acked failed, notifies with scrubbed text, and drains the next row", async () => {
+	test("unknown kind workspace_send_now is refused, acked failed, notifies with scrubbed text, and drains the next row in the same pass", async () => {
 		const rig = await boot(FLIGHT_ENV, { server: true });
 		const human = rig.server!.admin;
 		const ctrl = await mintController(rig);
@@ -240,13 +240,41 @@ describe("server-mode flight mailbox", () => {
 			sender: "controller",
 			payload: "after refusal",
 		});
-		await rig.fire("session_start");
 
-		await untilAsync("workspace_send_now to ack failed", async () => (await human.deliveries.get(refused.delivery.id)).state === "failed");
-		await until("the next valid row to be handed to omp", () => rig.sent.length === 1);
-		expect((await human.deliveries.get(refused.delivery.id)).ack_mode).toBe("failed");
-		expect(rig.sent).toEqual([[MESSAGE(valid.delivery.nonce, "after refusal"), { attribution: "agent" }]]);
-		expect(rig.notifications).toContainEqual(["the airport's mailbox: refused a message of a kind it does not know", "error"]);
+		// Hold the stream silent (no events, no ready wake) so only the single initial drain runs: breaking on refusal would leave `valid` pending.
+		const realStore = openSessionStore(
+			{ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
+			rig.home,
+		);
+		const sent: unknown[][] = [];
+		const notices: [string, string][] = [];
+		const mailbox = createServerMailbox({
+			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return new Promise<void>(() => {}); } } as unknown as ExtensionAPI,
+			space: SPACE,
+			terminal: "t7",
+			store: {
+				...realStore,
+				async subscribeDeliveries() {
+					return { close: () => {}, ready: new Promise<void>(() => {}), closed: Promise.resolve(), lastEventId: undefined };
+				},
+			},
+		} as unknown as AirportSession);
+		const ctx = {
+			isIdle: () => true,
+			ui: { notify: (msg: string, level: string) => notices.push([msg, level]) },
+			setTimeout: () => 0,
+			clearTimer: () => {},
+		} as unknown as ExtensionContext;
+		try {
+			mailbox.open(ctx);
+			await untilAsync("workspace_send_now to ack failed", async () => (await human.deliveries.get(refused.delivery.id)).state === "failed");
+			await until("the next valid row to be handed to omp in the same drain pass", () => sent.length === 1);
+			expect((await human.deliveries.get(refused.delivery.id)).ack_mode).toBe("failed");
+			expect(sent).toEqual([[MESSAGE(valid.delivery.nonce, "after refusal"), { attribution: "agent" }]]);
+			expect(notices).toEqual([["the airport's mailbox: refused a message of a kind it does not know", "error"]]);
+		} finally {
+			mailbox.close(ctx);
+		}
 	});
 
 	test.each([
@@ -599,15 +627,18 @@ describe("server-mode flight mailbox", () => {
 		currentGate.resolve([]);
 		await until("follow-up drain to deliver mid-drain row", () => sent.length === 1);
 		expect(acked).toEqual([[55, "queued_aside"]]);
+		// Trigger an error right before the tick (with no event in between) so streamErrored is true entering repairMailbox().
+		subs[0].onError?.(new AirportError("the airport server could not be reached", "network_error"));
+		subs[0].onError?.(new AirportError("the airport server could not be reached", "network_error"));
+		expect(notices).toHaveLength(2);
 
-		// 60 s tick closes stream #1, opens stream #2 with lastEventId "42", and resets error dedupe.
+		// 60 s tick closes stream #1, opens stream #2 with lastEventId "42", and resets error dedupe itself.
 		sessionObj.repairMailbox?.();
 		await until("tick reconnect to open second stream", () => subs.length === 2);
 		expect(subs[0].closed).toBe(true);
 		expect(subs[1].lastEventId).toBe("42");
 		subs[1].onError?.(new AirportError("the airport server could not be reached", "network_error"));
-		expect(notices).toHaveLength(2);
-
+		expect(notices).toHaveLength(3);
 		// Shutdown closes the active stream.
 		mailbox.close(ctx);
 		expect(subs[1].closed).toBe(true);
