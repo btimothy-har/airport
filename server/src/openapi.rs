@@ -199,33 +199,66 @@ pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
 
     #[test]
-    fn openapi_declares_security_schemes_events_and_stage1_paths() {
-        let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
+    fn checked_in_openapi_matches_generated_and_declares_schemes_and_events() {
+        let generated = openapi_json();
+        let checked_in = include_str!("../../openapi.json");
+        assert_eq!(checked_in, generated, "checked-in openapi.json is stale");
+
+        let doc: serde_json::Value = serde_json::from_str(&generated).expect("valid json");
         let schemes = doc["components"]["securitySchemes"]
             .as_object()
             .expect("securitySchemes");
         assert!(schemes.contains_key("bearerAuth"));
         assert!(schemes.contains_key("cookieAuth"));
         assert!(doc["components"]["schemas"]["ServerEvent"].is_object());
-        let paths = doc["paths"].as_object().expect("paths");
-        for p in [
-            "/api/v1/health",
-            "/api/v1/towers",
-            "/api/v1/towers/{tower_id}",
-            "/api/v1/events",
-            "/auth",
-            "/api/v1/auth/me",
-            "/api/v1/tokens",
-            "/api/v1/deliveries",
-            "/api/v1/deliveries/{delivery_id}/claim",
-            "/api/v1/deliveries/{delivery_id}/ack",
-            "/api/v1/towers/{tower_id}/workspace/channels",
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
-            "/api/v1/towers/{tower_id}/workspace/unread",
-        ] {
-            assert!(paths.contains_key(p), "missing path {p}");
+        let op_count: usize = doc["paths"]
+            .as_object()
+            .expect("paths")
+            .values()
+            .map(|item| item.as_object().expect("path item").len())
+            .sum();
+        assert_eq!(op_count, 26);
+    }
+
+    #[tokio::test]
+    async fn every_declared_openapi_operation_is_mounted_and_returns_501_in_contract_router() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
+        let router = crate::contract_router();
+        let mut tested = 0;
+        for (template, item) in doc["paths"].as_object().expect("paths") {
+            let concrete = template
+                .replace("{tower_id}", "t1")
+                .replace("{token_id}", "tok1")
+                .replace("{delivery_id}", "1")
+                .replace("{channel_id}", "1")
+                .replace("{message_id}", "1");
+            for method_name in item.as_object().expect("path item").keys() {
+                let method =
+                    Method::from_bytes(method_name.to_uppercase().as_bytes()).expect("method");
+                let req = Request::builder()
+                    .method(method)
+                    .uri(&concrete)
+                    .body(Body::empty())
+                    .unwrap();
+                let resp = router.clone().oneshot(req).await.unwrap();
+                assert_eq!(
+                    resp.status(),
+                    StatusCode::NOT_IMPLEMENTED,
+                    "{method_name} {concrete}"
+                );
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                let err: ErrorResponse = serde_json::from_slice(&bytes).expect("error json");
+                assert_eq!(err.error, "not_implemented");
+                assert_eq!(err.message, "not implemented in this stage");
+                tested += 1;
+            }
         }
+        assert_eq!(tested, 26);
     }
 }
