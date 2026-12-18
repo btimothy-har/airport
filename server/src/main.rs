@@ -55,22 +55,28 @@ impl HomeLock {
             }
             Err(e) => return Err(format!("create server.lock: {e}")),
         };
-        match file.try_lock() {
-            Ok(()) => Ok(Self {
-                _file: file,
-                path,
-                remove_on_drop: created,
-            }),
-            Err(TryLockError::WouldBlock) => Err("server already running for this home".into()),
-            Err(TryLockError::Error(e)) => Err(format!("lock server.lock: {e}")),
+        for attempt in 0..5 {
+            match file.try_lock() {
+                Ok(()) => {
+                    return Ok(Self {
+                        _file: file,
+                        path,
+                        remove_on_drop: created,
+                    });
+                }
+                // Retry briefly so a momentary `status` shared-lock probe cannot falsely refuse `serve`.
+                Err(TryLockError::WouldBlock) if attempt < 4 => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err("server already running for this home".into());
+                }
+                Err(TryLockError::Error(e)) => return Err(format!("lock server.lock: {e}")),
+            }
         }
-    }
-
-    fn keep(&mut self) {
-        self.remove_on_drop = false;
+        Err("server already running for this home".into())
     }
 }
-
 impl Drop for HomeLock {
     fn drop(&mut self) {
         if self.remove_on_drop {
@@ -112,12 +118,11 @@ fn parse_loopback_url(raw: &str) -> Option<(String, SocketAddr)> {
     Some((trimmed.to_string(), addr))
 }
 
-async fn check_health(authority: &str, addr: SocketAddr) -> bool {
+async fn check_health(addr: SocketAddr) -> bool {
     let probe = async {
         let mut stream = TcpStream::connect(addr).await.ok()?;
-        let req = format!(
-            "GET /api/v1/health HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
-        );
+        let req =
+            format!("GET /api/v1/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
         stream.write_all(req.as_bytes()).await.ok()?;
         let mut buf = Vec::new();
         stream.take(8192).read_to_end(&mut buf).await.ok()?;
@@ -130,8 +135,9 @@ async fn check_health(authority: &str, addr: SocketAddr) -> bool {
         ) {
             return None;
         }
-        let parsed: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
-        (parsed.get("status").and_then(|s| s.as_str()) == Some("ok")).then_some(())
+        let parsed: airport_server::contract::HealthResponse =
+            serde_json::from_str(body.trim()).ok()?;
+        (parsed.status == "ok").then_some(())
     };
     tokio::time::timeout(Duration::from_secs(2), probe)
         .await
@@ -152,13 +158,11 @@ async fn status() -> Result<String, String> {
         Err(TryLockError::WouldBlock) => {}
         Err(TryLockError::Error(e)) => return Err(format!("check server.lock: {e}")),
     }
-    drop(lock_file);
 
     let raw_url =
         std::fs::read_to_string(home.join("server.url")).map_err(|_| "not running".to_string())?;
     let (url, addr) = parse_loopback_url(&raw_url).ok_or_else(|| "not running".to_string())?;
-    let authority = url.strip_prefix("http://").unwrap_or("");
-    if check_health(authority, addr).await {
+    if check_health(addr).await {
         Ok(url)
     } else {
         Err("not running".into())
@@ -232,8 +236,8 @@ async fn serve() -> Result<(), String> {
     let actual_addr = listener
         .local_addr()
         .map_err(|e| format!("local_addr: {e}"))?;
-    let written_url = write_server_url(&home, actual_addr)?;
-    home_lock.keep();
+    let url_file_contents = write_server_url(&home, actual_addr)?;
+    home_lock.remove_on_drop = false;
 
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
@@ -248,8 +252,9 @@ async fn serve() -> Result<(), String> {
         .with_graceful_shutdown(shutdown_signal(shutdown_tx))
         .await
         .map_err(|e| format!("serve: {e}"));
-    remove_server_url_if_matches(&home, &written_url);
-    drop(home_lock);
+    // Remove server.url before home_lock drops at scope end: a successor on the same fixed port
+    // writes identical content, so removing after lock release could delete the new server's address.
+    remove_server_url_if_matches(&home, &url_file_contents);
     serve_result
 }
 

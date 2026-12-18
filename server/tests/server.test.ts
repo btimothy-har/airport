@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { importFixture } from "./import-fixture.ts";
+import { importFixture, runMigrate } from "./import-fixture.ts";
 
 type Tower = components["schemas"]["Tower"];
 type ServerEvent = components["schemas"]["ServerEvent"];
@@ -162,6 +162,7 @@ describe("airport HTTP server", () => {
 		expect(((await rebind.json()) as ErrorResponse).error).toBe("forbidden");
 
 		expect(fs.statSync(path.join(home, "server.url")).mode & 0o777).toBe(0o600);
+		expect(fs.statSync(path.join(home, "server.lock")).mode & 0o777).toBe(0o600);
 		const dbPath = path.join(home, "airport.db");
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
 		const db = new Database(dbPath, { readonly: true });
@@ -458,13 +459,14 @@ describe("airport HTTP server", () => {
 	});
 
 	test.each([
-		["no subcommand", []],
-		["unknown subcommand", ["nope"]],
-	])("prints exact usage line for %s", async (_label, args) => {
+		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate>\n"],
+		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate>\n"],
+		["status with extra arg", ["status", "--extra"], "usage: airport-server status\n"],
+	])("prints exact usage line for %s", async (_label, args, expectedStderr) => {
 		expect(await runCli(args)).toEqual({
 			exitCode: 1,
 			stdout: "",
-			stderr: "usage: airport-server <serve|status|openapi|migrate>\n",
+			stderr: expectedStderr,
 		});
 	});
 
@@ -511,6 +513,17 @@ describe("airport HTTP server", () => {
 		expect(await health.json()).toEqual({ status: "ok" });
 	});
 
+	test("bind failure removes a newly created server.lock", async () => {
+		const homeA = mkHome();
+		const { url } = await startServer(homeA);
+		const authority = url.replace("http://", "");
+		const homeB = mkHome();
+		const res = await runCli(["serve"], { AIRPORT_SERVER_HOME: homeB, AIRPORT_BIND: authority });
+		expect(res.exitCode).toBe(1);
+		expect(res.stderr).toContain(`bind ${authority}`);
+		expect(fs.existsSync(path.join(homeB, "server.lock"))).toBe(false);
+	});
+
 	test("openapi and migrate succeed while serve holds the home lock", async () => {
 		const home = mkHome();
 		await startServer(home);
@@ -520,15 +533,15 @@ describe("airport HTTP server", () => {
 		expect(JSON.parse(openapi.stdout).openapi).toBeDefined();
 
 		const fixture = importFixture();
-		const migrate = await runCli(
-			["migrate", "--from", fixture.copyDir, "--to", fixture.targetDb],
-			{ AIRPORT_SERVER_HOME: home },
+		const migrate = runMigrate(
+			["--from", fixture.copyDir, "--to", fixture.targetDb],
+			{ ...fixture.env, AIRPORT_SERVER_HOME: home },
 		);
 		expect(migrate.exitCode).toBe(0);
 		expect(fs.existsSync(fixture.targetDb)).toBe(true);
 	});
 
-	test("status prints the address and exits 0 when running on IPv4 or IPv6, and rejects extra args", async () => {
+	test("status prints the address and exits 0 when running on IPv4 or IPv6", async () => {
 		for (const bind of ["127.0.0.1:0", "[::1]:0"]) {
 			const home = mkHome();
 			const { url } = await startServer(home, { AIRPORT_BIND: bind });
@@ -538,14 +551,7 @@ describe("airport HTTP server", () => {
 				stderr: "",
 			});
 		}
-
-		expect(await runCli(["status", "--extra"])).toEqual({
-			exitCode: 1,
-			stdout: "",
-			stderr: "usage: airport-server status\n",
-		});
 	});
-
 	test("status exits 1 with one fixed line when stopped, absent, or stale after SIGKILL", async () => {
 		const missingHome = path.join(mkHome(), "does-not-exist");
 		const emptyHome = mkHome();
@@ -577,23 +583,10 @@ describe("airport HTTP server", () => {
 		expect(fs.readdirSync(emptyHome)).toEqual([]);
 	});
 
-	test("status exits 1 when lock is held but server.url is missing, non-loopback, closed, or unhealthy", async () => {
+	test("status exits 1 when lock is held but server.url is missing, non-loopback, closed, unhealthy, or silent", async () => {
 		const home = mkHome();
-		const lockPath = path.join(home, "server.lock");
+		await startServer(home);
 		const urlPath = path.join(home, "server.url");
-		const holder = Bun.spawn(
-			[
-				"python3",
-				"-c",
-				"import fcntl, sys, time\nf = open(sys.argv[1], 'w')\nfcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nprint('locked', flush=True)\ntime.sleep(30)\n",
-				lockPath,
-			],
-			{ stdout: "pipe", stderr: "pipe" },
-		);
-		procs.push(holder);
-		const reader = (holder.stdout as ReadableStream<Uint8Array>).getReader();
-		const { value } = await reader.read();
-		expect(new TextDecoder().decode(value).trim()).toBe("locked");
 
 		const nonLoopbackHealthy = Bun.serve({
 			hostname: "0.0.0.0",
@@ -610,6 +603,11 @@ describe("airport HTTP server", () => {
 			port: 0,
 			fetch: () => new Response(JSON.stringify({ status: "degraded" }), { status: 200 }),
 		});
+		const silent = Bun.listen({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: { data() {} },
+		});
 		try {
 			const cases: [string, string | null][] = [
 				["missing server.url", null],
@@ -617,6 +615,7 @@ describe("airport HTTP server", () => {
 				["closed loopback port", "http://127.0.0.1:1\n"],
 				["non-200 health response", `http://127.0.0.1:${badStatus.port}\n`],
 				["non-ok health payload", `http://127.0.0.1:${badBody.port}\n`],
+				["silent listener timing out", `http://127.0.0.1:${silent.port}\n`],
 			];
 			for (const [label, content] of cases) {
 				if (content === null) fs.rmSync(urlPath, { force: true });
@@ -631,6 +630,7 @@ describe("airport HTTP server", () => {
 			nonLoopbackHealthy.stop(true);
 			badStatus.stop(true);
 			badBody.stop(true);
+			silent.stop(true);
 		}
 	});
 	test("every unimplemented contract endpoint answers 501", async () => {

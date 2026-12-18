@@ -38,7 +38,7 @@ The importer scans for claimed tickets only after the destination passes its saf
 
 ### Final database location (`AIRPORT_SERVER_DB_PATH`)
 
-By default, `airport-server serve` opens `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`).
+By default, `airport-server serve` opens `<server-home>/airport.db`, where `<server-home>` resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `$HOME/.local/state/airport-server`. Setting a non-empty `AIRPORT_SERVER_DB_PATH` overrides only the SQLite database path while `<server-home>` continues to hold runtime files (`human-token`, `tokens/<id>.tok`, `server.url`, `server.lock`). The single-instance lock `server.lock` lives in `<server-home>`, so it stops a second `serve` of the same home but not a `serve` of another home pointed at the same `AIRPORT_SERVER_DB_PATH`.
 
 After migration exits, start the server pointing at the imported database:
 
