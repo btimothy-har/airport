@@ -126,6 +126,7 @@ describe("deliveries queue and CAS protocol", () => {
 		for (const [body, wait] of [
 			[{ tower_id: "", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {} }, false],
 			[{ tower_id: "t1", terminal_key: "", kind: "direct", sender: "controller", payload: {} }, false],
+			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "", payload: {} }, false],
 			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: 0 }, false],
 			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: -5 }, false],
 			[{ tower_id: "t1", terminal_key: "t1/f1@p1", kind: "direct", sender: "controller", payload: {}, ttl_ms: 60001 }, true],
@@ -485,16 +486,21 @@ describe("deliveries queue and CAS protocol", () => {
 		expect(ctrl2List.deliveries).toEqual([]);
 		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}`, { headers: bearer(pilot1) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}`, { headers: bearer(ctrl2) })).status).toBe(403);
-		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(403);
-		expect(
-			(
-				await fetch(`${url}/api/v1/deliveries/${dOther.id}/ack`, {
-					method: "POST",
-					headers: { ...bearer(pilot1), "content-type": "application/json" },
-					body: JSON.stringify({ mode: "idle_started" }),
-				})
-			).status,
-		).toBe(403);
+		for (const wrongCaller of [pilot1, ctrl1]) {
+			expect(
+				(await fetch(`${url}/api/v1/deliveries/${dOther.id}/claim`, { method: "POST", headers: bearer(wrongCaller) }))
+					.status,
+			).toBe(403);
+			expect(
+				(
+					await fetch(`${url}/api/v1/deliveries/${dOther.id}/ack`, {
+						method: "POST",
+						headers: { ...bearer(wrongCaller), "content-type": "application/json" },
+						body: JSON.stringify({ mode: "idle_started" }),
+					})
+				).status,
+			).toBe(403);
+		}
 		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}/withdraw`, { method: "POST", headers: bearer(human) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}/withdraw`, { method: "POST", headers: bearer(ctrl2) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/deliveries/${dOther.id}/withdraw`, { method: "POST", headers: bearer(pilot1) })).status).toBe(403);
