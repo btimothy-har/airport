@@ -106,8 +106,6 @@ pub fn upsert_flight(
     req: FlightRecord,
 ) -> Result<FlightRecord, StoreError> {
     validate_agent_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
-    validate_agent_identifier("flight id", flight_id).map_err(StoreError::BadRequest)?;
-    validate_agent_identifier("flight id", &req.id).map_err(StoreError::BadRequest)?;
     if req.id != flight_id {
         return Err(StoreError::BadRequest(
             "flight id in body must match path".into(),

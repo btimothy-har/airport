@@ -113,8 +113,10 @@ const FORBIDDEN_IDS: [string, string][] = [
 	["a slash", "x/y"],
 	["an at-sign", "x@y"],
 	["a NUL control character", "x\u0000y"],
+	["the last C0 control character", "x\u001fy"],
 	["a DEL control character", "x\u007fy"],
 	["a C1 control character", "x\u0085y"],
+	["the last C1 control character", "x\u009fy"],
 	["a trailing tab", "x\t"],
 ];
 
@@ -132,21 +134,15 @@ describe("tower registration identifiers", () => {
 		},
 	);
 
-	test("accepts valid tower id and rejects spaces-only tower id with 400 bad_request", async () => {
+	test.each([" Tower_1.x ", "a b", "x\u00a0y"])("registers and normalizes valid tower ID %s", async id => {
 		const { url, auth } = await startServer(mkHome());
-		const ok = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
-			id: "a",
+		const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
+			id,
 			place_key: "repo-a",
 			place_path: "/tmp/a",
 		});
-		expect(ok.status).toBe(201);
-
-		const spaces = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
-			id: "   ",
-			place_key: "repo-b",
-			place_path: "/tmp/b",
-		});
-		await expectError(spaces, 400, "bad_request");
+		expect(res.status).toBe(201);
+		expect((await res.json()).id).toBe(id.trim());
 	});
 
 	test("pilot token calling tower registration with a forbidden id still gets 403 forbidden", async () => {
@@ -276,8 +272,8 @@ describe("token minting identifiers", () => {
 		const { url, auth } = await startServer(mkHome());
 		const withFlight = await jsonReq("POST", `${url}/api/v1/tokens`, auth, {
 			role: "pilot",
-			tower_id: "a",
-			flight_id: "f1",
+			tower_id: " Tower_1.x ",
+			flight_id: "F_1.x\u00a0y",
 			terminal_key: "a/f1@p1",
 		});
 		expect(withFlight.status).toBe(201);
