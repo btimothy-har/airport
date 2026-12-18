@@ -166,8 +166,10 @@ describe("airport install, upgrade and version", () => {
 		expect(s.out.join("\n")).not.toContain("Running the files");
 	});
 
-	test("install --server prints server mode, switches mode advice with live sessions or listing failure without /restart, and lists sessions from the installed mode's store", async () => {
-		let failLs = false;
+	const MODE_ADVICE =
+		"Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+
+	const modeSandbox = (failLs = false) => {
 		const s = installing(cmd => {
 			if (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "layout.switch") return json({ ok: true });
 			if (cmd[0] === "hc" && cmd[1] === "ls") {
@@ -186,34 +188,72 @@ describe("airport install, upgrade and version", () => {
 		const p = paths(s.state, "sp1");
 		fs.mkdirSync(p.dir, { recursive: true });
 		fs.writeFileSync(p.store, JSON.stringify({ version: 2, space: "sp1", label: "repo", folder: "/r", controller: { terminal: "t1", tab: "tb1", since: 0, launched: 0 }, flights: [] }));
-		const modeAdvice =
-			"Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+		return { s, srvHome, srvBin };
+	};
 
-		// First install in local mode: prints Mode: local. and normal /restart advice.
+	test("local -> server transition prints server mode and exact mode-change advice without /restart", async () => {
+		const { s, srvHome, srvBin } = modeSandbox();
 		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out).toContain("Mode: local.");
-		expect(s.out.join("\n")).toContain("/restart");
-
-		// Switch local -> server with live local controller: prints Mode: server and mode-change advice listing t1, with no /restart.
 		s.out.length = 0;
 		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
-		expect(s.out).toContain(`Mode: server (${path.join(srvHome, "server.url")}).`);
-		expect(s.out.at(-1)).toBe([`${modeAdvice}:`, "- repo's controller (terminal t1)", REOPEN].join("\n"));
-		expect(s.out.join("\n")).not.toContain("/restart");
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			`Mode: server (${path.join(srvHome, "server.url")}).`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			[`${MODE_ADVICE}:`, "- repo's controller (terminal t1)", REOPEN].join("\n"),
+		]);
+	});
 
-		// Reinstall in unchanged server mode from a plain shell env (no AIRPORT_SERVER_URL_FILE): opens server store (fails on missing server.url) instead of reading local store's t1.
+	test("server -> server plain install keeps server mode, prints kept line, lists via server store, and omits mode-change advice", async () => {
+		const { s, srvHome, srvBin } = modeSandbox();
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
+		s.out.length = 0;
+		delete s.io.env.AIRPORT_SERVER_HOME;
+		expect(await main(["install", s.home], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: server (kept; the server binary was not rebuilt).",
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			"Could not list the live sessions (AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
+			REOPEN,
+		]);
+	});
+
+	test("server -> server rebuild (--server) prints replaced-binary notice and omits mode-change advice", async () => {
+		const { s, srvHome, srvBin } = modeSandbox();
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
 		s.out.length = 0;
 		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
-		expect(s.out.join("\n")).not.toContain("repo's controller (terminal t1)");
-		expect(s.out.join("\n")).toContain("Could not list the live sessions");
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			`Mode: server (${path.join(srvHome, "server.url")}).`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`${path.join(program, "bin", "airport-server")} serve\`).`,
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			"Could not list the live sessions (AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
+			REOPEN,
+		]);
+	});
 
-		// Switch server -> local when listing fails: prints listing error + mode-change advice with no /restart.
-		failLs = true;
+	test("server -> local (--local) prints local mode and mode-change advice without /restart when listing fails", async () => {
+		const { s, srvBin } = modeSandbox(true);
+		expect(await main(["install", s.home, "--server", srvBin], s.io)).toBe(0);
 		s.out.length = 0;
-		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out).toContain("Mode: local.");
-		expect(s.out.slice(-2)).toEqual([`Could not list the live sessions (hc ls failed: herdr is not running). ${modeAdvice}.`, REOPEN]);
-		expect(s.out.join("\n")).not.toContain("/restart");
+		expect(await main(["install", s.home, "--local"], s.io)).toBe(0);
+		const program = path.join(s.home, "airport");
+		expect(s.out).toEqual([
+			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+			"Mode: local.",
+			NO_EXTRAS,
+			NO_KEYS(s.home),
+			`Could not list the live sessions (hc ls failed: herdr is not running). ${MODE_ADVICE}.`,
+			REOPEN,
+		]);
 	});
 	test("install --server without a path refuses", async () => {
 		const s = installing();

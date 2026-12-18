@@ -16,7 +16,7 @@ import { folderPlaceKey } from "../core/host/run.ts";
 import { AirportError, type Paths, paths, placeOf, type Repo, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
-import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { type ProgramStore, STOPPED_SEND } from "./store.ts";
 function atomicSymlink(target: string, linkPath: string): void {
 	fs.mkdirSync(path.dirname(linkPath), { recursive: true, mode: 0o700 });
@@ -80,8 +80,8 @@ export function serverPlaceOf(tower: Pick<Tower, "spaceFolder" | "placeKey" | "l
 }
 
 export function serverStore(config: ServerConfig, home: string, env: NodeJS.ProcessEnv): ProgramStore {
-	if (!config.urlFile && !config.adminTokenFile && !env.AIRPORT_SERVER_HOME?.trim() && !env.AIRPORT_FLIGHT) {
-		throw new AirportError(`${SERVER_URL_ENV} requires ${SERVER_URL_FILE_ENV} or AIRPORT_SERVER_HOME so the host token can be found`);
+	if (!config.urlFile && !config.adminTokenFile && !env[SERVER_HOME_ENV]?.trim() && !env.AIRPORT_FLIGHT) {
+		throw new AirportError(`${SERVER_URL_ENV} requires ${SERVER_URL_FILE_ENV} or ${SERVER_HOME_ENV} so the host token can be found`);
 	}
 	const baseUrl = config.url ?? readUrlFile(config.urlFile!);
 	const clientFor = (tokenFile: string): AirportClient => createClient({ baseUrl, tokenFile });
@@ -91,7 +91,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			const sibling = path.join(path.dirname(config.urlFile), "human-token");
 			if (fs.existsSync(sibling)) return sibling;
 		}
-		const serverHome = env.AIRPORT_SERVER_HOME?.trim();
+		const serverHome = env[SERVER_HOME_ENV]?.trim();
 		if (serverHome) {
 			const candidate = path.join(serverHome, "human-token");
 			if (fs.existsSync(candidate)) return candidate;
@@ -171,7 +171,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 					? { [SERVER_URL_FILE_ENV]: config.urlFile }
 					: {
 							[SERVER_URL_ENV]: config.url!,
-							...(env.AIRPORT_SERVER_HOME?.trim() ? { AIRPORT_SERVER_HOME: env.AIRPORT_SERVER_HOME.trim() } : {}),
+							...(env[SERVER_HOME_ENV]?.trim() ? { [SERVER_HOME_ENV]: env[SERVER_HOME_ENV].trim() } : {}),
 						}),
 				[TOKEN_FILE_ENV]: tokenFile,
 			};

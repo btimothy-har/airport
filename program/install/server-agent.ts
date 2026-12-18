@@ -11,6 +11,13 @@ export const AGENT_DIR_ENV = "AIRPORT_SERVER_AGENT_DIR";
 
 type ServerAgentAction = "on" | "off" | "status";
 
+/** Path of the launchd agent plist for `env` and `userHome`. */
+export function agentPlistPath(env: NodeJS.ProcessEnv, userHome: string): string {
+	const label = env[AGENT_LABEL_ENV]?.trim() || DEFAULT_AGENT_LABEL;
+	const agentDir = path.resolve(env[AGENT_DIR_ENV]?.trim() || path.join(userHome, "Library", "LaunchAgents"));
+	return path.join(agentDir, `${label}.plist`);
+}
+
 const escapeXml = (value: string): string =>
 	value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 

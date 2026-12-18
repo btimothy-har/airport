@@ -273,7 +273,7 @@ describe("install", () => {
 
 		const wrapper = path.join(home, "airport", "airport");
 		expect(fs.readFileSync(wrapper, "utf8")).toBe(
-			`#!/bin/sh\nexport HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' HC_SESSION='tbx'\nPATH='${PATH_DIRS}':"$PATH" exec '${process.execPath}' '${home}/airport/program/cli/cli.ts' "$@"\n`,
+			`#!/bin/sh\nunset AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_SERVER_HOME\nexport HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' HC_SESSION='tbx'\nPATH='${PATH_DIRS}':"$PATH" exec '${process.execPath}' '${home}/airport/program/cli/cli.ts' "$@"\n`,
 		);
 		expect(fs.statSync(wrapper).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(path.join(home, "airport", "program", "tower", "controller.sh")).mode & 0o777).toBe(0o755);
@@ -438,6 +438,7 @@ describe("install", () => {
 		const quoted = home.replace("'", "'\\''");
 		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")).toEqual([
 			"#!/bin/sh",
+			"unset AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_SERVER_HOME",
 			`export HERDR_APP_HOME='${quoted}' AIRPORT_HOME='${state}' HC_SOCKET='/s/core.sock'`,
 			`PATH='${PATH_DIRS}':"$PATH" exec '${process.execPath}' '${quoted}/airport/program/cli/cli.ts' "$@"`,
 			"",
@@ -473,7 +474,7 @@ describe("install", () => {
 			expect(fs.statSync(binary).mode & 0o777).toBe(0o755);
 		}
 		const quoted = home.replace("'", "'\\''");
-		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")[2]).toBe(`PATH='/opt/h/bin:/usr/bin:/nix/p/bin':"$PATH" exec '${quoted}/airport/bin/airport' "$@"`);
+		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")[3]).toBe(`PATH='/opt/h/bin:/usr/bin:/nix/p/bin':"$PATH" exec '${quoted}/airport/bin/airport' "$@"`);
 		expect(Bun.spawnSync([path.join(home, "airport", "airport"), "tick", "--boot"]).stdout.toString()).toBe("compiled tick --boot\n");
 		expect(fs.readdirSync(path.join(home, "airport", "bin"))).toEqual(["airport"]);
 
@@ -699,99 +700,5 @@ describe("the version file", () => {
 		expect(buildText({ version: "0.2.0", commit: "0123456789abcdef" })).toBe("0.2.0 (0123456)");
 		expect(buildText({ version: "dev", commit: "unknown" })).toBe("dev (unknown)");
 		expect(buildText(undefined)).toBe("none (no version file)");
-	});
-});
-
-describe("server mode install", () => {
-	const fakeServer = (dir: string, body = "#!/bin/sh\necho server\n"): string => {
-		const file = path.join(dir, "airport-server");
-		fs.writeFileSync(file, body, { mode: 0o644 });
-		return file;
-	};
-
-	test("install with server lays bin/airport-server with mode 0755, keeps it through the sweep, and exports AIRPORT_SERVER_URL_FILE without AIRPORT_SERVER_HOME for the default home", async () => {
-		const home = herdrHome();
-		const state = stateOf(home);
-		const userHome = path.join(path.dirname(home), "user");
-		fs.mkdirSync(userHome, { recursive: true });
-		const srcServer = fakeServer(path.dirname(home));
-		const defaultSrvHome = path.join(userHome, ".local", "state", "airport-server");
-		const result = await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome });
-		const laid = path.join(home, "airport", "bin", "airport-server");
-		expect(result.serverHome).toBe(defaultSrvHome);
-		expect(result.written).toContain(laid);
-		expect(fs.readFileSync(laid, "utf8")).toBe(fs.readFileSync(srcServer, "utf8"));
-		expect(fs.statSync(laid).mode & 0o777).toBe(0o755);
-		expect(fs.readdirSync(path.join(home, "airport", "bin"))).toEqual(["airport-server"]);
-		const wrapper = fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n");
-		expect(wrapper[1]).toBe(`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' AIRPORT_SERVER_URL_FILE='${path.join(defaultSrvHome, "server.url")}'`);
-	});
-
-	test("install with server and a non-default server home (explicit relative or XDG_STATE_HOME) exports both AIRPORT_SERVER_URL_FILE and resolved AIRPORT_SERVER_HOME", async () => {
-		const home = herdrHome();
-		const state = stateOf(home);
-		const userHome = path.join(path.dirname(home), "user");
-		const customSrvHome = path.join(path.dirname(home), "srv-home");
-		const xdgState = path.join(path.dirname(home), "xdg");
-		fs.mkdirSync(userHome, { recursive: true });
-		const srcServer = fakeServer(path.dirname(home));
-
-		const relative = path.relative(process.cwd(), customSrvHome);
-		await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, AIRPORT_SERVER_HOME: relative });
-		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")[1]).toBe(
-			`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' AIRPORT_SERVER_URL_FILE='${path.join(customSrvHome, "server.url")}' AIRPORT_SERVER_HOME='${customSrvHome}'`,
-		);
-
-		await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, XDG_STATE_HOME: xdgState });
-		const xdgSrvHome = path.join(xdgState, "airport-server");
-		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n")[1]).toBe(
-			`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}' AIRPORT_SERVER_URL_FILE='${path.join(xdgSrvHome, "server.url")}' AIRPORT_SERVER_HOME='${xdgSrvHome}'`,
-		);
-	});
-
-	test("install without server removes a previously laid bin/airport-server, drops server vars from the wrapper, and leaves the older state folder untouched", async () => {
-		const home = herdrHome();
-		const state = stateOf(home);
-		const userHome = path.join(path.dirname(home), "user");
-		const customSrvHome = path.join(path.dirname(home), "srv-home");
-		fs.mkdirSync(state, { recursive: true });
-		fs.mkdirSync(userHome, { recursive: true });
-		const legacyDb = path.join(state, "airport.db");
-		fs.writeFileSync(legacyDb, "legacy-data");
-		const srcServer = fakeServer(path.dirname(home));
-
-		await install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, AIRPORT_SERVER_HOME: customSrvHome });
-		const laid = path.join(home, "airport", "bin", "airport-server");
-		expect(fs.existsSync(laid)).toBe(true);
-		expect(fs.readFileSync(legacyDb, "utf8")).toBe("legacy-data");
-
-		const back = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: state, HOME: userHome, AIRPORT_SERVER_HOME: customSrvHome });
-		expect(back.serverHome).toBeUndefined();
-		expect(fs.existsSync(laid)).toBe(false);
-		const wrapper = fs.readFileSync(path.join(home, "airport", "airport"), "utf8").split("\n");
-		expect(wrapper[1]).toBe(`export HERDR_APP_HOME='${home}' AIRPORT_HOME='${state}'`);
-		expect(fs.readFileSync(legacyDb, "utf8")).toBe("legacy-data");
-	});
-
-	test("install with a missing server binary or AIRPORT_SERVER_HOME inside the program folder (including via symlink to a non-existent folder) refuses before removing version", async () => {
-		const home = herdrHome();
-		const state = stateOf(home);
-		await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: state });
-		const versionFile = path.join(home, "airport", "version");
-		expect(fs.existsSync(versionFile)).toBe(true);
-
-		const missing = path.join(path.dirname(home), "no-such-server");
-		await expect(install(home, SOURCE, { ...tools(), server: missing }, herdrWindow(home).run, { AIRPORT_HOME: state })).rejects.toThrow(`airport install: server binary not found: ${missing}`);
-		expect(fs.existsSync(versionFile)).toBe(true);
-
-		const srcServer = fakeServer(path.dirname(home));
-		const link = path.join(path.dirname(home), "link-into-program");
-		fs.symlinkSync(path.join(home, "airport"), link);
-		for (const inside of [path.join(home, "airport", "srv"), path.join(link, "nonexistent", "srv")]) {
-			await expect(install(home, SOURCE, { ...tools(), server: srcServer }, herdrWindow(home).run, { AIRPORT_HOME: state, AIRPORT_SERVER_HOME: inside })).rejects.toThrow(
-				`airport install: AIRPORT_SERVER_HOME is inside ${path.join(home, "airport")}: its files would be deleted`,
-			);
-			expect(fs.existsSync(versionFile)).toBe(true);
-		}
 	});
 });

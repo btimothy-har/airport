@@ -1,6 +1,6 @@
 import { CONTROLLER_TEMPLATE, FLIGHT_TEMPLATE } from "../../../core/host/templates.ts";
 import { payload, templates } from "../../install/payload.ts";
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -12,20 +12,26 @@ const run = async (cmd: string[], env: Record<string, string | undefined>) => {
 	return { stdout, stderr, code };
 };
 
+let compiledDir = "";
+let compiledProgram = "";
+
+beforeAll(async () => {
+	compiledDir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-binary-shared-"));
+	compiledProgram = path.join(compiledDir, "airport");
+	const built = await run([process.execPath, "build", "--compile", path.join(SOURCE_DIR, "binary.ts"), "--outfile", compiledProgram], { ...process.env, AIRPORT_VERSION: "1.2.3", AIRPORT_COMMIT: "0123456789abcdef" });
+	if (built.code !== 0) throw new Error(`bun build --compile ended with ${built.code}: ${built.stderr}`);
+}, 60_000);
+
+afterAll(() => {
+	if (compiledDir) fs.rmSync(compiledDir, { recursive: true, force: true });
+});
+
 test("the compiled program carries the built flight prompt template and prints the version and commit it was built with, wherever it runs", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-binary-"));
-	try {
-		const program = path.join(dir, "airport");
-		const built = await run([process.execPath, "build", "--compile", path.join(SOURCE_DIR, "binary.ts"), "--outfile", program], { ...process.env, AIRPORT_VERSION: "1.2.3", AIRPORT_COMMIT: "0123456789abcdef" });
-		if (built.code !== 0) throw new Error(`bun build --compile ended with ${built.code}: ${built.stderr}`);
-		// What it prints was fixed when it was compiled: its own environment names neither.
-		const ran = await run([program, "version"], { ...process.env, AIRPORT_VERSION: "", AIRPORT_COMMIT: "" });
-		expect(ran.stdout).toBe("1.2.3 (0123456)\n");
-		expect(ran.code).toBe(0);
-		expect(fs.readFileSync(program).toString("latin1")).toMatch(/Generated from omp \d/);
-	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
-	}
+	// What it prints was fixed when it was compiled: its own environment names neither.
+	const ran = await run([compiledProgram, "version"], { ...process.env, AIRPORT_VERSION: "", AIRPORT_COMMIT: "" });
+	expect(ran.stdout).toBe("1.2.3 (0123456)\n");
+	expect(ran.code).toBe(0);
+	expect(fs.readFileSync(compiledProgram).toString("latin1")).toMatch(/Generated from omp \d/);
 }, 60_000);
 
 test("a compile with no omp reachable fails instead of building a program without the template", async () => {
@@ -54,9 +60,6 @@ test("templates() answers the built flight template under the path install picks
 test("a compiled program installs from its unpacked payload including client/", async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-binary-install-"));
 	try {
-		const program = path.join(dir, "airport");
-		const built = await run([process.execPath, "build", "--compile", path.join(SOURCE_DIR, "binary.ts"), "--outfile", program], { ...process.env, AIRPORT_VERSION: "1.2.3", AIRPORT_COMMIT: "0123456789abcdef" });
-		if (built.code !== 0) throw new Error(`bun build --compile ended with ${built.code}: ${built.stderr}`);
 		const herdr = path.join(dir, "herdr");
 		const state = path.join(dir, "state");
 		const bin = path.join(dir, "bin");
@@ -73,7 +76,7 @@ test("a compiled program installs from its unpacked payload including client/", 
 			'#!/bin/sh\nif [ "$1" = "status" ]; then echo \'{"layout":"main","space":null,"tab":null}\'; exit 0; fi\nif [ "$1" = "do" ] && [ "$2" = "layout.clone" ]; then cp "$HERDR_APP_HOME/layouts/main.json" "$HERDR_APP_HOME/layouts/airport.json"; echo \'{"ok":true}\'; exit 0; fi\necho \'{"ok":true}\'\n',
 			{ mode: 0o755 },
 		);
-		const ran = await run([program, "install", herdr], {
+		const ran = await run([compiledProgram, "install", herdr], {
 			PATH: `${stub}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
 			HOME: home,
 			TMPDIR: tmp,

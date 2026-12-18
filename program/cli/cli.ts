@@ -7,7 +7,7 @@ import { sessionsOnOldFiles } from "../tower/old-files.ts";
 import { tick } from "../tower/tick.ts";
 import type { Interactive } from "../tower/types.ts";
 import { type Build, buildText, readBuild } from "../../core/host/build.ts";
-import { SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV } from "../../core/host/server-env.ts";
+import { SERVER_URL_ENV, SERVER_URL_FILE_ENV } from "../../core/host/server-env.ts";
 import { install } from "../install/install.ts";
 import { serverAgent } from "../install/server-agent.ts";
 import { flightplanPerson, type PersonPlanAsk, type PlanAsk } from "../flights/flightplan.ts";
@@ -97,6 +97,7 @@ export async function main(
 			const home = path.resolve(io.cwd, herdrHome);
 			const serverArg = optionOf(argv, "--server", 2);
 			const server = serverArg !== undefined ? path.resolve(io.cwd, serverArg) : undefined;
+			const local = argv.includes("--local");
 			const runner = io.binary ? { binary: io.binary } : { bun: process.execPath };
 			let build = io.build;
 			if (!build) {
@@ -106,23 +107,28 @@ export async function main(
 			const bin = io.env.XDG_BIN_HOME || path.join(io.env.HOME || io.userHome, ".local", "bin");
 			// The board's script of an earlier install: an open tab keeps running its script after the install replaces it.
 			const earlier = fs.existsSync(path.join(home, "mods", "airport-tickets", "main.js"));
-			const wrapperPath = path.join(home, "airport", "airport");
-			const prevWrapper = fs.existsSync(wrapperPath) ? fs.readFileSync(wrapperPath, "utf8") : undefined;
-			const prevUrlFile = prevWrapper?.match(new RegExp(`${SERVER_URL_FILE_ENV}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'");
-			const { written, notes, keys, serverHome: installedServerHome } = await install(home, io.install, { ...runner, server, which: name => Bun.which(name), build, bin }, io.run, io.env);
-			const newUrlFile = installedServerHome ? path.join(installedServerHome, "server.url") : undefined;
+			const { written, notes, keys, mode, previousMode, serverUrlFile, previousServerUrlFile, keptServer, replacedServer } = await install(
+				home,
+				io.install,
+				{ ...runner, server, local, userHome: io.userHome, which: name => Bun.which(name), build, bin },
+				io.run,
+				io.env,
+			);
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
-			io.out(newUrlFile ? `Mode: server (${newUrlFile}).` : "Mode: local.");
+			io.out(keptServer ? "Mode: server (kept; the server binary was not rebuilt)." : serverUrlFile ? `Mode: server (${serverUrlFile}).` : "Mode: local.");
+			if (replacedServer) {
+				io.out(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`${path.join(home, "airport", "bin", "airport-server")} serve\`).`);
+			}
 			for (const note of notes) io.out(note);
 			for (const line of keys) io.out(line);
 			const app: Run = (cmd, options) => io.run(cmd, { ...options, env: { ...options?.env, HERDR_APP_HOME: home } });
 			// An open board cannot be listed: its line goes with the restart lines, or alone when the install replaced an earlier one's files and names no session.
 			const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
-			const modeChanged = prevWrapper !== undefined && prevUrlFile !== newUrlFile;
+			const modeChanged = previousMode !== undefined && (previousMode !== mode || previousServerUrlFile !== serverUrlFile);
 			const modeAdvice = "Mode changed: sessions already running keep their old mode until they are started afresh (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
-			const listingUrlFile = prevWrapper !== undefined ? prevUrlFile : newUrlFile;
+			const listingUrlFile = previousMode !== undefined ? previousServerUrlFile : serverUrlFile;
 			const listingEnv: NodeJS.ProcessEnv = listingUrlFile
-				? { ...io.env, [SERVER_URL_ENV]: undefined, [SERVER_URL_FILE_ENV]: listingUrlFile, [SERVER_HOME_ENV]: path.dirname(listingUrlFile) }
+				? { ...io.env, [SERVER_URL_ENV]: undefined, [SERVER_URL_FILE_ENV]: listingUrlFile }
 				: { ...io.env, [SERVER_URL_ENV]: undefined, [SERVER_URL_FILE_ENV]: undefined };
 			try {
 				const old = await sessionsOnOldFiles({ ...ctx, env: listingEnv, run: app, install: path.join(home, "airport") });
@@ -227,7 +233,7 @@ export async function main(
 			}
 			io.out(await runOp(command, args, ctx));
 		} else {
-			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> [--server <path>] | server-agent <on|off|status> | upgrade [<version>] [--force] | park | version");
+			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|status> | upgrade [<version>] [--force] | park | version");
 			return 1;
 		}
 		return 0;
