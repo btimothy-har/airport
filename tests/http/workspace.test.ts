@@ -336,7 +336,7 @@ describe("workspace core API", () => {
 });
 
 describe("workspace actions API", () => {
-	test("asks auto-answer on human reply, send_now persists standalone, and role flags are enforced", async () => {
+	test("asks auto-answer on human reply, send_now delivers via real deliveries, and role flags are enforced", async () => {
 		const { url, humanToken } = await startServer();
 		await mkTower(url, humanToken, "t1");
 		const ctrl1 = await mintToken(url, humanToken, { role: "controller", tower_id: "t1", terminal_key: "controller:t1" });
@@ -345,12 +345,49 @@ describe("workspace actions API", () => {
 		expect(c1.message.ask).toBe("waits");
 		expect((await api<UnreadResp>(url, "/api/v1/towers/t1/workspace/unread", "GET", bearer(humanToken))).body.waiting_channels).toBe(1);
 
-		const m2 = await mkMsg(url, "t1", c1.channel_id, humanToken, { text: "main", sent_now: true });
-		expect(m2).toMatchObject({ delivery_id: null, delivery_outcome: null, message: { sent_now: true, seen: false } });
-		const view = (await api<View>(url, `/api/v1/towers/t1/workspace/channels/${c1.channel_id}`, "GET", bearer(humanToken))).body;
-		expect(view.waits).toBe(false);
-		expect(view.messages[0].ask).toBe("answered");
+		type Deliv = components["schemas"]["Delivery"];
+		type DelivList = components["schemas"]["DeliveryListResponse"];
+		const claimAndAck = async (mode: "idle_started" | "queued_aside" | "failed"): Promise<Deliv> => {
+			const deadline = Date.now() + 3000;
+			while (Date.now() < deadline) {
+				const list = await api<DelivList>(url, "/api/v1/deliveries?terminal_key=controller:t1&state=pending", "GET", bearer(ctrl1));
+				if (list.body.deliveries.length > 0) {
+					const d = list.body.deliveries[0];
+					expect((await api(url, `/api/v1/deliveries/${d.id}/claim`, "POST", bearer(ctrl1))).status).toBe(200);
+					expect((await api(url, `/api/v1/deliveries/${d.id}/ack`, "POST", bearer(ctrl1), { mode })).status).toBe(200);
+					return d;
+				}
+				await Bun.sleep(15); // Poll until pending delivery is committed by concurrent send_now request.
+			}
+			throw new Error("timed out waiting for pending workspace_send_now delivery");
+		};
 
+		for (const [text, mode, seen] of [
+			["main", "idle_started", true],
+			["queued", "queued_aside", true],
+			["failed delivery", "failed", false],
+		] as [string, "idle_started" | "queued_aside" | "failed", boolean][]) {
+			const [m, d] = await Promise.all([
+				mkMsg(url, "t1", c1.channel_id, humanToken, { text, sent_now: true }),
+				claimAndAck(mode),
+			]);
+			expect(m).toMatchObject({ delivery_id: d.id, delivery_outcome: mode, message: { sent_now: true, seen } });
+			expect(d.kind).toBe("workspace_send_now");
+			if (mode === "idle_started") {
+				expect(d.payload).toEqual({
+					channel_id: c1.channel_id,
+					subject: "Branch",
+					message_ids: [m.message.id],
+					earlier_unread_count: 0,
+					messages: [{ id: m.message.id, at: m.message.at, text }],
+				});
+				const view = (await api<View>(url, `/api/v1/towers/t1/workspace/channels/${c1.channel_id}`, "GET", bearer(humanToken))).body;
+				expect(view.waits).toBe(false);
+				expect(view.messages[0].ask).toBe("answered");
+			}
+			const unreadIds = (await api<UnreadResp>(url, "/api/v1/towers/t1/workspace/unread", "GET", bearer(ctrl1))).body.items.map(i => i.id);
+			expect(unreadIds).toEqual(seen ? [] : [m.message.id]);
+		}
 		for (const [p, tok, body, frag] of [
 			["/api/v1/towers/t1/workspace/channels", humanToken, { subject: "S", text: "ok", ask: true }, "only the controller asks"],
 			[`/api/v1/towers/t1/workspace/channels/${c1.channel_id}/messages`, humanToken, { text: "ok", ask: true }, "only the controller asks"],

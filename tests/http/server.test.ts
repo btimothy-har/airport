@@ -424,25 +424,4 @@ describe("airport HTTP server", () => {
 		await sse.waitClosed();
 		expect(await proc.exited).toBe(0);
 	});
-
-	test("every unimplemented contract endpoint answers 501", async () => {
-		const home = mkHome();
-		const { url } = await startServer(home);
-		const routes: [string, string][] = [
-			["GET", "/api/v1/deliveries?terminal_key=k"],
-			["POST", "/api/v1/deliveries"],
-			["GET", "/api/v1/deliveries/1"],
-			["POST", "/api/v1/deliveries/1/claim"],
-			["POST", "/api/v1/deliveries/1/ack"],
-			["POST", "/api/v1/deliveries/1/withdraw"],
-		];
-		for (const [method, route] of routes) {
-			const res = await fetch(`${url}${route}`, { method });
-			expect(res.status, `${method} ${route}`).toBe(501);
-			expect(await res.json(), `${method} ${route}`).toEqual({
-				error: "not_implemented",
-				message: "not implemented in this stage",
-			});
-		}
-	});
 });

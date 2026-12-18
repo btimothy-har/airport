@@ -377,7 +377,7 @@ impl Store {
         events_tx: &broadcast::Sender<ServerEvent>,
         f: impl FnOnce(&Transaction<'_>, StoreConfig, &mut Vec<ServerEvent>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let cfg = self.config();
+        let cfg = self.cfg();
         let (res, events) = self.with_conn(|conn| {
             let tx = conn.transaction().map_err(internal)?;
             require_tower(&tx, tower_id)?;

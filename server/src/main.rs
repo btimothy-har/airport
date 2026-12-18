@@ -109,9 +109,15 @@ async fn serve() -> Result<(), String> {
     let (shutdown_tx, _) = watch::channel(false);
     let app = build_router(AppState {
         store,
-        events_tx,
+        events_tx: events_tx.clone(),
         shutdown_tx: shutdown_tx.clone(),
-        send_now: None,
+        on_delivery_acked: Some(std::sync::Arc::new({
+            let events_tx = events_tx.clone();
+            move |store, delivery| {
+                let _ =
+                    airport_server::workspace::mark_seen_from_delivery(store, &events_tx, delivery);
+            }
+        })),
     });
 
     axum::serve(listener, app)

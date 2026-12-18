@@ -3,6 +3,7 @@ use crate::contract::{
     CreateTowerRequest, EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent,
     ServerEventData, TokenRole, TowerListResponse, api_error,
 };
+use crate::deliveries::{self, AckHook};
 use crate::store::{Store, StoreError, now_ms};
 use axum::{
     Json, Router,
@@ -28,7 +29,7 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub shutdown_tx: watch::Sender<bool>,
-    pub send_now: Option<Arc<dyn crate::workspace::SendNowSink>>,
+    pub on_delivery_acked: Option<AckHook>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -67,6 +68,26 @@ pub fn build_router(state: AppState) -> Router {
             get(auth::list_tokens).post(auth::mint_token),
         )
         .route("/api/v1/tokens/{token_id}", delete(auth::revoke_token))
+        .route(
+            "/api/v1/deliveries",
+            get(deliveries::list_deliveries).post(deliveries::create_delivery),
+        )
+        .route(
+            "/api/v1/deliveries/{delivery_id}",
+            get(deliveries::get_delivery),
+        )
+        .route(
+            "/api/v1/deliveries/{delivery_id}/claim",
+            post(deliveries::claim_delivery),
+        )
+        .route(
+            "/api/v1/deliveries/{delivery_id}/ack",
+            post(deliveries::ack_delivery),
+        )
+        .route(
+            "/api/v1/deliveries/{delivery_id}/withdraw",
+            post(deliveries::withdraw_delivery),
+        )
         .route("/api/v1/towers", get(list_towers).post(create_tower))
         .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
@@ -334,7 +355,7 @@ mod tests {
             store: Arc::clone(&store),
             events_tx: events_tx.clone(),
             shutdown_tx: shutdown_tx.clone(),
-            send_now: None,
+            on_delivery_acked: None,
         });
 
         let req = Request::builder()

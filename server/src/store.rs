@@ -119,6 +119,8 @@ impl Store {
             .map_err(|e| format!("init schema: {e}"))?;
             tx.execute_batch(crate::auth::TOKENS_DDL)
                 .map_err(|e| format!("init tokens schema: {e}"))?;
+            tx.execute_batch(crate::deliveries::DELIVERIES_DDL)
+                .map_err(|e| format!("init deliveries schema: {e}"))?;
             tx.execute_batch(crate::workspace::store::WORKSPACE_CORE_DDL)
                 .map_err(|e| format!("init workspace schema: {e}"))?;
             tx.execute_batch(crate::workspace::store::WORKSPACE_ACTIONS_DDL)
@@ -142,7 +144,7 @@ impl Store {
         &self.home_dir
     }
 
-    pub(crate) fn config(&self) -> StoreConfig {
+    pub(crate) fn cfg(&self) -> StoreConfig {
         self.cfg
     }
 

@@ -86,6 +86,7 @@ struct TowerParam {
 /// Runs before `ApiJson` so unauthenticated (`401`) and forbidden (`403`) callers are rejected
 /// before body or query parsing.
 pub struct WorkspaceCaller {
+    pub token_id: String,
     pub tower_id: String,
     pub author: WorkspaceAuthor,
 }
@@ -121,7 +122,11 @@ impl FromRequestParts<AppState> for WorkspaceCaller {
                 ));
             }
         };
-        Ok(Self { tower_id, author })
+        Ok(Self {
+            token_id: auth.token_id,
+            tower_id,
+            author,
+        })
     }
 }
 
@@ -160,14 +165,14 @@ struct ListQuery {
 
 async fn respond_with_send_now(
     state: &AppState,
-    tower_id: &str,
+    caller: &WorkspaceCaller,
     mut message: WorkspaceMessage,
     plan: Option<SendNowPlan>,
 ) -> Response {
-    let (delivery_id, delivery_outcome) = match (plan, state.send_now.as_deref()) {
-        (Some(p), Some(sink)) => {
+    let (delivery_id, delivery_outcome) = match plan {
+        Some(p) => {
             let req = CreateDeliveryRequest {
-                tower_id: tower_id.to_string(),
+                tower_id: caller.tower_id.clone(),
                 terminal_key: p.terminal_key,
                 kind: DeliveryKind::WorkspaceSendNow,
                 sender: "human".into(),
@@ -175,28 +180,30 @@ async fn respond_with_send_now(
                 ttl_ms: Some(5_000),
                 expect_report: Some(false),
             };
-            match sink.send_now(req).await {
-                Ok((id, outcome)) => {
+            match crate::deliveries::create_delivery_op(state, Some(&caller.token_id), req, true)
+                .await
+            {
+                Ok(resp) => {
                     if matches!(
-                        outcome,
+                        resp.outcome,
                         Some(WaitOutcome::IdleStarted | WaitOutcome::QueuedAside)
                     ) {
                         message.seen = state
                             .store
                             .workspace_mark_seen(
-                                tower_id,
+                                &caller.tower_id,
                                 WorkspaceAuthor::Controller,
                                 &p.message_ids,
                                 &state.events_tx,
                             )
                             .is_ok();
                     }
-                    (Some(id), outcome)
+                    (Some(resp.delivery.id), resp.outcome)
                 }
-                Err(()) => (None, Some(WaitOutcome::Failed)),
+                Err(_) => (None, Some(WaitOutcome::Failed)),
             }
         }
-        _ => (None, None),
+        None => (None, None),
     };
     (
         StatusCode::CREATED,
@@ -252,7 +259,7 @@ async fn create_channel(
             &state.events_tx,
         )
         .map_err(map_err)?;
-    Ok(respond_with_send_now(&state, &caller.tower_id, msg, plan).await)
+    Ok(respond_with_send_now(&state, &caller, msg, plan).await)
 }
 
 async fn get_channel(
@@ -307,7 +314,7 @@ async fn post_message(
             &state.events_tx,
         )
         .map_err(map_err)?;
-    Ok(respond_with_send_now(&state, &caller.tower_id, msg, plan).await)
+    Ok(respond_with_send_now(&state, &caller, msg, plan).await)
 }
 
 async fn archive_channel(
