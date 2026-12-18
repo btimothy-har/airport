@@ -17,7 +17,7 @@ Every path below uses the defaults (`~/.config/herdr-app` for Herdr, `~/.local/s
 | Finished flight plans (`complete` and `ended`) | Pending legacy ticket hand-overs (listed in the proof so you can reassign them) |
 
 - **Folder places:** Legacy repository keys (`<path>/.git`, `folder:<path>`, and tower snapshot keys) are rewritten to canonical absolute POSIX folder paths.
-- **Older state is never written:** The copy script, the importer, and the server never write to the older airport's state folder (`~/.local/state/airport`). Going back to local mode returns to the exact state at the copy, and any work done in server mode after the switch is lost.
+- **Older databases are never written:** The copy script, the importer, and the server never write to the older airport's databases (`airport.db`, `scratchpad.db`) or legacy tower snapshots (`spaces/<id>/store.json`) under `~/.local/state/airport` (in server mode the program still stores rendered role prompt files and session files under `AIRPORT_HOME`). Going back to local mode returns to the exact state at the copy, and any work done in server mode after the switch is lost.
 - **Prerequisites:** Unix (`airport server-agent` is macOS only), `sqlite3` on `PATH`, a checkout of this repository with `make`, `cargo`, `bun`, and your container runtime (`podman` by default, for `make template`), and Herdr open.
 
 ## 1. Drain the older airport
@@ -116,7 +116,7 @@ make airport SERVER=1
 - Prints `Mode changed: running sessions' \`airport\` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again …`
 - Lays the server binary at `<herdr home>/airport/bin/airport-server`.
 
-(Later, a plain `make airport` keeps server mode without rebuilding the Rust binary and prints `Mode: server (kept; the server binary was not rebuilt).`. Re-running `make airport SERVER=1` replaces `bin/airport-server` and prints a note that a running server keeps the old build until restarted.)
+(Later, a plain `make airport` keeps server mode without rebuilding the Rust binary and prints `Mode: server (kept; the server binary was not rebuilt).`. Re-running `make airport SERVER=1` replaces `bin/airport-server` and prints `Replaced bin/airport-server: a running server keeps the old build until restarted …`.)
 
 ### Start the server by hand first
 
@@ -189,7 +189,7 @@ airport server-agent status
 
 ## 5. The way back (returning to local mode)
 
-The older state folder (`~/.local/state/airport`) was never modified by the switch. Returning to local mode restores the airport to the state it had at the copy—**any tickets, updates, board posts, or scratchpad entries created in server mode after the switch are not in the local databases and will not appear in local mode.**
+The older databases (`airport.db`, `scratchpad.db`) and tower snapshots (`spaces/<id>/store.json`) in `~/.local/state/airport` were never modified by the switch. Returning to local mode restores the airport to the state it had at the copy—**any tickets, updates, board posts, or scratchpad entries created in server mode after the switch are not in the local databases and will not appear in local mode.**
 
 1. Unload and remove the macOS login agent (skip on non-macOS):
 
@@ -199,7 +199,7 @@ airport server-agent off
 
 **Expected:** Prints `Server agent off: com.btimothy-har.airport.server.`
 
-2. Stop any running `airport-server` process and confirm it is down:
+2. If you started `airport-server serve` by hand rather than through the login agent, stop it (`Ctrl-C` or `SIGTERM`), then confirm no server is running:
 
 ```sh
 ~/.config/herdr-app/airport/bin/airport-server status
