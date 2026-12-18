@@ -2,11 +2,11 @@ import { WORKSPACE_GONE, controllerName, sessionName } from "../../core/store/ti
 import { type Context, type Live, hcJson } from "../../core/host/run.ts";
 import { removeCopy } from "./copies.ts";
 import { sessionFiles } from "./sessions.ts";
-import { type Tower, AirportError, type Flight, type Paths } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import type { ProgramStore } from "../store.ts";
 import { assignedLine, endTerminal, flightOf, flightOmp } from "./flight-state.ts";
 
-export async function close(ctx: Context, _p: Paths, tower: Tower, store: ProgramStore, id: string): Promise<string> {
+export async function close(ctx: Context, tower: Tower, store: ProgramStore, id: string): Promise<string> {
 	const flight = flightOf(tower, id);
 	// Ended first: a session that still runs could claim again under its name after the release.
 	const left = await endTerminal(ctx, flight.terminal);
@@ -35,7 +35,7 @@ export async function close(ctx: Context, _p: Paths, tower: Tower, store: Progra
  * session's claims back in the queue (authored by the successor's controller), then removes the flight from the earlier store.
  * A live terminal with no `flight` label is left (`"left"`); a gone or reused address ends nothing and the flight is closed. A working copy stays where it is, and the release text says so.
  */
-export async function closeGone(ctx: Context, _p: Paths, tower: Tower, flight: Flight, successor: string, store: ProgramStore, live: Live, held: ReadonlySet<string>): Promise<"closed" | "left"> {
+export async function closeGone(ctx: Context, tower: Tower, flight: Flight, successor: string, store: ProgramStore, live: Live, held: ReadonlySet<string>): Promise<"closed" | "left"> {
 	if (live.get(flight.terminal)?.state === "live" && !held.has(flight.terminal)) {
 		let reading: { labels?: Record<string, string>; argv?: string[] } | undefined;
 		try {

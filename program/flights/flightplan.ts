@@ -6,7 +6,7 @@ import { type Tower, AirportError } from "../../core/store/store.ts";
 import { CONTROLLER_SENDER, continuedText, planShowText } from "../../core/format/text.ts";
 import type { ProgramStore } from "../store.ts";
 import { flightOf } from "./flight-state.ts";
-import { checkText, deliver } from "./messages.ts";
+import { checkText } from "./messages.ts";
 
 /** What the controller asks of a flight's plan: `show` reads it, the others answer its hold, which the hold count `holds` names. */
 export type PlanAsk = { op: "show" } | { op: "continue" | "approve" | "refuse"; holds: number; words: string };
@@ -28,7 +28,7 @@ export async function flightplan(ctx: Context, tower: Tower, store: ProgramStore
 	const verb = { continue: "let the held step of your flight plan continue", approve: "approved your request, so the plan is now as you asked", refuse: "refused your request, so the plan stays as it was" }[ask.op];
 	let told = "answered";
 	try {
-		await deliver(ctx, tower, flight, CONTROLLER_SENDER, `The controller ${verb}${ask.words === "" ? "" : `: ${ask.words}`}\nNext: ${nextText(answered.plan)}`, store, "plan_hold");
+		await store.deliver(ctx, tower, flight, CONTROLLER_SENDER, `The controller ${verb}${ask.words === "" ? "" : `: ${ask.words}`}\nNext: ${nextText(answered.plan)}`, "plan_hold");
 	} catch (error) {
 		if (!(error instanceof AirportError || error instanceof DeliveryError)) throw error;
 		told = `answered, but flight ${id} did not take the message: tell it with flight send`;

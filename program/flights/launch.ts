@@ -92,7 +92,7 @@ export async function launchFlight(
 	const pick = flight.effort && EFFORT_ROLES[flight.effort];
 	// The role is named only when omp's settings have it, as controller.sh does: omp stops on `--model=@<role>` when nobody set it.
 	const choose = pick ? `case "$(omp config get modelRoles --json 2> /dev/null)" in *'"${pick.role}":'*) effort_flag=--model=@${pick.role} ;; *) effort_flag=--thinking=${pick.thinking} ;; esac; ` : "";
-	await store.prepareFlightToken(tower.space, flight.id);
+	await store.revokeFlightToken(tower.space, flight.id);
 	const serverEnv = store.mode === "server" ? store.serverEnvForLaunch(store.flightTokenPath(tower.space, flight.id)) : undefined;
 	const urlVar = serverEnv && SERVER_URL_FILE_ENV in serverEnv ? SERVER_URL_FILE_ENV : SERVER_URL_ENV;
 	const serverPrefix = serverEnv ? `unset ${ADMIN_TOKEN_FILE_ENV}; ${urlVar}="\${12}" ${TOKEN_FILE_ENV}="\${13}" ` : "";

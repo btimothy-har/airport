@@ -55,7 +55,7 @@ export async function runOp(op: string, args: Args, ctx: Context): Promise<strin
 			case "flightplan":
 				return await flightplan(ctx, tower, store, args.flight!, args.plan!);
 			default:
-				return await close(ctx, p, tower, store, args.flight!);
+				return await close(ctx, tower, store, args.flight!);
 		}
 	} catch (error) {
 		throw error instanceof TicketError || error instanceof DeliveryError || error instanceof PlanError ? new AirportError(error.message) : error;

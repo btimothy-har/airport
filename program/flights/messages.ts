@@ -4,7 +4,7 @@ import { type TicketState } from "../../core/store/tickets/types.ts";
 import { type Context, type Live, liveTerminals } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { CONTROLLER_SENDER, assignText, unfitSender, unfitText } from "../../core/format/text.ts";
-import { openProgramStore, type ProgramStore } from "../store.ts";
+import { type ProgramStore } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOf, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 
 /** How often `deliver` reads its delivery's row. */
@@ -49,20 +49,6 @@ export function checkText(op: string, text: string, { blank, limited }: { blank:
 	if (unfit === "tag") throw new AirportError(`${op} needs a text with no <hc> or <system-…> tag`);
 }
 
-/**
- * Hands the message to the flight's session through its mailbox, and answers only for what the row says. The session builds the message's first and last lines from the row's sender and nonce, so no text can change them.
- * A row still `pending` after DELIVERY_MS is withdrawn (a claim and a withdrawal compete for it, so a withdrawn message never arrives); one the session claimed meanwhile is waited for GRACE_MS more.
- * A stop (`ctx.signal`) before the post writes nothing; after it, it withdraws the row as the deadline does. An error after the post withdraws the row too, so a command that reports a failure leaves nothing that can arrive.
- * A withdrawal that loses to a claim, the end of the wait and an error are each followed by a read of the row, and the answer is the state at that last read: a row the session settled `delivered` meanwhile is a success, and a read that fails after a lost withdrawal leaves the answer unconfirmed.
- */
-export async function deliver(ctx: Context, tower: Tower, flight: Flight, sender: string, text: string, storeArg?: ProgramStore, kind?: "direct" | "assignment" | "plan_hold"): Promise<void> {
-	const store = storeArg ?? openProgramStore(ctx);
-	try {
-		await store.deliver(ctx, tower, flight, sender, text, kind);
-	} finally {
-		if (!storeArg) store.dispose();
-	}
-}
 
 export async function send(ctx: Context, tower: Tower, store: ProgramStore, id: string, text: string): Promise<string> {
 	const from = ctx.env.AIRPORT_FLIGHT;
@@ -85,7 +71,7 @@ export async function send(ctx: Context, tower: Tower, store: ProgramStore, id: 
 			return "sent to the controller: it reads it with its updates";
 		}
 	}
-	await deliver(ctx, tower, (await liveFlight(ctx, tower, store, id)).flight, from || CONTROLLER_SENDER, text, store);
+	await store.deliver(ctx, tower, (await liveFlight(ctx, tower, store, id)).flight, from || CONTROLLER_SENDER, text);
 	return `sent to ${id}`;
 }
 
@@ -138,10 +124,10 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	let queued = "";
 	if (store.mode === "local") {
 		// Nothing changes before the delivery is confirmed.
-		await deliver(ctx, tower, flight, CONTROLLER_SENDER, assignText(ticket, back, text), store);
+		await store.deliver(ctx, tower, flight, CONTROLLER_SENDER, assignText(ticket, back, text));
 		// A claim by an ended holder of another flight is put back, as `status` does, so the hand-over comes after its `released`.
 		if (holder && state === "claimed" && !holder.startsWith(ownFlight)) {
-			if ((await store.releaseTicket(tower.space, ticket, holder, holder, SESSION_ENDED, ctx.now())).length > 0) {
+			if ((await store.releaseStaleClaim(tower.space, ticket, holder, SESSION_ENDED, ctx.now())).length > 0) {
 				queued = `\nBack in the queue: #${ticket}`;
 				holder = null;
 			} else {
@@ -152,16 +138,23 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 				holder = now.holder;
 			}
 		}
-	} else if (holder && state === "claimed" && !holder.startsWith(ownFlight)) {
-		if ((await store.releaseAllTickets(tower.space, holder, holder, SESSION_ENDED, ctx.now())).length > 0) {
-			queued = `\nBack in the queue: #${ticket}`;
-			holder = null;
+		const given = await store.assignTicket(tower.space, ticket, { flightId: id, session: name, terminal: flight.terminal, back, text, seen: holder, now: ctx.now(), signal: ctx.signal });
+		if (!given.recorded) {
+			const why = given.ticket.state === "closed" ? "it was closed meanwhile" : `${given.ticket.holder} holds it now`;
+			throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}${queued}`);
 		}
+		return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${queued}`;
 	}
-	const given = await store.assignTicket(tower.space, ticket, { session: name, terminal: flight.terminal, back, text, seen: holder, now: ctx.now(), signal: ctx.signal });
+	// Server mode: tickets.assign delivers and rolls back on delivery failure before any ended holder's claim is released.
+	const given = await store.assignTicket(tower.space, ticket, { flightId: id, session: name, terminal: flight.terminal, back, text, seen: holder, now: ctx.now(), signal: ctx.signal });
 	if (!given.recorded) {
 		const why = given.ticket.state === "closed" ? "it was closed meanwhile" : `${given.ticket.holder} holds it now`;
-		throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}${queued}`);
+		throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}`);
+	}
+	if (holder && state === "claimed" && !holder.startsWith(ownFlight)) {
+		if ((await store.releaseStaleClaim(tower.space, ticket, holder, SESSION_ENDED, ctx.now())).length > 0) {
+			queued = `\nBack in the queue: #${ticket}`;
+		}
 	}
 	return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${queued}`;
 }

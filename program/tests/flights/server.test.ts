@@ -36,7 +36,7 @@ async function setupTower(srv: RunningServer): Promise<{ f: ReturnType<typeof fi
 	return { f, ctx: serverCtx(f.ctx, srv, { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm }) };
 }
 
-async function ackNextDelivery(srv: RunningServer, tokenFile: string, terminal: string): Promise<void> {
+async function ackNextDelivery(srv: RunningServer, tokenFile: string, terminal: string, mode: "idle_started" | "failed" = "idle_started"): Promise<void> {
 	const pilot = createClient({ baseUrl: srv.url, tokenFile });
 	const deadline = Date.now() + 3000;
 	while (Date.now() < deadline) {
@@ -44,7 +44,7 @@ async function ackNextDelivery(srv: RunningServer, tokenFile: string, terminal: 
 		if (pending.length > 0) {
 			const d = pending[0];
 			await pilot.deliveries.claim(d.id);
-			await pilot.deliveries.ack(d.id, "idle_started");
+			await pilot.deliveries.ack(d.id, mode);
 			return;
 		}
 		await Bun.sleep(20);
@@ -216,5 +216,62 @@ describe("program/flights server mode", () => {
 		const afterStatus = await ctrl.tickets.get(filed.id);
 		expect(afterStatus.ticket.state).toBe("ready");
 		expect(afterStatus.ticket.holder).toBeNull();
+	});
+
+	test("assign reports failed delivery as not delivered, preserves ended holder on failed delivery, and honours AbortSignal", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx } = await setupTower(srv);
+		await runOp("new", { input: { id: "f1", title: "First", charter: "Work." } }, ctx);
+		await runOp("new", { input: { id: "f2", title: "Second", charter: "Work." } }, ctx);
+
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const flights = await admin.agents.listFlights("sp1");
+		const f1 = flights.find(x => x.id === "f1")!;
+		const f2 = flights.find(x => x.id === "f2")!;
+		f.world.terminals.get(f1.terminal)!.status = { app: "omp", state: "idle" };
+		f.world.terminals.get(f2.terminal)!.status = { app: "omp", state: "idle" };
+
+		const f1Token = path.join(paths(f.state, "sp1").dir, "flight-f1.token");
+		const f2Token = path.join(paths(f.state, "sp1").dir, "flight-f2.token");
+		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const pilot1 = createClient({ baseUrl: srv.url, tokenFile: f1Token });
+		const pilot2 = createClient({ baseUrl: srv.url, tokenFile: f2Token });
+		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
+
+		const key1 = sessionName("sp1", "f1", f1.terminal);
+		await pilot1.agents.registerSession("sp1", { key: key1, terminal: f1.terminal });
+		await pilot1.agents.updateSession("sp1", key1, { terminal: f1.terminal, worktree: f1.copy.path });
+		const key2 = sessionName("sp1", "f2", f2.terminal);
+		await pilot2.agents.registerSession("sp1", { key: key2, terminal: f2.terminal });
+		await pilot2.agents.updateSession("sp1", key2, { terminal: f2.terminal, worktree: f2.copy.path });
+
+		const filed = await ctrl.tickets.create({
+			place_key: f1.repo.key,
+			place_label: f1.repo.label,
+			title: "Assign delivery guards",
+			body: "Test failed and aborted assign deliveries",
+		});
+		await ctrl.tickets.postUpdate(filed.id, { state: "ready", text: "ready" });
+
+		// F1: pilot acks assign delivery with "failed" -> reports not delivered (not "told f1..."), ticket stays ready.
+		const failedPromise = runOp("assign", { flight: "f1", ticket: filed.id, text: "try this" }, ctx);
+		await ackNextDelivery(srv, f1Token, f1.terminal, "failed");
+		await expect(failedPromise).rejects.toThrow("flight f1's session could not take the message: not delivered");
+		expect((await ctrl.tickets.get(filed.id)).ticket.state).toBe("ready");
+
+		// F3: AbortSignal cancels an in-flight wait=true assign cleanly.
+		const ac = new AbortController();
+		setTimeout(() => ac.abort(), 80);
+		await expect(runOp("assign", { flight: "f1", ticket: filed.id, text: "will abort" }, { ...ctx, signal: ac.signal })).rejects.toThrow("the send was stopped: nothing was delivered");
+
+		// F2: f1 claims ticket and ends; assigning to f2 with a failed delivery must NOT release f1's claim.
+		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "taking" });
+		f.world.terminals.get(f1.terminal)!.state = "finished";
+		const failedReassign = runOp("assign", { flight: "f2", ticket: filed.id, text: "take over" }, ctx);
+		await ackNextDelivery(srv, f2Token, f2.terminal, "failed");
+		await expect(failedReassign).rejects.toThrow("flight f2's session could not take the message: not delivered");
+		const stillClaimed = await ctrl.tickets.get(filed.id);
+		expect(stillClaimed.ticket.state).toBe("claimed");
+		expect(stillClaimed.ticket.holder).toBe(key1);
 	});
 });

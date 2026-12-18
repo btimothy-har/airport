@@ -83,7 +83,7 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 					const held = new Set(entries.filter(other => other.id !== entry.id).flatMap(other => (other.tower ? [...(other.tower.controller ? [other.tower.controller.terminal] : []), ...other.tower.flights.map(flight => flight.terminal)] : [])));
 					for (const flight of tower.flights) {
 						try {
-							await closeGone(ctx, entry.paths, tower, flight, successor, store, live, held);
+							await closeGone(ctx, tower, flight, successor, store, live, held);
 						} catch (error) {
 							if (!(error instanceof AirportError)) throw error;
 							// `closeGone`'s own messages already open with `flight <id>`; a budget or hc error does not.

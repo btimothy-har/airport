@@ -240,7 +240,7 @@ describe("closeGone", () => {
 		mid?.();
 		const store = openProgramStore(s.f.ctx);
 		try {
-			return await closeGone(s.f.ctx, p, earlierTower, stored, SUCCESSOR, store, live, others);
+			return await closeGone(s.f.ctx, earlierTower, stored, SUCCESSOR, store, live, others);
 		} finally {
 			store.dispose();
 		}
