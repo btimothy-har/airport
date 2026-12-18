@@ -69,7 +69,7 @@ impl Store {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| format!("read user_version: {e}"))?;
-        if version != 0 && version != 1 && version != SCHEMA_VERSION {
+        if version != 0 && version != SCHEMA_VERSION {
             return Err(format!(
                 "unsupported database user_version {version} (expected {SCHEMA_VERSION})"
             ));
@@ -120,13 +120,6 @@ impl Store {
             tx.execute_batch("PRAGMA user_version = 2;")
                 .map_err(|e| format!("set user_version: {e}"))?;
             tx.commit().map_err(|e| format!("init commit: {e}"))?;
-        } else if version == 1 {
-            let tx = conn.transaction().map_err(|e| format!("migrate tx: {e}"))?;
-            tx.execute_batch(crate::auth::TOKENS_DDL)
-                .map_err(|e| format!("migrate tokens schema: {e}"))?;
-            tx.execute_batch("PRAGMA user_version = 2;")
-                .map_err(|e| format!("migrate user_version: {e}"))?;
-            tx.commit().map_err(|e| format!("migrate commit: {e}"))?;
         }
         crate::auth::ensure_bootstrap_human_token(&conn, home_dir)?;
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;

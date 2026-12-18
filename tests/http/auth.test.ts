@@ -96,7 +96,15 @@ describe("server sign-in tokens and role auth", () => {
 			terminal_key: null,
 		});
 
-		expect((await fetch(`${url}/api/v1/auth/me`)).status).toBe(401);
+		for (const [method, p] of [
+			["GET", "/api/v1/auth/me"],
+			["GET", "/api/v1/towers"],
+			["GET", "/api/v1/towers/t1"],
+			["POST", "/api/v1/towers"],
+			["GET", "/api/v1/events"],
+		]) {
+			expect((await fetch(`${url}${p}`, { method })).status, `${method} ${p}`).toBe(401);
+		}
 		// Invalid Bearer fails closed even when a valid cookie is also attached.
 		const login = await fetch(`${url}/auth?t=${token}`, { redirect: "manual" });
 		const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
@@ -118,6 +126,7 @@ describe("server sign-in tokens and role auth", () => {
 		});
 		expect(res.status).toBe(201);
 		expect(data.token_file.startsWith(path.join(home, "tokens"))).toBe(true);
+		expect(fs.statSync(path.join(home, "tokens")).mode & 0o777).toBe(0o700);
 		expect(fs.statSync(data.token_file).mode & 0o777).toBe(0o600);
 		const rawPilot = fs.readFileSync(data.token_file, "utf8").trim();
 		expect(rawPilot).toMatch(/^[0-9a-f]{64}$/);
@@ -198,7 +207,7 @@ describe("server sign-in tokens and role auth", () => {
 		expect(res.headers.get("cache-control")).toBe("no-store");
 		expect(res.headers.get("referrer-policy")).toBe("no-referrer");
 		const setCookie = res.headers.get("set-cookie") ?? "";
-		expect(setCookie).toContain("airport_session=");
+		expect(setCookie).toMatch(/^airport_session=[0-9a-f]{64};/);
 		expect(setCookie).toContain("HttpOnly");
 		expect(setCookie).toContain("SameSite=Strict");
 		expect(setCookie).toContain("Path=/");
@@ -251,8 +260,26 @@ describe("server sign-in tokens and role auth", () => {
 		const ctrlTok = fs.readFileSync(ctrlMint.data.token_file, "utf8").trim();
 		const pilotTok = fs.readFileSync(pilotMint.data.token_file, "utf8").trim();
 
-		expect((await fetch(`${url}/api/v1/tokens`, { headers: bearer(ctrlTok) })).status).toBe(403);
-		expect((await fetch(`${url}/api/v1/tokens`, { headers: bearer(pilotTok) })).status).toBe(403);
+		for (const roleTok of [ctrlTok, pilotTok]) {
+			expect((await fetch(`${url}/api/v1/tokens`, { headers: bearer(roleTok) })).status).toBe(403);
+			expect(
+				(
+					await fetch(`${url}/api/v1/tokens`, {
+						method: "POST",
+						headers: { ...bearer(roleTok), "content-type": "application/json" },
+						body: JSON.stringify({ role: "human", tower_id: null, flight_id: null, terminal_key: null }),
+					})
+				).status,
+			).toBe(403);
+			expect(
+				(
+					await fetch(`${url}/api/v1/tokens/${pilotMint.data.token_id}`, {
+						method: "DELETE",
+						headers: bearer(roleTok),
+					})
+				).status,
+			).toBe(403);
+		}
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers`, {
@@ -265,23 +292,33 @@ describe("server sign-in tokens and role auth", () => {
 		expect((await fetch(`${url}/api/v1/events?tower_id=t2`, { headers: bearer(ctrlTok) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/events?tower_id=t2`, { headers: bearer(pilotTok) })).status).toBe(403);
 
-		// Pilot SSE stream never receives TowerCreated events.
-		const ac = new AbortController();
-		const sse = await fetch(`${url}/api/v1/events`, { headers: bearer(pilotTok), signal: ac.signal });
-		expect(sse.status).toBe(200);
-		const created = await fetch(`${url}/api/v1/towers`, {
-			method: "POST",
-			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ id: "t1", place_key: "r", place_path: "/tmp/r" }),
-		});
-		expect(created.status).toBe(201);
-		const reader = sse.body!.getReader();
-		const read = await Promise.race([
-			reader.read().then((r) => new TextDecoder().decode(r.value ?? new Uint8Array())),
-			Bun.sleep(150).then(() => "timeout"),
+		// Controller SSE receives only its own tower's events; Pilot SSE receives no TowerCreated.
+		const ctrlAc = new AbortController();
+		const ctrlSse = await fetch(`${url}/api/v1/events`, { headers: bearer(ctrlTok), signal: ctrlAc.signal });
+		expect(ctrlSse.status).toBe(200);
+		const pilotAc = new AbortController();
+		const pilotSse = await fetch(`${url}/api/v1/events`, { headers: bearer(pilotTok), signal: pilotAc.signal });
+		expect(pilotSse.status).toBe(200);
+
+		for (const id of ["t2", "t1"]) {
+			const created = await fetch(`${url}/api/v1/towers`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ id, place_key: `r-${id}`, place_path: `/tmp/${id}` }),
+			});
+			expect(created.status).toBe(201);
+		}
+		const ctrlChunk = new TextDecoder().decode((await ctrlSse.body!.getReader().read()).value ?? new Uint8Array());
+		ctrlAc.abort();
+		expect(ctrlChunk).toContain('"tower_id":"t1"');
+		expect(ctrlChunk).not.toContain('"tower_id":"t2"');
+
+		const pilotRead = await Promise.race([
+			pilotSse.body!.getReader().read().then((r) => new TextDecoder().decode(r.value ?? new Uint8Array())),
+			Bun.sleep(150).then(() => "timeout"), // Confirm no event arrives on pilot SSE stream.
 		]);
-		ac.abort();
-		expect(read).toBe("timeout");
+		pilotAc.abort();
+		expect(pilotRead).toBe("timeout");
 	});
 
 	test("server README documents the honest loopback threat model", () => {
