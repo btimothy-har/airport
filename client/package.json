@@ -1,0 +1,10 @@
+{
+	"name": "airport-client-types",
+	"private": true,
+	"scripts": {
+		"generate": "openapi-typescript ../openapi.json -o schema.d.ts"
+	},
+	"devDependencies": {
+		"openapi-typescript": "7.10.1"
+	}
+}
