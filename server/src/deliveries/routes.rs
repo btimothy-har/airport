@@ -224,10 +224,7 @@ pub async fn create_delivery(
         TokenRole::Controller => {
             matches!(
                 req.kind,
-                DeliveryKind::Assignment
-                    | DeliveryKind::Direct
-                    | DeliveryKind::Board
-                    | DeliveryKind::PlanHold
+                DeliveryKind::Assignment | DeliveryKind::Direct | DeliveryKind::PlanHold
             ) && auth.identity.tower_id.as_deref() == Some(tower_trim)
                 && sender_trim == "controller"
         }
@@ -237,7 +234,7 @@ pub async fn create_delivery(
                 .flight_id
                 .as_deref()
                 .or(auth.identity.terminal_key.as_deref());
-            matches!(req.kind, DeliveryKind::Direct | DeliveryKind::Board)
+            req.kind == DeliveryKind::Direct
                 && auth.identity.tower_id.as_deref() == Some(tower_trim)
                 && expected_sender == Some(sender_trim)
         }

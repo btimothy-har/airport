@@ -6,10 +6,11 @@ use crate::message_board::contract::{
 };
 use crate::message_board::store::{self, PostActor};
 use crate::routes::{AppState, map_err};
+use crate::workspace::routes::{ApiJson, ApiPath, ApiQuery};
 use axum::{
     Json, Router,
-    extract::{Path, Query, State, rejection::JsonRejection},
-    http::StatusCode,
+    extract::{FromRequestParts, State},
+    http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -41,61 +42,88 @@ fn forbidden(msg: &str) -> Response {
     api_error(StatusCode::FORBIDDEN, "forbidden", msg)
 }
 
-fn require_tower_read(auth: &AuthUser, tower_id: &str) -> Result<(), Response> {
-    match auth.identity.role {
-        TokenRole::Human => Ok(()),
-        TokenRole::Controller | TokenRole::Pilot => {
-            if auth.identity.tower_id.as_deref() == Some(tower_id) {
-                Ok(())
-            } else {
-                Err(forbidden("token does not belong to this tower"))
+/// Runs before `ApiPath`/`ApiJson` so unauthenticated (`401`) and forbidden (`403`)
+/// write callers (including humans) are rejected before path or body parsing.
+struct BoardWriter {
+    kind: MessageBoardAuthorKind,
+    author: String,
+    tower_id: String,
+    token_id: String,
+    terminal_key: Option<String>,
+}
+
+impl FromRequestParts<AppState> for BoardWriter {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        match auth.identity.role {
+            TokenRole::Human => Err(forbidden("humans may read the message board but not write")),
+            TokenRole::Controller => {
+                let tower_id = auth
+                    .identity
+                    .tower_id
+                    .ok_or_else(|| forbidden("controller token missing tower_id"))?;
+                Ok(Self {
+                    kind: MessageBoardAuthorKind::Controller,
+                    author: "controller".into(),
+                    tower_id,
+                    token_id: auth.token_id,
+                    terminal_key: auth.identity.terminal_key,
+                })
+            }
+            TokenRole::Pilot => {
+                let tower_id = auth
+                    .identity
+                    .tower_id
+                    .ok_or_else(|| forbidden("pilot token missing tower_id"))?;
+                let flight_id = auth
+                    .identity
+                    .flight_id
+                    .ok_or_else(|| forbidden("pilot token missing flight_id"))?;
+                Ok(Self {
+                    kind: MessageBoardAuthorKind::Pilot,
+                    author: flight_id,
+                    tower_id,
+                    token_id: auth.token_id,
+                    terminal_key: auth.identity.terminal_key,
+                })
             }
         }
     }
 }
 
-fn require_agent_actor(
-    auth: &AuthUser,
-) -> Result<(MessageBoardAuthorKind, String, String), Response> {
+fn read_tower_scope(auth: &AuthUser) -> Result<Option<&str>, Response> {
     match auth.identity.role {
-        TokenRole::Human => Err(forbidden("humans may read the message board but not write")),
-        TokenRole::Controller => {
-            let tower_id = auth
-                .identity
-                .tower_id
-                .clone()
-                .ok_or_else(|| forbidden("controller token missing tower_id"))?;
-            Ok((
-                MessageBoardAuthorKind::Controller,
-                "controller".into(),
-                tower_id,
-            ))
-        }
-        TokenRole::Pilot => {
-            let tower_id = auth
-                .identity
-                .tower_id
-                .clone()
-                .ok_or_else(|| forbidden("pilot token missing tower_id"))?;
-            let flight_id = auth
-                .identity
-                .flight_id
-                .clone()
-                .ok_or_else(|| forbidden("pilot token missing flight_id"))?;
-            Ok((MessageBoardAuthorKind::Pilot, flight_id, tower_id))
-        }
+        TokenRole::Human => Ok(None),
+        TokenRole::Controller | TokenRole::Pilot => auth
+            .identity
+            .tower_id
+            .as_deref()
+            .map(Some)
+            .ok_or_else(|| forbidden("token missing tower_id")),
     }
 }
 
 async fn list_topics(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path(tower_id): Path<String>,
-    Query(query): Query<ListTopicsQuery>,
+    ApiPath(tower_id): ApiPath<String>,
+    query: Result<ApiQuery<ListTopicsQuery>, Response>,
 ) -> Response {
-    if let Err(resp) = require_tower_read(&auth, &tower_id) {
-        return resp;
+    let scope = match read_tower_scope(&auth) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Some(expected) = scope
+        && expected != tower_id
+    {
+        return forbidden("token does not belong to this tower");
     }
+    let ApiQuery(query) = match query {
+        Ok(q) => q,
+        Err(resp) => return resp,
+    };
     match store::list_topics(&state.store, &tower_id, query.ticket_id) {
         Ok(topics) => (
             StatusCode::OK,
@@ -108,29 +136,25 @@ async fn list_topics(
 
 async fn create_topic(
     State(state): State<AppState>,
-    auth: AuthUser,
-    Path(tower_id): Path<String>,
-    payload: Result<Json<CreateMessageBoardTopicRequest>, JsonRejection>,
+    caller: BoardWriter,
+    ApiPath(tower_id): ApiPath<String>,
+    body: Result<ApiJson<CreateMessageBoardTopicRequest>, Response>,
 ) -> Response {
-    let (author_kind, author, actor_tower) = match require_agent_actor(&auth) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    if actor_tower != tower_id {
+    if caller.tower_id != tower_id {
         return forbidden("token does not belong to this tower");
     }
-    let Json(req) = match payload {
+    let ApiJson(req) = match body {
         Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+        Err(resp) => return resp,
     };
     match store::create_topic(
         &state.store,
         &state.events_tx,
         &tower_id,
         PostActor {
-            kind: author_kind,
-            name: author,
-            token_id: &auth.token_id,
+            kind: caller.kind,
+            author: caller.author,
+            token_id: &caller.token_id,
         },
         req,
     ) {
@@ -142,16 +166,13 @@ async fn create_topic(
 async fn get_topic(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path(topic_id): Path<i64>,
+    ApiPath(topic_id): ApiPath<i64>,
 ) -> Response {
-    let expected_tower = match auth.identity.role {
-        TokenRole::Human => None,
-        TokenRole::Controller | TokenRole::Pilot => match auth.identity.tower_id.as_deref() {
-            Some(tid) => Some(tid),
-            None => return forbidden("token missing tower_id"),
-        },
+    let scope = match read_tower_scope(&auth) {
+        Ok(s) => s,
+        Err(resp) => return resp,
     };
-    match store::get_topic(&state.store, topic_id, expected_tower) {
+    match store::get_topic(&state.store, topic_id, scope) {
         Ok(view) => (StatusCode::OK, Json(view)).into_response(),
         Err(err) => map_err(err),
     }
@@ -159,27 +180,26 @@ async fn get_topic(
 
 async fn create_post(
     State(state): State<AppState>,
-    auth: AuthUser,
-    Path(topic_id): Path<i64>,
-    payload: Result<Json<PostMessageBoardMessageRequest>, JsonRejection>,
+    caller: BoardWriter,
+    ApiPath(topic_id): ApiPath<i64>,
+    body: Result<ApiJson<PostMessageBoardMessageRequest>, Response>,
 ) -> Response {
-    let (author_kind, author, actor_tower) = match require_agent_actor(&auth) {
+    if let Err(err) = store::require_topic_in_tower(&state.store, topic_id, &caller.tower_id) {
+        return map_err(err);
+    }
+    let ApiJson(req) = match body {
         Ok(v) => v,
         Err(resp) => return resp,
-    };
-    let Json(req) = match payload {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::create_post(
         &state.store,
         &state.events_tx,
         topic_id,
-        Some(&actor_tower),
+        &caller.tower_id,
         PostActor {
-            kind: author_kind,
-            name: author,
-            token_id: &auth.token_id,
+            kind: caller.kind,
+            author: caller.author,
+            token_id: &caller.token_id,
         },
         req,
     ) {
@@ -190,21 +210,17 @@ async fn create_post(
 
 async fn subscribe_topic(
     State(state): State<AppState>,
-    auth: AuthUser,
-    Path(topic_id): Path<i64>,
+    caller: BoardWriter,
+    ApiPath(topic_id): ApiPath<i64>,
 ) -> Response {
-    let (_author_kind, subscriber, actor_tower) = match require_agent_actor(&auth) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    let Some(terminal_key) = auth.identity.terminal_key.as_deref() else {
+    let Some(terminal_key) = caller.terminal_key.as_deref() else {
         return forbidden("token missing terminal_key");
     };
     match store::subscribe(
         &state.store,
         topic_id,
-        Some(&actor_tower),
-        &subscriber,
+        &caller.tower_id,
+        &caller.author,
         terminal_key,
     ) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -214,14 +230,10 @@ async fn subscribe_topic(
 
 async fn unsubscribe_topic(
     State(state): State<AppState>,
-    auth: AuthUser,
-    Path(topic_id): Path<i64>,
+    caller: BoardWriter,
+    ApiPath(topic_id): ApiPath<i64>,
 ) -> Response {
-    let (_author_kind, subscriber, actor_tower) = match require_agent_actor(&auth) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    match store::unsubscribe(&state.store, topic_id, Some(&actor_tower), &subscriber) {
+    match store::unsubscribe(&state.store, topic_id, &caller.tower_id, &caller.author) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => map_err(err),
     }
