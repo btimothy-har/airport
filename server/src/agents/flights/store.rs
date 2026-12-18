@@ -3,6 +3,7 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::identifiers::validate_tower_identifier;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
@@ -131,6 +132,7 @@ pub fn upsert_flight(
     req: FlightRecord,
     expected_terminal: Option<&str>,
 ) -> Result<FlightRecord, StoreError> {
+    validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
     let expected = parse_expected_terminal(expected_terminal)?;
     if req.id != flight_id {
         return Err(StoreError::BadRequest(

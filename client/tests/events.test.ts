@@ -235,7 +235,7 @@ describe("events stream", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 

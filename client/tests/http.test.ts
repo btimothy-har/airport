@@ -36,7 +36,7 @@ describe("http client", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 		const pilotToken = fs.readFileSync(minted.token_file, "utf8").trim();
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: minted.token_file });
@@ -46,7 +46,7 @@ describe("http client", () => {
 			role: "pilot",
 			tower_id: "t1",
 			flight_id: "f1",
-			terminal_key: "t1/f1@p1",
+			terminal_key: "p1",
 		});
 
 		const listed = await human.http.listTokens();
@@ -61,7 +61,7 @@ describe("http client", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const ctrl = await human.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const pilot = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const pilot = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 
 		const client = createClient({
 			baseUrl: srv.url,
@@ -77,7 +77,7 @@ describe("http client", () => {
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 
 		const first = await human.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const second = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const second = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
 
 		const sharedTokenFile = path.join(home, "rotating-token");
 		fs.writeFileSync(sharedTokenFile, fs.readFileSync(first.token_file, "utf8"));
