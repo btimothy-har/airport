@@ -221,7 +221,11 @@ fn visit_no_symlinks(dir: &Path, mut collect: Option<&mut Vec<PathBuf>>) -> Resu
     Ok(())
 }
 
-fn parse_tower(dir_name: &str, raw_json: &str) -> Result<LegacyTower, String> {
+fn parse_tower(
+    dir_name: &str,
+    raw_json: &str,
+    reports_enabled: bool,
+) -> Result<LegacyTower, String> {
     let logical = format!("spaces/{dir_name}/store.json");
     let invalid = |msg: &str| format!("invalid legacy record: {logical} {msg}");
     let value: Value = serde_json::from_str(raw_json).map_err(|e| {
@@ -666,6 +670,12 @@ fn transform_plan_doc(
     }
 
     // Store the transformed Value so archival keys survive, while validating against typed `Plan`.
+    let parsed: Plan = deserialize_value(&value).map_err(|err| {
+        invalid(&decode_failure_msg(
+            "document failed schema validation",
+            err,
+        ))
+    })?;
     let doc_json = serde_json::to_string(&value)
         .map_err(|e| format!("serialize transformed flight plan {id}: {e}"))?;
 
@@ -747,6 +757,230 @@ fn opt_json<T: Serialize>(value: &Option<T>, tower_id: &str) -> Result<Option<St
 
 fn sql_err(ctx: &str) -> impl FnOnce(rusqlite::Error) -> String + '_ {
     move |e| format!("SQL failure {ctx}: {e}")
+}
+
+#[derive(Debug)]
+enum DecodeFailure {
+    Missing(String),
+    Invalid(String),
+}
+
+fn decode_failure_msg(prefix: &str, err: DecodeFailure) -> String {
+    match err {
+        DecodeFailure::Missing(field) => format!("{prefix}: missing '{field}'"),
+        DecodeFailure::Invalid(field) if field.is_empty() => prefix.to_owned(),
+        DecodeFailure::Invalid(field) => format!("{prefix} at '{field}'"),
+    }
+}
+
+#[derive(Debug)]
+enum DecodeError {
+    MissingField(&'static str),
+    Invalid,
+    At(DecodeFailure),
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("decode failed")
+    }
+}
+impl std::error::Error for DecodeError {}
+impl de::Error for DecodeError {
+    fn custom<T: fmt::Display>(_msg: T) -> Self {
+        Self::Invalid
+    }
+    fn missing_field(field: &'static str) -> Self {
+        Self::MissingField(field)
+    }
+}
+
+fn deserialize_value<T: DeserializeOwned>(value: &Value) -> Result<T, DecodeFailure> {
+    T::deserialize(PathValue {
+        value,
+        path: String::new(),
+    })
+    .map_err(|e| match e {
+        DecodeError::At(failure) => failure,
+        DecodeError::MissingField(field) => DecodeFailure::Missing(field.to_owned()),
+        DecodeError::Invalid => DecodeFailure::Invalid(String::new()),
+    })
+}
+
+fn push_field(base: &str, field: &str) -> String {
+    if base.is_empty() {
+        field.to_owned()
+    } else {
+        format!("{base}.{field}")
+    }
+}
+
+struct PathValue<'a> {
+    value: &'a Value,
+    path: String,
+}
+
+impl PathValue<'_> {
+    fn invalid(self) -> DecodeError {
+        DecodeError::At(DecodeFailure::Invalid(self.path))
+    }
+
+    fn tag(self, err: DecodeError) -> DecodeError {
+        match err {
+            DecodeError::MissingField(f) => {
+                DecodeError::At(DecodeFailure::Missing(push_field(&self.path, f)))
+            }
+            DecodeError::Invalid => DecodeError::At(DecodeFailure::Invalid(self.path)),
+            already @ DecodeError::At(_) => already,
+        }
+    }
+}
+
+impl<'de> de::Deserializer<'de> for PathValue<'de> {
+    type Error = DecodeError;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.value {
+            Value::Null => visitor.visit_unit().map_err(|e| self.tag(e)),
+            Value::Bool(b) => visitor.visit_bool(*b).map_err(|e| self.tag(e)),
+            Value::Number(n) => if let Some(i) = n.as_i64() {
+                visitor.visit_i64(i)
+            } else if let Some(u) = n.as_u64() {
+                visitor.visit_u64(u)
+            } else if let Some(f) = n.as_f64() {
+                visitor.visit_f64(f)
+            } else {
+                return Err(self.invalid());
+            }
+            .map_err(|e| self.tag(e)),
+            Value::String(s) => visitor.visit_str(s).map_err(|e| self.tag(e)),
+            Value::Array(_) => self.deserialize_seq(visitor),
+            Value::Object(_) => self.deserialize_map(visitor),
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if self.value.is_null() {
+            visitor.visit_none().map_err(|e| self.tag(e))
+        } else {
+            visitor.visit_some(self)
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        v: V,
+    ) -> Result<V::Value, Self::Error> {
+        v.visit_newtype_struct(self)
+    }
+
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        let Value::Array(items) = self.value else {
+            return Err(self.invalid());
+        };
+        let res = visitor.visit_seq(PathSeqAccess {
+            items: items.iter().enumerate(),
+            parent: &self.path,
+        });
+        res.map_err(|e| self.tag(e))
+    }
+
+    fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        let Value::Object(entries) = self.value else {
+            return Err(self.invalid());
+        };
+        let res = visitor.visit_map(PathMapAccess {
+            entries: entries.iter(),
+            current: None,
+            parent: &self.path,
+        });
+        res.map_err(|e| self.tag(e))
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        _: &'static [&'static str],
+        v: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.deserialize_map(v)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        _: &'static [&'static str],
+        v: V,
+    ) -> Result<V::Value, Self::Error> {
+        let Value::String(s) = self.value else {
+            return Err(self.invalid());
+        };
+        v.visit_enum(de::value::StrDeserializer::<DecodeError>::new(s))
+            .map_err(|e| self.tag(e))
+    }
+
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_unit()
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf
+        unit unit_struct tuple tuple_struct identifier
+    }
+}
+
+struct PathSeqAccess<'de, 'p> {
+    items: std::iter::Enumerate<std::slice::Iter<'de, Value>>,
+    parent: &'p str,
+}
+
+impl<'de> SeqAccess<'de> for PathSeqAccess<'de, '_> {
+    type Error = DecodeError;
+    fn next_element_seed<T: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Self::Error> {
+        let Some((idx, value)) = self.items.next() else {
+            return Ok(None);
+        };
+        seed.deserialize(PathValue {
+            value,
+            path: format!("{}[{idx}]", self.parent),
+        })
+        .map(Some)
+    }
+}
+
+struct PathMapAccess<'de, 'p> {
+    entries: serde_json::map::Iter<'de>,
+    current: Option<(&'de str, &'de Value)>,
+    parent: &'p str,
+}
+
+impl<'de> MapAccess<'de> for PathMapAccess<'de, '_> {
+    type Error = DecodeError;
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        let Some((key, value)) = self.entries.next() else {
+            return Ok(None);
+        };
+        self.current = Some((key, value));
+        seed.deserialize(de::value::StrDeserializer::<DecodeError>::new(key))
+            .map(Some)
+    }
+    fn next_value_seed<V: de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        let (key, value) = self.current.take().ok_or(DecodeError::Invalid)?;
+        seed.deserialize(PathValue {
+            value,
+            path: push_field(self.parent, key),
+        })
+    }
 }
 
 #[cfg(test)]

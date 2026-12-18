@@ -137,6 +137,17 @@ fn insert_plan(conn: &Connection, id: i64, session: &str, state: &str, holds: i6
     .unwrap();
 }
 
+fn insert_sample_plan(conn: &Connection, id: i64, session: &str, state: &str, holds: i64) {
+    insert_plan(
+        conn,
+        id,
+        session,
+        state,
+        holds,
+        &sample_plan_doc(id, session, state, holds),
+    );
+}
+
 #[test]
 fn empty_spaces_and_dir_without_store_return_no_towers() {
     let tmp = TempDir::new("empty");
@@ -238,6 +249,108 @@ fn refuses_symlinks_and_hard_links_under_spaces() {
             .unwrap_err()
             .contains("regular file")
     );
+
+    for (label, rel) in [
+        ("root-marker-dir", "reports"),
+        ("tower-marker-dir", "spaces/west/no-reports"),
+    ] {
+        let dir = TempDir::new(label);
+        write_store(dir.path(), "west", &valid);
+        fs::create_dir_all(dir.path().join(rel)).unwrap();
+        assert!(
+            towers(dir.path()).unwrap_err().contains("regular file"),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn ignores_non_tower_and_backup_directories_under_spaces() {
+    let tmp = TempDir::new("dir-names");
+    let max_len = "a".repeat(80);
+    let too_long = "b".repeat(81);
+    write_tower(tmp.path(), "a", tower_doc("a", "Short"));
+    write_tower(tmp.path(), &max_len, tower_doc(&max_len, "Max"));
+    for ignored in [
+        "west.bak",
+        "west.backup",
+        "west.2026-12-18",
+        ".backup",
+        "not.an.id",
+        "west backup",
+        too_long.as_str(),
+        "café",
+    ] {
+        write_store(tmp.path(), ignored, "{corrupt backup json");
+    }
+    symlink(tmp.path().join("x"), tmp.spaces().join("west.bak/link")).unwrap();
+    write_store(tmp.path(), "backups/west", "{corrupt nested backup");
+    let ids: Vec<String> = towers(tmp.path())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, vec!["a", max_len.as_str()]);
+}
+
+#[test]
+fn preserves_reports_setting_with_legacy_marker_precedence() {
+    let cases: &[(&str, &[&str], bool)] = &[
+        ("no markers", &[], false),
+        ("root reports only", &["reports"], true),
+        ("tower reports only", &["spaces/west/reports"], true),
+        ("both reports", &["reports", "spaces/west/reports"], true),
+        (
+            "root reports + tower no-reports",
+            &["reports", "spaces/west/no-reports"],
+            false,
+        ),
+        (
+            "tower reports + root no-reports",
+            &["no-reports", "spaces/west/reports"],
+            false,
+        ),
+        (
+            "root reports + root no-reports",
+            &["reports", "no-reports"],
+            false,
+        ),
+        (
+            "tower reports + tower no-reports",
+            &["spaces/west/reports", "spaces/west/no-reports"],
+            false,
+        ),
+        ("root no-reports only", &["no-reports"], false),
+    ];
+    let tower_reports = |target: &Connection, id: &str| {
+        let sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
+        target
+            .query_row(&sql, [id], row_to_tower)
+            .unwrap()
+            .reports_enabled
+    };
+    for (label, markers, expected) in cases {
+        let tmp = TempDir::new("reports-precedence");
+        write_tower(tmp.path(), "west", tower_doc("west", "West"));
+        for rel in *markers {
+            fs::write(tmp.path().join(rel), "marker\n").unwrap();
+        }
+        let parsed = towers(tmp.path()).unwrap();
+        let target = target_db();
+        copy(&target, &legacy_db(), &scratch_db(), &parsed).unwrap();
+        assert_eq!(tower_reports(&target, "west"), *expected, "case '{label}'");
+    }
+
+    let shared = TempDir::new("reports-shared-root");
+    fs::write(shared.path().join("reports"), "").unwrap();
+    write_tower(shared.path(), "east", tower_doc("east", "East"));
+    write_tower(shared.path(), "west", tower_doc("west", "West"));
+    fs::write(shared.spaces().join("west/no-reports"), "").unwrap();
+    let parsed = towers(shared.path()).unwrap();
+    let target = target_db();
+    copy(&target, &legacy_db(), &scratch_db(), &parsed).unwrap();
+    assert!(tower_reports(&target, "east"));
+    assert!(!tower_reports(&target, "west"));
 }
 
 #[test]
@@ -307,6 +420,98 @@ fn refuses_unsupported_versions_and_invalid_tower_json() {
 }
 
 #[test]
+fn document_decode_errors_name_path_field_or_position_without_echoing_values() {
+    let verify = |name: &str, err: String, must: &[&str], forbid: &[&str]| {
+        for part in must {
+            assert!(
+                err.contains(part),
+                "case '{name}': '{err}' missing '{part}'"
+            );
+        }
+        for secret in forbid {
+            assert!(
+                !err.contains(secret),
+                "case '{name}': '{err}' echoed '{secret}'"
+            );
+        }
+    };
+    let w = "spaces/west/store.json";
+    let mut bad_ctrl = west_repo_doc("West", false);
+    bad_ctrl["controller"]["since"] = json!("SECRET_SINCE_VAL");
+    let mut missing_repo_main = west_repo_doc("West", false);
+    missing_repo_main["repo"]
+        .as_object_mut()
+        .unwrap()
+        .remove("main");
+    for (name, raw, must, forbid) in [
+        (
+            "tower syntax",
+            r#"{"version": 2, "secret": SECRET_SYNTAX_VAL}"#.into(),
+            &[w, "line 1", "column"][..],
+            &["SECRET_SYNTAX_VAL"][..],
+        ),
+        (
+            "tower bad field",
+            bad_ctrl.to_string(),
+            &[w, "controller.since"][..],
+            &["SECRET_SINCE_VAL"][..],
+        ),
+        (
+            "tower missing field",
+            missing_repo_main.to_string(),
+            &[w, "repo.main"][..],
+            &[][..],
+        ),
+    ] {
+        let tmp = TempDir::new("tower-decode");
+        write_store(tmp.path(), "west", &raw);
+        verify(name, towers(tmp.path()).expect_err(name), must, forbid);
+    }
+
+    let valid = sample_plan_doc(4, "sess-4", "complete", 2);
+    let mut missing_goal: Value = serde_json::from_str(&valid).unwrap();
+    missing_goal["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("goal");
+    for (name, doc, must, forbid) in [
+        (
+            "plan syntax",
+            r#"{"id": 4, "bad": SECRET_PLAN_JSON}"#.into(),
+            &["flight plan 4", "line 1", "column"][..],
+            &["SECRET_PLAN_JSON"][..],
+        ),
+        (
+            "plan bad enum",
+            valid.replace(r#""kind":"build""#, r#""kind":"SECRET_KIND_VAL""#),
+            &["flight plan 4", "steps[0].kind"][..],
+            &["SECRET_KIND_VAL"][..],
+        ),
+        (
+            "plan bad check n",
+            valid.replace(r#""n":1"#, r#""n":"SECRET_CHECK_N""#),
+            &["flight plan 4", "steps[0].checks[0].n"][..],
+            &["SECRET_CHECK_N"][..],
+        ),
+        (
+            "plan missing goal",
+            missing_goal.to_string(),
+            &["flight plan 4", "steps[0].goal"][..],
+            &[][..],
+        ),
+    ] {
+        let legacy = legacy_db();
+        insert_plan(&legacy, 4, "sess-4", "complete", 2, &doc);
+        verify(
+            name,
+            copy(&target_db(), &legacy, &scratch_db(), &[]).expect_err(name),
+            must,
+            forbid,
+        );
+    }
+}
+
+#[test]
 fn copies_towers_and_watch_settings_without_synthetic_identity() {
     let tmp = TempDir::new("copy-towers");
     write_tower(tmp.path(), "west", west_repo_doc("West", false));
@@ -373,21 +578,57 @@ fn clamps_watches_above_max_skips_orphan_watches_and_refuses_negative_watch() {
     write_tower(tmp.path(), "west", tower_doc("west", "West"));
     let parsed = towers(tmp.path()).unwrap();
 
-    for (name, space, watch, expected) in [
-        ("negative watch", "east", -1, "outside 0..=86400"),
-        ("above max watch", "east", 86_401, "outside 0..=86400"),
-        ("orphan explicit watch", "missing", 30, "unknown tower"),
-    ] {
-        let legacy = legacy_db();
-        legacy
-            .execute(
-                "INSERT INTO controllers (space, watch) VALUES (?1, ?2)",
-                params![space, watch],
-            )
-            .unwrap();
-        let err = copy(&target_db(), &legacy, &scratch_db(), &parsed).expect_err(name);
-        assert!(err.contains(expected), "case '{name}': got '{err}'");
-    }
+    let legacy = legacy_db();
+    legacy
+        .execute_batch(
+            "INSERT INTO controllers (space, watch, logCursor, messageCursor) VALUES
+             ('east', 86400, NULL, NULL),
+             ('west', 90000, NULL, NULL),
+             ('missing', 30, 5, NULL),
+             ('missing-big', 999999, NULL, NULL);",
+        )
+        .unwrap();
+    let target = target_db();
+    let summary = copy(&target, &legacy, &scratch_db(), &parsed).unwrap();
+    let watches = query_json_rows(
+        &target,
+        "SELECT json_array(tower_id, watch_seconds) FROM controller_state ORDER BY tower_id",
+    );
+    assert_eq!(
+        watches,
+        vec![json!(["east", 86_400]), json!(["west", 86_400])]
+    );
+    assert_eq!(summary.imported.watches, 2);
+    assert_eq!(
+        summary.adjusted_watches,
+        vec![AdjustedWatch {
+            tower_id: "west".into(),
+            from_seconds: 90_000,
+            to_seconds: 86_400,
+        }]
+    );
+    assert_eq!(
+        summary.skipped_watches,
+        vec![
+            SkippedWatch {
+                tower_id: "missing".into(),
+                watch_seconds: 30,
+            },
+            SkippedWatch {
+                tower_id: "missing-big".into(),
+                watch_seconds: 999_999,
+            },
+        ]
+    );
+
+    let neg = legacy_db();
+    neg.execute(
+        "INSERT INTO controllers (space, watch) VALUES ('east', -1)",
+        [],
+    )
+    .unwrap();
+    let err = copy(&target_db(), &neg, &scratch_db(), &parsed).expect_err("negative watch");
+    assert!(err.contains("outside 0..=86400"), "got '{err}'");
 }
 
 #[test]
@@ -524,6 +765,182 @@ fn copies_terminal_plans_transforms_json_and_preserves_sequence_past_open_plans(
     copy(&target2, &open_only, &scratch, &[]).unwrap();
     assert_eq!(scalar_i64(&target2, "SELECT COUNT(*) FROM flight_plans"), 0);
     assert_eq!(scalar_i64(&target2, next_sql), 9);
+}
+
+#[test]
+fn recovers_plan_tower_owner_only_when_authoritative_sessions_agree() {
+    let tmp = TempDir::new("plan-owners");
+    write_tower(tmp.path(), "west", tower_doc("west", "West"));
+    write_tower(tmp.path(), "east", tower_doc("east", "East"));
+    let parsed = towers(tmp.path()).unwrap();
+
+    let legacy = legacy_db();
+    legacy
+        .execute_batch(
+            "INSERT INTO sessions (key, terminal, worktree, omp) VALUES
+             ('west/kestrel-10@t1', 't1', '/wt/1', 'omp-single'),
+             ('west/kestrel-10@t2', 't2', '/wt/2', 'omp-same-tower'),
+             ('west/heron-11@t3', 't3', '/wt/3', 'omp-same-tower'),
+             ('west/kestrel-10@t4', 't4', '/wt/4', 'omp-conflict-two-towers'),
+             ('east/kestrel-10@t5', 't5', '/wt/5', 'omp-conflict-two-towers'),
+             ('west/kestrel-10@t6', 't6', '/wt/6', 'omp-conflict-with-gone'),
+             ('gone/kestrel-10@t7', 't7', '/wt/7', 'omp-conflict-with-gone'),
+             ('gone/kestrel-10@t8', 't8', '/wt/8', 'omp-gone-first'),
+             ('west/kestrel-10@t9', 't9', '/wt/9', 'omp-gone-first'),
+             ('gone/kestrel-10@t10', 't10', '/wt/10', 'omp-gone-only'),
+             ('malformed-no-slash', 't11', '/wt/11', 'omp-malformed');",
+        )
+        .unwrap();
+    let plans = [
+        (1, "omp-single", Some("west")),
+        (2, "omp-same-tower", Some("west")),
+        (3, "omp-conflict-two-towers", None),
+        (4, "omp-conflict-with-gone", None),
+        (5, "omp-gone-first", None),
+        (6, "omp-gone-only", None),
+        (7, "omp-malformed", None),
+        (8, "omp-missing-west-in-text", None),
+    ];
+    for (id, sess, _) in plans {
+        insert_sample_plan(&legacy, id, sess, "complete", 0);
+    }
+
+    let target = target_db();
+    let summary = copy(&target, &legacy, &scratch_db(), &parsed).unwrap();
+    let rows = query_json_rows(
+        &target,
+        "SELECT json_array(id, omp_session_id, tower_id, flight_id, terminal_key) \
+         FROM flight_plans ORDER BY id",
+    );
+    let expected_rows: Vec<Value> = plans
+        .iter()
+        .map(|(id, sess, owner)| json!([id, sess, owner, null, null]))
+        .collect();
+    assert_eq!(rows, expected_rows);
+    let expected_unowned: Vec<UnownedPlan> = plans
+        .iter()
+        .filter(|(_, _, owner)| owner.is_none())
+        .map(|(id, sess, _)| UnownedPlan {
+            id: *id,
+            omp_session_id: (*sess).into(),
+        })
+        .collect();
+    assert_eq!(summary.unowned_plans, expected_unowned);
+}
+
+#[test]
+fn returns_complete_typed_import_and_loss_summary_without_leaking_values() {
+    let tmp = TempDir::new("full-summary");
+    let mut west = west_repo_doc("West", true);
+    west["legacyExtra"] = json!("SECRET_ROOT_VALUE");
+    west["repo"]["repoExtra"] = json!("SECRET_REPO_VALUE");
+    west["controller"]["inboxPane"] = json!("SECRET_PANE_VALUE");
+    west["flights"] = json!([{"id": "kestrel-10"}, {"id": "heron-11"}]);
+    write_tower(tmp.path(), "west", west);
+    write_tower(tmp.path(), "east", tower_doc("east", "East"));
+    let parsed = towers(tmp.path()).unwrap();
+
+    let legacy = legacy_db();
+    legacy
+        .execute_batch(
+            "INSERT INTO controllers (space, watch, logCursor, messageCursor) VALUES
+             ('east', 30, NULL, NULL),
+             ('west', 100000, 12, 3),
+             ('gone-watch', 45, 7, NULL),
+             ('gone-cursor', NULL, NULL, 9);
+             INSERT INTO sessions (key, terminal, worktree, omp) VALUES
+             ('west/kestrel-10@t1', 't1', '/wt/1', 'sess-owned');",
+        )
+        .unwrap();
+    for (id, sess, state, holds) in [
+        (1, "sess-owned", "complete", 0),
+        (2, "sess-unowned", "ended", 1),
+        (3, "sess-held", "held", 2),
+        (4, "sess-active", "active", 0),
+    ] {
+        insert_sample_plan(&legacy, id, sess, state, holds);
+    }
+    let scratch = scratch_db();
+    scratch
+        .execute_batch(
+            "INSERT INTO entries (id, space, text, at, standingRule) VALUES (1, 'west', 'note', 100, 0);",
+        )
+        .unwrap();
+
+    let summary = copy(&target_db(), &legacy, &scratch, &parsed).unwrap();
+    assert_eq!(
+        summary,
+        ImportSummary {
+            imported: ImportedCounts {
+                towers: 2,
+                watches: 2,
+                scratchpad_entries: 1,
+                plans: 2
+            },
+            skipped_plans: vec![
+                SkippedPlan {
+                    id: 3,
+                    omp_session_id: "sess-held".into(),
+                    state: PlanState::Held
+                },
+                SkippedPlan {
+                    id: 4,
+                    omp_session_id: "sess-active".into(),
+                    state: PlanState::Active
+                },
+            ],
+            towers_with_flights: vec![DroppedTowerFlights {
+                tower_id: "west".into(),
+                count: 2
+            }],
+            dropped_cursors: vec![
+                DroppedCursor {
+                    tower_id: "gone-cursor".into(),
+                    log_cursor: None,
+                    message_cursor: Some(9)
+                },
+                DroppedCursor {
+                    tower_id: "gone-watch".into(),
+                    log_cursor: Some(7),
+                    message_cursor: None
+                },
+                DroppedCursor {
+                    tower_id: "west".into(),
+                    log_cursor: Some(12),
+                    message_cursor: Some(3)
+                },
+            ],
+            dropped_unknown_keys: vec![DroppedUnknownKeys {
+                source: "spaces/west/store.json".into(),
+                keys: vec![
+                    "controller.inboxPane".into(),
+                    "legacyExtra".into(),
+                    "repo.repoExtra".into()
+                ],
+            }],
+            adjusted_watches: vec![AdjustedWatch {
+                tower_id: "west".into(),
+                from_seconds: 100_000,
+                to_seconds: 86_400
+            }],
+            skipped_watches: vec![SkippedWatch {
+                tower_id: "gone-watch".into(),
+                watch_seconds: 45
+            }],
+            unowned_plans: vec![UnownedPlan {
+                id: 2,
+                omp_session_id: "sess-unowned".into()
+            }],
+        }
+    );
+    let rendered = serde_json::to_string(&summary).unwrap();
+    for secret in [
+        "SECRET_ROOT_VALUE",
+        "SECRET_REPO_VALUE",
+        "SECRET_PANE_VALUE",
+    ] {
+        assert!(!rendered.contains(secret), "summary leaked {secret}");
+    }
 }
 
 #[test]
