@@ -10,7 +10,24 @@ import type { AirportSession } from "../shared/session.ts";
 import { BUSY_DELIVERY } from "../shared/turns.ts";
 
 export function createMailbox(s: AirportSession) {
-	const { pi, home, self } = s;
+	const { pi, home, self, store } = s;
+	if (store.mode === "server") {
+		let serverSession: ExtensionContext | undefined;
+		return {
+			isOpen: () => serverSession !== undefined,
+			open: (ctx: ExtensionContext): void => {
+				serverSession = ctx;
+				ctx.ui.notify("the airport's mailbox: deliveries is not yet available in server mode", "warning");
+			},
+			switchTo: (ctx: ExtensionContext): void => {
+				serverSession = ctx;
+			},
+			started: (): void => {},
+			close: (): void => {
+				serverSession = undefined;
+			},
+		};
+	}
 	// The mailbox (`deliveries.ts`): the program posts a row for this session and touches its wake file, and the session claims the row, hands it to omp and settles it.
 	// Only an interactive main session has one: a subagent, or an `omp -p` run that inherits the flight's environment, never arms, watches or claims.
 	const wake = wakeFolder(home);

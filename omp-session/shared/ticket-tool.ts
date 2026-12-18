@@ -5,7 +5,6 @@ import * as os from "node:os";
 import { repoFor, repoPath, spawnRun } from "../../core/host/run.ts";
 import { AirportError, type Repo, placeOf, reposOf } from "../../core/store/store.ts";
 import { MAX_LABEL_LENGTH, MAX_LABELS } from "../../core/store/tickets/labels.ts";
-import { mayTake } from "../../core/store/tickets/names.ts";
 import { CLOSE_REASONS, type CloseReason, LABEL_COLOURS, type LabelColour, OPEN_STATES, TicketError, type TicketState } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "./session.ts";
 import { reply, needs } from "./tool-reply.ts";
@@ -66,10 +65,10 @@ const TICKET_NEEDS: Record<"controller" | "flight", Partial<Record<TicketOp, (ke
 const REFUSED_AS: Partial<Record<TicketOp, string>> = { after: "set what a ticket waits for", colour: "recolour a label", under: "put tickets under a parent", ready: "make tickets ready", done: "report tickets done" };
 
 export function registerTicketTool(s: AirportSession): void {
-	const { pi, role, controller, self, value, store, needTower, holderLabeller } = s;
+	const { pi, role, controller, space, self, value, store, needTower, holderLabeller } = s;
 	/** A flight writes only on tickets of its own place. */
-	const inOwnPlace = (id: number): void => {
-		if (store().get(id).repo !== value("AIRPORT_REPO")) throw new AirportError(`ticket #${id} is in another place`);
+	const inOwnPlace = async (id: number): Promise<void> => {
+		if ((await store.getTicket(space, id)).repo !== value("AIRPORT_REPO")) throw new AirportError(`ticket #${id} is in another place`);
 	};
 	const ticketOp = async (params: TicketParams, cwd: string): Promise<string> => {
 		const { op, ticket = 0, title = "", text = "", state, pull, branch, as, repo, parent, after = [], labels = [], label = "", colour } = params;
@@ -84,7 +83,7 @@ export function registerTicketTool(s: AirportSession): void {
 		}
 		// The controller's `read` needs no tower; `list` and `file` are about its own tower's places; `ready`, `note` and
 		// `close` take any ticket by number (also one filed in a place that has no flight yet).
-		const own = controller && op !== "read" ? needTower() : undefined;
+		const own = controller && op !== "read" ? await needTower() : undefined;
 		let named: Repo | undefined;
 		if (own && repo && (op === "list" || op === "file")) {
 			named = await repoFor(repoPath(repo, own.folder, os.homedir()), spawnRun, os.homedir());
@@ -93,11 +92,11 @@ export function registerTicketTool(s: AirportSession): void {
 		const now = Date.now();
 		switch (op) {
 			case "list": {
-				const repos = own ? (named ? [named] : reposOf(own, store().placesFiledBy(self))).map(found => found.key) : [value("AIRPORT_REPO")];
-				const found = store().list(repos, state ? [state] : OPEN_STATES);
-				const inUse = store().labelsInUse(repos);
+				const repos = own ? (named ? [named] : reposOf(own, await store.placesFiledBy(space, self))).map(found => found.key) : [value("AIRPORT_REPO")];
+				const found = await store.listTickets(space, repos, state ? [state] : OPEN_STATES);
+				const inUse = await store.labelsInUse(space, repos);
 				if (found.length === 0 && inUse.length === 0) return "No tickets.";
-				const holder = holderLabeller();
+				const holder = await holderLabeller();
 				const lines = own
 					? repos.flatMap(key => {
 							const group = found.filter(item => item.repo === key);
@@ -111,55 +110,55 @@ export function registerTicketTool(s: AirportSession): void {
 				].join("\n");
 			}
 			case "read":
-				return ticketText(store().get(ticket), self, holderLabeller());
+				return ticketText(await store.getTicket(space, ticket), self, await holderLabeller());
 			case "file": {
 				const target: Pick<Repo, "key" | "label"> = own ? (named ?? placeOf(own)) : { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
-				const filed = store().file({ repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels }, now);
-				const shown = store().get(filed.id);
+				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels }, now);
+				const shown = await store.getTicket(space, filed.id);
 				// A label is agents' text, shown only below `list`'s and `read`'s marking line: the reply counts them.
 				return `filed #${filed.id}${filed.parent === undefined ? "" : ` under #${filed.parent}`}${shown.after.length === 0 ? "" : `, waiting for ${shown.after.map(ref => `#${ref.id}`).join(", ")}`}${shown.labels.length === 0 ? "" : `, with ${shown.labels.length} label${shown.labels.length === 1 ? "" : "s"}`}${own ? "" : ": the controller decides when it is ready"}`;
 			}
 			case "claim": {
-				inOwnPlace(ticket);
+				await inOwnPlace(ticket);
 				// Another session's ticket is taken from a session of this flight, from a closed flight's, or when the controller's newest hand-over names this session (the store checks that).
-				const claimed = store().claim(ticket, self, now, other => mayTake(self, other, needTower().flights.map(found => found.id)));
+				const claimed = await store.claimTicket(space, ticket, self, now, text || undefined);
 				return `claimed #${claimed.id}`;
 			}
 			case "note":
 			case "done":
 			case "release": {
-				if (own) return `noted on #${store().note(ticket, self, text, now).ticket}`;
+				if (own) return `noted on #${(await store.noteTicket(space, ticket, self, text, now)).ticket}`;
 				// The pilot may name the branch its work is on; else it is the branch of the folder the session runs in.
 				const given = branch?.trim();
 				if (given !== undefined && !/^[^\p{Cc}\u2028\u2029]{1,200}$/u.test(given)) throw new AirportError("branch must be one line of 1 to 200 characters");
 				const head = given ? undefined : await spawnRun(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"]);
 				const where = given || (head?.code === 0 ? head.stdout.trim() : undefined);
-				if (op === "done") return `done: ${store().done(ids, self, text, { pull, branch: where }, now).map(item => `#${item.id}`).join(", ")}`;
-				if (op === "release") return `released #${store().letGo(ticket, self, text, where, now, !!given).id}: it is back in the queue`;
-				return `noted on #${store().note(ticket, self, text, now, where, !!given).ticket}`;
+				if (op === "done") return `done: ${(await store.doneTickets(space, ids, self, text, { pull, branch: where }, now)).map(item => `#${item.id}`).join(", ")}`;
+				if (op === "release") return `released #${(await store.releaseTicket(space, ticket, self, text, where, now, !!given)).id}: it is back in the queue`;
+				return `noted on #${(await store.noteTicket(space, ticket, self, text, now, where, !!given)).ticket}`;
 			}
 			case "ready": {
-				const ordered = store().ready(store().get(ids[0]).repo, ids, self, now);
+				const ordered = await store.readyTickets(space, (await store.getTicket(space, ids[0])).repo, ids, self, now, text || undefined);
 				return `ready, in this order: ${ordered.map(item => `#${item.id}`).join(", ")}`;
 			}
 			case "under": {
-				const moved = store().under(ids, parent ?? null, now).map(item => `#${item.id}`);
+				const moved = (await store.underTickets(space, ids, parent ?? null, now)).map(item => `#${item.id}`);
 				const many = moved.length > 1;
 				return `${moved.join(", ")} ${parent === undefined ? (many ? "have" : "has") + " no parent now" : `${many ? "are" : "is"} under #${parent}`}`;
 			}
 			case "after": {
-				const waits = store().after(ticket, after, now);
+				const waits = await store.afterTicket(space, ticket, after, now);
 				return `#${ticket} ${waits.length === 0 ? "waits for no ticket now" : `waits for ${waits.map(ref => `#${ref.id}`).join(", ")}`}`;
 			}
 			case "label": {
-				if (!own) inOwnPlace(ticket);
-				const given = store().label(ticket, labels, now);
+				if (!own) await inOwnPlace(ticket);
+				const given = await store.labelTicket(space, ticket, labels, now);
 				return `#${ticket} ${given.length === 0 ? "has no labels now" : `has ${given.length} label${given.length === 1 ? "" : "s"} now: \`ticket read\` shows them`}`;
 			}
 			case "colour":
-				return `the label is ${store().colour(label, colour!).colour} now`;
+				return `the label is ${(await store.colourLabel(space, label, colour!)).colour} now`;
 			case "close":
-				return `closed #${store().closeTicket(ticket, self, as!, now).id} as ${as}`;
+				return `closed #${(await store.closeTicket(space, ticket, self, as!, now, text || undefined)).id} as ${as}`;
 		}
 	};
 

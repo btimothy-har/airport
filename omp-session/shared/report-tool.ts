@@ -6,12 +6,12 @@ import * as os from "node:os";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
 import { spawnRun } from "../../core/host/run.ts";
-import { type Tower, AirportError, load, paths, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError, reposOf } from "../../core/store/store.ts";
 import { sessionName } from "../../core/store/tickets/names.ts";
 import { OPEN_STATES } from "../../core/store/tickets/types.ts";
 import type { Known } from "../reporter/publish.ts";
 import { type RawReport, REPORT_REPO } from "../reporter/reporter.ts";
-import { type AirportSession, reportsOff } from "./session.ts";
+import { type AirportSession } from "./session.ts";
 import { type ToolResult, reply, needs } from "./tool-reply.ts";
 import { fileReport } from "./report-filing.ts";
 
@@ -50,14 +50,18 @@ export function registerReportTool(s: AirportSession): void {
 			// Without a readable tower a controller still knows the places it filed into. A flight knows its own place and, since
 			// flights of other places message it, every place of its tower.
 			const own = { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
-			const places = controller ? (tower ? reposOf(tower, store().placesFiledBy(self)) : store().placesFiledBy(self)) : [own, ...(tower ? reposOf(tower) : [])];
+			const places = controller ? (tower ? reposOf(tower, await store.placesFiledBy(space, self)) : await store.placesFiledBy(space, self)) : [own, ...(tower ? reposOf(tower) : [])];
 			labels.push(...places.map(place => place.label));
-			titles.push(...store().list(places.map(place => place.key), [...OPEN_STATES, "closed"]).map(found => found.title));
-			// `flight status` shows each flight's omp session id.
-			for (const flight of tower?.flights ?? []) sessions.push(store().sessionRow(sessionName(space, flight.id, flight.terminal))?.omp ?? "");
+			titles.push(...(await store.listTickets(space, places.map(place => place.key), [...OPEN_STATES, "closed"])).map(found => found.title));
 		} catch (error) {
 			// A report may be about the ticket file itself (a newer version, not a database, a missing folder); the scrub then goes
-			// without its titles and session ids. A fault of the code itself is not that.
+			// without its titles. A fault of the code itself is not that.
+			if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+		}
+		try {
+			// `flight status` shows each flight's omp session id.
+			for (const flight of tower?.flights ?? []) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
+		} catch (error) {
 			if (error instanceof TypeError || error instanceof ReferenceError) throw error;
 		}
 		const users = [os.userInfo().username, value("USER")];
@@ -112,12 +116,12 @@ export function registerReportTool(s: AirportSession): void {
 		needs("report", { title, happened, expected, evidence }, ["title", "happened", "expected", "evidence"]);
 		if (title.includes("\n") || title.length > 120) throw new AirportError("report needs a title of one line, up to 120 characters");
 		if ([happened, expected, evidence].some(text => text.length > 4000)) throw new AirportError("report takes up to 4000 characters in each of happened, expected and evidence");
-		if (reportsOff(home, space)) throw new AirportError(`reporting is turned off here. ${INSTEAD[role]}`);
+		if (await store.reportsOff(space)) throw new AirportError(`reporting is turned off here. ${INSTEAD[role]}`);
 		if (s.reports >= REPORTS_PER_SESSION) throw new AirportError(`this session has made its ${REPORTS_PER_SESSION} reports: ${controller ? "tell the user about any further problem" : `put any further problem ${FLIGHT_INSTEAD}`} instead`);
 		s.reports++;
 		let tower: Tower | undefined;
 		try {
-			tower = load(paths(home, space));
+			tower = await store.loadTower(space);
 		} catch (error) {
 			// A report may be about the unreadable store itself.
 			if (!(error instanceof AirportError)) throw error;
@@ -133,7 +137,7 @@ export function registerReportTool(s: AirportSession): void {
 			`- Airport: ${buildText(started)}${moved ? `, ${buildText(installed)} installed` : ""}`,
 		];
 		const known = await knownOf(tower, ctx.cwd, ctx.sessionManager.getSessionId());
-		const run = reporting.then(() => fileReport({ title, happened, expected, evidence }, known, facts, INSTEAD[role], signal, () => reportsOff(home, space)));
+		const run = reporting.then(() => fileReport({ title, happened, expected, evidence }, known, facts, INSTEAD[role], signal, () => store.reportsOff(space)));
 		// The caller gets `run`'s own outcome; the chain only waits for it to settle.
 		reporting = run.catch(() => undefined);
 		return run;

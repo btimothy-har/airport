@@ -4,7 +4,6 @@
  * block quotes a rule's words and changes nothing about the controller's role, the view only shows and scrolls.
  */
 import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
 import { entryBody, entryEvidence, entryHead, fit, promptLines, scratchpadSummary, stamp, writer } from "../../core/format/text.ts";
 import type { Entry } from "../../core/store/scratchpad.ts";
 
@@ -53,8 +52,14 @@ export interface ViewKeys {
 	is(data: string, id: ViewKeyId): boolean;
 }
 
+/** Decodes raw terminal input into key events; dynamic import because `@oh-my-pi/pi-tui` is installed only inside omp and the test container, not on the host runner that executes server tests. */
+const decodeInput = await import("@oh-my-pi/pi-tui/driver/input/decoder")
+	.then(m => m.decodeInput)
+	.catch(() => undefined);
+
 /** A view's keys from omp's `keybindings`, which match decoded key events: a rows view is handed the raw input, so it is decoded first. */
 export function viewKeys<Id extends string>(keybindings: { matches(event: KeyEvent, id: Id): boolean }): { is(data: string, id: Id): boolean } {
+	if (!decodeInput) throw new Error("@oh-my-pi/pi-tui/driver/input/decoder is not available");
 	return { is: (data, id) => decodeInput(data).some(event => event.type === "key" && keybindings.matches(event.key, id)) };
 }
 

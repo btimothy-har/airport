@@ -7,11 +7,13 @@ import { expect } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
+import { type AirportClient, createClient } from "../client/index.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { ACCEPT_MS, DELIVERY_FILE, type Deliveries, LINGER_MS, openDeliveries, WATCH_RETRY_MS } from "../core/store/deliveries.ts";
 import { type Tower, paths, type Repo, update as updateStore } from "../core/store/store.ts";
 import { git } from "./world.ts";
 import { controllerTemplate } from "./templates.ts";
+import { mintTokenFile, mkHome, type RunningServer, startServer } from "./server.ts";
 import { openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../core/store/scratchpad.ts";
 import { openTickets } from "../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../core/store/tickets/schema.ts";
@@ -55,7 +57,7 @@ export const TOWER: Tower = { version: 2, space: SPACE, label: "alpha", folder: 
 export const CONTROLLER_ENV = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE };
 export const FLIGHT_ENV = { AIRPORT_ROLE: "flight", AIRPORT_SPACE: SPACE, AIRPORT_FLIGHT: "a", AIRPORT_REPO: ALPHA.key, AIRPORT_REPO_LABEL: ALPHA.label, AIRPORT_MAIN: ALPHA.main, HC_TERMINAL_ID: "t7" };
 export const ROLE_VARS = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", "HC_TERMINAL_ID"];
-const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "OMPCODE", "HOME", "PATH", "HC_PROBE"];
+const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
 export const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
 export const TICKET_OPS = ["list", "read", "file", "claim", "note", "done", "release", "ready", "close", "under", "after", "label", "colour"];
 export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch"];
@@ -189,8 +191,10 @@ console.log(JSON.stringify(answers));
 export type Handler = (event: object, ctx: Ctx) => unknown;
 /** The theme `ctx.ui.custom` hands a view: no styling, so a row reads as its text. */
 const FAKE_THEME = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-/** omp's real default keybindings; the views are fed raw input, as omp feeds a rows view, and match it through omp's decoder. */
-const KEYBINDINGS = KeybindingsManager.inMemory();
+/** omp's real default keybindings; dynamic import because `@oh-my-pi/pi-coding-agent` is installed only inside the omp container, not on the host runner that executes server tests. */
+const KEYBINDINGS = await import("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings")
+	.then(m => m.KeybindingsManager.inMemory())
+	.catch(() => ({ matches: () => false }));
 export interface Timer { run: () => unknown; ms: number; cleared: boolean }
 export interface Ctx { agent: { kind: "main" | "sub" }; mode: string; cwd: string; hasUI: boolean; sessionManager: { getSessionId: () => string; getHeader: () => { titleSource?: "auto" | "user" }; getEntries: () => object[] }; ui: { setStatus: (key: string, text: string | undefined) => void; notify: (message: string, type?: string) => void; custom: (factory: (tui: object, theme: object, keybindings: object, done: () => void) => Component, options: object) => Promise<void> }; isIdle: () => boolean; setInterval: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; setTimeout: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; clearTimer: (timer: Timer) => void }
 /** What `ctx.ui.custom` mounts: a view that renders rows and takes keys. */
@@ -212,10 +216,24 @@ interface Call { args: string[]; stdin: string; env: Record<string, string> }
 interface Reporter { args: string[]; env: string[]; cwd: string; report: { title: string; happened: string; expected: string; evidence: string } }
 export interface FlightStatus { id: string; title?: string; terminal: string; session: string; condition?: string; planHolds?: number }
 
+export interface BootServerOptions {
+	/** An already-running test server (from `testing/server.ts`), or omit to start a fresh one on a temp home. */
+	running?: RunningServer;
+	/** Pass `AIRPORT_SERVER_URL` directly instead of `AIRPORT_SERVER_URL_FILE` when true. */
+	directUrl?: boolean;
+	/** Token file to pass as `AIRPORT_TOKEN_FILE`; omitted mints a role-matching token, `null` leaves `AIRPORT_TOKEN_FILE` unset. */
+	tokenFile?: string | null;
+	/** Whether to create the default tower on the server. Defaults to `true` when starting a fresh server and `tower !== false`. */
+	createTower?: boolean;
+	/** Initial `reports_enabled` for the created tower. Defaults to `true`. */
+	reportsEnabled?: boolean;
+}
+
 export interface Rig {
 	dir: string;
 	home: string;
 	userHome: string;
+	server?: { running: RunningServer; admin: AirportClient; tokenFile?: string };
 	tools: Tool[];
 	handlers: Map<string, Handler[]>;
 	timers: Timer[];
@@ -298,8 +316,11 @@ export function closeRigs(): void {
 	for (const rig of open.splice(0).reverse()) rig.close();
 }
 
-/** Loads a fresh copy of the extension with `env` set; a variable given as `undefined` is unset. `AIRPORT_HOME` is the rig's own unless `env` names one. `before` runs on the state folder, which holds the `reports` file, before the extension loads. */
-export async function boot(env: Record<string, string | undefined>, { tower = true, before }: { tower?: boolean; before?: (home: string) => void } = {}): Promise<Rig> {
+/** Loads a fresh copy of the extension with `env` set; a variable given as `undefined` is unset. `AIRPORT_HOME` is the rig's own unless `env` names one. `before` runs on the state folder, which holds the `reports` file, before the extension loads. With `server`, boots in server mode against a real Rust server on a temporary home (`afterEach(cleanupTestServers)` stops it). */
+export async function boot(
+	env: Record<string, string | undefined>,
+	{ tower = true, before, server }: { tower?: boolean; before?: (home: string) => void; server?: boolean | BootServerOptions } = {},
+): Promise<Rig> {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-omp-")));
 	const [home, userHome, bin] = ["home", "user", "bin"].map(name => path.join(dir, name));
 	for (const folder of [home, userHome, bin, path.join(dir, "calls")]) fs.mkdirSync(folder);
@@ -309,6 +330,14 @@ export async function boot(env: Record<string, string | undefined>, { tower = tr
 	for (const [folder, file] of [
 		["shared", "extension.ts"],
 		["shared", "session.ts"],
+		["shared", "store.ts"],
+		["shared/server", "index.ts"],
+		["shared/server", "towers.ts"],
+		["shared/server", "plans.ts"],
+		["shared/server", "scratchpad.ts"],
+		["shared/server", "deliveries.ts"],
+		["shared/server", "tickets.ts"],
+		["shared/server", "news.ts"],
 		["shared", "lifecycle.ts"],
 		["shared", "airport-process.ts"],
 		["shared", "tool-reply.ts"],
@@ -342,7 +371,10 @@ export async function boot(env: Record<string, string | undefined>, { tower = tr
 	// The extension reads the install's version file in the folder above its own.
 	fs.writeFileSync(path.join(dir, "version"), STARTED);
 	for (const folder of ["format", "host"]) fs.symlinkSync(path.join(SOURCE, "core", folder), path.join(dir, "core", folder));
-	fs.symlinkSync(path.join(SOURCE, "core", "store", "store.ts"), path.join(dir, "core", "store", "store.ts"));
+	for (const file of ["store.ts", "server-map.ts", "plan-store.ts", "plans.ts"]) {
+		fs.symlinkSync(path.join(SOURCE, "core", "store", file), path.join(dir, "core", "store", file));
+	}
+	fs.symlinkSync(path.join(SOURCE, "client"), path.join(dir, "client"));
 	fs.symlinkSync(path.join(SOURCE, "program"), path.join(dir, "program"));
 	fs.mkdirSync(path.join(dir, "core", "store", "tickets"));
 	for (const file of fs.readdirSync(path.join(SOURCE, "core", "store", "tickets")).filter(name => name !== "open.ts" && !name.endsWith(".test.ts"))) fs.symlinkSync(path.join(SOURCE, "core", "store", "tickets", file), path.join(dir, "core", "store", "tickets", file));
@@ -350,16 +382,65 @@ export async function boot(env: Record<string, string | undefined>, { tower = tr
 	fs.writeFileSync(path.join(dir, "airport"), FAKE_AIRPORT, { mode: 0o755 });
 	for (const [name, body] of [["git", fakeGit], ["omp", FAKE_OMP], ["hc", FORBIDDEN], ["herdr-app", FORBIDDEN], ["gh", FAKE_GH]]) fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
 
+	let serverHandle: Rig["server"];
+	const serverVars: Record<string, string | undefined> = {};
+	if (server) {
+		const opts: BootServerOptions = server === true ? {} : server;
+		const running = opts.running ?? (await startServer(mkHome()));
+		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
+		const space = env.AIRPORT_SPACE ?? SPACE;
+		const shouldCreate = opts.createTower ?? (opts.running === undefined && tower);
+		if (shouldCreate) {
+			await admin.agents.createTower({
+				id: space,
+				place_key: ALPHA.key,
+				place_path: ALPHA.main,
+				repo_label: ALPHA.label,
+			});
+			await admin.agents.updateTower(space, {
+				label: TOWER.label,
+				folder: ALPHA.main,
+				space_folder: ALPHA.main,
+				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+				reports_enabled: opts.reportsEnabled ?? true,
+			});
+		}
+		let tokenFile: string | undefined;
+		if (opts.tokenFile === null) {
+			tokenFile = undefined;
+		} else if (opts.tokenFile !== undefined) {
+			tokenFile = opts.tokenFile;
+		} else if (env.AIRPORT_ROLE === "flight") {
+			const minted = await mintTokenFile(running, {
+				role: "pilot",
+				tower_id: space,
+				flight_id: env.AIRPORT_FLIGHT ?? "a",
+				terminal_key: env.HC_TERMINAL_ID ?? "t7",
+			});
+			tokenFile = minted.tokenFile;
+		} else {
+			const minted = await mintTokenFile(running, {
+				role: "controller",
+				tower_id: space,
+				terminal_key: env.HC_TERMINAL_ID ?? "t1",
+			});
+			tokenFile = minted.tokenFile;
+		}
+		if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
+		else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
+		if (tokenFile) serverVars[TOKEN_FILE_ENV] = tokenFile;
+		serverHandle = { running, admin, tokenFile };
+	}
+
 	const file = path.join(home, TICKET_FILE);
 	const hooks: Hooks = { calls: [], override: {} };
 	ticketHooks.set(file, hooks);
 	const saved = ENV_NAMES.map(name => [name, process.env[name]] as const);
-	const vars: Record<string, string | undefined> = { AIRPORT_HOME: home, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, OMPCODE: "1", ...env };
+	const vars: Record<string, string | undefined> = { AIRPORT_HOME: home, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, OMPCODE: "1", ...serverVars, ...env };
 	for (const name of ENV_NAMES) {
 		if (vars[name] === undefined) delete process.env[name];
 		else process.env[name] = vars[name];
 	}
-
 	let own: Tickets | undefined;
 	let ownPad: Scratchpad | undefined;
 	let ownDeliveries: Deliveries | undefined;
@@ -378,6 +459,7 @@ export async function boot(env: Record<string, string | undefined>, { tower = tr
 		dir,
 		home,
 		userHome,
+		...(serverHandle ? { server: serverHandle } : {}),
 		tools: [],
 		handlers,
 		timers,
@@ -532,7 +614,7 @@ export async function boot(env: Record<string, string | undefined>, { tower = tr
 	// Reporting is off unless a `reports` file turns it on: the rig opts in, as most tests are about the report tool; a test's `before` may remove it.
 	fs.writeFileSync(path.join(home, "reports"), "");
 	before?.(home);
-	if (tower && vars.AIRPORT_ROLE === "controller" && vars.AIRPORT_SPACE === SPACE) rig.tower({});
+	if (!server && tower && vars.AIRPORT_ROLE === "controller" && vars.AIRPORT_SPACE === SPACE) rig.tower({});
 
 	const pi = {
 		zod: OPAQUE_ZOD,

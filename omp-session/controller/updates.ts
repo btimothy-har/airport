@@ -1,7 +1,7 @@
 /**
  * What `flight updates` tells the controller: the news and conditions a flight's status and the store hold unread, worded, and how many of them one answer shows.
  */
-import { AirportError, type Condition, load, paths, reposOf, type StatusJson } from "../../core/store/store.ts";
+import { AirportError, type Condition, reposOf, type StatusJson } from "../../core/store/store.ts";
 import { since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
 import { flightOfSession, sessionPrefix, terminalOfSession, WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
@@ -80,16 +80,16 @@ export const readStatus = async (signal?: AbortSignal, withText = false, limitMs
  * The unread updates in this status and the store now: the news above the cursor, then the conditions shown but not in `read`, the marks taken before the status
  * was asked for. A known flight with no condition loses its mark, only the one taken before: a mark a pull wrote since stays. Without a status, no condition counts.
  */
-export const unreadIn = (s: AirportSession, status: StatusJson | undefined, read: Map<string, string>): Unread => {
-	const { home, space, self, store } = s;
+export const unreadIn = async (s: AirportSession, status: StatusJson | undefined, read: Map<string, string>): Promise<Unread> => {
+	const { space, self, store } = s;
 	let repos: string[] = [];
 	if (status) repos = status.repos.map(found => found.key);
 	else {
 		// The places the status would list, as `list` takes them: without them the news of a place no earlier status named are left out, and then marked read.
-		const tower = load(paths(home, space));
-		if (tower) repos = reposOf(tower, store().placesFiledBy(self)).map(found => found.key);
+		const tower = await store.loadTower(space);
+		if (tower) repos = reposOf(tower, await store.placesFiledBy(space, self)).map(found => found.key);
 	}
-	const heard = store().news(space, repos);
+	const heard = await store.news(space, repos);
 	const flights = status?.flights ?? [];
 	const titles = new Map(flights.map(flight => [flight.id, flight.title]));
 	const terminals = new Map(flights.map(flight => [flight.id, flight.terminal]));
@@ -123,19 +123,19 @@ export const unreadIn = (s: AirportSession, status: StatusJson | undefined, read
 			if (read.get(key) !== shown) conditions.set(key, shown);
 		}
 	}
-	if (cleared.size > 0) store().forgetConditions(space, cleared);
+	if (cleared.size > 0) await store.forgetConditions(space, cleared);
 	return { news, messages, cursor: heard.cursor, conditions };
 };
 
 export async function updatesAnswer(s: AirportSession, signal: AbortSignal | undefined): Promise<string> {
 	const { space, store } = s;
-	const read = store().readConditions(space);
+	const read = await store.readConditions(space);
 	const json = await readStatus(signal, true);
 	// An aborted call kills the program: no status, and nothing of this answer reaches the controller, so nothing is marked read.
 	if (signal?.aborted) throw new AirportError("the call was stopped: nothing was marked read");
 	// The conditions are marked read only when the status text that shows them is in the answer: one run gives both, so what is marked is what is shown.
 	const listing = json?.text;
-	const unread = unreadIn(s, listing === undefined ? undefined : json, read);
+	const unread = await unreadIn(s, listing === undefined ? undefined : json, read);
 	const now = Date.now();
 	// A condition the status shows unread is an update of its own, named by its flight's id and condition, and says what it asks.
 	const conditions = [...unread.conditions].map(([key, shown]) => conditionLine(key, shown));
@@ -165,7 +165,7 @@ export async function updatesAnswer(s: AirportSession, signal: AbortSignal | und
 		log: news.length === unread.news.length ? unread.cursor.log : unread.news[news.length].id - 1,
 		messages: messages.length === unread.messages.length ? unread.cursor.messages : (messages.at(-1)?.id ?? 0),
 	};
-	store().markRead(space, cursor, unread.conditions);
+	await store.markRead(space, cursor, unread.conditions);
 	// The heading counts as the count line does: the conditions with the log lines and messages.
 	const shown = conditions.length + news.length + messages.length;
 	const left = unread.news.length + unread.messages.length - news.length - messages.length;

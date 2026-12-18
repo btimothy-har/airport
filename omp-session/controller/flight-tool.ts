@@ -30,10 +30,10 @@ export function registerFlightTool(s: AirportSession, startPoll: Look["startPoll
 	const flightOp = async (params: FlightParams, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<string> => {
 		const { op, flight = "", title = "", charter = "", repo, effort, ticket = 0, text = "", seconds = 0, limit } = params;
 		needs(op, params, FLIGHT_NEEDS[op]);
-		needTower();
+		await needTower();
 		if (op === "watch") {
 			if (seconds !== 0 && !(Number.isInteger(seconds) && seconds >= 5 && seconds <= 86400)) throw new AirportError("watch needs 0 or 5 to 86400 seconds");
-			store().setWatch(space, seconds);
+			await store.setWatch(space, seconds);
 			startPoll(ctx, seconds);
 			return seconds > 0 ? `watching every ${seconds} s` : "the watch is off";
 		}
