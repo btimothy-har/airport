@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -43,15 +43,58 @@ async function world() {
 	return { root, home, place, peer, ctx, repo, copy: () => makeCopy(ctx, repo, "a") };
 }
 
-test("a copy is made under the airport's root, on its own branch, cut from the origin tip as just fetched", async () => {
+test("a copy is cut from the origin tip as just fetched", async () => {
 	const w = await world();
 	const pushed = commit(w.peer, "b.txt", "two");
 	git(w.peer, "push", "-q", "origin", "main");
 
 	const copy = await w.copy();
 
-	expect(copy).toEqual({ path: `${w.home}/.airport/wt/alpha/20261208-144223`, branch: "wt/20261208-144223", base: "refs/remotes/origin/main" });
+	expect(copy.base).toBe("refs/remotes/origin/main");
 	expect(git(copy.path, "rev-parse", "HEAD")).toBe(pushed);
+});
+
+test("seven concurrent copies at the same second all succeed with distinct local-time UUIDv4 directories and checked-out branches", async () => {
+	const w = await world();
+
+	const settled = await Promise.allSettled(Array.from({ length: 7 }, (_, i) => makeCopy(w.ctx, w.repo, `f${i}`)));
+
+	expect(settled.flatMap(result => result.status === "rejected" ? [String(result.reason)] : [])).toEqual([]);
+	const copies = settled.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+	expect(new Set(copies.map(copy => copy.path)).size).toBe(7);
+	expect(new Set(copies.map(copy => copy.branch)).size).toBe(7);
+	for (const copy of copies) {
+		const name = path.basename(copy.path);
+		expect(name).toMatch(/^20261208-144223-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+		expect(copy.path).toBe(path.join(w.home, ".airport", "wt", "alpha", name));
+		expect(copy.branch).toBe(`wt/${name}`);
+		expect(git(copy.path, "symbolic-ref", "--short", "HEAD")).toBe(copy.branch);
+	}
+});
+
+test.each<[string, (dir: string, place: string, name: string) => void]>([
+	["a folder", (dir, _, name) => fs.mkdirSync(path.join(dir, name))],
+	["a sibling patch", (dir, _, name) => fs.writeFileSync(path.join(dir, `${name}.patch`), "x")],
+	["a branch", (_, place, name) => { git(place, "branch", `wt/${name}`); }],
+])("an occupied candidate name (%s) is skipped by resampling the suffix at the same timestamp", async (_kind, occupy) => {
+	const w = await world();
+	const takenUuid = "11111111-1111-4111-8111-111111111111";
+	const freeUuid = "22222222-2222-4222-8222-222222222222";
+	const taken = `20261208-144223-${takenUuid}`;
+	const free = `20261208-144223-${freeUuid}`;
+	const dir = path.join(w.home, ".airport", "wt", "alpha");
+	fs.mkdirSync(dir, { recursive: true });
+	occupy(dir, w.place, taken);
+	const before = fs.readdirSync(dir);
+	const spy = spyOn(globalThis.crypto, "randomUUID").mockReturnValueOnce(takenUuid).mockReturnValueOnce(freeUuid);
+	try {
+		const copy = await w.copy();
+
+		expect(copy.path).toBe(path.join(dir, free));
+		expect(fs.readdirSync(dir).sort()).toEqual([...before, free].sort());
+	} finally {
+		spy.mockRestore();
+	}
 });
 
 test("closing a copy with nothing uncommitted removes it and leaves no patch, and its branch stays", async () => {
