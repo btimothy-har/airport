@@ -35,30 +35,35 @@ function aliasCopy(copyDir: string, stateDir: string): void {
 }
 
 function archiveSummary(kind: "empty" | "normal") {
-	const base = {
-		imported: { towers: 0, watches: 0, scratchpad_entries: 0, plans: 0 },
-		skipped_plans: [] as { id: number; omp_session_id: string; state: string }[],
-		towers_with_flights: [] as string[],
-		dropped_cursors: [] as string[],
-		dropped_unknown_keys: [] as string[],
-		adjusted_watches: [] as { tower_id: string; from_seconds: number; to_seconds: number }[],
-		skipped_watches: [] as { tower_id: string; watch_seconds: number }[],
-		unowned_plans: [] as { id: number; omp_session_id: string }[],
-		malformed_watches: [] as unknown[],
-		skipped_tower_directories: [] as unknown[],
-		pending_handover_tickets: [] as number[],
-	};
-	if (kind === "empty") return base;
+	if (kind === "empty") {
+		return {
+			imported: { towers: 0, watches: 0, scratchpad_entries: 0, plans: 0 },
+			skipped_plans: [],
+			towers_with_flights: [],
+			dropped_cursors: [],
+			dropped_unknown_keys: [],
+			adjusted_watches: [],
+			skipped_watches: [],
+			unowned_plans: [],
+			malformed_watches: [],
+			skipped_tower_directories: [],
+			pending_handover_tickets: [],
+		};
+	}
 	return {
-		...base,
 		imported: { towers: 2, watches: 2, scratchpad_entries: 2, plans: 2 },
 		skipped_plans: [
 			{ id: 3, omp_session_id: "sess-active", state: "active" },
 			{ id: 4, omp_session_id: "sess-held", state: "held" },
 		],
+		towers_with_flights: [],
+		dropped_cursors: [],
+		dropped_unknown_keys: [],
 		adjusted_watches: [{ tower_id: "east", from_seconds: 100000, to_seconds: 86400 }],
 		skipped_watches: [{ tower_id: "ghost", watch_seconds: 60 }],
 		unowned_plans: [{ id: 2, omp_session_id: "sess-ended" }],
+		malformed_watches: [],
+		skipped_tower_directories: [],
 		pending_handover_tickets: [3],
 	};
 }

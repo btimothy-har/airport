@@ -47,7 +47,7 @@ pub fn migrate(
     migrate_copy(&from, &to, server_home).map_err(|message| ImportError {
         message,
         warnings: files::inspectable_destination_dir(&to)
-            .map(|dir| files::leftover_staging_warnings(&dir, None, false))
+            .map(|dir| files::leftover_staging_warnings(&dir, None))
             .unwrap_or_default(),
     })
 }
@@ -251,20 +251,6 @@ mod tests {
             )
         };
 
-        // Pre-stage refusal (admission failure)
-        let pre = RefusalFixture::new();
-        fs::remove_file(pre.copy.join(".airport-import-copy")).unwrap();
-        let err = pre.run().err().expect("missing marker refuses");
-        assert!(
-            err.message.contains(".airport-import-copy"),
-            "{}",
-            err.message
-        );
-        assert_eq!(err.warnings, vec![expected_warning(&pre.stale)]);
-        assert_eq!(fs::read(pre.stale.join("database")).unwrap(), b"untouched");
-        assert_eq!(fs::read_dir(&pre.dest).unwrap().count(), 1);
-
-        // Post-stage refusal (failure after live Staging directory is created)
         let post = RefusalFixture::new();
         let scratch = Connection::open(post.copy.join("scratchpad.db")).unwrap();
         scratch

@@ -341,11 +341,7 @@ impl Staging {
                 "destination published; could not sync destination directory: {e}"
             ));
         }
-        warnings.extend(leftover_staging_warnings(
-            target_dir,
-            Some(&staging_dir),
-            true,
-        ));
+        warnings.extend(leftover_staging_warnings(target_dir, Some(&staging_dir)));
         Ok(warnings)
     }
 
@@ -357,11 +353,7 @@ impl Staging {
     }
 }
 
-pub(super) fn leftover_staging_warnings(
-    target_dir: &Path,
-    own_dir: Option<&Path>,
-    published: bool,
-) -> Vec<String> {
+pub(super) fn leftover_staging_warnings(target_dir: &Path, own_dir: Option<&Path>) -> Vec<String> {
     match leftover_staging_dirs(target_dir, own_dir) {
         Ok(leftovers) => leftovers
             .into_iter()
@@ -372,16 +364,7 @@ pub(super) fn leftover_staging_warnings(
                 )
             })
             .collect(),
-        Err(e) => {
-            let prefix = if published {
-                "destination published; "
-            } else {
-                ""
-            };
-            vec![format!(
-                "{prefix}could not inspect destination directory for leftover staging directories: {e}"
-            )]
-        }
+        Err(e) => vec![format!("could not inspect destination directory for leftover staging directories: {e}")],
     }
 }
 
@@ -881,6 +864,20 @@ mod tests {
         );
         assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
         assert!(staging_dir.exists());
+    }
+
+    #[test]
+    fn staging_scan_failure_does_not_claim_publication() {
+        let f = Fixture::new();
+        let missing = f.root.join("missing-output");
+        let warnings = leftover_staging_warnings(&missing, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].starts_with(
+                "could not inspect destination directory for leftover staging directories: "
+            ),
+            "{warnings:?}"
+        );
     }
 
     #[test]
