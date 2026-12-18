@@ -669,6 +669,9 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 		const w = await setupWorld();
 		const p1 = await mkTicket(w.url, w.ctrl1, { title: "Parent" });
 		const t2 = await mkTicket(w.url, w.ctrl1, { title: "Child" });
+		await postUpdate(w.url, w.ctrl1, t2.id, { state: "ready", text: "ready" });
+		await postUpdate(w.url, w.pilot1a, t2.id, { state: "claimed", text: "mine" });
+		await api(w.url, `/api/v1/tickets/${p1.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2" });
 		const sse = await openSse(w.url, w.ctrl1);
 		try {
 			const first = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
@@ -678,16 +681,26 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 			});
 			expect(first.status).toBe(200);
 			expect(first.body.ticket.parent).toBe(p1.id);
+			expect(first.body.ticket.state).toBe("claimed");
+			expect(first.body.ticket.holder).toBe("t1/f1@term1");
 			expect(first.body.parent_ref?.id).toBe(p1.id);
 			expect(first.body.waits_for.map(x => x.id)).toEqual([p1.id]);
 			expect(first.body.labels.map(l => l.name)).toEqual(["ops"]);
-			expect(first.body.updates).toHaveLength(1);
+			expect(first.body.updates).toHaveLength(3);
 			const ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_metadata_updated");
 			expect(ev.tower_id).toBe("t1");
 			expect(ev.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
 
-			// Identical repeat is a no-op: updated_at unchanged and no event emitted before the next real change.
+			// Patching p1 leaves assigned_to untouched.
+			const p1Patched = await api<TicketView>(w.url, `/api/v1/tickets/${p1.id}/metadata`, "PATCH", bearer(w.ctrl1), {
+				labels: ["root"],
+			});
+			expect(p1Patched.status).toBe(200);
+			expect(p1Patched.body.ticket.assigned_to).toBe("term2");
+			expect((await sse.nextEvent()).type).toBe("ticket_metadata_updated");
+
+			// Identical repeat is a no-op: updated_at unchanged and sentinel ticket_created arrives next (no metadata SSE).
 			const repeat = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
 				parent: p1.id,
 				waits_for: [p1.id],
@@ -695,6 +708,10 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 			});
 			expect(repeat.status).toBe(200);
 			expect(repeat.body.ticket.updated_at).toBe(first.body.ticket.updated_at);
+			const sentinel = await mkTicket(w.url, w.ctrl1, { title: "Sentinel" });
+			const nextEv = await sse.nextEvent();
+			expect(nextEv.type).toBe("ticket_created");
+			expect((nextEv.data as TicketCreatedEventData).ticket_id).toBe(sentinel.id);
 
 			const cleared = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
 				clear_parent: true,
@@ -702,18 +719,14 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 			expect(cleared.status).toBe(200);
 			expect(cleared.body.ticket.parent).toBeNull();
 			expect(cleared.body.parent_ref).toBeNull();
-			const clearEv = await sse.nextEvent();
-			expect(clearEv.type).toBe("ticket_metadata_updated");
-			expect(clearEv.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
+			expect((await sse.nextEvent()).type).toBe("ticket_metadata_updated");
 
-			const conflictParams = await api<ErrBody>(
-				w.url,
-				`/api/v1/tickets/${t2.id}/metadata`,
-				"PATCH",
-				bearer(w.ctrl1),
-				{ parent: p1.id, clear_parent: true },
-			);
-			expect(conflictParams.status).toBe(400);
+			expect(
+				(await api<ErrBody>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
+					parent: p1.id,
+					clear_parent: true,
+				})).status,
+			).toBe(400);
 		} finally {
 			sse.close();
 		}
@@ -799,6 +812,16 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 			expect(rolledBack.body.recorded).toBe(false);
 			expect(rolledBack.body.ticket.assigned_to).toBeNull();
 			expect(rolledBack.body.delivery_outcome).toBe("withdrawn");
+			// Drain delivery events and verify ticket_assigned rollback event { ticket_id: t2.id, assigned_to: null }.
+			const assignedEvents: TicketAssignedEventData[] = [];
+			while (assignedEvents.length < 2) {
+				const e = await ctrlSse.nextEvent();
+				if (e.type === "ticket_assigned") assignedEvents.push(e.data as TicketAssignedEventData);
+			}
+			expect(assignedEvents).toEqual([
+				{ ticket_id: t2.id, assigned_to: "term1" },
+				{ ticket_id: t2.id, assigned_to: null },
+			]);
 		} finally {
 			pilotSse.close();
 			ctrlSse.close();
@@ -812,47 +835,46 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.ctrl1, t2.id, { state: "closed", text: "done", closed_as: "dropped" });
 
-		const a1 = await api<AssignTicketResponse>(
-			w.url,
-			`/api/v1/tickets/${t1.id}/assignment`,
-			"PUT",
-			bearer(w.ctrl1),
-			{ terminal_key: "term1" },
-		);
-		expect(a1.status).toBe(200);
-		expect(a1.body.recorded).toBe(true);
+		const sse = await openSse(w.url, w.ctrl1);
+		try {
+			const a1 = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+				terminal_key: "term1",
+			});
+			expect(a1.status).toBe(200);
+			expect(a1.body.recorded).toBe(true);
+			let ev = await sse.nextEvent();
+			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1" });
 
-		const w1 = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1));
-		expect(w1.status).toBe(200);
-		expect(w1.body.assigned_to).toBeNull();
-		// Idempotent second delete
-		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1))).status).toBe(200);
+			const w1 = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1));
+			expect(w1.status).toBe(200);
+			expect(w1.body.assigned_to).toBeNull();
+			ev = await sse.nextEvent();
+			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: null });
+			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1))).status).toBe(200);
 
-		// Withdrawn pilot is refused with 403
-		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "try" })).status).toBe(403);
+			expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "try" })).status).toBe(403);
 
-		// Re-assign unblocks claim
-		const a2 = await api<AssignTicketResponse>(
-			w.url,
-			`/api/v1/tickets/${t1.id}/assignment`,
-			"PUT",
-			bearer(w.ctrl1),
-			{ terminal_key: "term1" },
-		);
-		expect(a2.status).toBe(200);
-		expect(a2.body.recorded).toBe(true);
-		const claimed = await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "claimed" });
-		expect(claimed.status).toBe(201);
-		expect(claimed.body.ticket.assigned_to).toBeNull();
+			const a2 = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+				terminal_key: "term1",
+			});
+			expect(a2.status).toBe(200);
+			expect(a2.body.recorded).toBe(true);
+			const claimed = await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "claimed" });
+			expect(claimed.status).toBe(201);
+			expect(claimed.body.ticket.state).toBe("claimed");
+			expect(claimed.body.ticket.holder).toBe("t1/f1@term1");
+			expect(claimed.body.ticket.assigned_to).toBeNull();
+		} finally {
+			sse.close();
+		}
 
 		// seen_holder mismatch returns recorded: false; matching seen_holder records and lets term2 take over
-		const mismatch = await api<AssignTicketResponse>(
-			w.url,
-			`/api/v1/tickets/${t1.id}/assignment`,
-			"PUT",
-			bearer(w.ctrl1),
-			{ terminal_key: "term2" },
-		);
+		const mismatch = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term2",
+			seen_holder: null,
+		});
 		expect(mismatch.status).toBe(200);
 		expect(mismatch.body.recorded).toBe(false);
 		expect(mismatch.body.delivery_id).toBeNull();
@@ -957,5 +979,36 @@ describe("tickets metadata, assignment, and labels HTTP behaviour", () => {
 			expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(tok), { colour: "cyan" })).status).toBe(403);
 		}
 		expect((await api(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl2), { waits_for: [t1.id] })).status).toBe(403);
+	});
+
+	test("list tickets filters by open=true, repeated state, and repeated place", async () => {
+		const w = await setupWorld();
+		const tNew = await mkTicket(w.url, w.ctrl1, { title: "New" });
+		const tReady = await mkTicket(w.url, w.ctrl1, { title: "Ready" });
+		const tClosed = await mkTicket(w.url, w.ctrl1, { title: "Closed" });
+		const tOther = await mkTicket(w.url, w.ctrl2, { place_key: "repo-t2", place_label: "Repo T2", title: "T2" });
+		const tThird = await mkTicket(w.url, w.humanToken, { place_key: "repo-t3", place_label: "Repo T3", title: "T3" });
+		await postUpdate(w.url, w.ctrl1, tReady.id, { state: "ready", text: "ready" });
+		await postUpdate(w.url, w.ctrl1, tClosed.id, { state: "closed", text: "done", closed_as: "dropped" });
+
+		const openOnly = await api<TicketListResponse>(w.url, "/api/v1/tickets?open=true", "GET", bearer(w.ctrl1));
+		expect(openOnly.body.tickets.map(x => x.ticket.id)).toEqual([tReady.id, tNew.id]);
+
+		const multiState = await api<TicketListResponse>(
+			w.url,
+			"/api/v1/tickets?state=new&state=closed",
+			"GET",
+			bearer(w.ctrl1),
+		);
+		expect(multiState.body.tickets.map(x => x.ticket.id)).toEqual([tNew.id, tClosed.id]);
+
+		const multiPlace = await api<TicketListResponse>(
+			w.url,
+			"/api/v1/tickets?place=repo-t1&place=repo-t2&open=true",
+			"GET",
+			bearer(w.humanToken),
+		);
+		expect(multiPlace.body.tickets.map(x => x.ticket.id)).toEqual([tReady.id, tNew.id, tOther.id]);
+		expect(multiPlace.body.tickets.some(x => x.ticket.id === tThird.id)).toBe(false);
 	});
 });
