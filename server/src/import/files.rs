@@ -20,6 +20,7 @@ pub(super) struct Inputs {
     pub scratch: Connection,
     pub copy_root: PathBuf,
     pub target: PathBuf,
+    // Held until Inputs drops after publication.
     _home_lock: Option<HomeLock>,
 }
 
@@ -102,22 +103,19 @@ pub(super) fn admit(
                 set_mode(home, 0o700)?;
             }
             home_lock = Some(HomeLock::acquire(home)?);
+            // Check after taking server.lock so a starting serve cannot create airport.db in between.
+            let home_db = live_home.join("airport.db");
+            if home_db != dest_parent.join(name) {
+                if exists(&home_db, "server home database")? {
+                    return Err("unsafe destination: server home already has airport.db".into());
+                }
+                require_no_sidecars(&home_db, "unsafe destination", "server home database")?;
+            }
         }
     }
 
     let destination = canonical_directory(parent_or_dot(to), "destination parent")?;
     let target = destination.join(name);
-    if home_lock.is_some()
-        && let Some(home) = server_home
-    {
-        let home_db = canonical_directory(home, "server home")?.join("airport.db");
-        if home_db != target {
-            if exists(&home_db, "server home database")? {
-                return Err("unsafe destination: server home already has airport.db".into());
-            }
-            require_no_sidecars(&home_db, "unsafe destination", "server home database")?;
-        }
-    }
     if exists(&target, "destination")? {
         return Err("destination already exists".into());
     }
@@ -175,7 +173,7 @@ fn destination_filename(to: &Path) -> Option<&std::ffi::OsStr> {
 pub(super) fn inspectable_destination_dir(
     from: &Path,
     to: &Path,
-    forbidden_dirs: &[PathBuf],
+    legacy_dirs: &[PathBuf],
 ) -> Option<PathBuf> {
     destination_filename(to)?;
     let destination = canonical_directory(parent_or_dot(to), "destination parent").ok()?;
@@ -183,7 +181,7 @@ pub(super) fn inspectable_destination_dir(
     if within(&destination, &copy).ok()? {
         return None;
     }
-    for forbidden in forbidden_dirs {
+    for forbidden in legacy_dirs {
         let live = canonical_location(forbidden).ok()?;
         if within(&destination, &live).ok()? {
             return None;

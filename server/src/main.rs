@@ -216,7 +216,7 @@ async fn main() -> ExitCode {
             }
         }
         #[cfg(unix)]
-        Some("migrate") => match airport_server::import::migrate(args, server_home().ok()) {
+        Some("migrate") => match airport_server::import::migrate(args, server_home()) {
             Ok(report) => {
                 for warning in report.warnings {
                     eprintln!("airport-server migrate: warning: {warning}");

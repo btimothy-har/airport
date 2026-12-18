@@ -23,7 +23,7 @@ pub struct ImportError {
 
 pub fn migrate(
     mut args: impl Iterator<Item = OsString>,
-    server_home: Option<PathBuf>,
+    server_home: Result<PathBuf, String>,
 ) -> Result<ImportReport, ImportError> {
     const USAGE: &str = "usage: airport-server migrate --from <copy-dir> [--to <new-db-path>]";
     let usage = || ImportError {
@@ -48,14 +48,14 @@ pub fn migrate(
         Some(path) => path,
         None => server_home
             .as_ref()
-            .ok_or_else(|| ImportError {
-                message: "AIRPORT_SERVER_HOME, XDG_STATE_HOME, or HOME must be set".into(),
+            .map_err(|message| ImportError {
+                message: message.clone(),
                 warnings: Vec::new(),
             })?
             .join("airport.db"),
     };
     let legacy_dirs = legacy_dirs();
-    migrate_with(&from, &to, &legacy_dirs, server_home.as_deref())
+    migrate_with(&from, &to, &legacy_dirs, server_home.as_deref().ok())
 }
 
 fn migrate_with(
@@ -263,7 +263,7 @@ mod tests {
                 OsString::from("--to"),
                 target.as_os_str().to_os_string(),
             ];
-            migrate(args.into_iter(), None)
+            migrate(args.into_iter(), Err(String::new()))
         }
     }
 

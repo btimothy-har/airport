@@ -9,6 +9,8 @@ import { type ImportFixture, importFixture, type MigrationCopyFixture, migration
 import { api, bearer, mintToken } from "./tickets-fixture.ts";
 
 type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
+type TicketView = components["schemas"]["TicketView"];
+type TowerListResponse = components["schemas"]["TowerListResponse"];
 
 function snapshotTree(root: string, excluded: string[] = []): string[][] {
 	const entries: string[][] = [];
@@ -407,9 +409,18 @@ describe("airport-server migrate CLI", () => {
 			env.AIRPORT_HOME = copyDir;
 			return `unsafe copy: overlaps a live directory: ${JSON.stringify(copyDir)}`;
 		}],
-		["AIRPORT_SERVER_HOME overlaps copy", ({ copyDir, env }) => {
+		["AIRPORT_SERVER_HOME equals copy", ({ copyDir, env }) => {
 			env.AIRPORT_SERVER_HOME = copyDir;
 			return `unsafe copy: overlaps a live directory: ${JSON.stringify(copyDir)}`;
+		}],
+		["AIRPORT_SERVER_HOME inside copy", ({ copyDir, env }) => {
+			const nested = path.join(copyDir, "server");
+			env.AIRPORT_SERVER_HOME = nested;
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(nested)}`;
+		}],
+		["copy inside AIRPORT_SERVER_HOME", ({ root, env }) => {
+			env.AIRPORT_SERVER_HOME = root;
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(root)}`;
 		}],
 		["AIRPORT_SERVER_DB_PATH inside copy", ({ copyDir, env }) => {
 			const dbPath = path.join(copyDir, TICKET_FILE);
@@ -838,33 +849,44 @@ describe("airport-server migrate CLI", () => {
 		expect(fs.readdirSync(destDir)).toEqual([]);
 	});
 
-	test("migrate without --to creates a private server home and plain serve serves the imported tower and ticket over HTTP", async () => {
+	test.each([
+		["AIRPORT_SERVER_HOME", (root: string, env: Record<string, string>) => {
+			const home = path.join(root, "fresh-home");
+			env.AIRPORT_SERVER_HOME = home;
+			return home;
+		}],
+		["XDG_STATE_HOME beside legacy airport dir", (root: string, env: Record<string, string>) => {
+			const xdg = path.join(root, "xdg");
+			fs.mkdirSync(path.join(xdg, "airport"), { recursive: true });
+			delete env.AIRPORT_SERVER_HOME;
+			env.XDG_STATE_HOME = xdg;
+			return path.join(xdg, "airport-server");
+		}],
+		["HOME beside legacy airport dir", (root: string, env: Record<string, string>) => {
+			const userHome = path.join(root, "user-home");
+			fs.mkdirSync(path.join(userHome, ".local", "state", "airport"), { recursive: true });
+			delete env.AIRPORT_SERVER_HOME;
+			delete env.XDG_STATE_HOME;
+			env.HOME = userHome;
+			return path.join(userHome, ".local", "state", "airport-server");
+		}],
+	])("migrate without --to resolves %s, creates a private home, and plain serve serves the imported tower and ticket over HTTP", async (_label, configureHome) => {
 		const { root, copyDir, env } = importFixture("sample");
-		const freshHome = path.join(root, "fresh-home");
-		const homeEnv = { ...env, AIRPORT_SERVER_HOME: freshHome };
+		const homeEnv = { ...env };
+		const freshHome = configureHome(root, homeEnv);
 
 		const result = runMigrate(["--from", copyDir], homeEnv);
 		expect(result.exitCode).toBe(0);
 		expect(result.stderr).toBe("");
 		expect(fs.statSync(freshHome).mode & 0o777).toBe(0o700);
-		expect(fs.existsSync(path.join(freshHome, TICKET_FILE))).toBe(true);
+		expect(fs.existsSync(path.join(freshHome, "airport.db"))).toBe(true);
 
 		const { url, humanToken } = await startServed(env, freshHome);
-		const towers = await api<{ towers: Array<{ id: string; place_key: string; label: string }> }>(
-			url,
-			"/api/v1/towers",
-			"GET",
-			bearer(humanToken),
-		);
+		const towers = await api<TowerListResponse>(url, "/api/v1/towers", "GET", bearer(humanToken));
 		expect(towers.status).toBe(200);
 		expect(towers.body.towers).toMatchObject([{ id: "west", place_key: "/sample/main", label: "West" }]);
 
-		const ticket = await api<{ ticket: { id: number; title: string; body: string; place_key: string } }>(
-			url,
-			"/api/v1/tickets/1",
-			"GET",
-			bearer(humanToken),
-		);
+		const ticket = await api<TicketView>(url, "/api/v1/tickets/1", "GET", bearer(humanToken));
 		expect(ticket.status).toBe(200);
 		expect(ticket.body.ticket).toMatchObject({ id: 1, title: "Sample", body: "Body", place_key: "/sample/main" });
 	});
@@ -900,10 +922,12 @@ describe("airport-server migrate CLI", () => {
 		["default --to with airport.db-journal", "airport.db-journal", undefined, "unsafe destination: destination database-journal sidecar exists"],
 		["explicit --to other.db with airport.db", "airport.db", "other.db", "unsafe destination: server home already has airport.db"],
 		["explicit --to other.db with airport.db-wal", "airport.db-wal", "other.db", "unsafe destination: server home database-wal sidecar exists"],
+		["explicit --to sub/other.db with airport.db", "airport.db", "sub/other.db", "unsafe destination: server home already has airport.db"],
 	])("migrate into a server home that already has a database or sidecar refuses without leaving a lock (%s)", (_label, existing, explicitName, expected) => {
 		const { root, copyDir, env } = importFixture("sample");
 		const existingHome = path.join(root, "existing-home");
 		fs.mkdirSync(existingHome, { mode: 0o700 });
+		if (explicitName?.includes("/")) fs.mkdirSync(path.join(existingHome, path.dirname(explicitName)), { mode: 0o700 });
 		fs.writeFileSync(path.join(existingHome, existing), "existing");
 		const beforeHome = snapshotTree(existingHome);
 		const beforeCopy = snapshotTree(copyDir);

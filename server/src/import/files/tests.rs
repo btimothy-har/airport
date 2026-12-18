@@ -515,3 +515,17 @@ fn publish_warns_about_leftover_staging_directories_beside_target_without_openin
     assert_eq!(fs::read(&stale_db).unwrap(), b"not-sqlite");
     assert!(!staging_dir.exists());
 }
+
+#[test]
+fn admitting_into_server_home_holds_home_lock_until_inputs_drop_and_removes_created_lock() {
+    let f = Fixture::new();
+    let home = f.root.join("server-home");
+    let inputs = admit(&f.copy, &home.join("airport.db"), &[], Some(&home), None).unwrap();
+
+    assert_eq!(
+        HomeLock::acquire(&home).err().as_deref(),
+        Some("server already running for this home")
+    );
+    drop(inputs);
+    assert!(!home.join("server.lock").exists());
+}
