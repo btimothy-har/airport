@@ -1,0 +1,392 @@
+use crate::auth::random_hex;
+use crate::contract::{
+    AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliveryState, DeliveryUpdatedData,
+    EventType, ServerEvent, ServerEventData,
+};
+use crate::store::{Store, StoreError, insert_event_tx, now_ms};
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value;
+use tokio::sync::broadcast;
+
+pub const DELIVERIES_DDL: &str = "
+CREATE TABLE IF NOT EXISTS deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tower_id TEXT NOT NULL,
+    terminal_key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'board', 'workspace_send_now', 'plan_hold')),
+    sender TEXT NOT NULL,
+    sender_token_id TEXT,
+    nonce TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'claimed', 'delivered', 'failed', 'withdrawn')),
+    ack_mode TEXT CHECK (ack_mode IN ('idle_started', 'queued_aside', 'failed')),
+    expect_report INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    claimed_at INTEGER,
+    settled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_terminal_state ON deliveries (terminal_key, state, id);";
+
+pub struct DeliveryRow {
+    pub delivery: Delivery,
+    pub sender_token_id: Option<String>,
+    pub claimed_at: Option<i64>,
+}
+
+pub struct CreateDeliveryInput<'a> {
+    pub tower_id: String,
+    pub terminal_key: String,
+    pub kind: DeliveryKind,
+    pub sender: String,
+    pub sender_token_id: Option<&'a str>,
+    pub payload: Value,
+    pub expect_report: bool,
+    pub now: i64,
+    pub expires_at: i64,
+}
+
+fn internal(e: impl std::fmt::Display) -> StoreError {
+    StoreError::Internal(e.to_string())
+}
+
+fn kind_to_str(k: DeliveryKind) -> &'static str {
+    match k {
+        DeliveryKind::Assignment => "assignment",
+        DeliveryKind::Direct => "direct",
+        DeliveryKind::Board => "board",
+        DeliveryKind::WorkspaceSendNow => "workspace_send_now",
+        DeliveryKind::PlanHold => "plan_hold",
+    }
+}
+
+fn str_to_kind(s: &str) -> rusqlite::Result<DeliveryKind> {
+    match s {
+        "assignment" => Ok(DeliveryKind::Assignment),
+        "direct" => Ok(DeliveryKind::Direct),
+        "board" => Ok(DeliveryKind::Board),
+        "workspace_send_now" => Ok(DeliveryKind::WorkspaceSendNow),
+        "plan_hold" => Ok(DeliveryKind::PlanHold),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            "kind".into(),
+            rusqlite::types::Type::Text,
+        )),
+    }
+}
+
+fn state_to_str(s: DeliveryState) -> &'static str {
+    match s {
+        DeliveryState::Pending => "pending",
+        DeliveryState::Claimed => "claimed",
+        DeliveryState::Delivered => "delivered",
+        DeliveryState::Failed => "failed",
+        DeliveryState::Withdrawn => "withdrawn",
+    }
+}
+
+fn str_to_state(s: &str) -> rusqlite::Result<DeliveryState> {
+    match s {
+        "pending" => Ok(DeliveryState::Pending),
+        "claimed" => Ok(DeliveryState::Claimed),
+        "delivered" => Ok(DeliveryState::Delivered),
+        "failed" => Ok(DeliveryState::Failed),
+        "withdrawn" => Ok(DeliveryState::Withdrawn),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            "state".into(),
+            rusqlite::types::Type::Text,
+        )),
+    }
+}
+
+fn ack_to_str(m: AckMode) -> &'static str {
+    match m {
+        AckMode::IdleStarted => "idle_started",
+        AckMode::QueuedAside => "queued_aside",
+        AckMode::Failed => "failed",
+    }
+}
+
+fn str_to_ack(s: &str) -> rusqlite::Result<AckMode> {
+    match s {
+        "idle_started" => Ok(AckMode::IdleStarted),
+        "queued_aside" => Ok(AckMode::QueuedAside),
+        "failed" => Ok(AckMode::Failed),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            "ack_mode".into(),
+            rusqlite::types::Type::Text,
+        )),
+    }
+}
+
+const SELECT_COLS: &str = "id, tower_id, terminal_key, kind, sender, nonce, payload_json, state, ack_mode, expect_report, created_at, expires_at, sender_token_id, claimed_at";
+
+fn row_to_delivery_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeliveryRow> {
+    let payload_s: String = r.get(6)?;
+    let payload = serde_json::from_str(&payload_s).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let ack_mode = r
+        .get::<_, Option<String>>(8)?
+        .map(|s| str_to_ack(&s))
+        .transpose()?;
+    Ok(DeliveryRow {
+        delivery: Delivery {
+            id: r.get(0)?,
+            tower_id: r.get(1)?,
+            terminal_key: r.get(2)?,
+            kind: str_to_kind(&r.get::<_, String>(3)?)?,
+            sender: r.get(4)?,
+            nonce: r.get(5)?,
+            payload,
+            state: str_to_state(&r.get::<_, String>(7)?)?,
+            ack_mode,
+            expect_report: r.get::<_, i64>(9)? != 0,
+            created_at: r.get(10)?,
+            expires_at: r.get(11)?,
+        },
+        sender_token_id: r.get(12)?,
+        claimed_at: r.get(13)?,
+    })
+}
+
+pub fn fetch_delivery(store: &Store, id: i64) -> Result<Option<DeliveryRow>, StoreError> {
+    store.with_conn(|conn| {
+        conn.query_row(
+            &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+            params![id],
+            row_to_delivery_row,
+        )
+        .optional()
+        .map_err(internal)
+    })
+}
+
+pub fn create_delivery(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    input: CreateDeliveryInput<'_>,
+) -> Result<Delivery, StoreError> {
+    let nonce = random_hex(6).map_err(internal)?;
+    let payload_json = serde_json::to_string(&input.payload).map_err(internal)?;
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        tx.execute(
+            "INSERT INTO deliveries (tower_id, terminal_key, kind, sender, sender_token_id, nonce, payload_json, state, expect_report, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10)",
+            params![
+                input.tower_id,
+                input.terminal_key,
+                kind_to_str(input.kind),
+                input.sender,
+                input.sender_token_id,
+                nonce,
+                payload_json,
+                i64::from(input.expect_report),
+                input.now,
+                input.expires_at
+            ],
+        )
+        .map_err(internal)?;
+        let id = tx.last_insert_rowid();
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::DeliveryCreated,
+            Some(input.tower_id.clone()),
+            input.now,
+            ServerEventData::DeliveryCreated(DeliveryCreatedData {
+                delivery_id: id,
+                terminal_key: input.terminal_key.clone(),
+                kind: input.kind,
+            }),
+        )?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok(Delivery {
+            id,
+            tower_id: input.tower_id,
+            terminal_key: input.terminal_key,
+            kind: input.kind,
+            sender: input.sender,
+            nonce,
+            payload: input.payload,
+            state: DeliveryState::Pending,
+            ack_mode: None,
+            expect_report: input.expect_report,
+            created_at: input.now,
+            expires_at: input.expires_at,
+        })
+    })
+}
+
+pub fn list_deliveries(
+    store: &Store,
+    terminal_key: &str,
+    tower_filter: Option<&str>,
+    state_filter: Option<DeliveryState>,
+) -> Result<Vec<Delivery>, StoreError> {
+    let state_s = state_filter.map(state_to_str);
+    let now = now_ms();
+    store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {SELECT_COLS} FROM deliveries
+                 WHERE terminal_key = ?1
+                   AND (?2 IS NULL OR tower_id = ?2)
+                   AND (?3 IS NULL OR state = ?3)
+                   AND (?3 IS NOT 'pending' OR expires_at > ?4)
+                 ORDER BY id ASC"
+            ))
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![terminal_key, tower_filter, state_s, now], |r| {
+                Ok(row_to_delivery_row(r)?.delivery)
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        Ok(rows)
+    })
+}
+
+pub fn claim_delivery(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    id: i64,
+) -> Result<Option<Delivery>, StoreError> {
+    let now = now_ms();
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let changed = tx
+            .execute(
+                "UPDATE deliveries SET state = 'claimed', claimed_at = ?1
+                 WHERE id = ?2 AND state = 'pending' AND expires_at > ?1",
+                params![now, id],
+            )
+            .map_err(internal)?;
+        if changed != 1 {
+            return Ok(None);
+        }
+        let updated = tx
+            .query_row(
+                &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+                params![id],
+                row_to_delivery_row,
+            )
+            .map_err(internal)?
+            .delivery;
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::DeliveryUpdated,
+            Some(updated.tower_id.clone()),
+            now,
+            ServerEventData::DeliveryUpdated(DeliveryUpdatedData {
+                delivery_id: id,
+                state: DeliveryState::Claimed,
+                ack_mode: None,
+            }),
+        )?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok(Some(updated))
+    })
+}
+
+pub fn ack_delivery(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    id: i64,
+    mode: AckMode,
+) -> Result<Option<Delivery>, StoreError> {
+    let next_state = match mode {
+        AckMode::IdleStarted | AckMode::QueuedAside => DeliveryState::Delivered,
+        AckMode::Failed => DeliveryState::Failed,
+    };
+    let now = now_ms();
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let changed = tx
+            .execute(
+                "UPDATE deliveries SET state = ?1, ack_mode = ?2, settled_at = ?3
+                 WHERE id = ?4 AND state = 'claimed'",
+                params![state_to_str(next_state), ack_to_str(mode), now, id],
+            )
+            .map_err(internal)?;
+        if changed != 1 {
+            return Ok(None);
+        }
+        let updated = tx
+            .query_row(
+                &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+                params![id],
+                row_to_delivery_row,
+            )
+            .map_err(internal)?
+            .delivery;
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::DeliveryUpdated,
+            Some(updated.tower_id.clone()),
+            now,
+            ServerEventData::DeliveryUpdated(DeliveryUpdatedData {
+                delivery_id: id,
+                state: next_state,
+                ack_mode: Some(mode),
+            }),
+        )?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok(Some(updated))
+    })
+}
+
+pub fn try_withdraw(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    id: i64,
+) -> Result<Option<Delivery>, StoreError> {
+    let now = now_ms();
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let changed = tx
+            .execute(
+                "UPDATE deliveries SET state = 'withdrawn', settled_at = ?1 WHERE id = ?2 AND state = 'pending'",
+                params![now, id],
+            )
+            .map_err(internal)?;
+        if changed != 1 {
+            return Ok(None);
+        }
+        let row = tx
+            .query_row(
+                &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+                params![id],
+                row_to_delivery_row,
+            )
+            .map_err(internal)?;
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::DeliveryUpdated,
+            Some(row.delivery.tower_id.clone()),
+            now,
+            ServerEventData::DeliveryUpdated(DeliveryUpdatedData {
+                delivery_id: id,
+                state: DeliveryState::Withdrawn,
+                ack_mode: None,
+            }),
+        )?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok(Some(row.delivery))
+    })
+}

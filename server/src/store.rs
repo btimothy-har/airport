@@ -138,6 +138,10 @@ impl Store {
         &self.home_dir
     }
 
+    pub(crate) fn cfg(&self) -> StoreConfig {
+        self.cfg
+    }
+
     pub(crate) fn with_conn<T>(
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T, StoreError>,
