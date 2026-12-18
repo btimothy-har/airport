@@ -438,8 +438,8 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async releaseStaleHolders(space, stale, reason) {
 			try {
-				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				for (const holder of new Set(stale.map(s => s.holder))) {
+					const c = holder.startsWith(`${space}/`) || !resolveHostTokenFile() ? await controllerClient(space) : adminClient();
 					await c.tickets.releaseAll({ holder, reason });
 				}
 			} catch (error) {
@@ -449,7 +449,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async releaseAllTickets(space, holder, _author, reason) {
 			try {
-				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
+				const c = holder.startsWith(`${space}/`) || !resolveHostTokenFile() ? await controllerClient(space) : adminClient();
 				const released = await c.tickets.releaseAll({ holder, reason });
 				return released.map(toTicket);
 			} catch (error) {

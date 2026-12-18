@@ -8,6 +8,7 @@ use crate::tickets::contract::{
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
     holder_belongs_to_other_tower, insert_update_tx, require_ticket, row_to_stored_ticket,
+    row_to_update,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -75,11 +76,12 @@ fn place_in_ready_queue(
 
 enum TransitionAction {
     SameState { rerank: bool },
+    ClaimNoOp,
     Promote,
     Claim { preserve_claimed_at: bool },
     HolderState,
     Done,
-    Release,
+    Release { from_done: bool },
     Close(CloseReason),
 }
 
@@ -144,7 +146,13 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
-            if is_exact_holder || (is_admin && !is_holder_or_flight) {
+            if is_exact_holder
+                && req.text.trim().is_empty()
+                && req.branch.is_none()
+                && req.pull.is_none()
+            {
+                Ok(TransitionAction::ClaimNoOp)
+            } else if is_exact_holder || (is_admin && !is_holder_or_flight) {
                 Ok(TransitionAction::SameState { rerank: false })
             } else if is_holder_or_flight || is_assigned_to_caller {
                 check_withdrawal()?;
@@ -236,7 +244,7 @@ fn plan_transition(
                     "ticket #{ticket_id} is held by {holder_desc}; holder must let go or use release-all"
                 )));
             }
-            Ok(TransitionAction::Release)
+            Ok(TransitionAction::Release { from_done: false })
         }
         (TicketState::Done, TicketState::Ready) => {
             if !is_admin {
@@ -244,7 +252,7 @@ fn plan_transition(
                     "only controller or human may return a done ticket to ready".into(),
                 ));
             }
-            Ok(TransitionAction::Release)
+            Ok(TransitionAction::Release { from_done: true })
         }
         (_, TicketState::Closed) => {
             if !is_admin {
@@ -354,9 +362,27 @@ pub fn post_ticket_update(
         let stored = require_ticket(&tx, ticket_id)?;
         check_place_access(caller, &stored.ticket.place_key)?;
         let action = plan_transition(&tx, caller, &stored, &req)?;
+        if matches!(action, TransitionAction::ClaimNoOp) {
+            let update = tx
+                .query_row(
+                    "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
+                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![ticket_id],
+                    row_to_update,
+                )
+                .map_err(internal)?;
+            return Ok(PostTicketUpdateResponse {
+                ticket: stored.ticket,
+                update,
+            });
+        }
         let allows_empty_text = matches!(
             action,
-            TransitionAction::Promote | TransitionAction::Claim { .. } | TransitionAction::Close(_)
+            TransitionAction::Promote
+                | TransitionAction::Claim { .. }
+                | TransitionAction::Close(_)
+                | TransitionAction::SameState { rerank: true }
+                | TransitionAction::Release { from_done: true }
         );
         if text.is_empty() && !allows_empty_text {
             return Err(StoreError::BadRequest(format!(
@@ -375,6 +401,7 @@ pub fn post_ticket_update(
                 )
                 .map_err(internal)?;
             }
+            TransitionAction::ClaimNoOp => unreachable!("handled before mutation"),
             TransitionAction::Promote => {
                 place_in_ready_queue(&tx, ticket_id, &stored.ticket.place_key, req.rank, now)?;
                 tx.execute(
@@ -434,7 +461,7 @@ pub fn post_ticket_update(
                 )
                 .map_err(internal)?;
             }
-            TransitionAction::Release => {
+            TransitionAction::Release { .. } => {
                 tx.execute(
                     "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
                             assigned_to = NULL, claimed_at = NULL,
