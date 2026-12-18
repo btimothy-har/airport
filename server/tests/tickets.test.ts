@@ -10,6 +10,7 @@ type ServerEvent = components["schemas"]["ServerEvent"];
 type Ticket = components["schemas"]["Ticket"];
 type TicketListResponse = components["schemas"]["TicketListResponse"];
 type TicketPlaceListResponse = components["schemas"]["TicketPlaceListResponse"];
+type TicketUpdatedEventData = components["schemas"]["TicketUpdatedEventData"];
 type TicketView = components["schemas"]["TicketView"];
 type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
 type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
@@ -234,14 +235,16 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 			const listed = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
 			expect(listed.status).toBe(200);
-			expect(listed.body.tickets[0]?.latest_update).toEqual(view.body.updates.at(-1));
+			const lastUpdate = view.body.updates.at(-1);
+			expect(lastUpdate).toBeDefined();
+			expect(listed.body.tickets[0]?.latest_update).toEqual(lastUpdate!);
 
 			const promoted = await postUpdate(w.url, w.ctrl1, 1, { state: "ready", text: "promote" });
 			expect(promoted.status).toBe(201);
 			const updEv = await sse.nextEvent();
 			expect(updEv.type).toBe("ticket_updated");
 			expect(updEv.tower_id).toBe("t1");
-			expect(updEv.data).toEqual({
+			expect(updEv.data as TicketUpdatedEventData).toEqual({
 				ticket_id: 1,
 				state: "ready",
 				update_id: promoted.body.update.id,
@@ -449,9 +452,14 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			pull: "https://example.com/pr/1",
 		});
 		expect(done.status).toBe(201);
+		expect(done.body.ticket.state).toBe("done");
 		expect(done.body.ticket.pull).toBe("https://example.com/pr/1");
+		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "done", text: "not mine" })).status).toBe(403);
 
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "rework" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "pause" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "blocked", text: "nope" })).status).toBe(403);
+		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "claimed", text: "steal blocked" })).status).toBe(409);
 		const released = await postUpdate(w.url, w.pilot1a2, child.id, { state: "ready", text: "letting go" });
 		expect(released.status).toBe(201);
 		expect(released.body.ticket.holder).toBeNull();
@@ -521,7 +529,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			const ev2 = await sse.nextEvent();
 			expect([ev1.type, ev2.type]).toEqual(["ticket_updated", "ticket_updated"]);
 			expect([ev1.tower_id, ev2.tower_id]).toEqual(["t1", "t1"]);
-			expect([ev1.data, ev2.data]).toEqual([
+			expect([ev1.data as TicketUpdatedEventData, ev2.data as TicketUpdatedEventData]).toEqual([
 				{ ticket_id: t1.id, state: "ready", update_id: v1.body.updates.at(-1)!.id },
 				{ ticket_id: t2.id, state: "ready", update_id: v2.body.updates.at(-1)!.id },
 			]);
@@ -594,6 +602,17 @@ describe("tickets lifecycle HTTP behaviour", () => {
 				})
 			).status,
 		).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "new", text: "pilot same-state new" })).status).toBe(403);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot2), {
+					place_key: "repo-t1",
+					place_label: "Repo T1",
+					title: "Pilot cross-place",
+					body: "No",
+				})
+			).status,
+		).toBe(403);
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
