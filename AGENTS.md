@@ -8,10 +8,13 @@ This file is a map. The detail is in [docs/refs/](docs/refs/README.md): read the
 
 `core/` holds what both halves use: `core/store/` the SQLite stores (the ticket store, opened through `sqlite.ts`, the scratchpad, the deliveries, the flight plans, and the inbox's under `core/store/inbox/`), `core/host/` the injected `Run`, the places, the build record and the templates' paths, and `core/format/` the words, links and inbox texts the program and the extensions share. `program/` holds the `airport` program (what needs Herdr: its commands, the tower, the flights, the board, the install and the inbox's commands), `omp-session/` what runs inside omp (the extensions, the flight plan engine and the reporter), `herdr-views/` the Herdr mods, `prompts/` the controller's and the flight's prompt templates and the plugin roots omp reads, `testing/` the scripted Herdr, herdr-core and omp and the stand-in provider that the tests share, and `extras/` the units the install lays into omp's agent folder (see `program/install/extras.ts`), each with a README.md of its own. `core/`, `program/` and `omp-session/` may import each other; nothing else in the repository is imported, but for `testing/`, which the tests import. Each of those areas but `testing/` keeps its tests in a `tests/` folder of its own that mirrors the area's subfolders: the tests of `program/flights/launch.ts` are in `program/tests/flights/launch.test.ts`. `imports.test.ts` at the root checks that every test sits so, and the import boundaries. Paths are relative to the repository's root.
 
+The new Rust HTTP server lives alongside today's code: `server/` holds the Rust crate (`airport` binary, SQLite store, SSE events, and `utoipa` OpenAPI schema generating checked-in `openapi.json`), `client/` holds the generated zero-dependency TypeScript types (`client/schema.d.ts`, regenerated from `openapi.json`), and `tests/http/` holds language-agnostic HTTP behaviour tests run against the compiled binary.
+
 ## Checks
 
 - `make typecheck` typechecks in the test container.
 - `make check` runs every test in the container (about four minutes); `make -s image` prints the image's id.
+- `make server-check` runs Rust formatting, clippy, unit tests, `openapi.json` and `client/schema.d.ts` freshness checks, and `tests/http/` natively on the host.
 - `image=$(make -s image) && podman run --rm -v "$PWD":/repo:ro "$image" bun test <folder or file>` runs less: one area's tests (`core/tests`, `program/tests`, `omp-session/tests`, `herdr-views/tests`, `prompts/tests`, `extras/tests`, or one unit's under `extras/tests/<unit>`) or one file.
 - `make airport` is the development install from this checkout; [docs/refs/tests.md](docs/refs/tests.md) says how to try it in a scratch Herdr window.
 
