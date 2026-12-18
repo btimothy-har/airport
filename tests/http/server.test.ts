@@ -157,6 +157,8 @@ describe("airport HTTP server", () => {
 			stderr: "pipe",
 		});
 		expect(await proc.exited).not.toBe(0);
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr).toContain("refusing non-loopback");
 		expect(fs.existsSync(path.join(home, "server.url"))).toBe(false);
 	});
 
@@ -166,6 +168,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath);
 		db.exec("PRAGMA user_version = 3");
 		db.close();
+		fs.chmodSync(dbPath, 0o644);
 
 		const proc = Bun.spawn([BIN, "serve"], {
 			env: { ...process.env, AIRPORT_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
@@ -173,6 +176,9 @@ describe("airport HTTP server", () => {
 			stderr: "pipe",
 		});
 		expect(await proc.exited).not.toBe(0);
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr).toContain("unsupported database user_version 3");
+		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
 
 		const check = new Database(dbPath, { readonly: true });
 		try {
@@ -230,6 +236,7 @@ describe("airport HTTP server", () => {
 			await createTower(url, "tower-2");
 			const t1 = await createTower(url, "tower-1");
 			const ev = await sse.nextEvent();
+			expect(ev.id).toBe("2");
 			expect(ev.event).toBe("tower_created");
 			expect(ev.data?.tower_id).toBe("tower-1");
 			expect(ev.data?.data).toEqual(t1);

@@ -65,7 +65,6 @@ pub fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
 impl Store {
     pub fn open(path: &Path, cfg: StoreConfig) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
-        set_mode(path, 0o600)?;
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| format!("read user_version: {e}"))?;
@@ -74,6 +73,7 @@ impl Store {
                 "unsupported database user_version {version} (expected {SCHEMA_VERSION})"
             ));
         }
+        set_mode(path, 0o600)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )

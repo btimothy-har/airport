@@ -220,3 +220,64 @@ async fn stream_events(
     );
     resp
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::StoreConfig;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn lagged_sse_subscriber_receives_resync_with_reason_lagged() {
+        let dir = std::env::temp_dir().join(format!("airport-lag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("airport.db");
+        let _ = std::fs::remove_file(&db_path);
+        let store = Arc::new(Store::open(&db_path, StoreConfig::default()).unwrap());
+        let (events_tx, _) = broadcast::channel(1);
+        let (shutdown_tx, _) = watch::channel(false);
+        let app = build_router(AppState {
+            store: Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
+        });
+
+        let req = Request::builder()
+            .uri("/api/v1/events")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Overrun broadcast(1) before the spawned task polls rx.recv() to force RecvError::Lagged.
+        for i in 1..=5 {
+            store
+                .create_tower(
+                    CreateTowerRequest {
+                        id: format!("t-{i}"),
+                        place_key: "repo".into(),
+                        place_path: "/tmp/repo".into(),
+                        repo_label: None,
+                        controller_terminal_key: None,
+                    },
+                    &events_tx,
+                )
+                .unwrap();
+        }
+        tokio::task::yield_now().await;
+        let _ = shutdown_tx.send(true);
+
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            text.contains("event: resync")
+                && text.contains("\"reason\":\"lagged\"")
+                && text.contains("\"latest_id\":5"),
+            "expected lagged resync frame in SSE output, got:\n{text}"
+        );
+    }
+}
