@@ -1,23 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
 import { createClient } from "../index.ts";
-import { mintTokenFile, mkHome, type RunningServer, startServer } from "./helpers.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
 
-let home: string | undefined;
-let server: RunningServer | undefined;
-
-afterEach(async () => {
-	await server?.stop();
-	if (home) fs.rmSync(home, { recursive: true, force: true });
-	server = undefined;
-	home = undefined;
-});
+afterEach(cleanupTestServers);
 
 describe("message-board client", () => {
 	test("creates, lists, reads, replies to, and subscribes to real topics", async () => {
-		home = mkHome();
+		const home = mkHome();
 		const srv = await startServer(home);
-		server = srv;
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/places/t1" });
 		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });

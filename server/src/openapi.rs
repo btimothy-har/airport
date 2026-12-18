@@ -413,6 +413,20 @@ mod tests {
                 "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
             ),
             ("post", "/api/v1/towers/{tower_id}/scratchpad/take-up"),
+            ("get", "/api/v1/towers/{tower_id}/flights"),
+            ("put", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
+            ("delete", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
+            ("get", "/api/v1/towers/{tower_id}/sessions"),
+            ("post", "/api/v1/towers/{tower_id}/sessions"),
+            ("delete", "/api/v1/towers/{tower_id}/sessions"),
+            ("patch", "/api/v1/towers/{tower_id}/sessions/{session_key}"),
+            ("patch", "/api/v1/towers/{tower_id}"),
+            ("get", "/api/v1/towers/{tower_id}/controller"),
+            ("patch", "/api/v1/towers/{tower_id}/controller"),
+            ("get", "/api/v1/towers/{tower_id}/controller/news"),
+            ("post", "/api/v1/towers/{tower_id}/controller/read"),
+            ("post", "/api/v1/towers/{tower_id}/controller/take-up"),
+            ("get", "/api/v1/towers/{tower_id}/scrub-context"),
             ("get", "/api/v1/tickets"),
             ("post", "/api/v1/tickets"),
             ("post", "/api/v1/tickets/release-all"),
@@ -465,7 +479,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 21);
+        assert_eq!(tested, 7);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

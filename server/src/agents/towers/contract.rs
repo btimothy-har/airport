@@ -47,8 +47,6 @@ pub struct ControllerRecord {
     pub tab: String,
     pub since: i64,
     pub launched: i64,
-    #[serde(default)]
-    pub inbox_pane: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

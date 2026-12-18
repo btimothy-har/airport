@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { openScratchpad, SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
-import { inboxFile, openInbox } from "../../../core/store/inbox/store.ts";
 import { controllerArgv } from "../../tower/controller-command.ts";
 import { tick } from "../../tower/tick.ts";
 import { load, paths } from "../../../core/store/store.ts";
@@ -80,50 +79,6 @@ describe("a tower across a new workspace id", () => {
 		expect(load(paths(f.state, "sp1"))).toEqual(earlier);
 		expect(fs.existsSync(paths(f.state, "sp1").role)).toBe(true);
 		expect(load(paths(f.state, "sp9"))).toMatchObject({ space: "sp9", spaceFolder: f.repo, flights: [] });
-	});
-
-	/** The subjects of the threads of tower `space` in the inbox file, which the take-up gives to the new tower. */
-	const threadsOf = (f: Fixture, space: string): string[] => {
-		const box = openInbox(inboxFile(f.state));
-		try {
-			return box.list(space, "controller").map(row => row.subject);
-		} finally {
-			box.dispose();
-		}
-	};
-
-	test("a workspace that comes back under a new id takes the earlier tower's threads along, and another tower's stay", async () => {
-		const f = await conversation();
-		const box = openInbox(inboxFile(f.state));
-		try {
-			for (const space of ["sp1", "other"]) box.write({ space, author: "controller", subject: `Of ${space}`, text: "hello" }, 1);
-		} finally {
-			box.dispose();
-		}
-		end(f, "sp1");
-		f.world.space("sp9", f.repo);
-		expect(await giveTowers(f.ctx, false)).toEqual(["sp9"]);
-		expect([threadsOf(f, "sp9"), threadsOf(f, "sp1"), threadsOf(f, "other")]).toEqual([["Of sp1"], [], ["Of other"]]);
-	});
-
-	test("a take-up that a newer threads file refuses leaves the earlier tower's scratchpad entries, which the next try finds it by", async () => {
-		const f = await conversation();
-		openInbox(inboxFile(f.state)).dispose();
-		const db = new Database(inboxFile(f.state));
-		db.run("PRAGMA user_version = 99");
-		db.close();
-		end(f, "sp1");
-		f.world.space("sp9", f.repo);
-		await expect(giveTowers(f.ctx, false)).rejects.toThrow("threads.db has version 99");
-		expect(entries(f, "sp1")).toEqual(ENTRIES);
-	});
-
-	test("a take-up of a tower that has no threads file makes none", async () => {
-		const f = await conversation();
-		end(f, "sp1");
-		f.world.space("sp9", f.repo);
-		expect(await giveTowers(f.ctx, false)).toEqual(["sp9"]);
-		expect(fs.existsSync(inboxFile(f.state))).toBe(false);
 	});
 
 	test("an earlier tower with entries and no session is taken up too, and no sessions folder is made", async () => {

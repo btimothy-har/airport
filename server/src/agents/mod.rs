@@ -1,3 +1,108 @@
 pub mod flights;
 pub mod sessions;
 pub mod towers;
+
+use crate::auth::{AuthUser, TokenRole};
+use crate::contract::api_error;
+use axum::{http::StatusCode, response::Response};
+
+pub const AGENTS_DDL: &str = "
+ALTER TABLE towers ADD COLUMN label TEXT;
+ALTER TABLE towers ADD COLUMN folder TEXT;
+ALTER TABLE towers ADD COLUMN space_folder TEXT;
+ALTER TABLE towers ADD COLUMN repo_json TEXT;
+ALTER TABLE towers ADD COLUMN controller_json TEXT;
+CREATE TABLE IF NOT EXISTS flights (
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    charter TEXT NOT NULL,
+    repo_json TEXT NOT NULL,
+    effort TEXT CHECK (effort IS NULL OR effort IN ('lo', 'med', 'hi')),
+    terminal TEXT NOT NULL,
+    launched INTEGER NOT NULL,
+    copy_json TEXT NOT NULL,
+    PRIMARY KEY (tower_id, id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    terminal TEXT NOT NULL,
+    worktree TEXT,
+    omp_session_id TEXT,
+    PRIMARY KEY (tower_id, key)
+);
+CREATE TABLE IF NOT EXISTS controller_state (
+    tower_id TEXT PRIMARY KEY REFERENCES towers(id) ON DELETE CASCADE,
+    watch_seconds INTEGER,
+    log_cursor INTEGER
+);
+CREATE TABLE IF NOT EXISTS flight_conditions (
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+    flight_terminal TEXT NOT NULL,
+    condition TEXT NOT NULL CHECK (condition IN ('ended', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle')),
+    PRIMARY KEY (tower_id, flight_terminal)
+);
+";
+
+pub(crate) fn require_tower_access(
+    auth: &AuthUser,
+    tower_id: &str,
+    allow_pilot: bool,
+) -> Result<(), Response> {
+    if auth.identity.role == TokenRole::Human {
+        return Ok(());
+    }
+    if auth.identity.role == TokenRole::Pilot && !allow_pilot {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots cannot perform this action",
+        ));
+    }
+    if auth.identity.tower_id.as_deref() != Some(tower_id) {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "cannot access another tower",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_pilot_session(
+    auth: &AuthUser,
+    tower_id: &str,
+    key: &str,
+    terminal: &str,
+) -> Result<(), Response> {
+    if auth.identity.role != TokenRole::Pilot {
+        return Ok(());
+    }
+    let Some(own_term) = auth.identity.terminal_key.as_deref() else {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilot token missing terminal_key",
+        ));
+    };
+    if terminal != own_term {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots can only update their own terminal session",
+        ));
+    }
+    let key_matches = match auth.identity.flight_id.as_deref() {
+        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{own_term}"),
+        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{own_term}")),
+    };
+    if !key_matches {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots can only update their own session key",
+        ));
+    }
+    Ok(())
+}

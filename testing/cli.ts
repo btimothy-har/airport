@@ -79,7 +79,7 @@ export const emptyWindow = (userHome: () => string, controller: { app: string; s
 		if (program === "hc" && a === "get") return json({ cwd: userHome(), status: b === "t2" ? controller : null, foreground: { name: "zsh", cwd: userHome() }, labels: {} });
 		if (program === "herdr-app" && a === "ls") return json({ spaces: tabs.length > 0 ? [{ id: "sp1", folder: userHome(), machine: null, tabs }] : [] });
 		if (program === "herdr-app" && a === "do") {
-			const args = JSON.parse(c) as { id?: string; mod?: string; pane?: string };
+			const args = JSON.parse(c) as { id?: string; pane?: string };
 			if (b === "tab.new") {
 				tabs.push({ id: "tb2", name: "tower", terminals: [{ terminal: "t2", pane: "p2" }] });
 				return json({ space: "sp1", tab: "tb2", terminal: "t2" });
@@ -95,7 +95,6 @@ export const emptyWindow = (userHome: () => string, controller: { app: string; s
 			if (b === "pane.split") {
 				const id = ++nextPane;
 				const pane = `p${id}`;
-				if (args.mod) return json({ pane });
 				const terminal = `t${id}`;
 				tabs.find(tab => tab.terminals.some(entry => entry.pane === args.pane))?.terminals.push({ terminal, pane });
 				return json({ pane, terminal });
@@ -106,9 +105,9 @@ export const emptyWindow = (userHome: () => string, controller: { app: string; s
 	};
 };
 
-export const USAGE = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | inbox list <space id> [--archived] | inbox thread <space id> <thread> [--seen] | inbox write <space id> --text <text> [--thread <id> | --subject <text>] [--send-now] | inbox move <space id> <message> --subject <text> | inbox set <space id> <thread> [--labels a,b] [--archive <message> | --unarchive] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|inbox|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version";
+export const USAGE = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version";
 export const NEW_USAGE = "new needs JSON on stdin: {id?, title, charter, repo?, effort?}";
-export const REOPEN = "Close and reopen an open ticket board or inbox pane: it keeps the earlier version's script.";
+export const REOPEN = "Close and reopen an open ticket board: it keeps the earlier version's script.";
 export const FLIGHT_STDIN = JSON.stringify({ id: "a", title: "Checkout flow", charter: "Build the checkout." });
 
 export interface InController {

@@ -61,6 +61,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::message_board::MESSAGE_BOARD_DDL],
     },
     SchemaStep {
+        name: "agents",
+        ddl: &[crate::agents::AGENTS_DDL],
+    },
+    SchemaStep {
         name: "tickets",
         ddl: &[crate::tickets::TICKETS_DDL],
     },
@@ -197,10 +201,9 @@ impl Store {
             .lock()
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let mut stmt = conn
-            .prepare(
-                "SELECT id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at
-                 FROM towers ORDER BY created_at ASC, id ASC",
-            )
+            .prepare(&format!(
+                "SELECT {TOWER_COLS} FROM towers ORDER BY created_at ASC, id ASC"
+            ))
             .map_err(internal)?;
         let rows = stmt
             .query_map([], row_to_tower)
@@ -216,8 +219,7 @@ impl Store {
             .lock()
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         conn.query_row(
-            "SELECT id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at
-             FROM towers WHERE id = ?1",
+            &format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1"),
             params![id],
             row_to_tower,
         )
@@ -381,8 +383,33 @@ impl Store {
 pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
+pub(crate) const TOWER_COLS: &str = "id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json";
 
-fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
+pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
+    let repo = r
+        .get::<_, Option<String>>(11)?
+        .map(|s| {
+            serde_json::from_str(&s).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    11,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })
+        })
+        .transpose()?;
+    let controller = r
+        .get::<_, Option<String>>(12)?
+        .map(|s| {
+            serde_json::from_str(&s).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    12,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })
+        })
+        .transpose()?;
     Ok(Tower {
         id: r.get(0)?,
         place_key: r.get(1)?,
@@ -392,11 +419,11 @@ fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         taken_from: r.get(5)?,
         reports_enabled: r.get::<_, i64>(6)? != 0,
         created_at: r.get(7)?,
-        label: None,
-        folder: None,
-        space_folder: None,
-        repo: None,
-        controller: None,
+        label: r.get(8)?,
+        folder: r.get(9)?,
+        space_folder: r.get(10)?,
+        repo,
+        controller,
     })
 }
 

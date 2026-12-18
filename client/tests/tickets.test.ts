@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createClient, TicketError } from "../index.ts";
-import { mintTokenFile, mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 describe("tickets client", () => {
 	test("all 11 tickets and labels client methods work end to end against the real server", async () => {

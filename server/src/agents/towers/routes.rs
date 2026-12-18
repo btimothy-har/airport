@@ -1,38 +1,49 @@
-use crate::agents::towers::{CreateTowerRequest, TowerListResponse};
+use crate::agents::require_tower_access;
+use crate::agents::towers::store;
+use crate::agents::towers::{
+    CreateTowerRequest, MarkControllerReadRequest, TowerListResponse, UpdateControllerStateRequest,
+    UpdateTowerRequest,
+};
 use crate::auth::{AuthUser, TokenRole};
-use crate::contract::{api_error, not_implemented};
+use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use serde::Deserialize;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/towers", get(list_towers).post(create_tower))
         .route(
             "/api/v1/towers/{tower_id}",
-            get(get_tower).patch(not_implemented),
+            get(get_tower).patch(update_tower),
         )
         .route(
             "/api/v1/towers/{tower_id}/controller",
-            get(not_implemented).patch(not_implemented),
+            get(get_controller_state).patch(update_controller_state),
         )
         .route(
             "/api/v1/towers/{tower_id}/controller/news",
-            get(not_implemented),
+            get(get_controller_news),
         )
         .route(
             "/api/v1/towers/{tower_id}/controller/read",
-            post(not_implemented),
+            post(mark_controller_read),
         )
         .route(
             "/api/v1/towers/{tower_id}/scrub-context",
-            get(not_implemented),
+            get(get_scrub_context),
         )
+}
+
+#[derive(Deserialize)]
+pub struct ControllerNewsQuery {
+    place: Option<String>,
 }
 
 pub async fn list_towers(State(state): State<AppState>, _auth: AuthUser) -> Response {
@@ -76,6 +87,113 @@ pub async fn get_tower(
             "not_found",
             format!("tower '{tower_id}' not found"),
         ),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn update_tower(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    payload: Result<Json<UpdateTowerRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    if req.reports_enabled.is_some() && auth.identity.role != TokenRole::Human {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only human tokens can change reports_enabled",
+        );
+    }
+    match store::update_tower(&state.store, &tower_id, req) {
+        Ok(tower) => (StatusCode::OK, Json(tower)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_controller_state(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    match store::get_controller_state(&state.store, &tower_id) {
+        Ok(cs) => (StatusCode::OK, Json(cs)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn update_controller_state(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    payload: Result<Json<UpdateControllerStateRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match store::update_controller_state(&state.store, &tower_id, req) {
+        Ok(cs) => (StatusCode::OK, Json(cs)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_controller_news(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    Query(query): Query<ControllerNewsQuery>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    match store::get_controller_news(&state.store, &tower_id, query.place.as_deref()) {
+        Ok(news) => (StatusCode::OK, Json(news)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn mark_controller_read(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    payload: Result<Json<MarkControllerReadRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match store::mark_controller_read(&state.store, &tower_id, req) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_scrub_context(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
+        return resp;
+    }
+    match store::get_scrub_context(&state.store, &tower_id) {
+        Ok(ctx) => (StatusCode::OK, Json(ctx)).into_response(),
         Err(e) => map_err(e),
     }
 }

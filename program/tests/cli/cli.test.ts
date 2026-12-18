@@ -127,7 +127,7 @@ describe("airport command line", () => {
 		expect(h.err).toEqual(["yazi is not on PATH", "Press any key to close.", "(a key)"]);
 		const other = harness(() => ({}));
 		expect(await main(["open", "finder"], other.io)).toBe(1);
-		expect(other.err).toEqual(["open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or inbox or tower"]);
+		expect(other.err).toEqual(["open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower"]);
 	});
 });
 
@@ -226,7 +226,7 @@ describe("airport run from a flight", () => {
 		expect(await main(["open", "finder"], others.io)).toBe(1);
 		expect(await main(["choose", "yazi"], others.io)).toBe(1);
 		expect(await main(["install"], others.io)).toBe(1);
-		expect(others.err).toEqual(["open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or inbox or tower", "yazi is not on PATH", "Press any key to close.", "(a key)", "install needs <herdr home>"]);
+		expect(others.err).toEqual(["open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower", "yazi is not on PATH", "Press any key to close.", "(a key)", "install needs <herdr home>"]);
 	});
 });
 

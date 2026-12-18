@@ -850,7 +850,6 @@ export interface components {
             updates: components["schemas"]["TicketUpdate"][];
         };
         ControllerRecord: {
-            inbox_pane?: string | null;
             /** Format: int64 */
             launched: number;
             /** Format: int64 */

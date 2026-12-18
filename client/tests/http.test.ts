@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -14,7 +14,9 @@ import {
 	ScratchpadError,
 	TicketError,
 } from "../index.ts";
-import { mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mkHome, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 describe("http client", () => {
 	test("health, authMe, token mint/list/revoke, and tokenFile reading work against the real server", async () => {

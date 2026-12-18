@@ -9,7 +9,6 @@ The reference for the airport: what each part does, what the commands print and 
 - [The controller](controller.md) and [what it is told](controller-updates.md)
 - [Flights](flights.md)
 - [Tickets](tickets.md) and [the ticket board](ticket-board.md)
-- [The inbox](inbox.md)
 - [The scratchpad](scratchpad.md)
 - [Commands](commands.md)
 - [Extras](extras.md)
@@ -22,7 +21,7 @@ The reference for the airport: what each part does, what the commands print and 
 
 - **Herdr**: the terminal workspace manager the airport extends (workspaces, tabs, panes), with its terminal host herdr-core, which the `hc` command drives.
 - **omp**: the coding agent that every controller and flight runs.
-- **Tower**: a workspace's `tower` tab and what stands behind it: its controller, inbox, flights and tickets.
+- **Tower**: a workspace's `tower` tab and what stands behind it: its controller, flights and tickets.
 - **Controller**: the omp session that coordinates a tower. It does no ticket's work itself.
 - **Flight**: an omp session that works one assigned scope, in a working copy of its own.
 - **Pilot**: the agent in a flight's session.
