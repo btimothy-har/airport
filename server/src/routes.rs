@@ -100,7 +100,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(tickets::routes::stub_routes())
         .merge(message_board::routes::stub_routes())
         .merge(scratchpad::routes::stub_routes())
-        .merge(plans::routes::stub_routes())
+        .merge(plans::routes::routes())
         .merge(workspace::routes::router())
         .layer(middleware::from_fn(check_host))
         .with_state(state)
