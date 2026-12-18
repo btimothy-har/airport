@@ -253,7 +253,7 @@ function localStore(home: string): ProgramStore {
 					holder = current.holder;
 				}
 			}
-			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder);
+			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder, input.state === "done" ? "done" : undefined);
 			return { ...given, delivered: true, queued };
 		},
 

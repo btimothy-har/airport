@@ -51,7 +51,7 @@ export interface TicketRef {
 /** A ticket one waits for, with how it closed, so a reader words its state as a closed ticket's badge does. */
 export type WaitRef = TicketRef & Pick<Ticket, "closedAs">;
 /** A row of `list`: `latest` is its newest note or log entry, as the end of its `timeline`; `under` counts the tickets under the ticket, closed or not, whatever states the list asked for; it is absent when there are none. `openAfter` is the tickets it waits for that are not closed, ascending, absent when there are none; `labels` its labels by name, absent when it has none. */
-export type ListedTicket = Ticket & { latest: Pick<Note, "type" | "author" | "at"> | Pick<LogEntry, "type" | "kind" | "author" | "text" | "at">; under?: { all: number; closed: number }; openAfter?: number[]; labels?: Label[] };
+export type ListedTicket = Ticket & { latest: Pick<Note, "type" | "author" | "at"> | Pick<LogEntry, "type" | "kind" | "author" | "text" | "at">; doneBy?: string; under?: { all: number; closed: number }; openAfter?: number[]; labels?: Label[] };
 export interface Note {
 	type: "note";
 	id: number;
@@ -120,7 +120,7 @@ export interface Tickets {
 	/** A ticket is claimed only from the queue (`ready`), by the session that holds it already (it is returned as it is), from another session's hold or done report when `takes` says so of that session, or when its newest log entry by write order gives it to `session` (the controller's recorded hand-over); a `done` ticket the claimer reported itself is claimed again. */
 	claim(id: number, session: string, now: number, takes?: (holder: string) => boolean): Ticket;
 	/** Writes that the controller gave the ticket to the session `to` (`sent back` when `back`, else `given`), only while the ticket is open and its holder is none, a session of `to`'s flight, or `seen`, the holder the caller judged before; nothing else changes. `recorded` says whether it wrote. */
-	give(id: number, to: string, back: boolean, text: string, now: number, seen: string | null): { recorded: boolean; ticket: Ticket };
+	give(id: number, to: string, back: boolean, text: string, now: number, seen: string | null, expectedState?: TicketState): { recorded: boolean; ticket: Ticket };
 	/** Writes a note: a controller's on any ticket not closed; a flight's only on a `claimed` or `done` ticket held by a session of its own flight. The ticket's state and holder stay as they are. `branch` is recorded by the first note a flight's session writes under a claim, or, when `named` (the pilot gave it), by any note of a flight. */
 	note(id: number, author: string, body: string, now: number, branch?: string, named?: boolean): Note;
 	/** Writes `author`'s message to its controller, on no ticket, trimmed (1 to 2000 characters after trimming, else a `TicketError`): `author` is a flight session's name, and the controller of its workspace reads it with its news. */

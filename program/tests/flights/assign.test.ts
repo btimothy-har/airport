@@ -495,6 +495,21 @@ describe("assign", () => {
 			expect(t.get(n).log.map(entry => entry.kind)).toEqual(["filed", "promoted", "claimed"]);
 		}));
 
+	test("a done ticket reclaimed by its reporting flight while another flight is taking the message is not recorded: the command fails and names its holder", () =>
+		tower(async (f, t) => {
+			const a = addFlight(f, "a");
+			register(f, a, f.linked);
+			const theirs = register(f, addFlight(f, "b"));
+			const n = held(f, t, theirs);
+			t.done([n], theirs, "finished", {}, f.clock.now);
+			sessionOf(f, a).onSettle = () => {
+				t.claim(n, theirs, f.clock.now);
+			};
+			expect(await fails(f, "assign", { flight: "a", ticket: n })).toBe(`told a of #${n}, but ${theirs} holds it now: nothing was recorded; tell a's pilot with \`flight send\` that #${n} is not its ticket`);
+			expect(t.get(n)).toMatchObject({ state: "claimed", holder: theirs });
+			expect(t.get(n).log.at(-1)).toMatchObject({ kind: "claimed", author: theirs });
+		}));
+
 	test("a ticket closed while the flight is taking the message is not recorded: the command fails and says it was closed", () =>
 		tower(async (f, t) => {
 			const a = addFlight(f, "a");
@@ -556,17 +571,21 @@ describe("assign", () => {
 			expect(await runOp("assign", { flight: "b", ticket: back }, f.ctx)).toBe(`assigned #${back} to b${ALSO("a")}`);
 		}));
 
-	test("a ticket an earlier session of a restarted flight reported done is not held by it in status, and can be assigned to another flight", () =>
+	test("a ticket an earlier session of a restarted flight reported done is not held by it in status, can be assigned to another flight, and the restarted flight's current session can still claim and let go of it", () =>
 		tower(async (f, t) => {
 			register(f, addFlight(f, "a"), f.linked);
-			register(f, addFlight(f, "b"), capitalTwin(f));
+			const sessionB = register(f, addFlight(f, "b"), capitalTwin(f));
 			const earlier = "sp1/b@t3";
 			const n = held(f, t, earlier);
-			t.done([n], earlier, "finished", {}, f.clock.now);
+			const m = held(f, t, earlier);
+			t.done([n, m], earlier, "finished", {}, f.clock.now);
 			const out = await runOp("status", {}, f.ctx);
 			expect(out).not.toContain(`  holds: #${n} done`);
-			expect(out).toContain(`done: #${n} (b)`);
-			expect(await runOp("assign", { flight: "a", ticket: n }, f.ctx)).toBe(`assigned #${n} to a`);
+			expect(out).not.toContain("assigned, not claimed yet");
+			expect(out).toContain(`done: #${n} (b), #${m} (b)`);
+			expect(await runOp("assign", { flight: "a", ticket: m }, f.ctx)).toBe(`assigned #${m} to a`);
+			expect(t.claim(n, sessionB, f.clock.now, holder => mayTake(sessionB, holder, ["a", "b"]))).toMatchObject({ state: "claimed", holder: sessionB });
+			expect(t.letGo(n, sessionB, "too big", undefined, f.clock.now)).toMatchObject({ state: "ready", holder: null });
 		}));
 
 	test("a ticket a closed flight's session claimed is put back before it is given: the given entry comes after the released one, and status, start, close and the answer to another flight see it assigned", async () => {

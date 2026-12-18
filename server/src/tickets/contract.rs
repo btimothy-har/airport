@@ -139,6 +139,7 @@ pub struct ListedTicket {
     pub ticket: Ticket,
     pub latest_update: Option<TicketUpdate>,
     pub previous_state: Option<TicketState>,
+    pub done_by: Option<String>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
     pub labels: Vec<TicketLabel>,

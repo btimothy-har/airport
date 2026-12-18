@@ -116,24 +116,13 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			};
 		}),
 	);
-	const doneAuthors = new Map<number, string>(
-		await Promise.all(
-			held
-				.filter(ticket => ticket.state === "done")
-				.map(async ({ id }): Promise<[number, string]> => {
-					const view = await store.getTicket(tower.space, id);
-					const author = view.log.findLast(entry => entry.kind === "done")?.author;
-					return [id, author ? flightOfSession(author) : ""];
-				}),
-		),
-	);
 	const queues = shownPlaces(tower, repos, held).map(({ key, label }): QueueView => {
 		const mine = held.filter(ticket => ticket.repo === key);
 		return {
 			label,
 			ready: mine.filter(ticket => ticket.state === "ready").map(ticket => ticket.id),
 			fresh: mine.filter(ticket => ticket.state === "new").map(ticket => ticket.id),
-			done: mine.filter(ticket => ticket.state === "done").map(({ id }) => ({ id, flight: doneAuthors.get(id) ?? "" })),
+			done: mine.filter(ticket => ticket.state === "done").map(({ id, doneBy }) => ({ id, flight: doneBy ? flightOfSession(doneBy) : "" })),
 		};
 	});
 	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), flights, queues, unreadable: !live });

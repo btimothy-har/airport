@@ -198,7 +198,7 @@ fn plan_transition(
             })
         }
         (TicketState::Done, TicketState::Claimed) => {
-            if !is_holder_or_flight && !is_assigned_to_caller {
+            if !is_assigned_to_caller {
                 return Err(StoreError::Conflict(format!(
                     "ticket #{ticket_id} is done; controller must assign it first"
                 )));

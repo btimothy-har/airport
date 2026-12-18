@@ -180,6 +180,7 @@ export function toListedTicket(item: ServerListedTicket): ListedTicket {
 	return {
 		...ticket,
 		latest,
+		...(item.done_by ? { doneBy: item.done_by } : {}),
 		...(item.under ? { under: item.under } : {}),
 		...(item.open_waits_for.length > 0 ? { openAfter: item.open_waits_for } : {}),
 		...(item.labels.length > 0 ? { labels: item.labels } : {}),

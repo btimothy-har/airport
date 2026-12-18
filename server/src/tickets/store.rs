@@ -786,6 +786,25 @@ pub fn list_tickets(
                 .into_iter();
             let latest_update = recent.next();
             let previous_state = recent.next().map(|u| u.state);
+            let done_by: Option<String> = if stored.ticket.state == TicketState::Done {
+                conn.query_row(
+                    "SELECT u.author FROM ticket_updates u
+                     WHERE u.ticket_id = ?1 AND u.state = 'done'
+                       AND COALESCE(
+                           (SELECT u2.state FROM ticket_updates u2
+                            WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
+                            ORDER BY u2.id DESC LIMIT 1),
+                           ''
+                       ) <> 'done'
+                     ORDER BY u.id DESC LIMIT 1",
+                    params![tid],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(internal)?
+            } else {
+                None
+            };
             let (under_all, under_closed): (i64, i64) = conn
                 .query_row(
                     "SELECT COUNT(*), COALESCE(SUM(CASE WHEN state = 'closed' THEN 1 ELSE 0 END), 0)
@@ -811,6 +830,7 @@ pub fn list_tickets(
                 ticket: stored.ticket,
                 latest_update,
                 previous_state,
+                done_by,
                 under: (under_all > 0).then_some(TicketUnderCount {
                     all: under_all,
                     closed: under_closed,

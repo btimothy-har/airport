@@ -956,21 +956,38 @@ describe("tickets lifecycle HTTP behaviour", () => {
 	test.each([
 		["promote new->ready", "new", "ctrl", "ready", undefined, 201],
 		["claim ready->claimed", "ready", "pilot", "claimed", undefined, 201],
+		["unblock blocked->claimed", "blocked", "pilot", "claimed", undefined, 201],
+		["claim assigned done->claimed", "done_assigned", "pilot", "claimed", undefined, 201],
 		["close claimed->closed", "claimed", "ctrl", "closed", "merged", 201],
+		["same-state note on ready", "ready", "ctrl", "ready", undefined, 400],
 		["same-state note on claimed", "claimed", "pilot", "claimed", undefined, 400],
+		["same-state note on blocked", "blocked", "pilot", "blocked", undefined, 400],
+		["same-state note on done", "done", "ctrl", "done", undefined, 400],
 		["block claimed->blocked", "claimed", "pilot", "blocked", undefined, 400],
 		["done claimed->done", "claimed", "pilot", "done", undefined, 400],
 		["release claimed->ready", "claimed", "pilot", "ready", undefined, 400],
+		["return done->ready", "done", "ctrl", "ready", undefined, 400],
 	] as const)(
 		"empty update text on %s returns %d",
 		async (_label, startState, callerKind, nextState, closedAs, expectedStatus) => {
 			const w = await setupWorld();
 			const t = await mkTicket(w.url, w.ctrl1, { title: "Empty text test" });
-			if (startState === "ready" || startState === "claimed") {
+			if (startState !== "new") {
 				expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" })).status).toBe(201);
 			}
-			if (startState === "claimed") {
+			if (startState === "claimed" || startState === "blocked" || startState === "done" || startState === "done_assigned") {
 				expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" })).status).toBe(201);
+			}
+			if (startState === "blocked") {
+				expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" })).status).toBe(201);
+			}
+			if (startState === "done" || startState === "done_assigned") {
+				expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "finished" })).status).toBe(201);
+			}
+			if (startState === "done_assigned") {
+				expect(
+					(await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1" })).status,
+				).toBe(200);
 			}
 			const tok = callerKind === "ctrl" ? w.ctrl1 : w.pilot1a;
 			const res = await postUpdate(w.url, tok, t.id, {
@@ -984,6 +1001,29 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			}
 		},
 	);
+
+	test("blocked->done clears holder, claimed_at, and assigned_to, and list_tickets returns done_by ignoring controller notes", async () => {
+		const w = await setupWorld();
+		const t = await mkTicket(w.url, w.ctrl1, { title: "Blocked to done" });
+		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
+		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
+		await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" });
+		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term1b",
+			seen_holder: "t1/f1@term1",
+		});
+		expect(preAssign.status).toBe(200);
+		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
+
+		const done = await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "resolved" });
+		expect(done.status).toBe(201);
+		expect(done.body.ticket).toMatchObject({ state: "done", holder: null, claimed_at: null, assigned_to: null });
+		await postUpdate(w.url, w.ctrl1, t.id, { state: "done", text: "controller review note" });
+
+		const listed = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
+		expect(listed.status).toBe(200);
+		expect(listed.body.tickets.find(item => item.ticket.id === t.id)?.done_by).toBe("t1/f1@term1");
+	});
 
 	test("update text rejects more than 8000 characters with 400", async () => {
 		const w = await setupWorld();

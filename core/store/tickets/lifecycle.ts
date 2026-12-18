@@ -110,13 +110,13 @@ export function lifecycleOps({ db, write, ticket, waitsFor, setWaits, setLabels,
 			});
 		},
 
-		give(id, to, back, text, now, seen) {
+		give(id, to, back, text, now, seen, expectedState) {
 			return write(() => {
 				const found = ticket(id);
 				const { state, holder } = found;
 				// Checked again here: the delivery before it can take ten seconds, in which the ticket may have been claimed or closed. Only the
 				// holder the caller judged before the delivery counts; one that came meanwhile was judged by nobody.
-				if (state === "closed" || (holder !== null && holder !== seen && !holder.startsWith(flightPart(to)))) return { recorded: false, ticket: found };
+				if (state === "closed" || (expectedState !== undefined && state !== expectedState) || (holder !== null && holder !== seen && !holder.startsWith(flightPart(to)))) return { recorded: false, ticket: found };
 				addLog(id, back ? "sent back" : "given", to, text.trim(), now);
 				return { recorded: true, ticket: found };
 			});

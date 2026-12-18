@@ -39,9 +39,10 @@ export function readingOps({ db, ticket, waitRefs, labelsOf, givenTo }: Shared):
 							const note = db.query<Pick<Note, "type" | "author" | "at">, [number]>("SELECT 'note' AS type, author, at FROM notes WHERE ticket = ? ORDER BY at DESC, id DESC LIMIT 1").get(row.id);
 							const entry = db.query<Pick<LogEntry, "type" | "kind" | "author" | "text" | "at">, [number]>("SELECT 'log' AS type, kind, author, text, at FROM log WHERE ticket = ? ORDER BY id DESC LIMIT 1").get(row.id)!;
 							const { lastAt } = db.query<{ lastAt: number }, [number]>("SELECT MAX(at) AS lastAt FROM log WHERE ticket = ?").get(row.id)!;
+							const doneBy = row.state === "done" ? db.query<{ author: string }, [number]>("SELECT author FROM log WHERE ticket = ? AND kind = 'done' ORDER BY id DESC LIMIT 1").get(row.id)?.author : undefined;
 							const openAfter = db.query<{ id: number }, [number]>("SELECT w.waitsFor AS id FROM waits w JOIN tickets t ON t.id = w.waitsFor WHERE w.ticket = ? AND t.state <> 'closed' ORDER BY w.waitsFor").all(row.id).map(({ id }) => id);
 							const labels = labelsOf(row.id);
-							return { ...toTicket(row), latest: note && note.at > lastAt ? note : entry, ...(underAll > 0 && { under: { all: underAll, closed: underClosed } }), ...(openAfter.length > 0 && { openAfter }), ...(labels.length > 0 && { labels }) };
+							return { ...toTicket(row), latest: note && note.at > lastAt ? note : entry, ...(doneBy && { doneBy }), ...(underAll > 0 && { under: { all: underAll, closed: underClosed } }), ...(openAfter.length > 0 && { openAfter }), ...(labels.length > 0 && { labels }) };
 						}),
 				)
 				.deferred();

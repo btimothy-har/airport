@@ -80,7 +80,7 @@ export function flightCharter(flight: Flight, launch: Launch): string {
 	return `${restart === "" ? "" : `${restart}\n\n`}# Assigned scope: ${flight.title}\n\n${flight.charter}`;
 }
 
-export interface FlightView { flight: Flight; session: "starting" | "live" | "ended" | "unknown"; activity: string | null; worktree?: string; omp?: string; sessionFile?: string; condition?: Condition; plan?: string; planHolds?: number; holds: { id: number; state: "claimed" | "blocked" | "done" }[]; given: number[] } // plan: the flight plan's line (`planLine`), read from the store; planHolds: the plan's hold count while it is held; given: assigned to its current session and not claimed yet
+export interface FlightView { flight: Flight; session: "starting" | "live" | "ended" | "unknown"; activity: string | null; worktree?: string; omp?: string; sessionFile?: string; condition?: Condition; plan?: string; planHolds?: number; holds: { id: number; state: "claimed" | "blocked" }[]; given: number[] } // plan: the flight plan's line (`planLine`), read from the store; planHolds: the plan's hold count while it is held; given: assigned to its current session and not claimed yet
 export interface QueueView { label: string; ready: number[]; fresh: number[]; done: { id: number; flight: string }[] } // fresh: the `new` tickets
 export interface StatusView { label: string; version: string; flights: FlightView[]; queues: QueueView[]; unreadable: boolean } // unreadable: the terminal list could not be read
 

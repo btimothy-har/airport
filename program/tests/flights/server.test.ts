@@ -918,5 +918,9 @@ describe("program/flights server mode", () => {
 		expect(assignedF1).toBe(
 			`assigned #${ticket.id} to ${f1.id}; it was assigned to ${f2.id} too, which has not claimed it: tell its pilot with \`flight send\``,
 		);
+
+		// Closing f2 leaves its done ticket open, so f2's name stays reserved in `new`.
+		await runOp("close", { flight: f2.id }, ctx);
+		await expect(runOp("new", { input: { id: f2.id, title: "Reuse name", charter: "Work" } }, ctx)).rejects.toThrow("still holds open tickets");
 	});
 });
