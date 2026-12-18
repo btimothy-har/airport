@@ -397,6 +397,15 @@ mod tests {
             ),
             ("post", "/api/v1/towers/{tower_id}/workspace/seen"),
             ("get", "/api/v1/towers/{tower_id}/workspace/unread"),
+            ("get", "/api/v1/towers/{tower_id}/message-board/topics"),
+            ("post", "/api/v1/towers/{tower_id}/message-board/topics"),
+            ("get", "/api/v1/message-board/topics/{topic_id}"),
+            ("post", "/api/v1/message-board/topics/{topic_id}/posts"),
+            ("post", "/api/v1/message-board/topics/{topic_id}/subscribe"),
+            (
+                "delete",
+                "/api/v1/message-board/topics/{topic_id}/subscribe",
+            ),
             ("get", "/api/v1/towers/{tower_id}/scratchpad"),
             ("post", "/api/v1/towers/{tower_id}/scratchpad"),
             (
@@ -459,7 +468,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 24);
+        assert_eq!(tested, 18);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

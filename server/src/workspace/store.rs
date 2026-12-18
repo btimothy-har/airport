@@ -1,12 +1,12 @@
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use crate::text::{TextOrigin, clean_message_text, clean_subject, scrub_output, validate_word};
 use crate::workspace::contract::{
     WorkspaceAsk, WorkspaceAuthor, WorkspaceChannelSummary, WorkspaceChannelUpdatedData,
     WorkspaceChannelView, WorkspaceLastMessage, WorkspaceMessage, WorkspaceMessageEventData,
     WorkspaceUnreadEventData, WorkspaceUnreadResponse, WorkspaceUnseenItem,
 };
-use crate::workspace::text::{clean_message_text, clean_subject, scrub_output, validate_word};
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio::sync::broadcast;
@@ -188,9 +188,13 @@ impl Store {
                 "ticket_id must be a positive integer".into(),
             ));
         }
-        let body = clean_message_text(author, &text).map_err(StoreError::BadRequest)?;
+        let origin = match author {
+            WorkspaceAuthor::Human => TextOrigin::Human,
+            WorkspaceAuthor::Controller => TextOrigin::Agent,
+        };
+        let body = clean_message_text(origin, &text).map_err(StoreError::BadRequest)?;
         let title = subject
-            .map(|s| clean_subject(author, &s).map_err(StoreError::BadRequest))
+            .map(|s| clean_subject(origin, &s).map_err(StoreError::BadRequest))
             .transpose()?;
 
         self.workspace_tx(tower_id, events_tx, |tx, cfg, events| {

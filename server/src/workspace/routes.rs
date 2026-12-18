@@ -1,5 +1,6 @@
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
 use crate::workspace::contract::{
@@ -9,72 +10,12 @@ use crate::workspace::contract::{
 };
 use axum::{
     Json, Router,
-    extract::{
-        FromRequest, FromRequestParts, Path, Query, Request, State,
-        rejection::{JsonRejection, PathRejection, QueryRejection},
-    },
+    extract::{FromRequestParts, State},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use serde::{Deserialize, de::DeserializeOwned};
-
-pub struct ApiJson<T>(pub T);
-
-impl<T, S> FromRequest<S> for ApiJson<T>
-where
-    T: DeserializeOwned,
-    S: Send + Sync,
-{
-    type Rejection = Response;
-
-    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
-        Json::<T>::from_request(req, state)
-            .await
-            .map(|Json(v)| Self(v))
-            .map_err(|e: JsonRejection| {
-                api_error(StatusCode::BAD_REQUEST, "bad_request", e.body_text())
-            })
-    }
-}
-
-pub struct ApiQuery<T>(pub T);
-
-impl<T, S> FromRequestParts<S> for ApiQuery<T>
-where
-    T: DeserializeOwned + Send,
-    S: Send + Sync,
-{
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|Query(v)| Self(v))
-            .map_err(|e: QueryRejection| {
-                api_error(StatusCode::BAD_REQUEST, "bad_request", e.body_text())
-            })
-    }
-}
-
-pub struct ApiPath<T>(pub T);
-
-impl<T, S> FromRequestParts<S> for ApiPath<T>
-where
-    T: DeserializeOwned + Send,
-    S: Send + Sync,
-{
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        Path::<T>::from_request_parts(parts, state)
-            .await
-            .map(|Path(v)| Self(v))
-            .map_err(|e: PathRejection| {
-                api_error(StatusCode::BAD_REQUEST, "bad_request", e.body_text())
-            })
-    }
-}
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct TowerParam {
