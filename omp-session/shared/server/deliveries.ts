@@ -1,27 +1,48 @@
-/** Server implementation of the `deliveries` domain (stubbed until Part 3). */
-import type { AirportClient } from "../../../client/index.ts";
-import { DeliveryError } from "../../../core/store/deliveries.ts";
+/** Server implementation of the `deliveries` domain: listing pending deliveries, claiming, acknowledging, and subscribing to live delivery events. */
+import { type AirportClient, ClientError } from "../../../client/index.ts";
+import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore } from "../store.ts";
-import { notPorted } from "./index.ts";
+import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type DeliveriesDomain = Pick<
 	SessionStore,
 	"listPendingDeliveries" | "claimDelivery" | "ackDelivery" | "subscribeDeliveries"
 >;
 
-export function serverDeliveries(_client: AirportClient): DeliveriesDomain {
+export function serverDeliveries(client: AirportClient): DeliveriesDomain {
 	return {
-		async listPendingDeliveries() {
-			notPorted("deliveries", DeliveryError);
+		async listPendingDeliveries(terminalKey) {
+			try {
+				return await client.deliveries.list(terminalKey, "pending");
+			} catch (error) {
+				sessionAirportError(error);
+			}
 		},
-		async claimDelivery() {
-			notPorted("deliveries", DeliveryError);
+		async claimDelivery(deliveryId) {
+			try {
+				return await client.deliveries.claim(deliveryId);
+			} catch (error) {
+				sessionAirportError(error);
+			}
 		},
-		async ackDelivery() {
-			notPorted("deliveries", DeliveryError);
+		async ackDelivery(deliveryId, mode) {
+			try {
+				return await client.deliveries.ack(deliveryId, mode);
+			} catch (error) {
+				sessionAirportError(error);
+			}
 		},
-		async subscribeDeliveries() {
-			notPorted("deliveries", DeliveryError);
+		async subscribeDeliveries(towerId, options) {
+			return client.events({
+				towerId,
+				scope: ["delivery_created"],
+				lastEventId: options.lastEventId,
+				onEvent: options.onEvent,
+				onResync: options.onResync,
+				onError: options.onError
+					? err => options.onError!(err instanceof ClientError ? new AirportError(fixedServerErrorMessage(err), err.code) : err)
+					: undefined,
+			});
 		},
 	};
 }

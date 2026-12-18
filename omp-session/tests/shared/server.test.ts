@@ -164,11 +164,13 @@ describe("omp-session server mode", () => {
 
 		await flight.fire("session_start");
 		expect(flight.notifications).toContainEqual(["airport: the airport server could not be reached", "warning"]);
+		for (let i = 0; i < 100 && !flight.notifications.some(([msg, level]) => msg === "the airport's mailbox: the airport server could not be reached" && level === "error"); i++) {
+			await Bun.sleep(5);
+		}
 		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
+			"the airport's mailbox: the airport server could not be reached",
+			"error",
 		]);
-
 		// A turn and a session_switch while the server is still down do not reject, and notify with fixed words.
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		flight.sessionId = "omp-2";
@@ -199,14 +201,11 @@ describe("omp-session server mode", () => {
 		expect(await controller.run(tool, params)).toEqual(refused(expected));
 	});
 
-	test("server-mode flight mailbox notifies without creating local wake folders", async () => {
+	test("server-mode flight mailbox opens without creating local wake folders or warning unported", async () => {
 		const flight = await boot(FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 		expect(fs.existsSync(wakeFolder(flight.home))).toBe(false);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
+		expect(flight.notifications).toEqual([]);
 	});
 
 	test("flightplanEntry in server mode refuses without syncPlans on SessionStore and guards /flightplan", async () => {
