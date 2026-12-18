@@ -1,15 +1,13 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { httpsUrl } from "../../core/format/links.ts";
 import { logLine, timeline } from "../../core/store/tickets/entries.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { type CloseReason, type EntryKind, type Label, type LabelColour, type ListedTicket, type LogEntry, type LogKind, type Note, type TicketState, type Tickets } from "../../core/store/tickets/types.ts";
-import { flightsOf, loaded } from "../flights/flight-state.ts";
-import { readTickets, towerPlaces } from "../flights/ticket-views.ts";
+import { controllerName } from "../../core/store/tickets/names.ts";
+import { OPEN_STATES, TicketError, type CloseReason, type EntryKind, type Label, type LabelColour, type ListedTicket, type LogEntry, type LogKind, type Note, type TicketState, type Tickets } from "../../core/store/tickets/types.ts";
+import { shownPlaces, towerPlaces } from "../flights/ticket-views.ts";
 import type { Context } from "../../core/host/run.ts";
-import { AirportError, type Tower, folderKey, paths } from "../../core/store/store.ts";
+import { AirportError, type Tower, folderKey, reposOf } from "../../core/store/store.ts";
 import { type TitledFlight, ago, holderText, moreText, scrub, SHOWN, stamp, waitsForText, who } from "../../core/format/text.ts";
-
+import { openProgramStore } from "../store.ts";
 // The Herdr mod `airport-tickets` draws what these types say: which tickets, in which state and order, the filters and their choices, and the badges' words, colours and meanings are chosen here. The mod's own buttons and labels are its chrome.
 
 /** A Herdr theme colour name; the mod draws `theme()[tone]`. */
@@ -221,17 +219,24 @@ function nested(list: ListedTicket[]): { ticket: ListedTicket; depth: 0 | 1 }[] 
  * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
  * `watch` is what the mod watches for changes.
  */
-export function buildBoard(tickets: Tickets, tower: Tower, now: number, watch: Pick<Board, "watch" | "watchFile">, query: BoardQuery = {}): Board {
-	const { space } = tower;
-	const towerRepos = towerPlaces(tower, tickets);
-	const ticketRepos = tickets.repos();
+function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], query: BoardQuery): { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] } {
 	const scopes = scopeRows({ towerRepos, ticketRepos });
 	const scope = query.scope ?? "tower";
 	const chosen = scopes.find(row => row.id === scope);
 	if (!chosen) throw new AirportError(`no repository ${scope} has tickets`);
-	const repos = scopeRepos(chosen.scope, { towerRepos, ticketRepos });
+	return { scopes, scope, chosen, repos: scopeRepos(chosen.scope, { towerRepos, ticketRepos }) };
+}
+
+function formatBoard(
+	tower: Tower,
+	{ scopes, scope, chosen, repos }: { scopes: ScopeRow[]; scope: string; chosen: ScopeRow; repos: RepoLabel[] },
+	listed: ListedTicket[],
+	now: number,
+	watch: Pick<Board, "watch" | "watchFile">,
+	query: BoardQuery,
+): Board {
+	const { space } = tower;
 	const repoLabels = new Map(repos.map(repo => [repo.key, repo.label]));
-	const listed = tickets.list(repos.map(repo => repo.key));
 	const titles = new Map(listed.map(ticket => [ticket.id, ticket.title]));
 	const assigneeOf = (ticket: ListedTicket): string | undefined => (ticket.holder === null ? undefined : scrub(who(ticket.holder, space)));
 	const names = [...new Set(listed.flatMap(ticket => assigneeOf(ticket) ?? []))].sort();
@@ -332,6 +337,16 @@ export function buildBoard(tickets: Tickets, tower: Tower, now: number, watch: P
 	};
 }
 
+/**
+ * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
+ * `watch` is what the mod watches for changes.
+ */
+export function buildBoard(tickets: Tickets, tower: Tower, now: number, watch: Pick<Board, "watch" | "watchFile">, query: BoardQuery = {}): Board {
+	const resolved = resolveScope(towerPlaces(tower, tickets), tickets.repos(), query);
+	const listed = tickets.list(resolved.repos.map(repo => repo.key));
+	return formatBoard(tower, resolved, listed, now, watch, query);
+}
+
 function entryOf(entry: Note | LogEntry, space: string | undefined, now: number): Entry {
 	const at = { kind: entry.type === "note" ? ("note" as const) : entry.kind, author: scrub(who(entry.author, space)), when: stamp(entry.at), ago: ago(entry.at, now) };
 	if (entry.type === "note") {
@@ -340,9 +355,13 @@ function entryOf(entry: Note | LogEntry, space: string | undefined, now: number)
 	return { ...at, style: "event", tone: LOG_TONES[entry.kind], text: scrub(logLine(entry, author => who(author, space))) };
 }
 
-/** The page of ticket `id`; `space` is the workspace whose controller and flights are named short, absent when names show whole. */
-export function buildPage(tickets: Tickets, id: number, space: string | undefined, now: number, flights: readonly TitledFlight[] = []): Page {
-	const ticket = tickets.get(id);
+function formatPage(
+	ticket: ReturnType<Tickets["get"]>,
+	children: readonly ReturnType<Tickets["get"]>[],
+	space: string | undefined,
+	now: number,
+	flights: readonly TitledFlight[],
+): Page {
 	const entries = timeline(ticket);
 	const branch = ticket.branch === null ? undefined : scrub(ticket.branch);
 	const pull = httpsUrl(ticket.pull);
@@ -354,7 +373,7 @@ export function buildPage(tickets: Tickets, id: number, space: string | undefine
 	if (ticket.above) facts.push({ label: "Under", value: scrub(`#${ticket.above.id} ${ticket.above.title}`), ticket: ticket.above.id });
 	// One fact per ticket it waits for, its state in words: a fact that links a ticket is drawn in the link's colour, never in a state's.
 	for (const waited of ticket.after) facts.push({ label: "Waits for", value: scrub(`#${waited.id} ${waited.title} (${stateBadge(waited).text})`), ticket: waited.id });
-	facts.push({ label: "Filed by", value: scrub(who(ticket.filedBy, space)) }, { label: "Filed", value: stamp(ticket.created) }, { label: "Last entry", value: stamp(entries.at(-1)!.at) });
+	facts.push({ label: "Filed by", value: scrub(who(ticket.filedBy, space)) }, { label: "Filed", value: stamp(ticket.created) }, { label: "Last entry", value: stamp(entries.at(-1)?.at ?? ticket.updated) });
 	if (ticket.closedAs !== null) facts.push({ label: "Closed as", value: ticket.closedAs, tone: CLOSED_BADGES[ticket.closedAs].tone });
 	return {
 		id: ticket.id,
@@ -366,28 +385,49 @@ export function buildPage(tickets: Tickets, id: number, space: string | undefine
 		facts,
 		labels: chipsOf(ticket.labels),
 		// A child's badge needs how it closed, which `children` does not carry.
-		under: ticket.children.map(({ id: child }) => {
-			const kid = tickets.get(child);
-			return { id: kid.id, title: scrub(kid.title), badge: stateBadge(kid) };
-		}),
+		under: children.map(kid => ({ id: kid.id, title: scrub(kid.title), badge: stateBadge(kid) })),
 		body: clean(ticket.body),
 		timeline: entries.map(entry => entryOf(entry, space, now)),
 	};
 }
 
-/** `airport board`: the board's JSON. It reads the ticket file and the tower's store, reads no terminal list and changes no ticket. */
-export function boardJson(ctx: Context, space: string, query: BoardQuery): string {
-	const tower = loaded(paths(ctx.home, space));
-	return JSON.stringify(
-		readTickets(ctx, tickets => {
-			// Watched by its real path, so the paths Herdr reports under it start with `watchFile` whatever link (`/tmp`) leads to it.
-			const home = fs.realpathSync(ctx.home);
-			return buildBoard(tickets, tower, ctx.now(), { watch: home, watchFile: path.join(home, TICKET_FILE) }, query);
-		}),
-	);
+/** The page of ticket `id`; `space` is the workspace whose controller and flights are named short, absent when names show whole. */
+export function buildPage(tickets: Tickets, id: number, space: string | undefined, now: number, flights: readonly TitledFlight[] = []): Page {
+	const ticket = tickets.get(id);
+	const children = ticket.children.map(({ id: child }) => tickets.get(child));
+	return formatPage(ticket, children, space, now, flights);
+}
+
+/** `airport board`: the board's JSON. It reads no terminal list and changes no ticket. */
+export async function boardJson(ctx: Context, space: string, query: BoardQuery): Promise<string> {
+	const store = openProgramStore(ctx);
+	try {
+		const tower = await store.loadTower(space);
+		if (!tower) throw new AirportError("this workspace has no tower yet");
+		const places = reposOf(tower, await store.placesFiledBy(space, controllerName(space)));
+		const towerRepos = shownPlaces(tower, places, await store.listTickets(space, places.map(repo => repo.key), OPEN_STATES));
+		const ticketRepos = await store.ticketRepos(space);
+		const resolved = resolveScope(towerRepos, ticketRepos, query);
+		const listed = await store.listTickets(space, resolved.repos.map(repo => repo.key));
+		return JSON.stringify(formatBoard(tower, resolved, listed, ctx.now(), store.boardWatch(), query));
+	} catch (error) {
+		throw error instanceof TicketError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
+	}
 }
 
 /** `airport ticket <n> --json`: the page's JSON. It reads no terminal list. */
-export function pageJson(ctx: Context, id: number, space: string | undefined): string {
-	return JSON.stringify(readTickets(ctx, tickets => buildPage(tickets, id, space, ctx.now(), flightsOf(ctx, space))));
+export async function pageJson(ctx: Context, id: number, space: string | undefined): Promise<string> {
+	const store = openProgramStore(ctx);
+	try {
+		const ticket = await store.getTicket(space, id);
+		const children = await Promise.all(ticket.children.map(({ id: child }) => store.getTicket(space, child)));
+		const flights = space ? ((await store.loadTower(space).catch(() => undefined))?.flights ?? []) : [];
+		return JSON.stringify(formatPage(ticket, children, space, ctx.now(), flights));
+	} catch (error) {
+		throw error instanceof TicketError ? new AirportError(error.message) : error;
+	} finally {
+		store.dispose();
+	}
 }

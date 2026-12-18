@@ -1,0 +1,112 @@
+import * as path from "node:path";
+import { afterEach, describe, expect, test } from "bun:test";
+import { createClient } from "../../../client/index.ts";
+import { type Context } from "../../../core/host/run.ts";
+import { paths } from "../../../core/store/store.ts";
+import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
+import { fixture, gitSandbox } from "../../../testing/world.ts";
+import { type Board, boardJson, type Page, pageJson } from "../../board/board.ts";
+import { main } from "../../cli/cli.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../../store.ts";
+import { giveTower } from "../../tower/give-tower.ts";
+
+gitSandbox();
+afterEach(cleanupTestServers);
+
+function serverCtx(ctx: Context, srv: RunningServer): Context {
+	return {
+		...ctx,
+		env: {
+			...ctx.env,
+			[SERVER_URL_FILE_ENV]: srv.urlFile,
+			[ADMIN_TOKEN_FILE_ENV]: srv.humanTokenFile,
+		},
+	};
+}
+
+describe("program/board and program/cli server mode", () => {
+	test("boardJson and pageJson read tickets, children, and repos from the server with empty watch paths", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
+		const parent = await ctrl.tickets.create({
+			place_key: `${f.repo}/.git`,
+			place_label: "alpha",
+			title: "Parent epic",
+			body: "Epic body",
+		});
+		await ctrl.tickets.postUpdate(parent.id, { state: "ready", text: "ready" });
+		const child = await ctrl.tickets.create({
+			place_key: `${f.repo}/.git`,
+			place_label: "alpha",
+			title: "Child task",
+			body: "Child body",
+			parent: parent.id,
+		});
+
+		const board = JSON.parse(await boardJson(ctx, "sp1", {})) as Board;
+		expect(board.watch).toBe("");
+		expect(board.watchFile).toBe("");
+		expect(board.queues.find(q => q.id === "ready")?.rows.map(r => r.title)).toEqual(["Parent epic"]);
+		expect(board.queues.find(q => q.id === "new")?.rows.map(r => r.title)).toEqual(["Child task"]);
+
+		const page = JSON.parse(await pageJson(ctx, parent.id, "sp1")) as Page;
+		expect(page.id).toBe(parent.id);
+		expect(page.title).toBe("Parent epic");
+		expect(page.under).toEqual([{ id: child.id, title: "Child task", badge: expect.objectContaining({ text: "new" }) }]);
+
+		await expect(boardJson(ctx, "sp9", {})).rejects.toThrow("this workspace has no tower yet");
+	});
+
+	test("CLI `airport board` and `airport ticket <n> --json` run against the server", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlToken });
+		const ticket = await ctrl.tickets.create({
+			place_key: `${f.repo}/.git`,
+			place_label: "alpha",
+			title: "CLI board ticket",
+			body: "Body text",
+		});
+
+		const out: string[] = [];
+		const err: string[] = [];
+		const io = {
+			run: ctx.run,
+			interactive: async () => 0,
+			anyKey: async () => {},
+			env: { ...ctx.env, AIRPORT_HOME: f.state },
+			cwd: f.repo,
+			install: f.install,
+			userHome: f.userHome,
+			stdin: async () => "",
+			out: (text: string) => out.push(text),
+			err: (text: string) => err.push(text),
+			now: ctx.now,
+			random: ctx.random,
+			sleep: ctx.sleep,
+		};
+
+		expect(await main(["board", "sp1", "--scope", "tower"], io)).toBe(0);
+		expect(err).toEqual([]);
+		const board = JSON.parse(out.pop()!) as Board;
+		expect(board.watch).toBe("");
+		expect(board.queues.find(q => q.id === "new")?.rows.map(r => r.title)).toEqual(["CLI board ticket"]);
+
+		expect(await main(["ticket", String(ticket.id), "--json", "--space", "sp1"], io)).toBe(0);
+		const page = JSON.parse(out.pop()!) as Page;
+		expect(page.title).toBe("CLI board ticket");
+	});
+});

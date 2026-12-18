@@ -699,6 +699,19 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			}
 		},
 
+		async ticketRepos(space) {
+			try {
+				const c = await callerClient(space);
+				return await c.tickets.listPlaces();
+			} catch (error) {
+				asAirportError(error);
+			}
+		},
+
+		boardWatch() {
+			return { watch: "", watchFile: "" };
+		},
+
 		async assignTicket(ctx, tower, flight, id, input) {
 			if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
 			// The server accepts seen_holder on a claimed ticket and lets the assigned pilot claim it directly without releasing the ended holder's claims.

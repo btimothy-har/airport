@@ -1,27 +1,10 @@
-import * as path from "node:path";
 import { controllerName } from "../../core/store/tickets/names.ts";
-import { openTickets } from "../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { AGENT_TEXT_MARK, OPEN_STATES, TicketError, type Tickets } from "../../core/store/tickets/types.ts";
 import { ScratchpadError } from "../../core/store/scratchpad.ts";
 import { type Context, spaceOf } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Repo, paths, placeOf, reposOf } from "../../core/store/store.ts";
 import { listingText, scratchpadText, ticketText } from "../../core/format/text.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
-
-/** Runs `read` on the ticket file, open for that call only. */
-export function readTickets<T>(ctx: Context, read: (tickets: Tickets) => T): T {
-	try {
-		const tickets = openTickets(path.join(ctx.home, TICKET_FILE));
-		try {
-			return read(tickets);
-		} finally {
-			tickets.dispose();
-		}
-	} catch (error) {
-		throw error instanceof TicketError ? new AirportError(error.message) : error;
-	}
-}
 
 /** `text` as a model may read it: a shell an omp agent started (`OMPCODE` set) can hand the output on, so it carries the marking the `ticket` tool uses for agents' text. */
 function markedForModels(ctx: Context, text: string): string {

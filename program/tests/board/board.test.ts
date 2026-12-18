@@ -896,7 +896,7 @@ describe("boardJson", () => {
 		const f = await staffed();
 		addFlight(f, "a");
 		f.world.calls.length = 0;
-		const board = JSON.parse(boardJson(f.ctx, "sp1", {})) as Board;
+		const board = JSON.parse(await boardJson(f.ctx, "sp1", {})) as Board;
 		expect(f.world.calls.filter(call => call[0] === "hc")).toEqual([]);
 		expect(board).toMatchObject({ watch: f.state, watchFile: path.join(f.state, TICKET_FILE) });
 		expect(board.filters.map(filter => filter.id)).toEqual(["scope", "assignee", "label"]);
@@ -907,6 +907,6 @@ describe("boardJson", () => {
 
 	test("a workspace with no tower is refused", async () => {
 		const f = await staffed();
-		expect(() => boardJson(f.ctx, "sp9", {})).toThrow("this workspace has no tower yet");
+		await expect(boardJson(f.ctx, "sp9", {})).rejects.toThrow("this workspace has no tower yet");
 	});
 });
