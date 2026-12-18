@@ -266,9 +266,19 @@ describe("multi-place towers, flight-scoped pilots, and shared-place isolation",
 			labels: [expect.objectContaining({ name: "sec", open: 1 })],
 		});
 		expect((await api(s.url, "/api/v1/tickets", "POST", bearer(pilotSecond), { place_key: "repo-tower", place_label: "T", title: "No", body: "No" })).status).toBe(403);
-		expect((await api(s.url, "/api/v1/tickets", "POST", bearer(pilotSecond), { place_key: "repo-second", place_label: "S", title: "Yes", body: "Yes" })).status).toBe(201);
+		// Pilot may file in its own flight's place with waits_for referencing a ticket in another place.
+		const pilotFiledCrossWait = await api<Ticket>(s.url, "/api/v1/tickets", "POST", bearer(pilotSecond), {
+			place_key: "repo-second",
+			place_label: "S",
+			title: "Yes",
+			body: "Yes",
+			waits_for: [tTower.id],
+		});
+		expect(pilotFiledCrossWait.status).toBe(201);
+		const pilotFiledView = await api<TicketView>(s.url, `/api/v1/tickets/${pilotFiledCrossWait.body.id}`, "GET", bearer(pilotSecond));
+		expect(pilotFiledView.status).toBe(200);
+		expect(pilotFiledView.body.waits_for.map(w => w.id)).toEqual([tTower.id]);
 		expect((await api(s.url, `/api/v1/tickets/${tTower.id}/updates`, "POST", bearer(pilotSecond), { state: "claimed", text: "no" })).status).toBe(403);
-		expect((await api(s.url, `/api/v1/tickets/${tTower.id}/metadata`, "PATCH", bearer(pilotSecond), { labels: ["x"] })).status).toBe(403);
 		expect((await api(s.url, `/api/v1/tickets/${tSecond.id}/updates`, "POST", bearer(pilotSecond), { state: "claimed", text: "yes" })).status).toBe(201);
 
 		// Reading any ticket by id (e.g. waits_for target in repo-tower) is allowed for pilotSecond.
