@@ -154,6 +154,7 @@ pub(crate) fn holder_belongs_to_other_tower(caller: &CallerScope, stored: &Store
         return false;
     };
     if stored.holder_flight.as_deref() == Some(ARCHIVED_HOLDER_FLIGHT) {
+        // Archived holders confer no authority, even if the tower still exists: no legacy session is live after migration.
         return false;
     }
     if let Some(hf) = &stored.holder_flight

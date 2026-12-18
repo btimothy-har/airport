@@ -200,9 +200,10 @@ describe("airport migrate CLI", () => {
 			["west", { key: "repo-west", label: "West", main: "/sample/main", folder: null },
 				{ terminal: "seat1", tab: "tab1", since: 70, launched: 80 }, "seat1"],
 		]);
-		expect(db.query("SELECT tower_id, watch_seconds, log_cursor FROM controller_state ORDER BY tower_id").values()).toEqual([
-			["east", 86400, 23], ["west", 45, 23],
+		expect(db.query("SELECT tower_id, watch_seconds, log_cursor, post_cursor FROM controller_state ORDER BY tower_id").values()).toEqual([
+			["east", 86400, 23, null], ["west", 45, 23, null],
 		]);
+		expect(db.query("SELECT hold_number FROM flight_conditions").values()).toEqual([]);
 
 		expect(db.query(`SELECT id, place_key, place_label, title, body, state, rank, filed_by, parent, created_at, updated_at
 			FROM tickets ORDER BY id`).values()).toEqual([
@@ -432,7 +433,7 @@ describe("airport migrate CLI", () => {
 				"GET",
 				bearer(controller),
 			);
-			expect(news).toEqual({ status: 200, body: { updates: [], cursor: 23, conditions: [] } });
+			expect(news).toEqual({ status: 200, body: { updates: [], cursor: 23, posts: [], post_cursor: 0, conditions: [] } });
 		}
 	});
 });

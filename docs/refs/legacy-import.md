@@ -2,6 +2,8 @@
 
 Use the Rust server binary’s `migrate` command on a copy, never on the old state directory. First finish or let go of flights, read any pending pilot messages, and stop legacy writers. Keep them stopped while copying both databases and the tower snapshots so those files describe the same point in time.
 
+Migration is supported on Unix only.
+
 Set `LEGACY_HOME` to the absolute path of the quiescent legacy state, `SERVER_BIN` to the absolute path of the built Rust server binary, and `DEST` to an explicit, permanent, private directory you choose for the final durable database—separate from `$COPY` and outside both the legacy state directories (`AIRPORT_HOME`, `$XDG_STATE_HOME/airport`, `$HOME/.local/state/airport`) and the server home directory (`AIRPORT_SERVER_HOME`, `$XDG_STATE_HOME/airport-server`, `$HOME/.local/state/airport-server`). Do not use a temporary directory such as `mktemp -d` for `DEST`. Keep the server stopped against `$DEST/airport.db` until migration exits.
 
 ```sh
@@ -51,7 +53,7 @@ Why this placement: `migrate` refuses destinations inside live legacy or server-
 
 ### Staging cleanup
 
-Migration stages the new database inside a private `$DEST/.airport-import-*` directory beside the destination before hard-linking it into place and removing the staging directory. On success, the importer warns about any leftover `.airport-import-*` directory beside the destination and names the exact path if post-publish cleanup fails.
+Migration stages the new database inside a private `$DEST/.airport-import-*` directory beside the destination before hard-linking it into place and removing the staging directory. The importer warns about leftover staging directories on success or refusal when it can inspect the destination directory. It names the exact path if post-publication cleanup fails.
 
 - Confirm no `airport migrate` process is still running against `$DEST` before removing any leftover `.airport-import-*` directory (wait for any interrupted run to exit and verify with `pgrep -f 'airport.*migrate'` or your job controller).
 - Never open `<staging-dir>/database` in SQLite: after publication it may be a second hard link to `$DEST/airport.db`, and SQLite would use different journal/WAL filenames.
