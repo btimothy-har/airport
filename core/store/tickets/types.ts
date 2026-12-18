@@ -88,11 +88,34 @@ export interface SessionRow {
 	/** The id of the omp session the flight's session runs in; absent until the session records it. */
 	omp?: string;
 }
+export interface FileTicketInput {
+	repo: string;
+	repoLabel: string;
+	title: string;
+	body: string;
+	by: string;
+	parent?: number;
+	after?: number[];
+	labels?: string[];
+}
+export type TicketDetail = Ticket & {
+	notes: Note[];
+	log: LogEntry[];
+	children: TicketRef[];
+	above?: TicketRef;
+	after: WaitRef[];
+	labels: Label[];
+};
+export interface NewsBatch {
+	entries: (LogEntry & { id: number })[];
+	messages: (Message & { id: number })[];
+	cursor: NewsCursor;
+}
 export class TicketError extends Error {}
 
 export interface Tickets {
 	/** `after` names the tickets the new one waits for: metadata only, as `after` sets it; `labels` its labels, as `label` sets them. */
-	file(input: { repo: string; repoLabel: string; title: string; body: string; by: string; parent?: number; after?: number[]; labels?: string[] }, now: number): Ticket;
+	file(input: FileTicketInput, now: number): Ticket;
 	ready(repo: string, ids: number[], author: string, now: number): Ticket[];
 	/** A ticket is claimed only from the queue (`ready`), by the session that holds it already (it is returned as it is), from another session's hold or done report when `takes` says so of that session, or when its newest log entry by write order gives it to `session` (the controller's recorded hand-over); a `done` ticket the claimer reported itself is claimed again. */
 	claim(id: number, session: string, now: number, takes?: (holder: string) => boolean): Ticket;
@@ -120,7 +143,7 @@ export interface Tickets {
 	/** Every label that at least one ticket not closed, in one of the places `repos` names (ticket `repo` keys), has, by name, with its colour and that count: so agents reuse a name before inventing one. A name not listed may still be stored, and keeps its colour. */
 	labelsInUse(repos: readonly string[]): LabelInUse[];
 	/** `notes` ascending by id and `log` in the order it was written (by id); `timeline` puts them in one order. `after` is the tickets it waits for, ascending, closed ones included; `labels` its labels by name. */
-	get(id: number): Ticket & { notes: Note[]; log: LogEntry[]; children: TicketRef[]; above?: TicketRef; after: WaitRef[]; labels: Label[] };
+	get(id: number): TicketDetail;
 	list(repos: string[], states?: readonly TicketState[]): ListedTicket[];
 	/** The open tickets not claimed whose newest log entry by write order gives them (`given` or `sent back`) to `session`: assigned to it and not claimed yet, by id. */
 	assigned(session: string): number[];
@@ -139,7 +162,7 @@ export interface Tickets {
 	/** Deletes every session row whose key starts with `prefix`, as `sessionRows` matches it. */
 	forgetSessions(prefix: string): void;
 	/** What the controller of `space` has not read: `entries`, in the order they were written, the log entries it hears of above its log cursor, leaving out what has gone stale; `messages`, by id, those of its workspace's flights above its message cursor, never stale. Each carries its row `id`, the number the cursors count in. `cursor` is the newest log entry and message of the file, for `markRead` once they are read. The first read of a workspace starts its log cursor at the newest log entry, so it hears none from before; a message cursor is never started so: a message sent before the first read is answered by it. */
-	news(space: string, repos: string[]): { entries: (LogEntry & { id: number })[]; messages: (Message & { id: number })[]; cursor: NewsCursor };
+	news(space: string, repos: string[]): NewsBatch;
 	/** The flights' conditions the controller of `space` has read, by `<flight id>@<terminal>`. */
 	readConditions(space: string): Map<string, string>;
 	/** What a read of the updates records, in one transaction: the news up to `cursor` (a cursor never moves back) and the conditions shown, by `<flight id>@<terminal>`. */

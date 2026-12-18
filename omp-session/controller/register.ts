@@ -4,9 +4,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
-import { MAX_STANDING, openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../../core/store/scratchpad.ts";
+import { MAX_STANDING } from "../../core/store/scratchpad.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
-import { type AirportSession, reportsOff } from "../shared/session.ts";
+import { type AirportSession } from "../shared/session.ts";
 import { registerLook } from "./look.ts";
 import { registerFlightTool } from "./flight-tool.ts";
 import { registerFlightplanTool } from "./flightplan-tool.ts";
@@ -36,20 +36,24 @@ function withoutLines(text: string, lines: Set<string>): string {
 }
 
 export function registerController(s: AirportSession): void {
-	const { pi, home, space, closeStore, reportable } = s;
-	let pad: Scratchpad | undefined;
-	const scratchpad = (): Scratchpad => (pad ??= openScratchpad(path.join(home, SCRATCHPAD_FILE)));
+	const { pi, space, store, closeStore, reportable } = s;
 	const look = registerLook(s);
 	registerFlightTool(s, look.startPoll);
 	registerFlightplanTool(s);
-	registerScratchpadTool(s, scratchpad);
-	pi.on("before_agent_start", (event, ctx) => {
+	registerScratchpadTool(s);
+	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		const silent = !reportable || reportsOff(home, space) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
+		const silent = !reportable || (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
 		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
-		return { systemPrompt: [...mapped, standingRulesBlock(() => scratchpad().find(space, { limit: MAX_STANDING }).entries.toReversed())] };
+		const read = await store.findScratchpad(space, { limit: MAX_STANDING }).then(
+			found => () => found.entries.toReversed(),
+			(error: unknown) => () => {
+				throw error;
+			},
+		);
+		return { systemPrompt: [...mapped, standingRulesBlock(read)] };
 	});
-	registerScratchpadCommand(s, scratchpad);
+	registerScratchpadCommand(s);
 	// An agent that can edit would change the checkout the controller sits in, with no worktree, branch or place among the flights;
 	// the rule holds at every depth, so a controller's subagents send only these agents too.
 	pi.on("before_subagent_spawn", event => {
@@ -64,7 +68,5 @@ export function registerController(s: AirportSession): void {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
 		closeStore();
-		pad?.dispose();
-		pad = undefined;
 	});
 }

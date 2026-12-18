@@ -2,6 +2,8 @@
  * What only a flight's session has: where it works recorded for the tower, its `flight` tool, the mailbox and the stop in the wrong folder.
  */
 import * as fs from "node:fs";
+import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { scrub } from "../../core/format/text.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
 import { AirportError, type StatusJson } from "../../core/store/store.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
@@ -19,22 +21,42 @@ const FLIGHT_FLIGHT_TOOL = `Shows the flights of your tower and messages the pil
 - \`send\` {flight, text}: with a flight's id, hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. \`sent\` means that session took it; when it did not within ${DELIVERY_MS / 1000} seconds the message is withdrawn and never arrives. A session that has not armed its mailbox (it runs an earlier airport build or has only just started) is refused at once, with \`flight <id>'s session has not armed its mailbox: ...\`: send it to the controller instead. A session that took the message but did not confirm it answers \`flight <id> took the message but did not confirm it: it may have arrived; check its status before you send it again\`: do not send it again at once. With \`controller\`, leaves the text for the controller, which the tower tells of it at its next look and which reads it with its updates: for a decision or an answer you need, or what the controller must know, whether or not you hold a ticket. Either way 1 to 2000 characters, with no control character or line separator but newline and tab, and no \`<hc>\` or \`<system-…>\` tag.`;
 
 export function registerFlight(s: AirportSession): void {
-	const { pi, terminal, self, value, store, activate } = s;
+	const { pi, space, terminal, self, value, store, activate } = s;
+	let registered = false;
 	let placed: string | undefined;
 	let identified: string | undefined;
+	const ensureRegistered = async (): Promise<void> => {
+		if (registered) return;
+		await store.registerSession(space, { key: self, terminal });
+		registered = true;
+	};
 	/** Records where the session works and its omp session id, when either changed since this process last did. */
-	const record = (ctx: { cwd: string; sessionManager: { getSessionId(): string } }): void => {
+	const record = async (ctx: { cwd: string; sessionManager: { getSessionId(): string } }): Promise<void> => {
+		await ensureRegistered();
 		// omp may spell the folder differently from the real path (`/tmp` for `/private/tmp`); the store and the controller compare real paths.
 		const folder = fs.existsSync(ctx.cwd) ? fs.realpathSync(ctx.cwd) : ctx.cwd;
 		if (placed !== folder) {
-			store().place(self, terminal, folder);
+			await store.placeSession(space, self, terminal, folder);
 			placed = folder;
 		}
 		// omp gives a new id after `/new`; a flight started again with `--continue` gets its old one.
 		const id = ctx.sessionManager.getSessionId();
 		if (identified !== id) {
-			store().identify(self, terminal, id);
+			await store.identifySession(space, self, terminal, id);
 			identified = id;
+		}
+	};
+	const tryRecord = async (ctx: ExtensionContext, onlyRegister = false): Promise<void> => {
+		if (store.mode !== "server") {
+			if (onlyRegister) await ensureRegistered();
+			else await record(ctx);
+			return;
+		}
+		try {
+			if (onlyRegister) await ensureRegistered();
+			else await record(ctx);
+		} catch (error) {
+			if (ctx.hasUI) ctx.ui.notify(scrub(`airport: ${error instanceof Error ? error.message : String(error)}`), "warning");
 		}
 	};
 	const mailbox = createMailbox(s);
@@ -42,19 +64,21 @@ export function registerFlight(s: AirportSession): void {
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		await activate();
-		store().register({ key: self, terminal });
 		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
 		// in its main checkout is left for its first turn to record.
 		const [here, main] = [ctx.cwd, value("AIRPORT_MAIN")].map(dir => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir));
-		if (here !== main) record(ctx);
+		await tryRecord(ctx, here === main);
 		if (ctx.mode !== "tui") return;
 		mailbox.open(ctx);
 	});
-	pi.on("session_switch", (_event, ctx) => {
+	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main" || !mailbox.isOpen()) return;
 		// After `/new` the tower must read the new omp session's plan, not the old one's, before the first prompt.
-		record(ctx);
-		mailbox.switchTo(ctx);
+		try {
+			await tryRecord(ctx);
+		} finally {
+			mailbox.switchTo(ctx);
+		}
 	});
 	pi.on("message_start", (event, ctx) => {
 		if (ctx.agent.kind !== "main" || event.message.role !== "user") return;
@@ -99,9 +123,9 @@ export function registerFlight(s: AirportSession): void {
 		},
 	});
 
-	pi.on("before_agent_start", (_event, ctx) => {
+	pi.on("before_agent_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		record(ctx);
+		await tryRecord(ctx);
 		return undefined;
 	});
 	// The airport makes the flight's working copy and starts omp in it; a session still in the main checkout would change the controller's own files.

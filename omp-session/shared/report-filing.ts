@@ -17,10 +17,10 @@ export const REPORT_LIMITS = { seconds: 300, dollars: 0.5 };
  * context file but its own and no tool but its two. The report reaches its model only through `search_reports`: omp reads the
  * files an `@path` in a prompt names, so no agent text is in the prompt.
  */
-export async function fileReport(report: RawReport, known: { paths: Known; names: Known }, facts: string[], instead: string, signal: AbortSignal | undefined, off: () => boolean): Promise<ToolResult> {
+export async function fileReport(report: RawReport, known: { paths: Known; names: Known }, facts: string[], instead: string, signal: AbortSignal | undefined, off: () => Promise<boolean>): Promise<ToolResult> {
 	const failed = (why: string): ToolResult => reply(`The report was not filed: ${why} ${instead}`, true);
 	// Asked again when a report that waited for another starts, and before the post: the switch may have been turned off meanwhile.
-	if (off()) return failed("reporting is turned off here.");
+	if (await off()) return failed("reporting is turned off here.");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-report-"));
 	const own = (file: string): string => path.join(import.meta.dir, "..", "reporter", file);
 	try {
@@ -76,7 +76,7 @@ export async function fileReport(report: RawReport, known: { paths: Known; names
 		}
 		// omp's print mode exits 3 when `--max-cost` stopped it (`PRINT_MODE_COST_CAP_EXIT_CODE`).
 		if (!summary) return failed(code === 3 ? `the reporter reached its limit of $${REPORT_LIMITS.dollars}.` : code === 0 ? "the reporter wrote no summary." : `the reporter ended with code ${code}.`);
-		if (off()) return failed("reporting is turned off here.");
+		if (await off()) return failed("reporting is turned off here.");
 		const posted = await post(summary, known, facts);
 		if ("url" in posted) return reply(`Reported: ${posted.url}`);
 		if ("failed" in posted) return failed(posted.failed);

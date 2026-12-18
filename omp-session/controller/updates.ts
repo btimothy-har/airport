@@ -1,12 +1,13 @@
 /**
  * What `flight updates` tells the controller: the news and conditions a flight's status and the store hold unread, worded, and how many of them one answer shows.
  */
-import { AirportError, type Condition, load, paths, reposOf, type StatusJson } from "../../core/store/store.ts";
+import { AirportError, type Condition, reposOf, type StatusJson } from "../../core/store/store.ts";
 import { since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
 import { flightOfSession, sessionPrefix, terminalOfSession, WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
-import { type LogEntry, type LogKind, type NewsCursor } from "../../core/store/tickets/types.ts";
+import { type LogEntry, type LogKind } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
+import type { ReadCondition } from "../shared/store.ts";
 import { runAirport } from "../shared/airport-process.ts";
 
 // A line names a flight by its id, and by `<id> · <title>` when the status lists it: the title is the controller's own text going back to the same controller.
@@ -56,14 +57,10 @@ const PULL_LIMIT = 30_000;
 
 /** The unread updates in the state at one moment, as `flight updates` shows them: the conditions, then the news lines, then the messages. */
 interface Unread {
-	/** Each news line, oldest first, with the id of its log entry. */
 	news: { line: string; id: number }[];
-	/** The pilots' messages among the news, oldest first, each by the label of its flight and with its id. */
 	messages: { from: string; at: number; text: string; id: number }[];
-	/** The cursor that marks all the news read: the newest log entry and message of the file when they were read. */
-	cursor: NewsCursor;
-	/** The conditions not read yet, by `<flight id>@<terminal>`, in the status's order: the condition as it is marked read, which for a held plan carries the plan's hold count, so a hold that comes back after a lift is unread again. */
-	conditions: Map<string, string>;
+	cursor: { log: number; posts: number };
+	conditions: ReadCondition[];
 }
 
 /** The flights' status as the program prints it, with the text of `status` from the same run when `withText`; none when the program fails, prints no JSON or is ended at `limitMs`: the news still count. */
@@ -80,16 +77,19 @@ export const readStatus = async (signal?: AbortSignal, withText = false, limitMs
  * The unread updates in this status and the store now: the news above the cursor, then the conditions shown but not in `read`, the marks taken before the status
  * was asked for. A known flight with no condition loses its mark, only the one taken before: a mark a pull wrote since stays. Without a status, no condition counts.
  */
-export const unreadIn = (s: AirportSession, status: StatusJson | undefined, read: Map<string, string>): Unread => {
-	const { home, space, self, store } = s;
+const conditionKey = (entry: ReadCondition): string =>
+	entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
+
+export const unreadIn = async (s: AirportSession, status: StatusJson | undefined, read: readonly ReadCondition[]): Promise<Unread> => {
+	const { space, self, store } = s;
 	let repos: string[] = [];
 	if (status) repos = status.repos.map(found => found.key);
 	else {
 		// The places the status would list, as `list` takes them: without them the news of a place no earlier status named are left out, and then marked read.
-		const tower = load(paths(home, space));
-		if (tower) repos = reposOf(tower, store().placesFiledBy(self)).map(found => found.key);
+		const tower = await store.loadTower(space);
+		if (tower) repos = reposOf(tower, await store.placesFiledBy(space, self)).map(found => found.key);
 	}
-	const heard = store().news(space, repos);
+	const heard = await store.news(space, repos);
 	const flights = status?.flights ?? [];
 	const titles = new Map(flights.map(flight => [flight.id, flight.title]));
 	const terminals = new Map(flights.map(flight => [flight.id, flight.terminal]));
@@ -109,36 +109,41 @@ export const unreadIn = (s: AirportSession, status: StatusJson | undefined, read
 		// One line per entry, even when two read the same, so a pull cut short passes exactly what it showed.
 		if (line) news.push({ line, id: entry.id });
 	}
-	const messages = heard.messages.map(message => ({ from: authorLabel(message.author), at: message.at, text: message.text, id: message.id }));
-	const cleared = new Map<string, string>();
-	const conditions = new Map<string, string>();
+	const messages = heard.posts.map(message => ({ from: authorLabel(message.author), at: message.at, text: message.text, id: message.id }));
+	const readByKey = new Map(read.map(entry => [entry.flight_terminal, entry]));
+	const cleared: ReadCondition[] = [];
+	const conditions: ReadCondition[] = [];
 	for (const flight of flights) {
 		if (flight.session === "unknown") continue;
 		const key = `${flight.id}@${flight.terminal}`;
 		if (!flight.condition) {
-			const mark = read.get(key);
-			if (mark !== undefined) cleared.set(key, mark);
+			const mark = readByKey.get(key);
+			if (mark !== undefined) cleared.push(mark);
 		} else {
-			const shown = flight.planHolds === undefined ? flight.condition : `${flight.condition} ${flight.planHolds}`;
-			if (read.get(key) !== shown) conditions.set(key, shown);
+			const entry: ReadCondition =
+				flight.planHolds === undefined
+					? { flight_terminal: key, condition: flight.condition }
+					: { flight_terminal: key, condition: flight.condition, hold_number: flight.planHolds };
+			const prev = readByKey.get(key);
+			if (!prev || conditionKey(prev) !== conditionKey(entry)) conditions.push(entry);
 		}
 	}
-	if (cleared.size > 0) store().forgetConditions(space, cleared);
-	return { news, messages, cursor: heard.cursor, conditions };
+	if (cleared.length > 0) await store.forgetConditions(space, cleared);
+	return { news, messages, cursor: { log: heard.cursor, posts: heard.post_cursor }, conditions };
 };
 
 export async function updatesAnswer(s: AirportSession, signal: AbortSignal | undefined): Promise<string> {
 	const { space, store } = s;
-	const read = store().readConditions(space);
+	const read = await store.readConditions(space);
 	const json = await readStatus(signal, true);
 	// An aborted call kills the program: no status, and nothing of this answer reaches the controller, so nothing is marked read.
 	if (signal?.aborted) throw new AirportError("the call was stopped: nothing was marked read");
 	// The conditions are marked read only when the status text that shows them is in the answer: one run gives both, so what is marked is what is shown.
 	const listing = json?.text;
-	const unread = unreadIn(s, listing === undefined ? undefined : json, read);
+	const unread = await unreadIn(s, listing === undefined ? undefined : json, read);
 	const now = Date.now();
 	// A condition the status shows unread is an update of its own, named by its flight's id and condition, and says what it asks.
-	const conditions = [...unread.conditions].map(([key, shown]) => conditionLine(key, shown));
+	const conditions = unread.conditions.map(entry => conditionLine(entry.flight_terminal, conditionKey(entry)));
 	// The updates follow the status: log lines, then messages, at most `PULL_COUNT`, stopping earlier before the next would pass `PULL_LIMIT` counted from the status
 	// and the condition lines, which have no bound of their own; the first always goes.
 	const head = listing ?? CONDITIONS_UNREAD;
@@ -161,11 +166,9 @@ export async function updatesAnswer(s: AirportSession, signal: AbortSignal | und
 	// Read is what this answer shows: a cut log cursor stops just before the first entry of the first news line left out, so no entry of a line not shown is passed
 	// (the stale entries before it are), a message cursor at the last message shown, every condition the status showed;
 	// when everything is shown the cursors go to the newest of the file when it was read, never past one written since. One transaction.
-	const cursor: NewsCursor = {
-		log: news.length === unread.news.length ? unread.cursor.log : unread.news[news.length].id - 1,
-		messages: messages.length === unread.messages.length ? unread.cursor.messages : (messages.at(-1)?.id ?? 0),
-	};
-	store().markRead(space, cursor, unread.conditions);
+	const cursor = news.length === unread.news.length ? unread.cursor.log : unread.news[news.length].id - 1;
+	const post_cursor = messages.length === unread.messages.length ? unread.cursor.posts : (messages.at(-1)?.id ?? 0);
+	await store.markRead(space, { cursor, post_cursor, conditions: unread.conditions });
 	// The heading counts as the count line does: the conditions with the log lines and messages.
 	const shown = conditions.length + news.length + messages.length;
 	const left = unread.news.length + unread.messages.length - news.length - messages.length;

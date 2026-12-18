@@ -63,7 +63,7 @@ jobs:
               TESTS="./omp-session/tests/shared/extension-omp.test.ts"
               ;;
             omp-session)
-              TESTS=$(find ./omp-session/tests -name '*.test.ts' ! -path './omp-session/tests/shared/extension-omp.test.ts' | sort | paste -sd ' ' -)
+              TESTS=$(find ./omp-session/tests -name '*.test.ts' ! -path './omp-session/tests/shared/extension-omp.test.ts' ! -name 'server.test.ts' | sort | paste -sd ' ' -)
               ;;
             core)
               TESTS="./core/tests"
@@ -114,7 +114,7 @@ jobs:
         working-directory: server
         run: cargo build
       - name: Run HTTP behaviour tests
-        run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts
+        run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts
 
   check:
     needs: [typecheck, test, rust]

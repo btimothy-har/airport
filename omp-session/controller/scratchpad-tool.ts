@@ -4,7 +4,7 @@
 import { AirportError } from "../../core/store/store.ts";
 import { entryBody, entryEvidence, entryHead, stamp, struckLines } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
-import { DEFAULT_LIMIT, type Entry as PadEntry, MAX_ENTRY_LENGTH, MAX_EVIDENCE_LENGTH, MAX_GET, MAX_LIMIT, MAX_REASON, MAX_STANDING, type Scratchpad, ScratchpadError } from "../../core/store/scratchpad.ts";
+import { DEFAULT_LIMIT, type Entry as PadEntry, MAX_ENTRY_LENGTH, MAX_EVIDENCE_LENGTH, MAX_GET, MAX_LIMIT, MAX_REASON, MAX_STANDING, ScratchpadError } from "../../core/store/scratchpad.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { reply, needs } from "../shared/tool-reply.ts";
 
@@ -45,30 +45,30 @@ function entryLines(entry: PadEntry): string[] {
 	return [`${entryHead(entry)}:`, ...entryBody(entry).map(line => `  ${line}`), ...entryEvidence(entry).map(({ line, indent }) => `${" ".repeat(2 + indent)}${line}`), ""];
 }
 
-export function registerScratchpadTool(s: AirportSession, scratchpad: () => Scratchpad): void {
-	const { pi, space } = s;
-	const scratchpadOp = (params: ScratchpadParams): string => {
+export function registerScratchpadTool(s: AirportSession): void {
+	const { pi, space, store } = s;
+	const scratchpadOp = async (params: ScratchpadParams): Promise<string> => {
 		const { op, text = "", standing_rule, evidence, struck, limit, entries = [], entry = 0, reason = "" } = params;
 		needs(op, params, SCRATCHPAD_NEEDS[op]);
 		switch (op) {
 			case "write": {
-				const written = scratchpad().write(space, text, standing_rule === true, Date.now(), evidence);
+				const written = await store.writeScratchpad(space, text, standing_rule === true, Date.now(), evidence);
 				return `S${written.id} written${written.standingRule ? " as a standing rule" : ""}`;
 			}
 			case "search": {
-				const found = scratchpad().find(space, { text: params.text || undefined, standingRule: standing_rule, struck, limit });
+				const found = await store.findScratchpad(space, { text: params.text || undefined, standingRule: standing_rule, struck, limit });
 				if (found.entries.length === 0) return params.text ? "No entry matches." : "No entries.";
 				// What can still be done about the lines left out: a larger limit only below the most, a narrower text only with a text, a text only without one.
 				const advice = (limit ?? DEFAULT_LIMIT) < MAX_LIMIT ? `give a larger limit (at most ${MAX_LIMIT}) or ${params.text ? "narrow the text" : "a text"}` : params.text ? "narrow the text" : "give a text";
 				return [SCRATCHPAD_MARK, ...found.entries.map(searchLine), ...(found.more > 0 ? [`${found.more} more: ${advice}.`] : [])].join("\n");
 			}
 			case "get": {
-				const found = scratchpad().get(space, entries);
+				const found = await store.getScratchpad(space, entries);
 				const missing = [...new Set(entries)].filter(id => !found.some(shown => shown.id === id));
 				return [SCRATCHPAD_MARK, ...found.flatMap(entryLines), ...(missing.length > 0 ? [`Not found: ${missing.map(id => `S${id}`).join(", ")}.`] : [])].join("\n");
 			}
 			case "strike":
-				scratchpad().strike(space, entry, reason, Date.now());
+				await store.strikeScratchpad(space, entry, reason, Date.now());
 				return `S${entry} struck`;
 		}
 	};
@@ -93,7 +93,7 @@ export function registerScratchpadTool(s: AirportSession, scratchpad: () => Scra
 		execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
 			if (ctx.agent.kind !== "main") return reply("Only the controller uses the scratchpad.", true);
 			try {
-				return reply(scratchpadOp(params as ScratchpadParams));
+				return reply(await scratchpadOp(params as ScratchpadParams));
 			} catch (error) {
 				if (error instanceof ScratchpadError || error instanceof AirportError) return reply(error.message, true);
 				throw error;
