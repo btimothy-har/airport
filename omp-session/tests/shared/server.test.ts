@@ -9,7 +9,6 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ClientError, createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { wakeFolder } from "../../../core/store/deliveries.ts";
 import { SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
@@ -48,6 +47,7 @@ const {
 	summaryFile,
 	TOWER_NAME,
 } = await import("../../../testing/extension-rig.ts");
+const { until } = await import("../../../testing/extension-mailbox.ts");
 
 gitSandbox();
 afterEach(async () => {
@@ -208,11 +208,10 @@ describe("omp-session server mode", () => {
 
 		await flight.fire("session_start");
 		expect(flight.notifications).toContainEqual(["airport: the airport server could not be reached", "warning"]);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
-
+		await until(
+			"mailbox error notice while server is unreachable",
+			() => flight.notifications.some(([msg, level]) => msg === "the airport's mailbox: the airport server could not be reached" && level === "error"),
+		);
 		// A turn and a session_switch while the server is still down do not reject, and notify with fixed words.
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		flight.sessionId = "omp-2";
@@ -241,6 +240,7 @@ describe("omp-session server mode", () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		expect(await controller.run(tool, params)).toEqual(refused(expected));
 	});
+
 
 	test("controller scratchpad tool, standing rules block, and /scratchpad command read and write the server without local scratchpad.db", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
@@ -330,19 +330,10 @@ describe("omp-session server mode", () => {
 		]);
 	});
 
-	test("server-mode flight mailbox notifies without creating local wake folders", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: true });
-		await flight.fire("session_start");
-		expect(fs.existsSync(wakeFolder(flight.home))).toBe(false);
-		expect(flight.notifications).toContainEqual([
-			"the airport's mailbox: deliveries is not yet available in server mode",
-			"warning",
-		]);
-	});
-
 	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
 		const flight = await boot(FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
+
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
 		const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-repo-"));
 		// Minimal git repo so `flightplan file` and `end` resolve base/commits cleanly.
