@@ -263,6 +263,7 @@ describe("a real omp against the real Rust server", () => {
 		const deliveryId = assigned.delivery_id!;
 		await until("assignment delivery delivered", async () => (await world.human.deliveries.get(deliveryId)).state === "delivered");
 		const settled = await world.human.deliveries.get(deliveryId);
+		await until("provider turn with assignment", () => toolTurns(provider.requests).length >= 1);
 		await pilot.stop();
 
 		expect(settled.ack_mode).toBe("idle_started");
@@ -351,6 +352,7 @@ describe("a real omp against the real Rust server", () => {
 			const topic = await world.human.messageBoard.getTopic(1);
 			return topic.posts.length >= 2;
 		});
+		await until("pilot provider turn with board post result", () => toolTurns(pilotProvider.requests).length >= 3);
 		await pilot.stop();
 
 		// Controller checks: board tool registered, post and topics succeeded.
@@ -438,6 +440,7 @@ describe("a real omp against the real Rust server", () => {
 			payload: "Back online after restart.",
 		});
 		await until("post-restart delivery delivered", async () => (await world.human.deliveries.get(afterRestart.delivery.id)).state === "delivered");
+		await until("provider turn with post-restart delivery", () => toolTurns(provider.requests).length >= 1);
 		await pilot.stop();
 
 		expect(outageCount).toBe(1);
