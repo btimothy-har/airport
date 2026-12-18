@@ -9,7 +9,7 @@ import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER, type CheckerDeps, checkerHooks } from "../../flight/checker.ts";
-import { asyncPlans } from "../../flight/index.ts";
+import type { AsyncPlans } from "../../flight/index.ts";
 import { KINDS_DIR, type KindDef, type KindName, loadKinds } from "../../flight/kinds.ts";
 
 type Hook = (event: unknown, ctx: ExtensionContext) => unknown;
@@ -87,6 +87,7 @@ function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 
 	const notices: string[] = [];
 	const prompts: string[] = [];
+	const asyncPlans = (p: typeof plans): AsyncPlans => ({ current: async s => p.current(s), file: async (s, i, n) => p.file(s, i, n), act: async (s, a, w, n) => p.act(s, a, w, n) });
 	const deps: CheckerDeps = { plans: () => asyncPlans(plans), kinds, now: () => 2000, prompt: text => prompts.push(text) };
 	const load = (): Map<string, Hook> => {
 		const hooks = new Map<string, Hook>();
@@ -364,4 +365,10 @@ describe("the brief", () => {
 		const w = checking(undefined, kinds);
 		expect(await w.briefOf("Check build#1")).toContain("This check was opened before this kind of step stopped being checked.");
 	});
+});
+
+test("checker notices scrub control characters before reaching ui.notify", async () => {
+	const w = checking();
+	await w.yieldVerdict({ step: "bad\x1b[31mlabel" });
+	expect(w.notices.some(text => text.includes("bad") && !text.includes("\x1b"))).toBe(true);
 });

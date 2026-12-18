@@ -10,7 +10,7 @@ import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER } from "../../flight/checker.ts";
-import { type AsyncPlans, asyncPlans } from "../../flight/index.ts";
+import type { AsyncPlans } from "../../flight/index.ts";
 import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 import { flightplanTool, renderStatus } from "../../flight/tool.ts";
 import type { ToolOut } from "../../flight/util.ts";
@@ -95,6 +95,7 @@ function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: NewStep[]
 		registerTool: (tool: RegisteredTool) => tools.push(tool),
 		getAllTools: () => [{ name: "task", description: `Agents:\n${agents.map(name => `- \`${name}\`: an agent`).join("\n")}` }],
 	} as unknown as ExtensionAPI;
+	const asyncPlans = (p: typeof tickets.plans): AsyncPlans => ({ current: async s => p.current(s), file: async (s, i, n) => p.file(s, i, n), act: async (s, a, w, n) => p.act(s, a, w, n) });
 	flightplanTool(pi, {
 		plans: plans ?? (() => asyncPlans(tickets.plans)),
 		kinds: loadKinds(KINDS_DIR),

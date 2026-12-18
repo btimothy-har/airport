@@ -317,6 +317,20 @@ describe("omp-session server mode", () => {
 		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir });
 		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir }).stdout.toString().trim();
 
+		// Temp install dir with `airport` wrapper beside `omp-session/` so `runAirport` executes `program/cli/cli.ts` end to end.
+		const repoRoot = path.resolve(import.meta.dir, "../../..");
+		const installDir = path.join(tempHome, "install");
+		fs.mkdirSync(installDir, { recursive: true });
+		fs.symlinkSync(path.join(repoRoot, "client"), path.join(installDir, "client"));
+		fs.symlinkSync(path.join(repoRoot, "core"), path.join(installDir, "core"));
+		fs.cpSync(path.join(repoRoot, "omp-session"), path.join(installDir, "omp-session"), { recursive: true });
+		fs.writeFileSync(
+			path.join(installDir, "airport"),
+			`#!/bin/sh\nexec "${process.execPath}" "${path.join(repoRoot, "program/cli/cli.ts")}" "$@"\n`,
+			{ mode: 0o755 },
+		);
+		const { default: installedFlightplanEntry } = await import(path.join(installDir, "omp-session/flight/index.ts"));
+
 		const saved = new Map<string, string | undefined>();
 		const env: Record<string, string | undefined> = {
 			AIRPORT_ROLE: "flight",
@@ -348,12 +362,12 @@ describe("omp-session server mode", () => {
 				on: (name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) => hooks.set(name, [...(hooks.get(name) ?? []), fn]),
 				registerTool: (t: (typeof tools)[number]) => tools.push(t),
 				registerCommand: (name: string, cmd: { handler: (args: string, ctx: ExtensionContext) => Promise<void> | void }) => commands.set(name, cmd),
-				sendMessage: () => {},
+				sendMessage: (msg: { content: string }) => { sent.push(msg.content); },
 				sendUserMessage: async (text: string) => { sent.push(text); },
 				getAllTools: () => [{ name: "task", description: "- `flight-validator` (read-only): checks steps" }],
 			} as unknown as ExtensionAPI;
 
-			flightplanEntry(pi);
+			installedFlightplanEntry(pi);
 			const mounted = Promise.withResolvers<void>();
 			const ctx = {
 				agent: { kind: "main", name: "main", id: "Main", depth: 0 },
@@ -455,43 +469,51 @@ describe("omp-session server mode", () => {
 			expect(personErr).toBeInstanceOf(ClientError);
 			expect((personErr as ClientError).status).toBe(403);
 
-			// CLI human `airport flightplan resume`: refused under OMPCODE, succeeds without OMPCODE via human-token.
-			const runCli = async (argv: string[], extraEnv: Record<string, string | undefined> = {}) => {
-				const out: string[] = [];
-				const err: string[] = [];
-				const code = await cliMain(argv, {
-					run: async () => ({ code: 1, stdout: "", stderr: "" }),
-					interactive: async () => 1,
-					anyKey: async () => {},
-					env: {
-						AIRPORT_ROLE: "flight",
-						AIRPORT_HOME: tempHome,
-						AIRPORT_SPACE: SPACE,
-						AIRPORT_FLIGHT: "a",
-						HC_TERMINAL_ID: "t7",
-						[SERVER_URL_FILE_ENV]: flight.server!.running.urlFile,
-						[TOKEN_FILE_ENV]: flight.server!.tokenFile,
-						...extraEnv,
-					},
-					cwd: repoDir,
-					install: tempHome,
-					userHome: tempHome,
-					stdin: async () => "",
-					out: line => out.push(line),
-					err: line => err.push(line),
-					now: Date.now,
-					random: Math.random,
-					sleep: async () => {},
-				});
-				return { code, out: out.join("\n"), err: err.join("\n") };
-			};
+			// Controller answer on the server lifts hold #1 (`by: "controller"`).
+			const ctrlToken = await flight.server!.admin.http.mintToken({
+				role: "controller",
+				tower_id: SPACE,
+				flight_id: null,
+				terminal_key: `controller:${SPACE}`,
+			});
+			const ctrlClient = createClient({ baseUrl: flight.server!.running.url, tokenFile: ctrlToken.token_file });
+			const continued = await ctrlClient.plans.act(heldPlan.id, {
+				by: "controller",
+				act: { op: "answer", action: "continue", words: "try again", holds: 1 },
+			});
+			expect(continued.state).toBe("active");
+			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
 
-			const blocked = await runCli(["flightplan", "resume", "omp-plan-1", "1", "carry on"], { OMPCODE: "1" });
-			expect(blocked.code).toBe(1);
-			expect(blocked.err).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
+			// A third failed check opens hold #2, which the person lifts via `/flightplan resume` through `runAirport` -> `airport flightplan resume`.
+			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha] })).content[0].text).toContain("build#3");
+			await dispatchCheck("build#3", "fail");
+			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
-			const resumed = await runCli(["flightplan", "resume", "omp-plan-1", "1", "carry on"]);
-			expect(resumed.code).toBe(0);
+			// CLI `OMPCODE` guard refuses agent shells before hitting the server.
+			const blockedOut: string[] = [];
+			const blockedErr: string[] = [];
+			const blockedCode = await cliMain(["flightplan", "resume", "omp-plan-1", "2", "carry on"], {
+				run: async () => ({ code: 1, stdout: "", stderr: "" }),
+				interactive: async () => 1,
+				anyKey: async () => {},
+				env: { ...process.env, OMPCODE: "1" },
+				cwd: repoDir,
+				install: tempHome,
+				userHome: tempHome,
+				stdin: async () => "",
+				out: line => blockedOut.push(line),
+				err: line => blockedErr.push(line),
+				now: Date.now,
+				random: Math.random,
+				sleep: async () => {},
+			});
+			expect(blockedCode).toBe(1);
+			expect(blockedErr.join("\n")).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
+
+			// Person `/flightplan resume` slash command in server mode routes through `runAirport` -> `airport flightplan resume` using human-token.
+			await commands.get("flightplan")!.handler("resume carry on", ctx);
+			expect(notifications).toContainEqual(["continued the plan", "info"]);
+			expect(sent.some(line => line.includes('continued the plan: "carry on"'))).toBe(true);
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
 
 			// Cached /flightplan plan screen renders from server and refreshes asynchronously on the 1 s tick.
@@ -499,10 +521,10 @@ describe("omp-session server mode", () => {
 			await mounted.promise;
 			expect(overlays).toHaveLength(1);
 			expect(overlays[0].component.render(120).join("\n")).toContain("Ship server plans");
-			// End the plan via CLI human `airport flightplan stop` while the screen is open, then tick refresh.
-			const stopped = await runCli(["flightplan", "stop", "omp-plan-1", "user halted"]);
-			expect(stopped.code).toBe(0);
-			expect(stopped.out).toBe("ended");
+
+			// Person `/flightplan stop` slash command in server mode routes through `runAirport` -> `airport flightplan stop` while the screen is open, then tick refresh updates the view.
+			await commands.get("flightplan")!.handler("stop user halted", ctx);
+			expect(sent.some(line => line.includes('ended the plan: "user halted"'))).toBe(true);
 			const refreshed = Promise.withResolvers<void>();
 			let seen = 0;
 			onRender = () => {

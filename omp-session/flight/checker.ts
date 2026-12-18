@@ -17,6 +17,7 @@ import { isRecord, oneLine } from "./util.ts";
 export interface CheckerDeps {
 	/** The plan store; each hook asks once, so a caller may open it per call. */
 	plans: () => AsyncPlans;
+	/** The kind texts, as `loadKinds` read them. */
 	kinds: ReadonlyMap<KindName, KindDef>;
 	/** The clock, in milliseconds. */
 	now: () => number;

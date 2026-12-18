@@ -1,7 +1,7 @@
 /** The pilot's side of the flight plan engine: wires the tool and the checker hooks to the store, shows the plan in the widget and answers the person's `/flightplan`. */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { scrub } from "../../core/format/text.ts";
-import type { Plans, Result as PlanResult } from "../../core/store/plan-store.ts";
+import type { Result as PlanResult } from "../../core/store/plan-store.ts";
 import { type Act, duration, type FileInput, headline, isOpen, nextText, type Plan, type StepState, type Who } from "../../core/store/plans.ts";
 import { runAirport } from "../shared/airport-process.ts";
 import { openSessionStore, type SessionStore } from "../shared/store.ts";
@@ -15,14 +15,6 @@ export interface AsyncPlans {
 	current(session: string): Promise<Plan | undefined>;
 	file(session: string, input: FileInput, now: number): Promise<PlanResult>;
 	act(session: string, act: Act, who: Who, now: number): Promise<PlanResult>;
-}
-
-export function asyncPlans(plans: Plans): AsyncPlans {
-	return {
-		current: async session => plans.current(session),
-		file: async (session, input, now) => plans.file(session, input, now),
-		act: async (session, act, who, now) => plans.act(session, act, who, now),
-	};
 }
 
 export function sessionPlans(store: SessionStore, space: string): AsyncPlans {
@@ -152,7 +144,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 					const action = plan.hold!.reason === "failed" ? "continue" : "refuse";
 					const answered = await actAsPerson(
 						{ op: "resume", session, holds: plan.holds, words },
-						() => flight.plans().act(session, { do: "answer", action, words: action === "refuse" && words === "" ? "declined" : words, holds: plan.holds }, "person", flight.now()),
+						() => flight.plans().act(session, { do: "answer", action, words, holds: plan.holds }, "person", flight.now()),
 					);
 					if ("why" in answered) return ctx.ui.notify(answered.why, "warning");
 					const what = action === "continue" ? "continued the plan" : "refused the request";
