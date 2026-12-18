@@ -1,80 +1,87 @@
 import { describe, expect, test } from "bun:test";
-import { type AirportClient, createClient, NotImplementedError, PlanError } from "../index.ts";
-import { mkHome, recordFetch, startServer } from "./helpers.ts";
+import { createClient, PlanError } from "../index.ts";
+import { mintTokenFile, mkHome, startServer } from "./helpers.ts";
 
 describe("plans client", () => {
-	test.each<[string, string, string, (c: AirportClient) => Promise<unknown>, unknown]>([
-		[
-			"create",
-			"POST",
-			"/api/v1/plans",
-			c =>
-				c.plans.create({
-					omp_session_id: "sess-1",
-					base: "main",
-					objectives: ["Ship client"],
-					tickets: [1],
-					steps: [
-						{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] },
-						{ id: "review", kind: "review", goal: "Review it", criteria: [] },
-					],
-				}),
-			{
-				omp_session_id: "sess-1",
-				base: "main",
-				objectives: ["Ship client"],
-				tickets: [1],
-				steps: [
-					{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] },
-					{ id: "review", kind: "review", goal: "Review it", criteria: [] },
-				],
-			},
-		],
-		[
-			"get",
-			"GET",
-			"/api/v1/plans/15",
-			c => c.plans.get(15),
-			undefined,
-		],
-		[
-			"getBySession encodes session id",
-			"GET",
-			"/api/v1/plans/by-session/sess%2F1%3Aa",
-			c => c.plans.getBySession("sess/1:a"),
-			undefined,
-		],
-		[
-			"act",
-			"POST",
-			"/api/v1/plans/15/act",
-			c => c.plans.act(15, { by: "pilot", act: { op: "start", id: "build" } }),
-			{ by: "pilot", act: { op: "start", id: "build" } },
-		],
-	])("route %s sends expected request and throws NotImplementedError on 501", async (_name, method, pathWithQuery, call, expectedBody) => {
+	test("create, get, getBySession (including encoded ids), and act work end to end against the real server", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const rec = recordFetch();
-		const client = createClient({ baseUrl: srv.url, token: srv.humanToken, fetch: rec.fetch });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
+		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
+		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 
-		await expect(call(client)).rejects.toThrow(NotImplementedError);
-		expect(rec.calls).toHaveLength(1);
-		expect(rec.calls[0]!.method).toBe(method);
-		expect(rec.calls[0]!.url).toBe(`${srv.url}${pathWithQuery}`);
-		expect(rec.calls[0]!.authorization).toBe(`Bearer ${srv.humanToken}`);
-		expect(rec.calls[0]!.body).toEqual(expectedBody);
+		const sessionId = "sess/1:a";
+		expect(await pilotClient.plans.getBySession(sessionId)).toBeUndefined();
+
+		const created = await pilotClient.plans.create({
+			omp_session_id: sessionId,
+			base: "main",
+			objectives: ["Ship plans client"],
+			tickets: [1],
+			steps: [
+				{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] },
+				{ id: "review", kind: "review", goal: "Review it", criteria: [] },
+			],
+		});
+		expect(created.state).toBe("active");
+		expect(created.holds).toBe(0);
+
+		const fetched = await ctrlClient.plans.get(created.id);
+		expect(fetched.id).toBe(created.id);
+
+		const bySession = await pilotClient.plans.getBySession(sessionId);
+		expect(bySession?.id).toBe(created.id);
+
+		const started = await pilotClient.plans.act(created.id, {
+			by: "pilot",
+			act: { op: "start", id: "build", base_commit: "abc123" },
+		});
+		expect(started.steps[0]!.state).toBe("open");
+		expect(started.steps[0]!.base_commit_at_start).toBe("abc123");
+
+		const asked = await pilotClient.plans.act(created.id, {
+			by: "pilot",
+			act: { op: "objective", objectives: ["Narrower scope"], reason: "descope" },
+		});
+		expect(asked.state).toBe("held");
+		expect(asked.holds).toBe(1);
+
+		const approved = await ctrlClient.plans.act(created.id, {
+			by: "controller",
+			act: { op: "answer", action: "approve", words: "ok", holds: 1 },
+		});
+		expect(approved.state).toBe("active");
+		expect(approved.objectives).toEqual(["Narrower scope"]);
+
+		const stopped = await humanClient.plans.act(created.id, {
+			by: "person",
+			act: { op: "stop", reason: "done" },
+		});
+		expect(stopped.state).toBe("ended");
 	});
 
-	test("getBySession returns undefined only on 404 not_found and throws PlanError on other errors", async () => {
-		const notFound = createClient({
-			baseUrl: "http://127.0.0.1:1",
-			fetch: async () =>
-				new Response(JSON.stringify({ error: "not_found", message: "no plan" }), {
-					status: 404,
-					headers: { "content-type": "application/json" },
-				}),
-		});
-		expect(await notFound.plans.getBySession("sess-none")).toBeUndefined();
+	test("role refusals, missing plans, and non-404 errors map to PlanError with exact status and code", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
+
+		await expect(
+			ctrlClient.plans.create({
+				omp_session_id: "sess-ctrl",
+				base: "main",
+				objectives: ["Nope"],
+				steps: [
+					{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] },
+					{ id: "review", kind: "review", goal: "Review", criteria: [] },
+				],
+			}),
+		).rejects.toMatchObject({ status: 403, code: "forbidden" });
+
+		await expect(ctrlClient.plans.get(99999)).rejects.toThrow(PlanError);
+		await expect(ctrlClient.plans.get(99999)).rejects.toMatchObject({ status: 404, code: "not_found" });
 
 		const unmatchedRoute = createClient({
 			baseUrl: "http://127.0.0.1:1",
@@ -82,16 +89,5 @@ describe("plans client", () => {
 		});
 		await expect(unmatchedRoute.plans.getBySession("sess-bad-url")).rejects.toThrow(PlanError);
 		await expect(unmatchedRoute.plans.getBySession("sess-bad-url")).rejects.toMatchObject({ status: 404, code: "http_error" });
-
-		const conflict = createClient({
-			baseUrl: "http://127.0.0.1:1",
-			fetch: async () =>
-				new Response(JSON.stringify({ error: "conflict", message: "bad state" }), {
-					status: 409,
-					headers: { "content-type": "application/json" },
-				}),
-		});
-		await expect(conflict.plans.getBySession("sess-err")).rejects.toThrow(PlanError);
-		await expect(conflict.plans.getBySession("sess-err")).rejects.toMatchObject({ status: 409, code: "conflict" });
 	});
 });
