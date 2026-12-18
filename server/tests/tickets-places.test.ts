@@ -154,48 +154,85 @@ async function openSse(url: string, tok: string, query = "", extraHeaders: Recor
 	return { nextEvent, close: () => ac.abort() };
 }
 
+async function setupPlacesWorld(t2Place = "place-other") {
+	const s = await startServer();
+	await mkTower(s.url, s.humanToken, "t1", "place-main");
+	await mkTower(s.url, s.humanToken, "t2", t2Place);
+	await mkTower(s.url, s.humanToken, "t3", "place-third");
+	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
+	const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
+	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t2", terminal_key: "ctrl2" });
+	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f2", terminal_key: "term2" });
+	const ctrl3 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
+	return { ...s, ctrl1, pilot1, ctrl2, pilot2, ctrl3 };
+}
+
 describe("single-place towers, cross-place controller access, and shared-place isolation", () => {
-	test("controller defaults list, places, and labels to tower's own place, while filing, explicit ?place=, by-id actions, and release-all work across places", async () => {
-		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "t1", "repo-main");
-		await mkTower(s.url, s.humanToken, "t-other", "repo-other");
+	test("controller defaults plain list, places list, and labels to the tower's own place (and human ?tower_id= matches)", async () => {
+		const w = await setupPlacesWorld();
+		const tMain = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Main", labels: ["core"] });
+		await mkTicket(w.url, w.ctrl1, { place_key: "place-filed", title: "Filed elsewhere", labels: ["extra"] });
+		await mkTicket(w.url, w.humanToken, { place_key: "place-other", title: "Other", labels: ["other"] });
 
-		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-		const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
-
-		const tMain = await mkTicket(s.url, ctrl1, { place_key: "repo-main", title: "Main", labels: ["core"] });
-		const tFiledElsewhere = await mkTicket(s.url, ctrl1, { place_key: "repo-filed", title: "Filed elsewhere", labels: ["extra"] });
-		const tOther = await mkTicket(s.url, s.humanToken, { place_key: "repo-other", title: "Other", labels: ["other"] });
-
-		// Plain controller list, places list, and labels answer ONLY the tower's own place (repo-main).
-		const listDefault = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl1));
+		const listDefault = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
 		expect(listDefault.status).toBe(200);
 		expect(listDefault.body.tickets.map(t => t.ticket.id)).toEqual([tMain.id]);
 
-		const places = await api<TicketPlaceListResponse>(s.url, "/api/v1/tickets/places", "GET", bearer(ctrl1));
-		expect(places.body.places.map(p => p.key)).toEqual(["repo-main"]);
+		const places = await api<TicketPlaceListResponse>(w.url, "/api/v1/tickets/places", "GET", bearer(w.ctrl1));
+		expect(places.body.places.map(p => p.key)).toEqual(["place-main"]);
 
-		const labels = await api<LabelListResponse>(s.url, "/api/v1/labels", "GET", bearer(ctrl1));
+		const labels = await api<LabelListResponse>(w.url, "/api/v1/labels", "GET", bearer(w.ctrl1));
 		expect(labels.body.labels.map(l => l.name)).toEqual(["core"]);
 
-		// Explicit ?place= is allowed on list and labels; another tower_id is refused with 403.
-		const listExplicit = await api<TicketListResponse>(s.url, "/api/v1/tickets?place=repo-filed", "GET", bearer(ctrl1));
+		const humanTower = await api<TicketListResponse>(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.humanToken));
+		expect(humanTower.body.tickets.map(t => t.ticket.id)).toEqual([tMain.id]);
+	});
+
+	test("controller lists explicit ?place= for tickets and labels, and is refused cross-tower ?tower_id=", async () => {
+		const w = await setupPlacesWorld();
+		const tFiled = await mkTicket(w.url, w.ctrl1, { place_key: "place-filed", title: "Filed elsewhere", labels: ["extra"] });
+
+		const listExplicit = await api<TicketListResponse>(w.url, "/api/v1/tickets?place=place-filed", "GET", bearer(w.ctrl1));
 		expect(listExplicit.status).toBe(200);
-		expect(listExplicit.body.tickets.map(t => t.ticket.id)).toEqual([tFiledElsewhere.id]);
-		const labelsExplicit = await api<LabelListResponse>(s.url, "/api/v1/labels?place=repo-filed", "GET", bearer(ctrl1));
+		expect(listExplicit.body.tickets.map(t => t.ticket.id)).toEqual([tFiled.id]);
+
+		const labelsExplicit = await api<LabelListResponse>(w.url, "/api/v1/labels?place=place-filed", "GET", bearer(w.ctrl1));
 		expect(labelsExplicit.status).toBe(200);
 		expect(labelsExplicit.body.labels.map(l => l.name)).toEqual(["extra"]);
-		expect((await api(s.url, "/api/v1/tickets?tower_id=t-other", "GET", bearer(ctrl1))).status).toBe(403);
 
-		// Human ?tower_id=t1 resolves to t1's own place only.
-		const humanTower = await api<TicketListResponse>(s.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(s.humanToken));
-		expect(humanTower.body.tickets.map(t => t.ticket.id)).toEqual([tMain.id]);
+		expect((await api(w.url, "/api/v1/tickets?tower_id=t2", "GET", bearer(w.ctrl1))).status).toBe(403);
+	});
 
-		// Controller can promote/update tickets in any place, and release-all releases its own tower's holder.
-		expect((await api(s.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" })).status).toBe(201);
-		expect((await api(s.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" })).status).toBe(201);
-		expect((await api(s.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "mine" })).status).toBe(201);
-		const rel = await api<ReleaseAllTicketsResponse>(s.url, "/api/v1/tickets/release-all", "POST", bearer(ctrl1), {
+	test("controller files in another place and reaches tickets there by id (read, update, metadata, assign, withdraw, label colour)", async () => {
+		const w = await setupPlacesWorld();
+		const tMain = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Main" });
+		const tElsewhere = await mkTicket(w.url, w.ctrl1, { place_key: "place-other", title: "Elsewhere", labels: ["remote"] });
+
+		expect((await api<TicketView>(w.url, `/api/v1/tickets/${tElsewhere.id}`, "GET", bearer(w.ctrl1))).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${tElsewhere.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "go" })).status).toBe(201);
+		expect((await api(w.url, `/api/v1/tickets/${tElsewhere.id}/metadata`, "PATCH", bearer(w.ctrl1), { waits_for: [tMain.id] })).status).toBe(200);
+
+		const assigned = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${tElsewhere.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			terminal_key: "term1",
+		});
+		expect(assigned.status).toBe(200);
+		expect(assigned.body.recorded).toBe(true);
+		expect(assigned.body.ticket.assigned_to).toBe("term1");
+
+		const withdrawn = await api<Ticket>(w.url, `/api/v1/tickets/${tElsewhere.id}/assignment`, "DELETE", bearer(w.ctrl1));
+		expect(withdrawn.status).toBe(200);
+		expect(withdrawn.body.assigned_to).toBeNull();
+
+		expect((await api(w.url, "/api/v1/labels/remote", "PATCH", bearer(w.ctrl1), { colour: "cyan" })).status).toBe(200);
+	});
+
+	test("controller release-all releases its own tower's holder", async () => {
+		const w = await setupPlacesWorld();
+		const tMain = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Held" });
+		await api(w.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "go" });
+		await api(w.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "mine" });
+
+		const rel = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
 			holder: "t1/f1@term1",
 			reason: "flight ended",
 		});
@@ -203,159 +240,168 @@ describe("single-place towers, cross-place controller access, and shared-place i
 		expect(rel.body.tickets.map(t => t.id)).toEqual([tMain.id]);
 	});
 
-	test("pilot is scoped to its tower's own place for list/file/update/labels/metadata, while reading any ticket by id and filing with cross-place waits_for", async () => {
-		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "t1", "repo-tower");
+	test("pilot is held to its tower's own place for list, labels, file, update, and label metadata", async () => {
+		const w = await setupPlacesWorld();
+		const tOwn = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Own", labels: ["tw"] });
+		const tOther = await mkTicket(w.url, w.ctrl1, { place_key: "place-other", title: "Other", labels: ["oth"] });
+		await api(w.url, `/api/v1/tickets/${tOwn.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
+		await api(w.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
 
-		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-		const pilot1 = await mintToken(s.url, s.humanToken, {
-			role: "pilot",
-			tower_id: "t1",
-			flight_id: "f1",
-			terminal_key: "term1",
-		});
-
-		const tTower = await mkTicket(s.url, ctrl1, { place_key: "repo-tower", title: "Tower ticket", labels: ["tw"] });
-		const tOther = await mkTicket(s.url, ctrl1, { place_key: "repo-other", title: "Other repo ticket", labels: ["oth"] });
-		await api(s.url, `/api/v1/tickets/${tTower.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
-		await api(s.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
-
-		// Pilot lists, labels, files, updates, and edits labels ONLY in repo-tower (refused in repo-other).
-		const listPilot = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(pilot1));
-		expect(listPilot.body.tickets.map(t => t.ticket.id)).toEqual([tTower.id]);
-		expect((await api(s.url, "/api/v1/tickets?place=repo-other", "GET", bearer(pilot1))).status).toBe(403);
-		expect((await api(s.url, "/api/v1/labels", "GET", bearer(pilot1))).body).toEqual({
+		const listPilot = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.pilot1));
+		expect(listPilot.body.tickets.map(t => t.ticket.id)).toEqual([tOwn.id]);
+		expect((await api(w.url, "/api/v1/tickets?place=place-other", "GET", bearer(w.pilot1))).status).toBe(403);
+		expect((await api(w.url, "/api/v1/labels", "GET", bearer(w.pilot1))).body).toEqual({
 			labels: [expect.objectContaining({ name: "tw", open: 1 })],
 		});
-		expect((await api(s.url, "/api/v1/tickets", "POST", bearer(pilot1), { place_key: "repo-other", place_label: "O", title: "No", body: "No" })).status).toBe(403);
-		expect((await api(s.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "no" })).status).toBe(403);
-		expect((await api(s.url, `/api/v1/tickets/${tOther.id}/metadata`, "PATCH", bearer(pilot1), { labels: ["x"] })).status).toBe(403);
-		expect((await api(s.url, `/api/v1/tickets/${tTower.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "yes" })).status).toBe(201);
+		expect(
+			(await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1), { place_key: "place-other", place_label: "O", title: "No", body: "No" })).status,
+		).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "no" })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${tOther.id}/metadata`, "PATCH", bearer(w.pilot1), { labels: ["x"] })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${tOwn.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "yes" })).status).toBe(201);
+	});
 
-		// Pilot may file in its own tower's place with waits_for referencing a ticket in another place, and read any ticket by id.
-		const pilotFiledCrossWait = await api<Ticket>(s.url, "/api/v1/tickets", "POST", bearer(pilot1), {
-			place_key: "repo-tower",
-			place_label: "T",
-			title: "Waits on other repo",
+	test("pilot reads any ticket by id and files in its own place with waits_for pointing to another place", async () => {
+		const w = await setupPlacesWorld();
+		const tOther = await mkTicket(w.url, w.ctrl1, { place_key: "place-other", title: "Upstream" });
+
+		const readOther = await api<TicketView>(w.url, `/api/v1/tickets/${tOther.id}`, "GET", bearer(w.pilot1));
+		expect(readOther.status).toBe(200);
+		expect(readOther.body.ticket.id).toBe(tOther.id);
+
+		const filed = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1), {
+			place_key: "place-main",
+			place_label: "Main",
+			title: "Waits on other place",
 			body: "Yes",
 			waits_for: [tOther.id],
 		});
-		expect(pilotFiledCrossWait.status).toBe(201);
-		const pilotFiledView = await api<TicketView>(s.url, `/api/v1/tickets/${pilotFiledCrossWait.body.id}`, "GET", bearer(pilot1));
-		expect(pilotFiledView.status).toBe(200);
-		expect(pilotFiledView.body.waits_for.map(w => w.id)).toEqual([tOther.id]);
-
-		const readOther = await api<TicketView>(s.url, `/api/v1/tickets/${tOther.id}`, "GET", bearer(pilot1));
-		expect(readOther.status).toBe(200);
-		expect(readOther.body.ticket.id).toBe(tOther.id);
+		expect(filed.status).toBe(201);
+		const view = await api<TicketView>(w.url, `/api/v1/tickets/${filed.body.id}`, "GET", bearer(w.pilot1));
+		expect(view.status).toBe(200);
+		expect(view.body.waits_for.map(ref => ref.id)).toEqual([tOther.id]);
 	});
 
-	test("two towers sharing a place isolate held tickets, assignments, and release-all, while SSE delivers all 4 ticket event types to both towers and not a third", async () => {
-		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "t1", "repo-shared");
-		await mkTower(s.url, s.humanToken, "t2", "repo-shared");
-		await mkTower(s.url, s.humanToken, "t3", "repo-t3");
-
-		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-		const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
-		const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t2", terminal_key: "ctrl2" });
-		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f2", terminal_key: "term2" });
-		const ctrl3 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
-
-		// Subscribe with explicit ?tower_id=t2 so non-human ?tower_id filtering is also exercised.
-		const sse2 = await openSse(s.url, ctrl2, "?tower_id=t2");
-		const sse3 = await openSse(s.url, ctrl3, "?tower_id=t3");
-		try {
-			// 1. ticket_created reaches t2 (same own place), never t3.
-			const shared = await mkTicket(s.url, ctrl1, { place_key: "repo-shared", title: "Shared work" });
-			const evCreated = await sse2.nextEvent();
-			expect(evCreated?.type).toBe("ticket_created");
-
-			// 2. ticket_updated reaches t2 (promote + claim).
-			await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "ready" });
-			const evReady = await sse2.nextEvent();
-			expect(evReady?.type).toBe("ticket_updated");
-			await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "claimed", text: "t1 working" });
-			const evClaimed = await sse2.nextEvent();
-			expect(evClaimed?.type).toBe("ticket_updated");
-
-			// 3. ticket_metadata_updated reaches t2.
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/metadata`, "PATCH", bearer(ctrl1), { labels: ["shared"] })).status).toBe(200);
-			const evMeta = await sse2.nextEvent();
-			expect(evMeta?.type).toBe("ticket_metadata_updated");
-
-			// 4. ticket_assigned reaches t2.
-			const unheld = await mkTicket(s.url, ctrl1, { place_key: "repo-shared", title: "Unheld" });
-			expect((await sse2.nextEvent())?.type).toBe("ticket_created");
-			expect((await api(s.url, `/api/v1/tickets/${unheld.id}/assignment`, "PUT", bearer(ctrl1), { terminal_key: "term1" })).status).toBe(200);
-			const evAssigned = await sse2.nextEvent();
-			expect(evAssigned?.type).toBe("ticket_assigned");
-
-			// Positive control for t3: ctrl3 files in repo-t3 and sse3's very first event is that ticket (zero shared-place events preceded it).
-			const t3Own = await mkTicket(s.url, ctrl3, { place_key: "repo-t3", title: "T3 own" });
-			const ev3First = await sse3.nextEvent();
-			expect(ev3First?.type).toBe("ticket_created");
-			expect(ev3First?.data).toMatchObject({ ticket_id: t3Own.id });
-
-			// Replay path: Last-Event-ID before evCreated replays all 4 ticket event types for t2 (?tower_id=t2).
-			const sse2Replay = await openSse(s.url, ctrl2, "?tower_id=t2", { "last-event-id": String(evCreated!.id - 1) });
-			try {
-				const replayed: string[] = [];
-				for (let i = 0; i < 6; i++) {
-					const ev = await sse2Replay.nextEvent();
-					if (ev) replayed.push(ev.type);
-				}
-				expect(replayed).toEqual([
-					"ticket_created",
-					"ticket_updated",
-					"ticket_updated",
-					"ticket_metadata_updated",
-					"ticket_created",
-					"ticket_assigned",
-				]);
-			} finally {
-				sse2Replay.close();
+	test.each([
+		["pilot claim on claimed", "claimed", "pilot2", "POST", "/updates", { state: "claimed", text: "steal" }],
+		["controller same-state claimed", "claimed", "ctrl2", "POST", "/updates", { state: "claimed", text: "intrude" }],
+		["pilot block on claimed", "claimed", "pilot2", "POST", "/updates", { state: "blocked", text: "no" }],
+		["pilot done on claimed", "claimed", "pilot2", "POST", "/updates", { state: "done", text: "no" }],
+		["controller release on claimed", "claimed", "ctrl2", "POST", "/updates", { state: "ready", text: "release" }],
+		["controller withdraw on claimed", "claimed", "ctrl2", "DELETE", "/assignment", undefined],
+		["controller assign with seen_holder on claimed", "claimed", "ctrl2", "PUT", "/assignment", { terminal_key: "term2", seen_holder: "t1/f1@term1" }],
+		["controller same-state blocked", "blocked", "ctrl2", "POST", "/updates", { state: "blocked", text: "note" }],
+		["pilot claim on human-assigned blocked", "blocked_assigned", "pilot2", "POST", "/updates", { state: "claimed", text: "hijack" }],
+		["controller same-state done", "done", "ctrl2", "POST", "/updates", { state: "done", text: "note" }],
+		["controller close on done", "done", "ctrl2", "POST", "/updates", { state: "closed", closed_as: "completed", text: "close" }],
+	] as const)(
+		"shared place: between-tower isolation refuses %s with 403",
+		async (_label, setupState, callerKey, method, suffix, body) => {
+			const w = await setupPlacesWorld("place-main");
+			const shared = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Shared" });
+			await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
+			await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "t1 working" });
+			if (setupState === "blocked" || setupState === "blocked_assigned") {
+				await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.pilot1), { state: "blocked", text: "waiting" });
+			}
+			if (setupState === "blocked_assigned") {
+				await api(w.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(w.humanToken), {
+					terminal_key: "term2",
+					seen_holder: "t1/f1@term1",
+				});
+			}
+			if (setupState === "done") {
+				await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.pilot1), { state: "done", text: "finished" });
 			}
 
-			// Between-tower guards: t2 cannot claim, write same-state, block, mark done, release, close, withdraw, or release-all t1's held ticket.
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot2), { state: "claimed", text: "steal" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "claimed", text: "intrude" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot2), { state: "blocked", text: "no" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot2), { state: "done", text: "no" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "ready", text: "release" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/assignment`, "DELETE", bearer(ctrl2))).status).toBe(403);
-			expect((await api(s.url, "/api/v1/tickets/release-all", "POST", bearer(ctrl2), { holder: "t1/f1@term1", reason: "no" })).status).toBe(403);
+			const tok = callerKey === "ctrl2" ? w.ctrl2 : w.pilot2;
+			const res = await api(w.url, `/api/v1/tickets/${shared.id}${suffix}`, method, bearer(tok), body);
+			expect(res.status).toBe(403);
+		},
+	);
 
-			// t2 cannot overwrite t1's holder on PUT /assignment (even with seen_holder) and cannot assign to t1's terminal.
-			const badAssignHolder = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(ctrl2), {
-				terminal_key: "term2",
-				seen_holder: "t1/f1@term1",
-			});
-			expect(badAssignHolder.status).toBe(403);
-			const badAssignTerm = await api(s.url, `/api/v1/tickets/${unheld.id}/assignment`, "PUT", bearer(ctrl2), {
-				terminal_key: "term1",
-			});
-			expect(badAssignTerm.status).toBe(403);
+	test("shared place: controller cannot release-all another tower's holder or assign to another tower's terminal", async () => {
+		const w = await setupPlacesWorld("place-main");
+		const unheld = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Unheld" });
 
-			// Blocked→Blocked, Blocked→Claimed (even if human-assigned to term2), Done→Done, and Done→Closed by t2 on t1's flight's ticket are all refused (403).
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "blocked", text: "waiting" })).status).toBe(201);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "blocked", text: "ctrl2 note" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(s.humanToken), { terminal_key: "term2", seen_holder: "t1/f1@term1" })).status).toBe(200);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot2), { state: "claimed", text: "hijack blocked" })).status).toBe(403);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "done", text: "finished" })).status).toBe(201);
-			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "done", text: "ctrl2 note" })).status).toBe(403);
-			expect(
-				(
-					await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), {
-						state: "closed",
-						closed_as: "completed",
-						text: "ctrl2 close",
-					})
-				).status,
-			).toBe(403);
+		const rel = await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl2), {
+			holder: "t1/f1@term1",
+			reason: "cross tower",
+		});
+		expect(rel.status).toBe(403);
+
+		const badAssign = await api(w.url, `/api/v1/tickets/${unheld.id}/assignment`, "PUT", bearer(w.ctrl2), {
+			terminal_key: "term1",
+		});
+		expect(badAssign.status).toBe(403);
+	});
+
+	test.each([
+		["ticket_created", "create"],
+		["ticket_updated", "update"],
+		["ticket_metadata_updated", "metadata"],
+		["ticket_assigned", "assign"],
+	] as const)(
+		"shared place: live SSE delivers %s to second tower (?tower_id=t2) and never to third tower",
+		async (expectedType, action) => {
+			const w = await setupPlacesWorld("place-main");
+			const base = action === "create" ? null : await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Base" });
+
+			const sse2 = await openSse(w.url, w.ctrl2, "?tower_id=t2");
+			const sse3 = await openSse(w.url, w.ctrl3, "?tower_id=t3");
+			try {
+				if (action === "create") {
+					await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "New" });
+				} else if (action === "update") {
+					await api(w.url, `/api/v1/tickets/${base!.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
+				} else if (action === "metadata") {
+					await api(w.url, `/api/v1/tickets/${base!.id}/metadata`, "PATCH", bearer(w.ctrl1), { labels: ["shared"] });
+				} else {
+					await api(w.url, `/api/v1/tickets/${base!.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1" });
+				}
+
+				const ev2 = await sse2.nextEvent();
+				expect(ev2?.type).toBe(expectedType);
+
+				// Positive control for t3: ctrl3 files in place-third and sse3's very first event is that ticket.
+				const t3Own = await mkTicket(w.url, w.ctrl3, { place_key: "place-third", title: "T3 own" });
+				const ev3First = await sse3.nextEvent();
+				expect(ev3First?.type).toBe("ticket_created");
+				expect(ev3First?.data).toMatchObject({ ticket_id: t3Own.id });
+			} finally {
+				sse2.close();
+				sse3.close();
+			}
+		},
+	);
+
+	test("shared place: Last-Event-ID SSE replay delivers all four ticket event types to second tower (?tower_id=t2)", async () => {
+		const w = await setupPlacesWorld("place-main");
+		const sseLive = await openSse(w.url, w.ctrl2, "?tower_id=t2");
+		let firstId = 0;
+		try {
+			const shared = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Replay" });
+			const ev1 = await sseLive.nextEvent();
+			expect(ev1?.type).toBe("ticket_created");
+			firstId = ev1!.id;
+
+			await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
+			await api(w.url, `/api/v1/tickets/${shared.id}/metadata`, "PATCH", bearer(w.ctrl1), { labels: ["shared"] });
+			await api(w.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1" });
 		} finally {
-			sse2.close();
-			sse3.close();
+			sseLive.close();
+		}
+
+		const sseReplay = await openSse(w.url, w.ctrl2, "?tower_id=t2", { "last-event-id": String(firstId - 1) });
+		try {
+			const replayed: string[] = [];
+			for (let i = 0; i < 4; i++) {
+				const ev = await sseReplay.nextEvent();
+				if (ev) replayed.push(ev.type);
+			}
+			expect(replayed).toEqual(["ticket_created", "ticket_updated", "ticket_metadata_updated", "ticket_assigned"]);
+		} finally {
+			sseReplay.close();
 		}
 	});
 });
