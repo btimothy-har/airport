@@ -30,15 +30,10 @@ describe("towers only where asked", () => {
 			f.world.shown = { space: "sp1", tab: f.world.space("sp1", f.repo).tabs[0].id };
 			return f;
 		};
-		const towered = async (...close: ("shell" | "tower" | "otherTab")[]): Promise<Fixture> => {
+		const towered = async (closeShell = false): Promise<Fixture> => {
 			const f = plain();
 			await open(f.ctx, "tower");
-			const tower = controllerOf(f, "sp1");
-			for (const what of close) {
-				if (what === "shell") f.world.closePane(shellPaneOf(f));
-				else if (what === "tower") f.world.closeTab(tower.tab);
-				else f.world.shown = { space: "sp1", tab: f.world.spaces[0].tabs.find(tab => tab.name === "1")!.id };
-			}
+			if (closeShell) f.world.closePane(shellPaneOf(f));
 			f.world.calls.length = 0;
 			return f;
 		};
@@ -84,26 +79,20 @@ describe("towers only where asked", () => {
 			expect(f.world.order().filter(command => ["pane.focus", "tab.select"].includes(command))).toEqual([]);
 		});
 
-		test("open tower migrates a one-pane tower without ending the controller, and keeps the tree on repeat", async () => {
-			const f = await towered("shell");
+		test("open tower adds a missing shell below the controller without ending it, and keeps the tree on repeat", async () => {
+			const f = await towered(true);
 			const before = controllerOf(f, "sp1");
 			f.world.calls.length = 0;
 			await open(f.ctx, "tower");
 			const tower = controllerOf(f, "sp1");
 			expect(f.world.order()).toEqual(["pane.split", "pane.focus"]);
+			expect([f.world.did("pane.split").map(args => args.direction), f.world.did("pane.focus")]).toEqual([["down"], [{ pane: `p-${tower.terminal}` }]]);
 			expect([tower, f.world.terminal(tower.terminal).state, layoutOf(f)]).toEqual([before, "live", CANONICAL]);
 			const tree = f.world.treeOf(tower.tab);
 			const stored = fs.readFileSync(paths(f.state, "sp1").store, "utf8");
 			f.world.calls.length = 0;
 			await open(f.ctx, "tower");
 			expect([f.world.order(), f.world.did("pane.focus"), f.world.treeOf(tower.tab), fs.readFileSync(paths(f.state, "sp1").store, "utf8")]).toEqual([["pane.focus"], [{ pane: `p-${tower.terminal}` }], tree, stored]);
-		});
-
-		test("open tower with the shell closed makes a shell below the controller", async () => {
-			const f = await towered("shell");
-			await open(f.ctx, "tower");
-			const tower = controllerOf(f, "sp1");
-			expect([f.world.did("pane.split").map(args => args.direction), f.world.did("pane.focus"), layoutOf(f)]).toEqual([["down"], [{ pane: `p-${tower.terminal}` }], CANONICAL]);
 		});
 
 		test("pane.split down fails, then open tower: first call keeps the controller and no marker; retry makes only what is missing", async () => {
@@ -148,7 +137,7 @@ describe("towers only where asked", () => {
 		});
 
 		test.each<[string, () => Promise<Fixture>]>([
-			["the shell exited", () => towered("shell")],
+			["the shell exited", () => towered(true)],
 			["the shell swapped ahead of the controller", async () => { const f = await towered(); tabOf(f).terminals.reverse(); return f; }],
 		])("a tick, boot or not, leaves a tower with %s as it is", async (_case, make) => {
 			const f = await make();
@@ -194,9 +183,9 @@ describe("towers only where asked", () => {
 		test.each<[string, "fresh" | "one pane", string[]]>([
 			["new tower closes and reopens", "fresh", ["open tower", "close shell", "open tower", "boot tick", "close tower", "boot tick", "open tower"]],
 			["new tower with transient shell split failure", "fresh", ["shell split fails", "open tower", "close shell", "tick", "open tower", "close tower", "tick", "boot tick"]],
-			["one-pane tower migrated via open tower", "one pane", ["tick", "open tower", "close shell", "open tower", "tick", "boot tick"]],
+			["tower with shell closed restored via open tower", "one pane", ["tick", "open tower", "close shell", "open tower", "tick", "boot tick"]],
 		])("in %s, invariants hold across every transition", async (_case, start, steps) => {
-			const f = start === "one pane" ? await towered("shell") : plain();
+			const f = start === "one pane" ? await towered(true) : plain();
 			const holds = (layout: Layout | undefined, ...parts: string[]): boolean => parts.every(part => JSON.stringify(layout ?? null).includes(`"${part}"`));
 			let controller = start === "one pane" ? controllerOf(f, "sp1").terminal : undefined;
 			for (const step of steps) {
