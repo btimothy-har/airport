@@ -56,10 +56,6 @@ jobs:
             program)
               TESTS=$(find . -path './.git' -prune -o -name '*.test.ts' ! -path './core/tests/*' ! -path './omp-session/tests/*' ! -path './extras/tests/*' -print | sort | paste -sd ' ' -)
               ;;
-            *)
-              echo "unknown test area: $AREA" >&2
-              exit 1
-              ;;
           esac
           test -n "$TESTS"
           make check TESTS="$TESTS"
