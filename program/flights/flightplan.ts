@@ -41,7 +41,7 @@ export type PersonPlanAsk = { op: "resume"; session: string; holds: number; word
 export async function flightplanPerson(ctx: Context, store: ProgramStore, space: string, ask: PersonPlanAsk): Promise<string> {
 	if (ask.op === "resume") {
 		const plan = await store.currentPlan(space, ask.session);
-		if (!plan || !isOpen(plan)) throw new AirportError("no open flight plan");
+		if (!isOpen(plan)) throw new AirportError("no open flight plan");
 		if (plan.state !== "held" || !plan.hold) throw new AirportError("the flight plan is not held");
 		const action = plan.hold.reason === "failed" ? "continue" : "refuse";
 		const answered = await store.actOnPlanAsPerson(space, ask.session, { do: "answer", action, words: ask.words, holds: ask.holds }, ctx.now());

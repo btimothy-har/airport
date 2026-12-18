@@ -76,11 +76,14 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 	});
 	checkerHooks(pi, { plans: flight.plans, kinds: flight.kinds, now: flight.now, prompt: promptAgent });
 
+	let widgetSeq = 0;
 	const onSession = async (_event: unknown, ctx: ExtensionContext): Promise<void> => {
 		// A child session has its own id and no plan of its own.
 		if (ctx.agent.kind === "sub") return;
+		const seq = ++widgetSeq;
 		try {
 			const plan = await planOf(ctx);
+			if (seq !== widgetSeq) return;
 			if (isOpen(plan)) pi.sendMessage({ customType: "airport.flightplan.status", content: renderStatus(plan, flight.now()), display: true, attribution: "agent" }, { deliverAs: "aside" });
 			showWidget(ctx, plan);
 		} catch (error) {
@@ -93,8 +96,10 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 	// Any tool result of the main session: a checker's verdict or a controller's answer changes the plan with no `flightplan` call of the pilot's.
 	pi.on("tool_result", async (_event, ctx) => {
 		if (ctx.agent.kind === "sub") return;
+		const seq = ++widgetSeq;
 		try {
-			showWidget(ctx, await planOf(ctx));
+			const plan = await planOf(ctx);
+			if (seq === widgetSeq) showWidget(ctx, plan);
 		} catch {
 			// An unreadable store leaves the widget as it was: the tool says so when the pilot uses it.
 		}
@@ -189,7 +194,7 @@ export default function flightplanEntry(pi: ExtensionAPI): void {
 							? ["flightplan", "resume", ask.session, String(ask.holds), ...(ask.words ? [ask.words] : [])]
 							: ["flightplan", "stop", ask.session, ask.reason];
 					const ran = await runAirport(args, undefined, undefined, 30_000);
-					return ran.code === 0 ? { next: ran.text.trim() } : { why: scrub(ran.text.trim() || "the airport program could not update the plan") };
+					return ran.code === 0 ? { next: ran.out.trim() } : { why: scrub(ran.text.trim() || "the airport program could not update the plan") };
 				}
 			: undefined;
 	flightplanEngine(pi, {

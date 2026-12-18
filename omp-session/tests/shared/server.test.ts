@@ -417,6 +417,21 @@ describe("omp-session server mode", () => {
 			expect(filed.content[0].text).toContain("filed");
 			expect(fs.existsSync(path.join(tempHome, TICKET_FILE))).toBe(false);
 
+			// Control characters in a server 400/409 refusal are scrubbed before reaching the model.
+			const ctrlRefusal = await runFp({ op: "start", id: "bad\x1b[31mid" });
+			expect(ctrlRefusal.isError).toBe(true);
+			expect(ctrlRefusal.content[0].text).not.toContain("\x1b");
+			expect(ctrlRefusal.content[0].text).toContain("bad");
+
+			// Server act mappings for add (with after), move (with after), criteria, and drop round-trip through the server.
+			expect((await runFp({ op: "add", step: "research:extra", goal: "Check edge", after: "build", reason: "need check" })).isError).toBeUndefined();
+			expect((await runFp({ op: "criteria", id: "build", criteria: ["Passes tests", "No leaks"], reason: "tighten" })).isError).toBeUndefined();
+			expect((await runFp({ op: "move", id: "extra", after: "build", reason: "keep after build" })).isError).toBeUndefined();
+			expect((await runFp({ op: "drop", id: "extra", reason: "no longer needed" })).isError).toBeUndefined();
+			const afterEdits = (await runFp({ op: "status" })).content[0].text;
+			expect(afterEdits).toContain("No leaks");
+			expect(afterEdits).toContain("dropped: no longer needed");
+
 			// Scrubbed server 400/409 refusal passes through as `{ why }`.
 			const badEnd = await runFp({ op: "end", id: "build", result: "too early", commits: [headSha] });
 			expect(badEnd.isError).toBe(true);
@@ -535,6 +550,11 @@ describe("omp-session server mode", () => {
 			await refreshed.promise;
 			expect(overlays[0].component.render(120).join("\n")).toContain("ended");
 			overlays[0].done();
+			// Calling `/flightplan stop` on an already-ended plan surfaces the server's refusal as a warning without prompting the pilot again.
+			const sentBefore = sent.length;
+			await commands.get("flightplan")!.handler("stop again", ctx);
+			expect(sent).toHaveLength(sentBefore);
+			expect(notifications.some(([msg, lvl]) => lvl === "warning" && msg.includes("ended"))).toBe(true);
 			await viewClosed;
 			expect(timers[0].cleared).toBe(true);
 

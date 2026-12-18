@@ -19,11 +19,7 @@ export function serverScratchpad(client: AirportClient): ScratchpadDomain {
 	return {
 		async writeScratchpad(space, text, standingRule, _now, evidence) {
 			try {
-				const entry = await client.scratchpad.create(space, {
-					text,
-					standing_rule: standingRule,
-					...(evidence !== undefined ? { evidence } : {}),
-				});
+				const entry = await client.scratchpad.create(space, { text, standing_rule: standingRule, evidence });
 				return toScratchpadEntry(entry);
 			} catch (error) {
 				scratchpadError(error);
@@ -32,10 +28,10 @@ export function serverScratchpad(client: AirportClient): ScratchpadDomain {
 		async findScratchpad(space, query) {
 			try {
 				const res = await client.scratchpad.list(space, {
-					...(query.text !== undefined ? { text: query.text } : {}),
-					...(query.standingRule !== undefined ? { standing_rule: query.standingRule } : {}),
-					...(query.struck !== undefined ? { struck: query.struck } : {}),
-					...(query.limit !== undefined ? { limit: query.limit } : {}),
+					text: query.text,
+					standing_rule: query.standingRule,
+					struck: query.struck,
+					limit: query.limit,
 				});
 				return { entries: res.entries.map(toScratchpadEntry), more: res.more };
 			} catch (error) {

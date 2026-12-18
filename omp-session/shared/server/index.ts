@@ -23,8 +23,8 @@ export function notPorted<E extends Error>(domain: string, ErrorClass: new (mess
 /**
  * Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message.
  *
- * Exception (Part 2): a flight plan refusal (`why`) is the server's own rule text, passed through `scrub(...)`; Part 2 checks
- * that no plans rule on the server echoes a pilot's text in a refusal.
+ * Exception (Part 2): a flight plan refusal (`why`) is the server's own rule text, passed through `scrub(...)`; no plans rule
+ * echoes pilot free text (objectives, goal, criteria, result, commits, spec, reason), and interpolated step IDs are scrubbed.
  */
 export function fixedServerErrorMessage(error: ClientError): string {
 	switch (error.code) {

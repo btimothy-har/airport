@@ -475,7 +475,9 @@ export async function showPlan(ctx: ExtensionContext, read: () => Promise<Plan |
 								cached = next;
 								if (!disposed) tui.requestRender();
 							},
-							() => {},
+							() => {
+								// An unreadable store leaves the view on the last plan read until the next tick succeeds.
+							},
 						)
 						.finally(() => {
 							refreshing = false;

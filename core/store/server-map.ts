@@ -4,6 +4,7 @@ import {
 	type FlightRecord,
 	type ListedTicket as ServerListedTicket,
 	type Plan as ServerPlan,
+	type PlanAct as ServerPlanAct,
 	type ScratchpadEntry as ServerScratchpadEntry,
 	type SessionRecord,
 	type Ticket as ServerTicket,
@@ -11,7 +12,7 @@ import {
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
-import type { Plan } from "./plans.ts";
+import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
@@ -277,4 +278,40 @@ export function toScratchpadEntry(entry: ServerScratchpadEntry): ScratchpadEntry
 		reason: entry.reason ?? null,
 		evidence: entry.evidence ?? null,
 	};
+}
+
+export function fromPlanAct(act: PlanAct): ServerPlanAct {
+	switch (act.do) {
+		case "start":
+			return { op: "start", id: act.id, spec: act.spec };
+		case "end":
+			return { op: "end", id: act.id, result: act.result, commits: act.commits };
+		case "add":
+			return { op: "add", step: act.step, after: act.after, reason: act.reason };
+		case "move":
+			return { op: "move", id: act.id, after: act.after, reason: act.reason };
+		case "drop":
+			return { op: "drop", id: act.id, reason: act.reason };
+		case "criteria":
+			return { op: "criteria", id: act.id, criteria: act.criteria, reason: act.reason };
+		case "objective":
+			return { op: "objective", objectives: act.objectives, reason: act.reason };
+		case "verdict":
+			return {
+				op: "verdict",
+				id: act.id,
+				n: act.n,
+				verdict: act.verdict,
+				explanation: act.explanation,
+				findings: act.findings,
+				corrections: act.corrections,
+				checker: act.checker,
+			};
+		case "answer":
+			return { op: "answer", action: act.action, words: act.words, holds: act.holds };
+		case "stop":
+			return { op: "stop", reason: act.reason };
+		case "file":
+			throw new AirportError("file is not a plan act");
+	}
 }

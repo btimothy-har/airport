@@ -12,7 +12,7 @@ import {
 } from "../client/index.ts";
 import { scrub } from "../core/format/text.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
-import { asAirportError, fromFlight, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
+import { asAirportError, fromFlight, fromPlanAct, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
 import { AirportError, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
@@ -578,12 +578,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				if (!existing) return { why: "no open flight plan; file one" };
 				const updated = await ctrl.plans.act(existing.id, {
 					by: "controller",
-					act: { op: "answer", action: act.action, words: act.words, holds: act.holds },
+					act: fromPlanAct({ do: "answer", ...act }),
 				});
 				return { plan: toPlan(updated) };
 			} catch (error) {
 				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
-					return { why: error.message };
+					return { why: scrub(error.message) };
 				}
 				asAirportError(error);
 			}
@@ -594,11 +594,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				const admin = adminClient();
 				const existing = await admin.plans.getBySession(ompSessionId);
 				if (!existing) return { why: "no open flight plan; file one" };
-				const serverAct: PlanAct =
-					act.do === "answer"
-						? { op: "answer", action: act.action, words: act.words, holds: act.holds }
-						: { op: "stop", reason: act.reason };
-				const updated = await admin.plans.act(existing.id, { by: "person", act: serverAct });
+				const updated = await admin.plans.act(existing.id, { by: "person", act: fromPlanAct(act) });
 				return { plan: toPlan(updated) };
 			} catch (error) {
 				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
