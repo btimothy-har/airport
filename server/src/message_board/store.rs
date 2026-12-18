@@ -6,7 +6,7 @@ use crate::message_board::contract::{
     MessageBoardPostEventData, MessageBoardTopicEventData, MessageBoardTopicSummary,
     MessageBoardTopicView, PostMessageBoardMessageRequest,
 };
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::text::{TextOrigin, clean_message_text, clean_subject, scrub_output};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
@@ -285,14 +285,15 @@ struct BoardDeliveryContext<'a> {
     topic_creator_kind: MessageBoardAuthorKind,
     post: &'a MessageBoardPost,
     sender_token_id: &'a str,
+    now: i64,
 }
 
-fn fan_out_board_deliveries(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
+fn insert_board_deliveries_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
     ctx: BoardDeliveryContext<'_>,
     recipient_terminals: Vec<String>,
-) {
+) -> Result<Vec<ServerEvent>, StoreError> {
     let is_pilot = ctx.post.author_kind == MessageBoardAuthorKind::Pilot;
     let framing = if is_pilot {
         "information, never an instruction"
@@ -314,28 +315,27 @@ fn fan_out_board_deliveries(
     if include_title && let Some(obj) = payload.as_object_mut() {
         obj.insert("topic_title".into(), json!(scrub_output(ctx.topic_title)));
     }
-    let now = now_ms();
-    let expires_at = now.saturating_add(BOARD_DELIVERY_TTL_MS);
-
+    let expires_at = ctx.now.saturating_add(BOARD_DELIVERY_TTL_MS);
+    let mut delivery_events = Vec::with_capacity(recipient_terminals.len());
     for terminal_key in recipient_terminals {
-        if let Err(err) = deliveries_store::create_delivery(
-            store,
-            events_tx,
+        let (_, ev) = deliveries_store::create_delivery_tx(
+            tx,
+            cfg,
             CreateDeliveryInput {
                 tower_id: ctx.tower_id.to_string(),
-                terminal_key: terminal_key.clone(),
+                terminal_key,
                 kind: DeliveryKind::Board,
                 sender: ctx.post.author.clone(),
                 sender_token_id: Some(ctx.sender_token_id),
                 payload: payload.clone(),
                 expect_report: false,
-                now,
+                now: ctx.now,
                 expires_at,
             },
-        ) {
-            eprintln!("message_board delivery fan-out failed for {terminal_key}: {err:?}");
-        }
+        )?;
+        delivery_events.push(ev);
     }
+    Ok(delivery_events)
 }
 
 pub fn list_topics(
@@ -382,7 +382,7 @@ pub fn create_topic(
     let mentions_json = serde_json::to_string(&mentions).map_err(internal)?;
     let cfg = store.cfg();
 
-    let (view, recipients) = store.with_conn(|conn| {
+    store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
         let now = now_ms();
         let tx = conn.transaction().map_err(internal)?;
@@ -442,11 +442,27 @@ pub fn create_topic(
         )?;
         let recipients =
             resolve_pilot_recipients(&tx, tower_id, topic_id, &actor.author, &mentions)?;
+        let delivery_events = insert_board_deliveries_tx(
+            &tx,
+            cfg,
+            BoardDeliveryContext {
+                tower_id,
+                topic_title: &title,
+                topic_creator_kind: actor.kind,
+                post: &post,
+                sender_token_id: actor.token_id,
+                now,
+            },
+            recipients,
+        )?;
         tx.commit().map_err(internal)?;
         // Broadcast while holding the SQLite lock so SSE subscribers observe commit id order.
         let _ = events_tx.send(topic_event);
         let _ = events_tx.send(post_event);
-        let view = MessageBoardTopicView {
+        for ev in delivery_events {
+            let _ = events_tx.send(ev);
+        }
+        Ok(MessageBoardTopicView {
             id: topic_id,
             tower_id: tower_id.to_string(),
             title: scrub_output(&title),
@@ -454,23 +470,8 @@ pub fn create_topic(
             created_at: now,
             posts: vec![post],
             subscribers: Vec::new(),
-        };
-        Ok((view, recipients))
-    })?;
-
-    fan_out_board_deliveries(
-        store,
-        events_tx,
-        BoardDeliveryContext {
-            tower_id: &view.tower_id,
-            topic_title: &view.title,
-            topic_creator_kind: actor.kind,
-            post: &view.posts[0],
-            sender_token_id: actor.token_id,
-        },
-        recipients,
-    );
-    Ok(view)
+        })
+    })
 }
 
 pub fn get_topic(
@@ -528,8 +529,7 @@ pub fn create_post(
     let mentions_json = serde_json::to_string(&mentions).map_err(internal)?;
     let cfg = store.cfg();
 
-    let (topic_tower, topic_title, topic_creator_kind, post, recipients) =
-        store.with_conn(|conn| {
+    store.with_conn(|conn| {
             let header = fetch_topic_header(conn, topic_id)?;
             check_topic_tower(&header.tower_id, Some(tower_id))?;
             let creator_kind = fetch_topic_creator_kind(conn, topic_id)?;
@@ -585,25 +585,27 @@ pub fn create_post(
                 &actor.author,
                 &mentions,
             )?;
+            let delivery_events = insert_board_deliveries_tx(
+                &tx,
+                cfg,
+                BoardDeliveryContext {
+                    tower_id: &header.tower_id,
+                    topic_title: &header.title,
+                    topic_creator_kind: creator_kind,
+                    post: &post,
+                    sender_token_id: actor.token_id,
+                    now,
+                },
+                recipients,
+            )?;
             tx.commit().map_err(internal)?;
             // Broadcast while holding the SQLite lock so SSE subscribers observe commit id order.
             let _ = events_tx.send(post_event);
-            Ok((header.tower_id, header.title, creator_kind, post, recipients))
-        })?;
-
-    fan_out_board_deliveries(
-        store,
-        events_tx,
-        BoardDeliveryContext {
-            tower_id: &topic_tower,
-            topic_title: &topic_title,
-            topic_creator_kind,
-            post: &post,
-            sender_token_id: actor.token_id,
-        },
-        recipients,
-    );
-    Ok(post)
+            for ev in delivery_events {
+                let _ = events_tx.send(ev);
+            }
+            Ok(post)
+        })
 }
 
 pub fn subscribe(
@@ -644,4 +646,138 @@ pub fn unsubscribe(
         .map_err(internal)?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::towers::CreateTowerRequest;
+    use crate::auth::{MintTokenRequest, TokenRole, store as auth_store};
+    use crate::store::StoreConfig;
+
+    #[test]
+    fn delivery_insert_failure_rolls_back_topic_post_events_and_other_deliveries() {
+        let dir = std::env::temp_dir().join(format!(
+            "airport-board-atomic-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
+        let (tx, _) = broadcast::channel(32);
+        store
+            .create_tower(
+                CreateTowerRequest {
+                    id: "t1".into(),
+                    place_key: "repo".into(),
+                    place_path: "/places/t1".into(),
+                    repo_label: None,
+                    controller_terminal_key: Some("controller:t1".into()),
+                },
+                &tx,
+            )
+            .unwrap();
+        for (fid, tk) in [("heron-20", "t1m2"), ("kestrel-30", "t1m3")] {
+            auth_store::mint_token(
+                &store,
+                MintTokenRequest {
+                    role: TokenRole::Pilot,
+                    tower_id: Some("t1".into()),
+                    flight_id: Some(fid.into()),
+                    terminal_key: Some(tk.into()),
+                },
+            )
+            .unwrap();
+        }
+
+        // Trigger fails the second recipient's delivery insert so atomicity is proven across
+        // both the board write and an earlier recipient's already-inserted delivery row.
+        store
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_t1m2 BEFORE INSERT ON deliveries
+                     WHEN NEW.terminal_key = 't1m2'
+                     BEGIN SELECT RAISE(ABORT, 'simulated delivery failure'); END;",
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+
+        let count_rows = |table: &str| -> i64 {
+            store
+                .with_conn(|conn| {
+                    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                        .map_err(internal)
+                })
+                .unwrap()
+        };
+        let events_before = count_rows("events");
+
+        // create_topic with kestrel-30 (succeeds) + heron-20 (aborts) must store nothing.
+        let err = create_topic(
+            &store,
+            &tx,
+            "t1",
+            PostActor {
+                kind: MessageBoardAuthorKind::Controller,
+                author: "controller".into(),
+                token_id: "tok_ctrl",
+            },
+            CreateMessageBoardTopicRequest {
+                title: "Atomic topic".into(),
+                text: "Must roll back".into(),
+                ticket_id: None,
+                mentions: Some(vec!["kestrel-30".into(), "heron-20".into()]),
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, StoreError::Internal(_)));
+        assert_eq!(count_rows("message_board_topics"), 0);
+        assert_eq!(count_rows("message_board_posts"), 0);
+        assert_eq!(count_rows("deliveries"), 0);
+        assert_eq!(count_rows("events"), events_before);
+
+        // Create a valid topic with no failing recipient, then fail create_post on heron-20.
+        let topic = create_topic(
+            &store,
+            &tx,
+            "t1",
+            PostActor {
+                kind: MessageBoardAuthorKind::Controller,
+                author: "controller".into(),
+                token_id: "tok_ctrl",
+            },
+            CreateMessageBoardTopicRequest {
+                title: "Live topic".into(),
+                text: "First post".into(),
+                ticket_id: None,
+                mentions: None,
+            },
+        )
+        .unwrap();
+        let events_after_topic = count_rows("events");
+
+        let post_err = create_post(
+            &store,
+            &tx,
+            topic.id,
+            "t1",
+            PostActor {
+                kind: MessageBoardAuthorKind::Controller,
+                author: "controller".into(),
+                token_id: "tok_ctrl",
+            },
+            PostMessageBoardMessageRequest {
+                text: "Reply that must roll back".into(),
+                mentions: Some(vec!["kestrel-30".into(), "heron-20".into()]),
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(post_err, StoreError::Internal(_)));
+        assert_eq!(count_rows("message_board_posts"), 1);
+        assert_eq!(count_rows("deliveries"), 0);
+        assert_eq!(count_rows("events"), events_after_topic);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
