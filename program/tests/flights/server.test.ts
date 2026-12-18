@@ -344,7 +344,7 @@ describe("program/flights server mode", () => {
 		expect(afterClaim.ticket.holder).toBe(key2);
 	});
 
-	test("A1: assign when the holder changed between read and assign says not assigned and nothing was sent", async () => {
+	test("assign when the holder changed between read and assign says not assigned and nothing was sent", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx, f2, pilot1, ctrl, key1, fileReady } = await setupTwoFlightsForAssign(srv);
 		const filed = await fileReady("Race on holder");
@@ -376,7 +376,7 @@ describe("program/flights server mode", () => {
 		void originalRun;
 	});
 
-	test("A2: stopped send withdraws pending delivery as nothing delivered, and reports may have arrived once claimed", async () => {
+	test("stopped send withdraws pending delivery as nothing delivered, and reports may have arrived once claimed", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx, f1, pilot1 } = await setupTwoFlightsForAssign(srv);
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
@@ -408,7 +408,7 @@ describe("program/flights server mode", () => {
 		await expect(claimedSend).rejects.toThrow("it may have arrived");
 	});
 
-	test("A3/R8: status surfaces non-not_found server errors from planOf instead of hiding them as no plan", async () => {
+	test("status surfaces non-not_found server errors from planOf instead of hiding them as no plan", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx, f1 } = await setupTwoFlightsForAssign(srv);
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
@@ -436,7 +436,7 @@ describe("program/flights server mode", () => {
 		}
 	});
 
-	test("A6: blocked tickets show as blocked and carry update states into the ticket view and listing", async () => {
+	test("blocked tickets show as blocked and carry update states into the ticket view and listing", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, pilot1, fileReady } = await setupTwoFlightsForAssign(srv);
 		const filed = await fileReady("Blocked work");
@@ -457,7 +457,7 @@ describe("program/flights server mode", () => {
 		expect(listed).toContain("Blocked work");
 	});
 
-	test("A7/R8: showTicket rethrows non-AirportError from loadTower", async () => {
+	test("showTicket rethrows non-AirportError from loadTower", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, fileReady } = await setupTwoFlightsForAssign(srv);
 		const filed = await fileReady("Show ticket error");
@@ -482,7 +482,7 @@ describe("program/flights server mode", () => {
 		}
 	});
 
-	test("A8/R5/R8: mintFlightToken revokes token (401) before cleanup when id file cannot be written", async () => {
+	test("mintFlightToken revokes token (401) before cleanup when id file cannot be written", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const sp = f.world.space("sp1", f.repo);
@@ -514,7 +514,7 @@ describe("program/flights server mode", () => {
 		const res = await fetch(`${srv.url}/api/v1/towers/sp1`, { headers: { authorization: `Bearer ${mintedSecret}` } });
 		expect(res.status).toBe(401);
 	});
-	test("B: local-mode close opens ticket store before ending terminal", async () => {
+	test("local-mode close opens ticket store before ending terminal", async () => {
 		const f = fixture();
 		const sp = f.world.space("sp1", f.repo);
 		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
@@ -531,7 +531,7 @@ describe("program/flights server mode", () => {
 		expect(callsAfter).toBe(callsBefore);
 	});
 
-	test("D: server-mode new refuses starting a flight in another repository", async () => {
+	test("server-mode new refuses starting a flight in another repository and refuses plain-folder flights", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const otherRepo = path.join(path.dirname(f.repo), "other-repo");
@@ -569,7 +569,7 @@ describe("program/flights server mode", () => {
 		);
 	});
 
-	test("C/R8: addFlight, replaceFlight, and removeFlight rely on server expectedTerminal CAS 409 without pre-check", async () => {
+	test("addFlight, replaceFlight, and removeFlight rely on server expectedTerminal CAS 409 without pre-check", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx } = await setupTower(srv);
 		const store = openProgramStore(ctx);
@@ -611,13 +611,25 @@ describe("program/flights server mode", () => {
 		}
 	});
 
-	test("R1: server-mode ticket view preserves claimed note text, one-line done report, release reason, and close reason/text", async () => {
+	test("server-mode ticket view preserves promote/claim/note texts, take-over claims, release reason, done report, and close reason/text", async () => {
 		const srv = await startServer(mkHome());
-		const { f, ctx, ctrl, pilot1, fileReady } = await setupTwoFlightsForAssign(srv);
-		const filed = await fileReady("Full lifecycle text");
+		const { f, ctx, f1, f2, f2Token, ctrl, pilot1, pilot2 } = await setupTwoFlightsForAssign(srv);
+		const filed = await ctrl.tickets.create({
+			place_key: `${f.repo}/.git`,
+			place_label: "alpha",
+			title: "Full lifecycle text",
+			body: "Original ticket body",
+		});
+		await ctrl.tickets.postUpdate(filed.id, { state: "ready", text: "priority for sprint" });
 		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "starting work" });
 		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "still investigating race" });
-		await pilot1.tickets.postUpdate(filed.id, { state: "ready", text: "blocked by infra" });
+		f.world.terminals.get(f1.terminal)!.state = "finished";
+		await Promise.all([
+			runOp("assign", { flight: f2.id, ticket: filed.id, text: "reassign to f2" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		await pilot2.tickets.postUpdate(filed.id, { state: "claimed", text: "taking over from f1" });
+		await pilot2.tickets.postUpdate(filed.id, { state: "ready", text: "blocked by infra" });
 		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "resuming" });
 		await pilot1.tickets.postUpdate(filed.id, { state: "done", text: "all tests green" });
 		await ctrl.tickets.postUpdate(filed.id, { state: "closed", closed_as: "merged", text: "merged in pr#99" });
@@ -627,16 +639,21 @@ describe("program/flights server mode", () => {
 			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] },
 		};
 		const shown = await showTicket(hostCtx, filed.id);
+		expect(shown).toContain("priority for sprint");
+		expect(shown).toContain("starting work");
+		expect(shown).toContain("claimed by f1");
 		expect(shown).toContain("note by f1");
 		expect(shown).toContain("still investigating race");
-		expect(shown).toContain("released by f1: blocked by infra");
+		expect(shown).toContain("claimed by f2");
+		expect(shown).toContain("taking over from f1");
+		expect(shown).toContain("released by f2: blocked by infra");
 		expect(shown).toContain("all tests green");
 		expect(shown).toContain("reported done by f1");
 		expect(shown).toContain("closed as merged by controller");
 		expect(shown).toContain("merged in pr#99");
 	});
 
-	test("R2: stopped assign withdraws pending assignment delivery by ticket_id as nothing delivered, and reports may have arrived once claimed", async () => {
+	test("stopped assign withdraws pending assignment delivery by ticket_id as nothing delivered, and reports may have arrived once claimed", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx, f2, pilot2, fileReady } = await setupTwoFlightsForAssign(srv);
 		const pendingTicket = await fileReady("Stopped pending assign");
@@ -666,7 +683,7 @@ describe("program/flights server mode", () => {
 		await expect(claimedAssign).rejects.toThrow("it may have arrived");
 	});
 
-	test("R3: stopped send whose delivery lookup fails (pilot cannot list another terminal) reports may have arrived", async () => {
+	test("stopped send whose delivery lookup fails (pilot cannot list another terminal) reports may have arrived", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, f1, f2 } = await setupTwoFlightsForAssign(srv);
 		const f1Token = path.join(paths(f.state, "sp1").dir, "flight-f1.token");
@@ -694,7 +711,7 @@ describe("program/flights server mode", () => {
 		void f1;
 	});
 
-	test("R7: assign allows reassigning a blocked ticket whose holder's session ended", async () => {
+	test("assign allows reassigning a blocked ticket whose holder's session ended", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, f1, f2, f2Token, pilot1, fileReady } = await setupTwoFlightsForAssign(srv);
 		const filed = await fileReady("Blocked ended holder");
@@ -709,7 +726,7 @@ describe("program/flights server mode", () => {
 		expect(out).toBe(`assigned #${filed.id} to f2`);
 	});
 
-	test("R9a: half-way launch failure revokes minted pilot token (401) and leaves no flight stored", async () => {
+	test("half-way launch failure revokes minted pilot token (401) and leaves no flight stored", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx } = await setupTower(srv);
 		let mintedSecret = "";
@@ -744,11 +761,11 @@ describe("program/flights server mode", () => {
 		expect(await admin.agents.listFlights("sp1")).toEqual([]);
 	});
 
-	test("R9b & R9c: close releases held ticket, and status/close after reassign from ended holder keep new assignment", async () => {
+	test("close after reassign from an ended holder releases only its other held ticket and keeps the new assignment, and status after reassign keeps it too", async () => {
 		const srv = await startServer(mkHome());
-		const { f, ctx, f1, f2, f2Token, pilot1, ctrl, fileReady } = await setupTwoFlightsForAssign(srv);
+		const { f, ctx, f1, f2, f2Token, pilot1, pilot2, ctrl, fileReady } = await setupTwoFlightsForAssign(srv);
 		const held = await fileReady("Held at close");
-		const reassigned = await fileReady("Reassigned before status and close");
+		const reassigned = await fileReady("Reassigned before close");
 		await pilot1.tickets.postUpdate(held.id, { state: "claimed", text: "holding" });
 		await pilot1.tickets.postUpdate(reassigned.id, { state: "claimed", text: "holding too" });
 		f.world.terminals.get(f1.terminal)!.state = "finished";
@@ -757,23 +774,35 @@ describe("program/flights server mode", () => {
 			runOp("assign", { flight: "f2", ticket: reassigned.id, text: "take over" }, ctx),
 			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
 		]);
-		// Status settles ended f1 via releaseAll: held goes back to ready, reassigned keeps f2 assignment.
-		await runOp("status", { json: false, withText: false }, ctx);
+		// Close ended f1 directly with no status before it: held returns to the queue while reassigned keeps f2's assignment.
+		const closedOut = await runOp("close", { flight: "f1" }, ctx);
+		expect(closedOut).toContain(`Back in the queue: #${held.id}`);
 		expect((await ctrl.tickets.get(held.id)).ticket.state).toBe("ready");
 		expect((await ctrl.tickets.get(reassigned.id)).ticket.assigned_to).toBe(f2.terminal);
-
-		// Close f1 after claiming a fresh ticket on f2 to also check close releases held tickets directly.
-		const held2 = await fileReady("Held at direct close");
-		const pilot2 = createClient({ baseUrl: srv.url, tokenFile: f2Token });
-		await pilot2.tickets.postUpdate(held2.id, { state: "claimed", text: "holding for close" });
-		const closedOut = await runOp("close", { flight: "f2" }, ctx);
-		expect(closedOut).toContain(`Back in the queue: #${held2.id}`);
-		expect((await ctrl.tickets.get(held2.id)).ticket.state).toBe("ready");
-		await runOp("close", { flight: "f1" }, ctx);
-		expect((await ctrl.tickets.get(reassigned.id)).ticket.assigned_to).toBe(f2.terminal);
+		// Status on an ended flight whose held ticket was reassigned also releases only its other held ticket.
+		const f2Held = await fileReady("Held by f2 before status");
+		await pilot2.tickets.postUpdate(f2Held.id, { state: "claimed", text: "f2 holding" });
+		const f3Out = await runOp("new", { input: { id: "f3", title: "Third", charter: "Work" } }, ctx);
+		expect(f3Out).toContain("started f3");
+		const f3Token = path.join(paths(f.state, "sp1").dir, "flight-f3.token");
+		const store = openProgramStore(ctx);
+		const f3 = (await store.loadTower("sp1"))!.flights.find(fl => fl.id === "f3")!;
+		store.dispose();
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.agents.registerSession("sp1", { key: `sp1/f3@${f3.terminal}`, terminal: f3.terminal });
+		await admin.agents.updateSession("sp1", `sp1/f3@${f3.terminal}`, { terminal: f3.terminal, worktree: f3.copy.path });
+		await pilot2.tickets.postUpdate(reassigned.id, { state: "claimed", text: "f2 took over" });
+		f.world.terminals.get(f2.terminal)!.state = "finished";
+		await Promise.all([
+			runOp("assign", { flight: "f3", ticket: reassigned.id, text: "take over from f2" }, ctx),
+			ackNextDelivery(srv, f3Token, f3.terminal, "idle_started"),
+		]);
+		await runOp("status", { json: false, withText: false }, ctx);
+		expect((await ctrl.tickets.get(f2Held.id)).ticket.state).toBe("ready");
+		expect((await ctrl.tickets.get(reassigned.id)).ticket.assigned_to).toBe(f3.terminal);
 	});
 
-	test("R9d: flightplan answer refused by server surfaces refusal", async () => {
+	test("flightplan answer refused by server surfaces the refusal text, leaves the plan unchanged, and creates no delivery", async () => {
 		const srv = await startServer(mkHome());
 		const { ctx, f1, pilot1 } = await setupTwoFlightsForAssign(srv);
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
@@ -791,14 +820,28 @@ describe("program/flights server mode", () => {
 		});
 		await expect(
 			runOp("flightplan", { flight: "f1", plan: { op: "continue", holds: 99, words: "go ahead" } }, ctx),
-		).rejects.toThrow();
+		).rejects.toThrow(/not held|hold/i);
+		const after = await pilot1.plans.getBySession("omp-plan-refuse");
+		expect(after?.state).toBe("active");
+		expect(after?.holds).toBe(0);
+		expect(await admin.deliveries.list(f1.terminal, "pending")).toEqual([]);
 	});
 
-	test("R9e: own-place rule in server mode scopes status and listTickets to tower place and refuses assign on other-place ticket", async () => {
+	test("own-place rule in server mode excludes another place even when a tower flight names it, and refuses assign", async () => {
 		const srv = await startServer(mkHome());
 		const { f, ctx, f2, fileReady } = await setupTwoFlightsForAssign(srv);
 		const own = await fileReady("Own place ticket");
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		// Add a flight record in beta so the local multi-place rule WOULD include beta in status and ticket views.
+		await admin.agents.upsertFlight("sp1", "f-beta", {
+			id: "f-beta",
+			title: "Other place flight",
+			charter: "Work",
+			terminal: "t999",
+			launched: 1000,
+			repo: { key: "/other/repo/.git", label: "beta", main: "/other/repo" },
+			copy: { path: "/other/repo-wt", branch: "b-beta", base: "main" },
+		});
 		const other = await admin.tickets.create({
 			place_key: "/other/repo/.git",
 			place_label: "beta",
@@ -810,8 +853,7 @@ describe("program/flights server mode", () => {
 		const statusOut = await runOp("status", { json: true, withText: true }, ctx);
 		const parsed = JSON.parse(statusOut) as { repos: { key: string }[]; text: string };
 		expect(parsed.repos.map(r => r.key)).toEqual([`${f.repo}/.git`]);
-		expect(parsed.text).not.toContain("beta");
-
+		expect(parsed.text).not.toContain("Other place ticket");
 		const hostCtx: Context = {
 			...ctx,
 			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, HC_TERMINAL_ID: f.world.spaces[0].tabs[0].terminals[0] },

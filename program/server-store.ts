@@ -147,15 +147,24 @@ function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	const notes: Note[] = [];
 	const log: LogEntry[] = [];
 	let prev: ServerTicketState | undefined;
+	let prevAuthor: string | undefined;
 	for (const u of view.updates) {
-		if (prev !== undefined && u.state === prev) {
+		const sameState = prev !== undefined && u.state === prev;
+		const takeoverClaim = sameState && u.state === "claimed" && u.author !== prevAuthor;
+		if (sameState && !takeoverClaim) {
 			notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
 		} else if (u.state === "new") {
 			log.push({ type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at });
 		} else if (u.state === "ready") {
 			const released = prev === "claimed" || prev === "blocked" || prev === "done";
+			if (!released && u.text.trim() !== "") {
+				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
+			}
 			log.push({ type: "log", ticket: u.ticket_id, kind: released ? "released" : "promoted", author: u.author, text: u.text, at: u.at });
 		} else if (u.state === "claimed") {
+			if (u.text.trim() !== "") {
+				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
+			}
 			log.push({ type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at });
 		} else if (u.state === "blocked") {
 			log.push({ type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at });
@@ -170,6 +179,7 @@ function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 			log.push({ type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at });
 		}
 		prev = u.state;
+		prevAuthor = u.author;
 	}
 	return {
 		...ticket,

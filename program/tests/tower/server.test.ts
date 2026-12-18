@@ -161,7 +161,7 @@ describe("program/tower server mode", () => {
 		expect(typeof state.log_cursor).toBe("number");
 	});
 
-	test("A5: serverConfigOf ignores AIRPORT_HOME and URL-only server mode is refused at start when host home is unknown", async () => {
+	test("serverConfigOf ignores AIRPORT_HOME and URL-only server mode is refused at start when host home is unknown", async () => {
 		expect(serverConfigOf({ AIRPORT_HOME: "/tmp/live-airport" })).toBeUndefined();
 
 		const srv = await startServer(mkHome());
@@ -174,7 +174,7 @@ describe("program/tower server mode", () => {
 		).toThrow("AIRPORT_SERVER_HOME");
 	});
 
-	test("A4 & A8: take-up stays retriable while taken-from exists and checks earlier scratchpad without minting an earlier controller token", async () => {
+	test("take-up stays retriable while taken-from exists, checks earlier scratchpad without minting an earlier controller token, and clears taken-from on final 403 or 409 refusal", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const ctx = serverCtx(f.ctx, srv);
@@ -236,17 +236,39 @@ describe("program/tower server mode", () => {
 		const dst3Token = path.join(paths(f3.state, "sp-dst3").dir, "controller.token");
 		expect((await createClient({ baseUrl: srv.url, tokenFile: dst3Token }).scratchpad.list("sp-dst3", { all: true })).entries.map(e => e.text)).toContain("Deferred retry note");
 
-		// R4: a final 403/409 refusal (e.g. sp-new already took up sp-old -> 409) reports once and removes taken-from so the next tick succeeds.
-		const conflictMarker = path.join(paths(f.state, "sp-new").dir, "taken-from");
-		fs.writeFileSync(conflictMarker, "sp-src3");
-		const refused = await tick(ctx, false);
-		expect(refused.errors.length).toBe(1);
-		expect(fs.existsSync(conflictMarker)).toBe(false);
-		const afterRefusal = await tick(ctx, false);
-		expect(afterRefusal.errors).toEqual([]);
-	});
+		// Final 403 refusal (sp-src3 was already taken up by sp-dst3): reports once and removes taken-from so the next tick succeeds.
+		const forbiddenMarker = path.join(paths(f.state, "sp-new").dir, "taken-from");
+		fs.writeFileSync(forbiddenMarker, "sp-src3");
+		const refused403 = await tick(ctx, false);
+		expect(refused403.errors.length).toBe(1);
+		expect(fs.existsSync(forbiddenMarker)).toBe(false);
+		expect((await tick(ctx, false)).errors).toEqual([]);
 
-	test("B/R6: local-mode closeEarlierFlights opens ticket store before writing gone-since marker and keeps closing earlier flights prefix", async () => {
+		// Final 409 refusal (fresh destination tower already has a scratchpad entry): reports once and removes taken-from so the next tick succeeds.
+		const f4 = fixture();
+		const ctx4 = serverCtx(f4.ctx, srv);
+		await admin.agents.createTower({
+			id: "sp-src4",
+			place_key: `${f4.repo}/.git`,
+			place_path: f4.repo,
+			repo_label: "delta",
+			controller_terminal_key: "controller:sp-src4",
+		});
+		const src4Mint = await admin.http.mintToken({ role: "controller", tower_id: "sp-src4", flight_id: null, terminal_key: "controller:sp-src4" });
+		await createClient({ baseUrl: srv.url, tokenFile: src4Mint.token_file }).scratchpad.create("sp-src4", { text: "Source 4 note", standing_rule: false });
+		await admin.http.revokeToken(src4Mint.token_id);
+		showSpace(f4, "sp-dst4", f4.repo);
+		await giveTower(ctx4, false);
+		const dst4Token = path.join(paths(f4.state, "sp-dst4").dir, "controller.token");
+		await createClient({ baseUrl: srv.url, tokenFile: dst4Token }).scratchpad.create("sp-dst4", { text: "Already has a note", standing_rule: false });
+		const conflictMarker = path.join(paths(f4.state, "sp-dst4").dir, "taken-from");
+		fs.writeFileSync(conflictMarker, "sp-src4");
+		const refused409 = await tick(ctx4, false);
+		expect(refused409.errors.length).toBe(1);
+		expect(fs.existsSync(conflictMarker)).toBe(false);
+		expect((await tick(ctx4, false)).errors).toEqual([]);
+	});
+	test("local-mode closeEarlierFlights opens ticket store before writing gone-since marker and keeps closing earlier flights prefix", async () => {
 		const f = fixture();
 		showSpace(f, "sp1", f.repo);
 		await giveTower(f.ctx, false);
