@@ -1,16 +1,29 @@
 /**
  * Server-mode behaviour of the `SessionStore` seam in `omp-session/` against a real Rust server on a temporary home.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { wakeFolder } from "../../../core/store/deliveries.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
-import { TicketError } from "../../../core/store/tickets/types.ts";
-import {
+import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
+import { gitSandbox } from "../../../testing/world.ts";
+import { localSessionStore, openSessionStore } from "../../shared/store.ts";
+
+// Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the rig so production files keep static imports.
+mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
+	KeybindingsManager: { inMemory: () => ({ matches: () => false }) },
+}));
+mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
+	decodeInput: () => [],
+}));
+const { default: flightplanEntry } = await import("../../flight/index.ts");
+
+const {
 	ALPHA,
 	boot,
 	closeRigs,
@@ -25,11 +38,7 @@ import {
 	SPACE,
 	summaryFile,
 	TOWER_NAME,
-} from "../../../testing/extension-rig.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
-import { gitSandbox } from "../../../testing/world.ts";
-import flightplanEntry from "../../flight/index.ts";
-import { localSessionStore, openSessionStore } from "../../shared/store.ts";
+} = await import("../../../testing/extension-rig.ts");
 
 gitSandbox();
 afterEach(async () => {
@@ -139,15 +148,11 @@ describe("omp-session server mode", () => {
 		});
 	});
 
-	test("flight that could not register at session_start still opens mailbox and registers on its next turn once the server is up", async () => {
+	test("flight start, turn, and session_switch while the server is down notify without throwing, keep mailbox open, and retry once the server returns", async () => {
 		const running = await startServer(mkHome());
 		const urlFile = path.join(running.home, "dynamic.url");
-		// Point the URL file at a dead port during session_start, then switch it to the live server before the first turn.
 		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
-		const flight = await boot(
-			{ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile },
-			{ server: { running } },
-		);
+		const flight = await boot({ ...FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 		await flight.server!.admin.agents.createTower({
 			id: SPACE,
 			place_key: ALPHA.key,
@@ -156,12 +161,19 @@ describe("omp-session server mode", () => {
 		});
 
 		await flight.fire("session_start");
-		expect(flight.notifications.some(([msg]) => msg.startsWith("airport:"))).toBe(true);
+		expect(flight.notifications).toContainEqual(["airport: the airport server could not be reached", "warning"]);
 		expect(flight.notifications).toContainEqual([
 			"the airport's mailbox: deliveries is not yet available in server mode",
 			"warning",
 		]);
 
+		// A turn and a session_switch while the server is still down do not reject, and notify with fixed words.
+		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+		flight.sessionId = "omp-2";
+		await flight.fire("session_switch", {}, flight.ctx({ cwd: flight.dir }));
+		expect(flight.notifications.filter(([msg]) => msg === "airport: the airport server could not be reached")).toHaveLength(3);
+
+		// Once the server is reachable, the next turn registers, places, and identifies the new session id.
 		fs.writeFileSync(urlFile, `${running.url}\n`);
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 
@@ -171,7 +183,7 @@ describe("omp-session server mode", () => {
 				key: SESSION_NAME,
 				terminal: "t7",
 				worktree: flight.dir,
-				omp_session_id: "omp-1",
+				omp_session_id: "omp-2",
 			},
 		]);
 	});
@@ -195,7 +207,7 @@ describe("omp-session server mode", () => {
 		]);
 	});
 
-	test("flightplanEntry in server mode refuses via SessionStore and guards /flightplan", async () => {
+	test("flightplanEntry in server mode refuses without syncPlans on SessionStore and guards /flightplan", async () => {
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
 		const saved = new Map<string, string | undefined>();
 		const env: Record<string, string | undefined> = {
@@ -255,25 +267,109 @@ describe("omp-session server mode", () => {
 		}
 	});
 
-	test("localSessionStore.blockTicket refuses in fixed words", async () => {
-		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-local-block-"));
+	test("localSessionStore news and conditions round-trip the server ConditionEntry and cursor/post_cursor shape", async () => {
+		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-local-news-"));
 		const store = localSessionStore(tempHome);
 		try {
-			let caught: unknown;
-			try {
-				await store.blockTicket(SPACE, 1, SESSION_NAME, "waiting", undefined, 1_000, false);
-			} catch (error) {
-				caught = error;
-			}
-			expect(caught).toBeInstanceOf(TicketError);
-			expect((caught as Error).message).toBe("block is only available in server mode");
+			await store.markRead(SPACE, {
+				cursor: 5,
+				post_cursor: 2,
+				conditions: [
+					{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
+					{ flight_terminal: "b@t8", condition: "blocked" },
+				],
+			});
+			expect(await store.readConditions(SPACE)).toEqual([
+				{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
+				{ flight_terminal: "b@t8", condition: "blocked" },
+			]);
+			const batch = await store.news(SPACE, []);
+			expect(batch.cursor).toBe(0);
+			expect(batch.post_cursor).toBe(0);
+			expect(batch.posts).toEqual([]);
+			expect(batch.conditions).toEqual([
+				{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
+				{ flight_terminal: "b@t8", condition: "blocked" },
+			]);
+
+			await store.forgetConditions(SPACE, [{ flight_terminal: "a@t7", condition: "held", hold_number: 3 }]);
+			expect(await store.readConditions(SPACE)).toEqual([{ flight_terminal: "b@t8", condition: "blocked" }]);
 		} finally {
 			store.dispose();
 			fs.rmSync(tempHome, { recursive: true, force: true });
 		}
 	});
 
-	test("when the server is down, tools report a network error (not missing tower), reportsOff fails closed, and lifecycle leaves the name unchanged", async () => {
+	test("a stalled server that accepts and never responds hits the request deadline and maps to network_error", async () => {
+		const sockets = new Set<net.Socket>();
+		const stalled = net.createServer(socket => {
+			sockets.add(socket);
+			socket.on("close", () => sockets.delete(socket));
+		});
+		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-stalled-"));
+		try {
+			const listening = Promise.withResolvers<void>();
+			stalled.listen(0, "127.0.0.1", listening.resolve);
+			await listening.promise;
+			const port = (stalled.address() as net.AddressInfo).port;
+			const tokenFile = path.join(tempHome, "tok");
+			fs.writeFileSync(tokenFile, "dummy-token");
+			const store = openSessionStore(
+				{ [SERVER_URL_ENV]: `http://127.0.0.1:${port}`, [TOKEN_FILE_ENV]: tokenFile },
+				tempHome,
+				{ timeoutMs: 100 },
+			);
+			let caught: unknown;
+			try {
+				await store.loadTower(SPACE);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(AirportError);
+			expect((caught as AirportError).kind).toBe("network_error");
+			expect((caught as AirportError).message).toBe("the airport server could not be reached");
+		} finally {
+			for (const socket of sockets) socket.destroy();
+			stalled.close();
+			fs.rmSync(tempHome, { recursive: true, force: true });
+		}
+	});
+
+	test("raw server error messages never reach the model: errors map to fixed words by code", async () => {
+		const rawServer = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch() {
+				return new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-SERVER-DETAIL" }), {
+					status: 500,
+					headers: { "content-type": "application/json" },
+				});
+			},
+		});
+		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-raw-err-"));
+		const tokenFile = path.join(tempHome, "tok");
+		fs.writeFileSync(tokenFile, "dummy-token");
+		try {
+			const store = openSessionStore(
+				{ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile },
+				tempHome,
+			);
+			let caught: unknown;
+			try {
+				await store.loadTower(SPACE);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(AirportError);
+			expect((caught as AirportError).message).toBe("the airport server returned an error");
+			expect((caught as AirportError).message).not.toContain("SECRET-RAW-SERVER-DETAIL");
+		} finally {
+			rawServer.stop(true);
+			fs.rmSync(tempHome, { recursive: true, force: true });
+		}
+	});
+
+	test("when the server is down, tools answer fixed network-error words, reportsOff fails closed, and lifecycle leaves the name unchanged", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.fire("session_start");
 		expect(controller.session.name).toBe(TOWER_NAME);
@@ -281,24 +377,10 @@ describe("omp-session server mode", () => {
 
 		await controller.server!.running.stop();
 
-		// Tool returns a plain network error reply rather than "this workspace has no tower yet".
-		const toolOut = await controller.run("flight", { op: "status" });
-		expect(toolOut.isError).toBe(true);
-		expect(toolOut).not.toEqual(refused("this workspace has no tower yet"));
-
-		// loadTower surfaces network_error as AirportError rather than undefined.
-		const store = openSessionStore(
-			{ [SERVER_URL_FILE_ENV]: controller.server!.running.urlFile, [TOKEN_FILE_ENV]: controller.server!.tokenFile },
-			controller.home,
+		// Positive assertion on the exact fixed-word reply the session gets.
+		expect(await controller.run("flight", { op: "status" })).toEqual(
+			refused("the airport server could not be reached"),
 		);
-		let loadErr: unknown;
-		try {
-			await store.loadTower(SPACE);
-		} catch (error) {
-			loadErr = error;
-		}
-		expect(loadErr).toBeInstanceOf(AirportError);
-		expect((loadErr as AirportError).kind).toBe("network_error");
 
 		// Lifecycle leaves the session name unchanged on session_switch, and reportsOff fails closed.
 		await controller.fire("session_switch");

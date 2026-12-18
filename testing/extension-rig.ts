@@ -7,6 +7,7 @@ import { expect } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
 import { type AirportClient, createClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { ACCEPT_MS, DELIVERY_FILE, type Deliveries, LINGER_MS, openDeliveries, WATCH_RETRY_MS } from "../core/store/deliveries.ts";
@@ -191,15 +192,8 @@ console.log(JSON.stringify(answers));
 export type Handler = (event: object, ctx: Ctx) => unknown;
 /** The theme `ctx.ui.custom` hands a view: no styling, so a row reads as its text. */
 const FAKE_THEME = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-/** omp's real default keybindings; dynamic import because `@oh-my-pi/pi-coding-agent` is installed only inside the omp container, not on the host runner that executes server tests. */
-const KEYBINDINGS = await import("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings")
-	.then(m => m.KeybindingsManager.inMemory())
-	.catch((error: unknown) => {
-		if (error instanceof Error && ("code" in error ? error.code === "ERR_MODULE_NOT_FOUND" : error.message.includes("Cannot find module"))) {
-			return { matches: () => false };
-		}
-		throw error;
-	});
+/** omp's real default keybindings; the views are fed raw input, as omp feeds a rows view, and match it through omp's decoder. */
+const KEYBINDINGS = KeybindingsManager.inMemory();
 export interface Timer { run: () => unknown; ms: number; cleared: boolean }
 export interface Ctx { agent: { kind: "main" | "sub" }; mode: string; cwd: string; hasUI: boolean; sessionManager: { getSessionId: () => string; getHeader: () => { titleSource?: "auto" | "user" }; getEntries: () => object[] }; ui: { setStatus: (key: string, text: string | undefined) => void; notify: (message: string, type?: string) => void; custom: (factory: (tui: object, theme: object, keybindings: object, done: () => void) => Component, options: object) => Promise<void> }; isIdle: () => boolean; setInterval: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; setTimeout: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; clearTimer: (timer: Timer) => void }
 /** What `ctx.ui.custom` mounts: a view that renders rows and takes keys. */

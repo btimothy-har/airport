@@ -12,7 +12,7 @@ import {
 } from "../../client/index.ts";
 import type { Plan } from "./plans.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
-import type { ListedTicket, LogEntry, Note, SessionRow, Ticket, Tickets } from "./tickets/types.ts";
+import type { ListedTicket, LogEntry, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
 
 export function asAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
@@ -186,7 +186,7 @@ export function toListedTicket(item: ServerListedTicket): ListedTicket {
 	};
 }
 
-export function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
+export function toTicketView(view: ServerTicketView): TicketDetail {
 	const ticket = toTicket(view.ticket);
 	const notes: Note[] = [];
 	const log: LogEntry[] = [];

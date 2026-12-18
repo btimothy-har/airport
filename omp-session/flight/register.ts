@@ -2,6 +2,8 @@
  * What only a flight's session has: where it works recorded for the tower, its `flight` tool, the mailbox and the stop in the wrong folder.
  */
 import * as fs from "node:fs";
+import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { scrub } from "../../core/format/text.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
 import { AirportError, type StatusJson } from "../../core/store/store.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
@@ -44,6 +46,19 @@ export function registerFlight(s: AirportSession): void {
 			identified = id;
 		}
 	};
+	const tryRecord = async (ctx: ExtensionContext, onlyRegister = false): Promise<void> => {
+		if (store.mode !== "server") {
+			if (onlyRegister) await ensureRegistered();
+			else await record(ctx);
+			return;
+		}
+		try {
+			if (onlyRegister) await ensureRegistered();
+			else await record(ctx);
+		} catch (error) {
+			if (ctx.hasUI) ctx.ui.notify(scrub(`airport: ${error instanceof Error ? error.message : String(error)}`), "warning");
+		}
+	};
 	const mailbox = createMailbox(s);
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -52,24 +67,14 @@ export function registerFlight(s: AirportSession): void {
 		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
 		// in its main checkout is left for its first turn to record.
 		const [here, main] = [ctx.cwd, value("AIRPORT_MAIN")].map(dir => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir));
-		if (store.mode === "server") {
-			try {
-				await ensureRegistered();
-				if (here !== main) await record(ctx);
-			} catch (error) {
-				if (ctx.hasUI) ctx.ui.notify(`airport: ${error instanceof Error ? error.message : String(error)}`, "warning");
-			}
-		} else {
-			await ensureRegistered();
-			if (here !== main) await record(ctx);
-		}
+		await tryRecord(ctx, here === main);
 		if (ctx.mode !== "tui") return;
 		mailbox.open(ctx);
 	});
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main" || !mailbox.isOpen()) return;
 		// After `/new` the tower must read the new omp session's plan, not the old one's, before the first prompt.
-		await record(ctx);
+		await tryRecord(ctx);
 		mailbox.switchTo(ctx);
 	});
 	pi.on("message_start", (event, ctx) => {
@@ -117,7 +122,7 @@ export function registerFlight(s: AirportSession): void {
 
 	pi.on("before_agent_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		await record(ctx);
+		await tryRecord(ctx);
 		return undefined;
 	});
 	// The airport makes the flight's working copy and starts omp in it; a session still in the main checkout would change the controller's own files.

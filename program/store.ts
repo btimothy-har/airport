@@ -9,7 +9,7 @@ import { CONTROLLER_SENDER, assignText } from "../core/format/text.ts";
 import { sessionName } from "../core/store/tickets/names.ts";
 import { openTickets } from "../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../core/store/tickets/schema.ts";
-import { OPEN_STATES, type ListedTicket, type SessionRow, type Ticket, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
+import { OPEN_STATES, type ListedTicket, type SessionRow, type Ticket, type TicketDetail, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { serverStore } from "./server-store.ts";
 
@@ -48,7 +48,7 @@ export interface ProgramStore {
 	// Tickets
 	listTickets(space: string, repos: string[], states?: readonly TicketState[]): Promise<ListedTicket[]>;
 	listAllOpenTickets(space: string): Promise<ListedTicket[]>;
-	getTicket(space: string | undefined, id: number): Promise<ReturnType<Tickets["get"]>>;
+	getTicket(space: string | undefined, id: number): Promise<TicketDetail>;
 	handedTo(space: string, id: number): Promise<string | null>;
 	releaseStaleHolders(space: string, stale: { id: number; holder: string }[], reason: string, now: number): Promise<void>;
 	releaseAllTickets(space: string, holder: string, author: string, reason: string, now: number): Promise<Ticket[]>;

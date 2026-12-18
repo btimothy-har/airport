@@ -48,7 +48,7 @@ export function registerLook(s: AirportSession): Look {
 			if (!tower) return;
 			const read = await store.readConditions(space);
 			const unread = await unreadIn(s, await readStatus(undefined, false, LOOK_STATUS_LIMIT.ms), read);
-			const count = unread.news.length + unread.conditions.size + unread.messages.length;
+			const count = unread.news.length + unread.conditions.length + unread.messages.length;
 			if (count === 0) return;
 			const text = `[tower] ${tower.label}: ${unreadLine(count)}`;
 			// The count took time, and a turn may have started or ended meanwhile: the message never goes into a running turn, nor on a count older than a turn, and nothing is queued.

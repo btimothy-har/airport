@@ -7,7 +7,6 @@ import * as path from "node:path";
 import type { AckMode, Delivery, EventStream, EventStreamOptions } from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
 import { DeliveryError } from "../../core/store/deliveries.ts";
-import type { Plans } from "../../core/store/plan-store.ts";
 import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
 import { type Entry as PadEntry, type Found, openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../../core/store/scratchpad.ts";
 import { AirportError, load, type Paths, paths, type Tower } from "../../core/store/store.ts";
@@ -16,18 +15,17 @@ import { openTickets } from "../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import {
 	type CloseReason,
+	type FileTicketInput,
 	type Label,
 	type LabelColour,
 	type LabelInUse,
 	type ListedTicket,
 	type LogEntry,
 	type Message,
-	type NewsCursor,
 	type Note,
 	type SessionRow,
 	type Ticket,
-	TicketError,
-	type TicketRef,
+	type TicketDetail,
 	type Tickets,
 	type TicketState,
 	type WaitRef,
@@ -39,33 +37,34 @@ export const NO_TOWER = "this workspace has no tower yet";
 const REPORTS_ON = "reports";
 const REPORTS_OFF = "no-reports";
 
-export interface FileTicketInput {
-	repo: string;
-	repoLabel: string;
-	title: string;
-	body: string;
-	by: string;
-	parent?: number;
-	after?: number[];
-	labels?: string[];
+export interface ReadCondition {
+	flight_terminal: string;
+	condition: string;
+	hold_number?: number | null;
 }
 
-export type TicketDetail = Ticket & {
-	notes: Note[];
-	log: LogEntry[];
-	children: TicketRef[];
-	above?: TicketRef;
-	after: WaitRef[];
-	labels: Label[];
-};
-
-export interface NewsBatch {
+export interface SessionNews {
 	entries: (LogEntry & { id: number })[];
-	messages: (Message & { id: number })[];
-	cursor: NewsCursor;
+	/** Unread pilot messages (local `messages` or server board `posts`). */
+	posts: (Message & { id: number })[];
+	cursor: number;
+	post_cursor: number;
+	conditions: ReadCondition[];
+}
+
+export interface MarkReadInput {
+	cursor: number;
+	post_cursor: number;
+	conditions: ReadCondition[];
+	cleared_conditions?: ReadCondition[];
 }
 
 export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "onEvent" | "onResync" | "onError">;
+
+export interface SessionStoreOptions {
+	/** Request deadline in milliseconds for server-mode HTTP calls (defaults to `DEFAULT_REQUEST_TIMEOUT_MS`). */
+	timeoutMs?: number;
+}
 
 export interface SessionStore {
 	readonly mode: "local" | "server";
@@ -79,12 +78,12 @@ export interface SessionStore {
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 
-	// Plans
+	// Plans (`now` is local-store only; the server stamps times itself)
 	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
 	planFile(space: string, ompSessionId: string, input: FileInput, now: number): Promise<{ plan: Plan } | { why: string }>;
 	planAct(space: string, ompSessionId: string, act: Act, who: Who, now: number): Promise<{ plan: Plan } | { why: string }>;
 
-	// Scratchpad
+	// Scratchpad (`now` is local-store only; the server stamps times itself)
 	writeScratchpad(space: string, text: string, standingRule: boolean, now: number, evidence?: string): Promise<PadEntry>;
 	findScratchpad(space: string, query: { text?: string; standingRule?: boolean; struck?: boolean; limit?: number }): Promise<Found>;
 	getScratchpad(space: string, ids: number[]): Promise<PadEntry[]>;
@@ -97,35 +96,30 @@ export interface SessionStore {
 	ackDelivery(deliveryId: number, mode: AckMode): Promise<Delivery>;
 	subscribeDeliveries(towerId: string, options: DeliveryStreamOptions): Promise<EventStream>;
 
-	// Tickets
+	// Tickets (`now`, `by`, and `explicitBranch` are local-store only; the server derives actor from the token and stamps times itself)
 	listTickets(space: string, repos: string[], states?: readonly TicketState[]): Promise<ListedTicket[]>;
 	getTicket(space: string, id: number): Promise<TicketDetail>;
 	fileTicket(space: string, input: FileTicketInput, now: number): Promise<Ticket>;
-	claimTicket(space: string, id: number, by: string, now: number, text?: string): Promise<Ticket>;
+	claimTicket(space: string, id: number, by: string, now: number): Promise<Ticket>;
 	noteTicket(space: string, id: number, by: string, text: string, now: number, branch?: string, explicitBranch?: boolean): Promise<Note>;
 	doneTickets(space: string, ids: number[], by: string, text: string, opts: { pull?: string; branch?: string }, now: number): Promise<Ticket[]>;
 	releaseTicket(space: string, id: number, by: string, text: string, branch: string | undefined, now: number, explicitBranch: boolean): Promise<Ticket>;
-	blockTicket(space: string, id: number, by: string, text: string, branch: string | undefined, now: number, explicitBranch: boolean): Promise<Ticket>;
-	readyTickets(space: string, repo: string, ids: number[], by: string, now: number, text?: string): Promise<Ticket[]>;
+	readyTickets(space: string, repo: string, ids: number[], by: string, now: number): Promise<Ticket[]>;
 	underTickets(space: string, ids: number[], parent: number | null, now: number): Promise<Ticket[]>;
 	afterTicket(space: string, id: number, after: number[], now: number): Promise<WaitRef[]>;
 	labelTicket(space: string, id: number, labels: string[], now: number): Promise<Label[]>;
 	colourLabel(space: string, name: string, colour: LabelColour): Promise<Label>;
-	closeTicket(space: string, id: number, by: string, as: CloseReason, now: number, text?: string): Promise<Ticket>;
+	closeTicket(space: string, id: number, by: string, as: CloseReason, now: number): Promise<Ticket>;
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 
 	// News & controller state
-	news(space: string, repos: string[]): Promise<NewsBatch>;
-	readConditions(space: string): Promise<Map<string, string>>;
-	markRead(space: string, cursor: NewsCursor, conditions: Map<string, string>): Promise<void>;
-	forgetConditions(space: string, cleared: Map<string, string>): Promise<void>;
+	news(space: string, repos: string[]): Promise<SessionNews>;
+	readConditions(space: string): Promise<ReadCondition[]>;
+	markRead(space: string, input: MarkReadInput): Promise<void>;
+	forgetConditions(space: string, cleared: ReadCondition[]): Promise<void>;
 	watch(space: string): Promise<number>;
 	setWatch(space: string, seconds: number): Promise<void>;
-	/** Synchronous plans bridge for `flightplanEntry` until the flight plan engine converts to async plans. */
-	syncPlans(): Plans;
-	/** Synchronous snapshot bridge for `/scratchpad` in local mode so synchronous-mount overlay tests stay untouched until Part 2. */
-	syncScratchpadSnapshot?(space: string): { entries: PadEntry[]; label: string | undefined };
 
 	dispose(): void;
 }
@@ -147,6 +141,19 @@ export function localReportsOff(home: string, space: string): boolean {
 	return has(REPORTS_OFF) || !has(REPORTS_ON);
 }
 
+function parseShownCondition(flightTerminal: string, shown: string): ReadCondition {
+	const held = /^held (\d+)$/.exec(shown);
+	return held ? { flight_terminal: flightTerminal, condition: "held", hold_number: Number(held[1]) } : { flight_terminal: flightTerminal, condition: shown };
+}
+
+function formatShownCondition(entry: ReadCondition): string {
+	return entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
+}
+
+function toConditionMap(entries: readonly ReadCondition[]): Map<string, string> {
+	return new Map(entries.map(entry => [entry.flight_terminal, formatShownCondition(entry)]));
+}
+
 export function localSessionStore(home: string): SessionStore {
 	let ticketsHandle: Tickets | undefined;
 	let padHandle: Scratchpad | undefined;
@@ -157,6 +164,8 @@ export function localSessionStore(home: string): SessionStore {
 		if (!found) throw new AirportError(NO_TOWER);
 		return found;
 	};
+	const readConditionsSync = (space: string): ReadCondition[] =>
+		[...tickets().readConditions(space)].map(([flightTerminal, shown]) => parseShownCondition(flightTerminal, shown));
 
 	return {
 		mode: "local",
@@ -243,9 +252,6 @@ export function localSessionStore(home: string): SessionStore {
 		async releaseTicket(_space, id, by, text, branch, now, explicitBranch) {
 			return tickets().letGo(id, by, text, branch, now, explicitBranch);
 		},
-		async blockTicket() {
-			throw new TicketError("block is only available in server mode");
-		},
 		async readyTickets(_space, repo, ids, by, now) {
 			return tickets().ready(repo, ids, by, now);
 		},
@@ -272,16 +278,23 @@ export function localSessionStore(home: string): SessionStore {
 		},
 
 		async news(space, repos) {
-			return tickets().news(space, repos);
+			const res = tickets().news(space, repos);
+			return {
+				entries: res.entries,
+				posts: res.messages,
+				cursor: res.cursor.log,
+				post_cursor: res.cursor.messages,
+				conditions: readConditionsSync(space),
+			};
 		},
 		async readConditions(space) {
-			return tickets().readConditions(space);
+			return readConditionsSync(space);
 		},
-		async markRead(space, cursor, conditions) {
-			tickets().markRead(space, cursor, conditions);
+		async markRead(space, input) {
+			tickets().markRead(space, { log: input.cursor, messages: input.post_cursor }, toConditionMap(input.conditions));
 		},
 		async forgetConditions(space, cleared) {
-			tickets().forgetConditions(space, cleared);
+			tickets().forgetConditions(space, toConditionMap(cleared));
 		},
 		async watch(space) {
 			return tickets().watch(space);
@@ -289,19 +302,7 @@ export function localSessionStore(home: string): SessionStore {
 		async setWatch(space, seconds) {
 			tickets().setWatch(space, seconds);
 		},
-		syncPlans() {
-			return tickets().plans;
-		},
-		syncScratchpadSnapshot(space) {
-			const entries = pad().all(space);
-			let label: string | undefined;
-			try {
-				label = load(paths(home, space))?.label;
-			} catch (error) {
-				if (!(error instanceof AirportError)) throw error;
-			}
-			return { entries, label };
-		},
+
 		dispose() {
 			ticketsHandle?.dispose();
 			ticketsHandle = undefined;
@@ -312,7 +313,7 @@ export function localSessionStore(home: string): SessionStore {
 }
 
 /** Opens the session store from the environment read once: server mode when `AIRPORT_SERVER_URL` or `AIRPORT_SERVER_URL_FILE` is set, else local files under `home`. */
-export function openSessionStore(env: NodeJS.ProcessEnv, home: string): SessionStore {
+export function openSessionStore(env: NodeJS.ProcessEnv, home: string, options?: SessionStoreOptions): SessionStore {
 	const config = serverConfigOf(env);
-	return config ? serverSessionStore(config) : localSessionStore(home);
+	return config ? serverSessionStore(config, options) : localSessionStore(home);
 }

@@ -1,8 +1,9 @@
 /** Server implementation of the `towers` domain: reading towers, flights, `reports_enabled`, and registering/placing/identifying sessions. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
-import { asAirportError, toSessionRow, toTower } from "../../../core/store/server-map.ts";
+import { toSessionRow, toTower } from "../../../core/store/server-map.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { NO_TOWER, type SessionStore } from "../store.ts";
+import { sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
@@ -16,7 +17,7 @@ export function serverTowers(client: AirportClient): TowersDomain {
 			return toTower(tower, flights);
 		} catch (error) {
 			if (error instanceof ClientError && error.status === 404) return undefined;
-			asAirportError(error);
+			sessionAirportError(error);
 		}
 	};
 
@@ -41,21 +42,21 @@ export function serverTowers(client: AirportClient): TowersDomain {
 			try {
 				await client.agents.registerSession(space, { key: row.key, terminal: row.terminal });
 			} catch (error) {
-				asAirportError(error);
+				sessionAirportError(error);
 			}
 		},
 		async placeSession(space, key, terminal, worktree) {
 			try {
 				await client.agents.updateSession(space, key, { terminal, worktree });
 			} catch (error) {
-				asAirportError(error);
+				sessionAirportError(error);
 			}
 		},
 		async identifySession(space, key, terminal, omp) {
 			try {
 				await client.agents.updateSession(space, key, { terminal, omp_session_id: omp });
 			} catch (error) {
-				asAirportError(error);
+				sessionAirportError(error);
 			}
 		},
 		async sessionRow(space, key) {
@@ -65,7 +66,7 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				return exact ? toSessionRow(exact) : undefined;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 404) return undefined;
-				asAirportError(error);
+				sessionAirportError(error);
 			}
 		},
 	};

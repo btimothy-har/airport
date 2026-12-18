@@ -121,7 +121,7 @@ export function registerTicketTool(s: AirportSession): void {
 			case "claim": {
 				await inOwnPlace(ticket);
 				// Another session's ticket is taken from a session of this flight, from a closed flight's, or when the controller's newest hand-over names this session (the store checks that).
-				const claimed = await store.claimTicket(space, ticket, self, now, text || undefined);
+				const claimed = await store.claimTicket(space, ticket, self, now);
 				return `claimed #${claimed.id}`;
 			}
 			case "note":
@@ -138,7 +138,7 @@ export function registerTicketTool(s: AirportSession): void {
 				return `noted on #${(await store.noteTicket(space, ticket, self, text, now, where, !!given)).ticket}`;
 			}
 			case "ready": {
-				const ordered = await store.readyTickets(space, (await store.getTicket(space, ids[0])).repo, ids, self, now, text || undefined);
+				const ordered = await store.readyTickets(space, (await store.getTicket(space, ids[0])).repo, ids, self, now);
 				return `ready, in this order: ${ordered.map(item => `#${item.id}`).join(", ")}`;
 			}
 			case "under": {
@@ -158,7 +158,7 @@ export function registerTicketTool(s: AirportSession): void {
 			case "colour":
 				return `the label is ${(await store.colourLabel(space, label, colour!)).colour} now`;
 			case "close":
-				return `closed #${(await store.closeTicket(space, ticket, self, as!, now, text || undefined)).id} as ${as}`;
+				return `closed #${(await store.closeTicket(space, ticket, self, as!, now)).id} as ${as}`;
 		}
 	};
 

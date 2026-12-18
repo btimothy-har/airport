@@ -26,40 +26,38 @@ export function registerScratchpadCommand(s: AirportSession): void {
 				ctx.ui.notify("scratchpad: it is open already", "warning");
 				return;
 			}
-			let entries: PadEntry[];
-			let label: string | undefined;
+			viewOpen = true;
 			try {
-				if (store.syncScratchpadSnapshot) {
-					({ entries, label } = store.syncScratchpadSnapshot(space));
-				} else {
+				let entries: PadEntry[];
+				let label: string | undefined;
+				try {
 					entries = await store.allScratchpad(space);
 					try {
 						label = (await store.loadTower(space))?.label;
 					} catch (error) {
 						if (!(error instanceof AirportError)) throw error;
 					}
+				} catch (error) {
+					ctx.ui.notify(`scratchpad: ${error instanceof ScratchpadError ? scrub(error.message) : "the scratchpad could not be read"}`, "warning");
+					return;
 				}
-			} catch (error) {
-				ctx.ui.notify(`scratchpad: ${error instanceof ScratchpadError ? scrub(error.message) : "the scratchpad could not be read"}`, "warning");
-				return;
-			}
-			viewOpen = true;
-			try {
-				await ctx.ui.custom<void>(
-					(_tui, theme, keybindings, done) =>
-						new ScratchpadView({
-							space,
-							label,
-							entries,
-							rows: () => process.stdout.rows || 40,
-							theme,
-							keys: viewKeys(keybindings),
-							done,
-						}),
-					OVERLAY,
-				);
-			} catch {
-				ctx.ui.notify("scratchpad: the view could not be shown", "warning");
+				try {
+					await ctx.ui.custom<void>(
+						(_tui, theme, keybindings, done) =>
+							new ScratchpadView({
+								space,
+								label,
+								entries,
+								rows: () => process.stdout.rows || 40,
+								theme,
+								keys: viewKeys(keybindings),
+								done,
+							}),
+						OVERLAY,
+					);
+				} catch {
+					ctx.ui.notify("scratchpad: the view could not be shown", "warning");
+				}
 			} finally {
 				viewOpen = false;
 			}

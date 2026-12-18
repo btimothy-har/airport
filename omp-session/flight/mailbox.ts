@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ACCEPT_MS, type Claimed, type Deliveries, DELIVERY_FILE, LINGER_MS, openDeliveries, WATCH_RETRY_MS, wakeFolder, wakeName } from "../../core/store/deliveries.ts";
-import { envelope, unfitNonce, unfitSender, unfitText } from "../../core/format/text.ts";
+import { envelope, scrub, unfitNonce, unfitSender, unfitText } from "../../core/format/text.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { BUSY_DELIVERY } from "../shared/turns.ts";
 
@@ -45,7 +45,7 @@ export function createMailbox(s: AirportSession) {
 	const waiting = new Map<string, (state?: "delivered" | "failed") => void>();
 	/** Tells the person what a step nobody waits for (a watcher's event, a timer) could not do: an error thrown there would end the session's process. */
 	const told = (error: unknown): void => {
-		session?.ui.notify(`the airport's mailbox: ${error instanceof Error ? error.message : String(error)}`, "error");
+		session?.ui.notify(scrub(`the airport's mailbox: ${error instanceof Error ? error.message : String(error)}`), "error");
 	};
 	/**
 	 * An idle omp starts a turn with the message, and its call settles only at that turn's end: `delivered` is omp's `message_start` for a user message whose text holds the

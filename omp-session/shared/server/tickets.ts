@@ -13,7 +13,6 @@ type TicketsDomain = Pick<
 	| "noteTicket"
 	| "doneTickets"
 	| "releaseTicket"
-	| "blockTicket"
 	| "readyTickets"
 	| "underTickets"
 	| "afterTicket"
@@ -45,9 +44,6 @@ export function serverTickets(_client: AirportClient): TicketsDomain {
 			notPorted("tickets", TicketError);
 		},
 		async releaseTicket() {
-			notPorted("tickets", TicketError);
-		},
-		async blockTicket() {
 			notPorted("tickets", TicketError);
 		},
 		async readyTickets() {
