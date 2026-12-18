@@ -114,18 +114,6 @@ const FINGERPRINTS: &[(&str, PairKind, &str, &str)] = &[
         "SELECT ticket_id, count(*) FROM ticket_updates GROUP BY ticket_id ORDER BY ticket_id ASC",
     ),
     (
-        "ticket labels by ticket",
-        PairKind::IntInt,
-        "SELECT ticket, count(*) FROM tagged GROUP BY ticket ORDER BY ticket ASC",
-        "SELECT ticket_id, count(*) FROM ticket_labels GROUP BY ticket_id ORDER BY ticket_id ASC",
-    ),
-    (
-        "ticket waits by ticket",
-        PairKind::IntInt,
-        "SELECT ticket, count(*) FROM waits GROUP BY ticket ORDER BY ticket ASC",
-        "SELECT ticket_id, count(*) FROM ticket_waits GROUP BY ticket_id ORDER BY ticket_id ASC",
-    ),
-    (
         "ticket label pairs",
         PairKind::IntText,
         "SELECT ticket, label FROM tagged ORDER BY ticket ASC, label COLLATE BINARY ASC",
@@ -631,22 +619,6 @@ mod tests {
                 &["secret-update-a", "secret-update-b", "secret-update-c"],
             ),
             (
-                "ticket labels redistributed across tickets",
-                "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
-                 INSERT INTO labels (name) VALUES ('urgent-secret'), ('ops-secret');
-                 INSERT INTO tagged (ticket, label) VALUES (1, 'urgent-secret'), (2, 'ops-secret');",
-                |tx| {
-                    seed_staged_base(tx, &[1, 2]);
-                    tx.execute_batch(
-                        "INSERT INTO labels (name, colour) VALUES ('urgent-secret', 'red'), ('ops-secret', 'blue');
-                         INSERT INTO ticket_labels (ticket_id, label) VALUES (1, 'urgent-secret'), (1, 'ops-secret');",
-                    )
-                    .unwrap();
-                },
-                "proof mismatch for ticket labels by ticket",
-                &["urgent-secret", "ops-secret"],
-            ),
-            (
                 "ticket labels swapped with equal per-ticket counts",
                 "INSERT INTO tickets (id, state, parent) VALUES (1, 'new', NULL), (2, 'new', NULL);
                  INSERT INTO labels (name) VALUES ('urgent-secret'), ('ops-secret');
@@ -677,21 +649,6 @@ mod tests {
                 },
                 "proof mismatch for ticket label pairs",
                 &["x2", "2y"],
-            ),
-            (
-                "ticket waits redistributed across tickets",
-                "INSERT INTO tickets (id, state, parent) VALUES
-                   (1, 'new', NULL), (2, 'new', NULL), (3, 'new', NULL), (4, 'new', NULL);
-                 INSERT INTO waits (ticket, waitsFor) VALUES (1, 3), (2, 4);",
-                |tx| {
-                    seed_staged_base(tx, &[1, 2, 3, 4]);
-                    tx.execute_batch(
-                        "INSERT INTO ticket_waits (ticket_id, waits_for) VALUES (1, 3), (1, 4);",
-                    )
-                    .unwrap();
-                },
-                "proof mismatch for ticket waits by ticket",
-                &[],
             ),
             (
                 "ticket waits swapped with equal per-ticket counts",

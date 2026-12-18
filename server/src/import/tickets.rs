@@ -200,7 +200,7 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
                 "invalid ticket #{id}: required text field is empty"
             ));
         }
-        if holder.as_deref().is_some_and(|h| h.trim().is_empty()) {
+        if holder.as_deref().is_some_and(str::is_empty) {
             return Err(format!("invalid ticket #{id}: empty holder"));
         }
         if matches!(state, TicketState::New | TicketState::Ready) && holder.is_some() {
@@ -522,11 +522,7 @@ fn copy_history(
             }
             let projected = project_log_entry(entry, state)?;
             state = projected.state;
-            if state != TicketState::Closed {
-                last_closed_as = None;
-            } else if projected.closed_as.is_some() {
-                last_closed_as = projected.closed_as;
-            }
+            last_closed_as = projected.closed_as;
             insert_update_tx(
                 tx,
                 NewUpdate {
