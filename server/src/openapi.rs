@@ -162,32 +162,12 @@ pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
             post(not_implemented),
         )
         .route(
-            "/api/v1/towers/{tower_id}/workspace/channels",
-            get(not_implemented).post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
-            get(not_implemented).patch(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
-            post(not_implemented),
-        )
-        .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
             post(not_implemented),
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
             post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/seen",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/unread",
-            get(not_implemented),
         )
 }
 
@@ -235,6 +215,11 @@ mod tests {
             "/api/v1/auth/logout",
             "/api/v1/tokens",
             "/api/v1/tokens/{token_id}",
+            "/api/v1/towers/{tower_id}/workspace/channels",
+            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
+            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
+            "/api/v1/towers/{tower_id}/workspace/seen",
+            "/api/v1/towers/{tower_id}/workspace/unread",
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -268,6 +253,6 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 15);
+        assert_eq!(tested, 8);
     }
 }
