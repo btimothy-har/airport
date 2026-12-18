@@ -44,9 +44,10 @@ pub fn migrate(
         *slot = Some(PathBuf::from(path));
     }
     let (from, to) = (from.ok_or_else(usage)?, to.ok_or_else(usage)?);
-    migrate_copy(&from, &to, server_home).map_err(|message| ImportError {
+    let forbidden_dirs = forbidden_dirs(server_home);
+    migrate_copy(&from, &to, &forbidden_dirs).map_err(|message| ImportError {
         message,
-        warnings: files::inspectable_destination_dir(&to)
+        warnings: files::inspectable_destination_dir(&from, &to, &forbidden_dirs)
             .map(|dir| files::leftover_staging_warnings(&dir, None))
             .unwrap_or_default(),
     })
@@ -55,17 +56,10 @@ pub fn migrate(
 fn migrate_copy(
     from: &Path,
     to: &Path,
-    server_home: Option<PathBuf>,
+    forbidden_dirs: &[PathBuf],
 ) -> Result<ImportReport, String> {
-    let forbidden_dirs = [
-        env_path("AIRPORT_HOME"),
-        env_path("XDG_STATE_HOME").map(|p| p.join("airport")),
-        env_path("HOME").map(|p| p.join(".local/state/airport")),
-        server_home,
-    ];
-    let forbidden_dirs: Vec<_> = forbidden_dirs.into_iter().flatten().collect();
     let server_db = env_path("AIRPORT_SERVER_DB_PATH");
-    let input = files::admit(from, to, &forbidden_dirs, server_db.as_deref())?;
+    let input = files::admit(from, to, forbidden_dirs, server_db.as_deref())?;
     require_tables(
         &input.legacy,
         &[
@@ -140,6 +134,18 @@ fn env_path(name: &str) -> Option<PathBuf> {
     env::var_os(name)
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
+}
+
+fn forbidden_dirs(server_home: Option<PathBuf>) -> Vec<PathBuf> {
+    [
+        env_path("AIRPORT_HOME"),
+        env_path("XDG_STATE_HOME").map(|p| p.join("airport")),
+        env_path("HOME").map(|p| p.join(".local/state/airport")),
+        server_home,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn safe_id(id: i64, kind: &str) -> Result<(), String> {
@@ -227,13 +233,21 @@ mod tests {
         }
 
         fn run(&self) -> Result<ImportReport, ImportError> {
+            self.run_with(&self.target, None)
+        }
+
+        fn run_with(
+            &self,
+            target: &Path,
+            server_home: Option<PathBuf>,
+        ) -> Result<ImportReport, ImportError> {
             let args = [
                 OsString::from("--from"),
                 self.copy.as_os_str().to_os_string(),
                 OsString::from("--to"),
-                self.target.as_os_str().to_os_string(),
+                target.as_os_str().to_os_string(),
             ];
-            migrate(args.into_iter(), None)
+            migrate(args.into_iter(), server_home)
         }
     }
 
@@ -269,5 +283,41 @@ mod tests {
         assert_eq!(fs::read(post.stale.join("database")).unwrap(), b"untouched");
         assert_eq!(fs::read_dir(&post.dest).unwrap().count(), 1);
         assert!(!post.target.exists());
+    }
+
+    #[test]
+    fn refused_live_or_copy_destination_does_not_scan_for_leftover_staging_dirs() {
+        let live = RefusalFixture::new();
+        let err = live
+            .run_with(&live.target, Some(live.dest.clone()))
+            .err()
+            .expect("destination inside live root must be refused");
+        assert!(
+            err.message
+                .contains("unsafe destination: inside a live directory"),
+            "{}",
+            err.message
+        );
+        assert!(err.warnings.is_empty(), "{:?}", err.warnings);
+        assert_eq!(fs::read(live.stale.join("database")).unwrap(), b"untouched");
+        assert!(!live.target.exists());
+
+        let inside_copy = RefusalFixture::new();
+        let copy_stale = inside_copy.copy.join(".airport-import-stale");
+        fs::create_dir(&copy_stale).unwrap();
+        fs::write(copy_stale.join("database"), b"untouched").unwrap();
+        let copy_target = inside_copy.copy.join("server.db");
+        let err = inside_copy
+            .run_with(&copy_target, None)
+            .err()
+            .expect("destination inside copy must be refused");
+        assert!(
+            err.message.contains("unsafe destination: inside the copy"),
+            "{}",
+            err.message
+        );
+        assert!(err.warnings.is_empty(), "{:?}", err.warnings);
+        assert_eq!(fs::read(copy_stale.join("database")).unwrap(), b"untouched");
+        assert!(!copy_target.exists());
     }
 }
