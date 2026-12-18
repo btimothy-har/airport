@@ -1,6 +1,6 @@
 use crate::auth::{AuthIdentity, TokenRole};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
@@ -108,10 +108,6 @@ pub struct ListTicketsFilter {
     pub holder: Option<String>,
     pub assigned_to: Option<String>,
     pub label: Option<String>,
-}
-
-pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
-    StoreError::Internal(e.to_string())
 }
 
 fn random_colour() -> Result<LabelColour, StoreError> {
@@ -503,9 +499,12 @@ pub fn create_ticket(
         ));
     }
     if let Some(id) = req.id
-        && id < 1
+        && !(1..=crate::scratchpad::store::MAX_IMPORT_ID).contains(&id)
     {
-        return Err(StoreError::BadRequest("ticket id must be >= 1".into()));
+        return Err(StoreError::BadRequest(format!(
+            "ticket id must be between 1 and {}",
+            crate::scratchpad::store::MAX_IMPORT_ID
+        )));
     }
     let place_key = validate_non_empty(&req.place_key, "place_key")?;
     let place_label = validate_non_empty(&req.place_label, "place_label")?;

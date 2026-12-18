@@ -1,6 +1,6 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     AssignTicketRequest, LabelColour, LabelInUse, LabelName, Ticket, TicketAssignedEventData,
     TicketLabel, TicketMetadataUpdateRequest, TicketMetadataUpdatedEventData, TicketState,
@@ -8,7 +8,7 @@ use crate::tickets::contract::{
 };
 use crate::tickets::store::{
     CallerScope, build_ticket_view, check_place_access, event_tower_for_place, fetch_stored_ticket,
-    internal, labels_of, require_ticket, set_labels_tx, set_waits_tx, validate_waits_for,
+    labels_of, require_ticket, set_labels_tx, set_waits_tx, validate_waits_for,
 };
 use crate::tickets::text::{
     MAX_ASSIGN_TEXT_LEN, colour_to_str, normalize_label_single, normalize_labels, str_to_colour,
@@ -17,6 +17,13 @@ use crate::tickets::text::{
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
+pub struct AssignmentRollback {
+    pub terminal_key: String,
+    pub recorded_at: i64,
+    pub prev_assigned_to: Option<String>,
+    pub cleared_withdrawal_at: Option<i64>,
+}
+
 pub struct RecordAssignmentOutcome {
     pub recorded: bool,
     pub ticket: Ticket,
@@ -24,6 +31,7 @@ pub struct RecordAssignmentOutcome {
     pub terminal_key: String,
     pub sent_back: bool,
     pub text: Option<String>,
+    pub rollback: Option<AssignmentRollback>,
 }
 
 fn holder_matches_terminal(holder: &str, terminal_key: &str) -> bool {
@@ -227,6 +235,7 @@ pub fn record_assignment(
                 terminal_key,
                 sent_back,
                 text,
+                rollback: None,
             });
         }
 
@@ -237,6 +246,15 @@ pub fn record_assignment(
             ));
         }
 
+        let prev_assigned_to = stored.ticket.assigned_to.clone();
+        let cleared_withdrawal_at: Option<i64> = tx
+            .query_row(
+                "SELECT withdrawn_at FROM ticket_withdrawals WHERE ticket_id = ?1 AND terminal_key = ?2",
+                params![ticket_id, terminal_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
         tx.execute(
             "DELETE FROM ticket_withdrawals WHERE ticket_id = ?1 AND terminal_key = ?2",
             params![ticket_id, terminal_key],
@@ -266,6 +284,12 @@ pub fn record_assignment(
             recorded: true,
             ticket: updated,
             delivery_tower_id,
+            rollback: Some(AssignmentRollback {
+                terminal_key: terminal_key.clone(),
+                recorded_at: now,
+                prev_assigned_to,
+                cleared_withdrawal_at,
+            }),
             terminal_key,
             sent_back,
             text,
@@ -278,7 +302,7 @@ pub fn rollback_assignment(
     events_tx: &broadcast::Sender<ServerEvent>,
     caller: &CallerScope,
     ticket_id: i64,
-    terminal_key: &str,
+    rb: &AssignmentRollback,
 ) -> Result<Ticket, StoreError> {
     let now = now_ms();
     let cfg = store.cfg();
@@ -288,12 +312,22 @@ pub fn rollback_assignment(
             .map_err(internal)?;
         let stored = require_ticket(&tx, ticket_id)?;
         let mut event = None;
-        if stored.ticket.assigned_to.as_deref() == Some(terminal_key) {
+        if stored.ticket.assigned_to.as_deref() == Some(rb.terminal_key.as_str())
+            && stored.ticket.updated_at == rb.recorded_at
+        {
             tx.execute(
-                "UPDATE tickets SET assigned_to = NULL, updated_at = ?1 WHERE id = ?2",
-                params![now, ticket_id],
+                "UPDATE tickets SET assigned_to = ?1, updated_at = ?2 WHERE id = ?3",
+                params![rb.prev_assigned_to, now, ticket_id],
             )
             .map_err(internal)?;
+            if let Some(withdrawn_at) = rb.cleared_withdrawal_at {
+                tx.execute(
+                    "INSERT OR REPLACE INTO ticket_withdrawals (ticket_id, terminal_key, withdrawn_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![ticket_id, rb.terminal_key, withdrawn_at],
+                )
+                .map_err(internal)?;
+            }
             let ev_tower = event_tower_for_place(&tx, caller, &stored.ticket.place_key)?;
             event = Some(insert_event_tx(
                 &tx,
@@ -303,7 +337,7 @@ pub fn rollback_assignment(
                 now,
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
-                    assigned_to: None,
+                    assigned_to: rb.prev_assigned_to.clone(),
                 }),
             )?);
         }

@@ -1,13 +1,13 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, now_ms};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketState, TicketUpdatedEventData,
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
-    insert_update_tx, internal, require_ticket, row_to_stored_ticket,
+    insert_update_tx, require_ticket, row_to_stored_ticket,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -207,21 +207,16 @@ fn plan_transition(
                     "ticket #{ticket_id} is held by {holder_desc}"
                 )));
             }
+            if !is_exact_holder {
+                check_withdrawal()?;
+            }
             Ok(TransitionAction::HolderState)
         }
-        (TicketState::Claimed | TicketState::Blocked, TicketState::Ready) => {
+        (TicketState::Claimed | TicketState::Blocked | TicketState::Done, TicketState::Ready) => {
             if !is_holder_or_flight {
                 return Err(StoreError::Conflict(format!(
                     "ticket #{ticket_id} is held by {holder_desc}; holder must let go or use release-all"
                 )));
-            }
-            Ok(TransitionAction::Release)
-        }
-        (TicketState::Done, TicketState::Ready) => {
-            if !is_holder_or_flight && !is_admin {
-                return Err(StoreError::Forbidden(
-                    "only the holder or controller may return a done ticket to ready".into(),
-                ));
             }
             Ok(TransitionAction::Release)
         }
@@ -279,12 +274,12 @@ pub fn post_ticket_update(
     let branch = validate_optional_single_line(
         req.branch.as_deref(),
         MAX_BRANCH_LEN,
-        "branch must be one line of at most 300 characters",
+        &format!("branch must be one line of at most {MAX_BRANCH_LEN} characters"),
     )?;
     let pull = validate_optional_single_line(
         req.pull.as_deref(),
         MAX_PULL_LEN,
-        "the pull request must be one line of at most 300 characters",
+        &format!("the pull request must be one line of at most {MAX_PULL_LEN} characters"),
     )?;
     if req.state == TicketState::Closed && req.closed_as.is_none() {
         return Err(StoreError::BadRequest(

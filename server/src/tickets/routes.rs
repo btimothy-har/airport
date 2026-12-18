@@ -5,80 +5,22 @@ use crate::routes::{AppState, map_err};
 use crate::tickets::contract::{
     AssignTicketRequest, AssignTicketResponse, CreateTicketRequest, LabelListResponse,
     PostTicketUpdateRequest, ReleaseAllTicketsRequest, ReleaseAllTicketsResponse,
-    TicketListResponse, TicketMetadataUpdateRequest, TicketPlaceListResponse, TicketState,
+    TicketListResponse, TicketMetadataUpdateRequest, TicketPlaceListResponse,
     UpdateLabelColourRequest,
 };
-use crate::tickets::store::{self, ListTicketsFilter};
+use crate::tickets::metadata::AssignmentRollback;
+use crate::tickets::store::{self, CallerScope, ListTicketsFilter};
+use crate::tickets::text::str_to_state;
+use crate::workspace::routes::{ApiJson, ApiPath, ApiQuery};
 use axum::{
     Json, Router,
-    extract::{
-        FromRequest, FromRequestParts, Path, Query, RawQuery, Request, State,
-        rejection::{JsonRejection, PathRejection, QueryRejection},
-    },
-    http::{StatusCode, request::Parts},
+    extract::State,
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, patch, post, put},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::json;
-
-struct ApiJson<T>(T);
-
-impl<T, S> FromRequest<S> for ApiJson<T>
-where
-    T: DeserializeOwned,
-    S: Send + Sync,
-{
-    type Rejection = Response;
-
-    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
-        Json::<T>::from_request(req, state)
-            .await
-            .map(|Json(v)| Self(v))
-            .map_err(|e: JsonRejection| {
-                api_error(StatusCode::BAD_REQUEST, "bad_request", e.body_text())
-            })
-    }
-}
-
-struct ApiQuery<T>(T);
-
-impl<T, S> FromRequestParts<S> for ApiQuery<T>
-where
-    T: DeserializeOwned + Send,
-    S: Send + Sync,
-{
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|Query(v)| Self(v))
-            .map_err(|e: QueryRejection| {
-                api_error(StatusCode::BAD_REQUEST, "bad_request", e.body_text())
-            })
-    }
-}
-
-struct ApiPath<T>(T);
-
-impl<T, S> FromRequestParts<S> for ApiPath<T>
-where
-    T: DeserializeOwned + Send,
-    S: Send + Sync,
-{
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        Path::<T>::from_request_parts(parts, state)
-            .await
-            .map(|Path(v)| Self(v))
-            .map_err(|e: PathRejection| {
-                api_error(StatusCode::BAD_REQUEST, "bad_request", e.body_text())
-            })
-    }
-}
-
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/tickets", get(list_tickets).post(create_ticket))
@@ -101,79 +43,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/labels/{name}", patch(update_label_colour))
 }
 
-fn parse_state_param(s: &str) -> Result<TicketState, Response> {
-    match s {
-        "new" => Ok(TicketState::New),
-        "ready" => Ok(TicketState::Ready),
-        "claimed" => Ok(TicketState::Claimed),
-        "blocked" => Ok(TicketState::Blocked),
-        "done" => Ok(TicketState::Done),
-        "closed" => Ok(TicketState::Closed),
-        _ => Err(api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            format!("invalid state '{s}'"),
-        )),
-    }
-}
-
-fn pct_decode(s: &str) -> Result<String, Response> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).map_err(|_| {
-                    api_error(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        "invalid query encoding",
-                    )
-                })?;
-                let val = u8::from_str_radix(hex, 16).map_err(|_| {
-                    api_error(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        "invalid query encoding",
-                    )
-                })?;
-                out.push(val);
-                i += 3;
-            }
-            b'%' => {
-                return Err(api_error(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    "invalid query encoding",
-                ));
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).map_err(|_| {
-        api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "invalid UTF-8 in query",
-        )
-    })
-}
-
-fn parse_list_query(raw: Option<&str>) -> Result<ListTicketsFilter, Response> {
+fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, Response> {
     let mut filter = ListTicketsFilter::default();
-    let Some(qs) = raw else { return Ok(filter) };
-    for part in qs.split('&').filter(|p| !p.is_empty()) {
-        let (rk, rv) = part.split_once('=').unwrap_or((part, ""));
-        let k = pct_decode(rk)?;
-        let v = pct_decode(rv)?;
+    for (k, v) in pairs {
         match k.as_str() {
             "place" => {
                 let s = v.trim();
@@ -182,7 +54,16 @@ fn parse_list_query(raw: Option<&str>) -> Result<ListTicketsFilter, Response> {
                 }
             }
             "tower_id" => filter.tower_id = Some(v),
-            "state" => filter.states.push(parse_state_param(v.trim())?),
+            "state" => {
+                let st = str_to_state(v.trim()).map_err(|_| {
+                    api_error(
+                        StatusCode::BAD_REQUEST,
+                        "bad_request",
+                        format!("invalid state '{}'", v.trim()),
+                    )
+                })?;
+                filter.states.push(st);
+            }
             "open" => match v.trim() {
                 "true" | "1" => filter.open = Some(true),
                 "false" | "0" => filter.open = Some(false),
@@ -206,13 +87,13 @@ fn parse_list_query(raw: Option<&str>) -> Result<ListTicketsFilter, Response> {
 async fn list_tickets(
     State(state): State<AppState>,
     auth: AuthUser,
-    RawQuery(raw): RawQuery,
+    ApiQuery(pairs): ApiQuery<Vec<(String, String)>>,
 ) -> Response {
     let caller = match store::resolve_caller(&state.store, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
-    let filter = match parse_list_query(raw.as_deref()) {
+    let filter = match parse_list_query(pairs) {
         Ok(f) => f,
         Err(resp) => return resp,
     };
@@ -388,18 +269,39 @@ async fn assign_ticket(
         ttl_ms: None,
         expect_report: Some(true),
     };
+    struct RollbackAssignmentOnDrop<'a> {
+        state: &'a AppState,
+        caller: &'a CallerScope,
+        ticket_id: i64,
+        rb: AssignmentRollback,
+        armed: bool,
+    }
+
+    impl Drop for RollbackAssignmentOnDrop<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = store::rollback_assignment(
+                    &self.state.store,
+                    &self.state.events_tx,
+                    self.caller,
+                    self.ticket_id,
+                    &self.rb,
+                );
+            }
+        }
+    }
+
+    let mut rb_guard = rec.rollback.map(|rb| RollbackAssignmentOnDrop {
+        state: &state,
+        caller: &caller,
+        ticket_id,
+        rb,
+        armed: true,
+    });
+
     let deliv_resp = match create_delivery_op(&state, Some(&auth.token_id), deliv_req, wait).await {
         Ok(r) => r,
-        Err(resp) => {
-            let _ = store::rollback_assignment(
-                &state.store,
-                &state.events_tx,
-                &caller,
-                ticket_id,
-                &rec.terminal_key,
-            );
-            return resp;
-        }
+        Err(resp) => return resp, // Drop guard rolls back assignment automatically.
     };
 
     if wait
@@ -408,15 +310,20 @@ async fn assign_ticket(
             Some(WaitOutcome::Withdrawn | WaitOutcome::Failed)
         )
     {
-        let rolled = match store::rollback_assignment(
-            &state.store,
-            &state.events_tx,
-            &caller,
-            ticket_id,
-            &rec.terminal_key,
-        ) {
-            Ok(t) => t,
-            Err(e) => return map_err(e),
+        let rolled = if let Some(mut g) = rb_guard.take() {
+            g.armed = false;
+            match store::rollback_assignment(
+                &state.store,
+                &state.events_tx,
+                &caller,
+                ticket_id,
+                &g.rb,
+            ) {
+                Ok(t) => t,
+                Err(e) => return map_err(e),
+            }
+        } else {
+            rec.ticket
         };
         return (
             StatusCode::OK,
@@ -430,6 +337,9 @@ async fn assign_ticket(
             .into_response();
     }
 
+    if let Some(g) = rb_guard.as_mut() {
+        g.armed = false;
+    }
     let latest_ticket = store::get_ticket(&state.store, &caller, ticket_id)
         .map(|v| v.ticket)
         .unwrap_or(rec.ticket);
