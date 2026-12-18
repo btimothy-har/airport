@@ -388,4 +388,21 @@ describe("program/board and program/cli server mode", () => {
 			store.dispose();
 		}
 	});
+
+	test("server-mode board disambiguates duplicate labels using the full folder path rather than its grandparent", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const sp = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.tickets.create({ place_key: "/work/one/app", place_label: "app", title: "One app", body: "Body" });
+		await admin.tickets.create({ place_key: "/work/two/app", place_label: "app", title: "Two app", body: "Body" });
+
+		const board = JSON.parse(await boardJson(ctx, "sp1", {})) as Board;
+		const scopeTexts = board.filters[0].choices.map(c => c.text);
+		expect(scopeTexts).toContain("app (/work/one/app)");
+		expect(scopeTexts).toContain("app (/work/two/app)");
+	});
 });

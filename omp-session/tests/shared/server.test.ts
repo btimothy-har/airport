@@ -906,4 +906,37 @@ describe("omp-session server mode", () => {
 			refused("Only a tower's controller and its flights use the message board."),
 		);
 	});
+
+	test("server-mode controller lists tickets filed by others in its tower folder and scrubs their titles on report", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
+		await controller.server!.admin.tickets.create({
+			place_key: ALPHA.main,
+			place_label: ALPHA.label,
+			title: "SecretHumanFolderTitle",
+			body: "Filed by human, not controller",
+		});
+
+		const listed = await controller.run("ticket", { op: "list" });
+		expect(listed.text).toContain("#1 [new] SecretHumanFolderTitle");
+
+		scriptReporter(controller, summaryFile({ evidence: "controller saw SecretHumanFolderTitle" }));
+		expect(await controller.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		expect(controller.ghBody()).toContain("<title>");
+		expect(controller.ghBody()).not.toContain("SecretHumanFolderTitle");
+	});
+
+	test("server-mode controller resolves an explicit repo path to its real folder key for file and list", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		const other = makeRepo(controller.dir, "other").main;
+		const expectedKey = fs.realpathSync(other);
+
+		expect(await controller.run("ticket", { op: "file", repo: other, title: "Explicit repo task", text: "Details" })).toEqual({
+			text: "filed #1",
+		});
+		const stored = await controller.server!.admin.tickets.get(1);
+		expect(stored.ticket.place_key).toBe(expectedKey);
+
+		const listed = await controller.run("ticket", { op: "list", repo: other });
+		expect(listed.text).toContain("#1 [new] Explicit repo task");
+	});
 });
