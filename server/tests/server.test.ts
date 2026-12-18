@@ -152,7 +152,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
 		} finally {
 			db.close();
 		}
@@ -445,13 +445,6 @@ describe("airport HTTP server", () => {
 			["DELETE", "/api/v1/tickets/1/assignment"],
 			["GET", "/api/v1/labels"],
 			["PATCH", "/api/v1/labels/bug"],
-			// Message Board
-			["GET", "/api/v1/towers/t1/message-board/topics"],
-			["POST", "/api/v1/towers/t1/message-board/topics"],
-			["GET", "/api/v1/message-board/topics/1"],
-			["POST", "/api/v1/message-board/topics/1/posts"],
-			["POST", "/api/v1/message-board/topics/1/subscribe"],
-			["DELETE", "/api/v1/message-board/topics/1/subscribe"],
 			// Scratchpad
 			["GET", "/api/v1/towers/t1/scratchpad"],
 			["POST", "/api/v1/towers/t1/scratchpad"],

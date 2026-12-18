@@ -52,6 +52,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "workspace_core",
         ddl: &[crate::workspace::store::WORKSPACE_CORE_DDL],
     },
+    SchemaStep {
+        name: "message_board",
+        ddl: &[crate::message_board::MESSAGE_BOARD_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
