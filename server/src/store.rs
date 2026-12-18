@@ -64,6 +64,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "agents",
         ddl: &[crate::agents::AGENTS_DDL],
     },
+    SchemaStep {
+        name: "plans",
+        ddl: &[crate::plans::PLANS_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]

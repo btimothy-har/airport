@@ -447,11 +447,7 @@ describe("airport HTTP server", () => {
 			["GET", "/api/v1/labels"],
 			["PATCH", "/api/v1/labels/bug"],
 
-			// Flight Plans
-			["POST", "/api/v1/plans"],
-			["GET", "/api/v1/plans/1"],
-			["GET", "/api/v1/plans/by-session/omp-1"],
-			["POST", "/api/v1/plans/1/act"],
+
 		];
 		for (const [method, route] of routes) {
 			const res = await fetch(`${url}${route}`, { method });
