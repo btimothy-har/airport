@@ -57,7 +57,7 @@ describe("controller text and launch line", () => {
 		for (const text of required) expect(builtTemplates().flight).toContain(text);
 	});
 
-	test("the piloting skill has its frontmatter, its seven sections in order with their bullets, and says `ticket done` tells the controller", () => {
+	test("the piloting skill has its frontmatter, its seven sections in order with their bullets, and says `ticket block`, `ticket done` and `ticket release` tell the controller", () => {
 		const skill = fs.readFileSync(path.join(SOURCE_DIR, "..", "..", "prompts", "skills", "piloting", "SKILL.md"), "utf8");
 		expect(skill.startsWith(`---\nname: piloting\ndescription: "How a pilot works and the airport it works in: the tower and its tools, claiming a ticket, notes, the done report, branches, the user's review in your session, wrapping up, a flight in a folder, a problem with the airport."\n---\n\n`)).toBe(true);
 		const sections = skill.split("\n").reduce<Record<string, number>>((found, line) => {
@@ -67,7 +67,7 @@ describe("controller text and launch line", () => {
 		}, {});
 		expect(sections).toEqual({ "# The airport": 5, "# When a ticket tracks the work": 6, "# Branches": 4, "# The user's review in your session": 1, "# Wrapping up": 1, "# A flight in a folder": 4, "# A problem with the airport itself": 1 });
 		expect(Object.keys(sections)).toEqual(["# The airport", "# When a ticket tracks the work", "# Branches", "# The user's review in your session", "# Wrapping up", "# A flight in a folder", "# A problem with the airport itself"]);
-		expect(skill).toContain("`ticket done` tells the controller.");
+		expect(skill).toContain("`ticket block`, `ticket done` and `ticket release` tell the controller.");
 		expect(skill).not.toContain("is the one the controller is told of");
 	});
 
@@ -139,7 +139,7 @@ describe("controller text and launch line", () => {
 
 	test("the shipped piloting skill tells the pilot to claim a ticket when it starts and to let go of one with `ticket release`", () => {
 		const piloting = fs.readFileSync(path.join(SOURCE_DIR, "..", "..", "prompts", "skills", "piloting", "SKILL.md"), "utf8");
-		expect(piloting).toContain("Claim it with `ticket claim` when you start, not before. Read its log first, and do not claim one whose newest hand-over names another flight. When a claim is refused, do not work on it: tell the controller and wait.");
-		expect(piloting).toContain("Let one go with `ticket release` when the controller asks, or when it is not your scope.");
+		expect(piloting).toContain("Claim it with `ticket claim` when you start, not before: claiming says you are working on it now. Read it first, claim only a ticket the controller assigned you or a related one no other flight was assigned, and when a claim is refused, do not work on it: tell the controller and wait.");
+		expect(piloting).toContain("let one go with `ticket release` when the controller asks, or when it is not your scope.");
 	});
 });
