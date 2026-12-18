@@ -43,7 +43,7 @@ describe("the poll", () => {
 			"Flight a@b reports done on #12.",
 			"#13 went back to the queue: flight x/y let it go.",
 			"A flight of another tower filed #14.",
-			"#15 went back to the queue: the session of flight controller:sp1 ended.",
+			"#15 went back to the queue: its flight's session ended.",
 			"Flight sp1/a (an earlier session) reports done on #16.",
 			"#17 went back to the queue: flight a@t7 let it go.",
 			"Flight lonely reports done on #18.",
@@ -70,8 +70,8 @@ describe("the poll", () => {
 		const lines = [
 			"#30 went back to the queue: a flight of an earlier tower of this folder was closed, its workspace being gone.",
 			"#31 went back to the queue: a flight of an earlier tower of this folder was closed, its workspace being gone.",
-			"#32 went back to the queue: the session of flight controller:sp1 ended.",
-			"#33 went back to the queue: the session of flight controller:sp1 ended.",
+			"#32 went back to the queue: its flight's session ended.",
+			"#33 went back to the queue: its flight's session ended.",
 		];
 		expect(await roundOver(controller, [])).toEqual([unread(lines.length)]);
 		expect(shownLines(await pullAll(controller, []))).toEqual(lines.map(asked));

@@ -1034,6 +1034,31 @@ describe("omp-session server mode", () => {
 		expect(afterDone.text).toContain("| all green");
 	});
 
+	test("promoting, re-ranking, claiming, re-claiming, returning from done, and closing with no text succeed without adding extra notes", async () => {
+		const { controller, flight } = await bootPair();
+		expect(await controller.run("ticket", { op: "file", title: "Plain claim", text: "Details" })).toEqual({ text: "filed #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		// Re-ranking an already-ready ticket with no text succeeds and leaves no empty note.
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		expect((await controller.run("ticket", { op: "list" })).text).toContain("#1 [ready] Plain claim · last: promoted");
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		// Exact-holder re-claim with no text is a no-op and adds no note; whitespace-only note is refused.
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "   " })).toEqual(refused("a note needs a text"));
+
+		const afterClaim = await controller.run("ticket", { op: "read", ticket: 1 });
+		expect(afterClaim.text).toContain("promoted into the queue by controller:sp1");
+		expect(afterClaim.text).toContain(`claimed by ${SESSION_NAME}`);
+		expect(afterClaim.text).not.toContain("note by");
+		// Controller returning a done ticket to ready with no text succeeds.
+		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "done work" })).toEqual({ text: "done: #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+
+		expect(await controller.run("ticket", { op: "close", ticket: 1, as: "completed" })).toEqual({ text: "closed #1 as completed" });
+		const afterClose = await controller.run("ticket", { op: "read", ticket: 1 });
+		expect(afterClose.text).toEndWith("closed as completed by controller:sp1");
+	});
+
 	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
@@ -1234,6 +1259,34 @@ describe("omp-session server mode", () => {
 		const pull = await controller.run("flight", { op: "updates" });
 		expect(pull.text).toContain("A flight of another tower filed #2:");
 		expect(pull.text).not.toContain("Flight fb reports done");
+	});
+
+	test("flight updates shows a went-back line when an ended flight's ticket is released by the controller or by human", async () => {
+		const { controller, flight } = await bootPair();
+		expect(await controller.run("ticket", { op: "file", title: "Ended flight work", text: "body" })).toEqual({ text: "filed #1" });
+		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+
+		const controllerClient = createClient({
+			baseUrl: controller.server!.running.url,
+			token: fs.readFileSync(controller.server!.tokenFile, "utf8").trim(),
+		});
+		await controllerClient.tickets.releaseAll({
+			holder: SESSION_NAME,
+			reason: "the flight's session ended",
+		});
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		await controller.server!.admin.tickets.releaseAll({
+			holder: SESSION_NAME,
+			reason: "the flight's session ended",
+		});
+
+		controller.program({ out: statusJson(undefined, undefined, false) });
+		const pull = await controller.run("flight", { op: "updates" });
+		const wentBack = "#1 went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.";
+		expect(pull.text.split(wentBack)).toHaveLength(3);
+		expect(pull.text).not.toContain("flight controller:");
+		expect(pull.text).not.toContain("let it go");
 	});
 
 	test("server mode activates the board tool for both roles, while local mode does not register it", async () => {
