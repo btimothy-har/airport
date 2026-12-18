@@ -69,7 +69,7 @@ export interface InstallResult {
 }
 
 function readWrapperVar(text: string, name: string): string | undefined {
-	const match = text.match(new RegExp(`(?:^|\\s)${name}='((?:[^']|'\\\\'')*)'`));
+	const match = text.match(new RegExp(`${name}='((?:[^']|'\\\\'')*)'`));
 	return match ? match[1].replaceAll("'\\''", "'") : undefined;
 }
 

@@ -448,7 +448,8 @@ describe("install", () => {
 	test("a relative AIRPORT_HOME is written to the wrapper as the absolute folder the guard checked", async () => {
 		const home = herdrHome();
 		const relative = path.relative(process.cwd(), stateOf(home));
-		await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: relative });
+		const result = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: relative });
+		expect(result.stateFolder).toBe(stateOf(home));
 		expect(fs.readFileSync(path.join(home, "airport", "airport"), "utf8")).toContain(`AIRPORT_HOME='${stateOf(home)}'`);
 	});
 
