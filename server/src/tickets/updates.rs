@@ -28,7 +28,6 @@ fn is_withdrawn(conn: &Connection, ticket_id: i64, terminal_key: &str) -> Result
     Ok(found.is_some())
 }
 
-
 fn same_holder_or_flight(caller: &CallerScope, stored: &StoredTicket) -> bool {
     if stored.ticket.holder.as_deref() == Some(caller.actor.as_str()) {
         return true;
@@ -577,4 +576,3 @@ pub fn release_all_tickets(
         Ok(released)
     })
 }
-
