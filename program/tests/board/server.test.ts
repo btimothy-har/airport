@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { paths } from "../../../core/store/store.ts";
-import type { LogKind, TicketState } from "../../../core/store/tickets/types.ts";
+import type { LogKind } from "../../../core/store/tickets/types.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
 import { type Board, boardJson, type Page, pageJson } from "../../board/board.ts";
@@ -206,7 +206,6 @@ describe("program/board and program/cli server mode", () => {
 
 		const cases: Array<{
 			name: string;
-			stateFilter?: TicketState;
 			setup: (id: number) => Promise<void>;
 			expectedLatest:
 				| { type: "note"; author: string }
@@ -265,6 +264,8 @@ describe("program/board and program/cli server mode", () => {
 					await ctrl.tickets.postUpdate(id, { state: "ready", text: "ready" });
 					await pilot1.tickets.postUpdate(id, { state: "claimed", text: "starting" });
 					await ctrl.tickets.postUpdate(id, { state: "claimed", text: "check-in" });
+					// toListedTicket detects a take-over via at === claimedAt, so the holder's next note must land in a later millisecond.
+					await Bun.sleep(2);
 					await pilot1.tickets.postUpdate(id, { state: "claimed", text: "making progress" });
 				},
 				expectedLatest: { type: "note", author: p1Author },
@@ -290,6 +291,7 @@ describe("program/board and program/cli server mode", () => {
 					await pilot1.tickets.postUpdate(id, { state: "claimed", text: "start" });
 					await ctrl.tickets.assign(id, { terminal_key: "t102", seen_holder: p1Author, text: "take over" });
 					await pilot2.tickets.postUpdate(id, { state: "claimed", text: "taking over" });
+					// toListedTicket detects a take-over via at === claimedAt, so the new holder's next note must land in a later millisecond.
 					await Bun.sleep(2);
 					await pilot2.tickets.postUpdate(id, { state: "claimed", text: "progress update" });
 				},
@@ -346,7 +348,6 @@ describe("program/board and program/cli server mode", () => {
 			},
 			{
 				name: "closed with reason and text",
-				stateFilter: "closed",
 				setup: async id => {
 					await ctrl.tickets.postUpdate(id, { state: "closed", closed_as: "merged", text: "merged in pr#99" });
 				},
@@ -366,14 +367,22 @@ describe("program/board and program/cli server mode", () => {
 					body: "Details",
 				});
 				await c.setup(created.id);
-				const listed = (await store.listTickets("sp1", [placeKey], c.stateFilter ? [c.stateFilter] : undefined)).find(t => t.id === created.id);
+				const listed = (await store.listTickets("sp1", [placeKey])).find(t => t.id === created.id);
 				expect(listed).toBeDefined();
-				expect(listed!.latest).toMatchObject(c.expectedLatest);
-
 				const view = await store.getTicket("sp1", created.id);
 				expect(view).toBeDefined();
-				expect(view!.log.map(entry => entry.kind)).toEqual(c.expectedViewLogKinds);
-				expect(view!.notes.map(note => note.body)).toEqual(c.expectedViewNoteBodies);
+				const latestAt = Math.max(...view!.log.map(e => e.at), ...view!.notes.map(n => n.at));
+				expect({
+					row: c.name,
+					latest: listed!.latest,
+					log: view!.log.map(entry => entry.kind),
+					notes: view!.notes.map(note => note.body),
+				}).toEqual({
+					row: c.name,
+					latest: { ...c.expectedLatest, at: latestAt },
+					log: c.expectedViewLogKinds,
+					notes: c.expectedViewNoteBodies,
+				});
 			}
 		} finally {
 			store.dispose();
