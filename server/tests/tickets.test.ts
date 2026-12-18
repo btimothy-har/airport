@@ -229,6 +229,23 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(view.body.updates[0]?.author).toBe("controller:t1");
 			expect(view.body.updates[0]?.text).toBe("filed");
 			expect(view.body.labels.map(l => l.name)).toEqual(["bug", "p1"]);
+			const validColours = ["red", "green", "yellow", "blue", "magenta", "cyan"];
+			expect(view.body.labels.every(l => validColours.includes(l.colour))).toBe(true);
+
+			const listed = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
+			expect(listed.status).toBe(200);
+			expect(listed.body.tickets[0]?.latest_update).toEqual(view.body.updates.at(-1));
+
+			const promoted = await postUpdate(w.url, w.ctrl1, 1, { state: "ready", text: "promote" });
+			expect(promoted.status).toBe(201);
+			const updEv = await sse.nextEvent();
+			expect(updEv.type).toBe("ticket_updated");
+			expect(updEv.tower_id).toBe("t1");
+			expect(updEv.data).toEqual({
+				ticket_id: 1,
+				state: "ready",
+				update_id: promoted.body.update.id,
+			});
 		} finally {
 			sse.close();
 		}
@@ -438,6 +455,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const released = await postUpdate(w.url, w.pilot1a2, child.id, { state: "ready", text: "letting go" });
 		expect(released.status).toBe(201);
 		expect(released.body.ticket.holder).toBeNull();
+		expect(released.body.ticket.claimed_at).toBeNull();
 		expect(released.body.ticket.rank).toBe(1);
 
 		// Missing closed_as -> 400; closed_as on non-closed -> 400
@@ -481,13 +499,35 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.pilot1a, t3.id, { state: "claimed", text: "c" });
 		await postUpdate(w.url, w.pilot1a, t3.id, { state: "done", text: "d" });
 
-		const res = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-			holder: "t1/f1@term1",
-			reason: "session exited",
-		});
-		expect(res.status).toBe(200);
-		expect(res.body.tickets.map(t => t.id)).toEqual([t1.id, t2.id]);
-		expect(res.body.tickets.every(t => t.state === "ready" && t.holder === null)).toBe(true);
+		const sse = await openSse(w.url, w.ctrl1);
+		try {
+			const res = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+				holder: "t1/f1@term1",
+				reason: "session exited",
+			});
+			expect(res.status).toBe(200);
+			expect(res.body.tickets.map(t => t.id)).toEqual([t1.id, t2.id]);
+			expect(res.body.tickets.every(t => t.state === "ready" && t.holder === null && t.claimed_at === null)).toBe(true);
+			expect(res.body.tickets.map(t => t.rank)).toEqual([3, 2]);
+
+			const v1 = await api<TicketView>(w.url, `/api/v1/tickets/${t1.id}`, "GET", bearer(w.ctrl1));
+			const v2 = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}`, "GET", bearer(w.ctrl1));
+			expect(v1.body.updates.at(-1)?.state).toBe("ready");
+			expect(v1.body.updates.at(-1)?.text).toBe("session exited");
+			expect(v2.body.updates.at(-1)?.state).toBe("ready");
+			expect(v2.body.updates.at(-1)?.text).toBe("session exited");
+
+			const ev1 = await sse.nextEvent();
+			const ev2 = await sse.nextEvent();
+			expect([ev1.type, ev2.type]).toEqual(["ticket_updated", "ticket_updated"]);
+			expect([ev1.tower_id, ev2.tower_id]).toEqual(["t1", "t1"]);
+			expect([ev1.data, ev2.data]).toEqual([
+				{ ticket_id: t1.id, state: "ready", update_id: v1.body.updates.at(-1)!.id },
+				{ ticket_id: t2.id, state: "ready", update_id: v2.body.updates.at(-1)!.id },
+			]);
+		} finally {
+			sse.close();
+		}
 	});
 
 	test("places endpoint returns newest label overall and earliest label per filed_by", async () => {
@@ -514,11 +554,46 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const w = await setupWorld();
 		const t = await mkTicket(w.url, w.ctrl1, { title: "Scoped" });
 
-		expect((await api(w.url, "/api/v1/tickets", "GET")).status).toBe(401);
+		for (const [method, route] of [
+			["GET", "/api/v1/tickets"],
+			["POST", "/api/v1/tickets"],
+			["GET", "/api/v1/tickets/places"],
+			["GET", `/api/v1/tickets/${t.id}`],
+			["POST", `/api/v1/tickets/${t.id}/updates`],
+			["POST", "/api/v1/tickets/release-all"],
+		] as const) {
+			expect((await api(w.url, route, method)).status, `401 ${method} ${route}`).toBe(401);
+		}
 		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl2))).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.pilot2))).status).toBe(403);
+		expect((await postUpdate(w.url, w.ctrl2, t.id, { state: "ready", text: "cross" })).status).toBe(403);
+		expect((await postUpdate(w.url, w.pilot2, t.id, { state: "claimed", text: "cross" })).status).toBe(403);
 		expect((await api(w.url, "/api/v1/tickets?place=repo-t1", "GET", bearer(w.ctrl2))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.pilot2))).status).toBe(403);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
+					id: 99,
+					place_key: "repo-t1",
+					place_label: "Repo T1",
+					title: "Pilot explicit id",
+					body: "No",
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(await postUpdate(w.url, w.pilot1a, t.id, { state: "closed", text: "nope", closed_as: "dropped" })).status,
+		).toBe(403);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
+					place_key: "repo-t1",
+					place_label: "Repo T1",
+					title: "Pilot own place",
+					body: "Allowed",
+				})
+			).status,
+		).toBe(201);
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
