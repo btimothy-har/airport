@@ -89,4 +89,4 @@ copy_markers "${source%/}" .
 { printf 'airport-import-copy-v1\n' > .airport-import-copy.pending && mv .airport-import-copy.pending .airport-import-copy; } 2>/dev/null ||
     die 'admission-marker publication: could not publish .airport-import-copy'
 printf '%s\n' 'Do not use bare airport for migration; it may be the old installed program.' >&2
-printf '%q\n"$SERVER_BIN" migrate --from %q --to "$DEST/airport.db"\n' "$copy" "$copy"
+printf '%q\n"$SERVER_BIN" migrate --from %q\n' "$copy" "$copy"

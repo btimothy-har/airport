@@ -1,4 +1,5 @@
 use crate::auth::store::random_hex;
+use crate::store::{HomeLock, set_mode};
 use rusqlite::{Connection, OpenFlags};
 use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -19,30 +20,33 @@ pub(super) struct Inputs {
     pub scratch: Connection,
     pub copy_root: PathBuf,
     pub target: PathBuf,
+    // Held until Inputs drops after publication.
+    _home_lock: Option<HomeLock>,
 }
 
 pub(super) fn admit(
     from: &Path,
     to: &Path,
-    forbidden_dirs: &[PathBuf],
+    legacy_dirs: &[PathBuf],
+    server_home: Option<&Path>,
     server_db: Option<&Path>,
 ) -> Result<Inputs, String> {
     let copy = canonical_directory(from, "copy")?;
     let name =
         destination_filename(to).ok_or("unsafe destination: expected a database filename")?;
-    let destination = canonical_directory(parent_or_dot(to), "destination parent")?;
-    let target = destination.join(name);
-    if exists(&target, "destination")? {
-        return Err("destination already exists".into());
-    }
-    require_no_sidecars(&target, "unsafe destination", "destination database")?;
-    if within(&destination, &copy)? {
+    let dest_parent = canonical_location(parent_or_dot(to)).map_err(|e| {
+        format!(
+            "unsafe destination parent: {}: {e}",
+            quote_path(parent_or_dot(to))
+        )
+    })?;
+    if within(&dest_parent, &copy)? {
         return Err(format!(
             "unsafe destination: inside the copy: {}",
             quote_path(&copy)
         ));
     }
-    for forbidden in forbidden_dirs {
+    for forbidden in legacy_dirs {
         let live = canonical_location(forbidden).map_err(|e| {
             format!(
                 "unsafe copy or destination: resolve live directory {}: {e}",
@@ -55,7 +59,7 @@ pub(super) fn admit(
                 quote_path(forbidden)
             ));
         }
-        if within(&destination, &live)? {
+        if within(&dest_parent, &live)? {
             return Err(format!(
                 "unsafe destination: inside a live directory: {}",
                 quote_path(forbidden)
@@ -79,6 +83,43 @@ pub(super) fn admit(
         }
     }
 
+    let mut home_lock = None;
+    if let Some(home) = server_home {
+        let live_home = canonical_location(home).map_err(|e| {
+            format!(
+                "unsafe copy or destination: resolve live directory {}: {e}",
+                quote_path(home)
+            )
+        })?;
+        if within(&copy, &live_home)? || within(&live_home, &copy)? {
+            return Err(format!(
+                "unsafe copy: overlaps a live directory: {}",
+                quote_path(home)
+            ));
+        }
+        if within(&dest_parent, &live_home)? {
+            if dest_parent == live_home && !home.exists() {
+                fs::create_dir_all(home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
+                set_mode(home, 0o700)?;
+            }
+            home_lock = Some(HomeLock::acquire(home)?);
+            // Check after taking server.lock so a starting serve cannot create airport.db in between.
+            let home_db = live_home.join("airport.db");
+            if home_db != dest_parent.join(name) {
+                if exists(&home_db, "server home database")? {
+                    return Err("unsafe destination: server home already has airport.db".into());
+                }
+                require_no_sidecars(&home_db, "unsafe destination", "server home database")?;
+            }
+        }
+    }
+
+    let destination = canonical_directory(parent_or_dot(to), "destination parent")?;
+    let target = destination.join(name);
+    if exists(&target, "destination")? {
+        return Err("destination already exists".into());
+    }
+    require_no_sidecars(&target, "unsafe destination", "destination database")?;
     let marker = copy.join(".airport-import-copy");
     regular_file(&marker)?;
     let mut bytes = Vec::with_capacity(MARKER.len() + 1);
@@ -114,6 +155,7 @@ pub(super) fn admit(
         scratch: open_backup(&copy, "scratchpad.db", 1)?,
         copy_root: copy,
         target,
+        _home_lock: home_lock,
     })
 }
 
@@ -131,7 +173,7 @@ fn destination_filename(to: &Path) -> Option<&std::ffi::OsStr> {
 pub(super) fn inspectable_destination_dir(
     from: &Path,
     to: &Path,
-    forbidden_dirs: &[PathBuf],
+    legacy_dirs: &[PathBuf],
 ) -> Option<PathBuf> {
     destination_filename(to)?;
     let destination = canonical_directory(parent_or_dot(to), "destination parent").ok()?;
@@ -139,7 +181,7 @@ pub(super) fn inspectable_destination_dir(
     if within(&destination, &copy).ok()? {
         return None;
     }
-    for forbidden in forbidden_dirs {
+    for forbidden in legacy_dirs {
         let live = canonical_location(forbidden).ok()?;
         if within(&destination, &live).ok()? {
             return None;

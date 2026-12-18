@@ -23,9 +23,9 @@ pub struct ImportError {
 
 pub fn migrate(
     mut args: impl Iterator<Item = OsString>,
-    server_home: Option<PathBuf>,
+    server_home: Result<PathBuf, String>,
 ) -> Result<ImportReport, ImportError> {
-    const USAGE: &str = "usage: airport-server migrate --from <copy-dir> --to <new-db-path>";
+    const USAGE: &str = "usage: airport-server migrate --from <copy-dir> [--to <new-db-path>]";
     let usage = || ImportError {
         message: USAGE.into(),
         warnings: Vec::new(),
@@ -43,11 +43,30 @@ pub fn migrate(
             .ok_or_else(usage)?;
         *slot = Some(PathBuf::from(path));
     }
-    let (from, to) = (from.ok_or_else(usage)?, to.ok_or_else(usage)?);
-    let forbidden_dirs = forbidden_dirs(server_home);
-    migrate_copy(&from, &to, &forbidden_dirs).map_err(|message| ImportError {
+    let from = from.ok_or_else(usage)?;
+    let to = match to {
+        Some(path) => path,
+        None => server_home
+            .as_ref()
+            .map_err(|message| ImportError {
+                message: message.clone(),
+                warnings: Vec::new(),
+            })?
+            .join("airport.db"),
+    };
+    let legacy_dirs = legacy_dirs();
+    migrate_with(&from, &to, &legacy_dirs, server_home.as_deref().ok())
+}
+
+fn migrate_with(
+    from: &Path,
+    to: &Path,
+    legacy_dirs: &[PathBuf],
+    server_home: Option<&Path>,
+) -> Result<ImportReport, ImportError> {
+    migrate_copy(from, to, legacy_dirs, server_home).map_err(|message| ImportError {
         message,
-        warnings: files::inspectable_destination_dir(&from, &to, &forbidden_dirs)
+        warnings: files::inspectable_destination_dir(from, to, legacy_dirs)
             .map(|dir| files::leftover_staging_warnings(&dir, None))
             .unwrap_or_default(),
     })
@@ -56,10 +75,11 @@ pub fn migrate(
 fn migrate_copy(
     from: &Path,
     to: &Path,
-    forbidden_dirs: &[PathBuf],
+    legacy_dirs: &[PathBuf],
+    server_home: Option<&Path>,
 ) -> Result<ImportReport, String> {
     let server_db = env_path("AIRPORT_SERVER_DB_PATH");
-    let input = files::admit(from, to, forbidden_dirs, server_db.as_deref())?;
+    let input = files::admit(from, to, legacy_dirs, server_home, server_db.as_deref())?;
     require_tables(
         &input.legacy,
         &[
@@ -137,12 +157,11 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn forbidden_dirs(server_home: Option<PathBuf>) -> Vec<PathBuf> {
+fn legacy_dirs() -> Vec<PathBuf> {
     [
         env_path("AIRPORT_HOME"),
         env_path("XDG_STATE_HOME").map(|p| p.join("airport")),
         env_path("HOME").map(|p| p.join(".local/state/airport")),
-        server_home,
     ]
     .into_iter()
     .flatten()
@@ -234,21 +253,17 @@ mod tests {
         }
 
         fn run(&self) -> Result<ImportReport, ImportError> {
-            self.run_with(&self.target, None)
+            self.run_with(&self.target)
         }
 
-        fn run_with(
-            &self,
-            target: &Path,
-            server_home: Option<PathBuf>,
-        ) -> Result<ImportReport, ImportError> {
+        fn run_with(&self, target: &Path) -> Result<ImportReport, ImportError> {
             let args = [
                 OsString::from("--from"),
                 self.copy.as_os_str().to_os_string(),
                 OsString::from("--to"),
                 target.as_os_str().to_os_string(),
             ];
-            migrate(args.into_iter(), server_home)
+            migrate(args.into_iter(), Err(String::new()))
         }
     }
 
@@ -289,10 +304,14 @@ mod tests {
     #[test]
     fn refused_live_or_copy_destination_does_not_scan_for_leftover_staging_dirs() {
         let live = RefusalFixture::new();
-        let err = live
-            .run_with(&live.target, Some(live.dest.clone()))
-            .err()
-            .expect("destination inside live root must be refused");
+        let err = migrate_with(
+            &live.copy,
+            &live.target,
+            std::slice::from_ref(&live.dest),
+            None,
+        )
+        .err()
+        .expect("destination inside live root must be refused");
         assert!(
             err.message
                 .contains("unsafe destination: inside a live directory"),
@@ -309,7 +328,7 @@ mod tests {
         fs::write(copy_stale.join("database"), b"untouched").unwrap();
         let copy_target = inside_copy.copy.join("server.db");
         let err = inside_copy
-            .run_with(&copy_target, None)
+            .run_with(&copy_target)
             .err()
             .expect("destination inside copy must be refused");
         assert!(

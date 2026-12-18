@@ -1,9 +1,11 @@
 use crate::agents::towers::{CreateTowerRequest, Tower};
 use crate::contract::{EventType, ResyncReason, ServerEvent, ServerEventData};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 struct SchemaStep {
@@ -132,6 +134,85 @@ pub fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
 #[cfg(not(unix))]
 pub fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
     Ok(())
+}
+
+pub fn server_home() -> Result<PathBuf, String> {
+    if let Ok(v) = std::env::var("AIRPORT_SERVER_HOME")
+        && !v.trim().is_empty()
+    {
+        return Ok(PathBuf::from(v));
+    }
+    if let Ok(v) = std::env::var("XDG_STATE_HOME")
+        && !v.trim().is_empty()
+    {
+        return Ok(PathBuf::from(v).join("airport-server"));
+    }
+    let home = std::env::var("HOME")
+        .map_err(|_| "AIRPORT_SERVER_HOME, XDG_STATE_HOME, or HOME must be set")?;
+    Ok(PathBuf::from(home).join(".local/state/airport-server"))
+}
+
+pub struct HomeLock {
+    _file: File,
+    path: PathBuf,
+    remove_on_drop: bool,
+}
+
+impl HomeLock {
+    pub fn acquire(home: &Path) -> Result<Self, String> {
+        let path = home.join("server.lock");
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let (file, created) = match opts.create_new(true).open(&path) {
+            Ok(file) => (file, true),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                    .map_err(|e| format!("open server.lock: {e}"))?;
+                (file, false)
+            }
+            Err(e) => return Err(format!("create server.lock: {e}")),
+        };
+        for attempt in 0..5 {
+            match file.try_lock() {
+                Ok(()) => {
+                    return Ok(Self {
+                        _file: file,
+                        path,
+                        remove_on_drop: created,
+                    });
+                }
+                // Retry briefly so a momentary `status` shared-lock probe cannot falsely refuse `serve`.
+                Err(TryLockError::WouldBlock) if attempt < 4 => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err("server already running for this home".into());
+                }
+                Err(TryLockError::Error(e)) => return Err(format!("lock server.lock: {e}")),
+            }
+        }
+        Err("server already running for this home".into())
+    }
+
+    pub fn keep(&mut self) {
+        self.remove_on_drop = false;
+    }
+}
+
+impl Drop for HomeLock {
+    fn drop(&mut self) {
+        if self.remove_on_drop {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 fn schema_version(conn: &Connection) -> Result<usize, String> {

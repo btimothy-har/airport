@@ -5,10 +5,12 @@ import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
 import { SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import { type ImportFixture, importFixture, type MigrationCopyFixture, migrationCopyFixture, runMigrate, runMigrationCopy, walLiveFixture } from "./import-fixture.ts";
+import { type ImportFixture, importFixture, type MigrationCopyFixture, migrationCopyFixture, runMigrate, runMigrationCopy, startServed, walLiveFixture } from "./import-fixture.ts";
 import { api, bearer, mintToken } from "./tickets-fixture.ts";
 
 type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
+type TicketView = components["schemas"]["TicketView"];
+type TowerListResponse = components["schemas"]["TowerListResponse"];
 
 function snapshotTree(root: string, excluded: string[] = []): string[][] {
 	const entries: string[][] = [];
@@ -383,12 +385,12 @@ describe("airport-migration-copy CLI", () => {
 describe("airport-server migrate CLI", () => {
 	test.each([
 		["no arguments", []],
-		["missing --to", ["--from", "copy"]],
+		["missing --from", ["--to", "new.db"]],
 		["duplicate --to", ["--from", "copy", "--to", "one", "--to", "two"]],
 		["unsupported --allow-claimed flag", ["--from", "copy", "--to", "new.db", "--allow-claimed"]],
 	])("refuses invalid arguments (%s) with exact usage", (_label, args) => {
 		expect(runMigrate(args, {})).toEqual({
-			exitCode: 1, stdout: "", stderr: "airport-server migrate: usage: airport-server migrate --from <copy-dir> --to <new-db-path>\n",
+			exitCode: 1, stdout: "", stderr: "airport-server migrate: usage: airport-server migrate --from <copy-dir> [--to <new-db-path>]\n",
 		});
 	});
 
@@ -407,9 +409,18 @@ describe("airport-server migrate CLI", () => {
 			env.AIRPORT_HOME = copyDir;
 			return `unsafe copy: overlaps a live directory: ${JSON.stringify(copyDir)}`;
 		}],
-		["AIRPORT_SERVER_HOME live root", ({ destDir, env }) => {
-			env.AIRPORT_SERVER_HOME = destDir;
-			return `unsafe destination: inside a live directory: ${JSON.stringify(destDir)}`;
+		["AIRPORT_SERVER_HOME equals copy", ({ copyDir, env }) => {
+			env.AIRPORT_SERVER_HOME = copyDir;
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(copyDir)}`;
+		}],
+		["AIRPORT_SERVER_HOME inside copy", ({ copyDir, env }) => {
+			const nested = path.join(copyDir, "server");
+			env.AIRPORT_SERVER_HOME = nested;
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(nested)}`;
+		}],
+		["copy inside AIRPORT_SERVER_HOME", ({ root, env }) => {
+			env.AIRPORT_SERVER_HOME = root;
+			return `unsafe copy: overlaps a live directory: ${JSON.stringify(root)}`;
 		}],
 		["AIRPORT_SERVER_DB_PATH inside copy", ({ copyDir, env }) => {
 			const dbPath = path.join(copyDir, TICKET_FILE);
@@ -619,11 +630,11 @@ describe("airport-server migrate CLI", () => {
 			const server = path.join(fixture.root, "built server");
 			fs.writeFileSync(server, "#!/bin/bash\nprintf '%s\\0' \"$@\"\n", { mode: 0o700 });
 			const printed = Bun.spawnSync(["/bin/bash", "-c", `printf '%s\\0' ${copyPath}\n${command}`], {
-				env: { DEST: fixture.destDir, SERVER_BIN: server }, stdout: "pipe", stderr: "pipe",
+				env: { SERVER_BIN: server }, stdout: "pipe", stderr: "pipe",
 			});
 			expect(printed.exitCode).toBe(0);
 			expect(printed.stdout.toString().split("\0")).toEqual([
-				fixture.copyDir, "migrate", "--from", fixture.copyDir, "--to", fixture.targetDb, "",
+				fixture.copyDir, "migrate", "--from", fixture.copyDir, "",
 			]);
 		} finally {
 			fixture.releaseConnections();
@@ -836,5 +847,120 @@ describe("airport-server migrate CLI", () => {
 		expect(result.stderr).not.toContain("/sample/both");
 		expect(fs.existsSync(targetDb)).toBe(false);
 		expect(fs.readdirSync(destDir)).toEqual([]);
+	});
+
+	test.each([
+		["AIRPORT_SERVER_HOME", (root: string, env: Record<string, string>) => {
+			const home = path.join(root, "fresh-home");
+			env.AIRPORT_SERVER_HOME = home;
+			return home;
+		}],
+		["XDG_STATE_HOME beside legacy airport dir", (root: string, env: Record<string, string>) => {
+			const xdg = path.join(root, "xdg");
+			fs.mkdirSync(path.join(xdg, "airport"), { recursive: true });
+			delete env.AIRPORT_SERVER_HOME;
+			env.XDG_STATE_HOME = xdg;
+			return path.join(xdg, "airport-server");
+		}],
+		["HOME beside legacy airport dir", (root: string, env: Record<string, string>) => {
+			const userHome = path.join(root, "user-home");
+			fs.mkdirSync(path.join(userHome, ".local", "state", "airport"), { recursive: true });
+			delete env.AIRPORT_SERVER_HOME;
+			delete env.XDG_STATE_HOME;
+			env.HOME = userHome;
+			return path.join(userHome, ".local", "state", "airport-server");
+		}],
+	])("migrate without --to resolves %s, creates a private home, and plain serve serves the imported tower and ticket over HTTP", async (_label, configureHome) => {
+		const { root, copyDir, env } = importFixture("sample");
+		const homeEnv = { ...env };
+		const freshHome = configureHome(root, homeEnv);
+
+		const result = runMigrate(["--from", copyDir], homeEnv);
+		expect(result.exitCode).toBe(0);
+		expect(result.stderr).toBe("");
+		expect(fs.statSync(freshHome).mode & 0o777).toBe(0o700);
+		expect(fs.existsSync(path.join(freshHome, "airport.db"))).toBe(true);
+
+		const { url, humanToken } = await startServed(env, freshHome);
+		const towers = await api<TowerListResponse>(url, "/api/v1/towers", "GET", bearer(humanToken));
+		expect(towers.status).toBe(200);
+		expect(towers.body.towers).toMatchObject([{ id: "west", place_key: "/sample/main", label: "West" }]);
+
+		const ticket = await api<TicketView>(url, "/api/v1/tickets/1", "GET", bearer(humanToken));
+		expect(ticket.status).toBe(200);
+		expect(ticket.body.ticket).toMatchObject({ id: 1, title: "Sample", body: "Body", place_key: "/sample/main" });
+	});
+
+	test("migrate into a home whose server is running refuses and changes nothing", async () => {
+		const { root, copyDir, env } = importFixture("sample");
+		const runningHome = path.join(root, "running-home");
+		fs.mkdirSync(runningHome, { mode: 0o700 });
+		const { url, humanToken } = await startServed(env, runningHome);
+		const beforeCopy = snapshotTree(copyDir);
+		const homeEnv = { ...env, AIRPORT_SERVER_HOME: runningHome };
+
+		for (const args of [
+			["--from", copyDir],
+			["--from", copyDir, "--to", path.join(runningHome, "other.db")],
+		]) {
+			const result = runMigrate(args, homeEnv);
+			expect(result).toEqual({
+				exitCode: 1,
+				stdout: "",
+				stderr: "airport-server migrate: server already running for this home\n",
+			});
+		}
+		expect(fs.existsSync(path.join(runningHome, "other.db"))).toBe(false);
+		expect(snapshotTree(copyDir)).toEqual(beforeCopy);
+		expect(await api(url, "/api/v1/towers", "GET", bearer(humanToken))).toEqual({ status: 200, body: { towers: [] } });
+	});
+
+	test.each([
+		["default --to with airport.db", "airport.db", undefined, "destination already exists"],
+		["default --to with airport.db-wal", "airport.db-wal", undefined, "unsafe destination: destination database-wal sidecar exists"],
+		["default --to with airport.db-shm", "airport.db-shm", undefined, "unsafe destination: destination database-shm sidecar exists"],
+		["default --to with airport.db-journal", "airport.db-journal", undefined, "unsafe destination: destination database-journal sidecar exists"],
+		["explicit --to other.db with airport.db", "airport.db", "other.db", "unsafe destination: server home already has airport.db"],
+		["explicit --to other.db with airport.db-wal", "airport.db-wal", "other.db", "unsafe destination: server home database-wal sidecar exists"],
+		["explicit --to sub/other.db with airport.db", "airport.db", "sub/other.db", "unsafe destination: server home already has airport.db"],
+	])("migrate into a server home that already has a database or sidecar refuses without leaving a lock (%s)", (_label, existing, explicitName, expected) => {
+		const { root, copyDir, env } = importFixture("sample");
+		const existingHome = path.join(root, "existing-home");
+		fs.mkdirSync(existingHome, { mode: 0o700 });
+		if (explicitName?.includes("/")) fs.mkdirSync(path.join(existingHome, path.dirname(explicitName)), { mode: 0o700 });
+		fs.writeFileSync(path.join(existingHome, existing), "existing");
+		const beforeHome = snapshotTree(existingHome);
+		const beforeCopy = snapshotTree(copyDir);
+		const args = explicitName ? ["--from", copyDir, "--to", path.join(existingHome, explicitName)] : ["--from", copyDir];
+
+		const result = runMigrate(args, { ...env, AIRPORT_SERVER_HOME: existingHome });
+		expect(result).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: `airport-server migrate: ${expected}\n`,
+		});
+		expect(snapshotTree(existingHome)).toEqual(beforeHome);
+		expect(snapshotTree(copyDir)).toEqual(beforeCopy);
+	});
+
+	test("a failed migrate into an empty server home removes the lock file it created", () => {
+		const { root, copyDir, env } = importFixture("claims");
+		const emptyHome = path.join(root, "empty-home");
+		fs.mkdirSync(emptyHome, { mode: 0o700 });
+
+		const result = runMigrate(["--from", copyDir], { ...env, AIRPORT_SERVER_HOME: emptyHome });
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("claimed tickets must be drained before migration:");
+		expect(fs.readdirSync(emptyHome)).toEqual([]);
+	});
+
+	test("migrate without --to refuses when no home environment variable is set", () => {
+		const { copyDir } = importFixture();
+		expect(runMigrate(["--from", copyDir], {})).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: "airport-server migrate: AIRPORT_SERVER_HOME, XDG_STATE_HOME, or HOME must be set\n",
+		});
 	});
 });
