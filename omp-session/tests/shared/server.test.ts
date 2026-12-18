@@ -151,7 +151,7 @@ describe("omp-session server mode", () => {
 	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: BRAVO.key, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
 		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
-		expect(await flight.run("report", REPORT)).toEqual(refused("the airport server refused this action"));
+		expect(await flight.run("report", REPORT)).toEqual(refused("cannot list tickets for another place"));
 		expect(flight.ghCalls()).toEqual([]);
 	});
 
@@ -636,28 +636,56 @@ describe("omp-session server mode", () => {
 		expect(afterDone.text).toContain("| all green");
 	});
 
-	test("single-ticket and multi-ticket server refusals use fixed words and report earlier successes on partial failure", async () => {
+	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const flight = await boot(FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const otherFlight = await boot(
+			{ ...FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
+			{ server: { running: controller.server!.running } },
+		);
 
 		await controller.run("ticket", { op: "file", title: "One", text: "a" });
 		await controller.run("ticket", { op: "file", title: "Two", text: "b" });
+		await controller.run("ticket", { op: "file", title: "Child of one", text: "c", parent: 1 });
+		const bravo = await controller.server!.admin.tickets.create({
+			place_key: BRAVO.key,
+			place_label: BRAVO.label,
+			title: "Bravo ticket",
+			body: "elsewhere",
+		});
 
-		// Single-ticket conflict maps to fixed words (no raw server message).
-		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("the airport server reported a conflict"));
-		// First ticket failing in a batch has no succeeded suffix.
+		// Close with open children names the open child.
+		expect(await controller.run("ticket", { op: "close", ticket: 1, as: "completed" })).toEqual(
+			refused("ticket #1 has open tickets under it: #3"),
+		);
+
+		// Pilot write on another place's ticket says so.
+		expect(await flight.run("ticket", { op: "block", ticket: bravo.id, text: "blocked" })).toEqual(
+			refused("ticket belongs to another place"),
+		);
+
+		// Claim of a new ticket says why; first ticket failing in a batch has no succeeded suffix (404 stays fixed words).
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("ticket #1 is new; promote to ready first"));
 		expect(await controller.run("ticket", { op: "ready", tickets: [999, 1] })).toEqual(refused("not found on the airport server"));
 
-		const partialReady = await controller.run("ticket", { op: "ready", tickets: [1, 999] });
-		expect(partialReady).toEqual(refused("not found on the airport server (succeeded: #1; failed at #999)"));
+		// Partial ready failure keeps fixed 404 wording + succeeded list.
+		expect(await controller.run("ticket", { op: "ready", tickets: [1, 999] })).toEqual(
+			refused("not found on the airport server (succeeded: #1; failed at #999)"),
+		);
 
+		// Claim of a held ticket names the holder.
 		await controller.run("ticket", { op: "ready", ticket: 2 });
-		await flight.run("ticket", { op: "claim", ticket: 1 });
-		// Ticket #2 is ready, not claimed, so done succeeds on #1 and fails on #2 with a conflict.
-		const partialDone = await flight.run("ticket", { op: "done", tickets: [1, 2], text: "finished" });
-		expect(partialDone).toEqual(refused("the airport server reported a conflict (succeeded: #1; failed at #2)"));
+		expect(await otherFlight.run("ticket", { op: "claim", ticket: 2 })).toEqual({ text: "claimed #2" });
+		expect(await flight.run("ticket", { op: "claim", ticket: 2 })).toEqual(refused(`ticket #2 is held by ${SPACE}/b@t9`));
 
-		const partialUnder = await controller.run("ticket", { op: "under", tickets: [2, 999], parent: 1 });
-		expect(partialUnder).toEqual(refused("not found on the airport server (succeeded: #2; failed at #999)"));
+		// Partial done failure keeps both the server's refusal reason and what succeeded.
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "done", tickets: [1, 2], text: "finished" })).toEqual(
+			refused(`ticket #2 is held by ${SPACE}/b@t9 (succeeded: #1; failed at #2)`),
+		);
+
+		expect(await controller.run("ticket", { op: "under", tickets: [2, 999], parent: 1 })).toEqual(
+			refused("not found on the airport server (succeeded: #2; failed at #999)"),
+		);
 	});
 });
