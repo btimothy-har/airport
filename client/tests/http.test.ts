@@ -103,9 +103,10 @@ describe("http client", () => {
 	});
 
 	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
-		const home = mkHome();
-		const srv = await startServer(home);
-		const client = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const client = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => Response.json({ error: "not_implemented", message: "not implemented in this stage" }, { status: 501 }),
+		});
 
 		let caught: unknown;
 		try {

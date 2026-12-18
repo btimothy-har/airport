@@ -97,7 +97,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(agents::towers::routes::routes())
         .merge(agents::flights::routes::routes())
         .merge(agents::sessions::routes::routes())
-        .merge(tickets::routes::stub_routes())
+        .merge(tickets::routes::routes())
         .merge(message_board::routes::routes())
         .merge(scratchpad::routes::routes())
         .merge(plans::routes::routes())

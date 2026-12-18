@@ -434,20 +434,6 @@ describe("airport HTTP server", () => {
 			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
 			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
 			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
-			// Tickets & Labels
-			["GET", "/api/v1/tickets"],
-			["POST", "/api/v1/tickets"],
-			["POST", "/api/v1/tickets/release-all"],
-			["GET", "/api/v1/tickets/places"],
-			["GET", "/api/v1/tickets/1"],
-			["POST", "/api/v1/tickets/1/updates"],
-			["PATCH", "/api/v1/tickets/1/metadata"],
-			["PUT", "/api/v1/tickets/1/assignment"],
-			["DELETE", "/api/v1/tickets/1/assignment"],
-			["GET", "/api/v1/labels"],
-			["PATCH", "/api/v1/labels/bug"],
-
-
 		];
 		for (const [method, route] of routes) {
 			const res = await fetch(`${url}${route}`, { method });
