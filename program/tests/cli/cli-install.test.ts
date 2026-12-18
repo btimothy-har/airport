@@ -270,6 +270,23 @@ describe("airport install, upgrade and version", () => {
 		}
 	});
 
+	test("server-agent on and off are refused inside a controller or flight session while status stays allowed", async () => {
+		for (const role of ["controller", "flight"]) {
+			for (const action of ["on", "off"]) {
+				const h = harness(() => ({ code: 0 }));
+				h.io.env.AIRPORT_ROLE = role;
+				expect(await main(["server-agent", action], h.io)).toBe(1);
+				expect(h.err).toEqual(["airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session"]);
+			}
+			const status = harness(() => ({ code: 1 }));
+			status.io.env.AIRPORT_ROLE = role;
+			status.io.env.AIRPORT_SERVER_AGENT_LABEL = "only-one-override";
+			expect(await main(["server-agent", "status"], status.io)).toBe(1);
+			// Reached serverAgent() rather than the session guard (refuses either off-macOS or partial overrides).
+			expect(status.err[0]).not.toContain("not in a controller's or flight's session");
+		}
+	});
+
 	test("run from a checkout, with no build of its own, install is the build dev at the commit git names for the product's folder, or unknown when git fails", async () => {
 		const cases: [Reply, string, string][] = [
 			[{ stdout: "abcdef0123456789abcdef\n" }, "dev (abcdef0)", "dev abcdef0123456789abcdef\n"],

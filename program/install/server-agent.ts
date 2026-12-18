@@ -8,14 +8,33 @@ import { AirportError } from "../../core/store/store.ts";
 export const DEFAULT_AGENT_LABEL = "com.btimothy-har.airport.server";
 export const AGENT_LABEL_ENV = "AIRPORT_SERVER_AGENT_LABEL";
 export const AGENT_DIR_ENV = "AIRPORT_SERVER_AGENT_DIR";
+export const AGENT_LAUNCHCTL_ENV = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
+
+const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const BOOTOUT_WAIT_ATTEMPTS = 20;
+const BOOTOUT_WAIT_MS = 100;
 
 type ServerAgentAction = "on" | "off" | "status";
 
+function resolveAgentConfig(env: NodeJS.ProcessEnv, userHome: string): { label: string; agentDir: string; plistPath: string; launchctl: string } {
+	const rawLabel = env[AGENT_LABEL_ENV]?.trim();
+	const rawDir = env[AGENT_DIR_ENV]?.trim();
+	const rawLaunchctl = env[AGENT_LAUNCHCTL_ENV]?.trim();
+	const overrideCount = [rawLabel, rawDir, rawLaunchctl].filter(Boolean).length;
+	if (overrideCount > 0 && overrideCount < 3) {
+		throw new AirportError(`airport server-agent: ${AGENT_LABEL_ENV}, ${AGENT_DIR_ENV}, and ${AGENT_LAUNCHCTL_ENV} must all be set together`);
+	}
+	const label = rawLabel || DEFAULT_AGENT_LABEL;
+	if (!LABEL_PATTERN.test(label)) {
+		throw new AirportError(`airport server-agent: invalid label ${label}: use letters, digits, dots, underscores or hyphens starting with a letter or digit`);
+	}
+	const agentDir = path.resolve(rawDir || path.join(userHome, "Library", "LaunchAgents"));
+	return { label, agentDir, plistPath: path.join(agentDir, `${label}.plist`), launchctl: rawLaunchctl || "launchctl" };
+}
+
 /** Path of the launchd agent plist for `env` and `userHome`. */
 export function agentPlistPath(env: NodeJS.ProcessEnv, userHome: string): string {
-	const label = env[AGENT_LABEL_ENV]?.trim() || DEFAULT_AGENT_LABEL;
-	const agentDir = path.resolve(env[AGENT_DIR_ENV]?.trim() || path.join(userHome, "Library", "LaunchAgents"));
-	return path.join(agentDir, `${label}.plist`);
+	return resolveAgentConfig(env, userHome).plistPath;
 }
 
 const escapeXml = (value: string): string =>
@@ -61,15 +80,13 @@ function renderAgentPlist(opts: { label: string; binary: string; serverHome: str
 /** Manages the per-user macOS launchd agent for the laid `airport-server` binary (`on`, `off`, or `status`). */
 export async function serverAgent(
 	action: ServerAgentAction,
-	opts: { install: string; userHome: string; env: NodeJS.ProcessEnv; run: Run; platform?: NodeJS.Platform; uid?: number },
+	opts: { install: string; userHome: string; env: NodeJS.ProcessEnv; run: Run; sleep?: (ms: number) => Promise<void>; platform?: NodeJS.Platform; uid?: number },
 ): Promise<string> {
 	if ((opts.platform ?? process.platform) !== "darwin") {
 		throw new AirportError("airport server-agent: only supported on macOS");
 	}
 	const uid = opts.uid ?? (process.getuid as () => number)();
-	const label = opts.env[AGENT_LABEL_ENV]?.trim() || DEFAULT_AGENT_LABEL;
-	const agentDir = path.resolve(opts.env[AGENT_DIR_ENV]?.trim() || path.join(opts.userHome, "Library", "LaunchAgents"));
-	const plistPath = path.join(agentDir, `${label}.plist`);
+	const { label, agentDir, plistPath, launchctl } = resolveAgentConfig(opts.env, opts.userHome);
 	const domain = `gui/${uid}`;
 	const service = `${domain}/${label}`;
 	const serverBin = path.join(opts.install, "bin", "airport-server");
@@ -80,6 +97,13 @@ export async function serverAgent(
 		if (!fs.statSync(serverBin, { throwIfNoEntry: false })?.isFile()) {
 			throw new AirportError(`airport server-agent: server binary not installed at ${serverBin}: install with SERVER=1 first`);
 		}
+		const loadedBefore = (await opts.run([launchctl, "print", service])).code === 0;
+		if (!loadedBefore) {
+			const existing = await opts.run([serverBin, "status"], { env: { [SERVER_HOME_ENV]: resolvedServerHome } });
+			if (existing.code === 0) {
+				throw new AirportError(`airport server-agent: a server is already running for ${resolvedServerHome} (${existing.stdout.trim()}) outside launchd: stop it first`);
+			}
+		}
 		fs.mkdirSync(agentDir, { recursive: true });
 		fs.mkdirSync(resolvedServerHome, { recursive: true, mode: 0o700 });
 		const plistEnv: Record<string, string> = { [SERVER_HOME_ENV]: resolvedServerHome };
@@ -88,25 +112,44 @@ export async function serverAgent(
 		const plist = renderAgentPlist({ label, binary: serverBin, serverHome: resolvedServerHome, env: plistEnv });
 		replace(plistPath, plist);
 		fs.chmodSync(plistPath, 0o644);
-		// Unload any prior instance so re-running `on` reloads the updated plist cleanly.
-		await opts.run(["launchctl", "bootout", service]);
-		const loaded = await opts.run(["launchctl", "bootstrap", domain, plistPath]);
+		if (loadedBefore) {
+			await opts.run([launchctl, "bootout", service]);
+			const sleep = opts.sleep ?? Bun.sleep;
+			let gone = false;
+			for (let attempt = 0; attempt < BOOTOUT_WAIT_ATTEMPTS; attempt++) {
+				if ((await opts.run([launchctl, "print", service])).code !== 0) {
+					gone = true;
+					break;
+				}
+				await sleep(BOOTOUT_WAIT_MS);
+			}
+			if (!gone) {
+				throw new AirportError(`airport server-agent: ${label} did not unload after bootout; plist kept at ${plistPath} and the agent is off`);
+			}
+		}
+		const loaded = await opts.run([launchctl, "bootstrap", domain, plistPath]);
 		if (loaded.code !== 0) {
-			fs.rmSync(plistPath, { force: true });
 			const detail = (loaded.stderr || loaded.stdout).trim() || `exit ${loaded.code}`;
-			throw new AirportError(`airport server-agent: launchctl bootstrap failed: ${detail}`);
+			throw new AirportError(`airport server-agent: launchctl bootstrap failed (${detail}); plist kept at ${plistPath} and the agent is off`);
 		}
 		return `Server agent on: ${label} (${plistPath}).`;
 	}
 
 	if (action === "off") {
-		await opts.run(["launchctl", "bootout", service]);
+		const out = await opts.run([launchctl, "bootout", service]);
+		if (out.code !== 0) {
+			const detail = (out.stderr || out.stdout).trim();
+			const notLoaded = out.code === 3 || out.code === 113 || /could not find service|no such process|not loaded/i.test(detail);
+			if (!notLoaded) {
+				throw new AirportError(`airport server-agent: launchctl bootout failed: ${detail || `exit ${out.code}`}`);
+			}
+		}
 		fs.rmSync(plistPath, { force: true });
 		return `Server agent off: ${label}.`;
 	}
 
 	const plistState = fs.existsSync(plistPath) ? `installed (${plistPath})` : `absent (${plistPath})`;
-	const printed = await opts.run(["launchctl", "print", service]);
+	const printed = await opts.run([launchctl, "print", service]);
 	const agentState = printed.code === 0 ? "loaded" : "not loaded";
 	let serverState: string;
 	if (fs.statSync(serverBin, { throwIfNoEntry: false })?.isFile()) {

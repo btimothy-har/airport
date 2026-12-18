@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Run } from "../../../core/host/run.ts";
 import { AirportError } from "../../../core/store/store.ts";
-import { AGENT_DIR_ENV, AGENT_LABEL_ENV, DEFAULT_AGENT_LABEL, serverAgent } from "../../install/server-agent.ts";
+import { AGENT_DIR_ENV, AGENT_LABEL_ENV, AGENT_LAUNCHCTL_ENV, DEFAULT_AGENT_LABEL, serverAgent } from "../../install/server-agent.ts";
 
 const tempDirs: string[] = [];
 
@@ -12,7 +12,7 @@ afterAll(() => {
 	for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function sandbox(withBinary = true): { root: string; install: string; userHome: string; serverHome: string; agentDir: string; binary: string } {
+function sandbox(withBinary = true) {
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-agent-")));
 	tempDirs.push(root);
 	const install = path.join(root, "airport");
@@ -25,40 +25,47 @@ function sandbox(withBinary = true): { root: string; install: string; userHome: 
 		fs.mkdirSync(path.dirname(binary), { recursive: true });
 		fs.writeFileSync(binary, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	}
-	return { root, install, userHome, serverHome, agentDir, binary };
+	const overrides = (label = "com.example.airport.test") => ({
+		[AGENT_LABEL_ENV]: label,
+		[AGENT_DIR_ENV]: agentDir,
+		[AGENT_LAUNCHCTL_ENV]: "/stub/launchctl",
+	});
+	return { root, install, userHome, serverHome, agentDir, binary, overrides };
 }
 
+const noSleep = async (): Promise<void> => {};
+
 describe("server-agent", () => {
-	test("on writes the launchd plist, runs launchctl bootout and bootstrap, and is idempotent", async () => {
+	test("on writes plist, runs overridden launchctl, waits for bootout before bootstrap on reload, and updates plist", async () => {
 		const box = sandbox();
-		const calls: { cmd: string[]; env?: Record<string, string> }[] = [];
-		const run: Run = async (cmd, options) => {
-			calls.push({ cmd, env: options?.env });
-			if (cmd[0] === "launchctl" && cmd[1] === "bootout") return { code: calls.length === 1 ? 3 : 0, stdout: "", stderr: "" };
-			if (cmd[0] === "launchctl" && cmd[1] === "bootstrap") return { code: 0, stdout: "", stderr: "" };
+		const calls: string[][] = [];
+		let printReplies = [113, 0, 0, 113];
+		const run: Run = async cmd => {
+			calls.push(cmd);
+			if (cmd[0] === "/stub/launchctl" && cmd[1] === "print") return { code: printReplies.shift() ?? 113, stdout: "", stderr: "" };
+			if (cmd[0] === "/stub/launchctl" && (cmd[1] === "bootout" || cmd[1] === "bootstrap")) return { code: 0, stdout: "", stderr: "" };
+			if (cmd[0] === box.binary && cmd[1] === "status") return { code: 1, stdout: "", stderr: "not running\n" };
 			throw new Error(`unexpected command: ${cmd.join(" ")}`);
 		};
-		const env = {
-			AIRPORT_SERVER_HOME: box.serverHome,
-			[AGENT_LABEL_ENV]: "com.example.airport.test",
-			[AGENT_DIR_ENV]: box.agentDir,
-			AIRPORT_BIND: "127.0.0.1:0",
-		};
+		const env = { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides(), AIRPORT_BIND: "127.0.0.1:0" };
 		const plistPath = path.join(box.agentDir, "com.example.airport.test.plist");
 
-		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, platform: "darwin", uid: 501 })).toBe(
+		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, sleep: noSleep, platform: "darwin", uid: 501 })).toBe(
 			`Server agent on: com.example.airport.test (${plistPath}).`,
 		);
-		const updatedEnv = { ...env, AIRPORT_BIND: "127.0.0.1:7421" };
-		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env: updatedEnv, run, platform: "darwin", uid: 501 })).toBe(
-			`Server agent on: com.example.airport.test (${plistPath}).`,
-		);
+		expect(
+			await serverAgent("on", { install: box.install, userHome: box.userHome, env: { ...env, AIRPORT_BIND: "127.0.0.1:7421" }, run, sleep: noSleep, platform: "darwin", uid: 501 }),
+		).toBe(`Server agent on: com.example.airport.test (${plistPath}).`);
 
-		expect(calls.map(c => c.cmd)).toEqual([
-			["launchctl", "bootout", "gui/501/com.example.airport.test"],
-			["launchctl", "bootstrap", "gui/501", plistPath],
-			["launchctl", "bootout", "gui/501/com.example.airport.test"],
-			["launchctl", "bootstrap", "gui/501", plistPath],
+		expect(calls).toEqual([
+			["/stub/launchctl", "print", "gui/501/com.example.airport.test"],
+			[box.binary, "status"],
+			["/stub/launchctl", "bootstrap", "gui/501", plistPath],
+			["/stub/launchctl", "print", "gui/501/com.example.airport.test"],
+			["/stub/launchctl", "bootout", "gui/501/com.example.airport.test"],
+			["/stub/launchctl", "print", "gui/501/com.example.airport.test"],
+			["/stub/launchctl", "print", "gui/501/com.example.airport.test"],
+			["/stub/launchctl", "bootstrap", "gui/501", plistPath],
 		]);
 		const logPath = path.join(box.serverHome, "server.log");
 		expect(fs.readFileSync(plistPath, "utf8")).toBe(
@@ -100,10 +107,10 @@ describe("server-agent", () => {
 
 	test("on uses default LaunchAgents folder and HOME server home when overrides are absent, and pins to AIRPORT_SERVER_URL_FILE when set", async () => {
 		const box = sandbox();
-		const run: Run = async () => ({ code: 0, stdout: "", stderr: "" });
+		const run: Run = async cmd => (cmd[1] === "print" || cmd[1] === "status" ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: "", stderr: "" });
 		const defaultPlist = path.join(box.userHome, "Library", "LaunchAgents", `${DEFAULT_AGENT_LABEL}.plist`);
 		const defaultSrvHome = path.join(box.userHome, ".local", "state", "airport-server");
-		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env: { HOME: box.userHome }, run, platform: "darwin", uid: 501 })).toBe(
+		expect(await serverAgent("on", { install: box.install, userHome: box.userHome, env: { HOME: box.userHome }, run, sleep: noSleep, platform: "darwin", uid: 501 })).toBe(
 			`Server agent on: ${DEFAULT_AGENT_LABEL} (${defaultPlist}).`,
 		);
 		expect(fs.readFileSync(defaultPlist, "utf8")).toContain(`<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>${defaultSrvHome}</string>`);
@@ -114,68 +121,121 @@ describe("server-agent", () => {
 			userHome: box.userHome,
 			env: { HOME: box.userHome, XDG_STATE_HOME: path.join(box.root, "other-xdg"), AIRPORT_SERVER_URL_FILE: path.join(pinnedHome, "server.url") },
 			run,
+			sleep: noSleep,
 			platform: "darwin",
 			uid: 501,
 		});
 		expect(fs.readFileSync(defaultPlist, "utf8")).toContain(`<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>${pinnedHome}</string>`);
 	});
 
-	test("on XML-escapes special characters in label and paths", async () => {
+	test("on XML-escapes special characters in paths", async () => {
 		const box = sandbox();
 		const weirdHome = path.join(box.root, "srv&<home>");
-		const run: Run = async () => ({ code: 0, stdout: "", stderr: "" });
-		const env = {
-			AIRPORT_SERVER_HOME: weirdHome,
-			[AGENT_LABEL_ENV]: "com.example.a&b",
-			[AGENT_DIR_ENV]: box.agentDir,
-		};
-		await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, platform: "darwin", uid: 501 });
-		const plist = fs.readFileSync(path.join(box.agentDir, "com.example.a&b.plist"), "utf8");
-		expect(plist).toContain("<string>com.example.a&amp;b</string>");
+		const run: Run = async cmd => (cmd[1] === "print" || cmd[1] === "status" ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: "", stderr: "" });
+		const env = { AIRPORT_SERVER_HOME: weirdHome, ...box.overrides("com.example.a_b-1") };
+		await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, sleep: noSleep, platform: "darwin", uid: 501 });
+		const plist = fs.readFileSync(path.join(box.agentDir, "com.example.a_b-1.plist"), "utf8");
 		expect(plist).toContain(`<string>${path.join(box.root, "srv&amp;&lt;home&gt;")}</string>`);
 	});
 
-	test("on refuses when the server binary is missing or launchctl bootstrap fails", async () => {
-		const missing = sandbox(false);
+	test.each([
+		["only label", { [AGENT_LABEL_ENV]: "com.example.a" }],
+		["only dir", { [AGENT_DIR_ENV]: "/tmp/agents" }],
+		["only launchctl", { [AGENT_LAUNCHCTL_ENV]: "/stub/launchctl" }],
+		["label and dir", { [AGENT_LABEL_ENV]: "com.example.a", [AGENT_DIR_ENV]: "/tmp/agents" }],
+		["dir and launchctl", { [AGENT_DIR_ENV]: "/tmp/agents", [AGENT_LAUNCHCTL_ENV]: "/stub/launchctl" }],
+	])("refuses partial override set (%s) with one line and runs nothing", async (_name, partial) => {
+		const box = sandbox();
 		const calls: string[][] = [];
 		const run: Run = async cmd => {
 			calls.push(cmd);
-			return { code: 1, stdout: "", stderr: "bootstrap refused" };
+			return { code: 0, stdout: "", stderr: "" };
 		};
-		const env = { AIRPORT_SERVER_HOME: missing.serverHome, [AGENT_DIR_ENV]: missing.agentDir };
-		await expect(serverAgent("on", { install: missing.install, userHome: missing.userHome, env, run, platform: "darwin", uid: 501 })).rejects.toThrow(
-			`airport server-agent: server binary not installed at ${missing.binary}: install with SERVER=1 first`,
+		await expect(serverAgent("status", { install: box.install, userHome: box.userHome, env: partial, run, platform: "darwin", uid: 501 })).rejects.toThrow(
+			`airport server-agent: ${AGENT_LABEL_ENV}, ${AGENT_DIR_ENV}, and ${AGENT_LAUNCHCTL_ENV} must all be set together`,
 		);
 		expect(calls).toEqual([]);
-		expect(fs.existsSync(missing.agentDir)).toBe(false);
-
-		const present = sandbox(true);
-		const failedPlist = path.join(present.agentDir, `${DEFAULT_AGENT_LABEL}.plist`);
-		await expect(
-			serverAgent("on", { install: present.install, userHome: present.userHome, env: { AIRPORT_SERVER_HOME: present.serverHome, [AGENT_DIR_ENV]: present.agentDir }, run, platform: "darwin", uid: 501 }),
-		).rejects.toThrow("airport server-agent: launchctl bootstrap failed: bootstrap refused");
-		expect(fs.existsSync(failedPlist)).toBe(false);
 	});
 
-	test("off unloads and removes the plist and is idempotent when already absent", async () => {
+	test.each(["../evil", "-bad", ".bad", "a/b", "a b", "com.a&b"])("refuses invalid label %s before running any command", async badLabel => {
 		const box = sandbox();
-		const plistPath = path.join(box.agentDir, `${DEFAULT_AGENT_LABEL}.plist`);
-		fs.mkdirSync(box.agentDir, { recursive: true });
-		fs.writeFileSync(plistPath, "<plist/>");
 		const calls: string[][] = [];
 		const run: Run = async cmd => {
 			calls.push(cmd);
-			return { code: calls.length === 1 ? 0 : 3, stdout: "", stderr: "" };
+			return { code: 0, stdout: "", stderr: "" };
 		};
-		const env = { AIRPORT_SERVER_HOME: box.serverHome, [AGENT_DIR_ENV]: box.agentDir };
+		await expect(serverAgent("status", { install: box.install, userHome: box.userHome, env: box.overrides(badLabel), run, platform: "darwin", uid: 501 })).rejects.toThrow(
+			`airport server-agent: invalid label ${badLabel}`,
+		);
+		expect(calls).toEqual([]);
+	});
 
-		expect(await serverAgent("off", { install: box.install, userHome: box.userHome, env, run, platform: "darwin", uid: 501 })).toBe(`Server agent off: ${DEFAULT_AGENT_LABEL}.`);
+	test("on refuses when an external server already answers for the home, and writes nothing", async () => {
+		const box = sandbox();
+		const run: Run = async cmd => {
+			if (cmd[1] === "print") return { code: 113, stdout: "", stderr: "" };
+			if (cmd[0] === box.binary && cmd[1] === "status") return { code: 0, stdout: "http://127.0.0.1:7420\n", stderr: "" };
+			throw new Error(`unexpected command: ${cmd.join(" ")}`);
+		};
+		await expect(
+			serverAgent("on", { install: box.install, userHome: box.userHome, env: { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides() }, run, sleep: noSleep, platform: "darwin", uid: 501 }),
+		).rejects.toThrow(`airport server-agent: a server is already running for ${box.serverHome} (http://127.0.0.1:7420) outside launchd: stop it first`);
+		expect(fs.existsSync(box.agentDir)).toBe(false);
+	});
+
+	test("on refuses missing binary, bootout timeout, and bootstrap failure, keeping plist and saying the agent is off on final failure", async () => {
+		const missing = sandbox(false);
+		const calls: string[][] = [];
+		const noRun: Run = async cmd => {
+			calls.push(cmd);
+			return { code: 0, stdout: "", stderr: "" };
+		};
+		await expect(
+			serverAgent("on", { install: missing.install, userHome: missing.userHome, env: { AIRPORT_SERVER_HOME: missing.serverHome, ...missing.overrides() }, run: noRun, sleep: noSleep, platform: "darwin", uid: 501 }),
+		).rejects.toThrow(`airport server-agent: server binary not installed at ${missing.binary}: install with SERVER=1 first`);
+		expect(calls).toEqual([]);
+
+		const bootFail = sandbox(true);
+		const failPlist = path.join(bootFail.agentDir, "com.example.airport.test.plist");
+		const failRun: Run = async cmd => {
+			if (cmd[1] === "print" || cmd[1] === "status") return { code: 1, stdout: "", stderr: "" };
+			if (cmd[1] === "bootstrap") return { code: 5, stdout: "", stderr: "bootstrap refused" };
+			return { code: 0, stdout: "", stderr: "" };
+		};
+		await expect(
+			serverAgent("on", { install: bootFail.install, userHome: bootFail.userHome, env: { AIRPORT_SERVER_HOME: bootFail.serverHome, ...bootFail.overrides() }, run: failRun, sleep: noSleep, platform: "darwin", uid: 501 }),
+		).rejects.toThrow(`airport server-agent: launchctl bootstrap failed (bootstrap refused); plist kept at ${failPlist} and the agent is off`);
+		expect(fs.existsSync(failPlist)).toBe(true);
+
+		const stuck = sandbox(true);
+		const stuckPlist = path.join(stuck.agentDir, "com.example.airport.test.plist");
+		const stuckRun: Run = async () => ({ code: 0, stdout: "", stderr: "" });
+		await expect(
+			serverAgent("on", { install: stuck.install, userHome: stuck.userHome, env: { AIRPORT_SERVER_HOME: stuck.serverHome, ...stuck.overrides() }, run: stuckRun, sleep: noSleep, platform: "darwin", uid: 501 }),
+		).rejects.toThrow(`airport server-agent: com.example.airport.test did not unload after bootout; plist kept at ${stuckPlist} and the agent is off`);
+		expect(fs.existsSync(stuckPlist)).toBe(true);
+	});
+
+	test("off removes plist on success or not-loaded, and keeps plist with launchctl output on other failures", async () => {
+		const box = sandbox();
+		const plistPath = path.join(box.agentDir, "com.example.airport.test.plist");
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(plistPath, "<plist/>");
+		const env = { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides() };
+
+		await expect(
+			serverAgent("off", { install: box.install, userHome: box.userHome, env, run: async () => ({ code: 1, stdout: "", stderr: "permission denied" }), platform: "darwin", uid: 501 }),
+		).rejects.toThrow("airport server-agent: launchctl bootout failed: permission denied");
+		expect(fs.existsSync(plistPath)).toBe(true);
+
+		const calls: string[][] = [];
+		const okRun: Run = async cmd => {
+			calls.push(cmd);
+			return { code: calls.length === 1 ? 0 : 113, stdout: "", stderr: calls.length === 1 ? "" : "Could not find service" };
+		};
+		expect(await serverAgent("off", { install: box.install, userHome: box.userHome, env, run: okRun, platform: "darwin", uid: 501 })).toBe("Server agent off: com.example.airport.test.");
 		expect(fs.existsSync(plistPath)).toBe(false);
-		expect(await serverAgent("off", { install: box.install, userHome: box.userHome, env, run, platform: "darwin", uid: 501 })).toBe(`Server agent off: ${DEFAULT_AGENT_LABEL}.`);
-		expect(calls).toEqual([
-			["launchctl", "bootout", `gui/501/${DEFAULT_AGENT_LABEL}`],
-			["launchctl", "bootout", `gui/501/${DEFAULT_AGENT_LABEL}`],
-		]);
+		expect(await serverAgent("off", { install: box.install, userHome: box.userHome, env, run: okRun, platform: "darwin", uid: 501 })).toBe("Server agent off: com.example.airport.test.");
 	});
 
 	test("status reports plist, launchctl print, and airport-server status for up, down, and missing binary", async () => {
@@ -183,10 +243,10 @@ describe("server-agent", () => {
 		const plistPath = path.join(box.agentDir, "custom.label.plist");
 		fs.mkdirSync(box.agentDir, { recursive: true });
 		fs.writeFileSync(plistPath, "<plist/>");
-		const env = { AIRPORT_SERVER_HOME: box.serverHome, [AGENT_LABEL_ENV]: "custom.label", [AGENT_DIR_ENV]: box.agentDir };
+		const env = { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides("custom.label") };
 
 		const upRun: Run = async (cmd, options) => {
-			if (cmd[0] === "launchctl" && cmd[1] === "print") return { code: 0, stdout: "state = running\n", stderr: "" };
+			if (cmd[0] === "/stub/launchctl" && cmd[1] === "print") return { code: 0, stdout: "state = running\n", stderr: "" };
 			if (cmd[0] === box.binary && cmd[1] === "status") {
 				expect(options?.env?.AIRPORT_SERVER_HOME).toBe(box.serverHome);
 				return { code: 0, stdout: "http://127.0.0.1:7420\n", stderr: "" };
@@ -194,17 +254,17 @@ describe("server-agent", () => {
 			throw new Error(`unexpected command: ${cmd.join(" ")}`);
 		};
 		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: upRun, platform: "darwin", uid: 501 })).toBe(
-			[`label: custom.label`, `plist: installed (${plistPath})`, "agent: loaded", "server: up (http://127.0.0.1:7420)"].join("\n"),
+			["label: custom.label", `plist: installed (${plistPath})`, "agent: loaded", "server: up (http://127.0.0.1:7420)"].join("\n"),
 		);
 
 		fs.rmSync(plistPath);
 		const downRun: Run = async cmd => {
-			if (cmd[0] === "launchctl") return { code: 113, stdout: "", stderr: "not found" };
+			if (cmd[0] === "/stub/launchctl") return { code: 113, stdout: "", stderr: "not found" };
 			if (cmd[0] === box.binary && cmd[1] === "status") return { code: 1, stdout: "", stderr: "server is not running\n" };
 			throw new Error(`unexpected command: ${cmd.join(" ")}`);
 		};
 		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: downRun, platform: "darwin", uid: 501 })).toBe(
-			[`label: custom.label`, `plist: absent (${plistPath})`, "agent: not loaded", "server: down (server is not running)"].join("\n"),
+			["label: custom.label", `plist: absent (${plistPath})`, "agent: not loaded", "server: down (server is not running)"].join("\n"),
 		);
 
 		const noBin = sandbox(false);
@@ -212,7 +272,7 @@ describe("server-agent", () => {
 			await serverAgent("status", {
 				install: noBin.install,
 				userHome: noBin.userHome,
-				env: { AIRPORT_SERVER_HOME: noBin.serverHome, [AGENT_DIR_ENV]: noBin.agentDir },
+				env: { AIRPORT_SERVER_HOME: noBin.serverHome, ...noBin.overrides(DEFAULT_AGENT_LABEL) },
 				run: async () => ({ code: 113, stdout: "", stderr: "" }),
 				platform: "darwin",
 				uid: 501,
@@ -227,7 +287,7 @@ describe("server-agent", () => {
 			calls.push(cmd);
 			return { code: 0, stdout: "", stderr: "" };
 		};
-		const err = await serverAgent(action, { install: box.install, userHome: box.userHome, env: { [AGENT_DIR_ENV]: box.agentDir }, run, platform: "linux", uid: 1000 }).catch((e: unknown) => e);
+		const err = await serverAgent(action, { install: box.install, userHome: box.userHome, env: box.overrides(), run, platform: "linux", uid: 1000 }).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(AirportError);
 		expect((err as AirportError).message).toBe("airport server-agent: only supported on macOS");
 		expect(calls).toEqual([]);

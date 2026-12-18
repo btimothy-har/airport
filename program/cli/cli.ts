@@ -158,7 +158,10 @@ export async function main(
 			if ((action !== "on" && action !== "off" && action !== "status") || argv.length !== 2) {
 				throw new AirportError("server-agent needs on | off | status");
 			}
-			io.out(await serverAgent(action, { install: io.install, userHome: io.userHome, env: io.env, run: io.run }));
+			if ((action === "on" || action === "off") && io.env.AIRPORT_ROLE) {
+				throw new AirportError("airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session");
+			}
+			io.out(await serverAgent(action, { install: io.install, userHome: io.userHome, env: io.env, run: io.run, sleep: io.sleep }));
 		} else if (command === "park") {
 			io.out(await park(ctx));
 		} else if (command === "version") {

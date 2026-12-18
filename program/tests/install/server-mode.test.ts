@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { Run } from "../../../core/host/run.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 import { install } from "../../install/install.ts";
-import { AGENT_DIR_ENV, AGENT_LABEL_ENV } from "../../install/server-agent.ts";
+import { AGENT_DIR_ENV, AGENT_LABEL_ENV, AGENT_LAUNCHCTL_ENV } from "../../install/server-agent.ts";
 
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "install");
 const tempDirs: string[] = [];
@@ -131,8 +131,7 @@ describe("server mode install", () => {
 		fs.writeFileSync(legacyDb, "legacy-data");
 		const srvHome = path.join(s.root, "srv-home");
 		const srcServer = s.fakeServer();
-		const env = { AIRPORT_HOME: s.state, HOME: s.userHome, AIRPORT_SERVER_HOME: srvHome, [AGENT_DIR_ENV]: s.agentDir, [AGENT_LABEL_ENV]: "com.example.test" };
-
+		const env = { AIRPORT_HOME: s.state, HOME: s.userHome, AIRPORT_SERVER_HOME: srvHome, [AGENT_DIR_ENV]: s.agentDir, [AGENT_LABEL_ENV]: "com.example.test", [AGENT_LAUNCHCTL_ENV]: "stub-launchctl" };
 		await install(s.home, SOURCE, { ...tools(), server: srcServer, userHome: s.userHome }, s.run, env);
 		const laid = path.join(s.home, "airport", "bin", "airport-server");
 		const versionFile = path.join(s.home, "airport", "version");
