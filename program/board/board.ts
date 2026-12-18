@@ -373,7 +373,7 @@ function formatPage(
 	if (ticket.above) facts.push({ label: "Under", value: scrub(`#${ticket.above.id} ${ticket.above.title}`), ticket: ticket.above.id });
 	// One fact per ticket it waits for, its state in words: a fact that links a ticket is drawn in the link's colour, never in a state's.
 	for (const waited of ticket.after) facts.push({ label: "Waits for", value: scrub(`#${waited.id} ${waited.title} (${stateBadge(waited).text})`), ticket: waited.id });
-	facts.push({ label: "Filed by", value: scrub(who(ticket.filedBy, space)) }, { label: "Filed", value: stamp(ticket.created) }, { label: "Last entry", value: stamp(entries.at(-1)?.at ?? ticket.updated) });
+	facts.push({ label: "Filed by", value: scrub(who(ticket.filedBy, space)) }, { label: "Filed", value: stamp(ticket.created) }, { label: "Last entry", value: stamp(entries.at(-1)!.at) });
 	if (ticket.closedAs !== null) facts.push({ label: "Closed as", value: ticket.closedAs, tone: CLOSED_BADGES[ticket.closedAs].tone });
 	return {
 		id: ticket.id,
@@ -423,7 +423,7 @@ export async function pageJson(ctx: Context, id: number, space: string | undefin
 	try {
 		const ticket = await store.getTicket(space, id);
 		const children = await Promise.all(ticket.children.map(({ id: child }) => store.getTicket(space, child)));
-		const flights = space ? ((await store.loadTower(space).catch(() => undefined))?.flights ?? []) : [];
+		const flights = space ? ((await store.loadTower(space).catch(error => { if (!(error instanceof AirportError)) throw error; return undefined; }))?.flights ?? []) : [];
 		return JSON.stringify(formatPage(ticket, children, space, ctx.now(), flights));
 	} catch (error) {
 		throw error instanceof TicketError ? new AirportError(error.message) : error;
