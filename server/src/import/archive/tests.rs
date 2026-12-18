@@ -5,8 +5,8 @@ use serde_json::json;
 use std::os::unix::fs::symlink;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod identifiers;
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
-
 struct TempDir(PathBuf);
 impl TempDir {
     fn new(label: &str) -> Self {

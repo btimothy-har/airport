@@ -1,5 +1,6 @@
 use crate::agents::flights::PlaceRef;
 use crate::agents::towers::ControllerRecord;
+use crate::identifiers::validate_tower_identifier;
 use crate::plans::contract::{Plan, PlanState};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::{self, DeserializeOwned, MapAccess, SeqAccess, Visitor};
@@ -255,6 +256,8 @@ fn parse_tower(
 
     let parsed: ParsedTower = deserialize_value(&value)
         .map_err(|err| invalid(&decode_failure_msg("has invalid fields", err)))?;
+    validate_tower_identifier("space", &parsed.id)
+        .map_err(|_| "invalid legacy record: tower store.json has invalid space".to_owned())?;
     if is_blank(&parsed.id) || parsed.id != dir_name {
         return Err(invalid("space does not match directory"));
     }
@@ -461,13 +464,15 @@ fn copy_scratchpad(
     while let Some(r) = rows.next().map_err(sql_err("reading scratchpad entries"))? {
         let decode = |e| format!("invalid legacy record: scratchpad entry row: {e}");
         let id: i64 = r.get(0).map_err(decode)?;
-        let space: String = r.get(1).map_err(decode)?;
         let standing_rule: i64 = r.get(4).map_err(decode)?;
         super::safe_id(id, "scratchpad entry")?;
         let invalid = |msg: &str| format!("invalid legacy record: scratchpad entry {id} {msg}");
+        let space: String = r.get(1).map_err(|_| invalid("has invalid space owner"))?;
         if is_blank(&space) {
             return Err(invalid("has empty owner"));
         }
+        validate_tower_identifier("space owner", &space)
+            .map_err(|_| invalid("has invalid space owner"))?;
         if standing_rule != 0 && standing_rule != 1 {
             return Err(invalid("standingRule must be 0 or 1"));
         }
