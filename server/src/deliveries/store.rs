@@ -1,7 +1,7 @@
 use crate::auth::random_hex;
-use crate::contract::{
+use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::deliveries::contract::{
     AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliveryState, DeliveryUpdatedData,
-    EventType, ServerEvent, ServerEventData,
 };
 use crate::store::{Store, StoreError, insert_event_tx, now_ms};
 use rusqlite::{OptionalExtension, params};

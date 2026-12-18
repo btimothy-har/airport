@@ -1,4 +1,4 @@
-use crate::contract::WorkspaceAuthor;
+use crate::workspace::WorkspaceAuthor;
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;

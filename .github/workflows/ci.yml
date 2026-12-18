@@ -72,7 +72,7 @@ jobs:
               TESTS="./extras/tests"
               ;;
             program)
-              TESTS=$(find . \( -path './.git' -o -path './node_modules' -o -path './client/node_modules' -o -path './server/target' \) -prune -o -name '*.test.ts' ! -path './core/tests/*' ! -path './omp-session/tests/*' ! -path './extras/tests/*' ! -path './tests/http/*' -print | sort | paste -sd ' ' -)
+              TESTS=$(find . \( -path './.git' -o -path './node_modules' -o -path './client/node_modules' -o -path './server/target' \) -prune -o -name '*.test.ts' ! -path './core/tests/*' ! -path './omp-session/tests/*' ! -path './extras/tests/*' ! -path './server/tests/*' -print | sort | paste -sd ' ' -)
               ;;
           esac
           test -n "$TESTS"
@@ -102,19 +102,19 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test
-          cargo run -- openapi | diff -u ../openapi.json -
+          cargo run -- openapi | diff -u ../contract/openapi.json -
       - name: Check TypeScript client schema freshness
         run: |
           bun install --cwd client --frozen-lockfile
           tmp=$(mktemp)
           trap 'rm -f "$tmp"' EXIT
-          ./client/node_modules/.bin/openapi-typescript openapi.json -o "$tmp"
+          ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$tmp"
           diff -u client/schema.d.ts "$tmp"
       - name: Build server binary
         working-directory: server
         run: cargo build
       - name: Run HTTP behaviour tests
-        run: bun test tests/http
+        run: bun test server/tests
 
   check:
     needs: [typecheck, test, rust]

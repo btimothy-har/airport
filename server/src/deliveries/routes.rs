@@ -1,8 +1,8 @@
-use crate::auth::AuthUser;
-use crate::contract::{
+use crate::auth::{AuthUser, TokenRole};
+use crate::contract::{ServerEvent, ServerEventData, api_error};
+use crate::deliveries::contract::{
     AckDeliveryRequest, AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery,
-    DeliveryKind, DeliveryListResponse, DeliveryState, ServerEvent, ServerEventData, TokenRole,
-    WaitOutcome, api_error,
+    DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome,
 };
 use crate::deliveries::store::{self, CreateDeliveryInput, DeliveryRow};
 use crate::routes::AppState;
@@ -398,7 +398,7 @@ pub async fn withdraw_delivery(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::AuthIdentity;
+    use crate::auth::AuthIdentity;
     use crate::store::StoreConfig;
     use std::sync::Mutex;
     use tokio::sync::watch;

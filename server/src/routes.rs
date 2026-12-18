@@ -1,13 +1,18 @@
-use crate::auth::{self, AuthUser};
+use crate::agents;
+use crate::auth::{self, AuthUser, TokenRole};
 use crate::contract::{
-    CreateTowerRequest, EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent,
-    ServerEventData, TokenRole, TowerListResponse, api_error,
+    EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
 };
 use crate::deliveries::{self, AckHook};
+use crate::message_board;
+use crate::plans;
+use crate::scratchpad;
 use crate::store::{Store, StoreError, now_ms};
+use crate::tickets;
+use crate::workspace;
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State, rejection::JsonRejection},
+    extract::{Query, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -88,11 +93,15 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/deliveries/{delivery_id}/withdraw",
             post(deliveries::withdraw_delivery),
         )
-        .route("/api/v1/towers", get(list_towers).post(create_tower))
-        .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
-        .merge(crate::workspace::routes::router())
-        .merge(crate::openapi::stub_routes())
+        .merge(agents::towers::routes::routes())
+        .merge(agents::flights::routes::stub_routes())
+        .merge(agents::sessions::routes::stub_routes())
+        .merge(tickets::routes::stub_routes())
+        .merge(message_board::routes::stub_routes())
+        .merge(scratchpad::routes::stub_routes())
+        .merge(plans::routes::stub_routes())
+        .merge(workspace::routes::router())
         .layer(middleware::from_fn(check_host))
         .with_state(state)
 }
@@ -113,51 +122,6 @@ async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".into(),
     })
-}
-
-async fn list_towers(State(state): State<AppState>, _auth: AuthUser) -> Response {
-    match state.store.list_towers() {
-        Ok(towers) => (StatusCode::OK, Json(TowerListResponse { towers })).into_response(),
-        Err(e) => map_err(e),
-    }
-}
-
-async fn create_tower(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    payload: Result<Json<CreateTowerRequest>, JsonRejection>,
-) -> Response {
-    if auth.identity.role == TokenRole::Pilot {
-        return api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots cannot create towers",
-        );
-    }
-    let Json(req) = match payload {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
-    };
-    match state.store.create_tower(req, &state.events_tx) {
-        Ok(tower) => (StatusCode::CREATED, Json(tower)).into_response(),
-        Err(e) => map_err(e),
-    }
-}
-
-async fn get_tower(
-    State(state): State<AppState>,
-    _auth: AuthUser,
-    Path(tower_id): Path<String>,
-) -> Response {
-    match state.store.get_tower(&tower_id) {
-        Ok(Some(tower)) => (StatusCode::OK, Json(tower)).into_response(),
-        Ok(None) => api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("tower '{tower_id}' not found"),
-        ),
-        Err(e) => map_err(e),
-    }
 }
 
 #[derive(Deserialize)]
@@ -332,6 +296,7 @@ async fn stream_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::towers::CreateTowerRequest;
     use crate::store::StoreConfig;
     use axum::body::Body;
     use axum::http::Request;

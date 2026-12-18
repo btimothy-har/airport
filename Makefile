@@ -39,8 +39,8 @@ server-check:
 	cd server && cargo fmt --check
 	cd server && cargo clippy --all-targets -- -D warnings
 	cd server && cargo test
-	cd server && cargo run -- openapi | diff -u ../openapi.json -
+	cd server && cargo run -- openapi | diff -u ../contract/openapi.json -
 	bun install --cwd client --frozen-lockfile
-	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
+	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
 	cd server && cargo build
-	bun test tests/http
+	bun test server/tests

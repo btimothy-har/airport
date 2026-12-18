@@ -148,6 +148,262 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_labels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labels/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_label_colour"];
+        trace?: never;
+    };
+    "/api/v1/message-board/topics/{topic_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_message_board_topic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/message-board/topics/{topic_id}/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_message_board_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/message-board/topics/{topic_id}/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["subscribe_message_board_topic"];
+        delete: operations["unsubscribe_message_board_topic"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/by-session/{omp_session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_plan_by_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}/act": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["act_on_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_tickets"];
+        put?: never;
+        post: operations["create_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_ticket_places"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/release-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["release_all_tickets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticket_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ticket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticket_id}/assignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["assign_ticket"];
+        post?: never;
+        delete: operations["withdraw_ticket_assignment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticket_id}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_ticket_metadata"];
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticket_id}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_ticket_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -209,7 +465,215 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        patch: operations["update_tower"];
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/controller": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_controller_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_controller_state"];
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/controller/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_controller_news"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/controller/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["mark_controller_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/controller/take-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["take_up_controller"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/flights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_flights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/flights/{flight_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["upsert_flight"];
+        post?: never;
+        delete: operations["delete_flight"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/message-board/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_message_board_topics"];
+        put?: never;
+        post: operations["create_message_board_topic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/scratchpad": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_scratchpad"];
+        put?: never;
+        post: operations["create_scratchpad_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/scratchpad/take-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["take_up_scratchpad"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["strike_scratchpad_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/scrub-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_scrub_context"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_sessions"];
+        put?: never;
+        post: operations["register_session"];
+        delete: operations["forget_sessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/sessions/{session_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_session"];
         trace?: never;
     };
     "/api/v1/towers/{tower_id}/workspace/channels": {
@@ -354,11 +818,53 @@ export interface components {
             /** Format: int64 */
             through: number;
         };
+        AssignTicketRequest: {
+            seen_holder?: string | null;
+            sent_back?: boolean | null;
+            terminal_key: string;
+            text?: string | null;
+        };
+        AssignTicketResponse: {
+            /** Format: int64 */
+            delivery_id?: number | null;
+            delivery_outcome?: null | components["schemas"]["WaitOutcome"];
+            recorded: boolean;
+            ticket: components["schemas"]["Ticket"];
+        };
         AuthIdentity: {
             flight_id?: string | null;
             role: components["schemas"]["TokenRole"];
             terminal_key?: string | null;
             tower_id?: string | null;
+        };
+        /** @enum {string} */
+        CloseReason: "merged" | "dropped" | "completed";
+        ConditionEntry: {
+            condition: components["schemas"]["FlightCondition"];
+            flight_terminal: string;
+        };
+        ControllerNewsResponse: {
+            conditions: components["schemas"]["ConditionEntry"][];
+            /** Format: int64 */
+            cursor: number;
+            updates: components["schemas"]["TicketUpdate"][];
+        };
+        ControllerRecord: {
+            inbox_pane?: string | null;
+            /** Format: int64 */
+            launched: number;
+            /** Format: int64 */
+            since: number;
+            tab: string;
+            terminal: string;
+        };
+        ControllerState: {
+            conditions: components["schemas"]["ConditionEntry"][];
+            /** Format: int64 */
+            log_cursor: number;
+            tower_id: string;
+            /** Format: int64 */
+            watch_seconds: number;
         };
         CreateDeliveryRequest: {
             expect_report?: boolean | null;
@@ -373,6 +879,47 @@ export interface components {
         CreateDeliveryResponse: {
             delivery: components["schemas"]["Delivery"];
             outcome?: null | components["schemas"]["WaitOutcome"];
+        };
+        CreateMessageBoardTopicRequest: {
+            mentions?: string[] | null;
+            text: string;
+            /** Format: int64 */
+            ticket_id?: number | null;
+            title: string;
+        };
+        CreatePlanRequest: {
+            base: string;
+            /** Format: int64 */
+            id?: number | null;
+            objectives: components["schemas"]["PlanText"][];
+            omp_session_id: string;
+            steps: components["schemas"]["NewPlanStep"][];
+            tickets?: number[];
+        };
+        CreateScratchpadEntryRequest: {
+            evidence?: string | null;
+            /**
+             * Format: int64
+             * @description Optional explicit entry ID for the one-off importer so existing numbers survive.
+             */
+            id?: number | null;
+            standing_rule: boolean;
+            text: string;
+        };
+        CreateTicketRequest: {
+            body: string;
+            /**
+             * Format: int64
+             * @description Optional explicit ticket ID for the one-off importer so existing numbers survive.
+             */
+            id?: number | null;
+            labels?: components["schemas"]["LabelName"][] | null;
+            /** Format: int64 */
+            parent?: number | null;
+            place_key: string;
+            place_label: string;
+            title: string;
+            waits_for?: number[] | null;
         };
         CreateTowerRequest: {
             controller_terminal_key?: string | null;
@@ -430,12 +977,118 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "resync";
+        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "resync";
+        /** @enum {string} */
+        FlightCondition: "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
+        /** @enum {string} */
+        FlightEffort: "lo" | "med" | "hi";
+        FlightEventData: {
+            flight_id: string;
+            removed: boolean;
+            tower_id: string;
+        };
+        FlightListResponse: {
+            flights: components["schemas"]["FlightRecord"][];
+        };
+        FlightRecord: {
+            charter: string;
+            copy: components["schemas"]["WorkingCopyRecord"];
+            effort?: null | components["schemas"]["FlightEffort"];
+            id: string;
+            /** Format: int64 */
+            launched: number;
+            repo: components["schemas"]["PlaceRef"];
+            terminal: string;
+            title: string;
+        };
         HealthResponse: {
             status: string;
         };
+        /** @enum {string} */
+        LabelColour: "red" | "green" | "yellow" | "blue" | "magenta" | "cyan";
+        LabelInUse: {
+            colour: components["schemas"]["LabelColour"];
+            name: components["schemas"]["LabelName"];
+            /** Format: int64 */
+            open: number;
+        };
+        LabelListResponse: {
+            labels: components["schemas"]["LabelInUse"][];
+        };
+        LabelName: string;
+        ListedTicket: {
+            labels: components["schemas"]["TicketLabel"][];
+            latest_update?: null | components["schemas"]["TicketUpdate"];
+            open_waits_for: number[];
+            ticket: components["schemas"]["Ticket"];
+            under?: null | components["schemas"]["TicketUnderCount"];
+        };
+        MarkControllerReadRequest: {
+            cleared_conditions?: components["schemas"]["ConditionEntry"][];
+            conditions?: components["schemas"]["ConditionEntry"][];
+            /** Format: int64 */
+            cursor: number;
+        };
         MarkWorkspaceSeenRequest: {
             message_ids: number[];
+        };
+        /** @enum {string} */
+        MessageBoardAuthorKind: "controller" | "pilot";
+        MessageBoardPost: {
+            /** Format: int64 */
+            at: number;
+            author: string;
+            author_kind: components["schemas"]["MessageBoardAuthorKind"];
+            /** Format: int64 */
+            id: number;
+            mentions: string[];
+            text: string;
+            /** Format: int64 */
+            topic_id: number;
+        };
+        /** @description Count-only notification emitted when a post is added; carries no post text. */
+        MessageBoardPostEventData: {
+            /** Format: int64 */
+            post_count: number;
+            /** Format: int64 */
+            post_id: number;
+            /** Format: int64 */
+            topic_id: number;
+            tower_id: string;
+        };
+        MessageBoardTopicEventData: {
+            /** Format: int64 */
+            topic_id: number;
+            tower_id: string;
+        };
+        MessageBoardTopicListResponse: {
+            topics: components["schemas"]["MessageBoardTopicSummary"][];
+        };
+        MessageBoardTopicSummary: {
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            last_post_at: number;
+            /** Format: int64 */
+            post_count: number;
+            /** Format: int64 */
+            ticket_id?: number | null;
+            title: string;
+            tower_id: string;
+        };
+        MessageBoardTopicView: {
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            id: number;
+            posts: components["schemas"]["MessageBoardPost"][];
+            subscribers: string[];
+            /** Format: int64 */
+            ticket_id?: number | null;
+            title: string;
+            tower_id: string;
         };
         MintTokenRequest: {
             flight_id?: string | null;
@@ -456,10 +1109,232 @@ export interface components {
             /** Format: int64 */
             channel_id: number;
         };
+        NewPlanStep: {
+            criteria: components["schemas"]["PlanText"][];
+            goal: string;
+            id: string;
+            kind: components["schemas"]["PlanStepKind"];
+        };
+        PlaceRef: {
+            folder?: boolean | null;
+            key: string;
+            label: string;
+            main: string;
+        };
+        Plan: {
+            base: string;
+            /** Format: int64 */
+            closed?: number | null;
+            ended?: null | components["schemas"]["PlanEnded"];
+            /** Format: int64 */
+            filed: number;
+            hold?: null | components["schemas"]["PlanHold"];
+            /** Format: int64 */
+            holds: number;
+            /** Format: int64 */
+            id: number;
+            log: components["schemas"]["PlanLogEntry"][];
+            objectives: components["schemas"]["PlanText"][];
+            omp_session_id: string;
+            state: components["schemas"]["PlanState"];
+            steps: components["schemas"]["PlanStep"][];
+            tickets: number[];
+        };
+        PlanAct: {
+            base_commit?: string | null;
+            id: string;
+            /** @enum {string} */
+            op: "start";
+            spec?: string | null;
+        } | {
+            commits?: components["schemas"]["PlanText"][];
+            id: string;
+            /** @enum {string} */
+            op: "end";
+            result: string;
+        } | {
+            after?: string | null;
+            /** @enum {string} */
+            op: "add";
+            reason: string;
+            step: components["schemas"]["NewPlanStep"];
+        } | {
+            after?: string | null;
+            id: string;
+            /** @enum {string} */
+            op: "move";
+            reason: string;
+        } | {
+            id: string;
+            /** @enum {string} */
+            op: "drop";
+            reason: string;
+        } | {
+            criteria: components["schemas"]["PlanText"][];
+            id: string;
+            /** @enum {string} */
+            op: "criteria";
+            reason: string;
+        } | {
+            objectives: components["schemas"]["PlanText"][];
+            /** @enum {string} */
+            op: "objective";
+            reason: string;
+        } | {
+            checker: string;
+            commands?: components["schemas"]["PlanCommandResult"][];
+            corrections?: string[];
+            explanation: string;
+            findings?: components["schemas"]["PlanFinding"][];
+            id: string;
+            /** Format: int64 */
+            n: number;
+            /** @enum {string} */
+            op: "verdict";
+            verdict: components["schemas"]["PlanVerdict"];
+        } | {
+            action: components["schemas"]["PlanAnswerAction"];
+            /** Format: int64 */
+            holds: number;
+            /** @enum {string} */
+            op: "answer";
+            words: string;
+        } | {
+            /** @enum {string} */
+            op: "stop";
+            reason: string;
+        };
+        PlanActRequest: {
+            act: components["schemas"]["PlanAct"];
+            by: components["schemas"]["PlanActor"];
+        };
+        /** @enum {string} */
+        PlanActor: "pilot" | "checker" | "controller" | "person";
+        /** @enum {string} */
+        PlanAnswerAction: "continue" | "approve" | "refuse";
+        PlanCheck: {
+            /** Format: int64 */
+            at?: number | null;
+            checker?: string | null;
+            commands: components["schemas"]["PlanCommandResult"][];
+            commits: string[];
+            corrections: string[];
+            explanation?: string | null;
+            findings: components["schemas"]["PlanFinding"][];
+            /** Format: int64 */
+            n: number;
+            /** Format: int64 */
+            started: number;
+            verdict?: null | components["schemas"]["PlanVerdict"];
+        };
+        PlanCommandResult: {
+            command: string;
+            /** Format: int32 */
+            exit_code: number;
+        };
+        PlanEnded: {
+            by: components["schemas"]["PlanActor"];
+            reason: string;
+        };
+        PlanEventData: {
+            /** Format: int64 */
+            holds: number;
+            omp_session_id: string;
+            /** Format: int64 */
+            plan_id: number;
+            state: components["schemas"]["PlanState"];
+        };
+        /** @description Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length). */
+        PlanFinding: {
+            evidence: string;
+            priority: components["schemas"]["PlanPriority"];
+            title: string;
+        };
+        PlanHold: {
+            reason: components["schemas"]["PlanHoldReason"];
+            /** Format: int64 */
+            since: number;
+            step?: string | null;
+            text: string;
+            value?: components["schemas"]["PlanText"][] | null;
+        };
+        /** @enum {string} */
+        PlanHoldReason: "failed" | "drop" | "criteria" | "objective";
+        PlanLogEntry: {
+            /** Format: int64 */
+            at: number;
+            /** Format: int64 */
+            seq: number;
+            step?: string | null;
+            text: string;
+            what: components["schemas"]["PlanLogWhat"];
+            who: components["schemas"]["PlanActor"];
+        };
+        /** @enum {string} */
+        PlanLogWhat: "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
+        /** @enum {string} */
+        PlanPriority: "P0" | "P1" | "P2" | "P3";
+        /** @enum {string} */
+        PlanState: "active" | "held" | "complete" | "ended";
+        PlanStep: {
+            base_commit_at_start?: string | null;
+            checks: components["schemas"]["PlanCheck"][];
+            criteria: components["schemas"]["PlanText"][];
+            dropped?: string | null;
+            /** Format: int64 */
+            fails: number;
+            /** Format: int64 */
+            finished?: number | null;
+            goal: string;
+            /** Format: int64 */
+            holds_at: number;
+            id: string;
+            kind: components["schemas"]["PlanStepKind"];
+            result?: string | null;
+            spec?: string | null;
+            /** Format: int64 */
+            started?: number | null;
+            state: components["schemas"]["PlanStepState"];
+        };
+        /** @enum {string} */
+        PlanStepKind: "research" | "design" | "spec" | "build" | "review";
+        /** @enum {string} */
+        PlanStepState: "planned" | "open" | "checking" | "completed" | "dropped";
+        PlanText: string;
+        /** @enum {string} */
+        PlanVerdict: "pass" | "fail";
+        PostMessageBoardMessageRequest: {
+            mentions?: string[] | null;
+            text: string;
+        };
+        PostTicketUpdateRequest: {
+            branch?: string | null;
+            closed_as?: null | components["schemas"]["CloseReason"];
+            pull?: string | null;
+            /** Format: int64 */
+            rank?: number | null;
+            state: components["schemas"]["TicketState"];
+            text: string;
+        };
+        PostTicketUpdateResponse: {
+            ticket: components["schemas"]["Ticket"];
+            update: components["schemas"]["TicketUpdate"];
+        };
         PostWorkspaceMessageRequest: {
             ask?: boolean | null;
             sent_now?: boolean | null;
             text: string;
+        };
+        RegisterSessionRequest: {
+            key: string;
+            terminal: string;
+        };
+        ReleaseAllTicketsRequest: {
+            holder: string;
+            reason: string;
+        };
+        ReleaseAllTicketsResponse: {
+            tickets: components["schemas"]["Ticket"][];
         };
         ResyncData: {
             /** Format: int64 */
@@ -468,6 +1343,36 @@ export interface components {
         };
         /** @enum {string} */
         ResyncReason: "history_pruned" | "invalid_cursor" | "lagged";
+        ScratchpadEntry: {
+            /** Format: int64 */
+            at: number;
+            evidence?: string | null;
+            /** Format: int64 */
+            id: number;
+            reason?: string | null;
+            standing_rule: boolean;
+            /** Format: int64 */
+            struck_at?: number | null;
+            text: string;
+            tower_id: string;
+        };
+        ScratchpadEventData: {
+            /** Format: int64 */
+            entry_id: number;
+            tower_id: string;
+        };
+        ScratchpadListResponse: {
+            entries: components["schemas"]["ScratchpadEntry"][];
+            /** Format: int64 */
+            more: number;
+        };
+        ScrubContextResponse: {
+            flight_titles: string[];
+            place_paths: string[];
+            reports_enabled: boolean;
+            ticket_titles: string[];
+            worktrees: string[];
+        };
         ServerEvent: {
             /** Format: int64 */
             at: number;
@@ -477,7 +1382,145 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["ResyncData"];
+        SessionListResponse: {
+            sessions: components["schemas"]["SessionRecord"][];
+        };
+        SessionRecord: {
+            key: string;
+            omp_session_id?: string | null;
+            terminal: string;
+            worktree?: string | null;
+        };
+        StrikeScratchpadEntryRequest: {
+            reason: string;
+        };
+        TakeUpControllerRequest: {
+            from_tower_id: string;
+        };
+        TakeUpScratchpadRequest: {
+            from_tower_id: string;
+        };
+        TakeUpScratchpadResponse: {
+            /** Format: int64 */
+            moved: number;
+        };
+        Ticket: {
+            assigned_to?: string | null;
+            body: string;
+            branch?: string | null;
+            /** Format: int64 */
+            claimed_at?: number | null;
+            closed_as?: null | components["schemas"]["CloseReason"];
+            /** Format: int64 */
+            created_at: number;
+            filed_by: string;
+            holder?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            parent?: number | null;
+            place_key: string;
+            place_label: string;
+            pull?: string | null;
+            /** Format: int64 */
+            rank?: number | null;
+            state: components["schemas"]["TicketState"];
+            title: string;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        TicketAssignedEventData: {
+            assigned_to?: string | null;
+            /** Format: int64 */
+            ticket_id: number;
+        };
+        /** @description ID-only notification emitted when a ticket is created; carries no agent-written title or body. */
+        TicketCreatedEventData: {
+            place_key: string;
+            state: components["schemas"]["TicketState"];
+            /** Format: int64 */
+            ticket_id: number;
+        };
+        TicketLabel: {
+            colour: components["schemas"]["LabelColour"];
+            name: components["schemas"]["LabelName"];
+        };
+        TicketListResponse: {
+            tickets: components["schemas"]["ListedTicket"][];
+        };
+        /**
+         * @description Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update.
+         *     `parent` and `clear_parent` are mutually exclusive (sending both returns 400).
+         */
+        TicketMetadataUpdateRequest: {
+            clear_parent?: boolean | null;
+            labels?: components["schemas"]["LabelName"][] | null;
+            /** Format: int64 */
+            parent?: number | null;
+            waits_for?: number[] | null;
+        };
+        TicketMetadataUpdatedEventData: {
+            /** Format: int64 */
+            ticket_id: number;
+        };
+        TicketPlace: {
+            key: string;
+            label: string;
+        };
+        TicketPlaceListResponse: {
+            places: components["schemas"]["TicketPlace"][];
+        };
+        TicketRef: {
+            /** Format: int64 */
+            id: number;
+            state: components["schemas"]["TicketState"];
+            title: string;
+        };
+        /** @enum {string} */
+        TicketState: "new" | "ready" | "claimed" | "blocked" | "done" | "closed";
+        TicketUnderCount: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            closed: number;
+        };
+        TicketUpdate: {
+            /** Format: int64 */
+            at: number;
+            author: string;
+            branch?: string | null;
+            closed_as?: null | components["schemas"]["CloseReason"];
+            /** Format: int64 */
+            id: number;
+            pull?: string | null;
+            state: components["schemas"]["TicketState"];
+            text: string;
+            /** Format: int64 */
+            ticket_id: number;
+        };
+        TicketUpdatedEventData: {
+            state: components["schemas"]["TicketState"];
+            /** Format: int64 */
+            ticket_id: number;
+            /** Format: int64 */
+            update_id: number;
+        };
+        TicketView: {
+            children: components["schemas"]["TicketRef"][];
+            labels: components["schemas"]["TicketLabel"][];
+            parent_ref?: null | components["schemas"]["TicketRef"];
+            ticket: components["schemas"]["Ticket"];
+            updates: components["schemas"]["TicketUpdate"][];
+            waits_for: components["schemas"]["TicketWaitRef"][];
+        };
+        TicketWaitRef: {
+            closed_as?: null | components["schemas"]["CloseReason"];
+            /** Format: int64 */
+            id: number;
+            state: components["schemas"]["TicketState"];
+            title: string;
+        };
         TokenListResponse: {
             tokens: components["schemas"]["TokenRecord"][];
         };
@@ -493,18 +1536,44 @@ export interface components {
         /** @enum {string} */
         TokenRole: "human" | "controller" | "pilot";
         Tower: {
+            controller?: null | components["schemas"]["ControllerRecord"];
             controller_terminal_key?: string | null;
             /** Format: int64 */
             created_at: number;
+            folder?: string | null;
             id: string;
+            label?: string | null;
             place_key: string;
             place_path: string;
+            repo?: null | components["schemas"]["PlaceRef"];
             repo_label?: string | null;
             reports_enabled: boolean;
+            space_folder?: string | null;
             taken_from?: string | null;
         };
         TowerListResponse: {
             towers: components["schemas"]["Tower"][];
+        };
+        UpdateControllerStateRequest: {
+            start_news?: boolean | null;
+            /** Format: int64 */
+            watch_seconds?: number | null;
+        };
+        UpdateLabelColourRequest: {
+            colour: components["schemas"]["LabelColour"];
+        };
+        UpdateSessionRequest: {
+            omp_session_id?: string | null;
+            terminal: string;
+            worktree?: string | null;
+        };
+        UpdateTowerRequest: {
+            controller?: null | components["schemas"]["ControllerRecord"];
+            folder?: string | null;
+            label?: string | null;
+            repo?: null | components["schemas"]["PlaceRef"];
+            reports_enabled?: boolean | null;
+            space_folder?: string | null;
         };
         UpdateWorkspaceChannelRequest: {
             answered?: boolean | null;
@@ -514,6 +1583,12 @@ export interface components {
         };
         /** @enum {string} */
         WaitOutcome: "idle_started" | "queued_aside" | "unconfirmed" | "withdrawn" | "failed";
+        WorkingCopyRecord: {
+            base: string;
+            branch: string;
+            custom?: string | null;
+            path: string;
+        };
         /** @enum {string} */
         WorkspaceAsk: "none" | "waits" | "answered";
         /** @enum {string} */
@@ -975,6 +2050,887 @@ export interface operations {
             };
         };
     };
+    list_labels: {
+        parameters: {
+            query?: {
+                place?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_label_colour: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLabelColourRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLabel"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardTopicView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_message_board_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostMessageBoardMessageRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardPost"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscribe_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    unsubscribe_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_plan_by_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                omp_session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    act_on_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanActRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_tickets: {
+        parameters: {
+            query?: {
+                place?: string[];
+                tower_id?: string;
+                state?: components["schemas"]["TicketState"][];
+                open?: boolean;
+                holder?: string;
+                assigned_to?: string;
+                label?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTicketRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_ticket_places: {
+        parameters: {
+            query?: {
+                filed_by?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketPlaceListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    release_all_tickets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseAllTicketsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseAllTicketsResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    assign_ticket: {
+        parameters: {
+            query?: {
+                wait?: boolean;
+            };
+            header?: never;
+            path: {
+                ticket_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignTicketRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignTicketResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    withdraw_ticket_assignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_ticket_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketMetadataUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_ticket_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostTicketUpdateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostTicketUpdateResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_tokens: {
         parameters: {
             query?: never;
@@ -1162,6 +3118,906 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_tower: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTowerRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tower"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_controller_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllerState"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_controller_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateControllerStateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllerState"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_controller_news: {
+        parameters: {
+            query?: {
+                place?: string;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllerNewsResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mark_controller_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkControllerReadRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_up_controller: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeUpControllerRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_flights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    upsert_flight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                flight_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlightRecord"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightRecord"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_flight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                flight_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_message_board_topics: {
+        parameters: {
+            query?: {
+                ticket_id?: number;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardTopicListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_message_board_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMessageBoardTopicRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBoardTopicView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_scratchpad: {
+        parameters: {
+            query?: {
+                text?: string;
+                standing_rule?: boolean;
+                struck?: boolean;
+                all?: boolean;
+                limit?: number;
+                /** @description Comma-separated entry IDs (at most 10) */
+                ids?: string;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadListResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_scratchpad_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScratchpadEntryRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadEntry"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_up_scratchpad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeUpScratchpadRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakeUpScratchpadResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    strike_scratchpad_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                entry_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrikeScratchpadEntryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadEntry"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_scrub_context: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrubContextResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_sessions: {
+        parameters: {
+            query?: {
+                prefix?: string;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionListResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    register_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterSessionRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRecord"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    forget_sessions: {
+        parameters: {
+            query: {
+                prefix: string;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                session_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRecord"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

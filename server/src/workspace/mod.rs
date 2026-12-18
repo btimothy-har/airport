@@ -1,11 +1,15 @@
+pub mod contract;
 pub mod routes;
 pub mod store;
 pub mod text;
 
+pub use contract::*;
+
 #[cfg(test)]
 mod tests {
-    use crate::contract::{CreateTowerRequest, WorkspaceAuthor};
+    use crate::agents::towers::CreateTowerRequest;
     use crate::store::{Store, StoreConfig};
+    use crate::workspace::WorkspaceAuthor;
     use tokio::sync::broadcast;
 
     #[test]
