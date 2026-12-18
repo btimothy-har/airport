@@ -58,6 +58,14 @@ async fn check_host(req: Request, next: Next) -> Response {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
+        .route("/auth", get(auth::auth_cookie))
+        .route("/api/v1/auth/me", get(auth::auth_me))
+        .route("/api/v1/auth/logout", post(auth::auth_logout))
+        .route(
+            "/api/v1/tokens",
+            get(auth::list_tokens).post(auth::mint_token),
+        )
+        .route("/api/v1/tokens/{token_id}", delete(auth::revoke_token))
         .route("/api/v1/towers", get(list_towers).post(create_tower))
         .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
