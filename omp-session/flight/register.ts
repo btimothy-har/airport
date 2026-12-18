@@ -74,8 +74,11 @@ export function registerFlight(s: AirportSession): void {
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main" || !mailbox.isOpen()) return;
 		// After `/new` the tower must read the new omp session's plan, not the old one's, before the first prompt.
-		await tryRecord(ctx);
-		mailbox.switchTo(ctx);
+		try {
+			await tryRecord(ctx);
+		} finally {
+			mailbox.switchTo(ctx);
+		}
 	});
 	pi.on("message_start", (event, ctx) => {
 		if (ctx.agent.kind !== "main" || event.message.role !== "user") return;

@@ -7,11 +7,13 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { wakeFolder } from "../../../core/store/deliveries.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
+import { timedFetch } from "../../shared/server/index.ts";
 import { localSessionStore, openSessionStore } from "../../shared/store.ts";
 
 // Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the rig so production files keep static imports.
@@ -331,6 +333,61 @@ describe("omp-session server mode", () => {
 		} finally {
 			for (const socket of sockets) socket.destroy();
 			stalled.close();
+			fs.rmSync(tempHome, { recursive: true, force: true });
+		}
+	});
+
+	test("an event stream open longer than the request deadline is not aborted", async () => {
+		let sendLater: ReturnType<typeof setTimeout> | undefined;
+		const sseServer = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch() {
+				const encoder = new TextEncoder();
+				const body = new ReadableStream({
+					start(controller) {
+						controller.enqueue(encoder.encode(": connected\n\n"));
+						// Genuine wall-clock delay past the 80ms request deadline to prove SSE is not cut by AbortSignal.timeout.
+						sendLater = setTimeout(() => {
+							controller.enqueue(
+								encoder.encode(`id: 1\ndata: ${JSON.stringify({ id: 1, type: "tower.updated", at: 1, tower_id: SPACE })}\n\n`),
+							);
+						}, 160);
+					},
+					cancel() {
+						clearTimeout(sendLater);
+					},
+				});
+				return new Response(body, {
+					status: 200,
+					headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+				});
+			},
+		});
+		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-sse-"));
+		const tokenFile = path.join(tempHome, "tok");
+		fs.writeFileSync(tokenFile, "dummy-token");
+		let stream: ReturnType<ReturnType<typeof createClient>["events"]> | undefined;
+		try {
+			const client = createClient({
+				baseUrl: sseServer.url.toString(),
+				tokenFile,
+				fetch: timedFetch(80),
+			});
+			const got = Promise.withResolvers<string>();
+			const errors: Error[] = [];
+			stream = client.events({
+				towerId: SPACE,
+				onEvent: event => got.resolve(event.type),
+				onError: err => errors.push(err),
+			});
+			await stream.ready;
+			expect(await got.promise).toBe("tower.updated");
+			expect(errors).toEqual([]);
+		} finally {
+			stream?.close();
+			clearTimeout(sendLater);
+			sseServer.stop(true);
 			fs.rmSync(tempHome, { recursive: true, force: true });
 		}
 	});

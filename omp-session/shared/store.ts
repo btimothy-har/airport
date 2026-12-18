@@ -9,7 +9,7 @@ import { serverConfigOf } from "../../core/host/server-env.ts";
 import { DeliveryError } from "../../core/store/deliveries.ts";
 import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
 import { type Entry as PadEntry, type Found, openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../../core/store/scratchpad.ts";
-import { AirportError, load, type Paths, paths, type Tower } from "../../core/store/store.ts";
+import { AirportError, type Condition, load, type Paths, paths, type Tower } from "../../core/store/store.ts";
 import { mayTake } from "../../core/store/tickets/names.ts";
 import { openTickets } from "../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
@@ -39,7 +39,7 @@ const REPORTS_OFF = "no-reports";
 
 export interface ReadCondition {
 	flight_terminal: string;
-	condition: string;
+	condition: Condition;
 	hold_number?: number | null;
 }
 
@@ -56,7 +56,6 @@ export interface MarkReadInput {
 	cursor: number;
 	post_cursor: number;
 	conditions: ReadCondition[];
-	cleared_conditions?: ReadCondition[];
 }
 
 export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "onEvent" | "onResync" | "onError">;
@@ -113,7 +112,7 @@ export interface SessionStore {
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 
-	// News & controller state
+	// News & controller state (`repos` is local-store only; the server reads the tower's place)
 	news(space: string, repos: string[]): Promise<SessionNews>;
 	readConditions(space: string): Promise<ReadCondition[]>;
 	markRead(space: string, input: MarkReadInput): Promise<void>;
@@ -143,7 +142,7 @@ export function localReportsOff(home: string, space: string): boolean {
 
 function parseShownCondition(flightTerminal: string, shown: string): ReadCondition {
 	const held = /^held (\d+)$/.exec(shown);
-	return held ? { flight_terminal: flightTerminal, condition: "held", hold_number: Number(held[1]) } : { flight_terminal: flightTerminal, condition: shown };
+	return held ? { flight_terminal: flightTerminal, condition: "held", hold_number: Number(held[1]) } : { flight_terminal: flightTerminal, condition: shown as Condition };
 }
 
 function formatShownCondition(entry: ReadCondition): string {

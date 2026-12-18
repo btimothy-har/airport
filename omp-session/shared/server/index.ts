@@ -20,7 +20,12 @@ export function notPorted<E extends Error>(domain: string, ErrorClass: new (mess
 	throw new ErrorClass(`${domain} is not yet available in server mode`);
 }
 
-/** Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message. */
+/**
+ * Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message.
+ *
+ * Exception (Part 2): a flight plan refusal (`why`) is the server's own rule text, passed through `scrub(...)`; Part 2 checks
+ * that no plans rule on the server echoes a pilot's text in a refusal.
+ */
 export function fixedServerErrorMessage(error: ClientError): string {
 	switch (error.code) {
 		case "network_error":
@@ -57,8 +62,16 @@ export function sessionAirportError(error: unknown): never {
 	throw error;
 }
 
-function timedFetch(timeoutMs: number): FetchLike {
+function isEventStream(headers: HeadersInit | undefined): boolean {
+	if (!headers) return false;
+	const accept = new Headers(headers).get("accept");
+	return accept !== null && accept.toLowerCase().includes("text/event-stream");
+}
+
+/** Wraps `fetch` with a per-request deadline for request/response calls while leaving `text/event-stream` SSE connections untimed. */
+export function timedFetch(timeoutMs: number): FetchLike {
 	return (input, init) => {
+		if (isEventStream(init?.headers)) return fetch(input, init);
 		const timeout = AbortSignal.timeout(timeoutMs);
 		const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
 		return fetch(input, { ...init, signal }).catch(error => {

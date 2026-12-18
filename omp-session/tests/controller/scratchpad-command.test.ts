@@ -84,6 +84,18 @@ describe("the /scratchpad command", () => {
 		await closed;
 	});
 
+	test("two calls with no await between them mount one view and notify that it is open already", async () => {
+		const rig = await boot(CONTROLLER_ENV);
+		const first = command(rig).handler("", rig.ctx());
+		const second = command(rig).handler("", rig.ctx());
+		await second;
+		for (let i = 0; i < 10 && rig.overlays.length === 0; i++) await Promise.resolve();
+		expect(rig.overlays).toHaveLength(1);
+		expect(rig.notifications).toEqual([["scratchpad: it is open already", "warning"]]);
+		rig.overlays[0].component.handleInput("q");
+		await first;
+	});
+
 	test("outside the interactive main session it notifies one line and opens nothing, and its arguments change nothing", async () => {
 		const rig = await boot(CONTROLLER_ENV);
 		seed(rig);
