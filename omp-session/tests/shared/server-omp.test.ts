@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createClient, type AirportClient } from "../../../client/index.ts";
+import { folderPlaceKey } from "../../../core/host/run.ts";
 import { SERVER_URL_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
@@ -127,10 +128,10 @@ function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Rec
 async function startWorld(): Promise<TestWorld> {
 	const dir = scratch();
 	const repo = path.join(dir, "repo");
-	const placeKey = path.join(repo, ".git");
 	const worktree = path.join(dir, "wt-a");
 	const airportHome = path.join(dir, "airport-home");
 	for (const folder of [repo, airportHome]) fs.mkdirSync(folder, { recursive: true });
+	const placeKey = folderPlaceKey(repo);
 	git(repo, "init", "-q", "-b", "main");
 	fs.writeFileSync(path.join(repo, "README.md"), "hi\n");
 	git(repo, "add", "README.md");
