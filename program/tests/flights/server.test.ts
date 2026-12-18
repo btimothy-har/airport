@@ -231,12 +231,13 @@ describe("program/flights server mode", () => {
 		]);
 		expect(answered).toContain("answered");
 
-		// End f1's terminal and run status: stale claimed ticket is released back to ready via releaseAll (no 409).
+		// End f1's terminal and run status: stale claimed ticket is released back to ready via releaseAll as the tower's controller (not human).
 		f.world.terminals.get(flight.terminal)!.state = "finished";
 		await runOp("status", {}, ctx);
 		const afterStatus = await ctrl.tickets.get(filed.id);
 		expect(afterStatus.ticket.state).toBe("ready");
 		expect(afterStatus.ticket.holder).toBeNull();
+		expect(afterStatus.updates.at(-1)?.author).toBe("controller:sp1");
 	}, ACK_TEST_TIMEOUT_MS);
 
 	async function setupTwoFlightsForAssign(srv: RunningServer) {

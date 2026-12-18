@@ -851,12 +851,21 @@ describe("omp-session server mode", () => {
 		expect(pull.text).not.toContain("Flight fb reports done");
 	});
 
-	test("flight updates shows a went-back line when the program releases an ended flight's ticket with the human token", async () => {
+	test("flight updates shows a went-back line when an ended flight's ticket is released by the controller or by human", async () => {
 		const { controller, flight } = await bootPair();
 		expect(await controller.run("ticket", { op: "file", title: "Ended flight work", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 
+		const controllerClient = createClient({
+			baseUrl: controller.server!.running.url,
+			token: fs.readFileSync(controller.server!.tokenFile, "utf8").trim(),
+		});
+		await controllerClient.tickets.releaseAll({
+			holder: SESSION_NAME,
+			reason: "the flight's session ended",
+		});
+		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		await controller.server!.admin.tickets.releaseAll({
 			holder: SESSION_NAME,
 			reason: "the flight's session ended",
@@ -864,6 +873,7 @@ describe("omp-session server mode", () => {
 
 		controller.program({ out: statusJson(undefined, undefined, false) });
 		const pull = await controller.run("flight", { op: "updates" });
+		expect(pull.text).toContain("#1 went back to the queue: the session of flight controller:sp1 ended; assign it again, to a new flight or to its own once it is started again.");
 		expect(pull.text).toContain("#1 went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.");
 		expect(pull.text).not.toContain("let it go");
 	});
