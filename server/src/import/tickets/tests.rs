@@ -551,6 +551,33 @@ fn copy_preserves_nonempty_legacy_payloads_and_clears_closed_holder() {
 }
 
 #[test]
+fn copy_allows_done_ticket_without_holder() {
+    let src = legacy_db();
+    src.execute(
+        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, created, updated)
+         VALUES (1, 'repo-west', 'West', 'Done unheld', 'Body', 'done', 'controller:west', 100, 400)",
+        [],
+    )
+    .expect("insert done ticket without holder");
+    src.execute_batch(
+        "INSERT INTO log (id, ticket, kind, author, text, at) VALUES
+            (1, 1, 'filed', 'controller:west', '', 100),
+            (2, 1, 'promoted', 'controller:west', '', 200),
+            (3, 1, 'claimed', 'west/fern@seat1', '', 300),
+            (4, 1, 'done', 'west/fern@seat1', '', 400);",
+    )
+    .expect("insert logs");
+
+    let dst = target_db();
+    copy(&dst, &src).expect("copy done ticket without holder");
+
+    let ticket = require_ticket(&dst, 1).expect("read ticket 1").ticket;
+    assert_eq!(ticket.state, TicketState::Done);
+    assert_eq!(ticket.holder, None);
+    assert_eq!(ticket.claimed_at, None);
+}
+
+#[test]
 fn copy_preserves_valid_relations_and_rejects_invalid_relations() {
     let src = legacy_db();
     seed_basic_ticket(&src, 2, "repo-west", "ready");

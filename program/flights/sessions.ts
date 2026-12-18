@@ -160,11 +160,11 @@ function fileTitle(file: string): string | undefined {
 	return type === "title" && typeof title === "string" && title.trim() !== "" ? titleOf(title) : undefined;
 }
 
-/** The open tickets each session holds, claimed or reported done, ascending by number. */
+/** The open tickets each session holds, ascending by number. */
 async function heldBy(store: ProgramStore, space: string): Promise<Map<string, Held[]>> {
 	const held = new Map<string, Held[]>();
 	for (const { id, state, holder } of (await store.listAllOpenTickets(space)).sort((a, b) => a.id - b.id)) {
-		if (holder === null || (state !== "claimed" && state !== "blocked")) continue;
+		if (holder === null || state !== "claimed") continue;
 		held.set(holder, [...(held.get(holder) ?? []), { id, state }]);
 	}
 	return held;

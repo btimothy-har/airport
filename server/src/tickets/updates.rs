@@ -158,18 +158,10 @@ fn plan_transition(
                 )))
             }
         }
-        (TicketState::Blocked, TicketState::Blocked) => {
+        (TicketState::Blocked, TicketState::Blocked) | (TicketState::Done, TicketState::Done) => {
             if !is_holder_or_flight && !is_admin {
                 return Err(StoreError::Forbidden(
                     "only the ticket holder or controller may post a same-state update".into(),
-                ));
-            }
-            Ok(TransitionAction::SameState { rerank: false })
-        }
-        (TicketState::Done, TicketState::Done) => {
-            if !is_admin {
-                return Err(StoreError::Forbidden(
-                    "only controller or human may update a done ticket".into(),
                 ));
             }
             Ok(TransitionAction::SameState { rerank: false })
@@ -207,7 +199,7 @@ fn plan_transition(
             })
         }
         (TicketState::Done, TicketState::Claimed) => {
-            if caller.role == TokenRole::Pilot && !is_assigned_to_caller {
+            if !is_holder_or_flight && !is_assigned_to_caller {
                 return Err(StoreError::Conflict(format!(
                     "ticket #{ticket_id} is done; controller must assign it first"
                 )));
