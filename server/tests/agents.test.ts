@@ -822,6 +822,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				cursor: 5,
+				post_cursor: 3,
 				conditions: [
 					{ flight_terminal: "f1@t1", condition: "blocked" },
 					{ flight_terminal: "f2@t2", condition: "ended" },
@@ -851,7 +852,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			updates: [],
 			cursor: 5,
 			posts: [],
-			post_cursor: 0,
+			post_cursor: 3,
 			conditions: [{ flight_terminal: "f2@t2", condition: "ended" }],
 		});
 
@@ -965,7 +966,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const t2After = (await (
 			await fetch(`${second.url}/api/v1/towers/t2/controller`, { headers: second.auth })
 		).json()) as ControllerState;
-		expect(t2After).toEqual({ tower_id: "t2", watch_seconds: 45, log_cursor: 5, post_cursor: 0, conditions: [] });
+		expect(t2After).toEqual({ tower_id: "t2", watch_seconds: 45, log_cursor: 5, post_cursor: 3, conditions: [] });
 		const t1NewsAfter = (await (
 			await fetch(`${second.url}/api/v1/towers/t1/controller/news`, { headers: second.auth })
 		).json()) as ControllerNewsResponse;
@@ -1100,7 +1101,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		// Pilot of t1 posts BEFORE controller's first news poll; controller replies; pilot of t2 posts in t2.
 		const t1Topic = await post(url, "/api/v1/towers/t1/message-board/topics", pilot1, {
 			title: "From falcon-1",
-			text: "Need a ruling",
+			text: "Need a \u202eruling",
 		});
 		expect(t1Topic.status).toBe(201);
 		const t1TopicView: { id: number; posts: { id: number }[] } = await t1Topic.json();
@@ -1122,7 +1123,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		for (let i = 0; i < 2; i++) {
 			const news = await fetchNews(url);
 			expect(news.posts.map(p => p.id)).toEqual([pilotPost1Id]);
-			expect(news.posts[0].text).toBe("Need a ruling");
+			expect(news.posts[0].text).toBe("Need a \ufffdruling");
 			expect(news.post_cursor).toBe(pilotPost1Id);
 		}
 

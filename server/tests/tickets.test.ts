@@ -835,6 +835,18 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			closed_as: "dropped",
 		});
 		expect(closedByHuman.status).toBe(201);
+
+		// A controller closing a ticket it holds itself also succeeds.
+		const tSelf = await mkTicket(w.url, w.ctrl1, { title: "Held by ctrl1 itself" });
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "ready" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self" })).status).toBe(201);
+		const closedSelf = await postUpdate(w.url, w.ctrl1, tSelf.id, {
+			state: "closed",
+			text: "done",
+			closed_as: "completed",
+		});
+		expect(closedSelf.status).toBe(201);
+		expect(closedSelf.body.ticket.state).toBe("closed");
 		expect(closedByHuman.body.ticket.state).toBe("closed");
 	});
 });

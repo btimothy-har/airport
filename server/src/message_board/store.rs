@@ -91,24 +91,10 @@ pub(crate) fn unread_pilot_posts(
              ORDER BY p.id ASC",
         )
         .map_err(internal)?;
-    stmt.query_map(params![tower_id, after], |r| {
-        let mentions_raw: String = r.get(5)?;
-        let mentions: Vec<String> = serde_json::from_str(&mentions_raw).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
-        })?;
-        Ok(MessageBoardPost {
-            id: r.get(0)?,
-            topic_id: r.get(1)?,
-            author_kind: str_to_author_kind(&r.get::<_, String>(2)?)?,
-            author: r.get(3)?,
-            text: r.get(4)?,
-            mentions,
-            at: r.get(6)?,
-        })
-    })
-    .map_err(internal)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(internal)
+    stmt.query_map(params![tower_id, after], row_to_post)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
 }
 
 fn is_valid_flight_id(s: &str) -> bool {
