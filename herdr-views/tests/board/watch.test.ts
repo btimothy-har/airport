@@ -14,7 +14,6 @@ let held: Promise<void> = Promise.resolve();
 // The names `nextCommand` hands the keeper, one per call; with none left it waits for good, as Herdr's does until a key is pressed.
 let commands: string[] = [];
 
-// Bun keeps one module mock per process, whichever test file registers it first: the Inbox tab's mods (herdr-views/inbox) import `window`, the text area names and `h_resizable`/`resizable_panel` too.
 mock.module("herdr", () => ({
 	appHome: () => "/app",
 	exec: async (_program: string, args: string[]) => {
@@ -29,16 +28,14 @@ mock.module("herdr", () => ({
 	},
 	notify: () => {},
 	spaces: () => [],
-	panes: () => [],
 	machines: () => [{ name: null, layout: "ready" }],
 	nextCommand: () => (commands.length > 0 ? Promise.resolve(commands.shift()) : Promise.withResolvers().promise),
 	props: () => ({ space: "sp1" }),
 	closeOverlay: () => {},
 	theme: () => ({}),
-	window: () => ({ visible: true }),
 }));
 mock.module("gpui-kit", () => ({ View: class {}, div: () => ({}) }));
-mock.module("gpui-base", () => ({ h_flex: () => ({}), v_flex: () => ({}), h_resizable: () => ({}), resizable_panel: () => ({}), Popover: {}, InputState: {}, Input: {}, ScrollHandle: {}, Scrollbar: {}, Textarea: {}, TextareaState: {}, TextView: {} }));
+mock.module("gpui-base", () => ({ h_flex: () => ({}), v_flex: () => ({}), Popover: {}, InputState: {}, Input: {}, ScrollHandle: {}, Scrollbar: {} }));
 // After the mocks, and by a computed path: the mods are plain JavaScript that tsc does not type.
 const mod = async (name: string) => (await import(path.join(SOURCE_DIR, "..", name, "main.js"))).default;
 const [Keeper, Board] = await Promise.all([mod("keeper"), mod("board")]);

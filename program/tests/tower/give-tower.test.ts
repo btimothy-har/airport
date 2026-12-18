@@ -9,7 +9,7 @@ import { runOp } from "../../flights/ops.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { addFlight, type Fixture, fixture, gitSandbox, giveTowers, launchLine, lose, staffed, controllerOf, three } from "../../../testing/world.ts";
-import { modPaneOf, lockOf, files, entries, rows, ENTRIES, ROW, quitIn, refused, shownIn, app, listing, earlierTower, notesOf, returned, pair } from "../../../testing/tower.ts";
+import { lockOf, files, entries, rows, ENTRIES, ROW, quitIn, refused, shownIn, app, listing, earlierTower, notesOf, returned, pair } from "../../../testing/tower.ts";
 
 gitSandbox();
 
@@ -43,7 +43,7 @@ describe("towers only where asked", () => {
 		expect(f.world.did("tab.new")).toEqual([{ space: "sp7", name: "tower", folder: f.repo, argv: controllerArgv(f.install, f.state, "sp7", paths(f.state, "sp7"), false), focus: false }]);
 		const tab = f.world.spaces[0].tabs[0];
 		expect(tab.name).toBe("tower");
-		expect(controllerOf(f, "sp7")).toEqual({ terminal: tab.terminals[0], tab: tab.id, since: f.clock.now, launched: f.clock.now, inboxPane: modPaneOf(f, tab.id) });
+		expect(controllerOf(f, "sp7")).toEqual({ terminal: tab.terminals[0], tab: tab.id, since: f.clock.now, launched: f.clock.now });
 		expect(tab.terminals[0]).not.toBe(terminal);
 		expect([files(f, "sp7"), files(f, "sp1")]).toEqual([["sp1.jsonl"], []]);
 		expect(fs.readFileSync(path.join(paths(f.state, "sp7").ompSessions, "sp1.jsonl"), "utf8")).toBe("the conversation of sp1");
@@ -105,15 +105,15 @@ describe("towers only where asked", () => {
 		shownIn(f, "sp3");
 		await choose(f.ctx, "yazi", f.repo, quitIn(f.linked));
 		const made = f.world.spaces.find(space => space.id !== "sp3")!;
-		expect(app(f)).toEqual(["space.new", "ls", "tab.new", "tab.move", "ls", "pane.split", "pane.split", "ls", "pane.focus"]);
+		expect(app(f)).toEqual(["space.new", "ls", "tab.new", "tab.move", "ls", "pane.split", "ls", "pane.focus"]);
 		expect(f.world.did("space.new")).toEqual([{ folder: f.linked }]);
 		const tower = controllerOf(f, made.id);
 		expect(f.world.did("tab.new")).toEqual([{ space: made.id, name: "tower", folder: f.repo, argv: controllerArgv(f.install, f.state, made.id, paths(f.state, made.id), false), focus: false }]);
 		expect(f.world.did("tab.move")).toEqual([{ id: tower.tab, index: 1 }]);
 		expect(f.world.did("pane.focus")).toEqual([{ pane: `p-${tower.terminal}` }]);
 		expect(f.world.shown).toEqual({ space: made.id, tab: tower.tab, pane: `p-${tower.terminal}` });
-		expect([made.tabs.map(tab => tab.name), tower.inboxPane]).toEqual([["tower", "1"], modPaneOf(f, tower.tab)]);
-		expect(f.world.treeOf(tower.tab)).toMatchObject({ kind: "column", children: [{ kind: "row", children: [{ terminal: tower.terminal }, { kind: "mod", pane: tower.inboxPane }] }, { kind: "terminal" }] });
+		expect(made.tabs.map(tab => tab.name)).toEqual(["tower", "1"]);
+		expect(f.world.treeOf(tower.tab)).toMatchObject({ kind: "column", children: [{ terminal: tower.terminal }, { kind: "terminal" }] });
 		expect(load(paths(f.state, made.id))).toMatchObject({ space: made.id, folder: f.repo });
 		expect(fs.existsSync(paths(f.state, "sp3").dir)).toBe(false);
 		expect(f.world.calls.filter(call => call.includes(sp3.tabs[0].terminals[0]))).toEqual([]);
@@ -133,7 +133,7 @@ describe("towers only where asked", () => {
 			await open(f.ctx, "tower");
 			const tower = controllerOf(f, "sp3");
 			expect([controller, atLaunch]).toEqual([controller, [[["sp0.jsonl"], ENTRIES, ROW("sp3")]]]);
-			expect([controller, app(f)]).toEqual([controller, ["ls", "tab.new", "tab.move", "ls", "pane.split", "pane.split", "ls", "pane.focus"]]);
+			expect([controller, app(f)]).toEqual([controller, ["ls", "tab.new", "tab.move", "ls", "pane.split", "ls", "pane.focus"]]);
 			expect([controller, f.world.spaces[0].tabs.map(tab => tab.name)]).toEqual([controller, ["tower", "1"]]);
 			expect([controller, f.world.spaces[0].tabs[0].id]).toEqual([controller, tower.tab]);
 			expect([controller, f.world.did("pane.focus")]).toEqual([controller, [{ pane: `p-${tower.terminal}` }]]);
@@ -192,7 +192,7 @@ describe("towers only where asked", () => {
 		f.world.calls.length = 0;
 		await open(f.ctx, "tower");
 		expect(f.world.did("tab.new")).toEqual([]);
-		expect(controllerOf(f, "sp3")).toEqual({ terminal: orphan.terminals[0], tab: orphan.id, since: f.clock.now, launched: f.clock.now, inboxPane: modPaneOf(f, orphan.id) });
+		expect(controllerOf(f, "sp3")).toEqual({ terminal: orphan.terminals[0], tab: orphan.id, since: f.clock.now, launched: f.clock.now });
 		expect(f.world.did("pane.focus")).toEqual([{ pane: `p-${orphan.terminals[0]}` }]);
 		expect(f.world.shown).toEqual({ space: "sp3", tab: orphan.id, pane: `p-${orphan.terminals[0]}` });
 		expect(fs.readFileSync(paths(f.state, "sp3").role, "utf8")).toContain("controller of alpha");

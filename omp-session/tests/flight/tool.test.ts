@@ -1,4 +1,4 @@
-/** The `flightplan` tool through its real registration: each op executed against a real plan store and git repository, with the tickets and the pilot's inbox stubbed. */
+/** The `flightplan` tool through its real registration: each op executed against a real plan store and git repository, with the tickets and the pilot's mailbox stubbed. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
