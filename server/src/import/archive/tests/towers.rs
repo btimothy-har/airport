@@ -256,8 +256,13 @@ fn refuses_unsupported_versions_and_invalid_tower_json() {
         &[w, "1", "expected 2"],
     );
     bad(
-        "string version",
+        "private string version",
         |v| v["version"] = json!("PRIVATE_VERSION"),
+        &[w, "version string", "expected 2"],
+    );
+    bad(
+        "numeric string version",
+        |v| v["version"] = json!("2"),
         &[w, "version string", "expected 2"],
     );
     bad(

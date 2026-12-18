@@ -76,6 +76,7 @@ pub(super) struct SkippedWatch {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct MalformedWatch {
+    /// One-based controller row position ordered by space, with NULLs first.
     pub row_position: usize,
     pub reason: MalformedWatchReason,
 }
@@ -90,6 +91,7 @@ pub(super) enum MalformedWatchReason {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct SkippedTowerDirectory {
+    /// One-based position among directories sorted by name bytes.
     pub directory_position: usize,
     pub reason: SkippedTowerDirectoryReason,
 }
@@ -197,7 +199,11 @@ pub(super) fn towers(copy_root: &Path) -> Result<TowerScan, String> {
                 });
                 continue;
             }
-            Err(e) => return Err(format!("I/O failure inspecting tower store.json: {e}")),
+            Err(e) => {
+                return Err(format!(
+                    "I/O failure inspecting tower directory {directory_position} store.json: {e}"
+                ));
+            }
             Ok(_) => {}
         }
         super::files::regular_file(&store_path)?;
@@ -516,7 +522,7 @@ fn copy_towers_and_watch<'a>(
             "INSERT INTO controller_state (tower_id, watch_seconds, log_cursor) VALUES (?1, ?2, NULL)",
             params![space, effective],
         )
-        .map_err(sql_err("inserting watch setting"))?;
+        .map_err(|e| sql_err(format_args!("inserting watch setting for controllers row {position}"))(e))?;
         summary.imported.watches += 1;
     }
     Ok(tower_ids)
@@ -602,12 +608,19 @@ fn session_owners(
     for position in 1.. {
         let Some(r) = rows
             .next()
-            .map_err(|e| read_row_error("sessions", position, e))?
+            .map_err(|e| read_row_error("sessions (omp IS NOT NULL)", position, e))?
         else {
             break;
         };
-        let decode =
-            |field| move |e| invalid_field(format_args!("session row {position}"), field, e);
+        let decode = |field| {
+            move |e| {
+                invalid_field(
+                    format_args!("session row {position} (omp IS NOT NULL)"),
+                    field,
+                    e,
+                )
+            }
+        };
         let key: String = r.get(0).map_err(decode("key"))?;
         let omp: String = r.get(1).map_err(decode("omp"))?;
         if is_blank(&omp) {

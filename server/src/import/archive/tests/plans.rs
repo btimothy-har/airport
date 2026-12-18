@@ -367,8 +367,8 @@ fn row_decode_errors_name_the_position_or_valid_id_without_echoing_the_value() {
         (
             "session",
             "INSERT INTO sessions (key, terminal, omp) VALUES
-          ('west/x', 'ok', CAST('PRIVATE_OMP' AS BLOB)), ('east/x', 'ok', 'omp');",
-            "invalid legacy record: session row 2 has invalid omp",
+          ('west/x', 'ok', CAST('PRIVATE_OMP' AS BLOB)), ('east/x', 'ok', 'omp'), ('a/x', 'ok', NULL);",
+            "invalid legacy record: session row 2 (omp IS NOT NULL) has invalid omp",
         ),
         (
             "plan id",
