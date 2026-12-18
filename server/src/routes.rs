@@ -270,9 +270,13 @@ async fn stream_events(
             }
         } else {
             for ev in plan.rows {
-                if auth::event_visible_to(&ev, &identity)
-                    && matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
-                    && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
+                if matches_event_for_caller(
+                    &store,
+                    &ev,
+                    &identity,
+                    tower_id.as_deref(),
+                    scope.as_ref(),
+                ) && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                 {
                     return;
                 }
