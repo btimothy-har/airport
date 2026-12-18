@@ -1,12 +1,12 @@
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::message_board::contract::{
     CreateMessageBoardTopicRequest, MessageBoardAuthorKind, MessageBoardTopicListResponse,
     PostMessageBoardMessageRequest,
 };
 use crate::message_board::store::{self, PostActor};
 use crate::routes::{AppState, map_err};
-use crate::workspace::routes::{ApiJson, ApiPath, ApiQuery};
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State},

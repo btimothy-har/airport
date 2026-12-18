@@ -7,8 +7,7 @@ use crate::message_board::contract::{
     MessageBoardTopicView, PostMessageBoardMessageRequest,
 };
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use crate::workspace::contract::WorkspaceAuthor;
-use crate::workspace::text::{clean_message_text, clean_subject, scrub_output};
+use crate::text::{TextOrigin, clean_message_text, clean_subject, scrub_output};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 use std::collections::HashSet;
@@ -376,10 +375,8 @@ pub fn create_topic(
     actor: PostActor<'_>,
     req: CreateMessageBoardTopicRequest,
 ) -> Result<MessageBoardTopicView, StoreError> {
-    let title =
-        clean_subject(WorkspaceAuthor::Controller, &req.title).map_err(StoreError::BadRequest)?;
-    let text = clean_message_text(WorkspaceAuthor::Controller, &req.text)
-        .map_err(StoreError::BadRequest)?;
+    let title = clean_subject(TextOrigin::Agent, &req.title).map_err(StoreError::BadRequest)?;
+    let text = clean_message_text(TextOrigin::Agent, &req.text).map_err(StoreError::BadRequest)?;
     let ticket_id = validate_ticket_id(req.ticket_id)?;
     let mentions = clean_mentions(req.mentions)?;
     let mentions_json = serde_json::to_string(&mentions).map_err(internal)?;
@@ -526,8 +523,7 @@ pub fn create_post(
     actor: PostActor<'_>,
     req: PostMessageBoardMessageRequest,
 ) -> Result<MessageBoardPost, StoreError> {
-    let text = clean_message_text(WorkspaceAuthor::Controller, &req.text)
-        .map_err(StoreError::BadRequest)?;
+    let text = clean_message_text(TextOrigin::Agent, &req.text).map_err(StoreError::BadRequest)?;
     let mentions = clean_mentions(req.mentions)?;
     let mentions_json = serde_json::to_string(&mentions).map_err(internal)?;
     let cfg = store.cfg();
