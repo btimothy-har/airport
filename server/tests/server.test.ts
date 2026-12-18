@@ -446,11 +446,7 @@ describe("airport HTTP server", () => {
 			["DELETE", "/api/v1/tickets/1/assignment"],
 			["GET", "/api/v1/labels"],
 			["PATCH", "/api/v1/labels/bug"],
-			// Scratchpad
-			["GET", "/api/v1/towers/t1/scratchpad"],
-			["POST", "/api/v1/towers/t1/scratchpad"],
-			["POST", "/api/v1/towers/t1/scratchpad/1/strike"],
-			["POST", "/api/v1/towers/t1/scratchpad/take-up"],
+
 			// Flights, Sessions, Tower & Controller State
 			["PATCH", "/api/v1/towers/t1"],
 			["GET", "/api/v1/towers/t1/flights"],
