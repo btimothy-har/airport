@@ -89,7 +89,10 @@ pub fn build_router(state: AppState) -> Router {
             post(deliveries::withdraw_delivery),
         )
         .route("/api/v1/towers", get(list_towers).post(create_tower))
-        .route("/api/v1/towers/{tower_id}", get(get_tower))
+        .route(
+            "/api/v1/towers/{tower_id}",
+            get(get_tower).patch(crate::contract::not_implemented),
+        )
         .route("/api/v1/events", get(stream_events))
         .merge(crate::openapi::stub_routes())
         .layer(middleware::from_fn(check_host))

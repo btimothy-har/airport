@@ -1,3 +1,4 @@
+pub use crate::contract_mvp::*;
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

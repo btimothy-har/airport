@@ -332,6 +332,96 @@ pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
             "/api/v1/towers/{tower_id}/workspace/unread",
             get(not_implemented),
         )
+        // Tickets & Labels
+        .route(
+            "/api/v1/tickets",
+            get(not_implemented).post(not_implemented),
+        )
+        .route("/api/v1/tickets/release-all", post(not_implemented))
+        .route("/api/v1/tickets/places", get(not_implemented))
+        .route("/api/v1/tickets/{ticket_id}", get(not_implemented))
+        .route("/api/v1/tickets/{ticket_id}/updates", post(not_implemented))
+        .route(
+            "/api/v1/tickets/{ticket_id}/metadata",
+            patch(not_implemented),
+        )
+        .route(
+            "/api/v1/tickets/{ticket_id}/assignment",
+            put(not_implemented).delete(not_implemented),
+        )
+        .route("/api/v1/labels", get(not_implemented))
+        .route("/api/v1/labels/{name}", patch(not_implemented))
+        // Message Board
+        .route(
+            "/api/v1/towers/{tower_id}/board/topics",
+            get(not_implemented).post(not_implemented),
+        )
+        .route("/api/v1/board/topics/{topic_id}", get(not_implemented))
+        .route(
+            "/api/v1/board/topics/{topic_id}/posts",
+            post(not_implemented),
+        )
+        .route(
+            "/api/v1/board/topics/{topic_id}/subscribe",
+            post(not_implemented).delete(not_implemented),
+        )
+        // Scratchpad
+        .route(
+            "/api/v1/towers/{tower_id}/scratchpad",
+            get(not_implemented).post(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
+            post(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/scratchpad/take-up",
+            post(not_implemented),
+        )
+        // Flights, Sessions, Tower & Controller State
+        .route("/api/v1/towers/{tower_id}/flights", get(not_implemented))
+        .route(
+            "/api/v1/towers/{tower_id}/flights/{flight_id}",
+            put(not_implemented).delete(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/sessions",
+            get(not_implemented)
+                .post(not_implemented)
+                .delete(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/sessions/{session_key}",
+            patch(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/controller",
+            get(not_implemented).patch(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/controller/news",
+            get(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/controller/read",
+            post(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/controller/take-up",
+            post(not_implemented),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/scrub-context",
+            get(not_implemented),
+        )
+        // Flight Plans
+        .route("/api/v1/plans", post(not_implemented))
+        .route("/api/v1/plans/{plan_id}", get(not_implemented))
+        .route(
+            "/api/v1/plans/by-session/{omp_session_id}",
+            get(not_implemented),
+        )
+        .route("/api/v1/plans/{plan_id}/act", post(not_implemented))
 }
 
 #[cfg(test)]
