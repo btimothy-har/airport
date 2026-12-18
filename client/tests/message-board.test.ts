@@ -1,62 +1,45 @@
-import { describe, expect, test } from "bun:test";
-import { type AirportClient, createClient, NotImplementedError } from "../index.ts";
-import { mkHome, recordFetch, startServer } from "./helpers.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import { createClient } from "../index.ts";
+import { mintTokenFile, mkHome, type RunningServer, startServer } from "./helpers.ts";
+
+let home: string | undefined;
+let server: RunningServer | undefined;
+
+afterEach(async () => {
+	await server?.stop();
+	if (home) fs.rmSync(home, { recursive: true, force: true });
+	server = undefined;
+	home = undefined;
+});
 
 describe("message-board client", () => {
-	test.each<[string, string, string, (c: AirportClient) => Promise<unknown>, unknown]>([
-		[
-			"listTopics with ticketId",
-			"GET",
-			"/api/v1/towers/t1/message-board/topics?ticket_id=7",
-			c => c.messageBoard.listTopics("t1", 7),
-			undefined,
-		],
-		[
-			"createTopic",
-			"POST",
-			"/api/v1/towers/t1/message-board/topics",
-			c => c.messageBoard.createTopic("t1", { title: "Contract change", text: "Heads up", ticket_id: 7, mentions: ["f2"] }),
-			{ title: "Contract change", text: "Heads up", ticket_id: 7, mentions: ["f2"] },
-		],
-		[
-			"getTopic",
-			"GET",
-			"/api/v1/message-board/topics/12",
-			c => c.messageBoard.getTopic(12),
-			undefined,
-		],
-		[
-			"postMessage",
-			"POST",
-			"/api/v1/message-board/topics/12/posts",
-			c => c.messageBoard.postMessage(12, { text: "Looks good", mentions: ["f1"] }),
-			{ text: "Looks good", mentions: ["f1"] },
-		],
-		[
-			"subscribe",
-			"POST",
-			"/api/v1/message-board/topics/12/subscribe",
-			c => c.messageBoard.subscribe(12),
-			undefined,
-		],
-		[
-			"unsubscribe",
-			"DELETE",
-			"/api/v1/message-board/topics/12/subscribe",
-			c => c.messageBoard.unsubscribe(12),
-			undefined,
-		],
-	])("route %s sends expected request and throws NotImplementedError on 501", async (_name, method, pathWithQuery, call, expectedBody) => {
-		const home = mkHome();
+	test("creates, lists, reads, replies to, and subscribes to real topics", async () => {
+		home = mkHome();
 		const srv = await startServer(home);
-		const rec = recordFetch();
-		const client = createClient({ baseUrl: srv.url, token: srv.humanToken, fetch: rec.fetch });
+		server = srv;
+		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await human.agents.createTower({ id: "t1", place_key: "repo-t1", place_path: "/places/t1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "t1/f1@p1" });
+		const board = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile }).messageBoard;
 
-		await expect(call(client)).rejects.toThrow(NotImplementedError);
-		expect(rec.calls).toHaveLength(1);
-		expect(rec.calls[0]!.method).toBe(method);
-		expect(rec.calls[0]!.url).toBe(`${srv.url}${pathWithQuery}`);
-		expect(rec.calls[0]!.authorization).toBe(`Bearer ${srv.humanToken}`);
-		expect(rec.calls[0]!.body).toEqual(expectedBody);
+		const topic = await board.createTopic("t1", { title: "Contract change", text: "Heads up", ticket_id: 7, mentions: ["f2"] });
+		await board.createTopic("t1", { title: "General", text: "No ticket" });
+		expect(await human.messageBoard.listTopics("t1", 7)).toMatchObject([
+			{ id: topic.id, title: "Contract change", ticket_id: 7, post_count: 1 },
+		]);
+
+		const reply = await board.postMessage(topic.id, { text: "Looks good", mentions: ["f3"] });
+		await board.subscribe(topic.id);
+		expect(await human.messageBoard.getTopic(topic.id)).toMatchObject({
+			id: topic.id,
+			posts: [
+				{ id: topic.posts[0]!.id, author: "f1", text: "Heads up", mentions: ["f2"] },
+				{ id: reply.id, author: "f1", text: "Looks good", mentions: ["f3"] },
+			],
+			subscribers: ["f1"],
+		});
+		await board.unsubscribe(topic.id);
+		expect((await board.getTopic(topic.id)).subscribers).toEqual([]);
 	});
 });
