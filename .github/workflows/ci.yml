@@ -118,13 +118,13 @@ jobs:
         run: cargo build
       - name: Install pinned omp for live server-mode tests
         run: |
-          mkdir -p server/target/omp
-          cp ci/package.json server/target/omp/
-          bun install --cwd server/target/omp --minimum-release-age=0
+          mkdir -p "$RUNNER_TEMP/omp"
+          cp ci/package.json "$RUNNER_TEMP/omp/"
+          bun install --cwd "$RUNNER_TEMP/omp"
           if [ -n "${OMP_VERSION:-}" ]; then
-            bun add --cwd server/target/omp --minimum-release-age=0 "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"
+            bun add --cwd "$RUNNER_TEMP/omp" "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"
           fi
-          echo "$PWD/server/target/omp/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/omp/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Run HTTP behaviour and live omp server tests
         run: bun test server/tests client/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts
 
