@@ -38,7 +38,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -158,7 +158,7 @@ describe("airport HTTP server", () => {
 	test("non-loopback bind address is refused on startup", async () => {
 		const home = mkHome();
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: { ...process.env, AIRPORT_HOME: home, AIRPORT_BIND: "0.0.0.0:0" },
+			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "0.0.0.0:0" },
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -169,16 +169,18 @@ describe("airport HTTP server", () => {
 		expect(fs.existsSync(path.join(home, "server.url"))).toBe(false);
 	});
 
-	test("existing SQLite database with unexpected user_version is refused without modification", async () => {
+	test("existing SQLite database with unexpected user_version is refused without modifying file or folder", async () => {
 		const home = mkHome();
 		const dbPath = path.join(home, "airport.db");
 		const db = new Database(dbPath);
 		db.exec("PRAGMA user_version = 3");
 		db.close();
 		fs.chmodSync(dbPath, 0o644);
+		fs.chmodSync(home, 0o755);
+		const beforeBytes = fs.readFileSync(dbPath);
 
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: { ...process.env, AIRPORT_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -186,14 +188,49 @@ describe("airport HTTP server", () => {
 		expect(await proc.exited).not.toBe(0);
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stderr).toContain("unsupported database user_version 3");
+		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
+		expect(fs.readFileSync(dbPath).equals(beforeBytes)).toBe(true);
+		expect(fs.readdirSync(home)).toEqual(["airport.db"]);
+	});
 
-		const check = new Database(dbPath, { readonly: true });
-		try {
-			expect(check.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
-		} finally {
-			check.close();
+	test("server ignores AIRPORT_HOME and leaves its folder and database untouched", async () => {
+		const legacyHome = mkHome();
+		const legacyDb = path.join(legacyHome, "airport.db");
+		const db = new Database(legacyDb);
+		db.exec("PRAGMA user_version = 3");
+		db.close();
+		fs.chmodSync(legacyDb, 0o644);
+		fs.chmodSync(legacyHome, 0o755);
+		const beforeBytes = fs.readFileSync(legacyDb);
+
+		const xdgState = mkHome();
+		const serverHome = path.join(xdgState, "airport-server");
+		const env: Record<string, string | undefined> = {
+			...process.env,
+			AIRPORT_HOME: legacyHome,
+			XDG_STATE_HOME: xdgState,
+			AIRPORT_BIND: "127.0.0.1:0",
+		};
+		delete env.AIRPORT_SERVER_HOME;
+		delete env.AIRPORT_SERVER_DB_PATH;
+		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
+		procs.push(proc);
+
+		const urlFile = path.join(serverHome, "server.url");
+		const deadline = Date.now() + 5000;
+		while (Date.now() < deadline && !fs.existsSync(urlFile)) {
+			if (proc.exitCode !== null) break;
+			await Bun.sleep(20); // Poll subprocess startup until default server.url is written.
 		}
+		const url = fs.readFileSync(urlFile, "utf8").trim();
+		const res = await fetch(`${url}/api/v1/health`);
+		expect(res.status).toBe(200);
+
+		expect(fs.statSync(legacyHome).mode & 0o777).toBe(0o755);
+		expect(fs.statSync(legacyDb).mode & 0o777).toBe(0o644);
+		expect(fs.readFileSync(legacyDb).equals(beforeBytes)).toBe(true);
+		expect(fs.readdirSync(legacyHome)).toEqual(["airport.db"]);
 	});
 
 	test("tower CRUD persists across restart and validates bad, duplicate, and missing requests", async () => {

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 
-fn airport_home() -> Result<PathBuf, String> {
-    if let Ok(v) = std::env::var("AIRPORT_HOME")
+fn server_home() -> Result<PathBuf, String> {
+    if let Ok(v) = std::env::var("AIRPORT_SERVER_HOME")
         && !v.trim().is_empty()
     {
         return Ok(PathBuf::from(v));
@@ -16,11 +16,11 @@ fn airport_home() -> Result<PathBuf, String> {
     if let Ok(v) = std::env::var("XDG_STATE_HOME")
         && !v.trim().is_empty()
     {
-        return Ok(PathBuf::from(v).join("airport"));
+        return Ok(PathBuf::from(v).join("airport-server"));
     }
-    let home =
-        std::env::var("HOME").map_err(|_| "AIRPORT_HOME, XDG_STATE_HOME, or HOME must be set")?;
-    Ok(PathBuf::from(home).join(".local/state/airport"))
+    let home = std::env::var("HOME")
+        .map_err(|_| "AIRPORT_SERVER_HOME, XDG_STATE_HOME, or HOME must be set")?;
+    Ok(PathBuf::from(home).join(".local/state/airport-server"))
 }
 
 fn write_server_url(home: &Path, addr: SocketAddr) -> Result<(), String> {
@@ -67,11 +67,8 @@ async fn serve() -> Result<(), String> {
         return Err(format!("refusing non-loopback AIRPORT_BIND '{bind_raw}'"));
     }
 
-    let home = airport_home()?;
-    std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_HOME: {e}"))?;
-    set_mode(&home, 0o700)?;
-
-    let db_path = std::env::var("AIRPORT_DB_PATH")
+    let home = server_home()?;
+    let db_path = std::env::var("AIRPORT_SERVER_DB_PATH")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
@@ -84,14 +81,22 @@ async fn serve() -> Result<(), String> {
     let max_rows = std::env::var("AIRPORT_EVENT_MAX_ROWS")
         .ok()
         .and_then(|v| v.parse::<i64>().ok());
+    let cfg = StoreConfig {
+        retention_secs,
+        max_rows,
+    };
 
-    let store = Arc::new(Store::open(
-        &db_path,
-        StoreConfig {
-            retention_secs,
-            max_rows,
-        },
-    )?);
+    // Validate an existing database before touching the folder's permissions so a foreign state folder stays untouched.
+    let store = if db_path.exists() {
+        let store = Store::open(&db_path, cfg)?;
+        std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
+        set_mode(&home, 0o700)?;
+        Arc::new(store)
+    } else {
+        std::fs::create_dir_all(&home).map_err(|e| format!("create AIRPORT_SERVER_HOME: {e}"))?;
+        set_mode(&home, 0o700)?;
+        Arc::new(Store::open(&db_path, cfg)?)
+    };
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|e| format!("bind {bind_addr}: {e}"))?;
