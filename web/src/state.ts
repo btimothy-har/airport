@@ -82,8 +82,8 @@ export function saveCollapsedTowers(ids: Set<string>, storage?: Storage): void {
 	writeStored(collapsedKey, JSON.stringify([...ids]), storage);
 }
 
-export function formatAgo(epochSec: number, nowSec = Math.floor(Date.now() / 1000)): string {
-	const age = nowSec - epochSec;
+export function formatAgo(epochMs: number, nowMs = Date.now()): string {
+	const age = Math.floor((nowMs - epochMs) / 1000);
 	if (age < 60) return "now";
 	if (age < 3600) return `${Math.floor(age / 60)}m`;
 	if (age < 86400) return `${Math.floor(age / 3600)}h`;

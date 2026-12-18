@@ -23,3 +23,6 @@ prompts/templates/FLIGHT_TEMPLATE.md
 
 # Rust server build artifacts
 server/target/
+
+# Web app production bundle (embedded into Rust binary at build time)
+web/dist/

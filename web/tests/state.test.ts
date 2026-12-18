@@ -73,8 +73,8 @@ test("collapsed towers round-trip as a JSON array", () => {
 	expect(loadCollapsedTowers(storage)).toEqual(collapsed);
 });
 
-test.each([[-1, "now"], [59, "now"], [180, "3m"], [7200, "2h"], [345600, "4d"]])("formats an age of %d seconds as %s", (age, expected) => {
-	const now = 500000;
+test.each([[-1000, "now"], [59_000, "now"], [180_000, "3m"], [7_200_000, "2h"], [345_600_000, "4d"]])("formats an age of %d ms as %s", (age, expected) => {
+	const now = 1_700_000_000_000;
 	expect(formatAgo(now - age, now)).toBe(expected);
 });
 
