@@ -307,10 +307,12 @@ pub fn post_ticket_update(
     ticket_id: i64,
     req: PostTicketUpdateRequest,
 ) -> Result<PostTicketUpdateResponse, StoreError> {
-    let text = validate_body(
-        &req.text,
-        &format!("an update needs a text of 1 to {MAX_BODY_LEN} characters"),
-    )?;
+    let text = req.text.trim().to_string();
+    if text.chars().count() > MAX_BODY_LEN {
+        return Err(StoreError::BadRequest(format!(
+            "an update needs a text of at most {MAX_BODY_LEN} characters"
+        )));
+    }
     let branch = validate_optional_single_line(
         req.branch.as_deref(),
         MAX_BRANCH_LEN,
@@ -352,6 +354,15 @@ pub fn post_ticket_update(
         let stored = require_ticket(&tx, ticket_id)?;
         check_place_access(caller, &stored.ticket.place_key)?;
         let action = plan_transition(&tx, caller, &stored, &req)?;
+        let allows_empty_text = matches!(
+            action,
+            TransitionAction::Promote | TransitionAction::Claim { .. } | TransitionAction::Close(_)
+        );
+        if text.is_empty() && !allows_empty_text {
+            return Err(StoreError::BadRequest(format!(
+                "an update needs a text of 1 to {MAX_BODY_LEN} characters"
+            )));
+        }
 
         match action {
             TransitionAction::SameState { rerank } => {

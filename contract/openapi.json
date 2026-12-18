@@ -6154,8 +6154,7 @@
           },
           "text": {
             "type": "string",
-            "maxLength": 8000,
-            "minLength": 1
+            "maxLength": 8000
           }
         }
       },

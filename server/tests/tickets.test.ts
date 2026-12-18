@@ -935,4 +935,36 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			assigned_to: null,
 		});
 	});
+
+	test.each([
+		["promote new->ready", "new", "ctrl", "ready", undefined, 201],
+		["claim ready->claimed", "ready", "pilot", "claimed", undefined, 201],
+		["close claimed->closed", "claimed", "ctrl", "closed", "merged", 201],
+		["same-state note on claimed", "claimed", "pilot", "claimed", undefined, 400],
+		["block claimed->blocked", "claimed", "pilot", "blocked", undefined, 400],
+		["done claimed->done", "claimed", "pilot", "done", undefined, 400],
+		["release claimed->ready", "claimed", "pilot", "ready", undefined, 400],
+	] as const)(
+		"empty update text on %s returns %i",
+		async (_label, startState, callerKind, nextState, closedAs, expectedStatus) => {
+			const w = await setupWorld();
+			const t = await mkTicket(w.url, w.ctrl1, { title: "Empty text test" });
+			if (startState === "ready" || startState === "claimed") {
+				expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" })).status).toBe(201);
+			}
+			if (startState === "claimed") {
+				expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" })).status).toBe(201);
+			}
+			const tok = callerKind === "ctrl" ? w.ctrl1 : w.pilot1a;
+			const res = await postUpdate(w.url, tok, t.id, {
+				state: nextState,
+				text: "   ",
+				...(closedAs ? { closed_as: closedAs } : {}),
+			});
+			expect(res.status).toBe(expectedStatus);
+			if (expectedStatus === 201) {
+				expect(res.body.update.text).toBe("");
+			}
+		},
+	);
 });
