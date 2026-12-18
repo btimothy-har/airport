@@ -4,6 +4,7 @@ use crate::agents::towers::contract::{
     Tower, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::store::{Store, StoreError, TOWER_COLS, internal, row_to_tower};
+use crate::tickets::store::{controller_news, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 
@@ -18,6 +19,28 @@ pub(crate) fn require_tower(conn: &Connection, tower_id: &str) -> Result<(), Sto
     .map_err(internal)?
     .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
     Ok(())
+}
+
+fn tower_place_key(conn: &Connection, tower_id: &str) -> Result<String, StoreError> {
+    conn.query_row(
+        "SELECT place_key FROM towers WHERE id = ?1",
+        params![tower_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))
+}
+
+fn known_base_places(conn: &Connection, tower_id: &str) -> Result<Vec<String>, StoreError> {
+    let tower_place = tower_place_key(conn, tower_id)?;
+    let mut places = Vec::new();
+    let mut seen = HashSet::new();
+    push_unique(&mut places, &mut seen, Some(tower_place));
+    for flight in list_flights_conn(conn, tower_id)? {
+        push_unique(&mut places, &mut seen, Some(flight.repo.key));
+    }
+    Ok(places)
 }
 
 fn condition_to_str(c: FlightCondition) -> &'static str {
@@ -269,7 +292,8 @@ pub fn update_controller_state(
             .map_err(internal)?;
         }
         if req.start_news == Some(true) {
-            seed_log_cursor(&tx, tower_id, 0)?;
+            let (_, newest) = controller_news(&tx, tower_id, &[], None, None)?;
+            seed_log_cursor(&tx, tower_id, newest)?;
         }
         let state = read_controller_state(&tx, tower_id)?;
         tx.commit().map_err(internal)?;
@@ -280,23 +304,36 @@ pub fn update_controller_state(
 pub fn get_controller_news(
     store: &Store,
     tower_id: &str,
-    _place: Option<&str>,
+    place: Option<&str>,
 ) -> Result<ControllerNewsResponse, StoreError> {
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
+        let places = known_base_places(&tx, tower_id)?;
         let conditions = read_conditions(&tx, tower_id)?;
-        seed_log_cursor(&tx, tower_id, 0)?;
-        let cursor: i64 = tx
+        let existing_cursor: Option<i64> = tx
             .query_row(
-                "SELECT COALESCE(log_cursor, 0) FROM controller_state WHERE tower_id = ?1",
+                "SELECT log_cursor FROM controller_state WHERE tower_id = ?1",
                 params![tower_id],
                 |r| r.get(0),
             )
-            .map_err(internal)?;
+            .optional()
+            .map_err(internal)?
+            .flatten();
+        let (updates, cursor) = match existing_cursor {
+            None => {
+                let (_, newest) = controller_news(&tx, tower_id, &places, place, None)?;
+                seed_log_cursor(&tx, tower_id, newest)?;
+                (Vec::new(), newest)
+            }
+            Some(after) => {
+                let (updates, newest) =
+                    controller_news(&tx, tower_id, &places, place, Some(after))?;
+                (updates, after.max(newest))
+            }
+        };
         tx.commit().map_err(internal)?;
         Ok(ControllerNewsResponse {
-            updates: Vec::new(),
+            updates,
             cursor,
             conditions,
         })
@@ -480,12 +517,17 @@ pub fn get_scrub_context(
             push_unique(&mut place_paths, &mut seen_paths, Some(repo.main.clone()));
         }
 
+        let mut places = Vec::new();
+        let mut seen_places = HashSet::new();
+        push_unique(&mut places, &mut seen_places, Some(tower.place_key));
+
         let mut worktrees = Vec::new();
         let mut seen_worktrees = HashSet::new();
         let mut flight_titles = Vec::new();
 
         for flight in list_flights_conn(conn, tower_id)? {
             flight_titles.push(flight.title);
+            push_unique(&mut places, &mut seen_places, Some(flight.repo.key));
             push_unique(&mut place_paths, &mut seen_paths, Some(flight.repo.main));
             push_unique(&mut worktrees, &mut seen_worktrees, Some(flight.copy.path));
         }
@@ -502,12 +544,14 @@ pub fn get_scrub_context(
             push_unique(&mut worktrees, &mut seen_worktrees, wt);
         }
 
+        let ticket_titles = open_ticket_titles(conn, tower_id, &places)?;
+
         Ok(ScrubContextResponse {
             reports_enabled: tower.reports_enabled,
             place_paths,
             worktrees,
             flight_titles,
-            ticket_titles: Vec::new(),
+            ticket_titles,
         })
     })
 }
