@@ -622,6 +622,7 @@ describe("program/flights server mode", () => {
 		});
 		await ctrl.tickets.postUpdate(filed.id, { state: "ready", text: "priority for sprint" });
 		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "starting work" });
+		await ctrl.tickets.postUpdate(filed.id, { state: "claimed", text: "controller check-in" });
 		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "still investigating race" });
 		f.world.terminals.get(f1.terminal)!.state = "finished";
 		await Promise.all([
@@ -641,7 +642,11 @@ describe("program/flights server mode", () => {
 		const shown = await showTicket(hostCtx, filed.id);
 		expect(shown).toContain("priority for sprint");
 		expect(shown).toContain("starting work");
-		expect(shown).toContain("claimed by f1");
+		expect(shown).toContain("note by controller");
+		expect(shown).toContain("controller check-in");
+		expect(shown).not.toContain("claimed by controller");
+		// f1 claimed once at start and once on resume (not again on its note after the controller's note).
+		expect(shown.match(/claimed by f1/g)?.length).toBe(2);
 		expect(shown).toContain("note by f1");
 		expect(shown).toContain("still investigating race");
 		expect(shown).toContain("claimed by f2");

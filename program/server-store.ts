@@ -142,15 +142,19 @@ function toListedTicket(item: ServerListedTicket): ListedTicket {
 	};
 }
 
+function isAdminAuthor(author: string): boolean {
+	return author === "human" || author.startsWith("controller:");
+}
+
 function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 	const ticket = toTicket(view.ticket);
 	const notes: Note[] = [];
 	const log: LogEntry[] = [];
 	let prev: ServerTicketState | undefined;
-	let prevAuthor: string | undefined;
+	let holder: string | undefined;
 	for (const u of view.updates) {
 		const sameState = prev !== undefined && u.state === prev;
-		const takeoverClaim = sameState && u.state === "claimed" && u.author !== prevAuthor;
+		const takeoverClaim = sameState && u.state === "claimed" && holder !== undefined && u.author !== holder && !isAdminAuthor(u.author);
 		if (sameState && !takeoverClaim) {
 			notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
 		} else if (u.state === "new") {
@@ -161,11 +165,13 @@ function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
 			}
 			log.push({ type: "log", ticket: u.ticket_id, kind: released ? "released" : "promoted", author: u.author, text: u.text, at: u.at });
+			holder = undefined;
 		} else if (u.state === "claimed") {
 			if (u.text.trim() !== "") {
 				notes.push({ type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at });
 			}
 			log.push({ type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at });
+			holder = u.author;
 		} else if (u.state === "blocked") {
 			log.push({ type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at });
 		} else if (u.state === "done") {
@@ -177,9 +183,9 @@ function toTicketView(view: ServerTicketView): ReturnType<Tickets["get"]> {
 			const reason = u.closed_as ?? view.ticket.closed_as ?? "dropped";
 			const closeText = u.text.trim() ? `${reason}\n${u.text}` : reason;
 			log.push({ type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at });
+			holder = undefined;
 		}
 		prev = u.state;
-		prevAuthor = u.author;
 	}
 	return {
 		...ticket,
