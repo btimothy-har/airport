@@ -5,7 +5,7 @@ import { controllerName } from "../../core/store/tickets/names.ts";
 import { OPEN_STATES, TicketError, type CloseReason, type EntryKind, type Label, type LabelColour, type ListedTicket, type LogEntry, type LogKind, type Note, type TicketState, type Tickets } from "../../core/store/tickets/types.ts";
 import { shownPlaces, towerPlaces } from "../flights/ticket-views.ts";
 import type { Context } from "../../core/host/run.ts";
-import { AirportError, type Tower, folderKey, reposOf } from "../../core/store/store.ts";
+import { AirportError, type Tower, folderKey, placeOf, reposOf } from "../../core/store/store.ts";
 import { type TitledFlight, ago, holderText, moreText, scrub, SHOWN, stamp, waitsForText, who } from "../../core/format/text.ts";
 import { openProgramStore } from "../store.ts";
 // The Herdr mod `airport-tickets` draws what these types say: which tickets, in which state and order, the filters and their choices, and the badges' words, colours and meanings are chosen here. The mod's own buttons and labels are its chrome.
@@ -404,8 +404,13 @@ export async function boardJson(ctx: Context, space: string, query: BoardQuery):
 	try {
 		const tower = await store.loadTower(space);
 		if (!tower) throw new AirportError("this workspace has no tower yet");
-		const places = reposOf(tower, await store.placesFiledBy(space, controllerName(space)));
-		const towerRepos = shownPlaces(tower, places, await store.listTickets(space, places.map(repo => repo.key), OPEN_STATES));
+		let towerRepos: RepoLabel[];
+		if (store.mode === "server") {
+			towerRepos = [placeOf(tower)];
+		} else {
+			const places = reposOf(tower, await store.placesFiledBy(space, controllerName(space)));
+			towerRepos = shownPlaces(tower, places, await store.listTickets(space, places.map(repo => repo.key), OPEN_STATES));
+		}
 		const ticketRepos = await store.ticketRepos(space);
 		const resolved = resolveScope(towerRepos, ticketRepos, query);
 		const listed = await store.listTickets(space, resolved.repos.map(repo => repo.key));
