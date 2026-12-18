@@ -4,7 +4,6 @@ use crate::tickets::store::{NewUpdate, insert_update_tx};
 use crate::tickets::text::{
     close_to_str, colour_to_str, is_valid_label_raw, state_to_str, str_to_close, str_to_colour,
 };
-use crate::tickets::updates::ARCHIVED_HOLDER_FLIGHT;
 use rusqlite::{Connection, Row, params, types::FromSql};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -18,8 +17,6 @@ struct LegacyTicket {
     state: TicketState,
     rank: Option<i64>,
     filed_by: String,
-    holder: Option<String>,
-    claimed_at: Option<i64>,
     branch: Option<String>,
     pull: Option<String>,
     closed_as: Option<CloseReason>,
@@ -131,7 +128,7 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
     let mut stmt = src
         .prepare(
             "SELECT id, repo, repoLabel, title, body, state, rank, filedBy, holder,
-                    claimedAt, branch, pull, closedAs, parent, noted, created, updated
+                    branch, pull, closedAs, parent, noted, created, updated
              FROM tickets ORDER BY id ASC",
         )
         .map_err(|e| format!("read legacy tickets: {e}"))?;
@@ -154,7 +151,6 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
         let rank = column(r, id, "rank")?;
         let filed_by: String = column(r, id, "filedBy")?;
         let holder: Option<String> = column(r, id, "holder")?;
-        let claimed_at = column(r, id, "claimedAt")?;
         let branch = column(r, id, "branch")?;
         let pull = column(r, id, "pull")?;
         let raw_closed_as: Option<String> = column(r, id, "closedAs")?;
@@ -209,9 +205,6 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
                 state_to_str(state)
             ));
         }
-        if state == TicketState::Done && holder.is_none() {
-            return Err(format!("invalid ticket #{id}: done ticket missing holder"));
-        }
         out.push(LegacyTicket {
             id,
             place_key,
@@ -221,8 +214,6 @@ fn load_tickets(src: &Connection) -> Result<Vec<LegacyTicket>, String> {
             state,
             rank,
             filed_by,
-            holder,
-            claimed_at,
             branch,
             pull,
             closed_as,
@@ -289,7 +280,7 @@ fn insert_tickets(tx: &Connection, tickets: &[LegacyTicket]) -> Result<(), Strin
             )
             .map_err(|e| format!("prepare ticket insert: {e}"))?;
         for t in tickets {
-            let holder_flight = t.holder.as_ref().map(|_| ARCHIVED_HOLDER_FLIGHT);
+            // Done and closed tickets carry no holder; legacy holder names remain in ticket_updates history.
             insert
                 .execute(params![
                     t.id,
@@ -300,9 +291,9 @@ fn insert_tickets(tx: &Connection, tickets: &[LegacyTicket]) -> Result<(), Strin
                     state_to_str(t.state),
                     t.rank,
                     t.filed_by,
-                    t.holder,
-                    holder_flight,
-                    t.claimed_at,
+                    Option::<&str>::None,
+                    Option::<&str>::None,
+                    Option::<i64>::None,
                     t.branch,
                     t.pull,
                     t.closed_as.map(close_to_str),

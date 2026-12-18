@@ -223,7 +223,7 @@ export function resolveScope(towerRepos: RepoLabel[], ticketRepos: RepoLabel[], 
 }
 
 /**
- * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it claimed or reported done (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet has no holder.
+ * The board of the workspace `tower.space`: the tickets of the chosen scope in five queues. A flight shows only as the holder of a ticket it currently holds (the facet is still called `assignee` in the query and the mod; it is shown as "Held by"): a ticket assigned and not claimed yet, or reported done in server mode, has no holder.
  * `watch` is what the mod watches for changes.
  */
 export function formatBoard(

@@ -111,7 +111,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			return {
 				...view,
 				sessionFile: omp ? files.get(omp) : undefined,
-				holds: held.flatMap(({ id, state, holder }) => (holder?.startsWith(prefix) && (state === "claimed" || state === "blocked" || state === "done") ? [{ id, state }] : [])),
+				holds: held.flatMap(({ id, state, holder }) => (holder?.startsWith(prefix) && (state === "claimed" || state === "blocked") ? [{ id, state }] : [])),
 				given: await store.assignedTickets(tower.space, sessionName(tower.space, view.flight.id, view.flight.terminal), view.flight.terminal),
 			};
 		}),
@@ -122,7 +122,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			label,
 			ready: mine.filter(ticket => ticket.state === "ready").map(ticket => ticket.id),
 			fresh: mine.filter(ticket => ticket.state === "new").map(ticket => ticket.id),
-			done: mine.filter(ticket => ticket.state === "done").map(({ id, holder }) => ({ id, flight: flightOfSession(holder!) })),
+			done: mine.filter(ticket => ticket.state === "done").map(({ id, doneBy }) => ({ id, flight: doneBy ? flightOfSession(doneBy) : "" })),
 		};
 	});
 	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), flights, queues, unreadable: !live });

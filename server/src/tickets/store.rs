@@ -14,7 +14,6 @@ use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, normalize_labels, state_to_str,
     str_to_close, str_to_colour, str_to_state, validate_body, validate_non_empty, validate_title,
 };
-use crate::tickets::updates::ARCHIVED_HOLDER_FLIGHT;
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeSet;
@@ -153,10 +152,6 @@ pub(crate) fn holder_belongs_to_other_tower(caller: &CallerScope, stored: &Store
     let Some(caller_tid) = &caller.tower_id else {
         return false;
     };
-    if stored.holder_flight.as_deref() == Some(ARCHIVED_HOLDER_FLIGHT) {
-        // Archived holders confer no authority, even if the tower still exists: no legacy session is live after migration.
-        return false;
-    }
     if let Some(hf) = &stored.holder_flight
         && let Some((holder_tid, _)) = hf.split_once('\0')
     {
@@ -791,6 +786,25 @@ pub fn list_tickets(
                 .into_iter();
             let latest_update = recent.next();
             let previous_state = recent.next().map(|u| u.state);
+            let done_by: Option<String> = if stored.ticket.state == TicketState::Done {
+                conn.query_row(
+                    "SELECT u.author FROM ticket_updates u
+                     WHERE u.ticket_id = ?1 AND u.state = 'done'
+                       AND COALESCE(
+                           (SELECT u2.state FROM ticket_updates u2
+                            WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
+                            ORDER BY u2.id DESC LIMIT 1),
+                           ''
+                       ) <> 'done'
+                     ORDER BY u.id DESC LIMIT 1",
+                    params![tid],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(internal)?
+            } else {
+                None
+            };
             let (under_all, under_closed): (i64, i64) = conn
                 .query_row(
                     "SELECT COUNT(*), COALESCE(SUM(CASE WHEN state = 'closed' THEN 1 ELSE 0 END), 0)
@@ -816,6 +830,7 @@ pub fn list_tickets(
                 ticket: stored.ticket,
                 latest_update,
                 previous_state,
+                done_by,
                 under: (under_all > 0).then_some(TicketUnderCount {
                     all: under_all,
                     closed: under_closed,

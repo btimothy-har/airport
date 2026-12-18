@@ -292,8 +292,6 @@ describe("single-place towers, cross-place controller access, and shared-place i
 		["controller assign with seen_holder on claimed", "claimed", "ctrl2", "PUT", "/assignment", { terminal_key: "term2", seen_holder: "t1/f1@term1" }],
 		["controller same-state blocked", "blocked", "ctrl2", "POST", "/updates", { state: "blocked", text: "note" }],
 		["pilot claim on human-assigned blocked", "blocked_assigned", "pilot2", "POST", "/updates", { state: "claimed", text: "hijack" }],
-		["controller same-state done", "done", "ctrl2", "POST", "/updates", { state: "done", text: "note" }],
-		["controller close on done", "done", "ctrl2", "POST", "/updates", { state: "closed", closed_as: "completed", text: "close" }],
 	] as const)(
 		"shared place: between-tower isolation refuses %s with 403",
 		async (_label, setupState, callerKey, method, suffix, body) => {
@@ -310,15 +308,29 @@ describe("single-place towers, cross-place controller access, and shared-place i
 					seen_holder: "t1/f1@term1",
 				});
 			}
-			if (setupState === "done") {
-				await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.pilot1), { state: "done", text: "finished" });
-			}
 
 			const tok = callerKey === "ctrl2" ? w.ctrl2 : w.pilot2;
 			const res = await api(w.url, `/api/v1/tickets/${shared.id}${suffix}`, method, bearer(tok), body);
 			expect(res.status).toBe(403);
 		},
 	);
+
+	test("shared place: another tower's controller may note on and close a done ticket", async () => {
+		const w = await setupPlacesWorld("place-main");
+		const shared = await mkTicket(w.url, w.ctrl1, { place_key: "place-main", title: "Shared done" });
+		await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
+		await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "working" });
+		await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.pilot1), { state: "done", text: "finished" });
+
+		const noted = await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.ctrl2), { state: "done", text: "noted" });
+		expect(noted.status).toBe(201);
+		const closed = await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.ctrl2), {
+			state: "closed",
+			closed_as: "completed",
+			text: "close",
+		});
+		expect(closed.status).toBe(201);
+	});
 
 	test("shared place: controller cannot release-all another tower's holder or assign to another tower's terminal", async () => {
 		const w = await setupPlacesWorld("place-main");

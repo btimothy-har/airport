@@ -189,7 +189,7 @@ type Blocks = Record<"f1b" | "c2" | "gone" | "f1a" | "c1" | "bare" | "old" | "x"
 const blocks = (w: W): Blocks => ({
 	f1b: ["- f1 [listed] Fix the door", "  workspace spB, terminal t2, worktree /w/f1b", timesOf("o2"), "  omp session o2", `  session file ${w.file.o2}`, "  holds #8 claimed"],
 	c2: ["- controller [controller] alpha", "  workspace spB", timesOf("c2"), "  omp session c2", `  session file ${w.file.c2}`],
-	gone: ["- gone [closed] GONE: Old work", "  workspace spA, terminal t3, worktree /w/gone", timesOf("o3"), "  omp session o3", `  session file ${w.file.o3}`, "  holds #7 done"],
+	gone: ["- gone [closed] GONE: Old work", "  workspace spA, terminal t3, worktree /w/gone", timesOf("o3"), "  omp session o3", `  session file ${w.file.o3}`],
 	f1a: ["- f1 [closed] F1: Fix the door", "  workspace spA, terminal t1, worktree /w/f1", timesOf("o1"), "  omp session o1", `  session file ${w.file.o1}`],
 	c1: ["- controller [controller] alpha", "  workspace spA", timesOf("c1"), "  omp session c1", `  session file ${w.file.c1}`],
 	bare: ["- bare [closed]", "  workspace spB, terminal t5"],
@@ -448,7 +448,7 @@ describe("sessions: worked examples", () => {
 				[HEAD()],
 				b.c2,
 				b.c1,
-				["- gone [closed]", "  workspace spA, terminal t3, worktree /w/gone", "  omp session o3", "  holds #7 done"],
+				["- gone [closed]", "  workspace spA, terminal t3, worktree /w/gone", "  omp session o3"],
 				["- f1 [closed]", "  workspace spA, terminal t1, worktree /w/f1", "  omp session o1"],
 				b.bare,
 				b.old,
@@ -558,13 +558,13 @@ describe("sessions: worked examples", () => {
 		expect(Math.max(...lengths)).toBeLessThanOrEqual(8192);
 	});
 
-	test("a flight's held tickets are the open ones it claimed or reported done, ascending by number; closed and ready ones are not", async () => {
+	test("a flight's held tickets are only the open ones it claimed, ascending by number; done, closed and ready ones are not", async () => {
 		const w = world();
 		const text = await ask(w.f);
 		expect(text).toContain("- gone [closed] GONE: Old work");
-		expect(text).toContain("  holds #7 done\n");
+		expect(text).not.toContain("holds #7");
 		expect(text).toContain("  holds #8 claimed\n");
-		expect(text.match(/holds/g)).toHaveLength(2);
+		expect(text.match(/holds/g)).toHaveLength(1);
 		expect(text).not.toContain("#9");
 		expect(text).not.toContain("#10");
 		const old = entriesOf(text).find(entry => entry[0] === "- old [closed]")!;
@@ -576,14 +576,15 @@ describe("sessions: worked examples", () => {
 		try {
 			const session = row(t, "spB", "f1", "t2", { omp: "o2" });
 			for (let n = 1; n <= 12; n++) t.file({ repo: REPO, repoLabel: "k", title: `Ticket ${n}`, body: "b", by: "controller:spB" }, f.clock.now);
-			t.ready(REPO, [3, 12], "controller:spB", f.clock.now);
+			t.ready(REPO, [3, 5, 12], "controller:spB", f.clock.now);
 			t.claim(12, session, f.clock.now);
+			t.claim(5, session, f.clock.now);
 			t.claim(3, session, f.clock.now);
 			t.done([12], session, "finished", {}, f.clock.now);
 		} finally {
 			t.dispose();
 		}
-		expect(await ask(f)).toBe(answer([HEAD()], ["- f1 [listed] Fix the door", "  workspace spB, terminal t2", "  omp session o2", "  holds #3 claimed, #12 done"]));
+		expect(await ask(f)).toBe(answer([HEAD()], ["- f1 [listed] Fix the door", "  workspace spB, terminal t2", "  omp session o2", "  holds #3 claimed, #5 claimed"]));
 	});
 });
 

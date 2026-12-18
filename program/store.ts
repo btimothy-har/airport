@@ -196,11 +196,11 @@ function localStore(home: string): ProgramStore {
 		},
 
 		async listTickets(_space, repos, states) {
-			return tickets().list(repos, states);
+			return tickets().list(repos, states).map(row => (row.state === "done" && row.holder ? { ...row, doneBy: row.holder } : row));
 		},
 
 		async listAllOpenTickets() {
-			return tickets().list(tickets().repos().map(place => place.key), OPEN_STATES);
+			return tickets().list(tickets().repos().map(place => place.key), OPEN_STATES).map(row => (row.state === "done" && row.holder ? { ...row, doneBy: row.holder } : row));
 		},
 
 		async getTicket(_space, id) {
@@ -253,7 +253,7 @@ function localStore(home: string): ProgramStore {
 					holder = current.holder;
 				}
 			}
-			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder);
+			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder, input.state === "done" ? "done" : undefined);
 			return { ...given, delivered: true, queued };
 		},
 

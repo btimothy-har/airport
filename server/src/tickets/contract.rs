@@ -139,6 +139,7 @@ pub struct ListedTicket {
     pub ticket: Ticket,
     pub latest_update: Option<TicketUpdate>,
     pub previous_state: Option<TicketState>,
+    pub done_by: Option<String>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
     pub labels: Vec<TicketLabel>,
@@ -194,7 +195,7 @@ pub struct CreateTicketRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostTicketUpdateRequest {
     pub state: TicketState,
-    #[schema(min_length = 1, max_length = 8000)]
+    #[schema(max_length = 8000)]
     pub text: String,
     #[serde(default)]
     pub rank: Option<i64>,
