@@ -9,7 +9,7 @@ type AuthIdentity = components["schemas"]["AuthIdentity"];
 type MintTokenResponse = components["schemas"]["MintTokenResponse"];
 type TokenListResponse = components["schemas"]["TokenListResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 

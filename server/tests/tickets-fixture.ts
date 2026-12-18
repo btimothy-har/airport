@@ -9,7 +9,7 @@ type MintResp = components["schemas"]["MintTokenResponse"];
 type Ticket = components["schemas"]["Ticket"];
 type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 
 export const bearer = (tok: string) => ({ "content-type": "application/json", authorization: `Bearer ${tok}` });
 

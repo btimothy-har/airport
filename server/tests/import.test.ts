@@ -380,7 +380,7 @@ describe("airport-migration-copy CLI", () => {
 	});
 });
 
-describe("airport migrate CLI", () => {
+describe("airport-server migrate CLI", () => {
 	test.each([
 		["no arguments", []],
 		["missing --to", ["--from", "copy"]],
@@ -388,7 +388,7 @@ describe("airport migrate CLI", () => {
 		["unsupported --allow-claimed flag", ["--from", "copy", "--to", "new.db", "--allow-claimed"]],
 	])("refuses invalid arguments (%s) with exact usage", (_label, args) => {
 		expect(runMigrate(args, {})).toEqual({
-			exitCode: 1, stdout: "", stderr: "airport migrate: usage: airport migrate --from <copy-dir> --to <new-db-path>\n",
+			exitCode: 1, stdout: "", stderr: "airport-server migrate: usage: airport-server migrate --from <copy-dir> --to <new-db-path>\n",
 		});
 	});
 
@@ -419,7 +419,7 @@ describe("airport migrate CLI", () => {
 	] satisfies [string, (fixture: ImportFixture) => string][])(
 		"refuses env-derived live path (%s) without changing copy or destination", (_label, configure) => {
 			const fixture = importFixture();
-			expectRefusal(fixture, `airport migrate: ${configure(fixture)}\n`);
+			expectRefusal(fixture, `airport-server migrate: ${configure(fixture)}\n`);
 		},
 	);
 
@@ -429,7 +429,7 @@ describe("airport migrate CLI", () => {
 		["parent segment", ".."],
 	])("refuses malformed destination target (%s) without changing copy or destination", (_label, suffix) => {
 		const fixture = importFixture();
-		expectRefusal(fixture, "airport migrate: unsafe destination: expected a database filename\n", `${fixture.destDir}/${suffix}`);
+		expectRefusal(fixture, "airport-server migrate: unsafe destination: expected a database filename\n", `${fixture.destDir}/${suffix}`);
 	});
 
 	test("empty admitted copy succeeds with exact zero/none proof, exclusions, and no bootstrap files or events", () => {
@@ -573,8 +573,8 @@ describe("airport migrate CLI", () => {
 		fs.mkdirSync(stale);
 		fs.writeFileSync(path.join(stale, "database"), "interrupted");
 		expectRefusal(fixture, [
-			`airport migrate: warning: leftover staging directory beside destination: ${JSON.stringify(stale)}; safe to remove only after confirming no importer is running, and never open its database in SQLite`,
-			"airport migrate: claimed tickets must be drained before migration:",
+			`airport-server migrate: warning: leftover staging directory beside destination: ${JSON.stringify(stale)}; safe to remove only after confirming no importer is running, and never open its database in SQLite`,
+			"airport-server migrate: claimed tickets must be drained before migration:",
 			'#3 place="folder:/sample/east" holder="east/rail@seat2"',
 			'#8 place="repo-west" holder="west/fern@seat1"',
 			"",
@@ -590,7 +590,7 @@ describe("airport migrate CLI", () => {
 			emptyV3.exec("PRAGMA journal_mode = DELETE; PRAGMA user_version = 3;");
 		}
 
-		expectRefusal(fixture, "airport migrate: invalid legacy schema: missing table tickets\n");
+		expectRefusal(fixture, "airport-server migrate: invalid legacy schema: missing table tickets\n");
 	});
 
 	test("prepares and imports exactly the committed WAL snapshots without changing source record bytes", () => {

@@ -318,7 +318,7 @@ describe("omp-session server mode", () => {
 			refused("limit is 1 to 50"),
 		);
 		// Server-down refusal uses fixed words for both the tool and /scratchpad.
-		await controller.server!.running.stop();
+		await controller.server!.running.stop("SIGKILL");
 		expect(await controller.run("scratchpad", { op: "search" })).toEqual(
 			refused("the airport server could not be reached"),
 		);
@@ -647,7 +647,7 @@ describe("omp-session server mode", () => {
 			expect(notifications.some(([msg, lvl]) => lvl === "warning" && msg.includes("ended"))).toBe(true);
 
 			// When the server goes down while the plan screen is open, the next tick marks the screen stale with the last good read time.
-			await flight.server!.running.stop();
+			await flight.server!.running.stop("SIGKILL");
 			const staleRendered = Promise.withResolvers<void>();
 			let staleSeen = 0;
 			onRender = () => {
@@ -857,7 +857,7 @@ describe("omp-session server mode", () => {
 		expect(controller.session.name).toBe(TOWER_NAME);
 		expect(controller.active).toContain("report");
 
-		await controller.server!.running.stop();
+		await controller.server!.running.stop("SIGKILL");
 
 		// Positive assertion on the exact fixed-word reply the session gets.
 		expect(await controller.run("flight", { op: "status" })).toEqual(
