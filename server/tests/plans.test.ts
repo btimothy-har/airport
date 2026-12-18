@@ -480,8 +480,9 @@ describe("flight plans HTTP API", () => {
 			expect(cur.steps[0]!.checks[0]!.checker).toBeNull();
 			expect(cur.steps[0]!.checks[0]!.corrections).toEqual(["fix typo"]);
 
-			// Blank commits on build end are filtered to empty and refused with 400.
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "build" } });
+			// Blank base_commit on build start becomes null; blank commits on build end are filtered to empty (400).
+			cur = await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "build", base_commit: "   " } });
+			expect(cur.steps[1]!.base_commit_at_start).toBeNull();
 			const badBuildEnd = await postAct(url, pilot1, plan.id, {
 				by: "pilot",
 				act: { op: "end", id: "build", result: "built", commits: ["  "] },
@@ -513,7 +514,7 @@ describe("flight plans HTTP API", () => {
 				expect(started.log.at(-1)).toMatchObject({ who: "pilot", what: "started", step: "build", text: "spec.md" });
 				const ev2 = await sse.nextEvent();
 				expect(ev2?.event).toBe("plan_updated");
-
+				expect(ev2?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-1", state: "active", holds: 0 });
 				// Idempotent re-start preserves original fields and emits no SSE event.
 				const restarted = await actOk(url, pilot1, plan.id, {
 					by: "pilot",
@@ -853,6 +854,7 @@ describe("flight plans HTTP API", () => {
 					a => {
 						expect(a.steps[1]!.state).toBe("completed");
 						expect(typeof a.steps[1]!.finished).toBe("number");
+						expect(a.steps[1]!.checks[2]).toMatchObject({ verdict: "pass", checker: "c3" });
 						expect(a.log.at(-1)).toMatchObject({ who: "checker", what: "passed", step: "build", text: "good" });
 					},
 				],
@@ -1015,9 +1017,13 @@ describe("flight plans HTTP API", () => {
 			await actOk(url, pilot1, pC.id, { by: "pilot", act: { op: "objective", objectives: ["New"], reason: "r" } });
 			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 1 } }, 409, "continue on objective ask");
 			await actOk(url, ctrl1, pC.id, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 1 } });
+			await actOk(url, pilot1, pC.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, pC.id, { by: "pilot", act: { op: "criteria", id: "design", criteria: ["c2"], reason: "r" } });
+			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 2 } }, 409, "continue on criteria ask");
+			await actOk(url, ctrl1, pC.id, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 2 } });
 			await driveToFailedHold(url, pilot1, pC.id);
-			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 2 } }, 409, "approve on failed hold");
-			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 2 } }, 409, "refuse on failed hold");
+			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 3 } }, 409, "approve on failed hold");
+			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 3 } }, 409, "refuse on failed hold");
 		});
 	});
 

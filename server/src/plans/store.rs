@@ -486,4 +486,27 @@ mod tests {
         .plan;
         assert_eq!(p_empty.steps[0].fails, 1);
     }
+
+    #[test]
+    fn verdict_on_checking_step_without_open_check_returns_conflict() {
+        let mut p = new_plan(sample_req(), 100).unwrap();
+        p.steps[0].state = crate::plans::contract::PlanStepState::Checking;
+        let err = apply_act(
+            &p,
+            PlanAct::Verdict {
+                id: "build".into(),
+                n: 1,
+                verdict: PlanVerdict::Pass,
+                explanation: "ok".into(),
+                findings: vec![],
+                corrections: vec![],
+                commands: vec![],
+                checker: "c1".into(),
+            },
+            PlanActor::Checker,
+            101,
+        )
+        .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict(msg) if msg.contains("has no open check")));
+    }
 }
