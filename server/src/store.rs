@@ -130,45 +130,61 @@ pub fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
     Ok(())
 }
 
+fn schema_version(conn: &Connection) -> Result<usize, String> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| format!("read user_version: {e}"))?;
+    let max_version = SCHEMA_STEPS.len() as i64;
+    if version < 0 || version > max_version {
+        return Err(format!(
+            "unsupported database user_version {version} (max supported {max_version})"
+        ));
+    }
+    if version == 0 {
+        let existing: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .map_err(|e| format!("inspect sqlite_master: {e}"))?;
+        if existing > 0 {
+            return Err("refusing to initialize non-empty database with user_version 0".into());
+        }
+    }
+    Ok(version as usize)
+}
+
+fn apply_schema_steps(conn: &mut Connection, from_version: usize) -> Result<(), String> {
+    for (idx, step) in SCHEMA_STEPS.iter().enumerate().skip(from_version) {
+        let next_version = idx + 1;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("schema step {} tx: {e}", step.name))?;
+        for sql in step.ddl {
+            tx.execute_batch(sql)
+                .map_err(|e| format!("schema step {} ddl: {e}", step.name))?;
+        }
+        tx.execute_batch(&format!("PRAGMA user_version = {next_version};"))
+            .map_err(|e| format!("schema step {} user_version: {e}", step.name))?;
+        tx.commit()
+            .map_err(|e| format!("schema step {} commit: {e}", step.name))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), String> {
+    let version = schema_version(conn)?;
+    apply_schema_steps(conn, version)
+}
+
 impl Store {
     pub fn open(path: &Path, home_dir: &Path, cfg: StoreConfig) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(|e| format!("read user_version: {e}"))?;
-        let max_version = SCHEMA_STEPS.len() as i64;
-        if version < 0 || version > max_version {
-            return Err(format!(
-                "unsupported database user_version {version} (max supported {max_version})"
-            ));
-        }
-        if version == 0 {
-            let existing: i64 = conn
-                .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
-                .map_err(|e| format!("inspect sqlite_master: {e}"))?;
-            if existing > 0 {
-                return Err("refusing to initialize non-empty database with user_version 0".into());
-            }
-        }
+        let version = schema_version(&conn)?;
         set_mode(path, 0o600)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )
         .map_err(|e| format!("pragmas: {e}"))?;
-        for (idx, step) in SCHEMA_STEPS.iter().enumerate().skip(version as usize) {
-            let next_version = idx + 1;
-            let tx = conn
-                .transaction()
-                .map_err(|e| format!("schema step {} tx: {e}", step.name))?;
-            for sql in step.ddl {
-                tx.execute_batch(sql)
-                    .map_err(|e| format!("schema step {} ddl: {e}", step.name))?;
-            }
-            tx.execute_batch(&format!("PRAGMA user_version = {next_version};"))
-                .map_err(|e| format!("schema step {} user_version: {e}", step.name))?;
-            tx.commit()
-                .map_err(|e| format!("schema step {} commit: {e}", step.name))?;
-        }
+        apply_schema_steps(&mut conn, version)?;
         crate::auth::ensure_bootstrap_human_token(&conn, home_dir)?;
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
         prune_events_tx(&tx, cfg, now_ms()).map_err(|e| format!("startup prune: {e:?}"))?;
