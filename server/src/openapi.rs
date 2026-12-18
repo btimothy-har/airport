@@ -142,16 +142,7 @@ pub fn openapi_json() -> String {
 }
 
 pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
-    use axum::routing::post;
     axum::Router::new()
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
-            post(not_implemented),
-        )
 }
 
 #[cfg(test)]
@@ -203,6 +194,8 @@ mod tests {
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
             "/api/v1/towers/{tower_id}/workspace/seen",
             "/api/v1/towers/{tower_id}/workspace/unread",
+            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
+            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
             "/api/v1/deliveries",
             "/api/v1/deliveries/{delivery_id}",
             "/api/v1/deliveries/{delivery_id}/claim",
@@ -241,6 +234,6 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 2);
+        assert_eq!(tested, 0);
     }
 }

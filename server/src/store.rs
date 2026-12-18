@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Clone, Copy)]
 pub struct StoreConfig {
@@ -123,7 +123,9 @@ impl Store {
                 .map_err(|e| format!("init deliveries schema: {e}"))?;
             tx.execute_batch(crate::workspace::store::WORKSPACE_CORE_DDL)
                 .map_err(|e| format!("init workspace schema: {e}"))?;
-            tx.execute_batch("PRAGMA user_version = 3;")
+            tx.execute_batch(crate::workspace::store::WORKSPACE_ACTIONS_DDL)
+                .map_err(|e| format!("init workspace actions schema: {e}"))?;
+            tx.execute_batch("PRAGMA user_version = 4;")
                 .map_err(|e| format!("set user_version: {e}"))?;
             tx.commit().map_err(|e| format!("init commit: {e}"))?;
         }

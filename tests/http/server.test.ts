@@ -152,7 +152,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
 		} finally {
 			db.close();
 		}
@@ -423,24 +423,5 @@ describe("airport HTTP server", () => {
 		proc.kill("SIGTERM");
 		await sse.waitClosed();
 		expect(await proc.exited).toBe(0);
-	});
-
-	test("every unimplemented contract endpoint answers 501", async () => {
-		const home = mkHome();
-		const { url } = await startServer(home);
-		const routes: [string, string][] = [
-
-			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
-			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
-			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
-		];
-		for (const [method, route] of routes) {
-			const res = await fetch(`${url}${route}`, { method });
-			expect(res.status, `${method} ${route}`).toBe(501);
-			expect(await res.json(), `${method} ${route}`).toEqual({
-				error: "not_implemented",
-				message: "not implemented in this stage",
-			});
-		}
 	});
 });
