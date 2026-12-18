@@ -161,14 +161,6 @@ pub fn stub_routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
             "/api/v1/deliveries/{delivery_id}/withdraw",
             post(not_implemented),
         )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
-            post(not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
-            post(not_implemented),
-        )
 }
 
 #[cfg(test)]
@@ -220,6 +212,8 @@ mod tests {
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
             "/api/v1/towers/{tower_id}/workspace/seen",
             "/api/v1/towers/{tower_id}/workspace/unread",
+            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
+            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -253,6 +247,6 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 8);
+        assert_eq!(tested, 6);
     }
 }

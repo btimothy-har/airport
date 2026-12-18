@@ -152,7 +152,7 @@ describe("airport HTTP server", () => {
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+			expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
 		} finally {
 			db.close();
 		}
@@ -435,9 +435,6 @@ describe("airport HTTP server", () => {
 			["POST", "/api/v1/deliveries/1/claim"],
 			["POST", "/api/v1/deliveries/1/ack"],
 			["POST", "/api/v1/deliveries/1/withdraw"],
-			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
-			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
-			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
 		];
 		for (const [method, route] of routes) {
 			const res = await fetch(`${url}${route}`, { method });

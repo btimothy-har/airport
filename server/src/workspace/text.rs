@@ -1,10 +1,13 @@
 use crate::contract::WorkspaceAuthor;
 use regex::Regex;
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_TEXT: usize = 8_000;
 pub const MAX_SUBJECT: usize = 120;
+pub const MAX_LABELS: usize = 8;
+pub const MAX_LABEL_LENGTH: usize = 24;
 
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -12,6 +15,9 @@ static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid tag regex")
 });
+
+static LABEL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$").expect("valid label regex"));
 
 fn is_ws(c: char) -> bool {
     c.is_whitespace() || c == '\u{FEFF}'
@@ -118,4 +124,21 @@ pub fn validate_word(given: &str) -> Result<String, String> {
         ));
     }
     Ok(needle.to_string())
+}
+
+pub fn validate_labels(names: &[String]) -> Result<Vec<String>, String> {
+    let mut set = BTreeSet::new();
+    for raw in names {
+        let trimmed = raw.trim();
+        if trimmed.len() > MAX_LABEL_LENGTH || !LABEL_RE.is_match(trimmed) {
+            return Err(format!(
+                "a label is 1 to {MAX_LABEL_LENGTH} characters: letters and digits, words joined by single hyphens"
+            ));
+        }
+        set.insert(trimmed.to_ascii_lowercase());
+    }
+    if set.len() > MAX_LABELS {
+        return Err(format!("a channel has at most {MAX_LABELS} labels"));
+    }
+    Ok(set.into_iter().collect())
 }

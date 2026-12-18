@@ -111,6 +111,7 @@ async fn serve() -> Result<(), String> {
         store,
         events_tx,
         shutdown_tx: shutdown_tx.clone(),
+        send_now: None,
     });
 
     axum::serve(listener, app)

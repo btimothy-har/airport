@@ -28,6 +28,7 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub shutdown_tx: watch::Sender<bool>,
+    pub send_now: Option<Arc<dyn crate::workspace::SendNowSink>>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -333,6 +334,7 @@ mod tests {
             store: Arc::clone(&store),
             events_tx: events_tx.clone(),
             shutdown_tx: shutdown_tx.clone(),
+            send_now: None,
         });
 
         let req = Request::builder()

@@ -1,11 +1,14 @@
 use crate::auth::AuthUser;
 use crate::contract::{
-    CreateWorkspaceChannelRequest, MarkWorkspaceSeenRequest, PostWorkspaceMessageRequest,
-    TokenRole, WorkspaceAuthor, WorkspaceChannelListResponse, WorkspaceShowFilter,
-    WriteWorkspaceMessageResponse, api_error, not_implemented,
+    CreateDeliveryRequest, CreateWorkspaceChannelRequest, DeliveryKind, MarkWorkspaceSeenRequest,
+    MoveWorkspaceMessageRequest, MoveWorkspaceMessageResponse, PostWorkspaceMessageRequest,
+    TokenRole, UpdateWorkspaceChannelRequest, WaitOutcome, WorkspaceAuthor,
+    WorkspaceChannelListResponse, WorkspaceMessage, WorkspaceShowFilter,
+    WriteWorkspaceMessageResponse, api_error,
 };
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
+use crate::workspace::store::SendNowPlan;
 use axum::{
     Json, Router,
     extract::{
@@ -130,11 +133,19 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
-            get(get_channel).patch(not_implemented),
+            get(get_channel).patch(update_channel),
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
             post(post_message),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
+            post(archive_channel),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
+            post(move_message),
         )
         .route("/api/v1/towers/{tower_id}/workspace/seen", post(mark_seen))
         .route("/api/v1/towers/{tower_id}/workspace/unread", get(unread))
@@ -147,22 +158,72 @@ struct ListQuery {
     label: Option<String>,
 }
 
+async fn respond_with_send_now(
+    state: &AppState,
+    tower_id: &str,
+    mut message: WorkspaceMessage,
+    plan: Option<SendNowPlan>,
+) -> Response {
+    let (delivery_id, delivery_outcome) = match (plan, state.send_now.as_deref()) {
+        (Some(p), Some(sink)) => {
+            let req = CreateDeliveryRequest {
+                tower_id: tower_id.to_string(),
+                terminal_key: p.terminal_key,
+                kind: DeliveryKind::WorkspaceSendNow,
+                sender: "human".into(),
+                payload: p.payload,
+                ttl_ms: Some(5_000),
+                expect_report: Some(false),
+            };
+            match sink.send_now(req).await {
+                Ok((id, outcome)) => {
+                    if matches!(
+                        outcome,
+                        Some(WaitOutcome::IdleStarted | WaitOutcome::QueuedAside)
+                    ) {
+                        message.seen = state
+                            .store
+                            .workspace_mark_seen(
+                                tower_id,
+                                WorkspaceAuthor::Controller,
+                                &p.message_ids,
+                                &state.events_tx,
+                            )
+                            .is_ok();
+                    }
+                    (Some(id), outcome)
+                }
+                Err(()) => (None, Some(WaitOutcome::Failed)),
+            }
+        }
+        _ => (None, None),
+    };
+    (
+        StatusCode::CREATED,
+        Json(WriteWorkspaceMessageResponse {
+            channel_id: message.channel_id,
+            message,
+            delivery_id,
+            delivery_outcome,
+        }),
+    )
+        .into_response()
+}
+
 async fn list_channels(
     State(state): State<AppState>,
     caller: WorkspaceCaller,
     ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Response, Response> {
-    if query.label.is_some()
-        || matches!(
-            query.show,
-            Some(WorkspaceShowFilter::Archived | WorkspaceShowFilter::All)
-        )
-    {
-        return Ok(not_implemented().await);
-    }
     let channels = state
         .store
-        .workspace_list_channels(&caller.tower_id, query.word.as_deref())
+        .workspace_list_channels(
+            &caller.tower_id,
+            caller.author,
+            query.show.unwrap_or(WorkspaceShowFilter::Inbox),
+            query.word.as_deref(),
+            query.label.as_deref(),
+        )
         .map_err(map_err)?;
     Ok((
         StatusCode::OK,
@@ -176,10 +237,7 @@ async fn create_channel(
     caller: WorkspaceCaller,
     ApiJson(req): ApiJson<CreateWorkspaceChannelRequest>,
 ) -> Result<Response, Response> {
-    if req.ask == Some(true) || req.sent_now == Some(true) {
-        return Ok(not_implemented().await);
-    }
-    let message = state
+    let (msg, plan) = state
         .store
         .workspace_write_at(
             &caller.tower_id,
@@ -188,20 +246,13 @@ async fn create_channel(
             req.ticket_id,
             caller.author,
             req.text,
+            req.ask.unwrap_or(false),
+            req.sent_now.unwrap_or(false),
             now_ms(),
             &state.events_tx,
         )
         .map_err(map_err)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(WriteWorkspaceMessageResponse {
-            channel_id: message.channel_id,
-            message,
-            delivery_id: None,
-            delivery_outcome: None,
-        }),
-    )
-        .into_response())
+    Ok(respond_with_send_now(&state, &caller.tower_id, msg, plan).await)
 }
 
 async fn get_channel(
@@ -211,7 +262,26 @@ async fn get_channel(
 ) -> Result<Response, Response> {
     let view = state
         .store
-        .workspace_get_channel(&caller.tower_id, channel_id)
+        .workspace_get_channel(&caller.tower_id, channel_id, caller.author)
+        .map_err(map_err)?;
+    Ok((StatusCode::OK, Json(view)).into_response())
+}
+
+async fn update_channel(
+    State(state): State<AppState>,
+    caller: WorkspaceCaller,
+    ApiPath((_, channel_id)): ApiPath<(String, i64)>,
+    ApiJson(req): ApiJson<UpdateWorkspaceChannelRequest>,
+) -> Result<Response, Response> {
+    let view = state
+        .store
+        .workspace_update_channel(
+            &caller.tower_id,
+            channel_id,
+            caller.author,
+            req,
+            &state.events_tx,
+        )
         .map_err(map_err)?;
     Ok((StatusCode::OK, Json(view)).into_response())
 }
@@ -222,10 +292,7 @@ async fn post_message(
     ApiPath((_, channel_id)): ApiPath<(String, i64)>,
     ApiJson(req): ApiJson<PostWorkspaceMessageRequest>,
 ) -> Result<Response, Response> {
-    if req.ask == Some(true) || req.sent_now == Some(true) {
-        return Ok(not_implemented().await);
-    }
-    let message = state
+    let (msg, plan) = state
         .store
         .workspace_write_at(
             &caller.tower_id,
@@ -234,18 +301,51 @@ async fn post_message(
             None,
             caller.author,
             req.text,
+            req.ask.unwrap_or(false),
+            req.sent_now.unwrap_or(false),
             now_ms(),
+            &state.events_tx,
+        )
+        .map_err(map_err)?;
+    Ok(respond_with_send_now(&state, &caller.tower_id, msg, plan).await)
+}
+
+async fn archive_channel(
+    State(state): State<AppState>,
+    caller: WorkspaceCaller,
+    ApiPath((_, channel_id)): ApiPath<(String, i64)>,
+) -> Result<Response, Response> {
+    let resp = state
+        .store
+        .workspace_archive_channel(
+            &caller.tower_id,
+            channel_id,
+            caller.author,
+            &state.events_tx,
+        )
+        .map_err(map_err)?;
+    Ok((StatusCode::OK, Json(resp)).into_response())
+}
+
+async fn move_message(
+    State(state): State<AppState>,
+    caller: WorkspaceCaller,
+    ApiPath((_, message_id)): ApiPath<(String, i64)>,
+    ApiJson(req): ApiJson<MoveWorkspaceMessageRequest>,
+) -> Result<Response, Response> {
+    let channel_id = state
+        .store
+        .workspace_move_message(
+            &caller.tower_id,
+            message_id,
+            caller.author,
+            &req.subject,
             &state.events_tx,
         )
         .map_err(map_err)?;
     Ok((
         StatusCode::CREATED,
-        Json(WriteWorkspaceMessageResponse {
-            channel_id: message.channel_id,
-            message,
-            delivery_id: None,
-            delivery_outcome: None,
-        }),
+        Json(MoveWorkspaceMessageResponse { channel_id }),
     )
         .into_response())
 }
