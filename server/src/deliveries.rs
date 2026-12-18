@@ -489,7 +489,7 @@ fn list_deliveries_inner(
              WHERE terminal_key = ?1
                AND (?2 IS NULL OR tower_id = ?2)
                AND (?3 IS NULL OR state = ?3)
-               AND (?3 != 'pending' OR expires_at > ?4)
+              AND (?3 IS NOT 'pending' OR expires_at > ?4)
              ORDER BY id ASC"
         ))
         .map_err(internal_err)?;

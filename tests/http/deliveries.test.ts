@@ -271,6 +271,60 @@ describe("deliveries queue and CAS protocol", () => {
 		expect(stillPending.state).toBe("pending");
 	});
 
+	test("listing deliveries with omitted optional filters keeps settled history after TTL while state=pending hides expired rows", async () => {
+		const { url, human, ctrl1, ctrl2, pilot1 } = await setupWorld();
+		const settled = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "t1/f1@p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "done" },
+				ttl_ms: 80,
+			})
+		).data.delivery;
+		expect((await fetch(`${url}/api/v1/deliveries/${settled.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(200);
+		expect(
+			(
+				await fetch(`${url}/api/v1/deliveries/${settled.id}/ack`, {
+					method: "POST",
+					headers: { ...bearer(pilot1), "content-type": "application/json" },
+					body: JSON.stringify({ mode: "idle_started" }),
+				})
+			).status,
+		).toBe(200);
+		const expired = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "t1/f1@p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "expired" },
+				ttl_ms: 80,
+			})
+		).data.delivery;
+
+		await Bun.sleep(120); // Real wall-clock wait past both rows' 80 ms TTL.
+
+		const cases: Array<[string, string, string, boolean, boolean]> = [
+			["human with state omitted (tower_filter=NULL, state=NULL)", human, "", true, true],
+			["pilot with state omitted (tower_filter=NULL, state=NULL)", pilot1, "", true, true],
+			["same-tower controller with state omitted (state=NULL)", ctrl1, "", true, true],
+			["other-tower controller with state omitted (tower_filter=t2)", ctrl2, "", false, false],
+			["pilot with state=delivered after TTL", pilot1, "&state=delivered", true, false],
+			["pilot with state=pending after TTL", pilot1, "&state=pending", false, false],
+		];
+		for (const [label, tok, stateQs, wantSettled, wantExpired] of cases) {
+			const res = await fetch(`${url}/api/v1/deliveries?terminal_key=t1/f1@p1${stateQs}`, {
+				headers: bearer(tok),
+			});
+			expect(res.status, label).toBe(200);
+			const ids = ((await res.json()) as DeliveryListResponse).deliveries.map((d) => d.id);
+			expect(ids.includes(settled.id), `${label}: settled`).toBe(wantSettled);
+			expect(ids.includes(expired.id), `${label}: expired`).toBe(wantExpired);
+		}
+	});
+
 	test("synchronous wait=true returns honest outcomes for idle_started, queued_aside, failed, withdrawn, and unconfirmed", async () => {
 		const { url, ctrl1, pilot1 } = await setupWorld();
 
