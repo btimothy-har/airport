@@ -1018,7 +1018,7 @@ export interface components {
         LabelName: string;
         ListedTicket: {
             labels: components["schemas"]["TicketLabel"][];
-            latest_update: components["schemas"]["TicketUpdate"];
+            latest_update?: null | components["schemas"]["TicketUpdate"];
             open_waits_for: number[];
             ticket: components["schemas"]["Ticket"];
             under?: null | components["schemas"]["TicketUnderCount"];
@@ -1147,7 +1147,7 @@ export interface components {
             op: "start";
             spec?: string | null;
         } | {
-            commits?: string[];
+            commits?: components["schemas"]["PlanText"][];
             id: string;
             /** @enum {string} */
             op: "end";
@@ -1183,7 +1183,7 @@ export interface components {
         } | {
             checker: string;
             commands?: components["schemas"]["PlanCommandResult"][];
-            corrections?: components["schemas"]["PlanText"][];
+            corrections?: string[];
             explanation: string;
             findings?: components["schemas"]["PlanFinding"][];
             id: string;
@@ -1216,9 +1216,9 @@ export interface components {
             /** Format: int64 */
             at?: number | null;
             checker?: string | null;
-            commands?: components["schemas"]["PlanCommandResult"][];
+            commands: components["schemas"]["PlanCommandResult"][];
             commits: string[];
-            corrections: components["schemas"]["PlanText"][];
+            corrections: string[];
             explanation?: string | null;
             findings: components["schemas"]["PlanFinding"][];
             /** Format: int64 */
@@ -1244,6 +1244,7 @@ export interface components {
             plan_id: number;
             state: components["schemas"]["PlanState"];
         };
+        /** @description Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length). */
         PlanFinding: {
             evidence: string;
             priority: components["schemas"]["PlanPriority"];
@@ -1266,9 +1267,11 @@ export interface components {
             seq: number;
             step?: string | null;
             text: string;
-            what: string;
+            what: components["schemas"]["PlanLogWhat"];
             who: components["schemas"]["PlanActor"];
         };
+        /** @enum {string} */
+        PlanLogWhat: "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
         /** @enum {string} */
         PlanPriority: "P0" | "P1" | "P2" | "P3";
         /** @enum {string} */
@@ -1379,7 +1382,7 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["Ticket"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["ResyncData"];
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];
         };
@@ -1432,6 +1435,13 @@ export interface components {
             /** Format: int64 */
             ticket_id: number;
         };
+        /** @description ID-only notification emitted when a ticket is created; carries no agent-written title or body. */
+        TicketCreatedEventData: {
+            place_key: string;
+            state: components["schemas"]["TicketState"];
+            /** Format: int64 */
+            ticket_id: number;
+        };
         TicketLabel: {
             colour: components["schemas"]["LabelColour"];
             name: components["schemas"]["LabelName"];
@@ -1439,7 +1449,10 @@ export interface components {
         TicketListResponse: {
             tickets: components["schemas"]["ListedTicket"][];
         };
-        /** @description Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update. */
+        /**
+         * @description Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update.
+         *     `parent` and `clear_parent` are mutually exclusive (sending both returns 400).
+         */
         TicketMetadataUpdateRequest: {
             clear_parent?: boolean | null;
             labels?: components["schemas"]["LabelName"][] | null;
@@ -1523,14 +1536,19 @@ export interface components {
         /** @enum {string} */
         TokenRole: "human" | "controller" | "pilot";
         Tower: {
+            controller?: null | components["schemas"]["ControllerRecord"];
             controller_terminal_key?: string | null;
             /** Format: int64 */
             created_at: number;
+            folder?: string | null;
             id: string;
+            label?: string | null;
             place_key: string;
             place_path: string;
+            repo?: null | components["schemas"]["PlaceRef"];
             repo_label?: string | null;
             reports_enabled: boolean;
+            space_folder?: string | null;
             taken_from?: string | null;
         };
         TowerListResponse: {
@@ -2487,9 +2505,10 @@ export interface operations {
     list_tickets: {
         parameters: {
             query?: {
-                place?: string;
+                place?: string[];
                 tower_id?: string;
-                state?: components["schemas"]["TicketState"];
+                state?: components["schemas"]["TicketState"][];
+                open?: boolean;
                 holder?: string;
                 assigned_to?: string;
                 label?: string;

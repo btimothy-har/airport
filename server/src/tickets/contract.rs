@@ -79,7 +79,7 @@ pub struct Ticket {
     pub id: i64,
     pub place_key: String,
     pub place_label: String,
-    #[schema(min_length = 1, max_length = 120)]
+    #[schema(min_length = 1, max_length = 120, pattern = "^[^\\r\\n]+$")]
     pub title: String,
     #[schema(min_length = 1, max_length = 8000)]
     pub body: String,
@@ -90,6 +90,7 @@ pub struct Ticket {
     pub assigned_to: Option<String>,
     pub claimed_at: Option<i64>,
     pub branch: Option<String>,
+    #[schema(max_length = 300)]
     pub pull: Option<String>,
     pub closed_as: Option<CloseReason>,
     pub parent: Option<i64>,
@@ -106,6 +107,7 @@ pub struct TicketUpdate {
     #[schema(min_length = 1, max_length = 8000)]
     pub text: String,
     pub branch: Option<String>,
+    #[schema(max_length = 300)]
     pub pull: Option<String>,
     pub closed_as: Option<CloseReason>,
     pub at: i64,
@@ -135,7 +137,7 @@ pub struct TicketUnderCount {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ListedTicket {
     pub ticket: Ticket,
-    pub latest_update: TicketUpdate,
+    pub latest_update: Option<TicketUpdate>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
     pub labels: Vec<TicketLabel>,
@@ -175,7 +177,7 @@ pub struct CreateTicketRequest {
     pub id: Option<i64>,
     pub place_key: String,
     pub place_label: String,
-    #[schema(min_length = 1, max_length = 120)]
+    #[schema(min_length = 1, max_length = 120, pattern = "^[^\\r\\n]+$")]
     pub title: String,
     #[schema(min_length = 1, max_length = 8000)]
     pub body: String,
@@ -198,6 +200,7 @@ pub struct PostTicketUpdateRequest {
     #[serde(default)]
     pub branch: Option<String>,
     #[serde(default)]
+    #[schema(max_length = 300)]
     pub pull: Option<String>,
     #[serde(default)]
     pub closed_as: Option<CloseReason>,
@@ -210,6 +213,7 @@ pub struct PostTicketUpdateResponse {
 }
 
 /// Second door for ticket structural metadata (labels, waits-for order, parent); posts no state-and-text update.
+/// `parent` and `clear_parent` are mutually exclusive (sending both returns 400).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TicketMetadataUpdateRequest {
     #[serde(default)]
@@ -271,4 +275,12 @@ pub struct TicketMetadataUpdatedEventData {
 pub struct TicketAssignedEventData {
     pub ticket_id: i64,
     pub assigned_to: Option<String>,
+}
+
+/// ID-only notification emitted when a ticket is created; carries no agent-written title or body.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TicketCreatedEventData {
+    pub ticket_id: i64,
+    pub state: TicketState,
+    pub place_key: String,
 }
