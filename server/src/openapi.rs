@@ -98,7 +98,7 @@ mod paths {
 
     // --- Tickets & Labels ---
 
-    #[utoipa::path(get, path = "/api/v1/tickets", params(("place" = Option<String>, Query), ("tower_id" = Option<String>, Query), ("state" = Option<TicketState>, Query), ("holder" = Option<String>, Query), ("assigned_to" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = TicketListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tickets", params(("place" = Option<Vec<String>>, Query), ("tower_id" = Option<String>, Query), ("state" = Option<Vec<TicketState>>, Query), ("open" = Option<bool>, Query), ("holder" = Option<String>, Query), ("assigned_to" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = TicketListResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_tickets() {}
 
     #[utoipa::path(post, path = "/api/v1/tickets", request_body = CreateTicketRequest, responses((status = 201, body = Ticket), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -185,7 +185,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path)), request_body = RegisterSessionRequest, responses((status = 201, body = SessionRecord), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn register_session() {}
 
-    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("prefix" = String, Query)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("prefix" = String, Query, min_length = 1)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn forget_sessions() {}
 
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/sessions/{session_key}", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = UpdateSessionRequest, responses((status = 200, body = SessionRecord), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -269,8 +269,9 @@ impl Modify for SecurityAddon {
         ErrorResponse, HealthResponse, Tower, CreateTowerRequest, TowerListResponse,
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
-        TicketUpdatedEventData, TicketMetadataUpdatedEventData, TicketAssignedEventData,
-        MessageBoardTopicEventData, MessageBoardPostEventData, ScratchpadEventData, FlightEventData, PlanEventData,
+        TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,
+        TicketAssignedEventData, MessageBoardTopicEventData, MessageBoardPostEventData,
+        ScratchpadEventData, FlightEventData, PlanEventData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
@@ -298,8 +299,8 @@ impl Modify for SecurityAddon {
         ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
         MarkControllerReadRequest, TakeUpControllerRequest, ScrubContextResponse,
         PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
-        PlanVerdict, PlanAnswerAction, PlanFinding, PlanCommandResult, PlanCheck, PlanStep,
-        PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
+        PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFinding, PlanCommandResult, PlanCheck,
+        PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
     ))
 )]
