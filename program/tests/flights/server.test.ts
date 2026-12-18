@@ -33,7 +33,22 @@ async function setupTower(srv: RunningServer): Promise<{ f: ReturnType<typeof fi
 	const baseCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp1" });
 	await giveTower(baseCtx, false);
 	const ctrlTerm = f.world.spaces[0].tabs[0].terminals[0];
-	return { f, ctx: serverCtx(f.ctx, srv, { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm }) };
+	const ctrlToken = path.join(paths(f.state, "sp1").dir, "controller.token");
+	// Real controller environment: AIRPORT_SERVER_URL_FILE + AIRPORT_TOKEN_FILE=<controller.token>, NO AIRPORT_ADMIN_TOKEN_FILE.
+	return {
+		f,
+		ctx: {
+			...f.ctx,
+			env: {
+				...f.ctx.env,
+				[SERVER_URL_FILE_ENV]: srv.urlFile,
+				[TOKEN_FILE_ENV]: ctrlToken,
+				AIRPORT_ROLE: "controller",
+				AIRPORT_SPACE: "sp1",
+				HC_TERMINAL_ID: ctrlTerm,
+			},
+		},
+	};
 }
 
 async function ackNextDelivery(srv: RunningServer, tokenFile: string, terminal: string, mode: "idle_started" | "failed" = "idle_started"): Promise<void> {
@@ -65,9 +80,9 @@ describe("program/flights server mode", () => {
 		const runCmd = f.world.calls.find(c => c[0] === "hc" && c[1] === "run");
 		expect(runCmd).toBeDefined();
 		expect(runCmd!.some(arg => arg.includes(`unset ${ADMIN_TOKEN_FILE_ENV}`))).toBe(true);
+		expect(runCmd!.some(arg => arg.includes(srv.humanTokenFile))).toBe(false);
 		expect(runCmd).toContain(srv.urlFile);
 		expect(runCmd).toContain(tokenLink);
-
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const flights = await admin.agents.listFlights("sp1");
 		expect(flights).toHaveLength(1);
@@ -89,20 +104,23 @@ describe("program/flights server mode", () => {
 		expect(sessionsOut).toContain("f1");
 		expect(sessionsOut).toContain("omp-f1-1");
 
-		// End f1's terminal and restart it with `start`: old token is revoked, fresh token minted for new terminal.
+		// Capture raw token1 before `start` revokes it, and verify the server answers 401 after `start`.
+		const rawToken1 = fs.readFileSync(tokenLink, "utf8").trim();
 		f.world.terminals.get(terminal1)!.state = "finished";
 		const restarted = await runOp("start", { flight: "f1" }, ctx);
 		expect(restarted).toMatch(/^started f1 again as /);
 		const flightsAfterStart = await admin.agents.listFlights("sp1");
 		const terminal2 = flightsAfterStart[0].terminal;
 		expect(terminal2).not.toBe(terminal1);
+		await expect(createClient({ baseUrl: srv.url, token: rawToken1 }).agents.listFlights("sp1")).rejects.toMatchObject({ status: 401 });
 
-		// Close f1: flight removed from server, token revoked, symlink deleted.
+		// Capture raw token2 before `close` revokes it, and verify the server answers 401 after `close`.
+		const rawToken2 = fs.readFileSync(tokenLink, "utf8").trim();
 		const closed = await runOp("close", { flight: "f1" }, ctx);
 		expect(closed).toContain("closed f1");
 		expect(await admin.agents.listFlights("sp1")).toEqual([]);
 		expect(fs.existsSync(tokenLink)).toBe(false);
-		await expect(pilot1.agents.listFlights("sp1")).rejects.toThrow();
+		await expect(createClient({ baseUrl: srv.url, token: rawToken2 }).agents.listFlights("sp1")).rejects.toMatchObject({ status: 401 });
 	});
 	test("send delivers controller->flight (with AbortSignal cancellation) and pilot->controller via message board", async () => {
 		const srv = await startServer(mkHome());

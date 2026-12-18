@@ -49,6 +49,7 @@ describe("program/tower server mode", () => {
 		expect(argv).toContain(`${SERVER_URL_FILE_ENV}=${srv.urlFile}`);
 		expect(argv).toContain(`${TOKEN_FILE_ENV}=${tokenLink}`);
 		expect(argv.some(a => a.startsWith(`${ADMIN_TOKEN_FILE_ENV}=`))).toBe(false);
+		expect(argv.some(a => a.includes(srv.humanTokenFile))).toBe(false);
 
 		expect(fs.lstatSync(tokenLink).isSymbolicLink()).toBe(true);
 		expect(fs.existsSync(paths(f.state, "sp1").store)).toBe(false);
@@ -149,6 +150,8 @@ describe("program/tower server mode", () => {
 		// Second sighting after GONE_CONFIRM_MS starts successor news on the server.
 		now += GONE_CONFIRM_MS + 1;
 		expect(await closeEarlierFlights(ctx)).toEqual([]);
+		expect(await admin.agents.listFlights("sp1")).toEqual([]);
+		expect(fs.existsSync(marker)).toBe(false);
 		const sp2Token = path.join(paths(f.state, "sp2").dir, "controller.token");
 		const ctrl2 = createClient({ baseUrl: srv.url, tokenFile: sp2Token });
 		const state = await ctrl2.agents.getControllerState("sp2");
@@ -156,17 +159,18 @@ describe("program/tower server mode", () => {
 		expect(typeof state.log_cursor).toBe("number");
 	});
 
-	test("serverConfigOf ignores AIRPORT_HOME and server mode refuses to mint without explicit AIRPORT_ADMIN_TOKEN_FILE", async () => {
+	test("serverConfigOf ignores AIRPORT_HOME and server mode refuses host operations when no host token exists", async () => {
 		expect(serverConfigOf({ AIRPORT_HOME: "/tmp/live-airport" })).toBeUndefined();
 
 		const srv = await startServer(mkHome());
 		const f = fixture();
+		// Pass only AIRPORT_SERVER_URL (no urlFile, no AIRPORT_SERVER_HOME, no AIRPORT_ADMIN_TOKEN_FILE): no host token can be found.
 		const store = openProgramStore({
 			home: f.state,
-			env: { [SERVER_URL_FILE_ENV]: srv.urlFile },
+			env: { AIRPORT_SERVER_URL: srv.url },
 		});
 		try {
-			await expect(store.ensureControllerToken("sp1")).rejects.toThrow(ADMIN_TOKEN_FILE_ENV);
+			await expect(store.ensureControllerToken("sp1")).rejects.toThrow("human-token");
 		} finally {
 			store.dispose();
 		}

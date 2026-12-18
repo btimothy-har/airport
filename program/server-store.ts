@@ -20,7 +20,8 @@ import type { Plan } from "../core/store/plans.ts";
 import { AirportError, type Flight, type Paths, paths, placeOf, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type ListedTicket, type LogEntry, type Note, type SessionRow, type Ticket, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
-import { ADMIN_TOKEN_FILE_ENV, type ProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, STOPPED_SEND, TOKEN_FILE_ENV } from "./store.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
+import { type ProgramStore, STOPPED_SEND } from "./store.ts";
 
 function asAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
@@ -215,14 +216,27 @@ function throwForWaitOutcome(outcome: WaitOutcome | null | undefined, flightId: 
 export function serverStore(config: ServerConfig, home: string, env: NodeJS.ProcessEnv): ProgramStore {
 	const baseUrl = config.url ?? readUrlFile(config.urlFile!);
 	const clientFor = (tokenFile: string): AirportClient => createClient({ baseUrl, tokenFile });
-
-	const adminClient = (): AirportClient => {
-		if (!config.adminTokenFile) {
-			throw new AirportError(`${ADMIN_TOKEN_FILE_ENV} is required for server-mode admin operations`);
+	const resolveHostTokenFile = (): string | undefined => {
+		if (config.adminTokenFile) return config.adminTokenFile;
+		if (config.urlFile) {
+			const sibling = path.join(path.dirname(config.urlFile), "human-token");
+			if (fs.existsSync(sibling)) return sibling;
 		}
-		return clientFor(config.adminTokenFile);
+		const serverHome = env.AIRPORT_SERVER_HOME?.trim();
+		if (serverHome) {
+			const candidate = path.join(serverHome, "human-token");
+			if (fs.existsSync(candidate)) return candidate;
+		}
+		return undefined;
 	};
 
+	const adminClient = (): AirportClient => {
+		const file = resolveHostTokenFile();
+		if (!file) {
+			throw new AirportError(`${ADMIN_TOKEN_FILE_ENV} or human-token under the server home is required for host operations`);
+		}
+		return clientFor(file);
+	};
 	const controllerTokenLink = (space: string): string => path.join(paths(home, space).dir, "controller.token");
 	const flightTokenLink = (space: string, flightId: string): string => path.join(paths(home, space).dir, `flight-${flightId}.token`);
 	const flightTokenIdFile = (space: string, flightId: string): string => path.join(paths(home, space).dir, `flight-${flightId}.token-id`);
@@ -258,7 +272,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			return clientFor(config.tokenFile);
 		}
 		if (config.tokenFile && space && env.AIRPORT_SPACE === space) return clientFor(config.tokenFile);
-		if (config.adminTokenFile) return adminClient();
+		if (resolveHostTokenFile()) return adminClient();
 		if (config.tokenFile) return clientFor(config.tokenFile);
 		throw new AirportError(`${TOKEN_FILE_ENV} or ${ADMIN_TOKEN_FILE_ENV} is required in server mode`);
 	};
@@ -284,7 +298,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		serverEnvForLaunch(tokenFile) {
 			return {
-				...(config.urlFile ? { [SERVER_URL_FILE_ENV]: config.urlFile } : { [SERVER_URL_ENV]: config.url! }),
+				...(config.url ? { [SERVER_URL_ENV]: config.url } : { [SERVER_URL_FILE_ENV]: config.urlFile! }),
 				[TOKEN_FILE_ENV]: tokenFile,
 			};
 		},
@@ -302,7 +316,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		},
 
 		async listTowers() {
-			const c = config.adminTokenFile ? adminClient() : config.tokenFile ? clientFor(config.tokenFile) : adminClient();
+			const c = resolveHostTokenFile() ? adminClient() : config.tokenFile ? clientFor(config.tokenFile) : adminClient();
 			try {
 				const listed = await c.agents.listTowers();
 				const out: { paths: Paths; tower?: Tower; error?: string }[] = [];
@@ -319,16 +333,13 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async saveController(space, base, controller) {
 			try {
 				await ensureTowerExists(base);
-				const admin = adminClient();
-				const updated = await admin.agents.updateTower(space, {
+				await adminClient().agents.updateTower(space, {
 					label: base.label,
 					folder: base.folder,
 					space_folder: base.spaceFolder,
 					repo: base.repo ? { key: base.repo.key, label: base.repo.label, main: base.repo.main, folder: base.repo.folder ? true : undefined } : null,
 					controller,
 				});
-				const flights = await admin.agents.listFlights(space);
-				return toTower(updated, flights);
 			} catch (error) {
 				asAirportError(error);
 			}
@@ -336,13 +347,10 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async addFlight(space, flight) {
 			try {
-				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
+				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				const existing = await c.agents.listFlights(space);
 				if (existing.some(other => other.id === flight.id)) throw new AirportError(`flight ${flight.id} exists already`);
 				await c.agents.upsertFlight(space, flight.id, fromFlight(flight));
-				const tower = await c.agents.getTower(space);
-				const flights = await c.agents.listFlights(space);
-				return toTower(tower, flights);
 			} catch (error) {
 				asAirportError(error);
 			}
@@ -350,15 +358,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async replaceFlight(space, flight, expectedTerminal) {
 			try {
-				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
+				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				const existing = await c.agents.listFlights(space);
 				if (existing.find(other => other.id === flight.id)?.terminal !== expectedTerminal) {
 					throw new AirportError(`flight ${flight.id} was started by another command`);
 				}
 				await c.agents.upsertFlight(space, flight.id, fromFlight(flight));
-				const tower = await c.agents.getTower(space);
-				const flights = await c.agents.listFlights(space);
-				return toTower(tower, flights);
 			} catch (error) {
 				asAirportError(error);
 			}
@@ -366,15 +371,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async removeFlight(space, flightId, expectedTerminal) {
 			try {
-				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
+				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				const flights = await c.agents.listFlights(space);
 				if (flights.find(other => other.id === flightId)?.terminal !== expectedTerminal) {
 					throw new AirportError(`flight ${flightId} was started or closed by another command`);
 				}
 				await c.agents.deleteFlight(space, flightId);
-				const tower = await c.agents.getTower(space);
-				const nextFlights = await c.agents.listFlights(space);
-				return toTower(tower, nextFlights);
 			} catch (error) {
 				asAirportError(error);
 			}
@@ -397,8 +399,16 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 					terminal_key: terminal,
 				});
 				const link = flightTokenLink(space, flightId);
-				atomicSymlink(minted.token_file, link);
-				fs.writeFileSync(flightTokenIdFile(space, flightId), `${minted.token_id}\n`, { mode: 0o600 });
+				const idFile = flightTokenIdFile(space, flightId);
+				fs.mkdirSync(path.dirname(idFile), { recursive: true, mode: 0o700 });
+				fs.writeFileSync(idFile, `${minted.token_id}\n`, { mode: 0o600 });
+				try {
+					atomicSymlink(minted.token_file, link);
+				} catch (err) {
+					fs.rmSync(idFile, { force: true });
+					await adminClient().http.revokeToken(minted.token_id).catch(() => undefined);
+					throw err;
+				}
 			} catch (error) {
 				asAirportError(error);
 			}
@@ -408,17 +418,16 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			const link = flightTokenLink(space, flightId);
 			const idFile = flightTokenIdFile(space, flightId);
 			const tokenId = fs.existsSync(idFile) ? fs.readFileSync(idFile, "utf8").trim() : "";
-			fs.rmSync(link, { force: true });
-			fs.rmSync(idFile, { force: true });
-			if (tokenId && config.adminTokenFile) {
+			if (tokenId) {
 				try {
 					await adminClient().http.revokeToken(tokenId);
 				} catch (error) {
 					if (!(error instanceof ClientError && error.status === 404)) asAirportError(error);
 				}
 			}
+			fs.rmSync(link, { force: true });
+			fs.rmSync(idFile, { force: true });
 		},
-
 		hasTicketStore() {
 			return true;
 		},
@@ -475,7 +484,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async allSessionRows() {
 			try {
-				const c = config.adminTokenFile ? adminClient() : config.tokenFile ? clientFor(config.tokenFile) : adminClient();
+				const c = resolveHostTokenFile() ? adminClient() : config.tokenFile ? clientFor(config.tokenFile) : adminClient();
 				const towers = await c.agents.listTowers();
 				const out: SessionRow[] = [];
 				for (const t of towers) {
@@ -490,7 +499,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async forgetSessions(space, prefix) {
 			try {
-				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
+				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				await c.agents.forgetSessions(space, prefix);
 			} catch (error) {
 				asAirportError(error);
@@ -500,7 +509,9 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async listTickets(space, repos, states) {
 			try {
 				const c = await callerClient(space);
-				const serverStates: ServerTicketState[] | undefined = states ? [...states] : undefined;
+				const serverStates: ServerTicketState[] | undefined = states
+					? [...states, ...(states.includes("claimed") ? (["blocked"] as const) : [])]
+					: undefined;
 				const listed = await c.tickets.list({ place: repos.length > 0 ? repos : undefined, state: serverStates });
 				return listed.map(toListedTicket);
 			} catch (error) {
@@ -511,7 +522,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		async listAllOpenTickets(space) {
 			try {
 				const c = await callerClient(space);
-				const listed = await c.tickets.list({ state: [...OPEN_STATES] });
+				const listed = await c.tickets.list({ state: [...OPEN_STATES, "blocked"] });
 				return listed.map(toListedTicket);
 			} catch (error) {
 				asAirportError(error);
@@ -543,7 +554,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async releaseStaleHolders(space, stale, reason) {
 			try {
-				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
+				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				for (const holder of new Set(stale.map(s => s.holder))) {
 					await c.tickets.releaseAll({ holder, reason });
 				}
@@ -554,7 +565,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 
 		async releaseAllTickets(space, holder, _author, reason) {
 			try {
-				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
+				const c = resolveHostTokenFile() ? adminClient() : await controllerClient(space);
 				const released = await c.tickets.releaseAll({ holder, reason });
 				return released.map(toTicket);
 			} catch (error) {

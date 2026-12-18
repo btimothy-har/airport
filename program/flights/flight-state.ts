@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
 import { type Context, type Live, hcJson, liveTerminals, real } from "../../core/host/run.ts";
-import { type Tower, AirportError, type Flight, type Paths, type SessionState, load, paths, update } from "../../core/store/store.ts";
+import { type Tower, AirportError, type Flight, type Paths, type SessionState, load, paths } from "../../core/store/store.ts";
 import type { ProgramStore } from "../store.ts";
 const NO_TOWER = "this workspace has no tower yet";
 
@@ -26,14 +26,6 @@ export function flightsOf(ctx: Context, space: string | undefined): Flight[] {
 		if (!(error instanceof AirportError)) throw error;
 		return [];
 	}
-}
-
-/** One store change: `edit` runs on the store as it is when the lock is taken, so it follows the commands it records. */
-export function change(p: Paths, edit: (tower: Tower) => Tower): Tower {
-	return update(p, current => {
-		if (!current) throw new AirportError(NO_TOWER);
-		return edit(current);
-	});
 }
 
 export function flightOf(tower: Tower, id: string): Flight {

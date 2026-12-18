@@ -79,7 +79,7 @@ export async function launchFlight(
 	flight: Flight,
 	launch: Launch,
 	store: ProgramStore,
-	record: (next: Flight) => Promise<Tower>,
+	record: (next: Flight) => Promise<void>,
 ): Promise<string> {
 	const { controller } = tower;
 	const nested = controller && (await liveTerminals(ctx.run)).get(controller.terminal)?.state === "live";
@@ -131,8 +131,12 @@ export async function launchFlight(
 		}
 		await record({ ...flight, terminal: address, launched: ctx.now() });
 	} catch (error) {
-		await store.revokeFlightToken(tower.space, flight.id);
 		const left = await endTerminal(ctx, address);
+		try {
+			await store.revokeFlightToken(tower.space, flight.id);
+		} catch {
+			// Best-effort token revoke during launch rollback so terminal cleanup error is preserved.
+		}
 		// A session that may still run can claim under its name after a release: nothing is released while its terminal could not be ended (the next `status` puts it back once the terminal is gone).
 		if (left && !exited) throw new AirportError(`${error instanceof Error ? error.message : String(error)}; terminal ${address} may still run: it could not be ended (${left}); end it in Herdr`, "still-running");
 		await store.releaseAllTickets(tower.space, session, controllerName(tower.space), "the flight did not start", ctx.now());

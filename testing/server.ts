@@ -42,8 +42,13 @@ export interface RunningServer {
 export async function startServer(home: string, extraEnv: Record<string, string> = {}): Promise<RunningServer> {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
+	const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+	delete cleanEnv.AIRPORT_SERVER_DB_PATH;
+	for (const key of Object.keys(cleanEnv)) {
+		if (key.startsWith("AIRPORT_EVENT_")) delete cleanEnv[key];
+	}
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: { ...cleanEnv, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -82,6 +87,14 @@ export async function startServer(home: string, extraEnv: Record<string, string>
 		if (proc.exitCode !== null) break;
 		// Subprocess startup wait until server.url and /api/v1/health respond.
 		await Bun.sleep(20);
+	}
+	if (proc.exitCode === null) {
+		try {
+			proc.kill("SIGKILL");
+			await proc.exited;
+		} catch {
+			// already exited
+		}
 	}
 	const stderr = await new Response(proc.stderr as ReadableStream).text().catch(() => "");
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);

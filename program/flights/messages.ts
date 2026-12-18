@@ -4,14 +4,10 @@ import { type TicketState } from "../../core/store/tickets/types.ts";
 import { type Context, type Live, liveTerminals } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { CONTROLLER_SENDER, unfitSender, unfitText } from "../../core/format/text.ts";
-import { type ProgramStore } from "../store.ts";
+import { DELIVERY_POLL_MS, type ProgramStore, STOPPED_SEND } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOf, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 
-/** How often `deliver` reads its delivery's row. */
-export const DELIVERY_POLL_MS = 25;
-// What a stopped `assign` and `send` say; nothing was delivered.
-const STOPPED = "the send was stopped: nothing was delivered";
-
+export { DELIVERY_POLL_MS };
 /**
  * The flight for `assign` and `send`, with the terminal list it was judged by: its session must be live, and a repository flight's
  * worktree no other live flight's. One that has ended is settled first for the controller: what it holds goes back to the queue.
@@ -80,7 +76,7 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	checkText("assign", text, { blank: false, limited: true });
 	const { flight, live } = await liveFlight(ctx, tower, store, id);
 	// The terminal list took time: a stop that came meanwhile ends the command before it puts anything back or posts.
-	if (ctx.signal?.aborted) throw new AirportError(STOPPED);
+	if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
 	const name = sessionName(tower.space, flight.id, flight.terminal);
 	const row = await store.sessionRow(tower.space, name);
 	if (!row) throw new AirportError(ctx.now() - flight.launched < STARTING_MS ? `flight ${id} is still starting: try again shortly` : `flight ${id}'s session did not report in: close the flight and make it again`);

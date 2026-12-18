@@ -37,7 +37,7 @@ async function planOf(store: ProgramStore, space: string, omp: string | undefine
 	try {
 		return await store.currentPlan(space, omp);
 	} catch (error) {
-		if (!(error instanceof PlanError)) throw error;
+		if (!(error instanceof PlanError || error instanceof AirportError)) throw error;
 		return undefined;
 	}
 }

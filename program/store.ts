@@ -10,35 +10,12 @@ import { sessionName } from "../core/store/tickets/names.ts";
 import { openTickets } from "../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../core/store/tickets/schema.ts";
 import { OPEN_STATES, type ListedTicket, type SessionRow, type Ticket, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { serverStore } from "./server-store.ts";
-export const SERVER_URL_ENV = "AIRPORT_SERVER_URL";
-export const SERVER_URL_FILE_ENV = "AIRPORT_SERVER_URL_FILE";
-export const TOKEN_FILE_ENV = "AIRPORT_TOKEN_FILE";
-export const ADMIN_TOKEN_FILE_ENV = "AIRPORT_ADMIN_TOKEN_FILE";
+
+export { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV };
 export const STOPPED_SEND = "the send was stopped: nothing was delivered";
-
-const DELIVERY_POLL_MS = 25;
-
-export interface ServerConfig {
-	url?: string;
-	urlFile?: string;
-	tokenFile?: string;
-	adminTokenFile?: string;
-}
-
-/** Reads explicit server-mode environment variables; returns undefined when server mode is not configured. Never reads AIRPORT_HOME. */
-export function serverConfigOf(env: NodeJS.ProcessEnv): ServerConfig | undefined {
-	const url = env[SERVER_URL_ENV]?.trim() || undefined;
-	const urlFile = env[SERVER_URL_FILE_ENV]?.trim() || undefined;
-	if (!url && !urlFile) return undefined;
-	return {
-		url,
-		urlFile,
-		tokenFile: env[TOKEN_FILE_ENV]?.trim() || undefined,
-		adminTokenFile: env[ADMIN_TOKEN_FILE_ENV]?.trim() || undefined,
-	};
-}
-
+export const DELIVERY_POLL_MS = 25;
 export interface ProgramStore {
 	readonly mode: "local" | "server";
 	serverEnvForLaunch(tokenFile: string): Record<string, string>;
@@ -46,11 +23,10 @@ export interface ProgramStore {
 	// Towers & flights
 	loadTower(space: string): Promise<Tower | undefined>;
 	listTowers(): Promise<{ paths: Paths; tower?: Tower; error?: string }[]>;
-	saveController(space: string, base: Tower, controller: Controller): Promise<Tower>;
-	addFlight(space: string, flight: Flight): Promise<Tower>;
-	replaceFlight(space: string, flight: Flight, expectedTerminal: string): Promise<Tower>;
-	removeFlight(space: string, flightId: string, expectedTerminal: string): Promise<Tower>;
-
+	saveController(space: string, base: Tower, controller: Controller): Promise<void>;
+	addFlight(space: string, flight: Flight): Promise<void>;
+	replaceFlight(space: string, flight: Flight, expectedTerminal: string): Promise<void>;
+	removeFlight(space: string, flightId: string, expectedTerminal: string): Promise<void>;
 	// Token hand-over (server mode; no-op in local mode)
 	ensureControllerToken(space: string): Promise<string | undefined>;
 	flightTokenPath(space: string, flightId: string): string;
@@ -122,11 +98,11 @@ function localStore(home: string): ProgramStore {
 		},
 
 		async saveController(space, base, controller) {
-			return update(paths(home, space), current => ({ ...(current ?? base), controller }));
+			update(paths(home, space), current => ({ ...(current ?? base), controller }));
 		},
 
 		async addFlight(space, flight) {
-			return update(paths(home, space), store => {
+			update(paths(home, space), store => {
 				if (!store) throw new AirportError("this workspace has no tower yet");
 				if (store.flights.some(other => other.id === flight.id)) throw new AirportError(`flight ${flight.id} exists already`);
 				return { ...store, flights: [...store.flights, flight] };
@@ -134,7 +110,7 @@ function localStore(home: string): ProgramStore {
 		},
 
 		async replaceFlight(space, flight, expectedTerminal) {
-			return update(paths(home, space), store => {
+			update(paths(home, space), store => {
 				if (!store) throw new AirportError("this workspace has no tower yet");
 				if (store.flights.find(other => other.id === flight.id)?.terminal !== expectedTerminal) {
 					throw new AirportError(`flight ${flight.id} was started by another command`);
@@ -144,7 +120,7 @@ function localStore(home: string): ProgramStore {
 		},
 
 		async removeFlight(space, flightId, expectedTerminal) {
-			return update(paths(home, space), store => {
+			update(paths(home, space), store => {
 				if (!store) throw new AirportError("this workspace has no tower yet");
 				if (store.flights.find(other => other.id === flightId)?.terminal !== expectedTerminal) {
 					throw new AirportError(`flight ${flightId} was started or closed by another command`);
