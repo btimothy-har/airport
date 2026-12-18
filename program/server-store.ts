@@ -541,11 +541,12 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			}
 		},
 
-		async releaseStaleClaim(space, _id, holder, reason) {
+		async releaseStaleHolders(space, stale, reason) {
 			try {
 				const c = config.adminTokenFile ? adminClient() : await controllerClient(space);
-				const released = await c.tickets.releaseAll({ holder, reason });
-				return released.map(toTicket);
+				for (const holder of new Set(stale.map(s => s.holder))) {
+					await c.tickets.releaseAll({ holder, reason });
+				}
 			} catch (error) {
 				asAirportError(error);
 			}
@@ -580,25 +581,26 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			}
 		},
 
-		async assignTicket(space, id, input) {
+		async assignTicket(ctx, tower, flight, id, input) {
+			// The server accepts seen_holder on a claimed ticket and lets the assigned pilot claim it directly without releasing the ended holder's claims.
 			try {
-				const ctrl = await controllerClient(space);
+				const ctrl = await controllerClient(tower.space);
 				const res = await ctrl.tickets.assign(
 					id,
 					{
-						terminal_key: input.terminal,
+						terminal_key: flight.terminal,
 						sent_back: input.back,
 						text: input.text || undefined,
-						seen_holder: input.seen,
+						seen_holder: input.holder,
 					},
-					{ wait: true, signal: input.signal },
+					{ wait: true, signal: ctx.signal },
 				);
 				if (res.delivery_outcome) {
-					throwForWaitOutcome(res.delivery_outcome, input.flightId, false);
+					throwForWaitOutcome(res.delivery_outcome, flight.id, false);
 				}
-				return { recorded: res.recorded, ticket: toTicket(res.ticket) };
+				return { recorded: res.recorded, ticket: toTicket(res.ticket), queued: "" };
 			} catch (error) {
-				if (input.signal?.aborted) throw new AirportError(STOPPED_SEND);
+				if (ctx.signal?.aborted) throw new AirportError(STOPPED_SEND);
 				asAirportError(error);
 			}
 		},

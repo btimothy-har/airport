@@ -218,8 +218,7 @@ describe("program/flights server mode", () => {
 		expect(afterStatus.ticket.holder).toBeNull();
 	});
 
-	test("assign reports failed delivery as not delivered, preserves ended holder on failed delivery, and honours AbortSignal", async () => {
-		const srv = await startServer(mkHome());
+	async function setupTwoFlightsForAssign(srv: RunningServer) {
 		const { f, ctx } = await setupTower(srv);
 		await runOp("new", { input: { id: "f1", title: "First", charter: "Work." } }, ctx);
 		await runOp("new", { input: { id: "f2", title: "Second", charter: "Work." } }, ctx);
@@ -245,26 +244,45 @@ describe("program/flights server mode", () => {
 		await pilot2.agents.registerSession("sp1", { key: key2, terminal: f2.terminal });
 		await pilot2.agents.updateSession("sp1", key2, { terminal: f2.terminal, worktree: f2.copy.path });
 
-		const filed = await ctrl.tickets.create({
-			place_key: f1.repo.key,
-			place_label: f1.repo.label,
-			title: "Assign delivery guards",
-			body: "Test failed and aborted assign deliveries",
-		});
-		await ctrl.tickets.postUpdate(filed.id, { state: "ready", text: "ready" });
+		const fileReady = async (title: string) => {
+			const t = await ctrl.tickets.create({ place_key: f1.repo.key, place_label: f1.repo.label, title, body: "Body" });
+			await ctrl.tickets.postUpdate(t.id, { state: "ready", text: "ready" });
+			return t;
+		};
+		return { f, ctx, f1, f2, f1Token, f2Token, pilot1, pilot2, ctrl, key1, key2, fileReady };
+	}
 
-		// F1: pilot acks assign delivery with "failed" -> reports not delivered (not "told f1..."), ticket stays ready.
+	test("assign reports a failed delivery as not delivered and leaves the ticket ready", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, f1, f1Token, ctrl, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Failed assign delivery");
+
 		const failedPromise = runOp("assign", { flight: "f1", ticket: filed.id, text: "try this" }, ctx);
 		await ackNextDelivery(srv, f1Token, f1.terminal, "failed");
 		await expect(failedPromise).rejects.toThrow("flight f1's session could not take the message: not delivered");
-		expect((await ctrl.tickets.get(filed.id)).ticket.state).toBe("ready");
+		const after = await ctrl.tickets.get(filed.id);
+		expect(after.ticket.state).toBe("ready");
+		expect(after.ticket.holder).toBeNull();
+	});
 
-		// F3: AbortSignal cancels an in-flight wait=true assign cleanly.
+	test("assign honours AbortSignal and withdraws without modifying the ticket", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx, ctrl, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Cancelled assign");
+
 		const ac = new AbortController();
 		setTimeout(() => ac.abort(), 80);
 		await expect(runOp("assign", { flight: "f1", ticket: filed.id, text: "will abort" }, { ...ctx, signal: ac.signal })).rejects.toThrow("the send was stopped: nothing was delivered");
+		const after = await ctrl.tickets.get(filed.id);
+		expect(after.ticket.state).toBe("ready");
+		expect(after.ticket.assigned_to ?? null).toBeNull();
+	});
 
-		// F2: f1 claims ticket and ends; assigning to f2 with a failed delivery must NOT release f1's claim.
+	test("assign with a failed delivery leaves an ended holder's claim unchanged", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, f1, f2, f2Token, pilot1, ctrl, key1, fileReady } = await setupTwoFlightsForAssign(srv);
+		const filed = await fileReady("Keep ended holder on failure");
+
 		await pilot1.tickets.postUpdate(filed.id, { state: "claimed", text: "taking" });
 		f.world.terminals.get(f1.terminal)!.state = "finished";
 		const failedReassign = runOp("assign", { flight: "f2", ticket: filed.id, text: "take over" }, ctx);
@@ -273,5 +291,38 @@ describe("program/flights server mode", () => {
 		const stillClaimed = await ctrl.tickets.get(filed.id);
 		expect(stillClaimed.ticket.state).toBe("claimed");
 		expect(stillClaimed.ticket.holder).toBe(key1);
+	});
+
+	test("reassigning from an ended holder keeps the assignment, lets the new pilot claim, and leaves the ended holder's other claim untouched", async () => {
+		const srv = await startServer(mkHome());
+		const { f, ctx, f1, f2, f2Token, pilot1, pilot2, ctrl, key1, key2, fileReady } = await setupTwoFlightsForAssign(srv);
+		const reassigned = await fileReady("Reassigned ticket");
+		const untouched = await fileReady("Other claimed ticket");
+
+		await pilot1.tickets.postUpdate(reassigned.id, { state: "claimed", text: "taking first" });
+		await pilot1.tickets.postUpdate(untouched.id, { state: "claimed", text: "taking second" });
+		f.world.terminals.get(f1.terminal)!.state = "finished";
+
+		const [out] = await Promise.all([
+			runOp("assign", { flight: "f2", ticket: reassigned.id, text: "take over" }, ctx),
+			ackNextDelivery(srv, f2Token, f2.terminal, "idle_started"),
+		]);
+		expect(out).toBe(`assigned #${reassigned.id} to f2`);
+
+		const afterAssign = await ctrl.tickets.get(reassigned.id);
+		expect(afterAssign.ticket.assigned_to).toBe(f2.terminal);
+		const openAssigned = await ctrl.tickets.list({ assigned_to: f2.terminal, open: true });
+		expect(openAssigned.map(item => item.ticket.id)).toContain(reassigned.id);
+
+		// Second ticket claimed by the ended holder remains untouched.
+		const otherAfter = await ctrl.tickets.get(untouched.id);
+		expect(otherAfter.ticket.state).toBe("claimed");
+		expect(otherAfter.ticket.holder).toBe(key1);
+
+		// The assigned pilot can claim the reassigned ticket directly (Claimed -> Claimed).
+		await pilot2.tickets.postUpdate(reassigned.id, { state: "claimed", text: "taking over" });
+		const afterClaim = await ctrl.tickets.get(reassigned.id);
+		expect(afterClaim.ticket.state).toBe("claimed");
+		expect(afterClaim.ticket.holder).toBe(key2);
 	});
 });

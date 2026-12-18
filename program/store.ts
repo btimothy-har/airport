@@ -5,12 +5,12 @@ import { DELIVERY_FILE, DELIVERY_MS, type DeliveryState, GRACE_MS, openDeliverie
 import type { Plan } from "../core/store/plans.ts";
 import { type Entry as ScratchpadEntry, openScratchpad, SCRATCHPAD_FILE } from "../core/store/scratchpad.ts";
 import { AirportError, type Controller, type Flight, load, type Paths, paths, stores, type Tower, update } from "../core/store/store.ts";
+import { CONTROLLER_SENDER, assignText } from "../core/format/text.ts";
 import { sessionName } from "../core/store/tickets/names.ts";
 import { openTickets } from "../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../core/store/tickets/schema.ts";
 import { OPEN_STATES, type ListedTicket, type SessionRow, type Ticket, type Tickets, type TicketState } from "../core/store/tickets/types.ts";
 import { serverStore } from "./server-store.ts";
-
 export const SERVER_URL_ENV = "AIRPORT_SERVER_URL";
 export const SERVER_URL_FILE_ENV = "AIRPORT_SERVER_URL_FILE";
 export const TOKEN_FILE_ENV = "AIRPORT_TOKEN_FILE";
@@ -74,15 +74,17 @@ export interface ProgramStore {
 	listAllOpenTickets(space: string): Promise<ListedTicket[]>;
 	getTicket(space: string | undefined, id: number): Promise<ReturnType<Tickets["get"]>>;
 	handedTo(space: string, id: number): Promise<string | null>;
-	releaseStaleClaim(space: string, id: number, holder: string, reason: string, now: number): Promise<Ticket[]>;
+	releaseStaleHolders(space: string, stale: { id: number; holder: string }[], reason: string, now: number): Promise<void>;
 	releaseAllTickets(space: string, holder: string, author: string, reason: string, now: number): Promise<Ticket[]>;
 	assignedTickets(space: string, session: string, terminal: string): Promise<number[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 	assignTicket(
-		space: string,
+		ctx: Context,
+		tower: Tower,
+		flight: Flight,
 		id: number,
-		input: { flightId: string; session: string; terminal: string; back: boolean; text: string; seen: string | null; now: number; signal?: AbortSignal },
-	): Promise<{ recorded: boolean; ticket: Ticket }>;
+		input: { session: string; back: boolean; text: string; holder: string | null; state: TicketState; ownFlight: string },
+	): Promise<{ recorded: boolean; ticket: Ticket; queued: string }>;
 
 	// Deliveries & message board
 	deliver(ctx: Context, tower: Tower, flight: Flight, sender: string, text: string, kind?: "direct" | "plan_hold"): Promise<void>;
@@ -228,9 +230,8 @@ function localStore(home: string): ProgramStore {
 		async handedTo(_space, id) {
 			return tickets().handedTo(id);
 		},
-
-		async releaseStaleClaim(_space, id, holder, reason, now) {
-			return tickets().release(id, holder, holder, reason, now);
+		async releaseStaleHolders(_space, stale, reason, now) {
+			for (const { id, holder } of stale) tickets().release(id, holder, holder, reason, now);
 		},
 
 		async releaseAllTickets(_space, holder, author, reason, now) {
@@ -245,8 +246,26 @@ function localStore(home: string): ProgramStore {
 			return tickets().placesFiledBy(author);
 		},
 
-		async assignTicket(_space, id, input) {
-			return tickets().give(id, input.session, input.back, input.text, input.now, input.seen);
+		async assignTicket(ctx, tower, flight, id, input) {
+			// Nothing changes before the delivery is confirmed.
+			await this.deliver(ctx, tower, flight, CONTROLLER_SENDER, assignText(id, input.back, input.text));
+			let holder = input.holder;
+			let queued = "";
+			// A claim by an ended holder of another flight is put back, as `status` does, so the hand-over comes after its `released`.
+			if (holder && input.state === "claimed" && !holder.startsWith(input.ownFlight)) {
+				if (tickets().release(id, holder, holder, "the flight's session ended", ctx.now()).length > 0) {
+					queued = `\nBack in the queue: #${id}`;
+					holder = null;
+				} else {
+					const unrecorded = `: nothing was recorded; tell ${flight.id}'s pilot with \`flight send\` that #${id} is not its ticket`;
+					const current = tickets().get(id);
+					if (current.state === "closed") throw new AirportError(`told ${flight.id} of #${id}, but it was closed meanwhile${unrecorded}`);
+					if (current.holder && !current.holder.startsWith(input.ownFlight)) throw new AirportError(`told ${flight.id} of #${id}, but ${current.holder} holds it now${unrecorded}`);
+					holder = current.holder;
+				}
+			}
+			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder);
+			return { ...given, queued };
 		},
 
 		async deliver(ctx, tower, flight, sender, text) {

@@ -3,7 +3,7 @@ import { flightOfSession, mayTake, terminalOfSession, sessionName, sessionPrefix
 import { type TicketState } from "../../core/store/tickets/types.ts";
 import { type Context, type Live, liveTerminals } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
-import { CONTROLLER_SENDER, assignText, unfitSender, unfitText } from "../../core/format/text.ts";
+import { CONTROLLER_SENDER, unfitSender, unfitText } from "../../core/format/text.ts";
 import { type ProgramStore } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOf, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 
@@ -121,40 +121,10 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 	const rival = handedTo === null || handedTo.startsWith(ownFlight) ? undefined : ownerOf(handedTo);
 	const also = rival && sessionName(tower.space, rival.id, rival.terminal) === handedTo && sessionStateOf(rival, live, ctx.now()) !== "ended" ? `; it was assigned to ${rival.id} too, which has not claimed it: tell its pilot with \`flight send\`` : "";
 	const unrecorded = `: nothing was recorded; tell ${id}'s pilot with \`flight send\` that #${ticket} is not its ticket`;
-	let queued = "";
-	if (store.mode === "local") {
-		// Nothing changes before the delivery is confirmed.
-		await store.deliver(ctx, tower, flight, CONTROLLER_SENDER, assignText(ticket, back, text));
-		// A claim by an ended holder of another flight is put back, as `status` does, so the hand-over comes after its `released`.
-		if (holder && state === "claimed" && !holder.startsWith(ownFlight)) {
-			if ((await store.releaseStaleClaim(tower.space, ticket, holder, SESSION_ENDED, ctx.now())).length > 0) {
-				queued = `\nBack in the queue: #${ticket}`;
-				holder = null;
-			} else {
-				// Another pilot claimed it, or it was closed, between the judgement and the release: the flight was told of a ticket that is not its own.
-				const now = await store.getTicket(tower.space, ticket);
-				if (now.state === "closed") throw new AirportError(`told ${id} of #${ticket}, but it was closed meanwhile${unrecorded}`);
-				if (now.holder && !now.holder.startsWith(ownFlight)) throw new AirportError(`told ${id} of #${ticket}, but ${now.holder} holds it now${unrecorded}`);
-				holder = now.holder;
-			}
-		}
-		const given = await store.assignTicket(tower.space, ticket, { flightId: id, session: name, terminal: flight.terminal, back, text, seen: holder, now: ctx.now(), signal: ctx.signal });
-		if (!given.recorded) {
-			const why = given.ticket.state === "closed" ? "it was closed meanwhile" : `${given.ticket.holder} holds it now`;
-			throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}${queued}`);
-		}
-		return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${queued}`;
-	}
-	// Server mode: tickets.assign delivers and rolls back on delivery failure before any ended holder's claim is released.
-	const given = await store.assignTicket(tower.space, ticket, { flightId: id, session: name, terminal: flight.terminal, back, text, seen: holder, now: ctx.now(), signal: ctx.signal });
+	const given = await store.assignTicket(ctx, tower, flight, ticket, { session: name, back, text, holder, state, ownFlight });
 	if (!given.recorded) {
 		const why = given.ticket.state === "closed" ? "it was closed meanwhile" : `${given.ticket.holder} holds it now`;
-		throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}`);
+		throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}${given.queued}`);
 	}
-	if (holder && state === "claimed" && !holder.startsWith(ownFlight)) {
-		if ((await store.releaseStaleClaim(tower.space, ticket, holder, SESSION_ENDED, ctx.now())).length > 0) {
-			queued = `\nBack in the queue: #${ticket}`;
-		}
-	}
-	return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${queued}`;
+	return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${given.queued}`;
 }

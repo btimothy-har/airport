@@ -87,12 +87,12 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 	}
 	// A session no flight of this store names (its workspace was closed) is settled by its holder's terminal, whichever tower's status runs.
 	if (live && !reading) {
+		const stale: { id: number; holder: string }[] = [];
 		for (const { id, holder } of await store.listTickets(tower.space, repos.map(repo => repo.key), ["claimed"])) {
 			const terminal = holder ? terminalOfSession(holder) : undefined;
-			if (holder && terminal !== undefined && live.get(terminal)?.state !== "live") {
-				await store.releaseStaleClaim(tower.space, id, holder, SESSION_ENDED, now);
-			}
+			if (holder && terminal !== undefined && live.get(terminal)?.state !== "live") stale.push({ id, holder });
 		}
+		if (stale.length > 0) await store.releaseStaleHolders(tower.space, stale, SESSION_ENDED, now);
 	}
 	const listed: StatusJson = {
 		space: tower.space,
