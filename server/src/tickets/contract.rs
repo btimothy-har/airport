@@ -104,7 +104,7 @@ pub struct TicketUpdate {
     pub ticket_id: i64,
     pub state: TicketState,
     pub author: String,
-    #[schema(min_length = 1, max_length = 8000)]
+    #[schema(max_length = 8000)]
     pub text: String,
     pub branch: Option<String>,
     #[schema(max_length = 300)]

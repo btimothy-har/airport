@@ -47,7 +47,7 @@ const TICKET_SCHEMA = {
 		tickets: { type: "array", items: NUMBER },
 		title: STRING,
 		text: STRING,
-		state: { enum: ["new", "ready", "claimed", "done", "closed"], type: "string" },
+		state: { enum: ["new", "ready", "claimed", "blocked", "done", "closed"], type: "string" },
 		pull: STRING,
 		branch: STRING,
 		as: { enum: ["merged", "dropped", "completed"], type: "string" },
