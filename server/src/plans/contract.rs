@@ -70,13 +70,11 @@ pub enum PlanAnswerAction {
     Approve,
     Refuse,
 }
-
+/// Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanFinding {
     pub priority: PlanPriority,
-    #[schema(max_length = 4000)]
     pub title: String,
-    #[schema(max_length = 4000)]
     pub evidence: String,
 }
 
@@ -111,11 +109,9 @@ pub struct PlanCheck {
     pub commits: Vec<String>,
     pub verdict: Option<PlanVerdict>,
     pub at: Option<i64>,
-    #[schema(max_length = 4000)]
     pub explanation: Option<String>,
     pub findings: Vec<PlanFinding>,
-    pub corrections: Vec<PlanText>,
-    #[serde(default)]
+    pub corrections: Vec<String>,
     pub commands: Vec<PlanCommandResult>,
     pub checker: Option<String>,
 }
@@ -129,9 +125,10 @@ pub struct PlanStep {
     #[schema(min_length = 1, max_length = 4000)]
     pub goal: String,
     pub criteria: Vec<PlanText>,
-    pub spec: Option<String>,
-    pub base_commit_at_start: Option<String>,
     #[schema(max_length = 4000)]
+    pub spec: Option<String>,
+    #[schema(max_length = 4000)]
+    pub base_commit_at_start: Option<String>,
     pub result: Option<String>,
     #[schema(max_length = 4000)]
     pub dropped: Option<String>,
@@ -142,14 +139,34 @@ pub struct PlanStep {
     pub checks: Vec<PlanCheck>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanLogWhat {
+    Filed,
+    Started,
+    Checking,
+    Passed,
+    Failed,
+    Held,
+    Continued,
+    Asked,
+    Approved,
+    Refused,
+    Added,
+    Moved,
+    Dropped,
+    Changed,
+    Completed,
+    Stopped,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanLogEntry {
     pub seq: i64,
     pub at: i64,
     pub who: PlanActor,
-    pub what: String,
+    pub what: PlanLogWhat,
     pub step: Option<String>,
-    #[schema(max_length = 4000)]
     pub text: String,
 }
 
@@ -203,6 +220,7 @@ pub struct CreatePlanRequest {
     #[schema(minimum = 1)]
     pub id: Option<i64>,
     pub omp_session_id: String,
+    #[schema(max_length = 4000)]
     pub base: String,
     #[schema(min_items = 1)]
     pub objectives: Vec<PlanText>,
@@ -218,8 +236,10 @@ pub enum PlanAct {
     Start {
         id: String,
         #[serde(default)]
+        #[schema(max_length = 4000)]
         spec: Option<String>,
         #[serde(default)]
+        #[schema(max_length = 4000)]
         base_commit: Option<String>,
     },
     End {
@@ -227,11 +247,12 @@ pub enum PlanAct {
         #[schema(max_length = 4000)]
         result: String,
         #[serde(default)]
-        commits: Vec<String>,
+        commits: Vec<PlanText>,
     },
     Add {
         step: NewPlanStep,
         #[serde(default)]
+        #[schema(max_length = 4000)]
         after: Option<String>,
         #[schema(min_length = 1, max_length = 4000)]
         reason: String,
@@ -239,6 +260,7 @@ pub enum PlanAct {
     Move {
         id: String,
         #[serde(default)]
+        #[schema(max_length = 4000)]
         after: Option<String>,
         #[schema(min_length = 1, max_length = 4000)]
         reason: String,
@@ -260,16 +282,16 @@ pub enum PlanAct {
         #[schema(min_length = 1, max_length = 4000)]
         reason: String,
     },
+    /// Checker verdict (`core/store/plans.ts`: verdicts are never refused for text length).
     Verdict {
         id: String,
         n: i64,
         verdict: PlanVerdict,
-        #[schema(max_length = 4000)]
         explanation: String,
         #[serde(default)]
         findings: Vec<PlanFinding>,
         #[serde(default)]
-        corrections: Vec<PlanText>,
+        corrections: Vec<String>,
         #[serde(default)]
         commands: Vec<PlanCommandResult>,
         checker: String,
