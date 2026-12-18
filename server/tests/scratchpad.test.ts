@@ -143,9 +143,15 @@ function isScratchpadEvent(value: unknown): value is ScratchpadEvent {
 	return typeof value === "object" && value !== null && "type" in value && value.type === "scratchpad_updated";
 }
 
-async function readScratchpadEvents(url: string, tok: string, tower: string, count: number): Promise<ScratchpadEvent[]> {
+async function readScratchpadEvents(
+	url: string,
+	tok: string,
+	tower: string,
+	count: number,
+	timeoutMs = 2000,
+): Promise<ScratchpadEvent[]> {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), 2000); // Bound SSE replay wait so a missing event fails instead of hanging.
+	const timer = setTimeout(() => controller.abort(), timeoutMs); // Bound SSE replay wait so a missing event fails instead of hanging.
 	const found: ScratchpadEvent[] = [];
 	try {
 		const res = await fetch(`${url}/api/v1/events?tower_id=${tower}`, {
@@ -521,7 +527,7 @@ describe("scratchpad HTTP API", () => {
 	});
 
 	test("take-up moves all entries preserving ids, struck state, and evidence, and refuses non-empty destination", async () => {
-		const { url, ctrl1, ctrl2, ctrl3 } = await setupWorld();
+		const { url, human, ctrl1, ctrl2, ctrl3 } = await setupWorld();
 		const r1 = (await postEntry(url, "t1", ctrl1, {
 			text: "a rule",
 			standing_rule: true,
@@ -567,10 +573,17 @@ describe("scratchpad HTTP API", () => {
 		const conflict = await takeUp(url, "t2", ctrl2, "t1");
 		expect(conflict.res.status).toBe(409);
 
-		// Empty source to empty destination succeeds with moved: 0.
-		const zero = await takeUp(url, "t1", ctrl1, "t-empty");
+		// Empty source to empty destination succeeds with moved: 0 and emits no event.
+		const ctrl4 = await mintRole(url, human, {
+			role: "controller",
+			tower_id: "t4",
+			flight_id: null,
+			terminal_key: "controller:t4",
+		});
+		const zero = await takeUp(url, "t4", ctrl4, "t-empty");
 		expect(zero.res.status).toBe(200);
 		expect((zero.body as TakeUpScratchpadResponse).moved).toBe(0);
+		expect(await readScratchpadEvents(url, ctrl4, "t4", 1, 200)).toEqual([]);
 	});
 
 	test("enforces controller-of-tower role matrix across all four endpoints", async () => {
@@ -601,6 +614,11 @@ describe("scratchpad HTTP API", () => {
 				reason: "nope",
 			});
 			expect(s.res.status).toBe(expectedStatus);
+
+			const sBad = await postJson(url, "/api/v1/towers/t1/scratchpad/abc/strike", tok, {
+				reason: "nope",
+			});
+			expect(sBad.res.status).toBe(expectedStatus);
 
 			const tu = await postJson(url, "/api/v1/towers/t1/scratchpad/take-up", tok, {
 				from_tower_id: "t2",

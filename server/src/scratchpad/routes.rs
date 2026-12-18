@@ -9,7 +9,7 @@ use axum::{
     Json, Router,
     extract::{
         Path, Query, State,
-        rejection::{JsonRejection, PathRejection, QueryRejection},
+        rejection::{JsonRejection, QueryRejection},
     },
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -158,16 +158,22 @@ async fn create_scratchpad_entry(
 async fn strike_scratchpad_entry(
     State(state): State<AppState>,
     auth: AuthUser,
-    path: Result<Path<(String, i64)>, PathRejection>,
+    Path((tower_id, raw_entry_id)): Path<(String, String)>,
     payload: Result<Json<StrikeScratchpadEntryRequest>, JsonRejection>,
 ) -> Response {
-    let Path((tower_id, entry_id)) = match path {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
-    };
     if let Err(resp) = require_tower_controller(&auth, &tower_id) {
         return resp;
     }
+    let entry_id = match raw_entry_id.parse::<i64>() {
+        Ok(v) => v,
+        Err(_) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                format!("invalid entry id '{raw_entry_id}'"),
+            );
+        }
+    };
     let Json(req) = match payload {
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
