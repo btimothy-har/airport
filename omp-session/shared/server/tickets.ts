@@ -111,6 +111,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 		},
 
 		async noteTicket(_space, id, by, text, _now, branch, explicitBranch) {
+			if (!text.trim()) throw new TicketError("a note needs a text");
 			try {
 				const current = await client.tickets.get(id);
 				let lastClaimIdx = -1;

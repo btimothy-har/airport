@@ -630,15 +630,16 @@ describe("omp-session server mode", () => {
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 		// Re-ranking an already-ready ticket with no text succeeds and leaves no empty note.
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
+		expect((await controller.run("ticket", { op: "list" })).text).toContain("#1 [ready] Plain claim · last: promoted");
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
-		// Exact-holder re-claim with no text is a no-op and adds no note.
+		// Exact-holder re-claim with no text is a no-op and adds no note; whitespace-only note is refused.
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
+		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "   " })).toEqual(refused("a note needs a text"));
 
 		const afterClaim = await controller.run("ticket", { op: "read", ticket: 1 });
 		expect(afterClaim.text).toContain("promoted into the queue by controller:sp1");
 		expect(afterClaim.text).toContain(`claimed by ${SESSION_NAME}`);
 		expect(afterClaim.text).not.toContain("note by");
-
 		// Controller returning a done ticket to ready with no text succeeds.
 		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "done work" })).toEqual({ text: "done: #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });

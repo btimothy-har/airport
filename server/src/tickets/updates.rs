@@ -146,7 +146,11 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
-            if is_exact_holder && req.text.trim().is_empty() {
+            if is_exact_holder
+                && req.text.trim().is_empty()
+                && req.branch.is_none()
+                && req.pull.is_none()
+            {
                 Ok(TransitionAction::ClaimNoOp)
             } else if is_exact_holder || (is_admin && !is_holder_or_flight) {
                 Ok(TransitionAction::SameState { rerank: false })

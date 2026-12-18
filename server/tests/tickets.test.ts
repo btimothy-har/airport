@@ -1019,7 +1019,18 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(noop.body.update.id).toBe(claimed.body.update.id);
 
 		const after = await api<{ ticket: typeof claimed.body.ticket; updates: unknown[] }>(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl1));
+		expect(after.body.ticket).toEqual(before.body.ticket);
 		expect(after.body.updates).toHaveLength(before.body.updates.length);
+
+		// Carrying a branch with empty text is not silently dropped (refused 400).
+		const withBranch = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: " ", branch: "feat/x" });
+		expect(withBranch.status).toBe(400);
+
+		// Another terminal of the same flight claiming with empty text is a real takeover, not a no-op.
+		const takeover = await postUpdate(w.url, w.pilot1a2, t.id, { state: "claimed", text: "  " });
+		expect(takeover.status).toBe(201);
+		expect(takeover.body.ticket.holder).toBe("t1/f1@term1b");
+		expect(takeover.body.update.id).not.toBe(claimed.body.update.id);
 	});
 
 	test("blocked->done clears holder, claimed_at, and assigned_to, and list_tickets returns done_by ignoring controller notes", async () => {

@@ -111,15 +111,18 @@ function classifyTicketUpdate(
 	isTakeover: boolean,
 ): ClassifiedUpdate {
 	if (u.state === previousState && !isTakeover) {
-		if (u.text.trim() === "") {
+		if (u.text.trim() !== "") {
+			return {
+				note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at },
+				latest: { type: "note", author: u.author, at: u.at },
+			};
+		}
+		// Server accepts empty same-state text only for `ready -> ready` re-ranks; legacy empty `done -> done` falls through.
+		if (u.state === "ready") {
 			return {
 				latest: { type: "log", kind: "promoted", author: u.author, text: "", at: u.at },
 			};
 		}
-		return {
-			note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at },
-			latest: { type: "note", author: u.author, at: u.at },
-		};
 	}
 	if (u.state === "new") {
 		return {
