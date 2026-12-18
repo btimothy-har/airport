@@ -3,6 +3,7 @@ use crate::agents::towers::contract::{
     ControllerNewsResponse, ControllerState, MarkControllerReadRequest, ScrubContextResponse,
     Tower, UpdateControllerStateRequest, UpdateTowerRequest,
 };
+use crate::message_board::store::unread_pilot_posts;
 use crate::store::{Store, StoreError, TOWER_COLS, internal, row_to_tower};
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -63,13 +64,34 @@ fn str_to_condition(s: &str) -> rusqlite::Result<FlightCondition> {
     }
 }
 
+fn validate_condition_entry(entry: &ConditionEntry) -> Result<(), StoreError> {
+    if entry.flight_terminal.trim().is_empty() {
+        return Err(StoreError::BadRequest(
+            "flight_terminal must be non-empty".into(),
+        ));
+    }
+    if let Some(n) = entry.hold_number {
+        if entry.condition != FlightCondition::Held {
+            return Err(StoreError::BadRequest(
+                "hold_number is only allowed when condition is 'held'".into(),
+            ));
+        }
+        if n < 1 {
+            return Err(StoreError::BadRequest(
+                "hold_number must be 1 or greater".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn read_conditions(
     conn: &rusqlite::Connection,
     tower_id: &str,
 ) -> Result<Vec<ConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT flight_terminal, condition FROM flight_conditions
+            "SELECT flight_terminal, condition, hold_number FROM flight_conditions
              WHERE tower_id = ?1 ORDER BY flight_terminal ASC",
         )
         .map_err(internal)?;
@@ -77,6 +99,7 @@ fn read_conditions(
         Ok(ConditionEntry {
             flight_terminal: r.get(0)?,
             condition: str_to_condition(&r.get::<_, String>(1)?)?,
+            hold_number: r.get(2)?,
         })
     })
     .map_err(internal)?
@@ -88,20 +111,21 @@ fn read_controller_state(
     conn: &rusqlite::Connection,
     tower_id: &str,
 ) -> Result<ControllerState, StoreError> {
-    let row: Option<(Option<i64>, Option<i64>)> = conn
+    let row: Option<(Option<i64>, Option<i64>, Option<i64>)> = conn
         .query_row(
-            "SELECT watch_seconds, log_cursor FROM controller_state WHERE tower_id = ?1",
+            "SELECT watch_seconds, log_cursor, post_cursor FROM controller_state WHERE tower_id = ?1",
             params![tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(internal)?;
-    let (watch, cursor) = row.unwrap_or((None, None));
+    let (watch, cursor, post_cursor) = row.unwrap_or((None, None, None));
     let conditions = read_conditions(conn, tower_id)?;
     Ok(ControllerState {
         tower_id: tower_id.to_string(),
         watch_seconds: watch.unwrap_or(DEFAULT_WATCH_SECONDS),
         log_cursor: cursor.unwrap_or(0),
+        post_cursor: post_cursor.unwrap_or(0),
         conditions,
     })
 }
@@ -301,15 +325,15 @@ pub fn get_controller_news(
         let tx = conn.transaction().map_err(internal)?;
         let tower_place = tower_place_key(&tx, tower_id)?;
         let conditions = read_conditions(&tx, tower_id)?;
-        let existing_cursor: Option<i64> = tx
+        let existing: Option<(Option<i64>, Option<i64>)> = tx
             .query_row(
-                "SELECT log_cursor FROM controller_state WHERE tower_id = ?1",
+                "SELECT log_cursor, post_cursor FROM controller_state WHERE tower_id = ?1",
                 params![tower_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
-            .map_err(internal)?
-            .flatten();
+            .map_err(internal)?;
+        let (existing_cursor, existing_post_cursor) = existing.unwrap_or((None, None));
         let newest = newest_update_id(&tx)?;
         let (updates, cursor) = match existing_cursor {
             None => {
@@ -321,10 +345,17 @@ pub fn get_controller_news(
                 (updates, after.max(newest))
             }
         };
+        // Pilot posts are never seeded on read so posts written before the controller's
+        // first poll stay unread until explicitly marked read.
+        let after_post = existing_post_cursor.unwrap_or(0);
+        let posts = unread_pilot_posts(&tx, tower_id, after_post)?;
+        let post_cursor = after_post.max(posts.last().map(|p| p.id).unwrap_or(0));
         tx.commit().map_err(internal)?;
         Ok(ControllerNewsResponse {
             updates,
             cursor,
+            posts,
+            post_cursor,
             conditions,
         })
     })
@@ -338,33 +369,39 @@ pub fn mark_controller_read(
     if req.cursor < 0 {
         return Err(StoreError::BadRequest("cursor must be 0 or greater".into()));
     }
-    if req
-        .conditions
-        .iter()
-        .chain(req.cleared_conditions.iter())
-        .any(|c| c.flight_terminal.trim().is_empty())
+    if let Some(pc) = req.post_cursor
+        && pc < 0
     {
         return Err(StoreError::BadRequest(
-            "flight_terminal must be non-empty".into(),
+            "post_cursor must be 0 or greater".into(),
         ));
+    }
+    for entry in req.conditions.iter().chain(req.cleared_conditions.iter()) {
+        validate_condition_entry(entry)?;
     }
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
         require_tower(&tx, tower_id)?;
         tx.execute(
-            "INSERT INTO controller_state (tower_id, log_cursor) VALUES (?1, ?2)
-             ON CONFLICT (tower_id) DO UPDATE SET log_cursor = MAX(COALESCE(log_cursor, 0), excluded.log_cursor)",
-            params![tower_id, req.cursor],
+            "INSERT INTO controller_state (tower_id, log_cursor, post_cursor) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tower_id) DO UPDATE SET
+                 log_cursor = MAX(COALESCE(log_cursor, 0), excluded.log_cursor),
+                 post_cursor = CASE
+                     WHEN excluded.post_cursor IS NULL THEN post_cursor
+                     ELSE MAX(COALESCE(post_cursor, 0), excluded.post_cursor)
+                 END",
+            params![tower_id, req.cursor, req.post_cursor],
         )
         .map_err(internal)?;
         for entry in &req.conditions {
             tx.execute(
-                "INSERT OR REPLACE INTO flight_conditions (tower_id, flight_terminal, condition)
-                 VALUES (?1, ?2, ?3)",
+                "INSERT OR REPLACE INTO flight_conditions (tower_id, flight_terminal, condition, hold_number)
+                 VALUES (?1, ?2, ?3, ?4)",
                 params![
                     tower_id,
                     entry.flight_terminal,
-                    condition_to_str(entry.condition)
+                    condition_to_str(entry.condition),
+                    entry.hold_number,
                 ],
             )
             .map_err(internal)?;
@@ -372,11 +409,15 @@ pub fn mark_controller_read(
         for entry in &req.cleared_conditions {
             tx.execute(
                 "DELETE FROM flight_conditions
-                 WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = ?3",
+                 WHERE tower_id = ?1
+                   AND flight_terminal = ?2
+                   AND condition = ?3
+                   AND hold_number IS ?4",
                 params![
                     tower_id,
                     entry.flight_terminal,
-                    condition_to_str(entry.condition)
+                    condition_to_str(entry.condition),
+                    entry.hold_number,
                 ],
             )
             .map_err(internal)?;
@@ -458,8 +499,8 @@ pub fn take_up_controller(
         )
         .map_err(internal)?;
         tx.execute(
-            "INSERT OR REPLACE INTO controller_state (tower_id, watch_seconds, log_cursor)
-             SELECT ?1, watch_seconds, log_cursor FROM controller_state WHERE tower_id = ?2",
+            "INSERT OR REPLACE INTO controller_state (tower_id, watch_seconds, log_cursor, post_cursor)
+             SELECT ?1, watch_seconds, log_cursor, post_cursor FROM controller_state WHERE tower_id = ?2",
             params![tower_id, from_tower_id],
         )
         .map_err(internal)?;

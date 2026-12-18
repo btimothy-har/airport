@@ -282,9 +282,6 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const claimedAt = claimed.body.ticket.claimed_at;
 
 		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "bounce" })).status).toBe(409);
-		expect(
-			(await postUpdate(w.url, w.ctrl1, t.id, { state: "closed", text: "force", closed_as: "dropped" })).status,
-		).toBe(409);
 		expect((await postUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "steal" })).status).toBe(409);
 		expect((await postUpdate(w.url, w.pilot1b, t.id, { state: "blocked", text: "block" })).status).toBe(403);
 
@@ -305,12 +302,9 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(noteByCtrl.body.ticket.holder).toBe("t1/f1@term1");
 		expect(noteByCtrl.body.ticket.claimed_at).toBe(claimedAt);
 
-		// Blocked ticket is also held: controller cannot move to ready or closed (409), and unblock preserves claimed_at.
+		// Blocked ticket is also held: controller cannot bounce to ready (409), and unblock preserves claimed_at.
 		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "bounce blocked" })).status).toBe(409);
-		expect(
-			(await postUpdate(w.url, w.ctrl1, t.id, { state: "closed", text: "close blocked", closed_as: "dropped" })).status,
-		).toBe(409);
 		const unblocked = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "back" });
 		expect(unblocked.status).toBe(201);
 		expect(unblocked.body.ticket.claimed_at).toBe(claimedAt);
@@ -775,5 +769,72 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(row.previous_state).toBe(c.expectedPrevious);
 			c.check?.(row);
 		}
+	});
+
+	test("closing a held ticket succeeds for the holding tower's controller and any human, and is refused for another tower's controller", async () => {
+		const w = await setupWorld();
+		// Create a third tower t1b sharing repo-t1 so its controller can reach t1's tickets in the same place.
+		expect(
+			(
+				await api(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
+					id: "t1b",
+					place_key: "repo-t1",
+					place_label: "Repo T1",
+					place_path: "/tmp/t1b",
+				})
+			).status,
+		).toBe(201);
+		const ctrl1b = await mintToken(w.url, w.humanToken, {
+			role: "controller",
+			tower_id: "t1b",
+			terminal_key: "ctrl1b",
+		});
+
+		const mkHeld = async (title: string, state: "claimed" | "blocked") => {
+			const t = await mkTicket(w.url, w.ctrl1, { title });
+			expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "ready" })).status).toBe(201);
+			expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "claim" })).status).toBe(201);
+			if (state === "blocked") {
+				expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "wait" })).status).toBe(201);
+			}
+			return t;
+		};
+
+		// Another tower's controller is refused (403) on both claimed and blocked tickets.
+		const tClaimed = await mkHeld("Claimed by t1", "claimed");
+		expect(
+			(await postUpdate(w.url, ctrl1b, tClaimed.id, { state: "closed", text: "cross", closed_as: "dropped" })).status,
+		).toBe(403);
+		// Own tower's controller closes the claimed ticket.
+		const closedClaimed = await postUpdate(w.url, w.ctrl1, tClaimed.id, {
+			state: "closed",
+			text: "merged",
+			closed_as: "merged",
+		});
+		expect(closedClaimed.status).toBe(201);
+		expect(closedClaimed.body.ticket.state).toBe("closed");
+
+		// Own tower's controller closes a blocked ticket; another tower's controller is refused first.
+		const tBlocked = await mkHeld("Blocked by t1", "blocked");
+		expect(
+			(await postUpdate(w.url, ctrl1b, tBlocked.id, { state: "closed", text: "cross", closed_as: "dropped" })).status,
+		).toBe(403);
+		const closedBlocked = await postUpdate(w.url, w.ctrl1, tBlocked.id, {
+			state: "closed",
+			text: "done",
+			closed_as: "completed",
+		});
+		expect(closedBlocked.status).toBe(201);
+		expect(closedBlocked.body.ticket.state).toBe("closed");
+
+		// Human can close any tower's held ticket.
+		const tHuman = await mkHeld("Human closes held", "claimed");
+		const closedByHuman = await postUpdate(w.url, w.humanToken, tHuman.id, {
+			state: "closed",
+			text: "dropped by human",
+			closed_as: "dropped",
+		});
+		expect(closedByHuman.status).toBe(201);
+		expect(closedByHuman.body.ticket.state).toBe("closed");
 	});
 });

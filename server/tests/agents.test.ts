@@ -784,6 +784,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			tower_id: "t1",
 			watch_seconds: 30,
 			log_cursor: 0,
+			post_cursor: 0,
 			conditions: [],
 		});
 
@@ -849,6 +850,8 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect((await newsRes.json()) as ControllerNewsResponse).toEqual({
 			updates: [],
 			cursor: 5,
+			posts: [],
+			post_cursor: 0,
 			conditions: [{ flight_terminal: "f2@t2", condition: "ended" }],
 		});
 
@@ -880,6 +883,54 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			(await postJson("/api/v1/towers/t1/controller/read", { cursor: 0, conditions: [{ flight_terminal: "   ", condition: "idle" }] })).status,
 		).toBe(400);
 
+
+		// Negative post_cursor, hold_number on non-held condition, and hold_number < 1 return 400.
+		for (const badBody of [
+			{ cursor: 0, post_cursor: -1 },
+			{ cursor: 0, conditions: [{ flight_terminal: "f1@t1", condition: "idle", hold_number: 1 }] },
+			{ cursor: 0, conditions: [{ flight_terminal: "f1@t1", condition: "held", hold_number: 0 }] },
+		]) {
+			expect((await postJson("/api/v1/towers/t1/controller/read", badBody)).status).toBe(400);
+		}
+
+		// Hold number round-trip: exact hold_number clears only that hold; a newer hold stays unread.
+		const readNews = async () =>
+			(await (await fetch(`${url}/api/v1/towers/t1/controller/news`, { headers: auth })).json()) as ControllerNewsResponse;
+		expect(
+			(await postJson("/api/v1/towers/t1/controller/read", {
+				cursor: 5,
+				conditions: [{ flight_terminal: "f3@t3", condition: "held", hold_number: 1 }],
+			})).status,
+		).toBe(204);
+		expect(
+			(await postJson("/api/v1/towers/t1/controller/read", {
+				cursor: 5,
+				cleared_conditions: [{ flight_terminal: "f3@t3", condition: "held", hold_number: 2 }],
+			})).status,
+		).toBe(204);
+		expect((await readNews()).conditions).toContainEqual({
+			flight_terminal: "f3@t3",
+			condition: "held",
+			hold_number: 1,
+		});
+		expect(
+			(await postJson("/api/v1/towers/t1/controller/read", {
+				cursor: 5,
+				conditions: [{ flight_terminal: "f3@t3", condition: "held", hold_number: 2 }],
+			})).status,
+		).toBe(204);
+		expect((await readNews()).conditions).toContainEqual({
+			flight_terminal: "f3@t3",
+			condition: "held",
+			hold_number: 2,
+		});
+		expect(
+			(await postJson("/api/v1/towers/t1/controller/read", {
+				cursor: 5,
+				cleared_conditions: [{ flight_terminal: "f3@t3", condition: "held", hold_number: 2 }],
+			})).status,
+		).toBe(204);
+		expect((await readNews()).conditions).toEqual([{ flight_terminal: "f2@t2", condition: "ended" }]);
 		// Take-up strict authorization: different place_key or missing tower -> 403; self -> 400.
 		expect((await postJson("/api/v1/towers/t3/controller/take-up", { from_tower_id: "t1" })).status).toBe(403);
 		expect((await postJson("/api/v1/towers/t2/controller/take-up", { from_tower_id: "missing" })).status).toBe(403);
@@ -914,7 +965,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const t2After = (await (
 			await fetch(`${second.url}/api/v1/towers/t2/controller`, { headers: second.auth })
 		).json()) as ControllerState;
-		expect(t2After).toEqual({ tower_id: "t2", watch_seconds: 45, log_cursor: 5, conditions: [] });
+		expect(t2After).toEqual({ tower_id: "t2", watch_seconds: 45, log_cursor: 5, post_cursor: 0, conditions: [] });
 		const t1NewsAfter = (await (
 			await fetch(`${second.url}/api/v1/towers/t1/controller/news`, { headers: second.auth })
 		).json()) as ControllerNewsResponse;
@@ -1018,5 +1069,82 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		];
 
 		await assertRoleMatrix(url, roles, matrix);
+	});
+
+	test("controller news returns unread pilot board posts of own tower only, never seeds post_cursor on read, and persists read marks across restart", async () => {
+		const home = mkHome();
+		const first = await startServer(home);
+		const { url, auth } = first;
+		await createTower(url, auth, "t1");
+		await createTower(url, auth, "t2");
+
+		const mint = async (body: Record<string, string>) => {
+			const res = await fetch(`${url}/api/v1/tokens`, {
+				method: "POST",
+				headers: { ...auth, "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			expect(res.status).toBe(201);
+			const data: { token_file: string } = await res.json();
+			return { authorization: `Bearer ${fs.readFileSync(data.token_file, "utf8").trim()}` };
+		};
+		const ctrl1 = await mint({ role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
+		const pilot1 = await mint({ role: "pilot", tower_id: "t1", flight_id: "falcon-1", terminal_key: "p1" });
+		const pilot2 = await mint({ role: "pilot", tower_id: "t2", flight_id: "heron-2", terminal_key: "p2" });
+
+		const post = (base: string, p: string, headers: Record<string, string>, body: unknown) =>
+			fetch(`${base}${p}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+		const fetchNews = async (base: string) =>
+			(await (await fetch(`${base}/api/v1/towers/t1/controller/news`, { headers: ctrl1 })).json()) as ControllerNewsResponse;
+
+		// Pilot of t1 posts BEFORE controller's first news poll; controller replies; pilot of t2 posts in t2.
+		const t1Topic = await post(url, "/api/v1/towers/t1/message-board/topics", pilot1, {
+			title: "From falcon-1",
+			text: "Need a ruling",
+		});
+		expect(t1Topic.status).toBe(201);
+		const t1TopicView: { id: number; posts: { id: number }[] } = await t1Topic.json();
+		const pilotPost1Id = t1TopicView.posts[0].id;
+
+		expect((await post(url, `/api/v1/message-board/topics/${t1TopicView.id}/posts`, ctrl1, { text: "Controller reply" })).status).toBe(201);
+		expect((await post(url, "/api/v1/towers/t2/message-board/topics", pilot2, { title: "Other tower", text: "Not for t1" })).status).toBe(201);
+
+		// start_news and reading news must NOT seed or advance post_cursor: pilotPost1Id stays unread across polls.
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/t1/controller`, {
+					method: "PATCH",
+					headers: { ...ctrl1, "content-type": "application/json" },
+					body: JSON.stringify({ start_news: true }),
+				})
+			).status,
+		).toBe(200);
+		for (let i = 0; i < 2; i++) {
+			const news = await fetchNews(url);
+			expect(news.posts.map(p => p.id)).toEqual([pilotPost1Id]);
+			expect(news.posts[0].text).toBe("Need a ruling");
+			expect(news.post_cursor).toBe(pilotPost1Id);
+		}
+
+		// Marking read with post_cursor persists across server restart and does not move backwards.
+		expect((await post(url, "/api/v1/towers/t1/controller/read", ctrl1, { cursor: 0, post_cursor: pilotPost1Id })).status).toBe(204);
+		expect((await post(url, "/api/v1/towers/t1/controller/read", ctrl1, { cursor: 0, post_cursor: 0 })).status).toBe(204);
+
+		first.proc.kill("SIGKILL");
+		await first.proc.exited;
+		const second = await startServer(home);
+		const afterRestart = await fetchNews(second.url);
+		expect(afterRestart.posts).toEqual([]);
+		expect(afterRestart.post_cursor).toBe(pilotPost1Id);
+
+		// A new post from t1's pilot shows up after the persisted cursor.
+		const pilotPost2Res = await post(second.url, `/api/v1/message-board/topics/${t1TopicView.id}/posts`, pilot1, {
+			text: "Follow-up",
+		});
+		expect(pilotPost2Res.status).toBe(201);
+		const pilotPost2: { id: number } = await pilotPost2Res.json();
+		const afterPost2 = await fetchNews(second.url);
+		expect(afterPost2.posts.map(p => p.id)).toEqual([pilotPost2.id]);
+		expect(afterPost2.post_cursor).toBe(pilotPost2.id);
 	});
 });

@@ -63,6 +63,8 @@ pub struct FlightListResponse {
 pub struct ConditionEntry {
     pub flight_terminal: String,
     pub condition: FlightCondition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_number: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

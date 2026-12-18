@@ -235,12 +235,23 @@ fn plan_transition(
                     "only controller or human may close a ticket".into(),
                 ));
             }
-            if matches!(cur, TicketState::Claimed | TicketState::Blocked) && !is_holder_or_flight {
-                return Err(StoreError::Conflict(format!(
-                    "ticket #{ticket_id} is held by {holder_desc}"
-                )));
+            if matches!(cur, TicketState::Claimed | TicketState::Blocked)
+                && caller.role == TokenRole::Controller
+            {
+                let own_tower_holder = caller.tower_id.as_deref().is_some_and(|tid| {
+                    let prefix = format!("{tid}/");
+                    stored
+                        .ticket
+                        .holder
+                        .as_deref()
+                        .is_some_and(|h| h.starts_with(&prefix))
+                });
+                if !own_tower_holder {
+                    return Err(StoreError::Conflict(format!(
+                        "ticket #{ticket_id} is held by {holder_desc}"
+                    )));
+                }
             }
-            // Cross-tower held tickets are already refused above.
             let open_children: Vec<i64> = tx
                 .prepare(
                     "SELECT id FROM tickets WHERE parent = ?1 AND state <> 'closed' ORDER BY id ASC",

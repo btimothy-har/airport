@@ -1,4 +1,5 @@
 use crate::agents::flights::{ConditionEntry, PlaceRef};
+use crate::message_board::MessageBoardPost;
 use crate::tickets::TicketUpdate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -71,6 +72,8 @@ pub struct ControllerState {
     #[schema(minimum = 0, maximum = 86400)]
     pub watch_seconds: i64,
     pub log_cursor: i64,
+    #[serde(default)]
+    pub post_cursor: i64,
     pub conditions: Vec<ConditionEntry>,
 }
 
@@ -87,12 +90,16 @@ pub struct UpdateControllerStateRequest {
 pub struct ControllerNewsResponse {
     pub updates: Vec<TicketUpdate>,
     pub cursor: i64,
+    pub posts: Vec<MessageBoardPost>,
+    pub post_cursor: i64,
     pub conditions: Vec<ConditionEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MarkControllerReadRequest {
     pub cursor: i64,
+    #[serde(default)]
+    pub post_cursor: Option<i64>,
     #[serde(default)]
     pub conditions: Vec<ConditionEntry>,
     #[serde(default)]
