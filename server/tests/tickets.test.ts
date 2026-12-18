@@ -591,11 +591,12 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		] as const) {
 			expect((await api(w.url, route, method)).status, `401 ${method} ${route}`).toBe(401);
 		}
-		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl2))).status).toBe(403);
-		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.pilot2))).status).toBe(403);
-		expect((await postUpdate(w.url, w.ctrl2, t.id, { state: "ready", text: "cross" })).status).toBe(403);
+		// Reading any ticket by id is allowed for controllers and pilots (for cross-place waits_for).
+		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl2))).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.pilot2))).status).toBe(200);
+		// Pilots are still refused cross-place writes and cross-tower list; controllers are refused cross-tower list.
 		expect((await postUpdate(w.url, w.pilot2, t.id, { state: "claimed", text: "cross" })).status).toBe(403);
-		expect((await api(w.url, "/api/v1/tickets?place=repo-t1", "GET", bearer(w.ctrl2))).status).toBe(403);
+		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.ctrl2))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.pilot2))).status).toBe(403);
 		expect(
 			(
@@ -637,11 +638,11 @@ describe("tickets lifecycle HTTP behaviour", () => {
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
 					place_key: "repo-t1",
 					place_label: "Repo T1",
-					title: "Cross",
-					body: "No",
+					title: "Controller files in another place",
+					body: "Allowed",
 				})
 			).status,
-		).toBe(403);
+		).toBe(201);
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.pilot1a), {
@@ -664,10 +665,10 @@ describe("tickets lifecycle HTTP behaviour", () => {
 					place_key: "repo-t2",
 					place_label: "Repo T2",
 					title: "Cross waits_for",
-					body: "No",
+					body: "Allowed",
 					waits_for: [t.id],
 				})
 			).status,
-		).toBe(403);
+		).toBe(201);
 	});
 });

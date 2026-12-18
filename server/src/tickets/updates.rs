@@ -7,7 +7,7 @@ use crate::tickets::contract::{
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
-    insert_update_tx, require_ticket, row_to_stored_ticket,
+    holder_belongs_to_other_tower, insert_update_tx, require_ticket, row_to_stored_ticket,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -136,6 +136,11 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
+            if holder_belongs_to_other_tower(caller, stored) {
+                return Err(StoreError::Forbidden(format!(
+                    "ticket #{ticket_id} is held by another tower's flight"
+                )));
+            }
             if is_exact_holder || (is_admin && !is_holder_or_flight) {
                 Ok(TransitionAction::SameState { rerank: false })
             } else if is_holder_or_flight || is_assigned_to_caller {
@@ -150,6 +155,11 @@ fn plan_transition(
             }
         }
         (TicketState::Blocked, TicketState::Blocked) | (TicketState::Done, TicketState::Done) => {
+            if holder_belongs_to_other_tower(caller, stored) {
+                return Err(StoreError::Forbidden(format!(
+                    "ticket #{ticket_id} is held by another tower's flight"
+                )));
+            }
             if !is_holder_or_flight && !is_admin {
                 return Err(StoreError::Forbidden(
                     "only the ticket holder or controller may post a same-state update".into(),
@@ -229,6 +239,11 @@ fn plan_transition(
             if matches!(cur, TicketState::Claimed | TicketState::Blocked) && !is_holder_or_flight {
                 return Err(StoreError::Conflict(format!(
                     "ticket #{ticket_id} is held by {holder_desc}"
+                )));
+            }
+            if holder_belongs_to_other_tower(caller, stored) {
+                return Err(StoreError::Forbidden(format!(
+                    "ticket #{ticket_id} is held by another tower's flight"
                 )));
             }
             let open_children: Vec<i64> = tx
@@ -466,11 +481,10 @@ pub fn release_all_tickets(
             .prepare(&format!(
                 "SELECT {TICKET_COLS} FROM tickets
                  WHERE holder = ?1 AND state IN ('claimed', 'blocked')
-                   AND (?2 IS NULL OR place_key = ?2)
                  ORDER BY id ASC"
             ))
             .map_err(internal)?
-            .query_map(params![holder, caller.place_key], row_to_stored_ticket)
+            .query_map(params![holder], row_to_stored_ticket)
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;

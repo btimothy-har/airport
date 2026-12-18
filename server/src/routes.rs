@@ -149,6 +149,42 @@ fn matches_filter(
     true
 }
 
+fn event_visible_with_store(
+    store: &Store,
+    ev: &ServerEvent,
+    id: &crate::auth::AuthIdentity,
+) -> bool {
+    if auth::event_visible_to(ev, id) {
+        return true;
+    }
+    if id.role == TokenRole::Controller
+        && let Some(tid) = id.tower_id.as_deref()
+        && let Ok(Some(place_key)) = crate::tickets::ticket_place_for_event(store, ev)
+        && let Ok(places) = store.with_conn(|conn| crate::tickets::tower_places(conn, tid))
+    {
+        return places.iter().any(|p| p == &place_key);
+    }
+    false
+}
+
+fn matches_event_for_caller(
+    store: &Store,
+    ev: &ServerEvent,
+    id: &crate::auth::AuthIdentity,
+    tower_id: Option<&str>,
+    scope: Option<&HashSet<String>>,
+) -> bool {
+    if !event_visible_with_store(store, ev, id) {
+        return false;
+    }
+    let effective_tower = if id.role == TokenRole::Human {
+        tower_id
+    } else {
+        None
+    };
+    matches_filter(ev, effective_tower, scope)
+}
+
 fn sse_frame(ev: &ServerEvent) -> Event {
     let data = serde_json::to_string(ev).unwrap_or_default();
     Event::default()
@@ -256,8 +292,7 @@ async fn stream_events(
                             continue;
                         }
                         last_sent_id = ev.id;
-                        if auth::event_visible_to(&ev, &identity)
-                            && matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
+                        if matches_event_for_caller(&store, &ev, &identity, tower_id.as_deref(), scope.as_ref())
                             && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                         {
                             break;
