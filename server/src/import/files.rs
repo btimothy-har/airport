@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 const MARKER: &[u8] = b"airport-import-copy-v1\n";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+const STAGING_PREFIX: &str = ".airport-import-";
+
+fn quote_path(path: &Path) -> String {
+    format!("{path:?}")
+}
 
 pub(super) struct Inputs {
     pub legacy: Connection,
@@ -23,16 +28,8 @@ pub(super) fn admit(
     server_db: Option<&Path>,
 ) -> Result<Inputs, String> {
     let copy = canonical_directory(from, "copy")?;
-    // Path::file_name normalizes trailing slashes and `/.`; don't silently retarget them.
-    let tail = to
-        .as_os_str()
-        .as_encoded_bytes()
-        .rsplit(|&b| b == b'/')
-        .next();
-    let name = to
-        .file_name()
-        .filter(|_| !matches!(tail, Some(b"" | b"." | b"..")))
-        .ok_or("unsafe destination: expected a database filename")?;
+    let name =
+        destination_filename(to).ok_or("unsafe destination: expected a database filename")?;
     let destination = canonical_directory(parent_or_dot(to), "destination parent")?;
     let target = destination.join(name);
     if exists(&target, "destination")? {
@@ -40,24 +37,44 @@ pub(super) fn admit(
     }
     require_no_sidecars(&target, "unsafe destination", "destination database")?;
     if within(&destination, &copy)? {
-        return Err("unsafe destination: inside the copy".into());
+        return Err(format!(
+            "unsafe destination: inside the copy: {}",
+            quote_path(&copy)
+        ));
     }
     for forbidden in forbidden_dirs {
-        let live = canonical_location(forbidden)
-            .map_err(|e| format!("unsafe copy or destination: resolve live directory: {e}"))?;
+        let live = canonical_location(forbidden).map_err(|e| {
+            format!(
+                "unsafe copy or destination: resolve live directory {}: {e}",
+                quote_path(forbidden)
+            )
+        })?;
         if within(&copy, &live)? || within(&live, &copy)? {
-            return Err("unsafe copy: overlaps a live directory".into());
+            return Err(format!(
+                "unsafe copy: overlaps a live directory: {}",
+                quote_path(forbidden)
+            ));
         }
         if within(&destination, &live)? {
-            return Err("unsafe destination: inside a live directory".into());
+            return Err(format!(
+                "unsafe destination: inside a live directory: {}",
+                quote_path(forbidden)
+            ));
         }
     }
     if let Some(db) = server_db {
         for path in [db, parent_or_dot(db)] {
-            let resolved = canonical_location(path)
-                .map_err(|e| format!("unsafe copy: resolve configured server database: {e}"))?;
+            let resolved = canonical_location(path).map_err(|e| {
+                format!(
+                    "unsafe copy: resolve configured server database {}: {e}",
+                    quote_path(db)
+                )
+            })?;
             if within(&resolved, &copy)? {
-                return Err("unsafe copy: contains the configured server database".into());
+                return Err(format!(
+                    "unsafe copy: contains the configured server database: {}",
+                    quote_path(db)
+                ));
             }
         }
     }
@@ -100,14 +117,48 @@ pub(super) fn admit(
     })
 }
 
-fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
-    let path = path
-        .canonicalize()
-        .map_err(|e| format!("unsafe {name}: {e}"))?;
-    if !path.is_dir() {
-        return Err(format!("unsafe {name}: expected a directory"));
+fn destination_filename(to: &Path) -> Option<&std::ffi::OsStr> {
+    // Path::file_name normalizes trailing slashes and `/.`; don't silently retarget them.
+    let tail = to
+        .as_os_str()
+        .as_encoded_bytes()
+        .rsplit(|&b| b == b'/')
+        .next();
+    to.file_name()
+        .filter(|_| !matches!(tail, Some(b"" | b"." | b"..")))
+}
+
+pub(super) fn inspectable_destination_dir(
+    from: &Path,
+    to: &Path,
+    forbidden_dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    destination_filename(to)?;
+    let destination = canonical_directory(parent_or_dot(to), "destination parent").ok()?;
+    let copy = canonical_location(from).ok()?;
+    if within(&destination, &copy).ok()? {
+        return None;
     }
-    Ok(path)
+    for forbidden in forbidden_dirs {
+        let live = canonical_location(forbidden).ok()?;
+        if within(&destination, &live).ok()? {
+            return None;
+        }
+    }
+    Some(destination)
+}
+
+fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
+    let resolved = path
+        .canonicalize()
+        .map_err(|e| format!("unsafe {name}: {}: {e}", quote_path(path)))?;
+    if !resolved.is_dir() {
+        return Err(format!(
+            "unsafe {name}: expected a directory: {}",
+            quote_path(path)
+        ));
+    }
+    Ok(resolved)
 }
 
 fn parent_or_dot(path: &Path) -> &Path {
@@ -225,7 +276,7 @@ pub(super) struct Staging {
 
 impl Staging {
     pub(super) fn new(target: &Path) -> Result<Self, String> {
-        let directory = parent_or_dot(target).join(format!(".airport-import-{}", random_hex(16)?));
+        let directory = parent_or_dot(target).join(format!("{STAGING_PREFIX}{}", random_hex(16)?));
         DirBuilder::new()
             .mode(0o700)
             .create(&directory)
@@ -291,16 +342,20 @@ impl Staging {
         })?;
 
         let mut warnings = Vec::new();
-        if let Err(e) = self.cleanup() {
+        let staging_dir = self.directory.take().expect("staging directory present");
+        if let Err(e) = existing(fs::remove_dir_all(&staging_dir)) {
             warnings.push(format!(
-                "destination published; could not remove private staging: {e}"
+                "destination published; could not remove private staging {}: {e}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
+                quote_path(&staging_dir)
             ));
         }
-        if let Err(e) = File::open(parent_or_dot(target)).and_then(|dir| dir.sync_all()) {
+        let target_dir = parent_or_dot(target);
+        if let Err(e) = File::open(target_dir).and_then(|dir| dir.sync_all()) {
             warnings.push(format!(
                 "destination published; could not sync destination directory: {e}"
             ));
         }
+        warnings.extend(leftover_staging_warnings(target_dir, Some(&staging_dir)));
         Ok(warnings)
     }
 
@@ -312,6 +367,42 @@ impl Staging {
     }
 }
 
+pub(super) fn leftover_staging_warnings(target_dir: &Path, own_dir: Option<&Path>) -> Vec<String> {
+    match leftover_staging_dirs(target_dir, own_dir) {
+        Ok(leftovers) => leftovers
+            .into_iter()
+            .map(|path| {
+                format!(
+                    "leftover staging directory beside destination: {}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
+                    quote_path(&path)
+                )
+            })
+            .collect(),
+        Err(e) => vec![format!("could not inspect destination directory for leftover staging directories: {e}")],
+    }
+}
+
+fn leftover_staging_dirs(target_dir: &Path, own_dir: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    let own_name = own_dir.and_then(Path::file_name);
+    let mut leftovers = Vec::new();
+    for entry in fs::read_dir(target_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if own_name == Some(name.as_os_str())
+            || !name
+                .as_encoded_bytes()
+                .starts_with(STAGING_PREFIX.as_bytes())
+        {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            leftovers.push(entry.path());
+        }
+    }
+    leftovers.sort();
+    Ok(leftovers)
+}
+
 impl Drop for Staging {
     fn drop(&mut self) {
         let _ = self.cleanup();
@@ -319,376 +410,4 @@ impl Drop for Staging {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    struct Fixture {
-        root: PathBuf,
-        copy: PathBuf,
-        target: PathBuf,
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            let root = std::env::temp_dir()
-                .join(format!("airport-import-test-{}", random_hex(16).unwrap()));
-            DirBuilder::new().mode(0o700).create(&root).unwrap();
-            let root = root.canonicalize().unwrap();
-            let copy = root.join("copy %2f?# ü");
-            let output = root.join("output");
-            fs::create_dir_all(copy.join("spaces")).unwrap();
-            fs::create_dir(&output).unwrap();
-            fs::write(copy.join(".airport-import-copy"), MARKER).unwrap();
-            for (name, version) in [("airport.db", 3), ("scratchpad.db", 1)] {
-                Connection::open(copy.join(name))
-                    .unwrap()
-                    .pragma_update(None, "user_version", version)
-                    .unwrap();
-            }
-            Self {
-                root,
-                copy,
-                target: output.join("server.db"),
-            }
-        }
-
-        fn admit(&self) -> Result<Inputs, String> {
-            admit(&self.copy, &self.target, &[], None)
-        }
-
-        fn stage(&self) -> (Staging, PathBuf) {
-            let stage = Staging::new(&self.target).unwrap();
-            let dir = stage.database().parent().unwrap().to_path_buf();
-            (stage, dir)
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.root).unwrap();
-        }
-    }
-
-    #[test]
-    fn prepared_copy_with_uri_characters_opens_read_only() {
-        let f = Fixture::new();
-        let before = fs::read(f.copy.join("airport.db")).unwrap();
-        let inputs = f.admit().unwrap();
-
-        assert_eq!(inputs.copy_root, f.copy);
-        assert_eq!(inputs.target, f.target);
-        for conn in [&inputs.legacy, &inputs.scratch] {
-            assert!(conn.is_readonly(rusqlite::DatabaseName::Main).unwrap());
-        }
-        assert!(
-            inputs
-                .legacy
-                .execute_batch("CREATE TABLE forbidden (id INTEGER)")
-                .is_err()
-        );
-        drop(inputs);
-        assert_eq!(fs::read(f.copy.join("airport.db")).unwrap(), before);
-        assert_eq!(fs::read_dir(&f.copy).unwrap().count(), 4);
-        assert!(!f.target.exists());
-    }
-
-    #[test]
-    fn an_unsafe_copy_layout_is_refused_before_any_stage() {
-        type Damage = (&'static str, fn(&Fixture), &'static str);
-        let cases: [Damage; 9] = [
-            (
-                "missing marker",
-                |f| fs::remove_file(f.copy.join(".airport-import-copy")).unwrap(),
-                ".airport-import-copy",
-            ),
-            (
-                "wrong marker",
-                |f| {
-                    fs::write(
-                        f.copy.join(".airport-import-copy"),
-                        b"airport-import-copy-v1\n\n",
-                    )
-                    .unwrap()
-                },
-                ".airport-import-copy",
-            ),
-            (
-                "missing database",
-                |f| fs::remove_file(f.copy.join("scratchpad.db")).unwrap(),
-                "scratchpad.db",
-            ),
-            (
-                "missing spaces",
-                |f| fs::remove_dir(f.copy.join("spaces")).unwrap(),
-                "spaces",
-            ),
-            (
-                "symlinked spaces",
-                |f| {
-                    fs::remove_dir(f.copy.join("spaces")).unwrap();
-                    symlink(&f.root, f.copy.join("spaces")).unwrap();
-                },
-                "spaces",
-            ),
-            (
-                "symlinked database",
-                |f| {
-                    fs::rename(f.copy.join("airport.db"), f.root.join("outside")).unwrap();
-                    symlink(f.root.join("outside"), f.copy.join("airport.db")).unwrap();
-                },
-                "airport.db",
-            ),
-            (
-                "hard-linked database",
-                |f| {
-                    fs::hard_link(f.copy.join("scratchpad.db"), f.root.join("outside")).unwrap();
-                },
-                "scratchpad.db",
-            ),
-            (
-                "broken sidecar symlink",
-                |f| {
-                    symlink(f.root.join("absent"), f.copy.join("scratchpad.db-journal")).unwrap();
-                },
-                "scratchpad.db-journal",
-            ),
-            (
-                "WAL header without companions",
-                |f| {
-                    let path = f.copy.join("airport.db");
-                    let mut bytes = fs::read(&path).unwrap();
-                    bytes[18..20].copy_from_slice(&[2, 2]);
-                    fs::write(path, bytes).unwrap();
-                },
-                "rollback-journal",
-            ),
-        ];
-        for (case, damage, diagnostic) in cases {
-            let f = Fixture::new();
-            damage(&f);
-            let err = f.admit().err().expect(case);
-            assert!(err.contains(diagnostic), "{case}: {err}");
-            assert_eq!(
-                fs::read_dir(f.target.parent().unwrap()).unwrap().count(),
-                0,
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
-    fn each_wrong_database_version_reports_its_observed_and_expected_version() {
-        for (name, wrong, expected) in [("airport.db", 2, 3), ("scratchpad.db", 3, 1)] {
-            let f = Fixture::new();
-            let conn = Connection::open(f.copy.join(name)).unwrap();
-            conn.pragma_update(None, "user_version", wrong).unwrap();
-            drop(conn);
-
-            let err = f.admit().err().unwrap();
-            assert!(
-                err.contains(&format!(
-                    "{name}: user_version {wrong}, expected {expected}"
-                )),
-                "{err}"
-            );
-        }
-    }
-
-    #[test]
-    fn canonical_aliases_do_not_evade_offline_location_checks() {
-        let f = Fixture::new();
-        let alias = f.root.join("alias");
-        symlink(&f.copy, &alias).unwrap();
-        let output = f.target.parent().unwrap().to_path_buf();
-        let other_alias = f.root.join("other-alias");
-        symlink(&output, &other_alias).unwrap();
-        fs::create_dir(f.copy.join("nested-live-root")).unwrap();
-
-        for (case, copy, target, forbidden, server_db, diagnostic) in [
-            (
-                "source aliases a live root",
-                alias.clone(),
-                f.target.clone(),
-                vec![f.copy.clone()],
-                None,
-                "live directory",
-            ),
-            (
-                "source encloses a live root",
-                f.copy.clone(),
-                f.target.clone(),
-                vec![alias.join("nested-live-root")],
-                None,
-                "live directory",
-            ),
-            (
-                "source encloses a configured DB",
-                f.copy.clone(),
-                f.target.clone(),
-                vec![],
-                Some(alias.join("airport.db")),
-                "configured server database",
-            ),
-            (
-                "target parent aliases source",
-                f.copy.clone(),
-                alias.join("server.db"),
-                vec![],
-                None,
-                "inside the copy",
-            ),
-            (
-                "target parent aliases a live root",
-                f.copy.clone(),
-                other_alias.join("server.db"),
-                vec![output],
-                None,
-                "inside a live directory",
-            ),
-        ] {
-            let err = admit(&copy, &target, &forbidden, server_db.as_deref())
-                .err()
-                .expect(case);
-            assert!(err.contains(diagnostic), "{case}: {err}");
-        }
-    }
-
-    #[test]
-    fn destination_entries_are_never_replaced() {
-        type Occupied = (&'static str, fn(&Path));
-        let cases: [Occupied; 3] = [
-            ("file", |p| fs::write(p, b"keep").unwrap()),
-            ("broken symlink", |p| symlink("missing", p).unwrap()),
-            ("directory", |p| fs::create_dir(p).unwrap()),
-        ];
-        for (case, occupy) in cases {
-            let f = Fixture::new();
-            occupy(&f.target);
-            let before = fs::symlink_metadata(&f.target).unwrap();
-            let before_bytes = fs::read(&f.target).ok();
-
-            let err = f.admit().err().expect(case);
-            assert!(err.contains("destination already exists"), "{case}: {err}");
-            let after = fs::symlink_metadata(&f.target).unwrap();
-            assert_eq!(after.ino(), before.ino(), "{case}");
-            assert_eq!(fs::read(&f.target).ok(), before_bytes, "{case}");
-        }
-    }
-
-    #[test]
-    fn a_target_created_after_staging_wins_publication() {
-        let f = Fixture::new();
-        let (stage, staging_dir) = f.stage();
-        fs::write(stage.database(), b"our verified file").unwrap();
-        fs::write(&f.target, b"keep").unwrap();
-
-        let err = stage.publish(&f.target).unwrap_err();
-        assert!(err.contains("destination already exists"), "{err}");
-        assert_eq!(fs::read(&f.target).unwrap(), b"keep");
-        assert!(!staging_dir.exists());
-    }
-
-    #[test]
-    fn a_late_target_sidecar_prevents_publication() {
-        let f = Fixture::new();
-        let (stage, staging_dir) = f.stage();
-        let sidecar = f.target.with_file_name("server.db-wal");
-        fs::write(&sidecar, b"keep").unwrap();
-
-        let err = stage.publish(&f.target).unwrap_err();
-        assert!(err.contains("destination") && err.contains("-wal"), "{err}");
-        assert_eq!(fs::read(sidecar).unwrap(), b"keep");
-        assert!(!f.target.exists());
-        assert!(!staging_dir.exists());
-    }
-
-    #[test]
-    fn a_staged_sidecar_prevents_publication_and_cleans_up() {
-        for (case, suffix) in [
-            ("rollback journal", "-journal"),
-            ("WAL", "-wal"),
-            ("WAL shared memory", "-shm"),
-        ] {
-            let f = Fixture::new();
-            let (stage, staging_dir) = f.stage();
-            fs::write(stage.database(), b"staged output").unwrap();
-            let mut sidecar = stage.database().as_os_str().to_os_string();
-            sidecar.push(suffix);
-            fs::write(&sidecar, b"unmerged").unwrap();
-
-            let err = stage.publish(&f.target).unwrap_err();
-            assert!(
-                err.contains("staged database") && err.contains(suffix),
-                "{case}: {err}"
-            );
-            assert!(!f.target.exists(), "{case}");
-            assert!(!staging_dir.exists(), "{case}");
-        }
-    }
-
-    #[test]
-    fn staging_is_private_until_publication_then_only_the_target_remains() {
-        let f = Fixture::new();
-        let (stage, staging_dir) = f.stage();
-        assert_eq!(fs::metadata(&staging_dir).unwrap().mode() & 0o777, 0o700);
-        assert!(!f.target.exists());
-        fs::write(stage.database(), b"verified output").unwrap();
-
-        assert!(stage.publish(&f.target).unwrap().is_empty());
-        assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
-        assert_eq!(fs::metadata(&f.target).unwrap().mode() & 0o777, 0o600);
-        assert!(!staging_dir.exists());
-    }
-
-    #[test]
-    fn opening_the_staged_database_enforces_foreign_keys() {
-        let f = Fixture::new();
-        let (stage, _staging_dir) = f.stage();
-        let conn = stage.open_database().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE parent (id INTEGER PRIMARY KEY);
-             CREATE TABLE child (parent_id INTEGER NOT NULL REFERENCES parent(id));",
-        )
-        .unwrap();
-
-        let err = conn
-            .execute("INSERT INTO child (parent_id) VALUES (999)", [])
-            .unwrap_err();
-        assert_eq!(
-            err.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::ConstraintViolation)
-        );
-        assert!(!f.target.exists());
-    }
-
-    #[test]
-    fn dropping_staging_discards_the_unpublished_database_and_its_sidecars() {
-        let f = Fixture::new();
-        let (stage, staging_dir) = f.stage();
-        fs::write(staging_dir.join("database-journal"), b"partial work").unwrap();
-
-        drop(stage);
-        assert_eq!(fs::read_dir(f.target.parent().unwrap()).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn post_link_cleanup_failure_warns_without_discarding_published_target() {
-        let f = Fixture::new();
-        let (stage, staging_dir) = f.stage();
-        fs::write(stage.database(), b"verified output").unwrap();
-        fs::set_permissions(&staging_dir, fs::Permissions::from_mode(0o500)).unwrap();
-
-        let result = stage.publish(&f.target);
-        fs::set_permissions(&staging_dir, fs::Permissions::from_mode(0o700)).unwrap();
-
-        let warnings = result.unwrap();
-        assert_eq!(warnings.len(), 1);
-        assert!(
-            warnings[0].contains("destination published; could not remove private staging"),
-            "{warnings:?}"
-        );
-        assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
-        assert!(staging_dir.exists());
-    }
-}
+mod tests;

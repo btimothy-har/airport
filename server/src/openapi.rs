@@ -486,4 +486,20 @@ mod tests {
         assert_eq!(tested, 3);
         let _ = std::fs::remove_dir_all(&home);
     }
+
+    #[test]
+    fn ticket_update_response_allows_empty_text_while_request_requires_non_empty() {
+        let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
+        let response_text = &doc["components"]["schemas"]["TicketUpdate"]["properties"]["text"];
+        assert!(
+            response_text.get("minLength").is_none(),
+            "TicketUpdate.text must not declare minLength: {response_text}"
+        );
+        assert_eq!(response_text["maxLength"], 8000);
+
+        let request_text =
+            &doc["components"]["schemas"]["PostTicketUpdateRequest"]["properties"]["text"];
+        assert_eq!(request_text["minLength"], 1);
+        assert_eq!(request_text["maxLength"], 8000);
+    }
 }
