@@ -5,14 +5,15 @@ import {
 	ClientError,
 	createClient,
 	type Delivery,
+	type PlanAct,
 	readUrlFile,
 	type TicketState as ServerTicketState,
 	type WaitOutcome,
 } from "../client/index.ts";
 import { DELIVERY_MS } from "../core/store/deliveries.ts";
-import { asAirportError, fromFlight, toListedTicket, toPlan, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
+import { actOnServerPlan, asAirportError, fromFlight, toListedTicket, toPlan, toScratchpadEntry, toSessionRow, toTicket, toTicketView, toTower } from "../core/store/server-map.ts";
 import { real } from "../core/host/run.ts";
-import { AirportError, type Paths, paths, type Repo, type Tower } from "../core/store/store.ts";
+import { AirportError, type Paths, paths, placeOf, type Repo, type Tower } from "../core/store/store.ts";
 import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
@@ -580,37 +581,20 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		},
 
 		async actOnPlan(space, ompSessionId, act) {
-			try {
-				const ctrl = await controllerClient(space);
-				const existing = await ctrl.plans.getBySession(ompSessionId);
-				if (!existing) return { why: "no open flight plan; file one" };
-				const updated = await ctrl.plans.act(existing.id, {
-					by: "controller",
-					act: { op: "answer", action: act.action, words: act.words, holds: act.holds },
-				});
-				return { plan: toPlan(updated) };
-			} catch (error) {
-				if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
-					return { why: error.message };
-				}
-				asAirportError(error);
-			}
+			const ctrl = await controllerClient(space);
+			return actOnServerPlan(ctrl, ompSessionId, "controller", { do: "answer", ...act }, { onError: asAirportError });
+		},
+
+		async actOnPlanAsPerson(space, ompSessionId, act) {
+			const ctrl = await controllerClient(space);
+			return actOnServerPlan(adminClient(), ompSessionId, "person", act, { lookup: ctrl, onError: asAirportError });
 		},
 
 		async allScratchpad(space) {
 			try {
 				const ctrl = await controllerClient(space);
 				const res = await ctrl.scratchpad.list(space, { all: true });
-				return res.entries.map(e => ({
-					id: e.id,
-					space: e.tower_id,
-					text: e.text,
-					at: e.at,
-					standingRule: e.standing_rule,
-					struck: e.struck_at ?? null,
-					reason: e.reason ?? null,
-					evidence: e.evidence ?? null,
-				}));
+				return res.entries.map(toScratchpadEntry);
 			} catch (error) {
 				asAirportError(error);
 			}

@@ -4,12 +4,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { PlanError, type Plans } from "../../../core/store/plan-store.ts";
+import { PlanError } from "../../../core/store/plan-store.ts";
 import { type Act, type HoldReason, holdText, type NewStep, type Plan, type Who } from "../../../core/store/plans.ts";
 import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { CHECKER } from "../../flight/checker.ts";
+import { type AsyncPlans, sessionPlans } from "../../flight/index.ts";
+import { localSessionStore } from "../../shared/store.ts";
 import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 import { flightplanTool, renderStatus } from "../../flight/tool.ts";
 import type { ToolOut } from "../../flight/util.ts";
@@ -60,7 +62,7 @@ afterEach(() => {
  * The pilot's tool on a repository whose branch `work` has one commit (`built`) beyond `main` (`base`), over a real plan
  * store holding `steps` as the session's plan (none when `null`); `bare` is a directory that is no repository.
  */
-function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: NewStep[] | null; agents?: string[]; plans?: () => Plans } = {}) {
+function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: NewStep[] | null; agents?: string[]; plans?: () => AsyncPlans } = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fp-tool-"));
 	dirs.push(dir);
 	const repo = path.join(dir, "repo");
@@ -94,8 +96,10 @@ function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: NewStep[]
 		registerTool: (tool: RegisteredTool) => tools.push(tool),
 		getAllTools: () => [{ name: "task", description: `Agents:\n${agents.map(name => `- \`${name}\`: an agent`).join("\n")}` }],
 	} as unknown as ExtensionAPI;
+	const localStore = localSessionStore(dir);
+	stores.push(localStore as unknown as Tickets);
 	flightplanTool(pi, {
-		plans: plans ?? (() => tickets.plans),
+		plans: plans ?? (() => sessionPlans(localStore, "sp")),
 		kinds: loadKinds(KINDS_DIR),
 		now: () => 1000,
 		send: text => sent.push(text),
@@ -365,9 +369,9 @@ describe("the tool's guards", () => {
 	const throwing = (error: Error) => () => {
 		throw error;
 	};
-	const broken = (error: Error): Plans => ({ current: throwing(error), file: throwing(error), act: throwing(error) });
+	const broken = (error: Error): AsyncPlans => ({ current: throwing(error), file: throwing(error), act: throwing(error) });
 
-	test.each<[string, Error, (error: Error) => () => Plans, Params]>([
+	test.each<[string, Error, (error: Error) => () => AsyncPlans, Params]>([
 		["a plan that cannot be read", new PlanError("flight plan 3 of omp-session cannot be read: its document is not JSON"), error => () => broken(error), { op: "status" }],
 		["a database that stays locked", new Error("database is locked"), error => () => broken(error), { op: "start", id: "build" }],
 		["a store that cannot be opened", new Error("database is locked"), throwing, { op: "status" }],
@@ -431,4 +435,22 @@ describe("renderStatus", () => {
 	])("shows %s", (_case, plan, expected) => {
 		expect(renderStatus(plan(world()), 1000).split("\n")).toEqual(expected);
 	});
+});
+
+test("end refused as already being checked answers with the open check's dispatch line", async () => {
+	const w = world();
+	expect((await w.run({ op: "start", id: "build" })).isError).toBe(false);
+	expect((await w.run({ op: "end", id: "build", result: "done", commits: [w.built] })).text).toContain("build#1");
+	const realPlan = w.current()!;
+	const wrapped = world({
+		plans: () => ({
+			current: async () => realPlan,
+			file: async () => ({ why: "unused" }),
+			act: async () => ({ why: "step build is being checked" }),
+		}),
+	});
+	const retried = await wrapped.run({ op: "end", id: "build", result: "done", commits: [wrapped.built] });
+	expect(retried.isError).toBe(false);
+	expect(retried.text).toContain("build is being checked (build#1");
+	expect(retried.text).toContain('Check build#1');
 });

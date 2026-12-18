@@ -137,7 +137,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		}
 	});
 
-	const homeUpdates = [11, 12, 13, 14, 15, 16];
+	const homeUpdates = [11, 16];
 	test.each([
 		["omitted", undefined, homeUpdates],
 		["home", "/work/repo-t1", homeUpdates],
@@ -312,5 +312,157 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await getNews(s.url, s.humanToken, "missing")).status).toBe(404);
 		expect((await markRead(s.url, s.humanToken, { cursor: 1 }, "missing")).status).toBe(404);
 		expect((await patchCtrl(s.url, s.humanToken, { start_news: true }, "missing")).status).toBe(404);
+	});
+
+	test("pilot same-state note on a blocked ticket produces no news while blocking itself does", async () => {
+		const w = await setupWorld();
+		expect((await getNews(w.url, w.ctrl1)).status).toBe(200);
+		const t = await mkTicket(w.url, w.ctrl1, { title: "Blocked note test" });
+		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "ready" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "start" })).status).toBe(201);
+		const blocked = await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting on API" });
+		expect(blocked.status).toBe(201);
+		const note = await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "still waiting" });
+		expect(note.status).toBe(201);
+
+		const news = await getNews(w.url, w.ctrl1);
+		expect(news.status).toBe(200);
+		expect(news.body.updates.map(u => u.id)).toEqual([blocked.body.update.id]);
+	});
+
+	test("two towers in one place see each other's newly filed pilot tickets but not each other's done, blocked, or ready updates", async () => {
+		const w = await setupWorld();
+		await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
+		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl-1b" });
+		const pilot1bOther = await mintToken(w.url, w.humanToken, {
+			role: "pilot",
+			tower_id: "t1b",
+			flight_id: "fb",
+			terminal_key: "term-1b",
+		});
+		expect((await getNews(w.url, w.ctrl1, "t1")).status).toBe(200);
+		expect((await getNews(w.url, ctrl1b, "t1b")).status).toBe(200);
+
+		// Pilot of t1b files a ticket in shared place repo-t1 -> both towers hear the filing.
+		const filed = await mkTicket(w.url, pilot1bOther, { place_key: "repo-t1", place_label: "Repo T1", title: "Filed by t1b" });
+		const filedId = await firstUpdateId(w.url, w.ctrl1, filed.id);
+		expect((await postUpdate(w.url, ctrl1b, filed.id, { state: "ready", text: "promote" })).status).toBe(201);
+		expect((await postUpdate(w.url, pilot1bOther, filed.id, { state: "claimed", text: "claim" })).status).toBe(201);
+		const blocked = await postUpdate(w.url, pilot1bOther, filed.id, { state: "blocked", text: "blocked" });
+		const released = await postUpdate(w.url, pilot1bOther, filed.id, { state: "ready", text: "let go" });
+		expect((await postUpdate(w.url, pilot1bOther, filed.id, { state: "claimed", text: "reclaim" })).status).toBe(201);
+		const done = await postUpdate(w.url, pilot1bOther, filed.id, { state: "done", text: "finished" });
+
+		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => u.id)).toEqual([filedId]);
+		expect((await getNews(w.url, ctrl1b, "t1b")).body.updates.map(u => u.id)).toEqual([
+			filedId,
+			blocked.body.update.id,
+			released.body.update.id,
+			done.body.update.id,
+		]);
+	});
+
+	test("release-all for a tower's pilot surfaces as news via controller or human token, while deliberate returns and other towers stay silent", async () => {
+		const w = await setupWorld();
+		await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
+		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl-1b" });
+		const pilot1bOther = await mintToken(w.url, w.humanToken, {
+			role: "pilot",
+			tower_id: "t1b",
+			flight_id: "fb",
+			terminal_key: "term-1b",
+		});
+		expect((await getNews(w.url, w.ctrl1, "t1")).status).toBe(200);
+		expect((await getNews(w.url, ctrl1b, "t1b")).status).toBe(200);
+
+		// 1. Controller promote (new -> ready) stays silent.
+		const tCtrlRel = await mkTicket(w.url, w.ctrl1, { title: "Controller release-all" });
+		const tHumanRel = await mkTicket(w.url, w.ctrl1, { title: "Human release-all" });
+		const tSelf = await mkTicket(w.url, w.ctrl1, { title: "Controller self-claim and done return" });
+		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "repo-t1", place_label: "Repo T1", title: "Other tower pilot" });
+		for (const t of [tCtrlRel, tHumanRel, tSelf, tOtherTower]) {
+			expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "promote" })).status).toBe(201);
+		}
+
+		// 2. Pilot of t1 claims tCtrlRel (with a controller note on claimed), then controller calls release-all -> news for t1.
+		expect((await postUpdate(w.url, w.pilot1a, tCtrlRel.id, { state: "claimed", text: "claim" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, tCtrlRel.id, { state: "claimed", text: "controller note" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+					holder: "t1/f1@term1",
+					reason: "the flight was closed",
+				})
+			).status,
+		).toBe(200);
+		const ctrlRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tCtrlRel.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
+
+		// 3. Pilot of t1 claims tHumanRel, human posts a claimed note, pilot blocks it, then human calls release-all -> news for t1 (and not t1b).
+		expect((await postUpdate(w.url, w.pilot1a, tHumanRel.id, { state: "claimed", text: "claim" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.humanToken, tHumanRel.id, { state: "claimed", text: "human note" })).status).toBe(201);
+		const blockHumanRel = await postUpdate(w.url, w.pilot1a, tHumanRel.id, { state: "blocked", text: "blocked" });
+		expect(blockHumanRel.status).toBe(201);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
+					holder: "t1/f1@term1",
+					reason: "the flight's session ended",
+				})
+			).status,
+		).toBe(200);
+		const humanRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tHumanRel.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
+
+		// 4. Pilot claims & marks tSelf done, controller returns done -> ready, then controller self-claims & releases (claimed -> ready) -> both controller returns stay silent (only pilot's done surfaces).
+		expect((await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "claimed", text: "pilot claim" })).status).toBe(201);
+		const pilotDone = await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "done", text: "pilot done" });
+		expect(pilotDone.status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "deliberate return" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim" })).status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "self release" })).status).toBe(201);
+
+		// 5. Pilot of t1b claims tOtherTower in shared place repo-t1, then human calls release-all -> news for t1b, silent for t1.
+		expect((await postUpdate(w.url, pilot1bOther, tOtherTower.id, { state: "claimed", text: "claim other" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
+					holder: "t1b/fb@term-1b",
+					reason: "the flight's session ended",
+				})
+			).status,
+		).toBe(200);
+		const otherRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tOtherTower.id}`, "GET", bearer(ctrl1b))).body.updates.at(-1)!.id;
+		// 6. Controller self-claims tSelf, assigns to term1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
+		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
+					terminal_key: "term1",
+					seen_holder: "controller:t1",
+				})
+			).status,
+		).toBe(200);
+		expect((await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "claimed", text: "takeover" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+					holder: "t1/f1@term1",
+					reason: "the flight was closed",
+				})
+			).status,
+		).toBe(200);
+		const takeoverRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tSelf.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
+
+		const newsT1 = await getNews(w.url, w.ctrl1, "t1");
+		expect(newsT1.status).toBe(200);
+		expect(newsT1.body.updates.map(u => u.id)).toEqual([
+			ctrlRelId,
+			blockHumanRel.body.update.id,
+			humanRelId,
+			pilotDone.body.update.id,
+			takeoverRelId,
+		]);
+		const newsT1b = await getNews(w.url, ctrl1b, "t1b");
+		expect(newsT1b.status).toBe(200);
+		expect(newsT1b.body.updates.map(u => u.id)).toEqual([otherRelId]);
 	});
 });

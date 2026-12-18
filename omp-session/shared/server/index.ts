@@ -24,8 +24,9 @@ export function notPorted<E extends Error>(domain: string, ErrorClass: new (mess
 /**
  * Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message.
  *
- * Exceptions: a flight plan refusal (`why`), a ticket rule refusal, and a message board rule refusal (400, 403, 409) carry the
- * server's own rule text passed through `scrub(...)`; none echoes a ticket title/body/update text or a board topic title/post text.
+ * Exceptions: a flight plan refusal (`why`, 400/409), a scratchpad rule refusal (400/404/409), a ticket rule refusal
+ * (400/403/409), and a message board rule refusal (400/403/409) carry the server's own rule text passed through `scrub(...)`.
+ * Scratchpad, ticket, and board refusals echo no agent text; plan refusals may quote the caller's own step IDs.
  */
 export function fixedServerErrorMessage(error: ClientError): string {
 	switch (error.code) {

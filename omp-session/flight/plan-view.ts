@@ -4,7 +4,7 @@
  * function of (plan, now, width, state), and the plan's text, written by agents, is scrubbed and wrapped, never cut in the panel.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { fit, scrub, wrap, writer } from "../../core/format/text.ts";
+import { fit, scrub, stamp, wrap, writer } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
 import { duration, stepName, type Check, type Plan, type Step } from "../../core/store/plans.ts";
 import { viewKeys, type ViewKeyId, type ViewTheme } from "../controller/scratchpad-show.ts";
@@ -24,6 +24,8 @@ export interface PlanKeys {
 export interface PlanViewOptions {
 	/** The plan as it is now, asked at every render and key; `undefined` (no plan any more) closes the view. */
 	plan: () => Plan | undefined;
+	/** Timestamp of the last good read when the latest async refresh failed; absent while fresh. */
+	stale?: () => number | undefined;
 	/** The height of the screen, asked at every render. */
 	rows: () => number;
 	now: () => number;
@@ -282,6 +284,8 @@ export class PlanView {
 		const now = this.options.now();
 		const header: string[] = [];
 		writer(header, width)(headerText(this.plan, now));
+		const lastGood = this.options.stale?.();
+		if (lastGood !== undefined) writer(header, width)(`Stale: could not re-read plan (last read ${stamp(lastGood)})`);
 		const chrome = header.length + 3;
 		const window = Math.max(1, Math.max(this.options.rows(), chrome + 1) - chrome);
 		const wide = width >= WIDE;
@@ -453,21 +457,48 @@ export class PlanView {
 let viewOpen = false;
 
 /** Shows the plan `read` answers in a full-screen read-only view for the user, which follows it until it closes: refused outside the interactive session and while one is open. */
-export async function showPlan(ctx: ExtensionContext, read: () => Plan | undefined): Promise<void> {
+export async function showPlan(ctx: ExtensionContext, read: () => Promise<Plan | undefined>): Promise<void> {
 	if (ctx.agent.kind !== "main" || ctx.mode !== "tui") return ctx.ui.notify("flightplan: the view opens only in the interactive session", "warning");
 	if (viewOpen) return ctx.ui.notify("flightplan: the view is open already", "warning");
-	if (read() === undefined) return ctx.ui.notify("no flight plan", "info");
 	viewOpen = true;
 	try {
+		let cached = await read();
+		if (cached === undefined) return ctx.ui.notify("no flight plan", "info");
+		let lastRead = Date.now();
+		let staleSince: number | undefined;
 		await ctx.ui.custom<void>(
 			(tui, theme, keybindings, done) => {
-				const view = new PlanView({ plan: read, rows: () => process.stdout.rows || 40, now: Date.now, theme, keys: viewKeys(keybindings), done });
-				const timer = ctx.setInterval(() => tui.requestRender(), 1000);
+				const view = new PlanView({ plan: () => cached, stale: () => staleSince, rows: () => process.stdout.rows || 40, now: Date.now, theme, keys: viewKeys(keybindings), done });
+				let disposed = false;
+				let refreshing = false;
+				const timer = ctx.setInterval(() => {
+					tui.requestRender();
+					if (refreshing) return;
+					refreshing = true;
+					read()
+						.then(
+							next => {
+								cached = next;
+								lastRead = Date.now();
+								staleSince = undefined;
+								if (!disposed) tui.requestRender();
+							},
+							() => {
+								// Mark the cached plan stale until a later tick reads cleanly.
+								staleSince = lastRead;
+								if (!disposed) tui.requestRender();
+							},
+						)
+						.finally(() => {
+							refreshing = false;
+						});
+				}, 1000);
 				return {
 					render: width => view.render(width),
 					handleInput: data => view.handleInput(data),
 					invalidate: () => view.invalidate(),
 					dispose: () => {
+						disposed = true;
 						ctx.clearTimer(timer);
 						view.dispose();
 					},
