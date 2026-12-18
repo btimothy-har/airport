@@ -197,46 +197,22 @@ pub fn ticket_place_for_event(
     store: &Store,
     ev: &ServerEvent,
 ) -> Result<Option<String>, StoreError> {
-    match &ev.data {
-        ServerEventData::TicketCreated(d) => Ok(Some(d.place_key.clone())),
-        ServerEventData::TicketUpdated(d) => {
-            let ticket_id = d.ticket_id;
-            store.with_conn(|conn| {
-                conn.query_row(
-                    "SELECT place_key FROM tickets WHERE id = ?1",
-                    params![ticket_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)
-            })
-        }
-        ServerEventData::TicketMetadataUpdated(d) => {
-            let ticket_id = d.ticket_id;
-            store.with_conn(|conn| {
-                conn.query_row(
-                    "SELECT place_key FROM tickets WHERE id = ?1",
-                    params![ticket_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)
-            })
-        }
-        ServerEventData::TicketAssigned(d) => {
-            let ticket_id = d.ticket_id;
-            store.with_conn(|conn| {
-                conn.query_row(
-                    "SELECT place_key FROM tickets WHERE id = ?1",
-                    params![ticket_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)
-            })
-        }
-        _ => Ok(None),
-    }
+    let ticket_id = match &ev.data {
+        ServerEventData::TicketCreated(d) => return Ok(Some(d.place_key.clone())),
+        ServerEventData::TicketUpdated(d) => d.ticket_id,
+        ServerEventData::TicketMetadataUpdated(d) => d.ticket_id,
+        ServerEventData::TicketAssigned(d) => d.ticket_id,
+        _ => return Ok(None),
+    };
+    store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT place_key FROM tickets WHERE id = ?1",
+            params![ticket_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)
+    })
 }
 
 pub(crate) fn holder_belongs_to_other_tower(caller: &CallerScope, stored: &StoredTicket) -> bool {
@@ -777,7 +753,7 @@ pub fn create_ticket(
     })
 }
 
-pub fn get_ticket(store: &Store, _caller: &CallerScope, id: i64) -> Result<TicketView, StoreError> {
+pub fn get_ticket(store: &Store, id: i64) -> Result<TicketView, StoreError> {
     store.with_conn(|conn| {
         let found = require_ticket(conn, id)?;
         build_ticket_view(conn, found.ticket)

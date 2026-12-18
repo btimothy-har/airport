@@ -295,8 +295,9 @@ describe("multi-place towers, flight-scoped pilots, and shared-place isolation",
 		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f2", terminal_key: "term2" });
 		const ctrl3 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
 
-		const sse2 = await openSse(s.url, ctrl2);
-		const sse3 = await openSse(s.url, ctrl3);
+		// Subscribe with explicit ?tower_id=t2 to verify non-human callers still receive shared-place events stamped with t1.
+		const sse2 = await openSse(s.url, ctrl2, "?tower_id=t2");
+		const sse3 = await openSse(s.url, ctrl3, "?tower_id=t3");
 		try {
 			// Tower 1 files in repo-shared -> Tower 2 (whose flight f2 is in repo-shared) sees the SSE event; Tower 3 does not.
 			const shared = await mkTicket(s.url, ctrl1, { place_key: "repo-shared", title: "Shared work" });
@@ -329,6 +330,21 @@ describe("multi-place towers, flight-scoped pilots, and shared-place isolation",
 				terminal_key: "term1",
 			});
 			expect(badAssignTerm.status).toBe(403);
+
+			// Blocked→Blocked, Done→Done, and Done→Closed by Tower 2's controller on Tower 1's flight's ticket are all refused (403).
+			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "blocked", text: "waiting" })).status).toBe(201);
+			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "blocked", text: "ctrl2 note" })).status).toBe(403);
+			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(pilot1), { state: "done", text: "finished" })).status).toBe(201);
+			expect((await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), { state: "done", text: "ctrl2 note" })).status).toBe(403);
+			expect(
+				(
+					await api(s.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(ctrl2), {
+						state: "closed",
+						closed_as: "completed",
+						text: "ctrl2 close",
+					})
+				).status,
+			).toBe(403);
 		} finally {
 			sse2.close();
 			sse3.close();

@@ -143,11 +143,10 @@ async fn get_ticket(
     auth: AuthUser,
     ApiPath(ticket_id): ApiPath<i64>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
-        Ok(c) => c,
-        Err(e) => return map_err(e),
-    };
-    match store::get_ticket(&state.store, &caller, ticket_id) {
+    if let Err(e) = store::resolve_caller(&state.store, &auth.identity) {
+        return map_err(e);
+    }
+    match store::get_ticket(&state.store, ticket_id) {
         Ok(view) => (StatusCode::OK, Json(view)).into_response(),
         Err(e) => map_err(e),
     }
@@ -340,7 +339,7 @@ async fn assign_ticket(
     if let Some(g) = rb_guard.as_mut() {
         g.armed = false;
     }
-    let latest_ticket = store::get_ticket(&state.store, &caller, ticket_id)
+    let latest_ticket = store::get_ticket(&state.store, ticket_id)
         .map(|v| v.ticket)
         .unwrap_or(rec.ticket);
     (
