@@ -107,7 +107,7 @@ export async function main(
 			const bin = io.env.XDG_BIN_HOME || path.join(io.env.HOME || io.userHome, ".local", "bin");
 			// The board's script of an earlier install: an open tab keeps running its script after the install replaces it.
 			const earlier = fs.existsSync(path.join(home, "mods", "airport-tickets", "main.js"));
-			const { written, notes, keys, previousMode, serverUrlFile, previousServerUrlFile, keptServer, replacedServer } = await install(
+			const { written, notes, keys, previousMode, serverUrlFile, previousServerUrlFile, keptServer, replacedServer, stateFolder, previousStateFolder } = await install(
 				home,
 				io.install,
 				{ ...runner, server, local, userHome: io.userHome, which: name => Bun.which(name), build, bin },
@@ -116,6 +116,10 @@ export async function main(
 			);
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
 			io.out(keptServer ? "Mode: server (kept; the server binary was not rebuilt)." : serverUrlFile ? `Mode: server (${serverUrlFile}).` : "Mode: local.");
+			if (previousStateFolder !== undefined && previousStateFolder !== stateFolder) {
+				io.out(`State folder changed: was ${previousStateFolder}, now ${stateFolder}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${previousStateFolder} to keep it.`);
+			}
+			io.out(`State folder: ${stateFolder}.`);
 			if (replacedServer && serverUrlFile) {
 				io.out(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${path.dirname(serverUrlFile)} ${path.join(home, "airport", "bin", "airport-server")} serve\`).`);
 			}

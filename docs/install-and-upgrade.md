@@ -27,6 +27,7 @@ It prints something like this (versions, paths, the commit and the names of live
 Downloading the airport 0.1.0…
 Installed the airport 0.1.0 (abc1234) into /Users/you/.config/herdr-app/airport (29 files).
 Mode: local.
+State folder: /Users/you/.local/state/airport.
 Linked /Users/you/.local/bin/airport to /Users/you/.config/herdr-app/airport/airport.
 Laid extras in /Users/you/.omp/agent: 52 new, 0 refreshed, 0 removed.
 Bound in /Users/you/.config/herdr-app/keys.json "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-shift-t airport.tickets
@@ -36,7 +37,7 @@ Running the files they started with (type /restart in each controller when its i
 Close and reopen an open ticket board: it keeps the earlier version's script.
 ```
 
-The first line is the script's own. The `Mode:` line names whether the install left the airport in `local` mode or `server (<server home>/server.url)` mode. The `Running the files…` lines appear only when a controller or a flight is live (see [Live sessions](#live-sessions)); the line about the ticket board follows them. The `Laid extras …` line is the extras' (see [Extras](extras.md)); a second install that changes nothing does not print it. It also prints a line when it bound the airport's keys or left them for you to add (see the keys under [Towers](towers.md)), and, when the folder of the link is not on `PATH`, `<folder> is not on PATH: add it to your shell's PATH, or run <herdr home>/airport/airport`.
+The first line is the script's own. The `Mode:` line names whether the install left the airport in `local` mode or `server (<server home>/server.url)` mode. The `State folder:` line names the state folder the wrapper recorded, taken from `AIRPORT_HOME` in the shell the install ran in (or `~/.local/state/airport` when unset); when an earlier install recorded a different folder, a `State folder changed:` line prints before it. The `Running the files…` lines appear only when a controller or a flight is live (see [Live sessions](#live-sessions)); the line about the ticket board follows them. The `Laid extras …` line is the extras' (see [Extras](extras.md)); a second install that changes nothing does not print it. It also prints a line when it bound the airport's keys or left them for you to add (see the keys under [Towers](towers.md)), and, when the folder of the link is not on `PATH`, `<folder> is not on PATH: add it to your shell's PATH, or run <herdr home>/airport/airport`.
 
 The link `~/.local/bin/airport` (`$XDG_BIN_HOME/airport` when that is set) points at `<herdr home>/airport/airport`; every `airport` command in these pages is run through it. Anything else already at that path is left as it is, with a note. What the install writes, and where, is in [Where files are kept](where-files-are-kept.md).
 

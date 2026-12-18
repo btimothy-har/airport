@@ -655,6 +655,23 @@ describe("install", () => {
 		await refusal(install(home, SOURCE, tools("git"), herdrWindow(home).run, { AIRPORT_HOME: stateOf(home) }));
 		expect(fs.existsSync(lock)).toBe(false);
 	});
+
+	test("install reports the recorded state folder and the earlier wrapper's state folder across reinstalls", async () => {
+		const home = herdrHome();
+		const firstState = path.join(path.dirname(home), "first's state");
+		const secondState = path.join(path.dirname(home), "second state");
+		const first = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: firstState });
+		expect(first.stateFolder).toBe(firstState);
+		expect(first.previousStateFolder).toBeUndefined();
+
+		const same = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: firstState });
+		expect(same.stateFolder).toBe(firstState);
+		expect(same.previousStateFolder).toBe(firstState);
+
+		const moved = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: secondState });
+		expect(moved.stateFolder).toBe(secondState);
+		expect(moved.previousStateFolder).toBe(firstState);
+	});
 });
 
 describe("the airport's keys", () => {
