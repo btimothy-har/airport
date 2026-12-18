@@ -666,4 +666,114 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(claimRes.status).toBe(201);
 		expect(claimRes.body.ticket.holder).toBe("t1/f2@term2");
 	});
+
+	test("list_tickets includes previous_state for release, note on ready, note on blocked, unblock, and take-over", async () => {
+		const w = await setupWorld();
+		const fileTicket = async (title: string): Promise<Ticket> => {
+			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
+				place_key: "repo-t1",
+				place_label: "Repo T1",
+				title,
+				body: "body",
+			});
+			expect(res.status).toBe(201);
+			return res.body;
+		};
+		const getListed = async (id: number) => {
+			const res = await api<{
+				tickets: Array<{
+					ticket: Ticket;
+					latest_update: { state: string; author: string; text: string; at: number } | null;
+					previous_state: string | null;
+				}>;
+			}>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
+			expect(res.status).toBe(200);
+			const row = res.body.tickets.find(t => t.ticket.id === id);
+			expect(row).toBeDefined();
+			return row!;
+		};
+
+		const cases: Array<{
+			name: string;
+			setup: (id: number) => Promise<void>;
+			expectedState: string;
+			expectedPrevious: string | null;
+			check?: (row: Awaited<ReturnType<typeof getListed>>) => void;
+		}> = [
+			{
+				name: "release",
+				setup: async id => {
+					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "ready", text: "waiting on dep" })).status).toBe(201);
+				},
+				expectedState: "ready",
+				expectedPrevious: "claimed",
+			},
+			{
+				name: "note on ready",
+				setup: async id => {
+					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "extra context" })).status).toBe(201);
+				},
+				expectedState: "ready",
+				expectedPrevious: "ready",
+			},
+			{
+				name: "note on blocked",
+				setup: async id => {
+					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "blocked", text: "waiting on API" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "blocked", text: "still waiting" })).status).toBe(201);
+				},
+				expectedState: "blocked",
+				expectedPrevious: "blocked",
+			},
+			{
+				name: "unblock",
+				setup: async id => {
+					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "blocked", text: "waiting on API" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "unblocked" })).status).toBe(201);
+				},
+				expectedState: "claimed",
+				expectedPrevious: "blocked",
+			},
+			{
+				name: "take-over",
+				setup: async id => {
+					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
+					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
+					const assignRes = await api<{ recorded: boolean }>(
+						w.url,
+						`/api/v1/tickets/${id}/assignment`,
+						"PUT",
+						bearer(w.ctrl1),
+						{ terminal_key: "term2", seen_holder: "t1/f1@term1", text: "take over" },
+					);
+					expect(assignRes.status).toBe(200);
+					expect((await postUpdate(w.url, w.pilot1b, id, { state: "claimed", text: "taking over" })).status).toBe(201);
+				},
+				expectedState: "claimed",
+				expectedPrevious: "claimed",
+				check: row => {
+					expect(row.ticket.holder).toBe(row.latest_update!.author);
+					expect(row.ticket.claimed_at).toBe(row.latest_update!.at);
+				},
+			},
+		];
+
+		for (const c of cases) {
+			const filed = await fileTicket(c.name);
+			const initial = await getListed(filed.id);
+			expect(initial.previous_state).toBeNull();
+			await c.setup(filed.id);
+			const row = await getListed(filed.id);
+			expect(row.latest_update?.state).toBe(c.expectedState);
+			expect(row.previous_state).toBe(c.expectedPrevious);
+			c.check?.(row);
+		}
+	});
 });

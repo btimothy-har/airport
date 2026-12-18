@@ -1019,6 +1019,7 @@ export interface components {
             labels: components["schemas"]["TicketLabel"][];
             latest_update?: null | components["schemas"]["TicketUpdate"];
             open_waits_for: number[];
+            previous_state?: null | components["schemas"]["TicketState"];
             ticket: components["schemas"]["Ticket"];
             under?: null | components["schemas"]["TicketUnderCount"];
         };
