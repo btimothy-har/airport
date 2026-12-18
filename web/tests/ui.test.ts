@@ -385,14 +385,16 @@ describe("App interactive behaviour", () => {
 			listTowers: async () => { towerCalls++; return [aTower("atlas", "Atlas")]; },
 			listChannels: async () => { channelCalls++; return [aChannel(1, "Quiet channel")]; },
 		});
-		mount(h(App, { apiClient, createBus }), root);
-		await flush();
-		expect(towerCalls).toBe(1);
-		expect(channelCalls).toBe(1);
-
 		vi.useFakeTimers();
 		try {
+			mount(h(App, { apiClient, createBus }), root);
+			vi.advanceTimersByTime(0);
+			for (let i = 0; i < 6; i++) await Promise.resolve();
+			expect(towerCalls).toBe(1);
+			expect(channelCalls).toBe(1);
+
 			vi.advanceTimersByTime(120_000);
+			for (let i = 0; i < 6; i++) await Promise.resolve();
 			expect(towerCalls).toBe(1);
 			expect(channelCalls).toBe(1);
 		} finally {
