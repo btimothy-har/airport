@@ -103,13 +103,14 @@ describe("http client", () => {
 	});
 
 	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
-		const home = mkHome();
-		const srv = await startServer(home);
-		const client = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const client = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => Response.json({ error: "not_implemented", message: "not implemented in this stage" }, { status: 501 }),
+		});
 
 		let caught: unknown;
 		try {
-			await client.plans.getBySession("omp-1");
+			await client.tickets.list();
 		} catch (error) {
 			caught = error;
 		}
@@ -119,7 +120,7 @@ describe("http client", () => {
 		expect(err.status).toBe(501);
 		expect(err.code).toBe("not_implemented");
 		expect(err.method).toBe("GET");
-		expect(err.path).toBe("/api/v1/plans/by-session/omp-1");
+		expect(err.path).toBe("/api/v1/tickets");
 	});
 
 	test("non-JSON error responses and network failures map to ClientError", async () => {

@@ -65,6 +65,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::agents::AGENTS_DDL],
     },
     SchemaStep {
+        name: "plans",
+        ddl: &[crate::plans::PLANS_DDL],
+    },
+    SchemaStep {
         name: "tickets",
         ddl: &[crate::tickets::TICKETS_DDL],
     },
