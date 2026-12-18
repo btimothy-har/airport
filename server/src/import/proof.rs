@@ -489,8 +489,7 @@ mod tests {
                 verify(tx, &expected, &ImportSummary::default())
             })
             .unwrap_err();
-            assert_eq!(err.message, expected_err, "{case}: diagnostic");
-            assert!(err.warnings.is_empty(), "{case}: unexpected warnings");
+            assert_eq!(err, expected_err, "{case}: diagnostic");
             assert!(!target.exists(), "{case}: target must not exist");
             assert_eq!(
                 fs::read_dir(&root).unwrap().count(),
@@ -515,11 +514,9 @@ mod tests {
         })
         .unwrap_err();
         assert!(
-            err.message.contains("FOREIGN KEY constraint failed"),
-            "expected immediate FK error, got: {}",
-            err.message
+            err.contains("FOREIGN KEY constraint failed"),
+            "expected immediate FK error, got: {err}"
         );
-        assert!(err.warnings.is_empty(), "unexpected warnings");
         assert!(!target.exists(), "target must not exist");
         assert_eq!(
             fs::read_dir(&root).unwrap().count(),
@@ -725,13 +722,11 @@ mod tests {
                 verify(tx, &exp, &ImportSummary::default())
             })
             .unwrap_err();
-            assert_eq!(err.message, expected_err, "{case}: diagnostic");
-            assert!(err.warnings.is_empty(), "{case}: unexpected warnings");
+            assert_eq!(err, expected_err, "{case}: diagnostic");
             for forbidden in forbidden_substrings {
                 assert!(
-                    !err.message.contains(forbidden),
-                    "{case}: diagnostic leaked raw data ({forbidden}): {}",
-                    err.message
+                    !err.contains(forbidden),
+                    "{case}: diagnostic leaked raw data ({forbidden}): {err}"
                 );
             }
             assert!(!target.exists(), "{case}: target must not exist");

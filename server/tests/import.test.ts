@@ -298,8 +298,13 @@ describe("airport migrate CLI", () => {
 		expect(snapshotTree(copyDir)).toEqual(before);
 	});
 
-	test("claimed tickets refuse migration with all claims in numeric order and leave source and target parent unchanged", () => {
-		expectRefusal(importFixture("claims"), [
+	test("claimed tickets refuse migration in numeric order, warn about stale staging, and leave both trees unchanged", () => {
+		const fixture = importFixture("claims");
+		const stale = path.join(fs.realpathSync(fixture.destDir), ".airport-import-interrupted");
+		fs.mkdirSync(stale);
+		fs.writeFileSync(path.join(stale, "database"), "interrupted");
+		expectRefusal(fixture, [
+			`airport migrate: warning: leftover staging directory beside destination: ${JSON.stringify(stale)}; safe to remove only after confirming no importer is running, and never open its database in SQLite`,
 			"airport migrate: claimed tickets must be drained before migration:",
 			'#3 place="folder:/sample/east" holder="east/rail@seat2"',
 			'#8 place="repo-west" holder="west/fern@seat1"',

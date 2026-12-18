@@ -147,7 +147,7 @@ fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-pub(super) fn parent_or_dot(path: &Path) -> &Path {
+fn parent_or_dot(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
@@ -180,12 +180,7 @@ fn within(path: &Path, root: &Path) -> Result<bool, String> {
     let id = |p: &Path| {
         existing(fs::metadata(p))
             .map(|m| m.map(|m| (m.dev(), m.ino())))
-            .map_err(|e| {
-                format!(
-                    "I/O failure checking path boundaries for {}: {e}",
-                    quote_path(p)
-                )
-            })
+            .map_err(|e| format!("I/O failure checking path boundaries: {e}"))
     };
     let Some(root_id) = id(root)? else {
         return Ok(false);

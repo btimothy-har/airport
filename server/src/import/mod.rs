@@ -44,6 +44,19 @@ pub fn migrate(
         *slot = Some(PathBuf::from(path));
     }
     let (from, to) = (from.ok_or_else(usage)?, to.ok_or_else(usage)?);
+    migrate_copy(&from, &to, server_home).map_err(|message| ImportError {
+        message,
+        warnings: files::inspectable_destination_dir(&to)
+            .map(|dir| files::leftover_staging_warnings(&dir, None, false))
+            .unwrap_or_default(),
+    })
+}
+
+fn migrate_copy(
+    from: &Path,
+    to: &Path,
+    server_home: Option<PathBuf>,
+) -> Result<ImportReport, String> {
     let forbidden_dirs = [
         env_path("AIRPORT_HOME"),
         env_path("XDG_STATE_HOME").map(|p| p.join("airport")),
@@ -52,19 +65,7 @@ pub fn migrate(
     ];
     let forbidden_dirs: Vec<_> = forbidden_dirs.into_iter().flatten().collect();
     let server_db = env_path("AIRPORT_SERVER_DB_PATH");
-    let pre_stage_err = |message: String| ImportError {
-        message,
-        warnings: files::inspectable_destination_dir(&to)
-            .map(|dir| files::leftover_staging_warnings(&dir, None, false))
-            .unwrap_or_default(),
-    };
-    let input =
-        files::admit(&from, &to, &forbidden_dirs, server_db.as_deref()).map_err(pre_stage_err)?;
-    let target_dir = files::parent_or_dot(&input.target);
-    let admitted_err = |message: String| ImportError {
-        message,
-        warnings: files::leftover_staging_warnings(target_dir, None, false),
-    };
+    let input = files::admit(from, to, &forbidden_dirs, server_db.as_deref())?;
     require_tables(
         &input.legacy,
         &[
@@ -77,14 +78,12 @@ pub fn migrate(
             "controllers",
             "flight_plans",
         ],
-    )
-    .map_err(admitted_err)?;
-    require_tables(&input.scratch, &["entries"]).map_err(admitted_err)?;
-    tickets::refuse_claims(&input.legacy).map_err(admitted_err)?;
-    let scan = archive::towers(&input.copy_root).map_err(admitted_err)?;
+    )?;
+    require_tables(&input.scratch, &["entries"])?;
+    tickets::refuse_claims(&input.legacy)?;
+    let scan = archive::towers(&input.copy_root)?;
     let tower_ids: Vec<&str> = scan.towers.iter().map(archive::LegacyTower::id).collect();
-    let expected =
-        proof::expected(&input.legacy, &input.scratch, &tower_ids).map_err(admitted_err)?;
+    let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids)?;
     let (report, warnings) = publish_verified(&input.target, |tx| {
         let summary = archive::copy(tx, &input.legacy, &input.scratch, scan)?;
         tickets::copy(tx, &input.legacy)?;
@@ -105,36 +104,21 @@ pub fn migrate(
 fn publish_verified(
     target: &Path,
     fill_and_verify: impl FnOnce(&Connection) -> Result<String, String>,
-) -> Result<(String, Vec<String>), ImportError> {
-    let target_dir = files::parent_or_dot(target);
-    let staging = files::Staging::new(target).map_err(|message| ImportError {
-        message,
-        warnings: files::leftover_staging_warnings(target_dir, None, false),
-    })?;
-    let own_dir = staging
-        .database()
-        .parent()
-        .expect("staged database has staging parent")
-        .to_path_buf();
-    let result = (|| {
-        let mut conn = staging.open_database()?;
-        conn.execute_batch("PRAGMA journal_mode = DELETE;")
-            .map_err(|e| format!("configure staged database: {e}"))?;
-        initialize_import_schema(&mut conn)?;
-        let tx = conn
-            .transaction()
-            .map_err(|e| format!("begin import: {e}"))?;
-        let report = fill_and_verify(&tx)?;
-        tx.commit().map_err(|e| format!("commit import: {e}"))?;
-        conn.close()
-            .map_err(|(_, e)| format!("close staged database: {e}"))?;
-        let warnings = staging.publish(target)?;
-        Ok((report, warnings))
-    })();
-    result.map_err(|message| ImportError {
-        message,
-        warnings: files::leftover_staging_warnings(target_dir, Some(&own_dir), false),
-    })
+) -> Result<(String, Vec<String>), String> {
+    let staging = files::Staging::new(target)?;
+    let mut conn = staging.open_database()?;
+    conn.execute_batch("PRAGMA journal_mode = DELETE;")
+        .map_err(|e| format!("configure staged database: {e}"))?;
+    initialize_import_schema(&mut conn)?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("begin import: {e}"))?;
+    let report = fill_and_verify(&tx)?;
+    tx.commit().map_err(|e| format!("commit import: {e}"))?;
+    conn.close()
+        .map_err(|(_, e)| format!("close staged database: {e}"))?;
+    let warnings = staging.publish(target)?;
+    Ok((report, warnings))
 }
 
 fn require_tables(conn: &Connection, names: &[&str]) -> Result<(), String> {
