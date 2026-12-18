@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct StoreConfig {
@@ -27,6 +27,8 @@ impl Default for StoreConfig {
 #[derive(Debug)]
 pub enum StoreError {
     BadRequest(String),
+    Forbidden(String),
+    NotFound(String),
     Conflict(String),
     Internal(String),
 }
@@ -119,7 +121,9 @@ impl Store {
                 .map_err(|e| format!("init tokens schema: {e}"))?;
             tx.execute_batch(crate::deliveries::DELIVERIES_DDL)
                 .map_err(|e| format!("init deliveries schema: {e}"))?;
-            tx.execute_batch("PRAGMA user_version = 2;")
+            tx.execute_batch(crate::workspace::store::WORKSPACE_CORE_DDL)
+                .map_err(|e| format!("init workspace schema: {e}"))?;
+            tx.execute_batch("PRAGMA user_version = 3;")
                 .map_err(|e| format!("set user_version: {e}"))?;
             tx.commit().map_err(|e| format!("init commit: {e}"))?;
         }
@@ -335,7 +339,7 @@ impl Store {
     }
 }
 
-fn internal(e: impl std::fmt::Display) -> StoreError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
 

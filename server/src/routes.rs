@@ -91,14 +91,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/towers", get(list_towers).post(create_tower))
         .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
+        .merge(crate::workspace::routes::router())
         .merge(crate::openapi::stub_routes())
         .layer(middleware::from_fn(check_host))
         .with_state(state)
 }
 
-fn map_err(err: StoreError) -> Response {
+pub(crate) fn map_err(err: StoreError) -> Response {
     match err {
         StoreError::BadRequest(m) => api_error(StatusCode::BAD_REQUEST, "bad_request", m),
+        StoreError::Forbidden(m) => api_error(StatusCode::FORBIDDEN, "forbidden", m),
+        StoreError::NotFound(m) => api_error(StatusCode::NOT_FOUND, "not_found", m),
         StoreError::Conflict(m) => api_error(StatusCode::CONFLICT, "conflict", m),
         StoreError::Internal(m) => {
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", m)
