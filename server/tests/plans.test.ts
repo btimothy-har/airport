@@ -252,7 +252,9 @@ describe("flight plans HTTP API", () => {
 			expect(stopped.ended).toEqual({ by: "person", reason: "restart" });
 			expect(stopped.hold).toBeNull();
 			expect(stopped.log.at(-1)).toMatchObject({ who: "person", what: "stopped", step: null, text: "restart" });
-			expect((await postAct(url, pilot1, first.id, { by: "pilot", act: { op: "start", id: "design" } })).status).toBe(409);
+			const actEnded = await postAct(url, pilot1, first.id, { by: "pilot", act: { op: "start", id: "design" } });
+			expect(actEnded.status).toBe(409);
+			expect(((await actEnded.json()) as ErrorResponse).message).toContain("the plan was ended by person");
 			const second = await filePlan(url, pilot1);
 			expect(second.holds).toBe(1);
 
@@ -552,7 +554,11 @@ describe("flight plans HTTP API", () => {
 				expect(after.holds).toBe(0);
 				expect(after.steps[0]!.state).toBe("open");
 				expect(after.steps[0]!.fails).toBe(0);
-				expect(after.steps[0]!.checks[n - 1]!.commands).toEqual(n === 3 ? [] : [{ command: "cargo test", exit_code: 0 }]);
+				const chk = after.steps[0]!.checks[n - 1]!;
+				expect(chk.verdict).toBe("fail");
+				expect(chk.findings).toEqual([{ priority: n === 1 ? "P2" : "P3", title: "nit", evidence: "style" }]);
+				expect(chk.commands).toEqual(n === 3 ? [] : [{ command: "cargo test", exit_code: 0 }]);
+				expect(after.log.at(-1)).toMatchObject({ who: "checker", what: "failed", step: "design", text: "minor nits" });
 			}
 		});
 
@@ -574,6 +580,8 @@ describe("flight plans HTTP API", () => {
 			expect(after.steps[0]!.fails).toBe(1);
 			expect(after.steps[0]!.state).toBe("open");
 			expect(after.state).toBe("active");
+			expect(after.steps[0]!.checks[0]!.verdict).toBe("fail");
+			expect(after.log.at(-1)).toMatchObject({ who: "checker", what: "failed", step: "design", text: "failed" });
 		});
 	});
 
@@ -613,202 +621,403 @@ describe("flight plans HTTP API", () => {
 			expect(passed.log.at(-1)).toMatchObject({ who: "checker", what: "passed", step: "design" });
 		});
 
-		test("edits (add, move, drop, criteria, objective) and answers enforce state rules and ends-in-review", async () => {
+		test("every accepted plan action leaves the expected state, log entry, and stored fields", async () => {
 			const { url, pilot1, ctrl1, human } = await setupWorld();
-			const plan = await filePlan(url, pilot1);
+			const p = await filePlan(url, pilot1);
 
-			// Answering a non-held plan is refused with 409.
-			expect((await postAct(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 0 } })).status).toBe(409);
+			const rows: [string, string, PlanActRequest, (after: Plan) => void][] = [
+				[
+					"criteria on planned step",
+					pilot1,
+					{ by: "pilot", act: { op: "criteria", id: "design", criteria: ["new crit"], reason: "sharper" } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.steps[0]!.criteria).toEqual(["new crit"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "changed", step: "design", text: "sharper" });
+					},
+				],
+				[
+					"add planned step",
+					pilot1,
+					{ by: "pilot", act: { op: "add", step: { id: "spike", kind: "research", goal: "Spike", criteria: [] }, after: "design", reason: "investigate" } },
+					a => {
+						expect(a.steps.map(s => s.id)).toEqual(["design", "spike", "build", "review"]);
+						expect(a.steps[1]).toMatchObject({ id: "spike", state: "planned", holds_at: 2, fails: 0 });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "added", step: "spike", text: "investigate" });
+					},
+				],
+				[
+					"move planned step",
+					pilot1,
+					{ by: "pilot", act: { op: "move", id: "build", after: "design", reason: "build first" } },
+					a => {
+						expect(a.steps.map(s => s.id)).toEqual(["design", "build", "spike", "review"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "moved", step: "build", text: "build first" });
+					},
+				],
+				[
+					"drop planned step",
+					pilot1,
+					{ by: "pilot", act: { op: "drop", id: "spike", reason: "not needed" } },
+					a => {
+						expect(a.steps[2]!.state).toBe("dropped");
+						expect(a.steps[2]!.dropped).toBe("not needed");
+						expect(typeof a.steps[2]!.finished).toBe("number");
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "dropped", step: "spike", text: "not needed" });
+					},
+				],
+				[
+					"start checked step",
+					pilot1,
+					{ by: "pilot", act: { op: "start", id: "design" } },
+					a => {
+						expect(a.steps[0]!.state).toBe("open");
+						expect(typeof a.steps[0]!.started).toBe("number");
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "started", step: "design", text: "" });
+					},
+				],
+				[
+					"ask criteria on open step",
+					pilot1,
+					{ by: "pilot", act: { op: "criteria", id: "design", criteria: ["rejected"], reason: "try" } },
+					a => {
+						expect(a.state).toBe("held");
+						expect(a.holds).toBe(1);
+						expect(a.hold).toMatchObject({ reason: "criteria", step: "design", text: "try", value: ["rejected"] });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "asked", step: "design", text: "try" });
+					},
+				],
+				[
+					"refuse criteria ask",
+					ctrl1,
+					{ by: "controller", act: { op: "answer", action: "refuse", words: "keep old", holds: 1 } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.hold).toBeNull();
+						expect(a.steps[0]!.criteria).toEqual(["new crit"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "controller", what: "refused", step: "design", text: "keep old" });
+					},
+				],
+				[
+					"ask criteria again and approve",
+					pilot1,
+					{ by: "pilot", act: { op: "criteria", id: "design", criteria: ["c2"], reason: "refine" } },
+					a => {
+						expect(a.holds).toBe(2);
+						expect(a.hold).toMatchObject({ reason: "criteria", step: "design", text: "refine", value: ["c2"] });
+					},
+				],
+				[
+					"approve criteria ask",
+					ctrl1,
+					{ by: "controller", act: { op: "answer", action: "approve", words: "", holds: 2 } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.hold).toBeNull();
+						expect(a.steps[0]!.criteria).toEqual(["c2"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "controller", what: "approved", step: "design", text: "" });
+					},
+				],
+				[
+					"ask objective",
+					pilot1,
+					{ by: "pilot", act: { op: "objective", objectives: ["Rejected scope"], reason: "try obj" } },
+					a => {
+						expect(a.state).toBe("held");
+						expect(a.holds).toBe(3);
+						expect(a.hold).toMatchObject({ reason: "objective", step: null, text: "try obj", value: ["Rejected scope"] });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "asked", step: null, text: "try obj" });
+					},
+				],
+				[
+					"refuse objective ask",
+					human,
+					{ by: "person", act: { op: "answer", action: "refuse", words: "stay broad", holds: 3 } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.objectives).toEqual(["Ship plans"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "person", what: "refused", step: null, text: "stay broad" });
+					},
+				],
+				[
+					"ask objective again",
+					pilot1,
+					{ by: "pilot", act: { op: "objective", objectives: ["Narrower scope"], reason: "descope" } },
+					a => {
+						expect(a.holds).toBe(4);
+						expect(a.hold).toMatchObject({ reason: "objective", step: null, text: "descope", value: ["Narrower scope"] });
+					},
+				],
+				[
+					"approve objective ask",
+					human,
+					{ by: "person", act: { op: "answer", action: "approve", words: "ok", holds: 4 } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.objectives).toEqual(["Narrower scope"]);
+						expect(a.log.at(-1)).toMatchObject({ who: "person", what: "approved", step: null, text: "ok" });
+					},
+				],
+				[
+					"ask drop on open step",
+					pilot1,
+					{ by: "pilot", act: { op: "drop", id: "design", reason: "wrong path" } },
+					a => {
+						expect(a.state).toBe("held");
+						expect(a.holds).toBe(5);
+						expect(a.hold).toMatchObject({ reason: "drop", step: "design", text: "wrong path", value: null });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "asked", step: "design", text: "wrong path" });
+					},
+				],
+				[
+					"approve drop on open step",
+					ctrl1,
+					{ by: "controller", act: { op: "answer", action: "approve", words: "agreed", holds: 5 } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.hold).toBeNull();
+						expect(a.steps[0]!.state).toBe("dropped");
+						expect(a.steps[0]!.dropped).toBe("wrong path");
+						expect(typeof a.steps[0]!.finished).toBe("number");
+						expect(a.log.at(-1)).toMatchObject({ who: "controller", what: "approved", step: "design", text: "agreed" });
+					},
+				],
+				[
+					"start build with spec and base_commit",
+					pilot1,
+					{ by: "pilot", act: { op: "start", id: "build", spec: "s.md", base_commit: "abc123" } },
+					a => {
+						expect(a.steps[1]).toMatchObject({ state: "open", spec: "s.md", base_commit_at_start: "abc123" });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "started", step: "build", text: "s.md" });
+					},
+				],
+				[
+					"end build -> checking",
+					pilot1,
+					{ by: "pilot", act: { op: "end", id: "build", result: "built", commits: ["sha1"] } },
+					a => {
+						expect(a.steps[1]!.state).toBe("checking");
+						expect(a.steps[1]!.result).toBe("built");
+						expect(a.steps[1]!.checks[0]).toMatchObject({ n: 1, commits: ["sha1"], verdict: null });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "checking", step: "build", text: "built" });
+					},
+				],
+				[
+					"verdict blocking fail #1",
+					pilot1,
+					{ by: "checker", act: { op: "verdict", id: "build", n: 1, verdict: "fail", explanation: "f1", findings: [{ priority: "P1", title: "b", evidence: "e" }], checker: "c1" } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.steps[1]).toMatchObject({ state: "open", fails: 1, holds_at: 2 });
+						expect(a.log.at(-1)).toMatchObject({ who: "checker", what: "failed", step: "build", text: "f1" });
+					},
+				],
+				[
+					"end build #2",
+					pilot1,
+					{ by: "pilot", act: { op: "end", id: "build", result: "built 2", commits: ["sha2"] } },
+					a => expect(a.steps[1]!.checks).toHaveLength(2),
+				],
+				[
+					"verdict blocking fail #2 -> held",
+					pilot1,
+					{ by: "checker", act: { op: "verdict", id: "build", n: 2, verdict: "fail", explanation: "f2", findings: [{ priority: "P1", title: "b2", evidence: "e" }], checker: "c2" } },
+					a => {
+						expect(a.state).toBe("held");
+						expect(a.holds).toBe(6);
+						expect(a.hold).toMatchObject({ reason: "failed", step: "build", text: "", value: null });
+						expect(a.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "build", text: "f2" });
+					},
+				],
+				[
+					"answer continue",
+					ctrl1,
+					{ by: "controller", act: { op: "answer", action: "continue", words: "one more", holds: 6 } },
+					a => {
+						expect(a.state).toBe("active");
+						expect(a.hold).toBeNull();
+						expect(a.steps[1]!.holds_at).toBe(3);
+						expect(a.log.at(-1)).toMatchObject({ who: "controller", what: "continued", step: "build", text: "one more" });
+					},
+				],
+				[
+					"end build #3 and pass",
+					pilot1,
+					{ by: "pilot", act: { op: "end", id: "build", result: "built 3", commits: ["sha3"] } },
+					a => expect(a.steps[1]!.checks).toHaveLength(3),
+				],
+				[
+					"verdict pass",
+					pilot1,
+					{ by: "checker", act: { op: "verdict", id: "build", n: 3, verdict: "pass", explanation: "good", commands: [{ command: "cargo test", exit_code: 0 }], checker: "c3" } },
+					a => {
+						expect(a.steps[1]!.state).toBe("completed");
+						expect(typeof a.steps[1]!.finished).toBe("number");
+						expect(a.log.at(-1)).toMatchObject({ who: "checker", what: "passed", step: "build", text: "good" });
+					},
+				],
+				[
+					"start review",
+					pilot1,
+					{ by: "pilot", act: { op: "start", id: "review" } },
+					a => expect(a.steps[3]!.state).toBe("open"),
+				],
+				[
+					"end review completes step and plan",
+					pilot1,
+					{ by: "pilot", act: { op: "end", id: "review", result: "reviewed" } },
+					a => {
+						expect(a.state).toBe("complete");
+						expect(typeof a.closed).toBe("number");
+						expect(typeof a.steps[3]!.finished).toBe("number");
+						expect(a.log.at(-2)).toMatchObject({ who: "pilot", what: "completed", step: "review", text: "reviewed" });
+						expect(a.log.at(-1)).toMatchObject({ who: "pilot", what: "completed", step: null, text: "" });
+					},
+				],
+			];
 
-			// Planned criteria change, add, and move apply immediately and record log entries.
-			let cur = await actOk(url, pilot1, plan.id, {
-				by: "pilot",
-				act: { op: "criteria", id: "design", criteria: ["new crit"], reason: "sharper" },
+			for (const [label, tok, req, check] of rows) {
+				const res = await postAct(url, tok, p.id, req);
+				expect(res.status, label).toBe(200);
+				check((await res.json()) as Plan);
+			}
+
+			// Approving a drop ask that leaves every step done completes the plan with a "completed" log.
+			const pDropComplete = await filePlan(url, pilot1, {
+				omp_session_id: "sess-drop-complete",
+				steps: [
+					{ id: "review", kind: "review", goal: "R", criteria: [] },
+					{ id: "review-2", kind: "review", goal: "R2", criteria: [] },
+				],
 			});
-			expect(cur.steps[0]!.criteria).toEqual(["new crit"]);
-			expect(cur.log.at(-1)).toMatchObject({ what: "changed", step: "design", text: "sharper" });
-
-			cur = await actOk(url, pilot1, plan.id, {
-				by: "pilot",
-				act: { op: "add", step: { id: "spike", kind: "research", goal: "Spike", criteria: [] }, after: "design", reason: "investigate" },
-			});
-			expect(cur.steps.map(s => s.id)).toEqual(["design", "spike", "build", "review"]);
-			expect(cur.log.at(-1)).toMatchObject({ what: "added", step: "spike", text: "investigate" });
-
-			cur = await actOk(url, pilot1, plan.id, {
-				by: "pilot",
-				act: { op: "move", id: "build", after: "design", reason: "build first" },
-			});
-			expect(cur.steps.map(s => s.id)).toEqual(["design", "build", "spike", "review"]);
-			expect(cur.log.at(-1)).toMatchObject({ what: "moved", step: "build", text: "build first" });
-
-			// Open criteria change holds; refuse leaves criteria unchanged, approve replaces them.
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
-			cur = await actOk(url, pilot1, plan.id, {
-				by: "pilot",
-				act: { op: "criteria", id: "design", criteria: ["rejected"], reason: "try" },
-			});
-			expect(cur.state).toBe("held");
-			expect(cur.hold?.reason).toBe("criteria");
-			expect((await postAct(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 1 } })).status).toBe(409);
-			cur = await actOk(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "refuse", words: "keep", holds: 1 } });
-			expect(cur.steps[0]!.criteria).toEqual(["new crit"]);
-
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "criteria", id: "design", criteria: ["c2"], reason: "refine" } });
-			cur = await actOk(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "approve", words: "", holds: 2 } });
-			expect(cur.steps[0]!.criteria).toEqual(["c2"]);
-
-			// Objective change holds; refuse leaves objectives unchanged, approve replaces them.
-			cur = await actOk(url, pilot1, plan.id, {
-				by: "pilot",
-				act: { op: "objective", objectives: ["Rejected scope"], reason: "try" },
-			});
-			expect(cur.hold?.reason).toBe("objective");
-			cur = await actOk(url, human, plan.id, { by: "person", act: { op: "answer", action: "refuse", words: "no", holds: 3 } });
-			expect(cur.objectives).toEqual(["Ship plans"]);
-
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "objective", objectives: ["Narrower scope"], reason: "descope" } });
-			cur = await actOk(url, human, plan.id, { by: "person", act: { op: "answer", action: "approve", words: "ok", holds: 4 } });
-			expect(cur.objectives).toEqual(["Narrower scope"]);
-
-			// Open drop holds with log "asked" and refuses continue; planned drop applies with log "dropped".
-			cur = await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "drop", id: "design", reason: "wrong path" } });
-			expect(cur.hold?.reason).toBe("drop");
-			expect(cur.log.at(-1)).toMatchObject({ what: "asked", step: "design", text: "wrong path" });
-			expect((await postAct(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 5 } })).status).toBe(409);
-			await actOk(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "refuse", words: "keep", holds: 5 } });
-
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "drop", id: "review", reason: "skip" } })).status).toBe(409);
-			cur = await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "drop", id: "spike", reason: "not needed" } });
-			expect(cur.steps[2]!.state).toBe("dropped");
-			expect(cur.log.at(-1)).toMatchObject({ what: "dropped", step: "spike", text: "not needed" });
-
-			expect(
-				(
-					await postAct(url, pilot1, plan.id, {
-						by: "pilot",
-						act: { op: "add", step: { id: "late", kind: "build", goal: "late", criteria: ["ok"] }, after: "review", reason: "r" },
-					})
-				).status,
-			).toBe(409);
-
-			// Approving or refusing a failed hold is refused with 409.
-			const p2 = await filePlan(url, pilot1, { omp_session_id: "sess-2" });
-			await driveToFailedHold(url, pilot1, p2.id);
-			expect((await postAct(url, ctrl1, p2.id, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 1 } })).status).toBe(409);
-			expect((await postAct(url, ctrl1, p2.id, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 1 } })).status).toBe(409);
+			await actOk(url, pilot1, pDropComplete.id, { by: "pilot", act: { op: "start", id: "review" } });
+			await actOk(url, pilot1, pDropComplete.id, { by: "pilot", act: { op: "end", id: "review", result: "done" } });
+			await actOk(url, pilot1, pDropComplete.id, { by: "pilot", act: { op: "start", id: "review-2" } });
+			await actOk(url, pilot1, pDropComplete.id, { by: "pilot", act: { op: "drop", id: "review-2", reason: "redundant" } });
+			const doneByDrop = await actOk(url, ctrl1, pDropComplete.id, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 1 } });
+			expect(doneByDrop.state).toBe("complete");
+			expect(typeof doneByDrop.closed).toBe("number");
+			expect(doneByDrop.steps[1]!.dropped).toBe("redundant");
+			expect(doneByDrop.log.at(-2)).toMatchObject({ who: "controller", what: "approved", step: "review-2", text: "ok" });
+			expect(doneByDrop.log.at(-1)).toMatchObject({ who: "controller", what: "completed", step: null, text: "" });
 		});
 
-		test("edit refusals return 400 for invalid inputs and 409 for state, floor, and checking conflicts", async () => {
-			const { url, pilot1 } = await setupWorld();
-			const plan = await filePlan(url, pilot1, {
+		test("every refused plan act returns the exact 400/409 status and leaves the stored plan unchanged", async () => {
+			const { url, pilot1, ctrl1, human } = await setupWorld();
+			const assertRefused = async (planId: number, tok: string, req: PlanActRequest, status: number, label: string, msgFragment?: string) => {
+				const before = (await (await fetch(`${url}/api/v1/plans/${planId}`, { headers: bearer(pilot1) })).json()) as Plan;
+				const res = await postAct(url, tok, planId, req);
+				expect(res.status, label).toBe(status);
+				if (msgFragment) expect(((await res.json()) as ErrorResponse).message, label).toContain(msgFragment);
+				const after = (await (await fetch(`${url}/api/v1/plans/${planId}`, { headers: bearer(pilot1) })).json()) as Plan;
+				expect(after, `${label} mutated plan`).toEqual(before);
+			};
+
+			// Plan A: planned/dropped/completed/open/checking refusals
+			const pA = await filePlan(url, pilot1, {
+				omp_session_id: "sess-ref-a",
 				steps: [
 					{ id: "research", kind: "research", goal: "R", criteria: [] },
-					{ id: "design", kind: "design", goal: "D", criteria: ["ok"] },
+					{ id: "design", kind: "design", goal: "D", criteria: [] },
 					{ id: "build", kind: "build", goal: "B", criteria: ["ok"] },
 					{ id: "review", kind: "review", goal: "Rev", criteria: [] },
 				],
 			});
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "research" } });
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "research", result: "done" } });
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "drop", id: "build", reason: "skip" } });
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
-
-			const cases: [string, PlanActRequest, number][] = [
-				["add with blank reason", { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, reason: " " } }, 400],
-				["move with blank reason", { by: "pilot", act: { op: "move", id: "review", reason: "" } }, 400],
-				["drop with blank reason", { by: "pilot", act: { op: "drop", id: "design", reason: "  " } }, 400],
-				["criteria with blank reason", { by: "pilot", act: { op: "criteria", id: "design", criteria: ["a"], reason: "" } }, 400],
-				["objective with blank reason", { by: "pilot", act: { op: "objective", objectives: ["a"], reason: " " } }, 400],
-				["add duplicate id", { by: "pilot", act: { op: "add", step: { id: "design", kind: "research", goal: "g", criteria: [] }, reason: "r" } }, 409],
-				["add invalid id", { by: "pilot", act: { op: "add", step: { id: "Bad", kind: "research", goal: "g", criteria: [] }, reason: "r" } }, 400],
-				["add blank goal", { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "  ", criteria: [] }, reason: "r" } }, 400],
-				["add unknown after", { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, after: "ghost", reason: "r" } }, 400],
-				["add before open floor", { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, after: "research", reason: "r" } }, 409],
-				["move open step", { by: "pilot", act: { op: "move", id: "design", reason: "r" } }, 409],
-				["move completed step", { by: "pilot", act: { op: "move", id: "research", reason: "r" } }, 409],
-				["move dropped step", { by: "pilot", act: { op: "move", id: "build", reason: "r" } }, 409],
-				["move unknown step", { by: "pilot", act: { op: "move", id: "ghost", reason: "r" } }, 400],
-				["move unknown after", { by: "pilot", act: { op: "move", id: "review", after: "ghost", reason: "r" } }, 400],
-				["move before open floor", { by: "pilot", act: { op: "move", id: "review", after: "research", reason: "r" } }, 409],
-				["drop completed step", { by: "pilot", act: { op: "drop", id: "research", reason: "r" } }, 409],
-				["drop dropped step", { by: "pilot", act: { op: "drop", id: "build", reason: "r" } }, 409],
-				["empty criteria on checked step", { by: "pilot", act: { op: "criteria", id: "design", criteria: ["  "], reason: "r" } }, 400],
-				["empty objectives", { by: "pilot", act: { op: "objective", objectives: [" "], reason: "r" } }, 400],
+			// Drop step 0 first so starting a dropped step is unconfounded by earlier unfinished steps.
+			await actOk(url, pilot1, pA.id, { by: "pilot", act: { op: "drop", id: "research", reason: "skip" } });
+			const preStartRows: [string, string, PlanActRequest, number, string?][] = [
+				["start dropped step 0", pilot1, { by: "pilot", act: { op: "start", id: "research" } }, 409, "dropped already"],
+				["start checked step with 0 criteria", pilot1, { by: "pilot", act: { op: "start", id: "design" } }, 409, "needs a criterion"],
+				["start step behind unfinished step", pilot1, { by: "pilot", act: { op: "start", id: "build" } }, 409, "steps before it"],
+				["start unknown step", pilot1, { by: "pilot", act: { op: "start", id: "ghost" } }, 400, "not in the plan"],
+				["end planned step", pilot1, { by: "pilot", act: { op: "end", id: "design", result: "r" } }, 409, "not started"],
+				["answer non-held plan", ctrl1, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 0 } }, 409, "not held"],
+				["stop with blank reason", human, { by: "person", act: { op: "stop", reason: "   " } }, 400, "stop needs a reason"],
+				["move step after last review breaks ends-in-review", pilot1, { by: "pilot", act: { op: "move", id: "build", after: "review", reason: "r" } }, 409, "ends with a review"],
+				["drop only review breaks ends-in-review", pilot1, { by: "pilot", act: { op: "drop", id: "review", reason: "r" } }, 409, "ends with a review"],
+				["add non-review after last review", pilot1, { by: "pilot", act: { op: "add", step: { id: "late", kind: "build", goal: "g", criteria: ["ok"] }, after: "review", reason: "r" } }, 409, "ends with a review"],
 			];
-			for (const [label, req, status] of cases) {
-				expect((await postAct(url, pilot1, plan.id, req)).status, label).toBe(status);
+			for (const [label, tok, req, status, frag] of preStartRows) {
+				await assertRefused(pA.id, tok, req, status, label, frag);
 			}
 
-			// While a step is checking, every edit is refused with 409.
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "ready" } });
+			await actOk(url, pilot1, pA.id, { by: "pilot", act: { op: "criteria", id: "design", criteria: ["ok"], reason: "set" } });
+			await assertRefused(pA.id, pilot1, { by: "pilot", act: { op: "start", id: "design", spec: "s.md" } }, 400, "spec on non-build");
+			await actOk(url, pilot1, pA.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, pA.id, { by: "pilot", act: { op: "end", id: "design", result: "d" } });
+			await actOk(url, pilot1, pA.id, { by: "checker", act: { op: "verdict", id: "design", n: 1, verdict: "pass", explanation: "ok", checker: "c" } });
+			await actOk(url, pilot1, pA.id, { by: "pilot", act: { op: "start", id: "build" } });
+
+			const openRows: [string, string, PlanActRequest, number, string?][] = [
+				["start completed step", pilot1, { by: "pilot", act: { op: "start", id: "design" } }, 409, "completed"],
+				["verdict on non-checking step", pilot1, { by: "checker", act: { op: "verdict", id: "build", n: 1, verdict: "pass", explanation: "x", checker: "c" } }, 409, "not being checked"],
+				["verdict on unknown step", pilot1, { by: "checker", act: { op: "verdict", id: "ghost", n: 1, verdict: "pass", explanation: "x", checker: "c" } }, 409, "not being checked"],
+				["end blank result", pilot1, { by: "pilot", act: { op: "end", id: "build", result: "  ", commits: ["a"] } }, 400],
+				["end over 4000 chars", pilot1, { by: "pilot", act: { op: "end", id: "build", result: "x".repeat(4001), commits: ["a"] } }, 400],
+				["add blank reason", pilot1, { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, reason: " " } }, 400],
+				["move blank reason", pilot1, { by: "pilot", act: { op: "move", id: "review", reason: "" } }, 400],
+				["drop blank reason", pilot1, { by: "pilot", act: { op: "drop", id: "build", reason: "  " } }, 400],
+				["criteria blank reason", pilot1, { by: "pilot", act: { op: "criteria", id: "build", criteria: ["a"], reason: "" } }, 400],
+				["objective blank reason", pilot1, { by: "pilot", act: { op: "objective", objectives: ["a"], reason: " " } }, 400],
+				["add duplicate id", pilot1, { by: "pilot", act: { op: "add", step: { id: "build", kind: "research", goal: "g", criteria: [] }, reason: "r" } }, 409],
+				["add invalid id", pilot1, { by: "pilot", act: { op: "add", step: { id: "Bad", kind: "research", goal: "g", criteria: [] }, reason: "r" } }, 400],
+				["add blank goal", pilot1, { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "  ", criteria: [] }, reason: "r" } }, 400],
+				["add unknown after", pilot1, { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, after: "ghost", reason: "r" } }, 400],
+				["add before open floor", pilot1, { by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, after: "design", reason: "r" } }, 409],
+				["move open step", pilot1, { by: "pilot", act: { op: "move", id: "build", reason: "r" } }, 409],
+				["move completed step", pilot1, { by: "pilot", act: { op: "move", id: "design", reason: "r" } }, 409],
+				["move dropped step", pilot1, { by: "pilot", act: { op: "move", id: "research", reason: "r" } }, 409],
+				["move unknown step", pilot1, { by: "pilot", act: { op: "move", id: "ghost", reason: "r" } }, 400],
+				["move unknown after", pilot1, { by: "pilot", act: { op: "move", id: "review", after: "ghost", reason: "r" } }, 400],
+				["move before open floor", pilot1, { by: "pilot", act: { op: "move", id: "review", after: "design", reason: "r" } }, 409],
+				["drop completed step", pilot1, { by: "pilot", act: { op: "drop", id: "design", reason: "r" } }, 409],
+				["drop dropped step", pilot1, { by: "pilot", act: { op: "drop", id: "research", reason: "r" } }, 409],
+				["empty criteria on checked step", pilot1, { by: "pilot", act: { op: "criteria", id: "build", criteria: ["  "], reason: "r" } }, 400],
+				["empty objectives", pilot1, { by: "pilot", act: { op: "objective", objectives: [" "], reason: "r" } }, 400],
+			];
+			for (const [label, tok, req, status, frag] of openRows) {
+				await assertRefused(pA.id, tok, req, status, label, frag);
+			}
+
+			// Checking-state refusals: start + all 5 edits -> 409.
+			await actOk(url, pilot1, pA.id, { by: "pilot", act: { op: "end", id: "build", result: "ready", commits: ["sha1"] } });
 			for (const req of [
+				{ by: "pilot", act: { op: "start", id: "build" } },
 				{ by: "pilot", act: { op: "add", step: { id: "x", kind: "research", goal: "g", criteria: [] }, reason: "r" } },
 				{ by: "pilot", act: { op: "move", id: "review", reason: "r" } },
-				{ by: "pilot", act: { op: "drop", id: "design", reason: "r" } },
-				{ by: "pilot", act: { op: "criteria", id: "design", criteria: ["a"], reason: "r" } },
+				{ by: "pilot", act: { op: "drop", id: "build", reason: "r" } },
+				{ by: "pilot", act: { op: "criteria", id: "build", criteria: ["a"], reason: "r" } },
 				{ by: "pilot", act: { op: "objective", objectives: ["a"], reason: "r" } },
 			] as PlanActRequest[]) {
-				expect((await postAct(url, pilot1, plan.id, req)).status, `checking ${req.act.op}`).toBe(409);
+				await assertRefused(pA.id, pilot1, req, 409, `checking ${req.act.op}`, "is being checked");
 			}
-		});
 
-		test("terminal states (complete, ended) refuse every act with 409, and stop rejects blank reason with 400", async () => {
-			const { url, human, pilot1 } = await setupWorld();
-			const plan = await filePlan(url, pilot1, {
+			// Commits on non-build/review step -> 400; drop of last non-dropped step -> 409; complete plan -> 409.
+			const pB = await filePlan(url, pilot1, {
+				omp_session_id: "sess-ref-b",
 				steps: [
-					{ id: "research", kind: "research", goal: "Check", criteria: [] },
-					{ id: "review", kind: "review", goal: "Review", criteria: [] },
+					{ id: "research", kind: "research", goal: "R", criteria: [] },
+					{ id: "review", kind: "review", goal: "Rev", criteria: [] },
 				],
 			});
-			expect((await postAct(url, human, plan.id, { by: "person", act: { op: "stop", reason: "   " } })).status).toBe(400);
+			await actOk(url, pilot1, pB.id, { by: "pilot", act: { op: "start", id: "research" } });
+			await assertRefused(pB.id, pilot1, { by: "pilot", act: { op: "end", id: "research", result: "ok", commits: ["abc"] } }, 400, "commits on research");
+			await actOk(url, pilot1, pB.id, { by: "pilot", act: { op: "drop", id: "research", reason: "skip" } });
+			await assertRefused(pB.id, ctrl1, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 1 } }, 409, "continue on drop ask");
+			await actOk(url, ctrl1, pB.id, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 1 } });
+			await assertRefused(pB.id, pilot1, { by: "pilot", act: { op: "drop", id: "review", reason: "none left" } }, 409, "drop last non-dropped step", "needs a step left");
+			await actOk(url, pilot1, pB.id, { by: "pilot", act: { op: "start", id: "review" } });
+			await actOk(url, pilot1, pB.id, { by: "pilot", act: { op: "end", id: "review", result: "ok" } });
+			await assertRefused(pB.id, human, { by: "person", act: { op: "stop", reason: "late" } }, 409, "stop on complete plan");
 
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "research" } });
-			const rDone = await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "research", result: "done" } });
-			expect(typeof rDone.steps[0]!.finished).toBe("number");
-			expect(rDone.log.at(-1)).toMatchObject({ who: "pilot", what: "completed", step: "research", text: "done" });
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "review" } });
-			const completed = await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "review", result: "ok" } });
-			expect(completed.state).toBe("complete");
-			expect(typeof completed.closed).toBe("number");
-			expect(completed.log.at(-1)).toMatchObject({ who: "pilot", what: "completed", step: null, text: "" });
-			expect((await postAct(url, human, plan.id, { by: "person", act: { op: "stop", reason: "late" } })).status).toBe(409);
-		});
-
-		test("start and end validation refusals return exact 400/409 statuses", async () => {
-			const { url, pilot1 } = await setupWorld();
-			const plan = await filePlan(url, pilot1, {
-				steps: [
-					{ id: "design", kind: "design", goal: "D", criteria: [] },
-					{ id: "build", kind: "build", goal: "B", criteria: ["ok"] },
-					{ id: "review", kind: "review", goal: "R", criteria: [] },
-				],
-			});
-			// Checked step with 0 criteria cannot start (409).
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } })).status).toBe(409);
-			// Step behind unfinished step cannot start (409).
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "build" } })).status).toBe(409);
-			// Unknown step id -> 400.
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "ghost" } })).status).toBe(400);
-			// Spec on non-build -> 400.
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "criteria", id: "design", criteria: ["ok"], reason: "set" } });
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design", spec: "s.md" } })).status).toBe(400);
-			// End planned step -> 409.
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r" } })).status).toBe(409);
-			// End with blank result or commits on design -> 400.
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
-			// Verdict on non-checking step -> 409.
-			expect((await postAct(url, pilot1, plan.id, { by: "checker", act: { op: "verdict", id: "design", n: 1, verdict: "pass", explanation: "x", checker: "c" } })).status).toBe(409);
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "  " } })).status).toBe(400);
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "ok", commits: ["abc"] } })).status).toBe(400);
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "x".repeat(4001) } })).status).toBe(400);
-			// Start on checking, completed, and dropped steps -> 409.
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "drop", id: "build", reason: "skip" } });
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "build" } })).status).toBe(409);
-			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "ok" } });
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } })).status).toBe(409);
-			await actOk(url, pilot1, plan.id, { by: "checker", act: { op: "verdict", id: "design", n: 1, verdict: "pass", explanation: "ok", checker: "c" } });
-			expect((await postAct(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } })).status).toBe(409);
+			// Wrong answer actions on criteria/objective asks and failed holds -> 409.
+			const pC = await filePlan(url, pilot1, { omp_session_id: "sess-ref-c" });
+			await actOk(url, pilot1, pC.id, { by: "pilot", act: { op: "objective", objectives: ["New"], reason: "r" } });
+			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 1 } }, 409, "continue on objective ask");
+			await actOk(url, ctrl1, pC.id, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 1 } });
+			await driveToFailedHold(url, pilot1, pC.id);
+			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 2 } }, 409, "approve on failed hold");
+			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 2 } }, 409, "refuse on failed hold");
 		});
 	});
 
@@ -832,9 +1041,7 @@ describe("flight plans HTTP API", () => {
 			// Cross-tower filing on the same session returns 409 without leaking p1.id.
 			const crossFile = await postPlan(url, pilotOtherTower, { omp_session_id: "sess-f1" });
 			expect(crossFile.status).toBe(409);
-			const crossMsg = ((await crossFile.json()) as ErrorResponse).message;
-			expect(crossMsg).not.toContain(String(p1.id));
-
+			expect(((await crossFile.json()) as ErrorResponse).message).toBe("session already has an open flight plan");
 			// Read matrix on p1 (owned by t1/f1):
 			for (const [label, tok, expected] of [
 				["human", human, 200],
