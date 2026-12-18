@@ -73,13 +73,22 @@ impl Store {
                 "unsupported database user_version {version} (expected {SCHEMA_VERSION})"
             ));
         }
+        if version == 0 {
+            let existing: i64 = conn
+                .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+                .map_err(|e| format!("inspect sqlite_master: {e}"))?;
+            if existing > 0 {
+                return Err("refusing to initialize non-empty database with user_version 0".into());
+            }
+        }
         set_mode(path, 0o600)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )
         .map_err(|e| format!("pragmas: {e}"))?;
         if version == 0 {
-            conn.execute_batch(
+            let tx = conn.transaction().map_err(|e| format!("init tx: {e}"))?;
+            tx.execute_batch(
                 "CREATE TABLE towers (
                     id TEXT PRIMARY KEY,
                     place_key TEXT NOT NULL,
@@ -106,6 +115,7 @@ impl Store {
                 PRAGMA user_version = 1;",
             )
             .map_err(|e| format!("init schema: {e}"))?;
+            tx.commit().map_err(|e| format!("init commit: {e}"))?;
         }
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
         prune_events_tx(&tx, cfg, now_ms()).map_err(|e| format!("startup prune: {e:?}"))?;

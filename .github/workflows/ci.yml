@@ -97,11 +97,12 @@ jobs:
           curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
       - name: Check Rust formatting, lint, tests, and OpenAPI freshness
+        working-directory: server
         run: |
-          cargo fmt --manifest-path server/Cargo.toml --check
-          cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path server/Cargo.toml
-          cargo run --manifest-path server/Cargo.toml -- openapi | diff -u openapi.json -
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo run -- openapi | diff -u ../openapi.json -
       - name: Check TypeScript client schema freshness
         run: |
           bun install --cwd client --frozen-lockfile
@@ -109,10 +110,11 @@ jobs:
           trap 'rm -f "$tmp"' EXIT
           ./client/node_modules/.bin/openapi-typescript openapi.json -o "$tmp"
           diff -u client/schema.d.ts "$tmp"
+      - name: Build server binary
+        working-directory: server
+        run: cargo build
       - name: Run HTTP behaviour tests
-        run: |
-          cargo build --manifest-path server/Cargo.toml
-          bun test tests/http
+        run: bun test tests/http
 
   check:
     needs: [typecheck, test, rust]

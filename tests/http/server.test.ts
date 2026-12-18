@@ -128,14 +128,20 @@ async function openSse(url: string, headers: Record<string, string> = {}) {
 }
 
 describe("airport HTTP server", () => {
-	test("health endpoint, loopback server.url, and SQLite permissions and pragmas", async () => {
+	test("health endpoint, loopback server.url, Host check, and SQLite permissions and pragmas", async () => {
 		const home = mkHome();
+		fs.chmodSync(home, 0o755);
 		const { url } = await startServer(home);
 		expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+		expect(fs.statSync(home).mode & 0o777).toBe(0o700);
 
 		const res = await fetch(`${url}/api/v1/health`);
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ status: "ok" });
+
+		const rebind = await fetch(`${url}/api/v1/health`, { headers: { host: "evil.example:7420" } });
+		expect(rebind.status).toBe(403);
+		expect(((await rebind.json()) as ErrorResponse).error).toBe("forbidden");
 
 		expect(fs.statSync(path.join(home, "server.url")).mode & 0o777).toBe(0o600);
 		const dbPath = path.join(home, "airport.db");
@@ -156,6 +162,7 @@ describe("airport HTTP server", () => {
 			stdout: "pipe",
 			stderr: "pipe",
 		});
+		procs.push(proc);
 		expect(await proc.exited).not.toBe(0);
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stderr).toContain("refusing non-loopback");
@@ -175,6 +182,7 @@ describe("airport HTTP server", () => {
 			stdout: "pipe",
 			stderr: "pipe",
 		});
+		procs.push(proc);
 		expect(await proc.exited).not.toBe(0);
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stderr).toContain("unsupported database user_version 3");
@@ -207,14 +215,19 @@ describe("airport HTTP server", () => {
 		expect(dup.status).toBe(409);
 		expect(((await dup.json()) as ErrorResponse).error).toBe("conflict");
 
-		const bad = await fetch(`${first.url}/api/v1/towers`, {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ id: "   ", place_key: "repo-a", place_path: "/tmp/a" }),
-		});
-		expect(bad.status).toBe(400);
-		expect(((await bad.json()) as ErrorResponse).error).toBe("bad_request");
-
+		for (const [body, contentType] of [
+			[JSON.stringify({ id: "   ", place_key: "repo-a", place_path: "/tmp/a" }), "application/json"],
+			[JSON.stringify({ id: "tower-missing-fields" }), "application/json"],
+			["not json", "text/plain"],
+		]) {
+			const bad = await fetch(`${first.url}/api/v1/towers`, {
+				method: "POST",
+				headers: { "content-type": contentType },
+				body,
+			});
+			expect(bad.status).toBe(400);
+			expect(((await bad.json()) as ErrorResponse).error).toBe("bad_request");
+		}
 		const missing = await fetch(`${first.url}/api/v1/towers/nope`);
 		expect(missing.status).toBe(404);
 		expect(((await missing.json()) as ErrorResponse).error).toBe("not_found");
@@ -228,10 +241,10 @@ describe("airport HTTP server", () => {
 		expect((await list.json()) as { towers: Tower[] }).toEqual({ towers: [created] });
 	});
 
-	test("live SSE streams tower_created events and filters by tower_id", async () => {
+	test("live and replayed SSE streams filter by tower_id and scope", async () => {
 		const home = mkHome();
 		const { url } = await startServer(home);
-		const sse = await openSse(`${url}/api/v1/events?tower_id=tower-1`);
+		const sse = await openSse(`${url}/api/v1/events?tower_id=tower-1&scope=tower_created`);
 		try {
 			await createTower(url, "tower-2");
 			const t1 = await createTower(url, "tower-1");
@@ -242,6 +255,15 @@ describe("airport HTTP server", () => {
 			expect(ev.data?.data).toEqual(t1);
 		} finally {
 			sse.close();
+		}
+
+		const replay = await openSse(`${url}/api/v1/events?tower_id=tower-1`, { "Last-Event-ID": "0" });
+		try {
+			const ev = await replay.nextEvent();
+			expect(ev.id).toBe("2");
+			expect(ev.data?.tower_id).toBe("tower-1");
+		} finally {
+			replay.close();
 		}
 	});
 
@@ -305,8 +327,18 @@ describe("airport HTTP server", () => {
 		} finally {
 			pruned.close();
 		}
+		// Insert-time pruning moved pruned_through to 3 when tower-4 was created, so cursor 2 now gets history_pruned.
+		const insertPruned = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": "2" });
+		try {
+			const r = await insertPruned.nextEvent();
+			expect(r.event).toBe("resync");
+			expect(r.id).toBe("4");
+			expect(r.data?.data).toEqual({ reason: "history_pruned", latest_id: 4 });
+		} finally {
+			insertPruned.close();
+		}
 
-		// Cursor equal to pruned_through (now 3 after tower-4 pruned 3) replays event 4 with no resync.
+		// Cursor equal to pruned_through (3) replays event 4 with no resync.
 		const boundary = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": "3" });
 		try {
 			const ev4 = await boundary.nextEvent();
@@ -316,8 +348,23 @@ describe("airport HTTP server", () => {
 			boundary.close();
 		}
 
+		// Time-based retention pruning (AIRPORT_EVENT_RETENTION_SECS=0) prunes events on restart.
+		second.proc.kill("SIGKILL");
+		await second.proc.exited;
+		await Bun.sleep(5); // Advance wall clock past event 4's timestamp before retention=0 startup prune.
+		const third = await startServer(home, { AIRPORT_EVENT_RETENTION_SECS: "0" });
+		const timePruned = await openSse(`${third.url}/api/v1/events`, { "Last-Event-ID": "3" });
+		try {
+			const r = await timePruned.nextEvent();
+			expect(r.event).toBe("resync");
+			expect(r.id).toBe("4");
+			expect(r.data?.data).toEqual({ reason: "history_pruned", latest_id: 4 });
+		} finally {
+			timePruned.close();
+		}
+
 		for (const badCursor of ["abc", "99"]) {
-			const invalid = await openSse(`${second.url}/api/v1/events`, { "Last-Event-ID": badCursor });
+			const invalid = await openSse(`${third.url}/api/v1/events`, { "Last-Event-ID": badCursor });
 			try {
 				const r = await invalid.nextEvent();
 				expect(r.event).toBe("resync");
@@ -338,7 +385,7 @@ describe("airport HTTP server", () => {
 		expect(await proc.exited).toBe(0);
 	});
 
-	test("every unimplemented PR 2-5 stage-1 contract endpoint answers 501", async () => {
+	test("every unimplemented contract endpoint answers 501", async () => {
 		const home = mkHome();
 		const { url } = await startServer(home);
 		const routes: [string, string][] = [

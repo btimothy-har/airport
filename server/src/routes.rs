@@ -5,8 +5,9 @@ use crate::contract::{
 use crate::store::{Store, StoreError, now_ms};
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, Query, Request, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -28,6 +29,31 @@ pub struct AppState {
     pub shutdown_tx: watch::Sender<bool>,
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim();
+    if let Some(rest) = h.strip_prefix('[') {
+        return rest
+            .split_once(']')
+            .is_some_and(|(ip, tail)| ip == "::1" && (tail.is_empty() || tail.starts_with(':')));
+    }
+    let name = h.split(':').next().unwrap_or("");
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1"
+}
+
+async fn check_host(req: Request, next: Next) -> Response {
+    if let Some(host) = req.headers().get("host") {
+        let ok = host.to_str().is_ok_and(is_loopback_host);
+        if !ok {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "non-loopback Host header refused",
+            );
+        }
+    }
+    next.run(req).await
+}
+
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
@@ -35,6 +61,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/towers/{tower_id}", get(get_tower))
         .route("/api/v1/events", get(stream_events))
         .merge(crate::openapi::stub_routes())
+        .layer(middleware::from_fn(check_host))
         .with_state(state)
 }
 
@@ -63,8 +90,12 @@ async fn list_towers(State(state): State<AppState>) -> Response {
 
 async fn create_tower(
     State(state): State<AppState>,
-    Json(req): Json<CreateTowerRequest>,
+    payload: Result<Json<CreateTowerRequest>, JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
     match state.store.create_tower(req, &state.events_tx) {
         Ok(tower) => (StatusCode::CREATED, Json(tower)).into_response(),
         Err(e) => map_err(e),
@@ -94,9 +125,7 @@ fn matches_filter(
     tower_id: Option<&str>,
     scope: Option<&HashSet<String>>,
 ) -> bool {
-    if ev.event_type == EventType::Resync {
-        return true;
-    }
+    // Resync frames bypass matches_filter and are emitted directly.
     if let Some(tid) = tower_id
         && ev.tower_id.as_deref() != Some(tid)
     {
@@ -136,36 +165,55 @@ async fn stream_events(
     // Subscribe BEFORE reading replay rows so no event committed between replay and live is missed.
     let mut rx = state.events_tx.subscribe();
     let mut shutdown_rx = state.shutdown_tx.subscribe();
-    let last_id = headers.get("last-event-id").and_then(|v| v.to_str().ok());
+    let last_id = headers
+        .get("last-event-id")
+        .map(|v| v.to_str().unwrap_or(""));
     let plan = match state.store.read_replay(last_id) {
         Ok(plan) => plan,
         Err(e) => return map_err(e),
     };
-    let scope: Option<HashSet<String>> = query.scope.map(|s| {
-        s.split(',')
+    let scope: Option<HashSet<String>> = query.scope.and_then(|s| {
+        let set: HashSet<String> = s
+            .split(',')
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty())
-            .collect()
+            .collect();
+        (!set.is_empty()).then_some(set)
     });
     let tower_id = query.tower_id;
     let store = Arc::clone(&state.store);
     let (tx, mpsc_rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
+    async fn send_or_shutdown(
+        tx: &mpsc::Sender<Result<Event, Infallible>>,
+        shutdown_rx: &mut watch::Receiver<bool>,
+        frame: Event,
+    ) -> bool {
+        if *shutdown_rx.borrow() {
+            return false;
+        }
+        tokio::select! {
+            _ = shutdown_rx.changed() => false,
+            res = tx.send(Ok(frame)) => res.is_ok(),
+        }
+    }
+
     tokio::spawn(async move {
         let mut last_sent_id = plan.latest_id;
         if let Some(reason) = plan.resync {
-            if tx
-                .send(Ok(sse_frame(&resync_event(reason, plan.latest_id))))
-                .await
-                .is_err()
+            if !send_or_shutdown(
+                &tx,
+                &mut shutdown_rx,
+                sse_frame(&resync_event(reason, plan.latest_id)),
+            )
+            .await
             {
                 return;
             }
         } else {
             for ev in plan.rows {
-                last_sent_id = last_sent_id.max(ev.id);
                 if matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
-                    && tx.send(Ok(sse_frame(&ev))).await.is_err()
+                    && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                 {
                     return;
                 }
@@ -186,7 +234,7 @@ async fn stream_events(
                         }
                         last_sent_id = ev.id;
                         if matches_filter(&ev, tower_id.as_deref(), scope.as_ref())
-                            && tx.send(Ok(sse_frame(&ev))).await.is_err()
+                            && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
                         {
                             break;
                         }
@@ -194,7 +242,7 @@ async fn stream_events(
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let latest = store.latest_event_id().unwrap_or(last_sent_id);
                         last_sent_id = latest;
-                        if tx.send(Ok(sse_frame(&resync_event(ResyncReason::Lagged, latest)))).await.is_err() {
+                        if !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&resync_event(ResyncReason::Lagged, latest))).await {
                             break;
                         }
                     }

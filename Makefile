@@ -36,11 +36,11 @@ typecheck: image
 
 # Rust server checks, OpenAPI/TypeScript schema freshness, and HTTP behaviour tests run natively on the host/runner.
 server-check:
-	cargo fmt --manifest-path server/Cargo.toml --check
-	cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
-	cargo test --manifest-path server/Cargo.toml
-	cargo run --manifest-path server/Cargo.toml -- openapi | diff -u openapi.json -
+	cd server && cargo fmt --check
+	cd server && cargo clippy --all-targets -- -D warnings
+	cd server && cargo test
+	cd server && cargo run -- openapi | diff -u ../openapi.json -
 	bun install --cwd client --frozen-lockfile
 	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
-	cargo build --manifest-path server/Cargo.toml
+	cd server && cargo build
 	bun test tests/http
