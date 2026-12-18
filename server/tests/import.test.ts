@@ -608,14 +608,17 @@ describe("airport migrate CLI", () => {
 			expect(snapshotTree(fixture.liveDir, rootShm)).toEqual(before);
 			expect(prepare).toMatchObject({ exitCode: 0 });
 			expect(prepare.stderr).toContain("Finish or let go of flights and stop writers before copying");
+			expect(prepare.stderr).toContain("Do not use bare airport");
 			expect(prepare.stdout).not.toContain("\x1b");
 			const lines = prepare.stdout.split("\n");
 			expect(lines).toHaveLength(3);
 			const [copyPath, command, end] = lines;
-			expect(command).toStartWith("airport migrate ");
+			expect(command).toStartWith('"$SERVER_BIN" migrate ');
 			expect(end).toBe("");
-			const printed = Bun.spawnSync(["/bin/bash", "-c", `printf '%s\\0' ${copyPath}\nairport() { printf '%s\\0' "$@"; }\n${command}`], {
-				env: { DEST: fixture.destDir }, stdout: "pipe", stderr: "pipe",
+			const server = path.join(fixture.root, "built server");
+			fs.writeFileSync(server, "#!/bin/bash\nprintf '%s\\0' \"$@\"\n", { mode: 0o700 });
+			const printed = Bun.spawnSync(["/bin/bash", "-c", `printf '%s\\0' ${copyPath}\n${command}`], {
+				env: { DEST: fixture.destDir, SERVER_BIN: server }, stdout: "pipe", stderr: "pipe",
 			});
 			expect(printed.exitCode).toBe(0);
 			expect(printed.stdout.toString().split("\0")).toEqual([

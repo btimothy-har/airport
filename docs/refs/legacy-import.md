@@ -19,7 +19,7 @@ Before backing up either database, `bin/airport-migration-copy` warns on stderr 
 
 On failure the script names the failed step and does not print a success command. If it already created `$COPY` but did not finish, the partial directory has no `.airport-import-copy`, so `migrate` refuses it. Retry with a fresh, unused `$COPY` path.
 
-On success (exit 0), `bin/airport-migration-copy` prints the absolute physical copy path and a shell-quoted `airport migrate --from <copy> --to "$DEST/airport.db"` command on stdout. It runs neither migration nor a server. Run migration separately once `$DEST` exists (the importer still validates supported versions—`airport.db` version 3, `scratchpad.db` version 1, and JSON snapshot version 2—and record contents):
+On success (exit 0), `bin/airport-migration-copy` prints the absolute physical copy path and a shell-quoted `"$SERVER_BIN" migrate --from <copy> --to "$DEST/airport.db"` command. Do not use bare `airport` for migration; it may be the old installed program. The script runs neither migration nor a server. Run migration separately once `$DEST` exists (the importer still validates supported versions—`airport.db` version 3, `scratchpad.db` version 1, and JSON snapshot version 2—and record contents):
 
 ```sh
 mkdir -p "$DEST" || exit 1
