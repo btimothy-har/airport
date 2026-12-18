@@ -75,6 +75,28 @@ fn str_to_author_kind(s: &str) -> rusqlite::Result<MessageBoardAuthorKind> {
     }
 }
 
+pub(crate) fn unread_pilot_posts(
+    conn: &Connection,
+    tower_id: &str,
+    after: i64,
+) -> Result<Vec<MessageBoardPost>, StoreError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.id, p.topic_id, p.author_kind, p.author, p.text, p.mentions_json, p.at
+             FROM message_board_posts p
+             JOIN message_board_topics t ON t.id = p.topic_id
+             WHERE t.tower_id = ?1
+               AND p.author_kind = 'pilot'
+               AND p.id > ?2
+             ORDER BY p.id ASC",
+        )
+        .map_err(internal)?;
+    stmt.query_map(params![tower_id, after], row_to_post)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
+}
+
 fn is_valid_flight_id(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.is_empty() || bytes.len() > 24 || !bytes[0].is_ascii_lowercase() {
