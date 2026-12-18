@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { type AirportClient, AirportError, createClient, NotImplementedError } from "../index.ts";
-import { mkHome, recordFetch, startServer } from "./helpers.ts";
+import { cleanupTestServers, mkHome, recordFetch, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 describe("agents client", () => {
 	test("towers create, list, get, and 404/409 AirportError mapping work against the real server", async () => {

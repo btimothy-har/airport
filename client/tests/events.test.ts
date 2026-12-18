@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { ClientError, createClient, readUrlFile, type ResyncData, type ServerEvent } from "../index.ts";
-import { mintTokenFile, mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
+
+afterEach(cleanupTestServers);
 
 function makeQueue<T>() {
 	const items: T[] = [];
