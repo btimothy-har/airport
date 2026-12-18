@@ -165,12 +165,15 @@ impl Store {
         events_tx: &broadcast::Sender<ServerEvent>,
         f: impl FnOnce(&Transaction<'_>, StoreConfig, &mut Vec<ServerEvent>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let mut conn = self.conn.lock().map_err(internal)?;
-        let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
-        let mut events = Vec::new();
-        let res = f(&tx, self.cfg, &mut events)?;
-        tx.commit().map_err(internal)?;
+        let cfg = self.config();
+        let (res, events) = self.with_conn(|conn| {
+            let tx = conn.transaction().map_err(internal)?;
+            require_tower(&tx, tower_id)?;
+            let mut events = Vec::new();
+            let res = f(&tx, cfg, &mut events)?;
+            tx.commit().map_err(internal)?;
+            Ok((res, events))
+        })?;
         for ev in events {
             let _ = events_tx.send(ev);
         }
@@ -270,41 +273,42 @@ impl Store {
         tower_id: &str,
         channel_id: i64,
     ) -> Result<WorkspaceChannelView, StoreError> {
-        let conn = self.conn.lock().map_err(internal)?;
-        require_tower(&conn, tower_id)?;
-        let row = channel_rows(&conn, tower_id, Some(channel_id))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| StoreError::NotFound(format!("no channel {channel_id}")))?;
-        let messages = qvec(
-            &conn,
-            "SELECT id, channel_id, author_kind, text, at, seen
+        self.with_conn(|conn| {
+            require_tower(conn, tower_id)?;
+            let row = channel_rows(conn, tower_id, Some(channel_id))?
+                .into_iter()
+                .next()
+                .ok_or_else(|| StoreError::NotFound(format!("no channel {channel_id}")))?;
+            let messages = qvec(
+                conn,
+                "SELECT id, channel_id, author_kind, text, at, seen
              FROM workspace_messages WHERE channel_id = ?1 ORDER BY id ASC",
-            [channel_id],
-            |r| {
-                Ok(WorkspaceMessage {
-                    id: r.get(0)?,
-                    channel_id: r.get(1)?,
-                    author_kind: parse_author(&r.get::<_, String>(2)?),
-                    text: scrub_output(&r.get::<_, String>(3)?),
-                    at: r.get(4)?,
-                    ask: WorkspaceAsk::None,
-                    sent_now: false,
-                    seen: r.get::<_, i64>(5)? != 0,
-                    moved_from: None,
-                })
-            },
-        )?;
-        Ok(WorkspaceChannelView {
-            id: row.id,
-            tower_id: tower_id.to_string(),
-            subject: scrub_output(&row.subject),
-            ticket_id: row.ticket_id,
-            labels: Vec::new(),
-            waits: false,
-            archived: false,
-            messages,
-            moved: Vec::new(),
+                [channel_id],
+                |r| {
+                    Ok(WorkspaceMessage {
+                        id: r.get(0)?,
+                        channel_id: r.get(1)?,
+                        author_kind: parse_author(&r.get::<_, String>(2)?),
+                        text: scrub_output(&r.get::<_, String>(3)?),
+                        at: r.get(4)?,
+                        ask: WorkspaceAsk::None,
+                        sent_now: false,
+                        seen: r.get::<_, i64>(5)? != 0,
+                        moved_from: None,
+                    })
+                },
+            )?;
+            Ok(WorkspaceChannelView {
+                id: row.id,
+                tower_id: tower_id.to_string(),
+                subject: scrub_output(&row.subject),
+                ticket_id: row.ticket_id,
+                labels: Vec::new(),
+                waits: false,
+                archived: false,
+                messages,
+                moved: Vec::new(),
+            })
         })
     }
 
@@ -316,73 +320,74 @@ impl Store {
         let needle = word
             .map(|w| validate_word(w).map_err(StoreError::BadRequest))
             .transpose()?;
-        let conn = self.conn.lock().map_err(internal)?;
-        require_tower(&conn, tower_id)?;
+        self.with_conn(|conn| {
+            require_tower(conn, tower_id)?;
 
-        let holding: Option<HashSet<i64>> = needle
-            .as_deref()
-            .map(|w| {
-                qvec(
-                    &conn,
-                    "SELECT id FROM workspace_channels c WHERE c.tower_id = ?1
+            let holding: Option<HashSet<i64>> = needle
+                .as_deref()
+                .map(|w| {
+                    qvec(
+                        conn,
+                        "SELECT id FROM workspace_channels c WHERE c.tower_id = ?1
                        AND (instr(lower(c.subject), lower(?2)) > 0
                             OR EXISTS (SELECT 1 FROM workspace_messages m
                                        WHERE m.channel_id = c.id
                                          AND instr(lower(m.text), lower(?2)) > 0))",
-                    params![tower_id, w],
-                    |r| r.get::<_, i64>(0),
-                )
-                .map(|v| v.into_iter().collect())
-            })
-            .transpose()?;
+                        params![tower_id, w],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .map(|v| v.into_iter().collect())
+                })
+                .transpose()?;
 
-        let mut lasts: HashMap<i64, WorkspaceLastMessage> = qvec(
-            &conn,
-            "SELECT m.id, m.author_kind, m.text, m.at FROM workspace_messages m
+            let mut lasts: HashMap<i64, WorkspaceLastMessage> = qvec(
+                conn,
+                "SELECT m.id, m.author_kind, m.text, m.at FROM workspace_messages m
              JOIN workspace_channels c ON c.id = m.channel_id
              WHERE c.tower_id = ?1
                AND m.id = (SELECT MAX(id) FROM workspace_messages l WHERE l.channel_id = c.id)",
-            [tower_id],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    WorkspaceLastMessage {
-                        author_kind: parse_author(&r.get::<_, String>(1)?),
-                        text: scrub_output(&r.get::<_, String>(2)?),
-                        at: r.get(3)?,
-                    },
-                ))
-            },
-        )?
-        .into_iter()
-        .collect();
-
-        let mut rows: Vec<ChannelRow> = channel_rows(&conn, tower_id, None)?
+                [tower_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        WorkspaceLastMessage {
+                            author_kind: parse_author(&r.get::<_, String>(1)?),
+                            text: scrub_output(&r.get::<_, String>(2)?),
+                            at: r.get(3)?,
+                        },
+                    ))
+                },
+            )?
             .into_iter()
-            .filter(|r| holding.as_ref().is_none_or(|s| s.contains(&r.id)))
             .collect();
-        rows.sort_by_key(|a| std::cmp::Reverse(a.newest));
 
-        rows.into_iter()
-            .map(|r| {
-                let last_message = lasts
-                    .remove(&r.newest)
-                    .ok_or_else(|| StoreError::Internal("channel missing newest message".into()))?;
-                Ok(WorkspaceChannelSummary {
-                    id: r.id,
-                    tower_id: tower_id.to_string(),
-                    subject: scrub_output(&r.subject),
-                    ticket_id: r.ticket_id,
-                    labels: Vec::new(),
-                    count: r.count,
-                    last_message,
-                    waits: false,
-                    unread_for_human: r.unread_for_human,
-                    unread_for_controller: r.unread_for_controller,
-                    archived: false,
+            let mut rows: Vec<ChannelRow> = channel_rows(conn, tower_id, None)?
+                .into_iter()
+                .filter(|r| holding.as_ref().is_none_or(|s| s.contains(&r.id)))
+                .collect();
+            rows.sort_by_key(|a| std::cmp::Reverse(a.newest));
+
+            rows.into_iter()
+                .map(|r| {
+                    let last_message = lasts.remove(&r.newest).ok_or_else(|| {
+                        StoreError::Internal("channel missing newest message".into())
+                    })?;
+                    Ok(WorkspaceChannelSummary {
+                        id: r.id,
+                        tower_id: tower_id.to_string(),
+                        subject: scrub_output(&r.subject),
+                        ticket_id: r.ticket_id,
+                        labels: Vec::new(),
+                        count: r.count,
+                        last_message,
+                        waits: false,
+                        unread_for_human: r.unread_for_human,
+                        unread_for_controller: r.unread_for_controller,
+                        archived: false,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
     }
 
     pub fn workspace_mark_seen(
@@ -429,33 +434,34 @@ impl Store {
         tower_id: &str,
         caller: WorkspaceAuthor,
     ) -> Result<WorkspaceUnreadResponse, StoreError> {
-        let conn = self.conn.lock().map_err(internal)?;
-        require_tower(&conn, tower_id)?;
-        let items = qvec(
-            &conn,
-            "SELECT m.id, m.channel_id, m.at, m.sent_now FROM workspace_messages m
+        self.with_conn(|conn| {
+            require_tower(conn, tower_id)?;
+            let items = qvec(
+                conn,
+                "SELECT m.id, m.channel_id, m.at, m.sent_now FROM workspace_messages m
              JOIN workspace_channels c ON c.id = m.channel_id
              WHERE c.tower_id = ?1 AND m.author_kind <> ?2 AND m.seen = 0 ORDER BY m.id ASC",
-            params![tower_id, author_str(caller)],
-            |r| {
-                Ok(WorkspaceUnseenItem {
-                    id: r.get(0)?,
-                    channel_id: r.get(1)?,
-                    at: r.get(2)?,
-                    sent_now: r.get::<_, i64>(3)? != 0,
-                })
-            },
-        )?;
-        let unread_channels = items
-            .iter()
-            .map(|i| i.channel_id)
-            .collect::<HashSet<_>>()
-            .len() as i64;
-        Ok(WorkspaceUnreadResponse {
-            unread_messages: items.len() as i64,
-            unread_channels,
-            waiting_channels: 0,
-            items,
+                params![tower_id, author_str(caller)],
+                |r| {
+                    Ok(WorkspaceUnseenItem {
+                        id: r.get(0)?,
+                        channel_id: r.get(1)?,
+                        at: r.get(2)?,
+                        sent_now: r.get::<_, i64>(3)? != 0,
+                    })
+                },
+            )?;
+            let unread_channels = items
+                .iter()
+                .map(|i| i.channel_id)
+                .collect::<HashSet<_>>()
+                .len() as i64;
+            Ok(WorkspaceUnreadResponse {
+                unread_messages: items.len() as i64,
+                unread_channels,
+                waiting_channels: 0,
+                items,
+            })
         })
     }
 }
