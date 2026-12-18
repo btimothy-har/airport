@@ -52,8 +52,8 @@ function archiveSummary(kind: "empty" | "normal") {
 		towers_with_flights: [],
 		dropped_cursors: [],
 		dropped_unknown_keys: [],
-		adjusted_watches: [],
-		skipped_watches: [],
+		adjusted_watches: [{ tower_id: "east", from_seconds: 100000, to_seconds: 86400 }],
+		skipped_watches: [{ tower_id: "ghost", watch_seconds: 60 }],
 		unowned_plans: [{ id: 2, omp_session_id: "sess-ended" }],
 	};
 }
@@ -164,7 +164,6 @@ describe("airport migrate CLI", () => {
 
 		const result = migrate();
 		expect(result).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("empty") });
-		expect(parseArchiveSummary(result.stdout)).toEqual(archiveSummary("empty"));
 		expect(fs.readdirSync(destDir).sort()).toEqual(["airport.db"]);
 		expect(snapshotTree(unusedHome)).toEqual([]);
 
@@ -179,7 +178,6 @@ describe("airport migrate CLI", () => {
 		const result = runMigrate(["--to", targetDb, "--from", copyDir], env);
 
 		expect(result).toEqual({ exitCode: 0, stderr: "", stdout: proofReport("normal") });
-		expect(parseArchiveSummary(result.stdout)).toEqual(archiveSummary("normal"));
 		using db = new Database(targetDb, { readonly: true });
 		expect(db.query(`SELECT id, place_key, place_path, repo_label, label, folder, space_folder, reports_enabled, created_at
 			FROM towers ORDER BY id`).values()).toEqual([
@@ -193,7 +191,7 @@ describe("airport migrate CLI", () => {
 				{ terminal: "seat1", tab: "tab1", since: 70, launched: 80 }, "seat1"],
 		]);
 		expect(db.query("SELECT tower_id, watch_seconds, log_cursor FROM controller_state ORDER BY tower_id").values()).toEqual([
-			["east", 0, 15], ["west", 45, 15],
+			["east", 86400, 15], ["west", 45, 15],
 		]);
 
 		expect(db.query(`SELECT id, place_key, place_label, title, body, state, rank, filed_by, parent, created_at, updated_at
@@ -309,6 +307,9 @@ describe("airport migrate CLI", () => {
 	});
 
 	test("documented sqlite3 WAL backup commands prepare a DELETE-mode copy whose WAL-only rows migrate", () => {
+		if (!Bun.which("sqlite3")) {
+			throw new Error("sqlite3 CLI is required on PATH to run the WAL backup migration test");
+		}
 		const fixture = walLiveFixture();
 		try {
 			for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {

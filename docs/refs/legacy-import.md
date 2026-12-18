@@ -33,6 +33,8 @@ printf 'airport-import-copy-v1\n' > "$COPY/.airport-import-copy"
 
 The destination filename must not exist, even as a dangling link. Migration publishes a complete database only after the count and maximum-ID comparisons, integrity check, and foreign-key check pass. It does not bootstrap credentials or start the server. Keep the copy and the proof output for verification. The proof lists operational state intentionally left behind, including inbox threads, deliveries, and live flights and sessions.
 
+The proof ends with an `archive summary:` line containing compact JSON that counts imported towers, watches, scratchpad entries, and plans, identifies plans imported without a tower, records clamped watch durations and skipped watch settings, and accounts for other omissions by listing skipped plans, towers whose legacy flights were omitted, dropped cursors, and dropped unknown snapshot keys.
+
 If the command lists claimed tickets, it wrote nothing: resolve **all** listed claims in the old airport, quiesce its writers again, and take a fresh backup. There is no override.
 
 ### Staging cleanup

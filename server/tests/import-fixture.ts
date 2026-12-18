@@ -100,8 +100,9 @@ function writeNormal(liveDir: string, tickets: Tickets, scratchpad: Scratchpad):
 	writeTower(liveDir, "east");
 	fs.writeFileSync(path.join(liveDir, "reports"), "");
 	fs.writeFileSync(path.join(liveDir, "spaces", "east", "no-reports"), "");
-	tickets.setWatch("east", 0);
+	tickets.setWatch("east", 100000);
 	tickets.setWatch("west", 45);
+	tickets.setWatch("ghost", 60);
 
 	fileTicket(tickets, "west", "Parent work", "Top body", 100);
 	tickets.label(1, ["spare"], 105);

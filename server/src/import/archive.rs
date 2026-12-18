@@ -128,15 +128,6 @@ impl LegacyTower {
 
 pub(super) fn towers(copy_root: &Path) -> Result<Vec<LegacyTower>, String> {
     let spaces = copy_root.join("spaces");
-    let spaces_ft = fs::symlink_metadata(&spaces)
-        .map_err(|e| format!("unprepared copy: spaces: {e}"))?
-        .file_type();
-    if spaces_ft.is_symlink() {
-        return Err("unsafe copy: symlink under spaces".to_owned());
-    }
-    if !spaces_ft.is_dir() {
-        return Err("unsafe copy: spaces must be a non-symlink directory".to_owned());
-    }
 
     let root_on = marker_exists(copy_root, "reports", "reports")?;
     let root_off = marker_exists(copy_root, "no-reports", "no-reports")?;

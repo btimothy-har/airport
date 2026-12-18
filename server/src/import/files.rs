@@ -17,7 +17,7 @@ fn quote_path(path: &Path) -> String {
 pub(super) struct Inputs {
     pub legacy: Connection,
     pub scratch: Connection,
-    pub towers: PathBuf,
+    pub copy_root: PathBuf,
     pub target: PathBuf,
 }
 
@@ -89,8 +89,8 @@ pub(super) fn admit(
         return Err("unprepared copy: .airport-import-copy has the wrong contents".into());
     }
 
-    let towers = copy.join("spaces");
-    if !fs::symlink_metadata(&towers)
+    let spaces = copy.join("spaces");
+    if !fs::symlink_metadata(&spaces)
         .map_err(|e| format!("unprepared copy: spaces: {e}"))?
         .is_dir()
     {
@@ -113,7 +113,7 @@ pub(super) fn admit(
     Ok(Inputs {
         legacy: open_backup(&copy, "airport.db", 3)?,
         scratch: open_backup(&copy, "scratchpad.db", 1)?,
-        towers,
+        copy_root: copy,
         target,
     })
 }
@@ -290,14 +290,11 @@ impl Staging {
         })?;
 
         let mut warnings = Vec::new();
-        let staging_dir = self.directory.clone();
-        if let Err(e) = self.cleanup() {
-            let dir = staging_dir
-                .as_deref()
-                .map(quote_path)
-                .unwrap_or_else(|| quote_path(parent_or_dot(&self.database)));
+        let staging_dir = self.directory.take().expect("staging directory present");
+        if let Err(e) = existing(fs::remove_dir_all(&staging_dir)) {
             warnings.push(format!(
-                "destination published; could not remove private staging {dir}: {e}; safe to remove only after confirming no importer is running, and never open its database in SQLite"
+                "destination published; could not remove private staging {}: {e}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
+                quote_path(&staging_dir)
             ));
         }
         let target_dir = parent_or_dot(target);
@@ -306,7 +303,19 @@ impl Staging {
                 "destination published; could not sync destination directory: {e}"
             ));
         }
-        report_leftover_staging(target_dir, staging_dir.as_deref(), &mut warnings);
+        match leftover_staging_dirs(target_dir, &staging_dir) {
+            Ok(leftovers) => {
+                for path in leftovers {
+                    warnings.push(format!(
+                        "leftover staging directory beside destination: {}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
+                        quote_path(&path)
+                    ));
+                }
+            }
+            Err(e) => warnings.push(format!(
+                "destination published; could not inspect destination directory for leftover staging directories: {e}"
+            )),
+        }
         Ok(warnings)
     }
 
@@ -318,28 +327,11 @@ impl Staging {
     }
 }
 
-fn report_leftover_staging(target_dir: &Path, own_dir: Option<&Path>, warnings: &mut Vec<String>) {
-    let entries = match fs::read_dir(target_dir) {
-        Ok(entries) => entries,
-        Err(e) => {
-            warnings.push(format!(
-                "destination published; could not inspect destination directory for leftover staging directories: {e}"
-            ));
-            return;
-        }
-    };
-    let own_name = own_dir.and_then(Path::file_name);
+fn leftover_staging_dirs(target_dir: &Path, own_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let own_name = own_dir.file_name();
     let mut leftovers = Vec::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                warnings.push(format!(
-                    "destination published; could not inspect destination directory for leftover staging directories: {e}"
-                ));
-                return;
-            }
-        };
+    for entry in fs::read_dir(target_dir)? {
+        let entry = entry?;
         let name = entry.file_name();
         if own_name == Some(name.as_os_str())
             || !name
@@ -353,12 +345,7 @@ fn report_leftover_staging(target_dir: &Path, own_dir: Option<&Path>, warnings: 
         }
     }
     leftovers.sort();
-    for path in leftovers {
-        warnings.push(format!(
-            "leftover staging directory beside destination: {}; safe to remove only after confirming no importer is running, and never open its database in SQLite",
-            quote_path(&path)
-        ));
-    }
+    Ok(leftovers)
 }
 
 impl Drop for Staging {
@@ -425,7 +412,7 @@ mod tests {
         let before = fs::read(f.copy.join("airport.db")).unwrap();
         let inputs = f.admit().unwrap();
 
-        assert_eq!(inputs.towers, f.copy.join("spaces"));
+        assert_eq!(inputs.copy_root, f.copy);
         assert_eq!(inputs.target, f.target);
         for conn in [&inputs.legacy, &inputs.scratch] {
             assert!(conn.is_readonly(rusqlite::DatabaseName::Main).unwrap());
