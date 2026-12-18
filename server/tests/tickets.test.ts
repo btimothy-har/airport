@@ -4,7 +4,9 @@ import {
 	api,
 	bearer,
 	createTicketHarness,
+	mintToken,
 	mkTicket,
+	mkTower,
 	postUpdate,
 } from "./tickets-fixture.ts";
 
@@ -18,7 +20,7 @@ type TicketCreatedEventData = components["schemas"]["TicketCreatedEventData"];
 type TicketView = components["schemas"]["TicketView"];
 type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
 
-const { setupWorld, cleanup } = createTicketHarness("airport-tickets-");
+const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-");
 afterEach(cleanup);
 
 async function openSse(url: string, tok: string) {

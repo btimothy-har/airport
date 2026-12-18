@@ -71,6 +71,34 @@ const firstUpdateId = async (url: string, tok: string, ticketId: number) =>
 	(await api<TicketView>(url, `/api/v1/tickets/${ticketId}`, "GET", bearer(tok))).body.updates[0]!.id;
 
 describe("controller news and scrub context HTTP behaviour", () => {
+	test("controllers of prefix-sharing towers hear only their own pilot's done update", async () => {
+		const { url, humanToken } = await startServer();
+		const holders: { tower: string; controller: string; pilot: string; ticketId: number }[] = [];
+		for (const tower of ["a", "ab"]) {
+			await mkTower(url, humanToken, tower, "demo");
+			const controller = await mintToken(url, humanToken, { role: "controller", tower_id: tower, terminal_key: "c" });
+			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id: tower, flight_id: "f1", terminal_key: "p" });
+			const ticket = await mkTicket(url, controller, { place_key: "demo", place_label: "Demo" });
+			expect((await postUpdate(url, controller, ticket.id, { state: "ready", text: "Ready" })).status).toBe(201);
+			expect((await postUpdate(url, pilot, ticket.id, { state: "claimed", text: "Claimed" })).status).toBe(201);
+			holders.push({ tower, controller, pilot, ticketId: ticket.id });
+		}
+		for (const { tower, controller } of holders) {
+			expect((await getNews(url, controller, tower)).body.updates).toEqual([]);
+		}
+		const reports: { tower: string; controller: string; updateId: number }[] = [];
+		for (const { tower, controller, pilot, ticketId } of holders) {
+			const done = await postUpdate(url, pilot, ticketId, { state: "done", text: "Finished" });
+			expect(done.status).toBe(201);
+			reports.push({ tower, controller, updateId: done.body.update.id });
+		}
+		for (const { tower, controller, updateId } of reports) {
+			const news = await getNews(url, controller, tower);
+			expect(news.status).toBe(200);
+			expect(news.body.updates.map(update => update.id)).toEqual([updateId]);
+		}
+	});
+
 	test("news includes own pilot reports and filings, eligible foreign filings, and gone-workspace releases on open tickets", async () => {
 		const w = await setupWorld();
 		await mkTower(w.url, w.humanToken, "t1b", "repo-t1");
