@@ -8,14 +8,13 @@ import type { AppSpace } from "./types.ts";
 
 // omp takes a while to start after the launch line is typed; a shell seen sooner is not a lost controller.
 const RELAUNCH_AFTER_MS = 60_000;
-export const INBOX_MOD = "airport-inbox";
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|ksh)$/;
 
 function saveController(p: Paths, base: Tower, controller: Controller): void {
 	update(p, current => ({ ...(current ?? base), controller }));
 }
 
-/** Opens the tower tab without showing it, records its terminal as the controller, and only then moves the tab first (a failed move must not lead to a second tab); its shell and inbox panes follow. */
+/** Opens the tower tab without showing it, records its terminal as the controller, and only then moves the tab first (a failed move must not lead to a second tab); its shell pane follows. */
 async function openController(ctx: Context, p: Paths, base: Tower): Promise<void> {
 	writeRole(ctx, p, base);
 	const argv = controllerArgv(ctx.install, ctx.home, base.space, p, base.folder === real(ctx.userHome));
@@ -23,11 +22,11 @@ async function openController(ctx: Context, p: Paths, base: Tower): Promise<void
 	const now = ctx.now();
 	const controller: Controller = { terminal: made.terminal, tab: made.tab, since: now, launched: now };
 	saveController(p, base, controller);
-	// The launch is recorded, so the marker has done its work: removed before the splits, a failure of one leaves none behind.
+	// The launch is recorded, so the marker has done its work: removed before the split, so a failed split leaves none behind.
 	fs.rmSync(path.join(p.dir, "taken-from"), { force: true });
 	await appJson(ctx.run, ["do", "tab.move", JSON.stringify({ id: made.tab, index: 1 })]);
 	const space = await freshSpace(ctx, base.space);
-	await ensureTowerPanes(ctx, p, base, controller, space, { shell: "always", focus: "none" });
+	await ensureTowerPanes(ctx, controller, space);
 }
 
 export async function freshSpace(ctx: Context, id: string): Promise<AppSpace> {
@@ -47,32 +46,12 @@ export function towerTab(space: AppSpace, controller: Controller): { tab: AppSpa
 }
 
 /**
- * Makes what is missing of a tower tab's panes, never touching the controller's: a shell below it when none is beside it, then the inbox pane to its right when
- * the stored one is gone (a `pane.focus` finds it out; Herdr lists no mod pane). Panes there are left as they are, so a person's sizes survive.
+ * Makes what is missing of a tower tab's panes, never touching the controller's: a shell below it when none is beside it.
+ * Panes there are left as they are, so a person's sizes survive.
  */
-export async function ensureTowerPanes(ctx: Context, p: Paths, tower: Tower, controller: Controller, space: AppSpace, opts: { shell: "always" | "if-no-inbox"; focus: "none" | "controller" | "inbox" }): Promise<void> {
+export async function ensureTowerPanes(ctx: Context, controller: Controller, space: AppSpace): Promise<void> {
 	const { tab, pane: controllerPane } = towerTab(space, controller);
-	const focus = (pane: string): Promise<unknown> => appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);
-	let inboxPane = controller.inboxPane;
-	let focused = false;
-	if (inboxPane) {
-		try {
-			await focus(inboxPane);
-			focused = true;
-		} catch (error) {
-			if (!(error instanceof AirportError) || error.kind !== "no such pane") throw error;
-			inboxPane = undefined;
-		}
-	}
-	const needShell = opts.shell === "always" || (opts.shell === "if-no-inbox" && !inboxPane);
-	if (needShell && !tab.terminals.some(entry => entry.terminal !== controller.terminal)) await appJson(ctx.run, ["do", "pane.split", JSON.stringify({ direction: "down", pane: controllerPane })]);
-	if (!inboxPane) {
-		const made = await appJson<{ pane: string }>(ctx.run, ["do", "pane.split", JSON.stringify({ direction: "right", pane: controllerPane, mod: INBOX_MOD, props: { space: space.id, tower: true, controller: controller.terminal } })]);
-		inboxPane = made.pane;
-		saveController(p, tower, { ...controller, inboxPane });
-	}
-	if (opts.focus === "inbox" && !focused) await focus(inboxPane);
-	if (opts.focus === "controller") await focus(controllerPane);
+	if (!tab.terminals.some(entry => entry.terminal !== controller.terminal)) await appJson(ctx.run, ["do", "pane.split", JSON.stringify({ direction: "down", pane: controllerPane })]);
 }
 
 /**
@@ -116,15 +95,13 @@ export async function ensureController(ctx: Context, space: AppSpace, restore: b
 		}
 		writeRole(ctx, p, base);
 		const now = ctx.now();
-		// A store of the same tab keeps its inbox pane; one of another tab names a pane that is gone with it.
-		const inboxPane = store?.controller?.tab === found.tab.id ? store.controller.inboxPane : undefined;
-		saveController(p, base, { terminal: found.terminal, tab: found.tab.id, since: now, launched: now, inboxPane });
+		saveController(p, base, { terminal: found.terminal, tab: found.tab.id, since: now, launched: now });
 		return "kept";
 	}
 	if (!restore) return "kept";
 	const tab = space.tabs[index];
 	// Herdr's tab id can change under a stored controller (a tab closed and made again by hand); the tab holding its terminal is the tower's.
-	const current = tab.id === controller.tab ? controller : { ...controller, tab: tab.id, inboxPane: undefined };
+	const current = tab.id === controller.tab ? controller : { ...controller, tab: tab.id };
 	if (current !== controller) saveController(p, store, current);
 	if (index > 0) await appJson(ctx.run, ["do", "tab.move", JSON.stringify({ id: current.tab, index: 1 })]);
 	const info = await hcJson<{ status: unknown; pid?: number; foreground?: { name?: string; pid?: number } }>(ctx.run, ["get", controller.terminal, "--json"]);

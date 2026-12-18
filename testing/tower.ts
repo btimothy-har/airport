@@ -5,13 +5,7 @@ import { openScratchpad, SCRATCHPAD_FILE } from "../core/store/scratchpad.ts";
 import { type AppSpace, type Interactive } from "../program/tower/types.ts";
 import { appJson } from "../core/host/run.ts";
 import { AirportError, paths, stores, update } from "../core/store/store.ts";
-import { type Fixture, fixture, type PaneNode, ticketsOf } from "./world.ts";
-
-/** The pane of the mod in a tab's split tree, when it holds one. */
-export const modPaneOf = (f: Fixture, tab: string): string | undefined => {
-	const find = (node: PaneNode): string | undefined => (node.kind === "mod" ? node.pane : node.kind === "terminal" ? undefined : (find(node.children[0]) ?? find(node.children[1])));
-	return find(f.world.treeOf(tab)!);
-};
+import { type Fixture, fixture, ticketsOf } from "./world.ts";
 
 /** The lock a tick, `open tower` and `choose` take. */
 export const lockOf = (f: Fixture): string => path.join(f.state, "tick.lock");

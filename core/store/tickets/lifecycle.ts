@@ -1,4 +1,4 @@
-import { labelNames, ticketRefusal } from "./labels.ts";
+import { labelNames } from "./labels.ts";
 import { MAX_BODY_LENGTH, MAX_TITLE_LENGTH, NOTE_BODY_ERROR, trimmed } from "./limits.ts";
 import { flightPart, isControllerName } from "./names.ts";
 import { type Shared, type StoredTicket, TICKET_COLUMNS, toTicket } from "./shared.ts";
@@ -40,7 +40,7 @@ export function lifecycleOps({ db, write, ticket, waitsFor, setWaits, setLabels,
 				throw new TicketError(`a ticket needs a title of one line, 1 to ${MAX_TITLE_LENGTH} characters`);
 			}
 			const text = trimmed(body, `a ticket needs a text of 1 to ${MAX_BODY_LENGTH} characters`);
-			const names = labelNames(labels, "ticket", ticketRefusal);
+			const names = labelNames(labels);
 			return write(() => {
 				let newParent: number | null = null;
 				if (parent !== undefined) {

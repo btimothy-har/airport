@@ -1,9 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { inboxCommand } from "../inbox/commands.ts";
 import { boardJson, pageJson } from "../board/board.ts";
-import { END_ITS_OMP } from "../tower/controller-command.ts";
 import { choose, open } from "../tower/open.ts";
 import { sessionsOnOldFiles } from "../tower/old-files.ts";
 import { tick } from "../tower/tick.ts";
@@ -100,22 +98,22 @@ export async function main(
 				build = { version: "dev", commit: (head.code === 0 && head.stdout.trim()) || "unknown" };
 			}
 			const bin = io.env.XDG_BIN_HOME || path.join(io.env.HOME || io.userHome, ".local", "bin");
-			// The board's and the inbox's scripts of an earlier install: an open tab keeps running its script after the install replaces it.
-			const earlier = ["airport-tickets", "airport-inbox"].some(mod => fs.existsSync(path.join(home, "mods", mod, "main.js")));
+			// The board's script of an earlier install: an open tab keeps running its script after the install replaces it.
+			const earlier = fs.existsSync(path.join(home, "mods", "airport-tickets", "main.js"));
 			const { written, notes, keys } = await install(home, io.install, { ...runner, which: name => Bun.which(name), build, bin }, io.run, io.env);
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
 			for (const note of notes) io.out(note);
 			for (const line of keys) io.out(line);
 			const app: Run = (cmd, options) => io.run(cmd, { ...options, env: { ...options?.env, HERDR_APP_HOME: home } });
-			// An open board or inbox pane cannot be listed: its line goes with the restart lines, or alone when the install replaced an earlier one's files and names no session.
-			const reopen = "Close and reopen an open ticket board or inbox pane: it keeps the earlier version's script.";
+			// An open board cannot be listed: its line goes with the restart lines, or alone when the install replaced an earlier one's files and names no session.
+			const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
 			try {
 				const old = await sessionsOnOldFiles({ ...ctx, run: app, install: path.join(home, "airport") });
-				if (old.length > 0) io.out(["Running the files they started with (type /restart in each controller when its input box is empty, unless its command has no inbox extension, which marks it to be ended instead; end each flight's omp and start the flight again with `airport start <id>`):", ...old.map(name => `- ${name}`), reopen].join("\n"));
+				if (old.length > 0) io.out(["Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):", ...old.map(name => `- ${name}`), reopen].join("\n"));
 				else if (earlier) io.out(reopen);
 			} catch (error) {
 				if (!(error instanceof AirportError)) throw error;
-				io.out(`Could not list the live sessions (${error.message}): type /restart in each controller when its input box is empty, unless its command has no inbox extension: ${END_ITS_OMP}; end each flight's omp and start the flight again with \`airport start <id>\``);
+				io.out(`Could not list the live sessions (${error.message}): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with \`airport start <id>\``);
 				io.out(reopen);
 			}
 		} else if (command === "upgrade") {
@@ -145,8 +143,6 @@ export async function main(
 		} else if (command === "scratchpad") {
 			refuseAsAgent(ctx, "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own");
 			io.out(await showScratchpad(ctx, optionOf(argv, "--space", 1), argv.includes("--struck"), io.columns));
-		} else if (command === "inbox") {
-			io.out(inboxCommand(ctx, argv.slice(1)));
 		} else if (FLIGHT_COMMANDS.includes(command)) {
 			refuseFromFlight(command, ctx);
 			// A guard against mistakes and against a subagent's shell, not a barrier: it rests on OMPCODE, which a session can unset.
@@ -177,7 +173,7 @@ export async function main(
 			}
 			io.out(await runOp(command, args, ctx));
 		} else {
-			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | inbox list <space id> [--archived] | inbox thread <space id> <thread> [--seen] | inbox write <space id> --text <text> [--thread <id> | --subject <text>] [--send-now] | inbox move <space id> <message> --subject <text> | inbox set <space id> <thread> [--labels a,b] [--archive <message> | --unarchive] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|inbox|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version");
+			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> | upgrade [<version>] [--force] | park | version");
 			return 1;
 		}
 		return 0;

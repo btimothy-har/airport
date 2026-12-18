@@ -223,13 +223,12 @@ describe("install", () => {
 		const { written } = await install(home, SOURCE, tools(), run, { AIRPORT_HOME: state, HC_SESSION: "tbx" });
 
 		const installed = [
-			"mods/airport/main.js", "mods/airport/mod.json", "mods/airport-tickets/main.js", "mods/airport-tickets/mod.json", "mods/airport-inbox/main.js", "mods/airport-inbox/list.js", "mods/airport-inbox/thread.js", "mods/airport-inbox/mod.json",
-			...["text.ts", "links.ts", "inbox-show.ts"].map(name => `airport/core/format/${name}`),
+			"mods/airport/main.js", "mods/airport/mod.json", "mods/airport-tickets/main.js", "mods/airport-tickets/mod.json",
+			...["text.ts", "links.ts"].map(name => `airport/core/format/${name}`),
 			...["build.ts", "places.ts", "run.ts", "templates.ts"].map(name => `airport/core/host/${name}`),
 			...["store.ts", "sqlite.ts", "scratchpad.ts", "deliveries.ts", "plans.ts", "plan-store.ts"].map(name => `airport/core/store/${name}`),
-			...["store.ts"].map(name => `airport/core/store/inbox/${name}`),
 			...["entries.ts", "grouping.ts", "labels.ts", "lifecycle.ts", "limits.ts", "names.ts", "news.ts", "open.ts", "reading.ts", "schema.ts", "session-rows.ts", "shared.ts", "types.ts"].map(name => `airport/core/store/tickets/${name}`),
-			...["scratchpad-show.ts", "controller.yml", "extension.ts", "hear.ts", "register.ts", "look.ts", "updates.ts", "flight-tool.ts", "flightplan-tool.ts", "scratchpad-tool.ts", "scratchpad-command.ts"].map(name => `airport/omp-session/controller/${name}`),
+			...["scratchpad-show.ts", "controller.yml", "register.ts", "look.ts", "updates.ts", "flight-tool.ts", "flightplan-tool.ts", "scratchpad-tool.ts", "scratchpad-command.ts"].map(name => `airport/omp-session/controller/${name}`),
 			...["flight.yml", "index.ts", "util.ts", "plan-view.ts", "plan-view-model.ts", "commits.ts", "kinds.ts", "checker.ts", "tool.ts", "register.ts", "mailbox.ts"].map(name => `airport/omp-session/flight/${name}`),
 			...["research.yaml", "design.yaml", "spec.yaml", "build.yaml", "spec-build.yaml", "review.yaml"].map(name => `airport/omp-session/flight/kinds/${name}`),
 			...["publish.ts", "reporter.ts", "reporter.md", "reporter.yml"].map(name => `airport/omp-session/reporter/${name}`),
@@ -237,7 +236,6 @@ describe("install", () => {
 			...["board.ts"].map(name => `airport/program/board/${name}`),
 			...["cli.ts"].map(name => `airport/program/cli/${name}`),
 			...["close-flight.ts", "copies.ts", "flight-state.ts", "flightplan.ts", "guards.ts", "launch.ts", "messages.ts", "new-flight.ts", "ops.ts", "sessions.ts", "start-flight.ts", "status.ts", "ticket-views.ts"].map(name => `airport/program/flights/${name}`),
-			...["commands.ts"].map(name => `airport/program/inbox/${name}`),
 			...["extras.ts", "install.ts", "keys.ts", "upgrade.ts"].map(name => `airport/program/install/${name}`),
 			...["choosers.ts", "controller-command.ts", "earlier-flights.ts", "give-tower.ts", "old-files.ts", "open.ts", "park.ts", "take-up.ts", "tick-lock.ts", "tick.ts", "tower-tab.ts", "types.ts", "controller.sh"].map(name => `airport/program/tower/${name}`),
 			...["devils-advocate.md", "flight-reviewer.md", "flight-validator.md"].map(name => `airport/prompts/agents/${name}`),
@@ -254,7 +252,7 @@ describe("install", () => {
 			...["CONTROLLER_TEMPLATE.md", "FLIGHT_TEMPLATE.md"].map(name => `airport/prompts/templates/${name}`),
 		];
 		for (const file of installed) {
-			const mod = file.startsWith("mods/airport/") ? "herdr-views/keeper" : file.startsWith("mods/airport-tickets/") ? "herdr-views/board" : file.startsWith("mods/airport-inbox/") ? "herdr-views/inbox" : undefined;
+			const mod = file.startsWith("mods/airport/") ? "herdr-views/keeper" : file.startsWith("mods/airport-tickets/") ? "herdr-views/board" : undefined;
 			const from = mod ? path.join(SOURCE, mod, path.basename(file)) : path.join(SOURCE, file.slice("airport/".length));
 			expect(fs.readFileSync(path.join(home, file), "utf8")).toBe(fs.readFileSync(from, "utf8"));
 		}
@@ -408,8 +406,8 @@ describe("install", () => {
 		const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-source-")));
 		tempDirs.push(root);
 		const source = path.join(root, "airport");
-		for (const dir of ["herdr-views/keeper", "herdr-views/board", "herdr-views/inbox", "program/tower", "core/store", "prompts/commands/skills/x", "omp-session/flight/steps", "omp-session/tests/flight", "core/tests/store", "prompts/agents", "prompts/skills/y", "prompts/templates"]) fs.mkdirSync(path.join(source, dir), { recursive: true });
-		for (const file of ["herdr-views/keeper/main.js", "herdr-views/keeper/mod.json", "herdr-views/board/main.js", "herdr-views/board/mod.json", "herdr-views/inbox/main.js", "herdr-views/inbox/list.js", "herdr-views/inbox/thread.js", "herdr-views/inbox/mod.json", "program/tower/controller.sh", "prompts/templates/CONTROLLER_TEMPLATE.md", "prompts/templates/FLIGHT_TEMPLATE.md", "prompts/commands/skills/x/SKILL.md", "omp-session/flight/index.ts", "omp-session/tests/flight/index.test.ts", "omp-session/flight/steps/build.yaml", "prompts/agents/a.md", "prompts/skills/y/SKILL.md", "core/store/tool.ts", "core/tests/store/tool.test.ts", "core/store/notes.md"]) fs.writeFileSync(path.join(source, file), `// ${file}\n`);
+		for (const dir of ["herdr-views/keeper", "herdr-views/board", "program/tower", "core/store", "prompts/commands/skills/x", "omp-session/flight/steps", "omp-session/tests/flight", "core/tests/store", "prompts/agents", "prompts/skills/y", "prompts/templates"]) fs.mkdirSync(path.join(source, dir), { recursive: true });
+		for (const file of ["herdr-views/keeper/main.js", "herdr-views/keeper/mod.json", "herdr-views/board/main.js", "herdr-views/board/mod.json", "program/tower/controller.sh", "prompts/templates/CONTROLLER_TEMPLATE.md", "prompts/templates/FLIGHT_TEMPLATE.md", "prompts/commands/skills/x/SKILL.md", "omp-session/flight/index.ts", "omp-session/tests/flight/index.test.ts", "omp-session/flight/steps/build.yaml", "prompts/agents/a.md", "prompts/skills/y/SKILL.md", "core/store/tool.ts", "core/tests/store/tool.test.ts", "core/store/notes.md"]) fs.writeFileSync(path.join(source, file), `// ${file}\n`);
 
 		const home = herdrHome();
 		const { written } = await install(home, source, tools(), herdrWindow(home).run, { AIRPORT_HOME: stateOf(home) });

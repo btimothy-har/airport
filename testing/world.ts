@@ -104,7 +104,6 @@ interface FakeTab {
 }
 
 const terminalLeaf = (terminal: string): PaneNode => ({ kind: "terminal", pane: `p-${terminal}`, terminal });
-const leavesOf = (node: PaneNode): Extract<PaneNode, { pane: string }>[] => ("children" in node ? node.children.flatMap(leavesOf) : [node]);
 /** `node` with the leaf `pane` split in the direction of `kind`, the new leaf after it. */
 const splitLeaf = (node: PaneNode, pane: string, leaf: PaneNode, kind: "row" | "column"): PaneNode =>
 	"children" in node
@@ -225,11 +224,11 @@ export class World {
 		return terminal;
 	}
 
-	/** The tab and space holding `pane`: a terminal's `p-<address>`, or a mod pane of the tab's tree. */
+	/** The tab and space holding `pane`: a terminal's `p-<address>`. */
 	#pane(pane: string): { space: FakeSpace; tab: FakeTab } | undefined {
 		for (const space of this.spaces) {
 			for (const tab of space.tabs) {
-				if (tab.terminals.some(terminal => `p-${terminal}` === pane) || (tab.tree && leavesOf(tab.tree).some(leaf => leaf.pane === pane))) return { space, tab };
+				if (tab.terminals.some(terminal => `p-${terminal}` === pane)) return { space, tab };
 			}
 		}
 		return undefined;
@@ -427,7 +426,6 @@ export class World {
 			}));
 			return reply({ spaces, recent: [] });
 		}
-		if (args.length === 2 && args[0] === "do" && args[1] === "airport-inbox.focus") return reply({ ok: true });
 		if (args[0] !== "do" || args.length !== 3) throw new Error(`unexpected command: herdr-app ${args.join(" ")}`);
 		const command = args[1];
 		const a = JSON.parse(args[2]) as Args;
@@ -474,11 +472,6 @@ export class World {
 				const tab = found.tab;
 				tab.tree ??= terminalLeaf(tab.terminals[0]);
 				const kind = a.direction === "down" ? "column" : "row";
-				if (typeof a.mod === "string") {
-					const leaf: PaneNode = { kind: "mod", pane: `pm${++this.#next}`, mod: a.mod, props: a.props };
-					tab.tree = splitLeaf(tab.tree, String(a.pane), leaf, kind);
-					return reply({ pane: leaf.pane });
-				}
 				const source = tab.terminals.find(entry => `p-${entry}` === String(a.pane)) ?? tab.terminals[0];
 				const terminal = this.shell(this.terminals.get(source)?.cwd ?? "/");
 				tab.terminals.push(terminal);
@@ -847,5 +840,5 @@ export const asController = (f: Fixture, space = "sp1"): void => {
 /** The line typed into a controller's own shell to start it again, which is also what the controller's tab runs. */
 export const launchLine = (f: Fixture, space: string): string => {
 	const p = paths(f.state, space);
-	return `env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=${space} ${path.join(f.install, "program", "tower", "controller.sh")} --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --extension=${path.join(f.install, "omp-session", "controller", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`;
+	return `env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=${space} ${path.join(f.install, "program", "tower", "controller.sh")} --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`;
 };
