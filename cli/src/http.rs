@@ -131,21 +131,39 @@ pub trait Transport {
     ) -> Result<RawResponse, TransportError>;
 }
 
+impl<T: Transport + ?Sized> Transport for &T {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<RawResponse, TransportError> {
+        (*self).send(method, url, bearer, body)
+    }
+}
+
 pub struct UreqTransport {
     agent: ureq::Agent,
 }
 
-impl Default for UreqTransport {
-    fn default() -> Self {
+impl UreqTransport {
+    pub fn with_timeouts(connect: Duration, recv: Duration) -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .proxy(None)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(RECV_TIMEOUT))
+            .timeout_connect(Some(connect))
+            .timeout_recv_response(Some(recv))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),
         }
+    }
+}
+
+impl Default for UreqTransport {
+    fn default() -> Self {
+        Self::with_timeouts(CONNECT_TIMEOUT, RECV_TIMEOUT)
     }
 }
 
@@ -344,6 +362,17 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         let json = serde_json::to_string(body)
             .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
         self.request_with_body("POST", path, Some(&json), auth)
+    }
+
+    pub fn patch_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        auth: bool,
+    ) -> Result<R, ClientError> {
+        let json = serde_json::to_string(body)
+            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
+        self.request_with_body("PATCH", path, Some(&json), auth)
     }
 
     fn request_with_body<R: DeserializeOwned>(

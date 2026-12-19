@@ -26,7 +26,7 @@ No GitHub login is needed. [Install, upgrade and uninstall](docs/install-and-upg
 
 ## A first session
 
-1. In Herdr, press `cmd-shift-n`. A folder chooser opens (yazi); pick a git repository that has at least one commit. A new workspace opens on it with its `tower` tab. (`cmd-n` is Herdr's own and makes a plain workspace without one; `airport open tower` gives the workspace you are in a tower.)
+1. In Herdr, press `cmd-shift-n`. A folder chooser opens (yazi); pick a git repository that has at least one commit. A new workspace opens on it with its `tower` tab. (`cmd-n` is Herdr's own and makes a plain workspace without one; `cmd-alt-t` or `airport open tower` gives the workspace you are in a tower.)
 2. The controller sits at the top and waits. It sends nothing to a model until you type. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
 3. The controller works out the task with you, then files it as a ticket and starts a flight for it. The flight appears nested under the controller in Herdr's agents list and works in its own copy of the repository, under `~/.airport/wt/`.
 4. The flight reports back through its ticket, usually with a draft pull request. The controller tells you what needs your decision; it merges nothing without your yes.
@@ -59,7 +59,7 @@ All of them, with their output and refusals, are in [Commands](docs/commands.md)
 
 ## Reading further
 
-- [Towers](docs/towers.md): when a workspace gets one, what comes back by itself.
+- [Towers](docs/towers.md): when a workspace gets one, and how it is restored on demand.
 - [The controller](docs/controller.md) and [what it is told](docs/controller-updates.md).
 - [Flights](docs/flights.md): how they start, where they work and how they end.
 - [Tickets](docs/tickets.md) and [the ticket board](docs/ticket-board.md).

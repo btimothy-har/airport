@@ -315,10 +315,30 @@ async function saveAndRemove(ctx: Context, place: Repo, copy: WorkingCopy, patch
 	// Git writes the file itself: its bytes are not always UTF-8, which a command's text answer would change.
 	fs.mkdirSync(patchDir, { recursive: true });
 	const file = copy.custom ? path.join(patchDir, `${copy.custom}-${path.basename(copy.path)}.patch`) : path.join(patchDir, `${path.basename(copy.path)}.patch`);
-	const saved = await failed(["diff", "--cached", "--binary", `--output=${file}`, "HEAD"]);
-	if (saved) return stays(saved);
-	const saving = fs.statSync(file).size > 0;
-	if (!saving) fs.rmSync(file);
+	try {
+		fs.lstatSync(file);
+		return stays(`patch file ${file} already exists`);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") return stays(`cannot inspect patch file ${file}: ${(error as NodeJS.ErrnoException).code ?? String(error)}`);
+	}
+	// Write into a fresh sibling file and hard-link into place so nothing already at `file` (including a symlink) is ever overwritten.
+	const temp = path.join(patchDir, `.${path.basename(file)}.${process.pid}-${crypto.randomUUID()}.tmp`);
+	const saved = await failed(["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative", `--output=${temp}`, "HEAD"]);
+	if (saved) {
+		fs.rmSync(temp, { force: true });
+		return stays(saved);
+	}
+	const saving = fs.statSync(temp).size > 0;
+	if (saving) {
+		try {
+			fs.linkSync(temp, file);
+		} catch (error) {
+			fs.rmSync(temp, { force: true });
+			const code = (error as NodeJS.ErrnoException).code;
+			return stays(code === "EEXIST" ? `patch file ${file} already exists` : `could not save patch file ${file}: ${code ?? String(error)}`);
+		}
+	}
+	fs.rmSync(temp, { force: true });
 	const patched = saving ? `; what was not committed is in ${file}, kept for ${PATCH_DAYS} days` : "";
 	if (copy.custom) {
 		const commands = commandsFor(ctx.userHome, real(place.main));
