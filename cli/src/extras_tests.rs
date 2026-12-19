@@ -168,6 +168,9 @@ impl Clock for FakeClock {
             h(n);
         }
     }
+    fn epoch_ms(&self) -> i64 {
+        0
+    }
 }
 
 #[test]
