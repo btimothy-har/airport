@@ -254,7 +254,10 @@ pub fn listing_text(
         .into_iter()
         .map(|l| {
             let clean = scrub(&l);
-            width.map_or(clean.clone(), |w| fit(&clean, w))
+            match width {
+                Some(w) => fit(&clean, w),
+                None => clean,
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -289,17 +292,6 @@ fn build_timeline(updates: &[TicketUpdate], fallback: Option<CloseReason>) -> Ve
     merged
 }
 
-struct Writer {
-    lines: Vec<String>,
-    width: Option<usize>,
-}
-
-impl Writer {
-    fn line(&mut self, indent: usize, text: &str) {
-        push_wrapped(&mut self.lines, text, indent, self.width);
-    }
-}
-
 pub fn ticket_text(
     view: &TicketView,
     space: Option<&str>,
@@ -307,11 +299,9 @@ pub fn ticket_text(
     flights: &[TitledFlight],
 ) -> String {
     let t = &view.ticket;
-    let mut w = Writer {
-        lines: Vec::new(),
-        width,
-    };
-    w.line(0, &format!("#{} {} {}", t.id, state_str(t.state), t.title));
+    let mut lines = Vec::new();
+    let mut emit = |indent: usize, text: &str| push_wrapped(&mut lines, text, indent, width);
+    emit(0, &format!("#{} {} {}", t.id, state_str(t.state), t.title));
     let mut meta = format!(
         "in {} · filed by {}",
         t.place_label,
@@ -323,16 +313,16 @@ pub fn ticket_text(
     if let Some(c) = t.closed_as {
         meta.push_str(&format!(" · closed as {}", close_reason_str(c)));
     }
-    w.line(0, &meta);
+    emit(0, &meta);
     if let Some(a) = &view.parent_ref {
-        w.line(
+        emit(
             0,
             &format!("under #{} {} {}", a.id, state_str(a.state), a.title),
         );
     }
     if !view.labels.is_empty() {
         let names: Vec<&str> = view.labels.iter().map(|l| l.name.0.as_str()).collect();
-        w.line(0, &format!("labels {}", names.join(", ")));
+        emit(0, &format!("labels {}", names.join(", ")));
     }
     if !view.waits_for.is_empty() {
         let refs: Vec<String> = view
@@ -346,48 +336,48 @@ pub fn ticket_text(
                 format!("#{} {st}", r.id)
             })
             .collect();
-        w.line(0, &format!("waits for {}", refs.join(", ")));
+        emit(0, &format!("waits for {}", refs.join(", ")));
     }
     if let Some(b) = t.branch.as_deref() {
-        w.line(0, &format!("branch {b}"));
+        emit(0, &format!("branch {b}"));
     }
     if let Some(p) = t.pull.as_deref() {
-        w.line(0, &format!("pull request {p}"));
+        emit(0, &format!("pull request {p}"));
     }
-    w.line(0, "");
+    emit(0, "");
     for line in lines_of(&t.body) {
-        w.line(0, line);
+        emit(0, line);
     }
     if !view.children.is_empty() {
-        w.line(0, "");
-        w.line(0, "under it:");
+        emit(0, "");
+        emit(0, "under it:");
         for c in &view.children {
-            w.line(2, &format!("#{} {} {}", c.id, state_str(c.state), c.title));
+            emit(2, &format!("#{} {} {}", c.id, state_str(c.state), c.title));
         }
     }
-    w.line(0, "");
-    w.line(0, "log and notes:");
+    emit(0, "");
+    emit(0, "log and notes:");
     for entry in build_timeline(&view.updates, t.closed_as) {
         match entry {
             TimelineItem::Note(n) => {
-                w.line(
+                emit(
                     2,
                     &format!("{} note by {}", stamp(n.at), who(&n.author, space)),
                 );
                 for line in lines_of(&n.body) {
-                    w.line(4, line);
+                    emit(4, line);
                 }
             }
             TimelineItem::Log(l) => {
                 let head = log_line(l.kind, &l.author, &l.text, space);
-                w.line(2, &format!("{} {head}", stamp(l.at)));
+                emit(2, &format!("{} {head}", stamp(l.at)));
                 for line in &lines_of(&l.text)[1..] {
-                    w.line(4, line);
+                    emit(4, line);
                 }
             }
         }
     }
-    w.lines.join("\n")
+    lines.join("\n")
 }
 
 fn get_json<T: DeserializeOwned>(client: &HttpClient, path: &str) -> Result<T, AirportError> {
