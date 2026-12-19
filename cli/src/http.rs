@@ -364,6 +364,17 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         self.request_with_body("POST", path, Some(&json), auth)
     }
 
+    pub fn patch_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        auth: bool,
+    ) -> Result<R, ClientError> {
+        let json = serde_json::to_string(body)
+            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
+        self.request_with_body("PATCH", path, Some(&json), auth)
+    }
+
     fn request_with_body<R: DeserializeOwned>(
         &self,
         method: &str,
