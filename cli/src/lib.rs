@@ -7,6 +7,7 @@ pub mod herdr;
 pub mod http;
 pub mod park;
 pub mod places;
+pub mod plan_format;
 pub mod run;
 pub mod text;
 pub mod ticket_format;
