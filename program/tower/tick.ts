@@ -109,7 +109,7 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 					} else {
 						earlier = await earlierTowerOf(ctx, space, known, listed);
 						if (earlier !== undefined) pendingCreate = true;
-						else if (!tower || !boot) continue;
+						else if (!tower) continue;
 					}
 				}
 				const terminals = tower?.flights.map(flight => flight.terminal) ?? [];

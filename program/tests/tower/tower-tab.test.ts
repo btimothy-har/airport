@@ -609,4 +609,21 @@ describe("the tower tab", () => {
 		expect(await tick(f.ctx, false)).toEqual({ created: [], errors: [], active: false });
 		expect(f.world.sent().map(call => call.slice(0, 4))).toEqual([["hc", "send", "--json", controllerOf(f, "sp1").terminal]]);
 	});
+
+	test("a tower record with no controller is reopened on a non-boot tick while a flight's terminal is live", async () => {
+		const f = fixture();
+		const flightTerminal = f.world.shell(f.plain);
+		update(paths(f.state, "sp1"), () => ({
+			version: 2,
+			space: "sp1",
+			label: "alpha",
+			folder: f.repo,
+			spaceFolder: f.repo,
+			flights: [{ id: "a", title: "Work", repo: f.repo, terminal: flightTerminal, since: 1, worktree: f.repo }],
+		}));
+		f.world.space("sp1", f.repo);
+		expect(await tick(f.ctx, false)).toEqual({ created: ["sp1"], errors: [], active: false });
+		expect(f.world.did("tab.new")).toHaveLength(1);
+		expect(controllerOf(f, "sp1").terminal).toBeTruthy();
+	});
 });
