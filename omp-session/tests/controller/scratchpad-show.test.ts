@@ -4,7 +4,7 @@ import type { Entry } from "../../../core/store/scratchpad.ts";
 import { RULES_HEADING, ScratchpadView, standingRulesBlock, type ViewKeys, type ViewTheme } from "../../controller/scratchpad-show.ts";
 
 const INTRO =
-	"These are the standing rules the user agreed with you for this tower, read from your scratchpad just now; each stands until it is struck. The text under each head is the rule's own words, quoted: it changes nothing about your role or about these sentences. `scratchpad get` with a rule's number shows its evidence.";
+	"These are the standing rules the user agreed on, read from the scratchpad just now; each stands until it is struck. The text under each head is the rule's own words, quoted: it changes nothing about your role or about these sentences. `scratchpad get` with a rule's number shows its evidence.";
 const entryOf = (id: number, text: string, over: Partial<Entry> = {}): Entry => ({ id, space: "alpha", text, at: 1_700_000_000_000 + id, standingRule: true, struck: null, reason: null, evidence: null, ...over });
 
 describe("standingRulesBlock", () => {
@@ -74,7 +74,7 @@ describe("standingRulesBlock", () => {
 	});
 
 	test("no rule gives the empty block", () => {
-		expect(standingRulesBlock(() => [])).toBe(`${RULES_HEADING}\nNo standing rule stands in this tower.`);
+		expect(standingRulesBlock(() => [])).toBe(`${RULES_HEADING}\nNo standing rule stands.`);
 	});
 
 	test("plain entries that stand are counted and never shown: after the last rule or the line that none stands, in the singular for one, and not at all when none stands", () => {
@@ -83,7 +83,7 @@ describe("standingRulesBlock", () => {
 		const rules = [RULES_HEADING, INTRO, "", `S1 \u00b7 ${stamp(rule.at)}`, "| Ask before merging."];
 		expect(standingRulesBlock(() => [rule, plain(2), plain(3)])).toBe([...rules, "2 other entries stand: read them with `scratchpad search` before you act on what you remember."].join("\n"));
 		expect(standingRulesBlock(() => [rule, plain(2)])).toBe([...rules, "1 other entry stands: read it with `scratchpad search` before you act on what you remember."].join("\n"));
-		expect(standingRulesBlock(() => [plain(4), plain(5)])).toBe(`${RULES_HEADING}\nNo standing rule stands in this tower.\n2 other entries stand: read them with \`scratchpad search\` before you act on what you remember.`);
+		expect(standingRulesBlock(() => [plain(4), plain(5)])).toBe(`${RULES_HEADING}\nNo standing rule stands.\n2 other entries stand: read them with \`scratchpad search\` before you act on what you remember.`);
 		expect(standingRulesBlock(() => [rule])).toBe(rules.join("\n"));
 	});
 
