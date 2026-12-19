@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
 import { MAX_STANDING } from "../../core/store/scratchpad.ts";
+import { AirportError } from "../../core/store/store.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
 import { type AirportSession } from "../shared/session.ts";
 import { registerLook } from "./look.ts";
@@ -64,9 +65,29 @@ export function registerController(s: AirportSession): void {
 		if (sendable.includes(event.agent)) return undefined;
 		return { block: true, reason: `A controller sends only agents that change nothing (${sendable.join(", ") || "none are installed"}). Work that changes anything goes to a flight.` };
 	});
-	pi.on("session_shutdown", (_event, ctx) => {
+	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
+		if (store.mode === "server") {
+			try {
+				await store.releaseFolderClaim(space);
+			} catch {
+				// Best-effort: shutdown must still close the store even if the server is unreachable.
+			}
+		}
 		closeStore();
 	});
+	if (store.mode === "server") {
+		pi.on("session_start", async (_event, ctx) => {
+			if (ctx.agent.kind !== "main") return;
+			try {
+				await store.claimFolder(space);
+			} catch (error) {
+				if (error instanceof AirportError && error.kind === "folder_claimed") {
+					ctx.ui.setStatus("airport-folder-claim", error.message);
+				}
+				// Ignore transient/not-found errors during initial launch so the session still starts.
+			}
+		});
+	}
 }

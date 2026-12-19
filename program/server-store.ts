@@ -5,6 +5,8 @@ import {
 	ClientError,
 	createClient,
 	type Delivery,
+	type FolderClaim,
+	FolderClaimConflictError,
 	type PlanAct,
 	readUrlFile,
 	type TicketState as ServerTicketState,
@@ -18,6 +20,7 @@ import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { type ProgramStore, STOPPED_SEND } from "./store.ts";
+import { folderHeldMessage } from "./tower/folder-claim.ts";
 function atomicSymlink(target: string, linkPath: string): void {
 	fs.mkdirSync(path.dirname(linkPath), { recursive: true, mode: 0o700 });
 	const tmp = `${linkPath}.tmp.${process.pid}.${Date.now()}`;
@@ -159,6 +162,10 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			});
 		} catch (error) {
 			if (!(error instanceof ClientError && error.status === 409)) asAirportError(error);
+			const existing = await admin.agents.getTower(base.space);
+			if (existing.place_key !== placeKey) {
+				throw new AirportError(`tower ${base.space} already exists for folder ${existing.place_key}, not ${placeKey}`, "conflict");
+			}
 		}
 	};
 
@@ -301,6 +308,63 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			}
 			fs.rmSync(link, { force: true });
 			fs.rmSync(idFile, { force: true });
+		},
+		async listFolderClaims(placeKey) {
+			try {
+				return await adminClient().agents.listFolderClaims(placeKey);
+			} catch (error) {
+				asAirportError(error);
+			}
+		},
+
+		async claimFolder(space, opts) {
+			if (opts?.mintIfMissing === false) {
+				const link = controllerTokenLink(space);
+				if (!fs.existsSync(link)) return undefined;
+				try {
+					return await clientFor(link).agents.claimFolder(space);
+				} catch (error) {
+					if (error instanceof FolderClaimConflictError) {
+						throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
+					}
+					if (error instanceof ClientError && error.status === 401) return undefined;
+					asAirportError(error);
+				}
+			}
+			try {
+				const ctrl = await controllerClient(space);
+				return await ctrl.agents.claimFolder(space);
+			} catch (error) {
+				if (error instanceof FolderClaimConflictError) {
+					throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
+				}
+				asAirportError(error);
+			}
+		},
+
+		async releaseFolderClaim(space, opts) {
+			try {
+				await adminClient().agents.releaseFolderClaim(space, opts);
+			} catch (error) {
+				asAirportError(error);
+			}
+		},
+
+		async revokeControllerToken(space, tokenId) {
+			try {
+				await adminClient().http.revokeToken(tokenId);
+			} catch (error) {
+				if (error instanceof ClientError && error.status === 404) {
+					try {
+						await adminClient().agents.releaseFolderClaim(space, { expectedTokenId: tokenId });
+					} catch (releaseError) {
+						asAirportError(releaseError);
+					}
+				} else {
+					asAirportError(error);
+				}
+			}
+			fs.rmSync(controllerTokenLink(space), { force: true });
 		},
 		hasTicketStore() {
 			return true;

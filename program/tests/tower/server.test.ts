@@ -3,17 +3,19 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
-import { type Context } from "../../../core/host/run.ts";
-import { paths } from "../../../core/store/store.ts";
+import { type Context, folderPlaceKey } from "../../../core/host/run.ts";
+import { AirportError, paths } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
+import { main } from "../../cli/cli.ts";
 import { runOp } from "../../flights/ops.ts";
 import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 import { sessionsOnOldFiles } from "../../tower/old-files.ts";
+import { choose } from "../../tower/open.ts";
 import { tick } from "../../tower/tick.ts";
-
+import type { Interactive } from "../../tower/types.ts";
 gitSandbox();
 afterEach(cleanupTestServers);
 
@@ -32,6 +34,19 @@ function serverCtx(ctx: Context, srv: RunningServer, extra: Record<string, strin
 function showSpace(f: ReturnType<typeof fixture>, id: string, folder: string): void {
 	const sp = f.world.space(id, folder);
 	f.world.shown = { space: id, tab: sp.tabs[0].id };
+}
+async function expectFolderClaimed(action: () => Promise<unknown>, holder: string): Promise<void> {
+	let caught: unknown;
+	try {
+		await action();
+	} catch (error) {
+		caught = error;
+	}
+	expect(caught).toBeInstanceOf(AirportError);
+	expect((caught as AirportError).kind).toBe("folder_claimed");
+	expect((caught as AirportError).message).toBe(
+		`this folder's tower is already open in workspace ${holder} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release\` in a plain terminal)`,
+	);
 }
 
 describe("program/tower server mode", () => {
@@ -378,5 +393,351 @@ describe("program/tower server mode", () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toMatch(/^closing earlier flights: /);
 		expect(fs.existsSync(marker)).toBe(false);
+	});
+	test("holding a folder refuses open tower, choose, and tick for a second workspace with zero side effects", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// open tower in a second workspace at the same folder refuses with zero side effects.
+		showSpace(f, "sp2", f.repo);
+		const tabNewBefore = f.world.did("tab.new").length;
+		await expectFolderClaimed(() => giveTower(ctx, true), "sp1");
+		await expect(admin.agents.getTower("sp2")).rejects.toThrow();
+		expect(fs.existsSync(path.join(paths(f.state, "sp2").dir, "controller.token"))).toBe(false);
+		expect(f.world.did("tab.new").length).toBe(tabNewBefore);
+
+		// choose refuses before creating a workspace or appending open-tower guidance.
+		const quitIn = (folder: string): Interactive => async (cmd, options) => {
+			fs.writeFileSync(options.env.LAZYGIT_NEW_DIR_FILE ?? cmd[4], folder);
+			return 0;
+		};
+		const spacesBefore = f.world.spaces.length;
+		await expectFolderClaimed(() => choose(ctx, "yazi", f.plain, quitIn(f.repo)), "sp1");
+		expect(f.world.did("space.new")).toEqual([]);
+		expect(f.world.spaces.length).toBe(spacesBefore);
+		expect(f.world.did("tab.new").length).toBe(tabNewBefore);
+
+		// tick skips a second workspace even with a taken-from marker on disk.
+		fs.mkdirSync(paths(f.state, "sp2").dir, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp2").dir, "taken-from"), "sp-old");
+		const res = await tick(ctx, true);
+		expect(res.created).toEqual([]);
+		expect(res.errors).toEqual([]);
+		await expect(admin.agents.getTower("sp2")).rejects.toThrow();
+		expect(fs.existsSync(path.join(paths(f.state, "sp2").dir, "controller.token"))).toBe(false);
+		expect(f.world.did("tab.new").length).toBe(tabNewBefore);
+	});
+
+	test("status in a plain workspace at a held folder names the holding workspace and recovery paths", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const sp2 = f.world.space("sp2", f.repo);
+		const sp2Ctx: Context = { ...ctx, env: { ...ctx.env, HC_TERMINAL_ID: sp2.tabs[0].terminals[0] } };
+		await expectFolderClaimed(() => runOp("status", {}, sp2Ctx), "sp1");
+
+		// An unclaimed plain workspace still reports no tower yet.
+		const sp3 = f.world.space("sp3", f.plain);
+		const sp3Ctx: Context = { ...ctx, env: { ...ctx.env, HC_TERMINAL_ID: sp3.tabs[0].terminals[0] } };
+		await expect(runOp("status", {}, sp3Ctx)).rejects.toThrow("this workspace has no tower yet");
+	});
+
+	test("stale-claim cleanup fails closed when hc ls fails or holder terminal is live or still in a tab, and releases once gone", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		const sp1Tower = await admin.agents.getTower("sp1");
+		const sp1Terminal = sp1Tower.controller!.terminal;
+
+		// Live controller terminal: claim stays held.
+		expect((await tick(ctx, false)).errors).toEqual([]);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Finished terminal still sitting in sp1's tab: claim stays held until the tab or workspace is closed.
+		f.world.setState(sp1Terminal, "finished");
+		expect((await tick(ctx, false)).errors).toEqual([]);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Close sp1's workspace, but fail hc ls: fail closed, do NOT release claim.
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		showSpace(f, "sp2", f.repo);
+		f.world.failHc("ls", "internal");
+		await expect(giveTower(ctx, true)).rejects.toThrow("already open in workspace sp1");
+		expect((await tick(ctx, false)).errors).toEqual([]);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Once hc ls succeeds again, stale claim is released.
+		f.world.hcFail.delete("ls");
+		expect((await tick(ctx, false)).errors).toEqual([]);
+		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
+	});
+
+	test("after an earlier tower closes, giveTower releases its stale claim, takes up its conversation, and claims the folder for the new tower", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		const sp1Claim = (await admin.agents.listFolderClaims(placeKey))[0];
+		expect(sp1Claim?.tower_id).toBe("sp1");
+
+		const sp1Token = path.join(paths(f.state, "sp1").dir, "controller.token");
+		await createClient({ baseUrl: srv.url, tokenFile: sp1Token }).scratchpad.create("sp1", { text: "carry forward", standing_rule: false });
+		fs.mkdirSync(paths(f.state, "sp1").ompSessions, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp1").ompSessions, "conv.jsonl"), "saved-session\n");
+
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		showSpace(f, "sp2", f.repo);
+		await giveTower(ctx, true);
+
+		const sp2Tower = await admin.agents.getTower("sp2");
+		expect(sp2Tower.taken_from).toBe("sp1");
+		expect(fs.readFileSync(path.join(paths(f.state, "sp2").ompSessions, "conv.jsonl"), "utf8")).toBe("saved-session\n");
+		const sp2Claims = await admin.agents.listFolderClaims(placeKey);
+		expect(sp2Claims).toHaveLength(1);
+		expect(sp2Claims[0].tower_id).toBe("sp2");
+		expect(sp2Claims[0].token_id).not.toBe(sp1Claim.token_id);
+	});
+
+	test("workspace-id rename handoff releases the unlisted earlier tower's claim and claims for the renamed workspace", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Rename the workspace id from sp1 to sp2 while keeping its live controller terminal inside sp2's tabs.
+		f.world.spaces[0].id = "sp2";
+		f.world.shown = { space: "sp2", tab: f.world.spaces[0].tabs[0].id };
+
+		const res = await tick(ctx, false);
+		expect(res.errors).toEqual([]);
+		expect(res.created).toEqual(["sp2"]);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp2"]);
+	});
+
+	test("ownShell relaunch is refused when another live tower holds the folder", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		let now = 1_000_000;
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx({ ...f.ctx, now: () => now }, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const sp1Tower = await admin.agents.getTower("sp1");
+		const sp1Term = f.world.terminal(sp1Tower.controller!.terminal);
+		// Simulate sp1's omp exiting back to its own shell and releasing its claim on session_shutdown.
+		sp1Term.status = null;
+		sp1Term.foreground = { name: "zsh", pid: sp1Term.pid, cwd: f.repo, argv: ["/bin/zsh", "-l"] };
+		await admin.agents.releaseFolderClaim("sp1");
+
+		// Open sp2 at the same folder so sp2 now holds the live claim.
+		showSpace(f, "sp2", f.repo);
+		await giveTower(ctx, false);
+		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp2"]);
+
+		// Advance past relaunch cooldown and run boot tick + open tower for sp1: neither relaunches omp in sp1's shell.
+		now += 120_000;
+		const bootRes = await tick(ctx, true);
+		expect(bootRes.created).toEqual([]);
+		expect(f.world.sent()).toEqual([]);
+
+		f.world.shown = { space: "sp1", tab: f.world.spaces[0].tabs[0].id };
+		await expect(giveTower(ctx, true)).rejects.toThrow("already open in workspace sp2");
+		expect(f.world.sent()).toEqual([]);
+	});
+
+	test("first tick migrates pre-existing live controllers by earliest since, leaves a duplicate live controller running, and reports it", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+
+		const sp1 = f.world.space("sp1", f.repo);
+		const sp2 = f.world.space("sp2", f.repo);
+		const store = openProgramStore(ctx);
+		try {
+			await store.saveController(
+				"sp1",
+				{ version: 2, space: "sp1", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
+				{ terminal: sp1.tabs[0].terminals[0], tab: sp1.tabs[0].id, since: 100, launched: 100 },
+			);
+			await store.saveController(
+				"sp2",
+				{ version: 2, space: "sp2", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
+				{ terminal: sp2.tabs[0].terminals[0], tab: sp2.tabs[0].id, since: 200, launched: 200 },
+			);
+			await store.ensureControllerToken("sp1");
+			await store.ensureControllerToken("sp2");
+		} finally {
+			store.dispose();
+		}
+
+		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
+		const res = await tick(ctx, false);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+		expect(res.errors.some(line => line.includes("sp2") && line.includes("sp1"))).toBe(true);
+		// sp2 was left running.
+		expect(f.world.terminal(sp2.tabs[0].terminals[0]).state).toBe("live");
+		expect(f.world.spaces.find(s => s.id === "sp2")?.tabs.length).toBe(1);
+	});
+
+	test("airport tower release is refused in agent sessions and local mode, revokes token and frees claim in a plain terminal, and tick does not re-claim", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		const tokenLink = path.join(paths(f.state, "sp1").dir, "controller.token");
+		const rawToken = fs.readFileSync(tokenLink, "utf8").trim();
+
+		const runCli = async (argv: string[], env: NodeJS.ProcessEnv, cwd = f.plain) => {
+			const out: string[] = [];
+			const err: string[] = [];
+			const code = await main(argv, {
+				run: f.ctx.run,
+				interactive: async () => 0,
+				anyKey: async () => {},
+				env,
+				cwd,
+				install: f.ctx.install,
+				userHome: f.ctx.userHome,
+				stdin: async () => "",
+				out: line => out.push(line),
+				err: line => err.push(line),
+				now: f.ctx.now,
+				random: f.ctx.random,
+				sleep: f.ctx.sleep,
+			});
+			return { code, out, err };
+		};
+
+		// Refused inside controller session and agent shells.
+		const asCtrl = await runCli(["tower", "release", f.repo], { ...ctx.env, AIRPORT_ROLE: "controller" });
+		expect(asCtrl.code).toBe(1);
+		expect(asCtrl.err[0]).toContain("plain terminal");
+		const asOmp = await runCli(["tower", "release", f.repo], { ...ctx.env, OMPCODE: "1" });
+		expect(asOmp.code).toBe(1);
+		expect(asOmp.err[0]).toContain("plain terminal");
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Bad subcommand and local mode refusals.
+		const badSub = await runCli(["tower", "other"], ctx.env);
+		expect(badSub.code).toBe(1);
+		expect(badSub.err[0]).toBe("tower needs release [<folder>]");
+		const inLocal = await runCli(["tower", "release", f.repo], { ...f.ctx.env });
+		expect(inLocal.code).toBe(1);
+		expect(inLocal.err[0]).toBe("folder claims are only used in server mode");
+
+		// Succeeds in a plain terminal: revokes token, clears claim, removes controller.token.
+		const released = await runCli(["tower", "release", f.repo], ctx.env);
+		expect(released.code).toBe(0);
+		expect(released.out).toEqual([`Released folder ${placeKey} (was held by tower sp1) and revoked its controller token.`]);
+		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
+		expect(fs.existsSync(tokenLink)).toBe(false);
+		await expect(createClient({ baseUrl: srv.url, token: rawToken }).agents.claimFolder("sp1")).rejects.toMatchObject({ status: 401 });
+
+		// Subsequent tick does NOT mint a new token or re-claim for sp1.
+		const afterTick = await tick(ctx, false);
+		expect(afterTick.errors).toEqual([]);
+		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
+		expect(fs.existsSync(tokenLink)).toBe(false);
+
+		// Releasing an unclaimed folder reports no tower holds it (defaulting to cwd).
+		const alreadyFree = await runCli(["tower", "release"], ctx.env, f.repo);
+		expect(alreadyFree.code).toBe(0);
+		expect(alreadyFree.out).toEqual([`no tower holds ${placeKey}`]);
+	});
+
+	test("saveController rejects a 409 tower collision whose existing place_key differs", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await admin.agents.createTower({
+			id: "sp1",
+			place_key: folderPlaceKey(f.plain),
+			place_path: f.plain,
+			repo_label: "plain",
+			controller_terminal_key: "controller:sp1",
+		});
+
+		const store = openProgramStore(ctx);
+		try {
+			await expect(
+				store.saveController(
+					"sp1",
+					{ version: 2, space: "sp1", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
+					{ terminal: "t1", tab: "tb1", since: 1, launched: 1 },
+				),
+			).rejects.toThrow(AirportError);
+		} finally {
+			store.dispose();
+		}
+	});
+
+	test("openController closes the opened tab and removes controller.token if a concurrent claim wins the race", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+
+		// Pre-create sp1 and its token, but do not claim yet so sp2 passes preflight.
+		await admin.agents.createTower({
+			id: "sp1",
+			place_key: placeKey,
+			place_path: f.repo,
+			repo_label: "alpha",
+			controller_terminal_key: "controller:sp1",
+		});
+		const sp1Mint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
+		const sp1Client = createClient({ baseUrl: srv.url, tokenFile: sp1Mint.token_file });
+
+		showSpace(f, "sp2", f.repo);
+		let raced = false;
+		const racingCtx: Context = {
+			...ctx,
+			run: async (cmd, opts) => {
+				const res = await ctx.run(cmd, opts);
+				if (!raced && cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "tab.new") {
+					raced = true;
+					await sp1Client.agents.claimFolder("sp1");
+				}
+				return res;
+			},
+		};
+
+		await expectFolderClaimed(() => giveTower(racingCtx, false), "sp1");
+		expect(f.world.did("tab.close")).toHaveLength(1);
+		expect(f.world.did("tab.close")[0]).toMatchObject({ confirmed: true });
+		expect(fs.existsSync(path.join(paths(f.state, "sp2").dir, "controller.token"))).toBe(false);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 });

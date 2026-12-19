@@ -1,5 +1,5 @@
 /** Server implementation of the `towers` domain: reading towers, flights, `reports_enabled`, and registering/placing/identifying sessions. */
-import { type AirportClient, ClientError } from "../../../client/index.ts";
+import { type AirportClient, ClientError, FolderClaimConflictError } from "../../../client/index.ts";
 import { toSessionRow, toTower } from "../../../core/store/server-map.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { NO_TOWER, type SessionStore } from "../store.ts";
@@ -7,7 +7,7 @@ import { sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder" | "releaseFolderClaim"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -66,6 +66,23 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				return exact ? toSessionRow(exact) : undefined;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 404) return undefined;
+				sessionAirportError(error);
+			}
+		},
+		async claimFolder(space) {
+			try {
+				await client.agents.claimFolder(space);
+			} catch (error) {
+				if (error instanceof FolderClaimConflictError) {
+					throw new AirportError(`this folder's tower is already open in workspace ${error.claim.tower_id}`, "folder_claimed");
+				}
+				sessionAirportError(error);
+			}
+		},
+		async releaseFolderClaim(space) {
+			try {
+				await client.agents.releaseFolderClaim(space);
+			} catch (error) {
 				sessionAirportError(error);
 			}
 		},

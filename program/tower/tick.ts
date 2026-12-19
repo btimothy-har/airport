@@ -1,10 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { syncLayout } from "../install/install.ts";
-import { type Context, type Live, appJson, liveTerminals } from "../../core/host/run.ts";
+import { type Context, type Live, appJson, folderPlaceKey, liveTerminals } from "../../core/host/run.ts";
 import { AirportError, paths } from "../../core/store/store.ts";
-import { openProgramStore } from "../store.ts";
+import { serverPlaceKey } from "../server-store.ts";
+import { type FolderClaim, openProgramStore } from "../store.ts";
 import { closeEarlierFlights } from "./earlier-flights.ts";
+import { reconcileFolderClaims } from "./folder-claim.ts";
 import { earlierTowerOf } from "./take-up.ts";
 import { takeTickLock } from "./tick-lock.ts";
 import { ensureController } from "./tower-tab.ts";
@@ -64,6 +66,22 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 		const listed = new Set(spaces.map(candidate => candidate.id));
 		// One `hc ls` for the loop: a failed one is not run again, and every later reader of the loop gets its error. The closing of earlier flights (below) reads its own, fresh.
 		let reading: Promise<Live> | undefined;
+		let liveForClaims: Live | undefined;
+		let claims = new Map<string, FolderClaim>();
+		if (store.mode === "server") {
+			const existingClaims = await store.listFolderClaims();
+			if (known.size > 0 || existingClaims.length > 0) {
+				reading ??= liveTerminals(ctx.run);
+				liveForClaims = await reading.catch(error => {
+					if (error instanceof AirportError) return undefined;
+					throw error;
+				});
+			}
+			const reconciled = await reconcileFolderClaims(store, spaces, known, liveForClaims, existingClaims);
+			claims = reconciled.claims;
+			errors.push(...reconciled.errors);
+		}
+		const claimCtx = { spaces, known, live: liveForClaims };
 		for (const space of spaces.filter(candidate => candidate.machine === null)) {
 			const entry = known.get(space.id);
 			if (entry?.error) {
@@ -79,16 +97,24 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 					earlier = await earlierTowerOf(ctx, space, known, listed);
 					if (earlier === undefined) continue;
 				}
+				const placeKey = tower ? serverPlaceKey(tower) : folderPlaceKey(space.folder);
+				const holder = claims.get(placeKey);
+				if (holder && holder.tower_id !== space.id && holder.tower_id !== earlier) continue;
 				const terminals = tower?.flights.map(flight => flight.terminal) ?? [];
 				let restore = boot;
 				if (!restore && terminals.length > 0) {
 					const live = await (reading ??= liveTerminals(ctx.run));
 					restore = terminals.some(terminal => live.get(terminal)?.state === "live");
 				}
-				const outcome = await ensureController(ctx, space, restore, listed, earlier, store);
+				const outcome = await ensureController(ctx, space, restore, listed, earlier, store, claimCtx);
+				if (store.mode === "server" && (!holder || holder.tower_id !== space.id)) {
+					const fresh = await store.listFolderClaims(placeKey);
+					if (fresh[0]) claims.set(placeKey, fresh[0]);
+				}
 				if (outcome === "created") created.push(space.id);
 				if (outcome === "pending") pending = true;
 			} catch (error) {
+				if (error instanceof AirportError && error.kind === "folder_claimed") continue;
 				note(tower?.label ?? space.id, error);
 				pending = true;
 			}

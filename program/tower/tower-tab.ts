@@ -1,9 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type Context, appJson, hcJson, real } from "../../core/host/run.ts";
+import { type Context, appJson, folderPlaceKey, hcJson, real } from "../../core/host/run.ts";
 import { AirportError, type Controller, type Paths, type Tower, paths } from "../../core/store/store.ts";
+import { serverPlaceKey } from "../server-store.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 import { controllerArgv, controllerFolder, shellLine, writeRole } from "./controller-command.ts";
+import { ensureFolderAvailable, type FolderClaimContext, readLiveTerminals } from "./folder-claim.ts";
 import { takeUpEarlier } from "./take-up.ts";
 import type { AppSpace } from "./types.ts";
 
@@ -20,6 +22,19 @@ async function openController(ctx: Context, store: ProgramStore, p: Paths, base:
 	const now = ctx.now();
 	const controller: Controller = { terminal: made.terminal, tab: made.tab, since: now, launched: now };
 	await store.saveController(base.space, base, controller);
+	try {
+		await store.claimFolder(base.space);
+	} catch (error) {
+		if (error instanceof AirportError && error.kind === "folder_claimed") {
+			try {
+				await appJson(ctx.run, ["do", "tab.close", JSON.stringify({ id: made.tab, confirmed: true })]);
+			} catch {
+				// Best-effort rollback of the just-opened tab; preserve the folder_claimed refusal.
+			}
+			fs.rmSync(path.join(p.dir, "controller.token"), { force: true });
+		}
+		throw error;
+	}
 	if (store.mode === "server" && takenFrom) await store.takeUpTower(base.space, takenFrom);
 	// The launch is recorded, so the marker has done its work: removed before the split, so a failed split leaves none behind.
 	fs.rmSync(path.join(p.dir, "taken-from"), { force: true });
@@ -78,7 +93,33 @@ async function findControllerTab(ctx: Context, p: Paths, space: AppSpace): Promi
  * `listed`: the ids of every workspace Herdr lists. A tower made for an id with no store first takes up an earlier tower's conversation (`takeUpEarlier`), the one named by `earlier` first.
  * It makes a tower for any workspace it is given: whether a workspace is to have one is for `tick` (a proof), `choose` and `open` to decide.
  */
-export async function ensureController(ctx: Context, space: AppSpace, restore: boolean, listed: ReadonlySet<string>, earlier?: string, storeArg?: ProgramStore): Promise<"created" | "pending" | "kept"> {
+async function checkFolderAvailable(
+	ctx: Context,
+	store: ProgramStore,
+	placeKey: string,
+	spaceId: string,
+	claimCtx: FolderClaimContext | undefined,
+	earlier?: string,
+): Promise<void> {
+	if (store.mode !== "server") return;
+	if (claimCtx) {
+		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier);
+		return;
+	}
+	const { spaces } = await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"]);
+	const known = new Map((await store.listTowers()).map(entry => [path.basename(entry.paths.dir), entry]));
+	await ensureFolderAvailable(store, placeKey, spaceId, spaces, known, () => readLiveTerminals(ctx), earlier);
+}
+
+export async function ensureController(
+	ctx: Context,
+	space: AppSpace,
+	restore: boolean,
+	listed: ReadonlySet<string>,
+	earlier?: string,
+	storeArg?: ProgramStore,
+	claimCtx?: FolderClaimContext,
+): Promise<"created" | "pending" | "kept"> {
 	const p = paths(ctx.home, space.id);
 	const store = storeArg ?? openProgramStore(ctx);
 	try {
@@ -101,6 +142,8 @@ export async function ensureController(ctx: Context, space: AppSpace, restore: b
 		if (!tower || !controller || index < 0) {
 			const found = await findControllerTab(ctx, p, space);
 			if (tower && !restore && !found) return "kept";
+			const placeKey = tower ? serverPlaceKey(tower) : folderPlaceKey(space.folder);
+			await checkFolderAvailable(ctx, store, placeKey, space.id, claimCtx, earlier);
 			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
 			if (!found) {
 				const takenFrom = !tower ? await takeUpEarlier(ctx, p, base, listed, earlier, store) : undefined;
@@ -110,6 +153,7 @@ export async function ensureController(ctx: Context, space: AppSpace, restore: b
 			writeRole(ctx, p, base);
 			const now = ctx.now();
 			await store.saveController(space.id, base, { terminal: found.terminal, tab: found.tab.id, since: now, launched: now });
+			await store.claimFolder(space.id);
 			return "kept";
 		}
 		if (!restore) return "kept";
@@ -123,11 +167,13 @@ export async function ensureController(ctx: Context, space: AppSpace, restore: b
 		// Only the terminal's own shell is typed into: a shell started inside it (su, sudo -s) can belong to another user.
 		const ownShell = SHELLS.test(info.foreground?.name ?? "") && info.pid !== undefined && info.foreground?.pid === info.pid;
 		if (ownShell && ctx.now() - controller.launched > RELAUNCH_AFTER_MS) {
+			await checkFolderAvailable(ctx, store, serverPlaceKey(tower), space.id, claimCtx, earlier);
 			writeRole(ctx, p, tower);
 			const tokenFile = await store.ensureControllerToken(space.id);
 			const serverEnv = tokenFile ? store.serverEnvForLaunch(tokenFile) : undefined;
 			await hcJson(ctx.run, ["send", "--json", controller.terminal, shellLine(controllerArgv(ctx.install, ctx.home, space.id, p, tower.folder === real(ctx.userHome), serverEnv))]);
 			await store.saveController(space.id, tower, { ...current, launched: ctx.now() });
+			await store.claimFolder(space.id);
 		}
 		return "pending";
 	} finally {

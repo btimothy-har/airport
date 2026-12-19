@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { FolderClaim } from "../client/index.ts";
 import type { Context } from "../core/host/run.ts";
 import { DELIVERY_FILE, DELIVERY_MS, type DeliveryState, GRACE_MS, openDeliveries, touchWake } from "../core/store/deliveries.ts";
 import type { Plan } from "../core/store/plans.ts";
@@ -13,7 +14,7 @@ import { OPEN_STATES, type ListedTicket, type SessionRow, type Ticket, type Tick
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { serverStore } from "./server-store.ts";
 
-export { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV };
+export { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type FolderClaim, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV };
 export const STOPPED_SEND = "the send was stopped: nothing was delivered";
 export const DELIVERY_POLL_MS = 25;
 export interface ProgramStore {
@@ -32,6 +33,11 @@ export interface ProgramStore {
 	flightTokenPath(space: string, flightId: string): string;
 	mintFlightToken(space: string, flightId: string, terminal: string): Promise<void>;
 	revokeFlightToken(space: string, flightId: string): Promise<void>;
+	// Folder claims (server mode; no-op in local mode)
+	listFolderClaims(placeKey?: string): Promise<FolderClaim[]>;
+	claimFolder(space: string, opts?: { mintIfMissing?: boolean }): Promise<FolderClaim | undefined>;
+	releaseFolderClaim(space: string, opts?: { expectedTokenId?: string }): Promise<void>;
+	revokeControllerToken(space: string, tokenId: string): Promise<void>;
 
 	// Tower take-up & controller state
 	hasTicketStore(): boolean;
@@ -146,6 +152,14 @@ function localStore(home: string): ProgramStore {
 
 		async mintFlightToken() {},
 		async revokeFlightToken() {},
+		async listFolderClaims() {
+			return [];
+		},
+		async claimFolder() {
+			return undefined;
+		},
+		async releaseFolderClaim() {},
+		async revokeControllerToken() {},
 
 		hasTicketStore() {
 			return fs.existsSync(path.join(home, TICKET_FILE));

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { boardJson, pageJson } from "../board/board.ts";
 import { choose, open } from "../tower/open.ts";
 import { sessionsOnOldFiles } from "../tower/old-files.ts";
+import { releaseFolderByHand } from "../tower/folder-claim.ts";
 import { tick } from "../tower/tick.ts";
 import type { Interactive } from "../tower/types.ts";
 import { type Build, buildText, readBuild } from "../../core/host/build.ts";
@@ -168,6 +169,11 @@ export async function main(
 			io.out(await serverAgent(action, { install: io.install, userHome: io.userHome, env: io.env, run: io.run, sleep: io.sleep }));
 		} else if (command === "park") {
 			io.out(await park(ctx));
+		} else if (command === "tower") {
+			if (argv[1] !== "release" || argv.length > 3) {
+				throw new AirportError("tower needs release [<folder>]");
+			}
+			io.out(await releaseFolderByHand(ctx, io.cwd, argv[2]));
 		} else if (command === "version") {
 			io.out(buildText(readBuild(io.install)));
 		} else if (command === "tickets") {

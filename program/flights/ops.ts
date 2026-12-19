@@ -1,10 +1,12 @@
 import { TicketError } from "../../core/store/tickets/types.ts";
 import { DeliveryError } from "../../core/store/deliveries.ts";
 import { PlanError } from "../../core/store/plan-store.ts";
-import { type Context, spaceOf } from "../../core/host/run.ts";
+import { type Context, appJson, folderPlaceKey, spaceOf } from "../../core/host/run.ts";
 import { listSessions } from "./sessions.ts";
 import { AirportError, DEFAULT_SESSIONS, MAX_SESSIONS, type NewFlight, paths } from "../../core/store/store.ts";
-import { openProgramStore } from "../store.ts";
+import { type FolderClaim, openProgramStore } from "../store.ts";
+import { folderHeldMessage } from "../tower/folder-claim.ts";
+import type { AppSpace } from "../tower/types.ts";
 import { close } from "./close-flight.ts";
 import { type PlanAsk, flightplan } from "./flightplan.ts";
 import { refuseFromFlight, refuseOutsideSession } from "./guards.ts";
@@ -37,7 +39,20 @@ export async function runOp(op: string, args: Args, ctx: Context): Promise<strin
 	const store = openProgramStore(ctx);
 	try {
 		const tower = await store.loadTower(space);
-		if (!tower) throw new AirportError("this workspace has no tower yet");
+		if (!tower) {
+			if (op === "status" && store.mode === "server") {
+				let claim: FolderClaim | undefined;
+				try {
+					const { spaces } = await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"]);
+					const found = spaces.find(candidate => candidate.id === space);
+					if (found) claim = (await store.listFolderClaims(folderPlaceKey(found.folder)))[0];
+				} catch (error) {
+					if (!(error instanceof AirportError)) throw error;
+				}
+				if (claim) throw new AirportError(folderHeldMessage(claim), "folder_claimed");
+			}
+			throw new AirportError("this workspace has no tower yet");
+		}
 		// The arguments each operation needs were checked above. Each `await` keeps the store open until the operation ends.
 		switch (op) {
 			case "new":

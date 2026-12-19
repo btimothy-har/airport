@@ -1443,4 +1443,58 @@ describe("omp-session server mode", () => {
 		expect(plainTicket.ticket.place_key).toBe(fs.realpathSync.native(plainDir));
 		expect(plainTicket.ticket.place_label).toBe("plain-notes");
 	});
+
+	test("controller session_shutdown releases its folder claim for the main agent only, and session_start re-claims it", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		const admin = controller.server!.admin;
+
+		await controller.fire("session_start");
+		const claimed = await admin.agents.listFolderClaims(ALPHA.main);
+		expect(claimed).toHaveLength(1);
+		expect(claimed[0].tower_id).toBe(SPACE);
+		expect(claimed[0].place_key).toBe(ALPHA.main);
+
+		await controller.fire("session_shutdown", {}, controller.ctx({ agent: { kind: "sub" } }));
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+
+		await controller.fire("session_shutdown");
+		expect(await admin.agents.listFolderClaims(ALPHA.main)).toEqual([]);
+
+		await controller.fire("session_start", {}, controller.ctx({ agent: { kind: "sub" } }));
+		expect(await admin.agents.listFolderClaims(ALPHA.main)).toEqual([]);
+
+		await controller.fire("session_start");
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+	});
+
+	test("controller session_start sets a status warning without throwing when another tower holds the folder", async () => {
+		const first = await boot(CONTROLLER_ENV, { server: true });
+		const admin = first.server!.admin;
+		await first.fire("session_start");
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+
+		await admin.agents.createTower({
+			id: "sp2",
+			place_key: ALPHA.main,
+			place_path: ALPHA.main,
+			repo_label: ALPHA.label,
+		});
+		await admin.agents.updateTower("sp2", {
+			label: "alpha",
+			folder: ALPHA.main,
+			space_folder: ALPHA.main,
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			reports_enabled: true,
+		});
+		const second = await boot(
+			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp2" },
+			{ server: { running: first.server!.running } },
+		);
+
+		await second.fire("session_start");
+		expect(second.statuses).toContainEqual(["airport-folder-claim", `this folder's tower is already open in workspace ${SPACE}`]);
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+		const listed = await second.run("ticket", { op: "list" });
+		expect(listed.isError).toBeUndefined();
+	});
 });
