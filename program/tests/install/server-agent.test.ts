@@ -4,7 +4,15 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Run } from "../../../core/host/run.ts";
 import { AirportError } from "../../../core/store/store.ts";
-import { AGENT_DIR_ENV, AGENT_LABEL_ENV, AGENT_LAUNCHCTL_ENV, DEFAULT_AGENT_LABEL, serverAgent } from "../../install/server-agent.ts";
+import {
+	AGENT_DIR_ENV,
+	AGENT_LABEL_ENV,
+	AGENT_LAUNCHCTL_ENV,
+	DEFAULT_AGENT_LABEL,
+	SERVER_MANAGED_ENV,
+	SERVER_RESTART_INTERVAL_ENV,
+	serverAgent,
+} from "../../install/server-agent.ts";
 
 const tempDirs: string[] = [];
 
@@ -87,6 +95,8 @@ describe("server-agent", () => {
 				"\t\t<string>127.0.0.1:7421</string>",
 				"\t\t<key>AIRPORT_SERVER_HOME</key>",
 				`\t\t<string>${box.serverHome}</string>`,
+				"\t\t<key>AIRPORT_SERVER_MANAGED</key>",
+				"\t\t<string>1</string>",
 				"\t</dict>",
 				"\t<key>RunAtLoad</key>",
 				"\t<true/>",
@@ -103,6 +113,55 @@ describe("server-agent", () => {
 		);
 		expect(fs.statSync(box.serverHome).mode & 0o777).toBe(0o700);
 		expect(fs.existsSync(path.join(box.userHome, "Library"))).toBe(false);
+	});
+
+	test("on treats whitespace-only AIRPORT_RESTART_INTERVAL_SECS as unset", async () => {
+		const box = sandbox();
+		const run: Run = async cmd => (cmd[1] === "print" || cmd[1] === "status" ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: "", stderr: "" });
+		const env = { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides(), [SERVER_RESTART_INTERVAL_ENV]: "   " };
+		await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, sleep: noSleep, platform: "darwin", uid: 501 });
+		const plist = fs.readFileSync(path.join(box.agentDir, "com.example.airport.test.plist"), "utf8");
+		expect(plist).toContain(`\t\t<key>${SERVER_MANAGED_ENV}</key>\n\t\t<string>1</string>`);
+		expect(plist).not.toContain(SERVER_RESTART_INTERVAL_ENV);
+	});
+
+	test.each([
+		["3600", "3600"],
+		["0", "0"],
+		[" 3600 ", "3600"],
+	])("on forwards valid AIRPORT_RESTART_INTERVAL_SECS %j as %j sorted alphabetically", async (raw, expected) => {
+		const box = sandbox();
+		const run: Run = async cmd => (cmd[1] === "print" || cmd[1] === "status" ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: "", stderr: "" });
+		const env = { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides(), [SERVER_RESTART_INTERVAL_ENV]: raw };
+		await serverAgent("on", { install: box.install, userHome: box.userHome, env, run, sleep: noSleep, platform: "darwin", uid: 501 });
+		const plist = fs.readFileSync(path.join(box.agentDir, "com.example.airport.test.plist"), "utf8");
+		expect(plist).toContain(
+			[
+				`\t\t<key>${SERVER_RESTART_INTERVAL_ENV}</key>`,
+				`\t\t<string>${expected}</string>`,
+				"\t\t<key>AIRPORT_SERVER_HOME</key>",
+				`\t\t<string>${box.serverHome}</string>`,
+				`\t\t<key>${SERVER_MANAGED_ENV}</key>`,
+				"\t\t<string>1</string>",
+			].join("\n"),
+		);
+	});
+
+	test.each(["-1", "abc", "1.5", "+5", "18446744073709551616"])("on refuses invalid AIRPORT_RESTART_INTERVAL_SECS %j without writing plist or running launchctl", async bad => {
+		const box = sandbox();
+		const calls: string[][] = [];
+		const run: Run = async cmd => {
+			calls.push(cmd);
+			return { code: 0, stdout: "", stderr: "" };
+		};
+		const env = { AIRPORT_SERVER_HOME: box.serverHome, ...box.overrides(), [SERVER_RESTART_INTERVAL_ENV]: bad };
+		await expect(
+			serverAgent("on", { install: box.install, userHome: box.userHome, env, run, sleep: noSleep, platform: "darwin", uid: 501 }),
+		).rejects.toThrow(
+			new AirportError(`airport server-agent: invalid ${SERVER_RESTART_INTERVAL_ENV} ${bad}: use a non-negative integer number of seconds`),
+		);
+		expect(calls).toEqual([]);
+		expect(fs.existsSync(path.join(box.agentDir, "com.example.airport.test.plist"))).toBe(false);
 	});
 
 	test("on uses default launchctl, LaunchAgents folder, and HOME server home when overrides are absent, and pins to AIRPORT_SERVER_URL_FILE when set", async () => {
