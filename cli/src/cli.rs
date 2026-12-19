@@ -12,9 +12,7 @@ pub struct CliOutput {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CliIo<'a> {
-    pub cwd: Option<&'a Path>,
-    pub user_home: Option<&'a Path>,
+pub struct CliIo {
     pub columns: Option<usize>,
 }
 
@@ -32,7 +30,7 @@ pub fn run_cli_with_io(
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
-    io: CliIo<'_>,
+    io: CliIo,
 ) -> CliOutput {
     let Some((_, rest)) = args.split_first() else {
         return usage_error();
@@ -70,7 +68,7 @@ fn dispatch(
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
-    io: CliIo<'_>,
+    io: CliIo,
 ) -> Option<Result<Vec<String>, AirportError>> {
     Some(match cmd {
         "version" => Ok(vec![version::build_text(

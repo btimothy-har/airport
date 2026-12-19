@@ -102,7 +102,6 @@ pub fn run_process() -> ExitCode {
         &runner,
         cli::CliIo {
             columns: stdout_columns(),
-            ..cli::CliIo::default()
         },
     );
     let mut stdout = io::stdout().lock();

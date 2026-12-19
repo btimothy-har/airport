@@ -1,25 +1,44 @@
 use super::*;
 use airport_protocol::{LabelColour, LabelName, Ticket, TicketUnderCount, TicketUpdateKind};
 
-fn base_ticket(id: i64, state: TicketState, title: &str) -> Ticket {
+#[rustfmt::skip]
+fn ticket(id: i64, state: TicketState, title: &str) -> Ticket {
     Ticket {
-        id,
-        place_key: "/repos/alpha".into(),
-        place_label: "alpha".into(),
-        title: title.into(),
-        body: "body".into(),
-        state,
-        rank: None,
-        filed_by: "controller:sp1".into(),
-        holder: None,
-        assigned_to: None,
-        claimed_at: None,
-        branch: None,
-        pull: None,
-        closed_as: None,
-        parent: None,
-        created_at: 1000,
-        updated_at: 1000,
+        id, place_key: "/repos/alpha".into(), place_label: "alpha".into(), title: title.into(),
+        body: "body".into(), state, rank: None, filed_by: "controller:sp1".into(), holder: None,
+        assigned_to: None, claimed_at: None, branch: None, pull: None, closed_as: None,
+        parent: None, created_at: 1000, updated_at: 1000,
+    }
+}
+
+#[rustfmt::skip]
+fn update(id: i64, state: TicketState, kind: TicketUpdateKind, author: &str, text: &str, at: i64) -> TicketUpdate {
+    TicketUpdate {
+        id, ticket_id: 1, state, kind, author: author.into(), text: text.into(),
+        branch: None, pull: None, closed_as: None, at,
+    }
+}
+
+fn listed(
+    t: Ticket,
+    labels: &[&str],
+    waits: Vec<i64>,
+    under: Option<TicketUnderCount>,
+) -> ListedTicket {
+    let labels = labels
+        .iter()
+        .map(|&n| TicketLabel {
+            name: LabelName(n.into()),
+            colour: LabelColour::Blue,
+        })
+        .collect();
+    ListedTicket {
+        ticket: t,
+        latest_update: None,
+        done_by: None,
+        under,
+        open_waits_for: waits,
+        labels,
     }
 }
 
@@ -49,42 +68,30 @@ fn fits_and_wraps_ascii_wide_chars_and_indent_shrink() {
 #[test]
 fn builds_timeline_placing_notes_before_same_timestamp_logs() {
     let updates = vec![
-        TicketUpdate {
-            id: 1,
-            ticket_id: 1,
-            state: TicketState::New,
-            kind: TicketUpdateKind::Filed,
-            author: "controller:sp1".into(),
-            text: "filed".into(),
-            branch: None,
-            pull: None,
-            closed_as: None,
-            at: 1000,
-        },
-        TicketUpdate {
-            id: 2,
-            ticket_id: 1,
-            state: TicketState::Claimed,
-            kind: TicketUpdateKind::Claim,
-            author: "sp1/a@t1".into(),
-            text: "starting".into(),
-            branch: None,
-            pull: None,
-            closed_as: None,
-            at: 2000,
-        },
-        TicketUpdate {
-            id: 3,
-            ticket_id: 1,
-            state: TicketState::Done,
-            kind: TicketUpdateKind::Done,
-            author: "sp1/a@t1".into(),
-            text: "finished".into(),
-            branch: None,
-            pull: None,
-            closed_as: None,
-            at: 3000,
-        },
+        update(
+            1,
+            TicketState::New,
+            TicketUpdateKind::Filed,
+            "controller:sp1",
+            "filed",
+            1000,
+        ),
+        update(
+            2,
+            TicketState::Claimed,
+            TicketUpdateKind::Claim,
+            "sp1/a@t1",
+            "starting",
+            2000,
+        ),
+        update(
+            3,
+            TicketState::Done,
+            TicketUpdateKind::Done,
+            "sp1/a@t1",
+            "finished",
+            3000,
+        ),
     ];
     let items = build_timeline(&updates, None);
     assert_eq!(items.len(), 5);
@@ -97,56 +104,33 @@ fn builds_timeline_placing_notes_before_same_timestamp_logs() {
 
 #[test]
 fn listing_text_renders_facts_more_counts_flight_titles_and_nested_new_children() {
-    let mut claimed = base_ticket(1, TicketState::Claimed, "Build feature");
+    let mut claimed = ticket(1, TicketState::Claimed, "Build feature");
     claimed.holder = Some("sp1/owl-1@t1".into());
     claimed.branch = Some("feat/x".into());
     claimed.pull = Some("https://example.com/pull/4".into());
     claimed.parent = Some(10);
 
-    let parent_new = base_ticket(2, TicketState::New, "Parent epic");
-    let mut child_new = base_ticket(3, TicketState::New, "Child item");
+    let parent_new = ticket(2, TicketState::New, "Parent epic");
+    let mut child_new = ticket(3, TicketState::New, "Child item");
     child_new.parent = Some(2);
 
     let tickets = vec![
-        ListedTicket {
-            ticket: claimed,
-            latest_update: None,
-            done_by: None,
-            under: None,
-            open_waits_for: vec![4, 5, 6, 7],
-            labels: ["a", "b", "c", "d"]
-                .into_iter()
-                .map(|n| TicketLabel {
-                    name: LabelName(n.into()),
-                    colour: LabelColour::Blue,
-                })
-                .collect(),
-        },
-        ListedTicket {
-            ticket: parent_new,
-            latest_update: None,
-            done_by: None,
-            under: Some(TicketUnderCount { all: 2, closed: 1 }),
-            open_waits_for: vec![],
-            labels: vec![],
-        },
-        ListedTicket {
-            ticket: child_new,
-            latest_update: None,
-            done_by: None,
-            under: None,
-            open_waits_for: vec![],
-            labels: vec![],
-        },
+        listed(claimed, &["a", "b", "c", "d"], vec![4, 5, 6, 7], None),
+        listed(
+            parent_new,
+            &[],
+            vec![],
+            Some(TicketUnderCount { all: 2, closed: 1 }),
+        ),
+        listed(child_new, &[], vec![], None),
     ];
     let flights = vec![TitledFlight {
         id: "owl-1".into(),
         terminal: "t1".into(),
         title: "Mend roof".into(),
     }];
-    let rendered = listing_text("alpha", "sp1", &tickets, &flights, None);
     assert_eq!(
-        rendered,
+        listing_text("alpha", "sp1", &tickets, &flights, None),
         [
             "Tickets of alpha",
             "",
