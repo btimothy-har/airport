@@ -619,8 +619,9 @@ describe("the tower tab", () => {
 			label: "alpha",
 			folder: f.repo,
 			spaceFolder: f.repo,
-			flights: [{ id: "a", title: "Work", repo: f.repo, terminal: flightTerminal, since: 1, worktree: f.repo }],
+			flights: [],
 		}));
+		addFlight(f, "a", { terminal: flightTerminal });
 		f.world.space("sp1", f.repo);
 		expect(await tick(f.ctx, false)).toEqual({ created: ["sp1"], errors: [], active: false });
 		expect(f.world.did("tab.new")).toHaveLength(1);
