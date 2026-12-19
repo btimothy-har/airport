@@ -327,26 +327,10 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			}
 		},
 
-		async claimFolder(space, opts) {
-			if (opts?.mintIfMissing === false) {
-				const link = controllerTokenLink(space);
-				if (!fs.existsSync(link)) return undefined;
-				try {
-					return await clientFor(link).agents.claimFolder(space);
-				} catch (error) {
-					if (error instanceof FolderClaimConflictError) {
-						throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
-					}
-					if (error instanceof ClientError && error.status === 404 && error.code !== "not_found") {
-						throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
-					}
-					if (error instanceof ClientError && error.status === 401) return undefined;
-					asAirportError(error);
-				}
-			}
+		async claimFolder(space) {
 			try {
 				const ctrl = await controllerClient(space);
-				return await ctrl.agents.claimFolder(space);
+				await ctrl.agents.claimFolder(space);
 			} catch (error) {
 				if (error instanceof FolderClaimConflictError) {
 					throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
