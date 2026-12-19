@@ -5,14 +5,16 @@
 //! requires) through `CommandRunner`, behind `ScriptFetcher` so unit tests never
 //! touch the network.
 
-use crate::run::{CommandRunner, RunOptions, SystemRunner, exit_code};
+use crate::run::{CommandRunner, RunOptions, exit_code};
 use crate::version::{build_text, read_build};
 use crate::{AirportError, Env};
+use regex::Regex;
 use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 const RELEASES: &str = "https://github.com/btimothy-har/airport/releases";
@@ -36,11 +38,11 @@ pub trait InteractiveRunner {
     fn run(&self, program: &str, args: &[&str], cwd: &Path) -> Result<u8, AirportError>;
 }
 
-pub struct CurlFetcher<'a, R: CommandRunner> {
+pub struct CurlFetcher<'a, R: CommandRunner + ?Sized> {
     runner: &'a R,
 }
 
-impl<'a, R: CommandRunner> CurlFetcher<'a, R> {
+impl<'a, R: CommandRunner + ?Sized> CurlFetcher<'a, R> {
     pub fn new(runner: &'a R) -> Self {
         Self { runner }
     }
@@ -50,11 +52,12 @@ fn fail(msg: impl std::fmt::Display) -> AirportError {
     AirportError::new(format!("airport upgrade: {msg}"))
 }
 
-impl<R: CommandRunner> ScriptFetcher for CurlFetcher<'_, R> {
+impl<R: CommandRunner + ?Sized> ScriptFetcher for CurlFetcher<'_, R> {
     fn fetch(&self, url: &str) -> Result<FetchedScript, AirportError> {
         let out = self.runner.run(
             "curl",
             &[
+                "-q",
                 "-sSL",
                 "--max-time",
                 CURL_MAX_TIME_SECS,
@@ -110,118 +113,79 @@ impl InteractiveRunner for SystemInteractive {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?$")
+        .expect("valid version regex")
+});
+static SCRIPT_VERSION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?mR)^version=(\S+)$").expect("valid script version regex"));
+
 struct SemVer<'a> {
-    major: u64,
-    minor: u64,
-    patch: u64,
+    core: [&'a str; 3],
     pre: Option<&'a str>,
 }
 
-fn parse_numeric_part(part: &str) -> Option<u64> {
-    if part == "0" {
-        return Some(0);
-    }
-    let first = *part.as_bytes().first()?;
-    if !matches!(first, b'1'..=b'9') || !part.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    part.parse::<u64>().ok()
-}
-
-/// Validates and parses `^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`.
 fn parse_semver(raw: &str) -> Option<SemVer<'_>> {
-    let (core, pre) = match raw.split_once('-') {
-        Some((c, p)) => {
-            if p.is_empty()
-                || !p
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-            {
-                return None;
-            }
-            (c, Some(p))
-        }
-        None => (raw, None),
-    };
-    let mut parts = core.split('.');
-    let major = parse_numeric_part(parts.next()?)?;
-    let minor = parse_numeric_part(parts.next()?)?;
-    let patch = parse_numeric_part(parts.next()?)?;
-    if parts.next().is_some() {
-        return None;
-    }
+    let c = VERSION_RE.captures(raw)?;
     Some(SemVer {
-        major,
-        minor,
-        patch,
-        pre,
+        core: [c.get(1)?.as_str(), c.get(2)?.as_str(), c.get(3)?.as_str()],
+        pre: c.get(4).map(|m| m.as_str()),
     })
 }
 
-fn cmp_prerelease_ident(a: &str, b: &str) -> Ordering {
-    let a_num = !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit());
-    let b_num = !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit());
-    match (a_num, b_num) {
-        (true, true) => {
-            let a_t = a.trim_start_matches('0');
-            let b_t = b.trim_start_matches('0');
-            a_t.len().cmp(&b_t.len()).then_with(|| a_t.cmp(b_t))
-        }
+fn cmp_digits(a: &str, b: &str) -> Ordering {
+    let (at, bt) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+    at.len().cmp(&bt.len()).then_with(|| at.cmp(bt))
+}
+
+fn cmp_pre_ident(a: &str, b: &str) -> Ordering {
+    match (
+        !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit()),
+        !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()),
+    ) {
+        (true, true) => cmp_digits(a, b),
         (true, false) => Ordering::Less,
         (false, true) => Ordering::Greater,
         (false, false) => a.cmp(b),
     }
 }
 
-impl Ord for SemVer<'_> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch)
-            .cmp(&(other.major, other.minor, other.patch))
-            .then_with(|| match (self.pre, other.pre) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(a), Some(b)) => {
-                    let mut ai = a.split('.');
-                    let mut bi = b.split('.');
-                    loop {
-                        match (ai.next(), bi.next()) {
-                            (Some(x), Some(y)) => {
-                                let ord = cmp_prerelease_ident(x, y);
-                                if ord != Ordering::Equal {
-                                    return ord;
-                                }
-                            }
-                            (None, Some(_)) => return Ordering::Less,
-                            (Some(_), None) => return Ordering::Greater,
-                            (None, None) => return Ordering::Equal,
+fn cmp_semver(a: &SemVer<'_>, b: &SemVer<'_>) -> Ordering {
+    for (x, y) in a.core.iter().zip(b.core.iter()) {
+        let ord = cmp_digits(x, y);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    match (a.pre, b.pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(pa), Some(pb)) => {
+            let (mut ai, mut bi) = (pa.split('.'), pb.split('.'));
+            loop {
+                match (ai.next(), bi.next()) {
+                    (Some(x), Some(y)) => {
+                        let ord = cmp_pre_ident(x, y);
+                        if ord != Ordering::Equal {
+                            return ord;
                         }
                     }
+                    (None, Some(_)) => return Ordering::Less,
+                    (Some(_), None) => return Ordering::Greater,
+                    (None, None) => return Ordering::Equal,
                 }
-            })
-    }
-}
-
-impl PartialOrd for SemVer<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+            }
+        }
     }
 }
 
 fn extract_script_version(script: &str) -> Option<&str> {
-    for line in script.lines() {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if let Some(rest) = line.strip_prefix("version=") {
-            if !rest.is_empty() && !rest.bytes().any(|b| b.is_ascii_whitespace()) {
-                return Some(rest);
-            }
-            return None;
-        }
-    }
-    None
+    SCRIPT_VERSION_RE
+        .captures(script)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
 }
-
 fn resolve_target_home(install_dir: &Path, env: &dyn Env) -> String {
     let parent = install_dir.parent().unwrap_or_else(|| Path::new("/"));
     if let Some(typed) = env.get("HERDR_APP_HOME") {
@@ -241,15 +205,16 @@ pub fn run_upgrade_process(
     args: &[String],
     env: &dyn Env,
     install_dir: Option<&Path>,
+    runner: &dyn CommandRunner,
 ) -> Result<u8, AirportError> {
     let wanted = args
         .iter()
         .find(|arg| !arg.starts_with("--"))
         .map(String::as_str);
     let force = args.iter().any(|arg| arg == "--force");
-    let runner = SystemRunner;
-    let fetcher = CurlFetcher::new(&runner);
+    let fetcher = CurlFetcher::new(runner);
     let interactive = SystemInteractive;
+    // Write immediately so the announcement appears before the interactive script's own output.
     let mut out = |line: String| {
         let mut stdout = io::stdout().lock();
         let _ = writeln!(stdout, "{line}");
@@ -331,7 +296,7 @@ pub fn upgrade<F: ScriptFetcher, I: InteractiveRunner>(
     let moves_back = installed
         .filter(|v| *v != "dev")
         .and_then(parse_semver)
-        .is_some_and(|inst_sv| new_sv < inst_sv);
+        .is_some_and(|inst_sv| cmp_semver(&new_sv, &inst_sv).is_lt());
     if installed == Some(version) && !force {
         out(format!("The airport is at {version} already."));
         return Ok(0);

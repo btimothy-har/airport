@@ -32,7 +32,7 @@ pub fn run_cli(
                 stderr: vec![err.message],
             };
         }
-        return match upgrade::run_upgrade_process(tail, env, install_dir) {
+        return match upgrade::run_upgrade_process(tail, env, install_dir, runner) {
             Ok(code) => CliOutput {
                 code,
                 stdout: Vec::new(),

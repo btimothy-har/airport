@@ -11,18 +11,16 @@ const LATEST: &str = "https://github.com/btimothy-har/airport/releases/latest/do
 struct FakeNet(HashMap<String, FetchedScript>, RefCell<Vec<String>>);
 impl FakeNet {
     fn new(files: Vec<(&str, u16, &str)>) -> Self {
-        let map = files
-            .into_iter()
-            .map(|(u, s, b)| {
-                (
-                    u.into(),
-                    FetchedScript {
-                        status: s,
-                        body: b.into(),
-                    },
-                )
-            })
-            .collect();
+        let mut map = HashMap::new();
+        for (u, status, b) in files {
+            map.insert(
+                u.into(),
+                FetchedScript {
+                    status,
+                    body: b.into(),
+                },
+            );
+        }
         Self(map, RefCell::new(Vec::new()))
     }
 }
@@ -192,11 +190,18 @@ fn orders_semver_handles_same_force_move_back_herdr_home_and_exit_code() {
 
     let w = World::new("flow", true, Some("0.2.0 0123456789abcdef\n"));
     let u010 = format!("{RELEASES}/download/airport-v0.1.0/install.sh");
+    let u020 = format!("{RELEASES}/download/airport-v0.2.0/install.sh");
     let f = FakeNet::new(vec![
         (LATEST, 200, "version=0.2.0\n"),
         (&u010, 200, "version=0.1.0\n"),
+        (&u020, 200, "version=0.2.0\n"),
     ]);
     let i = FakeSh(7, RefCell::new(Vec::new()));
+    let (r, out) = w.call(Some("0.2.0"), false, &empty, &f, &i);
+    assert_eq!(
+        (r, out, i.1.borrow().len()),
+        (Ok(0), vec!["The airport is at 0.2.0 already.".into()], 0)
+    );
     assert_eq!(
         w.call(None, true, &empty, &f, &i),
         (Ok(7), vec!["Installing the airport 0.2.0 again.".into()])
@@ -208,80 +213,138 @@ fn orders_semver_handles_same_force_move_back_herdr_home_and_exit_code() {
             vec!["Moving the airport back from 0.2.0 (0123456) to 0.1.0.".into()]
         )
     );
+    let newer = World::new("newer", true, Some("0.3.0 0123456789abcdef\n"));
+    for force in [false, true] {
+        let ic = FakeSh(0, RefCell::new(Vec::new()));
+        let (r, out) = newer.call(None, force, &empty, &f, &ic);
+        assert_eq!((r, ic.1.borrow().len()), (Ok(0), 0));
+        assert_eq!(
+            out,
+            vec![
+                "The newest release, 0.2.0, is older than this install's 0.3.0: name a version to move back to it."
+            ]
+        );
+    }
     for (v, shown) in [
         (Some("dev 0123456789abcdef\n"), "dev (0123456)"),
         (None, "none (no version file)"),
     ] {
         let dw = World::new("fd", true, v);
+        let out = dw
+            .call(None, true, &empty, &f, &FakeSh(0, RefCell::new(Vec::new())))
+            .1;
         assert_eq!(
-            dw.call(None, true, &empty, &f, &FakeSh(0, RefCell::new(Vec::new())))
-                .1,
+            out,
             vec![format!("Upgrading the airport from {shown} to 0.2.0.")]
         );
     }
-
     let (home, link, other) = (w.0.join("home"), w.0.join("typed"), w.0.join("other"));
     std::os::unix::fs::symlink(&home, &link).unwrap();
     fs::create_dir_all(&other).unwrap();
-    let (ls, hs, os, ms) = (
-        link.display().to_string(),
-        home.display().to_string(),
-        other.display().to_string(),
-        w.0.join("missing").display().to_string(),
-    );
+    let cwd = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let rel: PathBuf = cwd
+        .components()
+        .skip(1)
+        .map(|_| "..")
+        .collect::<PathBuf>()
+        .join(home.strip_prefix("/").unwrap());
+    let hs = home.display().to_string();
     for (typed, want) in [
-        (&ls, &ls),
-        (&os, &hs),
-        (&ms, &hs),
-        (&"rel/home".to_string(), &hs),
+        (link.display().to_string(), link.display().to_string()),
+        (other.display().to_string(), hs.clone()),
+        (w.0.join("missing").display().to_string(), hs.clone()),
+        (rel.display().to_string(), hs.clone()),
     ] {
         let ic = FakeSh(0, RefCell::new(Vec::new()));
-        w.call(None, true, &env_of(&[("HERDR_APP_HOME", typed)]), &f, &ic)
-            .0
-            .unwrap();
-        assert_eq!(&ic.1.borrow()[0].0[4], want);
+        assert_eq!(
+            w.call(None, true, &env_of(&[("HERDR_APP_HOME", &typed)]), &f, &ic)
+                .0
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            (&ic.1.borrow()[0].0[4], &ic.1.borrow()[0].1),
+            (&want, &home)
+        );
     }
 }
 
 #[test]
-fn curl_fetcher_parses_status_and_reports_missing_or_failed_curl() {
-    struct StubRun(CommandOutput);
+fn curl_fetcher_checks_argv_parses_status_and_reports_failures() {
+    type CurlCall = (String, Vec<String>, Option<Duration>);
+    struct StubRun(CommandOutput, RefCell<Vec<CurlCall>>);
+    // SAFETY: test-only single-threaded runner.
+    unsafe impl Sync for StubRun {}
     impl CommandRunner for StubRun {
-        fn run(&self, _: &str, _: &[&str], _: RunOptions<'_>) -> CommandOutput {
+        fn run(&self, p: &str, a: &[&str], opts: RunOptions<'_>) -> CommandOutput {
+            self.1.borrow_mut().push((
+                p.into(),
+                a.iter().map(|s| (*s).into()).collect(),
+                opts.timeout,
+            ));
             self.0.clone()
         }
     }
     let run = |code, stdout: &str, stderr: &str| {
-        let s = StubRun(CommandOutput {
-            code,
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        });
-        CurlFetcher::new(&s).fetch(LATEST)
+        let s = StubRun(
+            CommandOutput {
+                code,
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            },
+            RefCell::new(Vec::new()),
+        );
+        let res = CurlFetcher::new(&s).fetch(LATEST);
+        (res, s.1.into_inner())
     };
+    let (ok, seen) = run(0, "#!/bin/sh\nversion=0.2.0\n\n200", "");
     assert_eq!(
-        run(0, "#!/bin/sh\nversion=0.2.0\n\n200", "").unwrap(),
+        ok.unwrap(),
         FetchedScript {
             status: 200,
             body: "#!/bin/sh\nversion=0.2.0\n".into()
         }
     );
     assert_eq!(
-        run(127, "", "").unwrap_err().message,
-        "airport upgrade: curl is not installed: install curl to use airport upgrade"
+        (&seen[0].0[..], seen[0].2),
+        ("curl", Some(CURL_PROCESS_TIMEOUT))
     );
     assert_eq!(
-        run(28, "", "curl: (28) Operation timed out\n")
-            .unwrap_err()
-            .message,
-        "airport upgrade: could not reach github.com: curl: (28) Operation timed out"
+        seen[0].1,
+        [
+            "-q",
+            "-sSL",
+            "--max-time",
+            "30",
+            "-w",
+            "\n%{http_code}",
+            "--",
+            LATEST
+        ]
     );
-    assert_eq!(
-        run(143, "#!/bin/sh\npartial", "").unwrap_err().message,
-        "airport upgrade: could not reach github.com: curl exited with status 143"
-    );
+    for (code, out, err, want) in [
+        (
+            127,
+            "",
+            "",
+            "airport upgrade: curl is not installed: install curl to use airport upgrade",
+        ),
+        (
+            28,
+            "",
+            "curl: (28) Operation timed out\n",
+            "airport upgrade: could not reach github.com: curl: (28) Operation timed out",
+        ),
+        (
+            143,
+            "#!/bin/sh\npartial",
+            "",
+            "airport upgrade: could not reach github.com: curl exited with status 143",
+        ),
+    ] {
+        assert_eq!(run(code, out, err).0.unwrap_err().message, want);
+    }
 }
-
 #[test]
 fn system_interactive_maps_signal_termination_to_128_plus_signal() {
     let code = SystemInteractive
