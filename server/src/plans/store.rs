@@ -1,3 +1,4 @@
+use crate::agents::pilot_session_key_matches;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::contract::{CreatePlanRequest, Plan, PlanActRequest, PlanEventData, PlanState};
 use crate::plans::rules::{apply_act, new_plan};
@@ -80,11 +81,42 @@ fn plan_event_data(plan: &Plan) -> PlanEventData {
     }
 }
 
+fn pilot_owns_session(
+    tx: &rusqlite::Transaction<'_>,
+    owner: &PlanOwner,
+    omp_session_id: &str,
+) -> Result<bool, StoreError> {
+    let (Some(tower_id), Some(terminal_key)) =
+        (owner.tower_id.as_deref(), owner.terminal_key.as_deref())
+    else {
+        return Ok(false);
+    };
+    let mut stmt = tx
+        .prepare(
+            "SELECT key FROM sessions
+             WHERE tower_id = ?1 AND terminal = ?2 AND omp_session_id = ?3",
+        )
+        .map_err(internal)?;
+    let rows = stmt
+        .query_map(params![tower_id, terminal_key, omp_session_id], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(internal)?;
+    for row in rows {
+        let key = row.map_err(internal)?;
+        if pilot_session_key_matches(tower_id, owner.flight_id.as_deref(), terminal_key, &key) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn create_plan(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     req: CreatePlanRequest,
     owner: PlanOwner,
+    require_pilot_session: bool,
     same_scope: impl FnOnce(&PlanOwner) -> bool,
 ) -> Result<Plan, StoreError> {
     let at = now_ms();
@@ -96,6 +128,12 @@ pub fn create_plan(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
+
+        if require_pilot_session && !pilot_owns_session(&tx, &owner, &plan.omp_session_id)? {
+            return Err(StoreError::Forbidden(
+                "pilots can only file a plan for their own session".into(),
+            ));
+        }
 
         let existing: Option<(i64, PlanOwner)> = tx
             .query_row(
