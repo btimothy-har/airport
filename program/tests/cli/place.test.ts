@@ -153,6 +153,11 @@ describe("airport place CLI", () => {
 		expect(cleared.out).not.toContain("extra paths:");
 		expect(cleared.out).not.toContain("setup command:");
 
+		// Clearing the last remaining setting refuses in the CLI and points to `airport place remove`.
+		const clearedAll = await run(["place", "set", repo, "--clear-worktree-folder"]);
+		expect(clearedAll.code).toBe(1);
+		expect(clearedAll.err).toContain("airport place remove");
+
 		const listed = await run(["place", "list"]);
 		expect(listed.code).toBe(0);
 		expect(listed.out).toContain(repo);

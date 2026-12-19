@@ -146,6 +146,9 @@ export async function runPlace(ctx: Context, cwd: string, rest: string[]): Promi
 					: folderPlaceKey(repoPath(parsed.worktreeFolder, cwd, ctx.userHome));
 		const extraPaths = parsed.extraPaths === undefined ? (existing?.extra_paths ?? []) : parsed.extraPaths;
 		const setupCommand = parsed.setupCommand === undefined ? (existing?.setup_command ?? null) : parsed.setupCommand;
+		if (!worktreeFolder && extraPaths.length === 0 && !setupCommand) {
+			throw new AirportError(`no place settings would remain for ${folder}; use \`airport place remove ${folder}\` to remove them`);
+		}
 		const saved = await store.setPlace({
 			folder,
 			worktree_folder: worktreeFolder,
