@@ -260,7 +260,6 @@ pub fn listing_text(
         .join("\n")
 }
 
-
 pub fn ticket_text(
     view: &TicketView,
     space: Option<&str>,
