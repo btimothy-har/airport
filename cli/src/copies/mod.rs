@@ -398,3 +398,9 @@ pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};
 
 #[cfg(test)]
 mod remove_tests;
+
+mod partial;
+pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
+
+#[cfg(test)]
+mod partial_tests;
