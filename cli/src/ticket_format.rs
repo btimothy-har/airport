@@ -377,7 +377,7 @@ impl LatestItem {
 }
 
 /// Matches ECMAScript `String.prototype.trim()` (strips U+FEFF, preserves U+0085).
-fn js_trim(s: &str) -> &str {
+pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| {
         matches!(
             c,
