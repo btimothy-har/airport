@@ -204,7 +204,7 @@ pub fn run_server_agent_process(
         .unwrap_or_else(|| cwd.clone());
     let user_home = system_user_home(env);
     let (runner, clock) = (SystemRunner, SystemClock);
-    let transport = UreqTransport::with_timeout(HEALTH_PROBE_TIMEOUT);
+    let transport = UreqTransport::with_timeouts(HEALTH_PROBE_TIMEOUT, HEALTH_PROBE_TIMEOUT);
     // SAFETY: `getuid` has no preconditions and returns the process's real UID.
     let uid = unsafe { libc::getuid() };
     server_agent(
