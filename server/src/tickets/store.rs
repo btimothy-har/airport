@@ -10,11 +10,10 @@ pub use crate::tickets::metadata::{
     list_labels, record_assignment, rollback_assignment, update_label_colour,
     update_ticket_metadata, withdraw_assignment,
 };
-use crate::tickets::news::WORKSPACE_GONE;
 use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
-    state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
-    validate_non_empty, validate_title,
+    release_kind_for, state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state,
+    validate_body, validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -92,24 +91,49 @@ ALTER TABLE ticket_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'
     ));
 ";
 
+/// Deterministically backfills `ticket_updates.kind` for pre-upgrade rows, walking each ticket's
+/// updates in `id ASC` order:
+/// - Leading `new` run: marks the row matching `(tickets.filed_by, tickets.created_at)` with empty
+///   or `"filed"` text as `filed` (falling back to the first row) so pre-upgrade imported same-ms
+///   notes before `filed` stay `note`.
+/// - `ready -> ready`: empty text -> `rerank`, non-empty -> `note` (rank changes were not stored).
+/// - `claimed|blocked -> ready`: pilot or self-holding admin -> `release`; other admin ->
+///   `release_kind_for` (stripping legacy importer's `"released: "` caption prefix).
+/// - `claimed|blocked -> claimed`: non-admin different from tracked `holder` -> `takeover`;
+///   same holder on `blocked` -> `claim`; same holder or admin on `claimed` -> `note`.
+/// - `done -> done`: empty text -> `done` (legacy repeated-done log); non-empty -> `note`.
 pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    let rows: Vec<(i64, i64, TicketState, String, String)> = {
+    struct Row {
+        id: i64,
+        ticket_id: i64,
+        state: TicketState,
+        author: String,
+        text: String,
+        at: i64,
+        filed_by: String,
+        created_at: i64,
+    }
+    let rows: Vec<Row> = {
         let mut stmt = tx
             .prepare(
-                "SELECT id, ticket_id, state, author, text
-                 FROM ticket_updates
-                 ORDER BY ticket_id ASC, id ASC",
+                "SELECT u.id, u.ticket_id, u.state, u.author, u.text, u.at, t.filed_by, t.created_at
+                 FROM ticket_updates u
+                 JOIN tickets t ON t.id = u.ticket_id
+                 ORDER BY u.ticket_id ASC, u.id ASC",
             )
             .map_err(|e| format!("prepare backfill: {e}"))?;
         let mapped = stmt
             .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    str_to_state(&r.get::<_, String>(2)?)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
+                Ok(Row {
+                    id: r.get(0)?,
+                    ticket_id: r.get(1)?,
+                    state: str_to_state(&r.get::<_, String>(2)?)?,
+                    author: r.get(3)?,
+                    text: r.get(4)?,
+                    at: r.get(5)?,
+                    filed_by: r.get(6)?,
+                    created_at: r.get(7)?,
+                })
             })
             .map_err(|e| format!("query backfill: {e}"))?;
         mapped
@@ -121,107 +145,123 @@ pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<()
         .prepare("UPDATE ticket_updates SET kind = ?1 WHERE id = ?2")
         .map_err(|e| format!("prepare backfill update: {e}"))?;
 
-    let mut current_ticket: Option<i64> = None;
-    let mut prev_state: Option<TicketState> = None;
-    let mut holder: Option<String> = None;
-
-    for (id, ticket_id, state, author, text) in rows {
-        if current_ticket != Some(ticket_id) {
-            current_ticket = Some(ticket_id);
-            prev_state = None;
-            holder = None;
+    let mut start = 0;
+    while start < rows.len() {
+        let ticket_id = rows[start].ticket_id;
+        let mut end = start + 1;
+        while end < rows.len() && rows[end].ticket_id == ticket_id {
+            end += 1;
         }
-        let is_admin = author == "human" || author.starts_with("controller:");
-        let kind = match state {
-            TicketState::New => {
-                if prev_state.is_none() {
-                    TicketUpdateKind::Filed
-                } else {
-                    TicketUpdateKind::Note
-                }
-            }
-            TicketState::Ready => match prev_state {
-                None | Some(TicketState::New) => TicketUpdateKind::Promote,
-                Some(TicketState::Ready) => {
-                    if text.trim().is_empty() {
-                        TicketUpdateKind::Rerank
+        let slice = &rows[start..end];
+        let leading_new_end = slice
+            .iter()
+            .position(|r| r.state != TicketState::New)
+            .unwrap_or(slice.len());
+        let filed_row_id = slice[..leading_new_end]
+            .iter()
+            .find(|r| {
+                r.author == r.filed_by
+                    && r.at == r.created_at
+                    && (r.text.is_empty() || r.text == "filed")
+            })
+            .or_else(|| slice[..leading_new_end].first())
+            .map(|r| r.id);
+
+        let mut prev_state: Option<TicketState> = None;
+        let mut holder: Option<&str> = None;
+
+        for row in slice {
+            let is_admin = row.author == "human" || row.author.starts_with("controller:");
+            let kind = match row.state {
+                TicketState::New => {
+                    if Some(row.id) == filed_row_id {
+                        TicketUpdateKind::Filed
                     } else {
                         TicketUpdateKind::Note
                     }
                 }
-                Some(TicketState::Done) => TicketUpdateKind::Return,
-                Some(TicketState::Claimed | TicketState::Blocked) => {
-                    let kind = if !is_admin || holder.as_deref() == Some(author.as_str()) {
-                        TicketUpdateKind::Release
-                    } else if author.starts_with("controller:")
-                        && (text.starts_with(WORKSPACE_GONE)
-                            || text
-                                .strip_prefix("released: ")
-                                .is_some_and(|rest| rest.starts_with(WORKSPACE_GONE)))
-                    {
-                        TicketUpdateKind::ReleaseWorkspaceGone
-                    } else {
-                        TicketUpdateKind::ReleaseSessionEnd
-                    };
-                    holder = None;
-                    kind
-                }
-                Some(TicketState::Closed) => TicketUpdateKind::Note,
-            },
-            TicketState::Claimed => match prev_state {
-                None
-                | Some(
-                    TicketState::New | TicketState::Ready | TicketState::Done | TicketState::Closed,
-                ) => {
-                    holder = Some(author);
-                    TicketUpdateKind::Claim
-                }
-                Some(TicketState::Blocked) => {
-                    if holder.as_deref() == Some(author.as_str()) {
+                TicketState::Ready => match prev_state {
+                    None | Some(TicketState::New) => TicketUpdateKind::Promote,
+                    Some(TicketState::Ready) => {
+                        if row.text.trim().is_empty() {
+                            TicketUpdateKind::Rerank
+                        } else {
+                            TicketUpdateKind::Note
+                        }
+                    }
+                    Some(TicketState::Done) => TicketUpdateKind::Return,
+                    Some(TicketState::Claimed | TicketState::Blocked) => {
+                        let kind = if !is_admin || holder == Some(row.author.as_str()) {
+                            TicketUpdateKind::Release
+                        } else {
+                            // Strip the `"released: "` prefix that `import/tickets.rs` prepends to legacy captions.
+                            let raw = row.text.strip_prefix("released: ").unwrap_or(&row.text);
+                            release_kind_for(&row.author, raw)
+                        };
+                        holder = None;
+                        kind
+                    }
+                    Some(TicketState::Closed) => TicketUpdateKind::Note,
+                },
+                TicketState::Claimed => match prev_state {
+                    None
+                    | Some(
+                        TicketState::New
+                        | TicketState::Ready
+                        | TicketState::Done
+                        | TicketState::Closed,
+                    ) => {
+                        holder = Some(row.author.as_str());
                         TicketUpdateKind::Claim
-                    } else {
-                        holder = Some(author);
-                        TicketUpdateKind::Takeover
                     }
-                }
-                Some(TicketState::Claimed) => {
-                    if holder.as_deref() != Some(author.as_str()) && !is_admin {
-                        holder = Some(author);
-                        TicketUpdateKind::Takeover
-                    } else {
+                    Some(TicketState::Blocked) => {
+                        if holder == Some(row.author.as_str()) {
+                            TicketUpdateKind::Claim
+                        } else {
+                            holder = Some(row.author.as_str());
+                            TicketUpdateKind::Takeover
+                        }
+                    }
+                    Some(TicketState::Claimed) => {
+                        if holder != Some(row.author.as_str()) && !is_admin {
+                            holder = Some(row.author.as_str());
+                            TicketUpdateKind::Takeover
+                        } else {
+                            TicketUpdateKind::Note
+                        }
+                    }
+                },
+                TicketState::Blocked => {
+                    if prev_state == Some(TicketState::Blocked) {
                         TicketUpdateKind::Note
+                    } else {
+                        holder = Some(row.author.as_str());
+                        TicketUpdateKind::Block
                     }
                 }
-            },
-            TicketState::Blocked => {
-                if prev_state == Some(TicketState::Blocked) {
-                    TicketUpdateKind::Note
-                } else {
-                    holder = Some(author);
-                    TicketUpdateKind::Block
+                TicketState::Done => {
+                    if prev_state == Some(TicketState::Done) && !row.text.trim().is_empty() {
+                        TicketUpdateKind::Note
+                    } else {
+                        holder = None;
+                        TicketUpdateKind::Done
+                    }
                 }
-            }
-            TicketState::Done => {
-                if prev_state == Some(TicketState::Done) {
-                    TicketUpdateKind::Note
-                } else {
-                    holder = None;
-                    TicketUpdateKind::Done
+                TicketState::Closed => {
+                    if prev_state == Some(TicketState::Closed) {
+                        TicketUpdateKind::Note
+                    } else {
+                        holder = None;
+                        TicketUpdateKind::Close
+                    }
                 }
-            }
-            TicketState::Closed => {
-                if prev_state == Some(TicketState::Closed) {
-                    TicketUpdateKind::Note
-                } else {
-                    holder = None;
-                    TicketUpdateKind::Close
-                }
-            }
-        };
-        prev_state = Some(state);
-        update_stmt
-            .execute(params![kind_to_str(kind), id])
-            .map_err(|e| format!("backfill ticket_updates #{id}: {e}"))?;
+            };
+            prev_state = Some(row.state);
+            update_stmt
+                .execute(params![kind_to_str(kind), row.id])
+                .map_err(|e| format!("backfill ticket_updates #{}: {e}", row.id))?;
+        }
+        start = end;
     }
     Ok(())
 }

@@ -1626,7 +1626,16 @@ export interface components {
             /** Format: int64 */
             ticket_id: number;
         };
-        /** @enum {string} */
+        /**
+         * @description Explicit lifecycle event kind recorded on each `ticket_updates` row:
+         *     `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
+         *     `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
+         *     `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
+         *     `release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`
+         *     (automatic `release-all` when a session ends or an earlier tower's workspace is gone),
+         *     `return` (`done -> ready`), and `close` (`-> closed`).
+         * @enum {string}
+         */
         TicketUpdateKind: "filed" | "note" | "promote" | "rerank" | "claim" | "takeover" | "block" | "done" | "release" | "release_session_end" | "release_workspace_gone" | "return" | "close";
         TicketUpdatedEventData: {
             state: components["schemas"]["TicketState"];

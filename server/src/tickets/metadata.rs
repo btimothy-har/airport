@@ -329,7 +329,6 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is new: promote it with `ticket ready` first"
             )));
         }
-        let sent_back = derive_sent_back(&tx, caller, &stored.ticket, &terminal_key)?;
         if let Some(holder) = &stored.ticket.holder
             && req.seen_holder.as_deref() != Some(holder.as_str())
             && !holder_matches_terminal(holder, &terminal_key)
@@ -339,7 +338,7 @@ pub fn record_assignment(
                 ticket: stored.ticket,
                 delivery_tower_id: None,
                 terminal_key,
-                sent_back,
+                sent_back: false,
                 text,
                 rollback: None,
             });
@@ -350,7 +349,11 @@ pub fn record_assignment(
                 "cannot wait for assignment delivery: no tower exists for this place".into(),
             ));
         }
-
+        let sent_back = if delivery_tower_id.is_some() {
+            derive_sent_back(&tx, caller, &stored.ticket, &terminal_key)?
+        } else {
+            false
+        };
         let prev_assigned_to = stored.ticket.assigned_to.clone();
         let cleared_withdrawal_at: Option<i64> = tx
             .query_row(

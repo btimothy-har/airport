@@ -114,18 +114,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			if (!text.trim()) throw new TicketError("a note needs a text");
 			try {
 				const current = await client.tickets.get(id);
-				let lastClaimIdx = -1;
-				let prevState: string | undefined;
-				let holder: string | undefined;
-				for (let i = 0; i < current.updates.length; i++) {
-					const u = current.updates[i];
-					const admin = u.author === "human" || u.author.startsWith("controller:");
-					if (u.state === "claimed" && (prevState !== "claimed" || (!admin && holder !== u.author))) {
-						lastClaimIdx = i;
-						holder = u.author;
-					}
-					prevState = u.state;
-				}
+				const lastClaimIdx = current.updates.findLastIndex(u => u.kind === "claim" || u.kind === "takeover");
 				const firstNoteAfterClaim =
 					lastClaimIdx >= 0 &&
 					current.updates[lastClaimIdx].author === by &&

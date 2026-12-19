@@ -325,7 +325,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				`/api/v1/tickets/${t1.id}/assignment?wait=true`,
 				"PUT",
 				bearer(w.ctrl1),
-				{ terminal_key: "term1", text: "take this", sent_back: true },
+				{ terminal_key: "term1", text: "take this" },
 			);
 			const delivEv = await pilotSse.nextEvent();
 			expect(delivEv.type).toBe("delivery_created");
@@ -670,6 +670,14 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect(newRefused.status).toBe(409);
 		expect(newRefused.body.message).toBe(`ticket #${tNew.id} is new: promote it with \`ticket ready\` first`);
 		expect((await api<TicketView>(w.url, `/api/v1/tickets/${tNew.id}`, "GET", bearer(w.ctrl1))).body.ticket.assigned_to).toBeNull();
+		const delivsAfterRefusal = await api<{ deliveries: Array<{ kind: string }> }>(
+			w.url,
+			"/api/v1/deliveries?tower_id=t1&terminal_key=term1",
+			"GET",
+			bearer(w.ctrl1),
+		);
+		expect(delivsAfterRefusal.status).toBe(200);
+		expect(delivsAfterRefusal.body.deliveries).toEqual([]);
 
 		const assignAndReadSentBack = async (tok: string, ticketId: number, body: Record<string, unknown>) => {
 			const res = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${ticketId}/assignment`, "PUT", bearer(tok), body);
@@ -688,8 +696,10 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		await postUpdate(w.url, w.pilot1a, tNew.id, { state: "blocked", text: "waiting" });
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
 
-		// 3. Done ticket reported by t1/f1@term1: same terminal and sibling terminal -> true; other flight / other tower -> false.
+		// 3. Done ticket reported by t1/f1@term1, followed by a controller note (pins kind = 'done' filter):
+		//    same terminal and sibling terminal -> true; other flight / other tower -> false.
 		await postUpdate(w.url, w.pilot1a, tNew.id, { state: "done", text: "done" });
+		await postUpdate(w.url, w.ctrl1, tNew.id, { state: "done", text: "review note after done" });
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1" })).toBe(true);
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1b" })).toBe(true);
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term2", sent_back: true })).toBe(false);
@@ -710,5 +720,25 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		// 5. Reused terminal key now owned by t1/f2: sent_back becomes false.
 		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "term1" });
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
+
+		// 6. Flights-table ownership check without pilot tokens:
+		//    register flight f3 on term-f3 (other owner -> false), and flight f1 on term-f1-live (same flight -> true).
+		const putFlight = async (flightId: string, terminal: string) => {
+			const r = await api(w.url, `/api/v1/towers/t1/flights/${flightId}`, "PUT", bearer(w.ctrl1), {
+				id: flightId,
+				title: flightId,
+				charter: "work",
+				repo: { key: "/work/repo-t1", label: "Repo T1", main: "/work/repo-t1", folder: null },
+				effort: "med",
+				terminal,
+				launched: 1000,
+				copy: { path: "/tmp/wt", branch: "wt/a", base: "main", custom: null },
+			});
+			expect(r.status).toBe(200);
+		};
+		await putFlight("f3", "term-f3");
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term-f3", sent_back: true })).toBe(false);
+		await putFlight("f1", "term-f1-live");
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term-f1-live" })).toBe(true);
 	});
 });

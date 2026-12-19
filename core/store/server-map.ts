@@ -11,10 +11,11 @@ import {
 	type SessionRecord,
 	type Ticket as ServerTicket,
 	type TicketUpdate as ServerTicketUpdate,
+	type TicketUpdateKind as ServerTicketUpdateKind,
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
 } from "../../client/index.ts";
-import { scrub } from "../format/text.ts";
+import { SERVER_OLDER_MESSAGE, scrub } from "../format/text.ts";
 import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
@@ -101,16 +102,14 @@ export function toTicket(t: ServerTicket): Ticket {
 	};
 }
 
-const SERVER_OLDER_MESSAGE = "server is older than airport: run `airport server-agent restart`";
-
 type MappedUpdate = {
 	note?: Note;
 	log?: LogEntry;
 	latest: ListedTicket["latest"];
 };
 
-function requireUpdateKind(u: ServerTicketUpdate): ServerTicketUpdate["kind"] {
-	if (!u.kind) throw new AirportError(SERVER_OLDER_MESSAGE);
+function requireUpdateKind(u: ServerTicketUpdate): ServerTicketUpdateKind {
+	if (!u.kind) throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
 	return u.kind;
 }
 
@@ -126,9 +125,13 @@ function mapTicketUpdate(u: ServerTicketUpdate, fallbackClosedAs: string | null 
 				log: { type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at },
 				latest: { type: "log", kind: "filed", author: u.author, text: "", at: u.at },
 			};
-		case "note":
+		case "note": {
 			if (note) return { note, latest: { type: "note", author: u.author, at: u.at } };
-			return { latest: { type: "log", kind: "done", author: u.author, text: "", at: u.at } };
+			// Live writes reject empty same-state notes; only legacy backfilled rows can be empty notes.
+			const fallbackKind: LogKind =
+				u.state === "blocked" ? "blocked" : u.state === "claimed" ? "claimed" : u.state === "ready" ? "promoted" : u.state === "new" ? "filed" : "done";
+			return { latest: { type: "log", kind: fallbackKind, author: u.author, text: "", at: u.at } };
+		}
 		case "promote":
 			return {
 				...(note ? { note } : {}),

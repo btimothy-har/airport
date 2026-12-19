@@ -87,7 +87,8 @@ async function seedPreKindDatabase(): Promise<string> {
 				(1, '/work/repo-t1', 'Repo T1', 'All kinds', 'Body', 'closed', 't1/f1@term1', 'completed', 1000, 1000),
 				(2, '/work/repo-t1', 'Repo T1', 'Same-ms takeover', 'Body', 'claimed', 'human', NULL, 1000, 1000),
 				(3, '/work/repo-t1', 'Repo T1', 'Release variants', 'Body', 'ready', 'human', NULL, 1000, 1000),
-				(4, '/work/repo-t1', 'Repo T1', 'Done with note', 'Body', 'done', 'human', NULL, 1000, 1000);
+				(4, '/work/repo-t1', 'Repo T1', 'Done with note', 'Body', 'done', 'human', NULL, 1000, 1000),
+				(5, '/work/repo-t1', 'Repo T1', 'Imported same-ms note before filed', 'Body', 'new', 'controller:t1', NULL, 1000, 1000);
 		`);
 		db.query(`
 			INSERT INTO ticket_updates (id, ticket_id, state, author, text, closed_as, at) VALUES
@@ -98,12 +99,15 @@ async function seedPreKindDatabase(): Promise<string> {
 				(5,  1, 'ready',   'controller:t1', 'ready note', NULL, 1004),
 				(6,  1, 'claimed', 't1/f1@term1',   '', NULL, 1005),
 				(7,  1, 'blocked', 't1/f1@term1',   'wait', NULL, 1006),
-				(8,  1, 'claimed', 't1/f1@term1',   'resumed', NULL, 1007),
-				(9,  1, 'blocked', 't1/f1@term1',   'wait2', NULL, 1008),
-				(10, 1, 'claimed', 't1/f2@term2',   'takeover blocked', NULL, 1009),
-				(11, 1, 'done',    't1/f2@term2',   'shipped', NULL, 1010),
-				(12, 1, 'ready',   'controller:t1', 'reopen', NULL, 1011),
-				(13, 1, 'closed',  'controller:t1', 'done', 'completed', 1012),
+				(8,  1, 'blocked', 't1/f1@term1',   'still waiting', NULL, 1006),
+				(9,  1, 'claimed', 't1/f1@term1',   'resumed', NULL, 1007),
+				(10, 1, 'blocked', 't1/f1@term1',   'wait2', NULL, 1008),
+				(11, 1, 'claimed', 't1/f2@term2',   'takeover blocked', NULL, 1009),
+				(12, 1, 'done',    't1/f2@term2',   'shipped', NULL, 1010),
+				(13, 1, 'claimed', 't1/f2@term2',   'rework', NULL, 1010),
+				(14, 1, 'done',    't1/f2@term2',   'shipped2', NULL, 1010),
+				(15, 1, 'ready',   'controller:t1', 'reopen', NULL, 1011),
+				(16, 1, 'closed',  'controller:t1', 'done', 'completed', 1012),
 
 				(20, 2, 'new',     'human',         'filed', NULL, 1000),
 				(21, 2, 'ready',   'controller:t1', '', NULL, 1000),
@@ -131,7 +135,11 @@ async function seedPreKindDatabase(): Promise<string> {
 				(51, 4, 'ready',   'controller:t1', '', NULL, 1001),
 				(52, 4, 'claimed', 't1/f1@term1',   '', NULL, 1002),
 				(53, 4, 'done',    't1/f1@term1',   'finished', NULL, 1003),
-				(54, 4, 'done',    'controller:t1', 'review note', NULL, 1004)
+				(54, 4, 'done',    't1/f1@term1',   '', NULL, 1003),
+				(55, 4, 'done',    'controller:t1', 'review note', NULL, 1004),
+
+				(60, 5, 'new',     't1/f1@term1',   'same-ms note', NULL, 1000),
+				(61, 5, 'new',     'controller:t1', '', NULL, 1000)
 		`).run(`${WORKSPACE_GONE}: flight f1 was closed`, `released: ${WORKSPACE_GONE}: flight f1 was closed`);
 		db.exec("UPDATE tickets SET holder = 't1/f2@term2', holder_flight = 't1/f2', claimed_at = 1000 WHERE id = 2;");
 		db.exec("INSERT INTO controller_state (tower_id, log_cursor) VALUES ('t1', 35);");
@@ -176,12 +184,15 @@ describe("ticket_updates.kind backfill migration", () => {
 			[5, "note"],
 			[6, "claim"],
 			[7, "block"],
-			[8, "claim"],
-			[9, "block"],
-			[10, "takeover"],
-			[11, "done"],
-			[12, "return"],
-			[13, "close"],
+			[8, "note"],
+			[9, "claim"],
+			[10, "block"],
+			[11, "takeover"],
+			[12, "done"],
+			[13, "claim"],
+			[14, "done"],
+			[15, "return"],
+			[16, "close"],
 		]);
 		expect(await kindsOf(2)).toEqual([
 			[20, "filed"],
@@ -212,7 +223,12 @@ describe("ticket_updates.kind backfill migration", () => {
 			[51, "promote"],
 			[52, "claim"],
 			[53, "done"],
-			[54, "note"],
+			[54, "done"],
+			[55, "note"],
+		]);
+		expect(await kindsOf(5)).toEqual([
+			[60, "note"],
+			[61, "filed"],
 		]);
 
 		const listed = await api<{
@@ -235,6 +251,7 @@ describe("ticket_updates.kind backfill migration", () => {
 			[41, "release_workspace_gone"],
 			[43, "release_session_end"],
 			[53, "done"],
+			[54, "done"],
 		]);
 	});
 });

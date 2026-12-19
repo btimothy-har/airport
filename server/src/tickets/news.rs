@@ -3,10 +3,6 @@ use crate::tickets::contract::TicketUpdate;
 use crate::tickets::store::row_to_update;
 use rusqlite::{Connection, params};
 
-// Shared legacy literal matching `WORKSPACE_GONE` in `core/store/tickets/names.ts`:
-// written on `release_workspace_gone` updates when closing flights of an earlier tower whose workspace is gone.
-pub(crate) const WORKSPACE_GONE: &str = "its tower's workspace is gone";
-
 // Callers pairing this with `controller_news` must run both inside the same SQLite transaction
 // so the returned cursor and updates come from the same read snapshot.
 pub(crate) fn newest_update_id(conn: &Connection) -> Result<i64, StoreError> {
@@ -19,13 +15,10 @@ pub(crate) fn newest_update_id(conn: &Connection) -> Result<i64, StoreError> {
 /// Returns unread ticket updates for `tower_id`'s controller in `tower_place`.
 ///
 /// Away-repo flights are unsupported in server mode, so news is scoped strictly to `tower_place`.
-/// Newly filed pilot tickets in `tower_place` surface for every tower sharing that place; pilot updates to
-/// `blocked`, `done`, or `ready` surface only for `tower_id`'s own flights and only when they change state
-/// (same-state pilot notes stay silent).
-/// Session-ended / flight-closed `release-all` updates (authored by the tower's controller or `human`) are told
-/// from a controller's deliberate return to `ready` (promote `new -> ready`, return `done -> ready`, or releasing
-/// a self-claimed ticket) by requiring the immediately preceding state to be `claimed` or `blocked` with a pilot
-/// of `tower_id` as the most recent claimant.
+/// Filters directly on `ticket_updates.kind`: pilot `filed` updates in `tower_place` surface for every
+/// tower sharing that place; `block`, `done`, and `release` surface for `tower_id`'s own pilots;
+/// `release_workspace_gone` surfaces for `controller:<tower_id>`; and `release_session_end` surfaces
+/// when the latest prior `claim`/`takeover` author belongs to `tower_id`.
 pub(crate) fn controller_news(
     conn: &Connection,
     tower_id: &str,

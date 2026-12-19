@@ -1,10 +1,10 @@
 use super::places::PlaceMap;
 use crate::store::StoreError;
 use crate::tickets::contract::{CloseReason, TicketState, TicketUpdateKind};
-use crate::tickets::news::WORKSPACE_GONE;
 use crate::tickets::store::{NewUpdate, insert_update_tx};
 use crate::tickets::text::{
-    close_to_str, colour_to_str, is_valid_label_raw, state_to_str, str_to_close, str_to_colour,
+    close_to_str, colour_to_str, is_valid_label_raw, release_kind_for, state_to_str, str_to_close,
+    str_to_colour,
 };
 use rusqlite::{Connection, Row, params, types::FromSql};
 use std::collections::{HashMap, HashSet};
@@ -511,6 +511,7 @@ fn copy_history(
         let mut next_note = 0;
 
         for entry in &logs {
+            // Keep `filed` as row 1 for each ticket; same-ms notes land immediately after it.
             if entry.kind != "filed" {
                 while next_note < notes.len() && notes[next_note].at <= entry.at {
                     insert_note_update(tx, ticket.id, state, &notes[next_note])?;
@@ -674,12 +675,8 @@ fn project_log_entry(
         "released" => {
             let kind = if current_state == TicketState::Done {
                 TicketUpdateKind::Return
-            } else if entry.author.starts_with("controller:")
-                && entry.text.starts_with(WORKSPACE_GONE)
-            {
-                TicketUpdateKind::ReleaseWorkspaceGone
             } else {
-                TicketUpdateKind::ReleaseSessionEnd
+                release_kind_for(&entry.author, &entry.text)
             };
             (kind, None)
         }

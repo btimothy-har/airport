@@ -17,9 +17,9 @@ type TicketListResponse = components["schemas"]["TicketListResponse"];
 type TicketPlaceListResponse = components["schemas"]["TicketPlaceListResponse"];
 type TicketUpdatedEventData = components["schemas"]["TicketUpdatedEventData"];
 type TicketCreatedEventData = components["schemas"]["TicketCreatedEventData"];
+type TicketUpdateKind = components["schemas"]["TicketUpdateKind"];
 type TicketView = components["schemas"]["TicketView"];
 type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
-
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-");
 afterEach(cleanup);
 
@@ -351,7 +351,6 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			(
 				await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), {
 					terminal_key: "term1b",
-					sent_back: true,
 					text: "rework",
 				})
 			).status,
@@ -698,13 +697,13 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const t = await mkTicket(w.url, w.ctrl1, { title: "All 13 kinds" });
 		expect((await getListed(t.id)).latest_update?.kind).toBe("filed");
 
-		const post = async (tok: string, body: Record<string, unknown>, expectedKind: components["schemas"]["TicketUpdateKind"]) => {
+		const post = async (tok: string, body: Record<string, unknown>, expectedKind: TicketUpdateKind) => {
 			const res = await postUpdate(w.url, tok, t.id, body);
 			expect(res.status).toBe(201);
 			expect(res.body.update.kind).toBe(expectedKind);
 			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);
 		};
-		const releaseAll = async (tok: string, reason: string, expectedKind: components["schemas"]["TicketUpdateKind"]) => {
+		const releaseAll = async (tok: string, reason: string, expectedKind: TicketUpdateKind) => {
 			await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { holder: "t1/f1@term1", reason })).status).toBe(200);
 			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);

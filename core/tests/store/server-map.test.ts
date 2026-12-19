@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { ListedTicket as ServerListedTicket, Ticket as ServerTicket, TicketUpdate as ServerTicketUpdate, TicketView as ServerTicketView } from "../../../client/index.ts";
+import { SERVER_OLDER_MESSAGE } from "../../format/text.ts";
 import { toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
 import { AirportError } from "../../store/store.ts";
-
 function sampleTicket(overrides: Partial<ServerTicket> = {}): ServerTicket {
 	return {
 		id: 1,
@@ -82,35 +82,53 @@ describe("core/store/server-map explicit update kinds", () => {
 		]);
 	});
 
-	test("missing update kind from an older server throws the restart message", () => {
+	test.each([
+		["filed", "filed"],
+		["block", "blocked"],
+		["done", "done"],
+		["release", "let go"],
+		["release_session_end", "released"],
+		["release_workspace_gone", "released"],
+	] as const)("toNewsEntry maps %s to %s", (kind, expected) => {
+		expect(toNewsEntry(sampleUpdate({ kind })).kind).toBe(expected);
+	});
+
+	test.each([
+		["rerank (empty)", sampleUpdate({ state: "ready", kind: "rerank", text: "" }), { type: "log", kind: "promoted", author: "t1/f1@term1", text: "", at: 1000 }],
+		["return", sampleUpdate({ state: "ready", kind: "return", text: "reopen" }), { type: "log", kind: "released", author: "t1/f1@term1", text: "reopen", at: 1000 }],
+		["release_session_end", sampleUpdate({ state: "ready", kind: "release_session_end", text: "ended" }), { type: "log", kind: "released", author: "t1/f1@term1", text: "ended", at: 1000 }],
+		["release_workspace_gone", sampleUpdate({ state: "ready", kind: "release_workspace_gone", text: "gone" }), { type: "log", kind: "released", author: "t1/f1@term1", text: "gone", at: 1000 }],
+		["empty legacy blocked note", sampleUpdate({ state: "blocked", kind: "note", text: "" }), { type: "log", kind: "blocked", author: "t1/f1@term1", text: "", at: 1000 }],
+	] as const)("toListedTicket maps %s", (_label, update, expectedLatest) => {
+		const listed = toListedTicket({
+			ticket: sampleTicket(),
+			latest_update: update,
+			done_by: null,
+			under: null,
+			open_waits_for: [],
+			labels: [],
+		});
+		expect(listed.latest).toEqual(expectedLatest);
+	});
+
+	test("missing update kind from an older server throws SERVER_OLDER_MESSAGE with server_older kind", () => {
 		const withoutKind = { ...sampleUpdate() } as Partial<ServerTicketUpdate>;
 		delete withoutKind.kind;
 		const stale = withoutKind as ServerTicketUpdate;
+		const expected = new AirportError(SERVER_OLDER_MESSAGE, "server_older");
 
-		expect(() =>
-			toListedTicket({
-				ticket: sampleTicket(),
-				latest_update: stale,
-				done_by: null,
-				under: null,
-				open_waits_for: [],
-				labels: [],
-			}),
-		).toThrow(new AirportError("server is older than airport: run `airport server-agent restart`"));
-
-		expect(() =>
-			toTicketView({
-				ticket: sampleTicket(),
-				updates: [stale],
-				children: [],
-				parent_ref: null,
-				waits_for: [],
-				labels: [],
-			}),
-		).toThrow(new AirportError("server is older than airport: run `airport server-agent restart`"));
-
-		expect(() => toNewsEntry(stale)).toThrow(
-			new AirportError("server is older than airport: run `airport server-agent restart`"),
-		);
+		for (const call of [
+			() => toListedTicket({ ticket: sampleTicket(), latest_update: stale, done_by: null, under: null, open_waits_for: [], labels: [] }),
+			() => toTicketView({ ticket: sampleTicket(), updates: [stale], children: [], parent_ref: null, waits_for: [], labels: [] }),
+			() => toNewsEntry(stale),
+		]) {
+			try {
+				call();
+				expect.unreachable("should have thrown");
+			} catch (err) {
+				expect(err).toEqual(expected);
+				expect((err as AirportError).kind).toBe("server_older");
+			}
+		}
 	});
 });

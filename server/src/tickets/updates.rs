@@ -5,15 +5,14 @@ use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
-use crate::tickets::news::WORKSPACE_GONE;
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
     holder_belongs_to_other_tower, insert_update_tx, require_ticket, row_to_stored_ticket,
     row_to_update,
 };
 use crate::tickets::text::{
-    MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
-    validate_non_empty, validate_optional_single_line,
+    MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, release_kind_for, state_to_str,
+    validate_body, validate_non_empty, validate_optional_single_line,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
@@ -604,12 +603,7 @@ pub fn release_all_tickets(
                 params![now, stored.ticket.place_key, tid, holder_terminal],
             )
             .map_err(internal)?;
-            let kind = if caller.actor.starts_with("controller:") && reason.starts_with(WORKSPACE_GONE)
-            {
-                TicketUpdateKind::ReleaseWorkspaceGone
-            } else {
-                TicketUpdateKind::ReleaseSessionEnd
-            };
+            let kind = release_kind_for(&caller.actor, &reason);
             let update = insert_update_tx(
                 &tx,
                 NewUpdate {

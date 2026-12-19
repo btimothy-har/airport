@@ -12,6 +12,19 @@ pub const MAX_ASSIGN_TEXT_LEN: usize = 2000;
 pub const MAX_LABELS: usize = 8;
 pub const MAX_LABEL_LEN: usize = 24;
 
+/// Shared legacy literal matching `WORKSPACE_GONE` in `core/store/tickets/names.ts`:
+/// written on `release_workspace_gone` updates when closing flights of an earlier tower whose workspace is gone.
+pub(crate) const WORKSPACE_GONE: &str = "its tower's workspace is gone";
+
+/// Classifies an automatic `release-all` or legacy `released` update as workspace-gone vs session-end.
+pub(crate) fn release_kind_for(author: &str, text: &str) -> TicketUpdateKind {
+    if author.starts_with("controller:") && text.starts_with(WORKSPACE_GONE) {
+        TicketUpdateKind::ReleaseWorkspaceGone
+    } else {
+        TicketUpdateKind::ReleaseSessionEnd
+    }
+}
+
 pub const ALL_COLOURS: [LabelColour; 6] = [
     LabelColour::Red,
     LabelColour::Green,
