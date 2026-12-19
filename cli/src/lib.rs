@@ -2,6 +2,7 @@ pub mod cli;
 pub mod guards;
 pub mod http;
 pub mod run;
+pub mod server_agent;
 pub mod text;
 pub mod version;
 
@@ -38,6 +39,16 @@ impl Env for ProcessEnv {
 pub trait Clock {
     fn now(&self) -> Instant;
     fn sleep(&self, duration: Duration);
+}
+
+impl<C: Clock + ?Sized> Clock for &C {
+    fn now(&self) -> Instant {
+        (*self).now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        (*self).sleep(duration);
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]

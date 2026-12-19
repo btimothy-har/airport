@@ -113,8 +113,33 @@ pub trait Transport {
     ) -> Result<RawResponse, TransportError>;
 }
 
+impl<T: Transport + ?Sized> Transport for &T {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+    ) -> Result<RawResponse, TransportError> {
+        (*self).send(method, url, bearer)
+    }
+}
+
 pub struct UreqTransport {
     agent: ureq::Agent,
+}
+
+impl UreqTransport {
+    pub fn with_timeout(timeout: Duration) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .proxy(None)
+            .timeout_connect(Some(timeout))
+            .timeout_recv_response(Some(timeout))
+            .build();
+        Self {
+            agent: ureq::Agent::new_with_config(config),
+        }
+    }
 }
 
 impl Default for UreqTransport {
