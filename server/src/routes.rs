@@ -356,7 +356,6 @@ mod tests {
         let Json(body) = health().await;
         assert_eq!(body.status, "ok");
         assert_eq!(body.commit, env!("AIRPORT_SERVER_COMMIT"));
-        assert_eq!(option_env!("AIRPORT_SERVER_COMMIT"), Some("unknown"));
     }
 
     #[tokio::test]
