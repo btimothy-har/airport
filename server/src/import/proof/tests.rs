@@ -218,8 +218,10 @@ fn verify_appends_compact_archive_summary_json_line() {
         }],
         ..ImportSummary::default()
     };
-    let (report, warnings) =
-        publish_verified(&target, |tx| verify(tx, &expected_rows(vec![]), &summary)).unwrap();
+    let (report, warnings) = publish_verified(&target, false, |tx| {
+        verify(tx, &expected_rows(vec![]), &summary)
+    })
+    .unwrap();
     assert!(warnings.is_empty());
     assert!(target.exists());
     let lines: Vec<&str> = report.lines().collect();
@@ -470,8 +472,10 @@ fn verify_escapes_c1_and_bidi_controls_in_archive_summary_json_without_changing_
         ..ImportSummary::default()
     };
     let (root, target) = temp_root();
-    let (report, warnings) =
-        publish_verified(&target, |tx| verify(tx, &expected_rows(vec![]), &summary)).unwrap();
+    let (report, warnings) = publish_verified(&target, false, |tx| {
+        verify(tx, &expected_rows(vec![]), &summary)
+    })
+    .unwrap();
     assert!(warnings.is_empty());
     let line = report.lines().last().unwrap();
     assert_eq!(
