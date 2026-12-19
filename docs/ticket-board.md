@@ -3,7 +3,7 @@
 The read-only board of a workspace's tickets that Herdr draws, its commands, filters, layouts and keys.
 
 - **A ticket board.** A board of the shown workspace's tickets that Herdr draws itself (the mod `airport-tickets`), as GitHub shows issues. It is about tickets only: a flight shows as the session that holds a ticket, and a ticket the controller assigned to a flight that has not claimed it yet has no holder, so it shows as held by nobody. It is read only: it changes no ticket and puts none back. Two commands show it:
-  - `airport.tickets`: a popup over the workspace, nearly as large as the window. The same command, `Esc` or its ✕ close it, and so does a click beside it. It follows the workspace you switch to, starting afresh there: no ticket open, no holder or label chosen. Its **Keep in a tab** button, or `airport.tickets-tab`, puts the board in the workspace's `Tickets` tab instead; once a workspace has that tab, `airport.tickets` selects it. When the tab cannot be made, an `Airport` notification says why.
+  - `airport.tickets`: a popup over the workspace, nearly as large as the window. The same command, `Esc` or its ✕ close it, and so does a click beside it. It follows the workspace you switch to, starting afresh there: no ticket open, no holder or label chosen. Its **Keep in a tab** button, or `airport.tickets-tab`, puts the board in the workspace's `Tickets` tab instead; once a workspace has that tab, `airport.tickets` selects it (the default `cmd-shift-t` binding uses `mod.open:airport-tickets`, which always toggles the popup). When the tab cannot be made, an `Airport` notification says why.
   - `airport.tickets-tab`: the workspace's `Tickets` tab, made when it has none; close it as any tab.
 
   What it shows:

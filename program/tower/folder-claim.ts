@@ -4,7 +4,6 @@ import { folderHeldMessage } from "../../core/format/text.ts";
 import { type Context, type Live, folderPlaceKey, liveTerminals } from "../../core/host/run.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import { refuseAsAgent } from "../flights/guards.ts";
-import { serverPlaceKey } from "../server-store.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 import type { AppSpace } from "./types.ts";
 

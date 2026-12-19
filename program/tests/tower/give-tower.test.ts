@@ -367,4 +367,30 @@ describe("towers only where asked", () => {
 		expect([files(busy.f, "sp7"), files(busy.f, "sp2"), files(busy.f, "sp1")]).toEqual([["sp2.jsonl"], [], ["sp1.jsonl"]]);
 	});
 
+	test("a reused terminal address made after an earlier tower's since, or an unreadable proof, is not proved for open tower", async () => {
+		// Reused address: createdMs > since means the terminal is not the earlier tower's controller, so a plain folder stays plain omp.
+		const reused = fixture();
+		const reusedSpace = reused.world.space("sp7", reused.plain);
+		const reusedTerminal = reusedSpace.tabs[0].terminals[0];
+		earlierTower(reused, "sp1", reusedTerminal, 2_000, { folder: reused.plain });
+		reused.world.terminal(reusedTerminal).createdMs = 2_500;
+		shownIn(reused, "sp7");
+		const reusedReply = await open(reused.ctx, "tower");
+		expect(reusedReply).toContain("is plain omp, not an airport");
+		expect(load(paths(reused.state, "sp7"))).toBeUndefined();
+		expect(files(reused, "sp1")).toEqual(["sp1.jsonl"]);
+
+		// Unreadable proof: hc get failing on the earlier tower's terminal is no proof and throws no error.
+		const unreadable = fixture();
+		const unreadableSpace = unreadable.world.space("sp8", unreadable.plain);
+		const unreadableTerminal = unreadableSpace.tabs[0].terminals[0];
+		earlierTower(unreadable, "sp1", unreadableTerminal, 2_000, { folder: unreadable.plain });
+		unreadable.world.failHc("get", "not_found");
+		shownIn(unreadable, "sp8");
+		const unreadableReply = await open(unreadable.ctx, "tower");
+		expect(unreadableReply).toContain("is plain omp, not an airport");
+		expect(load(paths(unreadable.state, "sp8"))).toBeUndefined();
+		expect(files(unreadable, "sp1")).toEqual(["sp1.jsonl"]);
+	});
+
 });

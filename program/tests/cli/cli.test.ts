@@ -11,19 +11,9 @@ gitSandbox();
 afterAll(cleanTempDirs);
 
 describe("airport command line", () => {
-	test("no command, an unknown one, the removed plan and land, and a command not spelled exactly print the usage line and exit 1", async () => {
-		for (const argv of [[], ["nope"], ["plan"], ["land", "a"], ["Status"], ["STATUS"], ["statusx"], ["starting"], ["new-flight"], ["constructor"], ["toString"], ["__proto__"], ["--json"], [""]]) {
+	test("no command, an unknown one, the removed plan, land and tick, and a command not spelled exactly print the usage line and exit 1", async () => {
+		for (const argv of [[], ["nope"], ["plan"], ["land", "a"], ["tick"], ["tick", "--boot"], ["Status"], ["STATUS"], ["statusx"], ["starting"], ["new-flight"], ["constructor"], ["toString"], ["__proto__"], ["--json"], [""]]) {
 			const h = harness(() => ({}), FLIGHT_STDIN);
-			expect(await main(argv, h.io)).toBe(1);
-			expect(h.err).toEqual([USAGE]);
-			expect(h.out).toEqual([]);
-			expect(h.calls).toEqual([]);
-		}
-	});
-
-	test("the removed tick command prints the usage line and exits 1", async () => {
-		for (const argv of [["tick"], ["tick", "--boot"]]) {
-			const h = harness(() => ({}));
 			expect(await main(argv, h.io)).toBe(1);
 			expect(h.err).toEqual([USAGE]);
 			expect(h.out).toEqual([]);

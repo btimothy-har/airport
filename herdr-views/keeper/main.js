@@ -7,7 +7,7 @@ import { appHome, exec, nextCommand, notify } from "herdr";
  */
 export default class Keeper extends View {
 	init(_props, cx) {
-		cx.spawn(async (cx) => {
+		cx.spawn(async () => {
 			for (;;) {
 				const name = await nextCommand();
 				try {
@@ -16,7 +16,6 @@ export default class Keeper extends View {
 				} catch (error) {
 					notify({ title: "Airport", body: String(error), level: "error" });
 				}
-				cx.notify();
 			}
 		});
 	}

@@ -28,7 +28,6 @@ mock.module("herdr", () => ({
 	},
 	notify: () => {},
 	spaces: () => [],
-	machines: () => [{ name: null, layout: "ready" }],
 	nextCommand: () => (commands.length > 0 ? Promise.resolve(commands.shift()) : Promise.withResolvers().promise),
 	props: () => ({ space: "sp1" }),
 	closeOverlay: () => {},
@@ -40,7 +39,7 @@ mock.module("gpui-base", () => ({ h_flex: () => ({}), v_flex: () => ({}), Popove
 const mod = async (name: string) => (await import(path.join(SOURCE_DIR, "..", name, "main.js"))).default;
 const [Keeper, Board] = await Promise.all([mod("keeper"), mod("board")]);
 
-const cx = { spawn: (run: (cx: unknown) => unknown) => run(cx), notify: () => {}, timer: { after: () => {} } };
+const cx = { spawn: (run: (cx: unknown) => unknown) => run(cx), notify: () => {} };
 
 async function settle(): Promise<void> {
 	for (let turn = 0; turn < 10; turn++) await Bun.sleep(0);

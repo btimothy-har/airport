@@ -242,7 +242,7 @@ The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: every
 
 **Do not use `/restart` across a mode change.** `/restart` keeps the session's old environment and extension mode while its `airport` CLI calls already talk to the new server.
 
-1. End every running controller's `omp`, then run `herdr-app do airport.tower` (or `~/.config/herdr-app/airport/airport open tower`) in each workspace to start its controller afresh in server mode (the keeper is the airport's Herdr mod that keeps tower tabs; with no live flights it leaves an ended controller as you left it).
+1. End every running controller's `omp`, then run `herdr-app do airport.tower` (or `~/.config/herdr-app/airport/airport open tower`) in each workspace to start its controller afresh in server mode (the keeper mod only forwards `airport.<name>` keys to `airport open <name>`; nothing restarts an ended controller until you run `airport open tower`).
 2. No flights carry over across the switch (step 1 closed them all); start new flights in server mode.
 3. Close and reopen any open ticket board tab.
 
