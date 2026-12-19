@@ -3,15 +3,12 @@ use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::run::CommandRunner;
 use crate::text::scrub;
 use crate::ticket_format::{
-    FlightListResponse, LogItem, NoteItem, SHOWN, ServerTower, TitledFlight, close_reason_str,
-    holder_text, log_line, map_ticket_update, parse_ticket_id, stamp, tower_label, waits_for_text,
+    FlightListResponse, SHOWN, ServerTower, TimelineItem, TitledFlight, build_timeline,
+    close_reason_str, holder_text, log_line, parse_ticket_id, stamp, tower_label, waits_for_text,
     who,
 };
 use crate::{AirportError, Env};
-use airport_protocol::{
-    CloseReason, ListedTicket, TicketLabel, TicketListResponse, TicketState, TicketUpdate,
-    TicketView,
-};
+use airport_protocol::{ListedTicket, TicketLabel, TicketListResponse, TicketState, TicketView};
 use regex::Regex;
 use serde::de::DeserializeOwned;
 use std::collections::HashSet;
@@ -263,34 +260,6 @@ pub fn listing_text(
         .join("\n")
 }
 
-enum TimelineItem {
-    Note(NoteItem),
-    Log(LogItem),
-}
-
-fn build_timeline(updates: &[TicketUpdate], fallback: Option<CloseReason>) -> Vec<TimelineItem> {
-    let (mut notes, mut logs) = (Vec::new(), Vec::new());
-    for u in updates {
-        let m = map_ticket_update(u, fallback);
-        if let Some(n) = m.note {
-            notes.push(n);
-        }
-        if let Some(l) = m.log {
-            logs.push(l);
-        }
-    }
-    notes.sort_by_key(|n| n.at);
-    let mut merged = Vec::with_capacity(notes.len() + logs.len());
-    let mut waiting = notes.into_iter().peekable();
-    for l in logs {
-        while let Some(n) = waiting.next_if(|n| n.at <= l.at) {
-            merged.push(TimelineItem::Note(n));
-        }
-        merged.push(TimelineItem::Log(l));
-    }
-    merged.extend(waiting.map(TimelineItem::Note));
-    merged
-}
 
 pub fn ticket_text(
     view: &TicketView,
