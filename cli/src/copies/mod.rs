@@ -15,12 +15,9 @@ pub struct Repo {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkingCopyKind {
-    Full,
-    Partial,
-}
+pub use airport_protocol::WorkingCopyKind;
 
+/// Local working-copy metadata using `PathBuf`; becomes `airport_protocol::WorkingCopyRecord` at the server boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkingCopy {
     pub kind: WorkingCopyKind,
@@ -391,11 +388,12 @@ pub fn could_not_make(id: &str, error: AirportError) -> AirportError {
     ))
 }
 
-mod remove;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
+
+mod remove;
 pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};
 
 #[cfg(test)]
