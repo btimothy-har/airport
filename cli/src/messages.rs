@@ -244,6 +244,17 @@ pub(crate) fn live_flight<'a>(
                     "flight {id}'s session has ended: send it to the controller instead"
                 )));
             }
+            let ctrl = cfg.controller_client(rt.env, &ctx.space)?;
+            let req = ReleaseAllTicketsRequest {
+                holder: key,
+                reason: SESSION_ENDED.to_string(),
+            };
+            ctrl.post_json::<_, ReleaseAllTicketsResponse>(
+                "/api/v1/tickets/release-all",
+                &req,
+                true,
+            )
+            .map_err(|e| AirportError::new(e.message))?;
             return Err(AirportError::new(format!(
                 "flight {id}'s session has ended: start it again, on the user's yes"
             )));
