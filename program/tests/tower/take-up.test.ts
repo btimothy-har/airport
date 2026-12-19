@@ -4,7 +4,6 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { openScratchpad, SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
 import { controllerArgv } from "../../tower/controller-command.ts";
-import { tick } from "../../tower/tick.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { type Fixture, fixture, gitSandbox, giveTowers, staffed, controllerOf, ticketsOf } from "../../../testing/world.ts";
 
@@ -165,7 +164,7 @@ describe("a tower across a new workspace id", () => {
 		expect([files(f, "sp4"), files(f, "sp3"), files(f, "sp1"), entries(f, "sp4"), entries(f, "sp3")]).toEqual([["a.jsonl"], ["b.jsonl"], [], ENTRIES, []]);
 	});
 
-	test("a tick that fails before the sessions move leaves them with the earlier tower, and the next tick finishes the move", async () => {
+	test("a launch that fails before the sessions move leaves them with the earlier tower, and the next attempt finishes the move", async () => {
 		const f = await conversation();
 		end(f, "sp1");
 		f.world.space("sp9", f.repo);
@@ -178,7 +177,7 @@ describe("a tower across a new workspace id", () => {
 		expect([files(f, "sp9"), entries(f, "sp9"), files(f, "sp1"), entries(f, "sp1"), rows(f)]).toEqual([["a.jsonl"], ENTRIES, [], [], [{ space: "sp9", watch: 45, logCursor: 3, messageCursor: 2 }]]);
 	});
 
-	test("a tick that fails at the cursors, which move first, leaves the sessions and the entries with the earlier tower, and the next tick takes them up", async () => {
+	test("a launch that fails at the cursors, which move first, leaves the sessions and the entries with the earlier tower, and the next attempt takes them up", async () => {
 		const f = await conversation();
 		end(f, "sp1");
 		f.world.space("sp9", f.repo);
@@ -194,7 +193,7 @@ describe("a tower across a new workspace id", () => {
 		expect([files(f, "sp9"), entries(f, "sp9"), files(f, "sp1"), rows(f)]).toEqual([["a.jsonl"], ENTRIES, [], [{ space: "sp9", watch: 45, logCursor: 3, messageCursor: 2 }]]);
 	});
 
-	test("a tick that fails at the entries, after the cursors moved, leaves the sessions with the earlier tower and a marker naming it, and the next tick finishes", async () => {
+	test("a launch that fails at the entries, after the cursors moved, leaves the sessions with the earlier tower and a marker naming it, and the next attempt finishes", async () => {
 		const f = await conversation();
 		end(f, "sp1");
 		f.world.space("sp9", f.repo);
@@ -253,7 +252,7 @@ describe("a tower across a new workspace id", () => {
 		await giveTowers(f.ctx, false);
 		end(f, "sp1");
 		f.world.closeTab(controllerOf(f, "sp9").tab);
-		expect(await tick(f.ctx, true)).toEqual({ created: ["sp9"], errors: [], active: false });
+		expect(await giveTowers(f.ctx, true)).toEqual(["sp9"]);
 		expect([files(f, "sp9"), entries(f, "sp9"), files(f, "sp1"), entries(f, "sp1")]).toEqual([[], [], ["a.jsonl"], ENTRIES]);
 	});
 
@@ -267,7 +266,7 @@ describe("a tower across a new workspace id", () => {
 		expect([files(f, "sp9"), files(f, "sp1"), fs.existsSync(path.join(f.state, SCRATCHPAD_FILE)), fs.existsSync(path.join(f.state, "airport.db"))]).toEqual([["a.jsonl"], [], false, false]);
 	});
 
-	test("two workspaces on one repository that come back in one tick each take up the tower made for their own folder, not the newest", async () => {
+	test("two workspaces on one repository that come back together each take up the tower made for their own folder, not the newest", async () => {
 		const f = fixture();
 		f.world.space("sp1", f.repo);
 		await giveTowers(f.ctx, false);
