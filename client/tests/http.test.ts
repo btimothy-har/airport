@@ -91,33 +91,65 @@ describe("http client", () => {
 		expect((await client.http.authMe()).role).toBe("pilot");
 	});
 
-	test("missing or empty tokenFile fails with token_unavailable", async () => {
+	test("missing or empty tokenFile fails with token_unavailable without retrying", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 
-		const missing = createClient({ baseUrl: srv.url, tokenFile: path.join(home, "does-not-exist") });
+		let missingReads = 0;
+		const missing = createClient({
+			baseUrl: () => {
+				missingReads++;
+				return srv.url;
+			},
+			tokenFile: path.join(home, "does-not-exist"),
+		});
 		await expect(missing.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+		expect(missingReads).toBe(1);
 
 		const emptyFile = path.join(home, "empty-token");
 		fs.writeFileSync(emptyFile, "   \n");
-		const empty = createClient({ baseUrl: srv.url, tokenFile: emptyFile });
+		let emptyReads = 0;
+		const empty = createClient({
+			baseUrl: () => {
+				emptyReads++;
+				return srv.url;
+			},
+			tokenFile: emptyFile,
+		});
 		await expect(empty.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+		expect(emptyReads).toBe(1);
 	});
 
-	test("readUrlFile maps missing file to network_error and empty or unreadable file to url_unavailable", async () => {
+	test("readUrlFile maps missing file to network_error and empty or unreadable file to url_unavailable without retrying", async () => {
 		const home = mkHome();
 		const missing = createClient({ baseUrl: readUrlFile(path.join(home, "server.url")) });
 		await expect(missing.http.health()).rejects.toMatchObject({ status: 0, code: "network_error" });
 
 		const emptyFile = path.join(home, "empty.url");
 		fs.writeFileSync(emptyFile, "  \n");
-		const empty = createClient({ baseUrl: readUrlFile(emptyFile) });
+		const readEmpty = readUrlFile(emptyFile);
+		let emptyReads = 0;
+		const empty = createClient({
+			baseUrl: () => {
+				emptyReads++;
+				return readEmpty();
+			},
+		});
 		await expect(empty.http.health()).rejects.toMatchObject({ status: 0, code: "url_unavailable" });
+		expect(emptyReads).toBe(1);
 
 		const dirPath = path.join(home, "url-dir");
 		fs.mkdirSync(dirPath);
-		const unreadable = createClient({ baseUrl: readUrlFile(dirPath) });
+		const readDir = readUrlFile(dirPath);
+		let dirReads = 0;
+		const unreadable = createClient({
+			baseUrl: () => {
+				dirReads++;
+				return readDir();
+			},
+		});
 		await expect(unreadable.http.health()).rejects.toMatchObject({ status: 0, code: "url_unavailable" });
+		expect(dirReads).toBe(1);
 	}, 10_000);
 
 	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
@@ -218,9 +250,13 @@ describe("http client", () => {
 		const srv = await startServer(home);
 		await srv.stop("SIGKILL");
 		const recorded = recordFetch();
+		const attemptTimes: number[] = [];
 		const client = createClient({
 			baseUrl: readUrlFile(srv.urlFile),
-			fetch: recorded.fetch,
+			fetch: (input, init) => {
+				attemptTimes.push(Date.now());
+				return recorded.fetch(input, init);
+			},
 		});
 
 		const started = Date.now();
@@ -234,7 +270,15 @@ describe("http client", () => {
 
 		expect(caught).toBeInstanceOf(ClientError);
 		expect(caught).toMatchObject({ status: 0, code: "network_error" });
-		expect(recorded.calls.length).toBeGreaterThan(1);
+		expect(recorded.calls.length).toBeGreaterThanOrEqual(10);
+		expect(recorded.calls.length).toBeLessThanOrEqual(20);
+		const firstGap = attemptTimes[1] - attemptTimes[0];
+		const steadyGap = attemptTimes[4] - attemptTimes[3];
+		expect(firstGap).toBeGreaterThanOrEqual(30);
+		expect(firstGap).toBeLessThan(150);
+		expect(steadyGap).toBeGreaterThanOrEqual(200);
+		expect(steadyGap).toBeLessThan(400);
+		expect(steadyGap).toBeGreaterThan(firstGap * 2);
 		expect(elapsed).toBeGreaterThanOrEqual(CONNECT_RETRY_WINDOW_MS - 500);
 		expect(elapsed).toBeLessThan(CONNECT_RETRY_WINDOW_MS + 1500);
 	}, 10_000);
@@ -307,6 +351,18 @@ describe("http client", () => {
 		}
 		expect(caught).toBe(reason);
 		expect(Date.now() - abortedAt).toBeLessThan(500);
+		expect(urlReads).toBe(1);
+
+		const preAborted = new AbortController();
+		const preReason = new Error("already cancelled");
+		preAborted.abort(preReason);
+		let preCaught: unknown;
+		try {
+			await client.http.request({ method: "GET", path: "/api/v1/health", auth: false, signal: preAborted.signal });
+		} catch (error) {
+			preCaught = error;
+		}
+		expect(preCaught).toBe(preReason);
 		expect(urlReads).toBe(1);
 	});
 });
