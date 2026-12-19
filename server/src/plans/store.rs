@@ -1,3 +1,4 @@
+use crate::agents::pilot_session_key_matches;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::contract::{CreatePlanRequest, Plan, PlanActRequest, PlanEventData, PlanState};
 use crate::plans::rules::{apply_act, new_plan};
@@ -92,39 +93,23 @@ fn ensure_pilot_owns_session(
             "pilots can only file a plan for their own session".into(),
         ));
     };
-    let owned = match owner.flight_id.as_deref() {
-        Some(flight_id) => {
-            let expected_key = format!("{tower_id}/{flight_id}@{terminal_key}");
-            tx.query_row(
-                "SELECT 1 FROM sessions
-                 WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3 AND omp_session_id = ?4
-                 LIMIT 1",
-                params![tower_id, expected_key, terminal_key, omp_session_id],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(internal)?
-            .is_some()
-        }
-        None => {
-            let prefix = format!("{tower_id}/");
-            let suffix = format!("@{terminal_key}");
-            let mut stmt = tx
-                .prepare(
-                    "SELECT key FROM sessions
-                     WHERE tower_id = ?1 AND terminal = ?2 AND omp_session_id = ?3",
-                )
-                .map_err(internal)?;
-            stmt.query_map(params![tower_id, terminal_key, omp_session_id], |r| {
-                r.get::<_, String>(0)
-            })
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?
-            .into_iter()
-            .any(|key| key.starts_with(&prefix) && key.ends_with(&suffix))
-        }
-    };
+    let mut stmt = tx
+        .prepare(
+            "SELECT key FROM sessions
+             WHERE tower_id = ?1 AND terminal = ?2 AND omp_session_id = ?3",
+        )
+        .map_err(internal)?;
+    let owned = stmt
+        .query_map(params![tower_id, terminal_key, omp_session_id], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?
+        .into_iter()
+        .any(|key| {
+            pilot_session_key_matches(tower_id, owner.flight_id.as_deref(), terminal_key, &key)
+        });
     if !owned {
         return Err(StoreError::Forbidden(
             "pilots can only file a plan for their own session".into(),
