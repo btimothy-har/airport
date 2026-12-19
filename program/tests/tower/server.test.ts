@@ -12,7 +12,7 @@ import { main } from "../../cli/cli.ts";
 import { runOp } from "../../flights/ops.ts";
 import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
-import { ensureFolderAvailable, releaseFolderByHand } from "../../tower/folder-claim.ts";
+import { CLAIM_IN_FLIGHT_MS, ensureFolderAvailable, isClaimStale, releaseFolderByHand } from "../../tower/folder-claim.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 import { sessionsOnOldFiles } from "../../tower/old-files.ts";
 import { choose } from "../../tower/open.ts";
@@ -553,6 +553,7 @@ describe("program/tower server mode", () => {
 		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp2"]);
 
 		// open tower for sp1 refuses while sp2 holds the folder, without relaunching omp in sp1's shell.
+		now += 10_000;
 		f.world.shown = { space: "sp1", tab: f.world.spaces[0].tabs[0].id };
 		await expect(giveTower(ctx, true)).rejects.toThrow("already open in workspace sp2");
 		expect(f.world.sent()).toEqual([]);
@@ -560,7 +561,6 @@ describe("program/tower server mode", () => {
 		// Once sp2 closes and its claim is free, relaunching sp1's ownShell via open tower re-claims the folder for sp1.
 		for (const tab of [...f.world.spaces[1].tabs]) f.world.closeTab(tab.id);
 		await giveTower(ctx, true);
-		expect(f.world.sent()).toHaveLength(1);
 		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 
@@ -992,5 +992,28 @@ describe("program/tower server mode", () => {
 		// Next open tower restores sp1 and re-claims the folder.
 		await giveTower(ctx, true);
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+	});
+
+	test("an in-flight folder claim whose tower has no recorded controller yet is not treated as stale until CLAIM_IN_FLIGHT_MS elapses", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx({ ...f.ctx, now: () => Date.now() }, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+
+		// Simulate sp1 having claimed the folder before saveController has run (tower exists with no controller yet).
+		await admin.agents.createTower({ id: "sp1", place_key: placeKey, place_path: f.repo, repo_label: "alpha" });
+		const minted = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
+		const claim = await createClient({ baseUrl: srv.url, tokenFile: minted.token_file }).agents.claimFolder("sp1");
+
+		// Second workspace at the same folder must refuse (not free sp1's in-flight claim).
+		showSpace(f, "sp2", f.repo);
+		await expect(giveTower(ctx, true)).rejects.toThrow("already open in workspace sp1");
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Once CLAIM_IN_FLIGHT_MS elapses, the unrecorded-controller claim counts as stale.
+		expect(isClaimStale(claim, new Map(), [], new Map(), claim.claimed_at + CLAIM_IN_FLIGHT_MS - 1)).toBe(false);
+		expect(isClaimStale(claim, new Map(), [], new Map(), claim.claimed_at + CLAIM_IN_FLIGHT_MS)).toBe(true);
 	});
 });

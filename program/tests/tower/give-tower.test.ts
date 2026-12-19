@@ -393,4 +393,74 @@ describe("towers only where asked", () => {
 		expect(files(unreadable, "sp1")).toEqual(["sp1.jsonl"]);
 	});
 
+	test("two concurrent open tower calls on one workspace serialize under tower.lock and create one tower tab and one controller", async () => {
+		const f = fixture();
+		f.world.space("sp1", f.repo);
+		shownIn(f, "sp1");
+		const gate = Promise.withResolvers<void>();
+		const reached = Promise.withResolvers<void>();
+		const ctx: Context = {
+			...f.ctx,
+			run: async (cmd, opts) => {
+				if (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "tab.new") {
+					reached.resolve();
+					await gate.promise;
+				}
+				return f.ctx.run(cmd, opts);
+			},
+			sleep: async () => {
+				gate.resolve();
+				await Promise.resolve();
+			},
+		};
+		const first = open(ctx, "tower");
+		await reached.promise;
+		const second = open(ctx, "tower");
+		await Promise.all([first, second]);
+		expect(f.world.did("tab.new")).toHaveLength(1);
+		expect(f.world.spaces[0].tabs.filter(tab => tab.name === "tower")).toHaveLength(1);
+		expect(controllerOf(f, "sp1").terminal).toBeTruthy();
+	});
+
+	test("a listed workspace's controller terminal or a terminal answer with no created_ms gives no proof for open tower", async () => {
+		// Listed workspace: even if another workspace holds its controller address, open tower does not take it up.
+		const listed = fixture();
+		const alive = listed.world.space("sp1", listed.plain);
+		const aliveTerminal = alive.tabs[0].terminals[0];
+		earlierTower(listed, "sp1", aliveTerminal, 2_000, { folder: listed.plain });
+		const newcomer = listed.world.space("sp7", listed.plain);
+		newcomer.tabs[0].terminals = [aliveTerminal];
+		shownIn(listed, "sp7");
+		const listedReply = await open(listed.ctx, "tower");
+		expect(listedReply).toContain("is plain omp, not an airport");
+		expect(load(paths(listed.state, "sp7"))).toBeUndefined();
+		expect(files(listed, "sp1")).toEqual(["sp1.jsonl"]);
+
+		// Missing created_ms: hc get without created_ms gives no proof.
+		const missing = fixture();
+		const missingSpace = missing.world.space("sp8", missing.plain);
+		const missingTerminal = missingSpace.tabs[0].terminals[0];
+		earlierTower(missing, "sp1", missingTerminal, 2_000, { folder: missing.plain });
+		delete (missing.world.terminal(missingTerminal) as { createdMs?: number }).createdMs;
+		shownIn(missing, "sp8");
+		const missingReply = await open(missing.ctx, "tower");
+		expect(missingReply).toContain("is plain omp, not an airport");
+		expect(load(paths(missing.state, "sp8"))).toBeUndefined();
+		expect(files(missing, "sp1")).toEqual(["sp1.jsonl"]);
+	});
+
+	test("open tower re-syncs a stale layouts/airport.json from layouts/main.json", async () => {
+		const f = fixture();
+		f.world.space("sp1", f.repo);
+		shownIn(f, "sp1");
+		const layouts = path.join(path.dirname(f.install), "layouts");
+		fs.mkdirSync(layouts, { recursive: true });
+		fs.writeFileSync(path.join(layouts, "main.json"), JSON.stringify({ id: "root", type: "row", theme: "fresh", children: [{ id: "work", type: "column", children: [] }] }));
+		fs.writeFileSync(path.join(layouts, "airport.json"), JSON.stringify({ id: "root", type: "row", theme: "stale", cloned_from: "main", children: [{ id: "work", type: "column", children: [] }] }));
+		await open(f.ctx, "tower");
+		const synced = JSON.parse(fs.readFileSync(path.join(layouts, "airport.json"), "utf8")) as { theme?: string; cloned_from?: string };
+		expect(synced.theme).toBe("fresh");
+		expect(synced.cloned_from).toBe("main");
+	});
+
 });

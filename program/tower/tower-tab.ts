@@ -160,13 +160,16 @@ async function checkFolderAvailable(
 ): Promise<void> {
 	if (store.mode !== "server") return;
 	if (claimCtx) {
-		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier);
+		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier, ctx.now());
 		return;
 	}
 	const { spaces } = await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"]);
 	const known = new Map((await store.listTowers()).map(entry => [path.basename(entry.paths.dir), entry]));
-	await ensureFolderAvailable(store, placeKey, spaceId, spaces, known, () => readLiveTerminals(ctx), earlier);
+	await ensureFolderAvailable(store, placeKey, spaceId, spaces, known, () => readLiveTerminals(ctx), earlier, ctx.now());
 }
+
+/** How long after a launch a controller terminal at its own shell is treated as still starting omp rather than relaunched again. */
+export const CONTROLLER_STARTING_MS = 10_000;
 
 export async function ensureController(
 	ctx: Context,
@@ -176,7 +179,7 @@ export async function ensureController(
 	earlier?: string,
 	storeArg?: ProgramStore,
 	claimCtx?: FolderClaimContext,
-): Promise<"created" | "kept"> {
+): Promise<"created" | "kept" | "starting"> {
 	const p = paths(ctx.home, space.id);
 	const store = storeArg ?? openProgramStore(ctx);
 	try {
@@ -231,6 +234,7 @@ export async function ensureController(
 		// Only the terminal's own shell is typed into: a shell started inside it (su, sudo -s) can belong to another user.
 		const ownShell = SHELLS.test(info.foreground?.name ?? "") && info.pid !== undefined && info.foreground?.pid === info.pid;
 		if (ownShell) {
+			if (ctx.now() - controller.launched < CONTROLLER_STARTING_MS) return "starting";
 			await checkFolderAvailable(ctx, store, serverPlaceKey(tower), space.id, claimCtx, earlier);
 			const claimed = await claimBeforeOpen(store, p, tower);
 			writeRole(ctx, p, tower);

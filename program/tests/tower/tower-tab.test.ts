@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { controllerArgv } from "../../tower/controller-command.ts";
 import { open } from "../../tower/open.ts";
-import { ensureController } from "../../tower/tower-tab.ts";
+import { CONTROLLER_STARTING_MS, ensureController } from "../../tower/tower-tab.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, fixture, gitSandbox, giveTowers, IN_REPO, flight, launchLine, lose, NO_REPO, staffed, controllerOf, three } from "../../../testing/world.ts";
@@ -72,6 +72,7 @@ describe("the tower tab", () => {
 		const env = ["env", "AIRPORT_ROLE=controller", `AIRPORT_HOME=${f.state}`, "AIRPORT_SPACE=sp1"];
 		expect((f.world.did("tab.new")[0].argv as string[]).slice(0, 4)).toEqual(env);
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 		expect(f.world.sent()[0][4]).toStartWith(`${env.join(" ")} `);
@@ -87,6 +88,7 @@ describe("the tower tab", () => {
 		f.world.space("sp1", f.repo);
 		await giveTowers(f.ctx, false);
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 		expect(f.world.sent()[0][4]).toStartWith(`env AIRPORT_ROLE=controller 'AIRPORT_HOME=${spaced}' AIRPORT_SPACE=sp1 `);
@@ -110,6 +112,7 @@ describe("the tower tab", () => {
 		await giveTowers(ctx, false);
 		expect(f.world.did("tab.new")[0].argv).toContain("--allow-home");
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 		expect(f.world.sent()[0][4]).toContain(" --allow-home ");
@@ -122,6 +125,7 @@ describe("the tower tab", () => {
 		expect(f.world.did("tab.new")[0].argv).not.toContain("--allow-home");
 		expect(load(paths(f.state, "sp1"))?.folder).toBe(f.repo);
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 		expect(f.world.sent()[0][4]).not.toContain("--allow-home");
@@ -137,6 +141,7 @@ describe("the tower tab", () => {
 		expect(f.world.did("tab.new")[0]).toMatchObject({ folder: link });
 		expect(f.world.did("tab.new")[0].argv).not.toContain("--allow-home");
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 		expect(f.world.sent()[0][4]).not.toContain("--allow-home");
@@ -295,24 +300,31 @@ describe("the tower tab", () => {
 		expect(f.world.did("space.select")).toEqual([]);
 	});
 
-	test("open tower relaunches a controller sitting at its own shell immediately with zero wait since launched", async () => {
+	test("open tower skips relaunch while controller is still starting (<10 s) and relaunches at once once past the startup window", async () => {
 		const f = await staffed();
 		const controller = controllerOf(f, "sp1");
 		lose(f, "sp1");
 		fs.rmSync(paths(f.state, "sp1").role);
-		// 0 ms elapsed since `launched`: no 60 s wait.
-		expect(f.clock.now).toBe(controller.launched);
-		await open(f.ctx, "tower");
+		// Within CONTROLLER_STARTING_MS: refuses to type a second launch line and reports starting.
+		f.clock.now = controller.launched + CONTROLLER_STARTING_MS - 1;
+		expect(await open(f.ctx, "tower")).toBe("the controller is still starting: try again in a few seconds");
+		expect(f.world.sent()).toEqual([]);
+
+		// At CONTROLLER_STARTING_MS: relaunches immediately.
+		f.world.calls.length = 0;
+		f.clock.now = controller.launched + CONTROLLER_STARTING_MS;
+		expect(await open(f.ctx, "tower")).toBeUndefined();
 		expect(f.world.sent()).toEqual([["hc", "send", "--json", controller.terminal, launchLine(f, "sp1")]]);
 		expect(controllerOf(f, "sp1")).toEqual({ ...controller, launched: f.clock.now });
 		expect(fs.readFileSync(paths(f.state, "sp1").role, "utf8")).toContain("controller of alpha");
 		expect(f.world.did("pane.focus")).toEqual([{ pane: `p-${controller.terminal}` }]);
-		expect(f.world.did("tab.new")).toHaveLength(1);
+		expect(f.world.did("tab.new")).toEqual([]);
 	});
 
 	test("a login shell named -zsh counts as the shell", async () => {
 		const f = await staffed();
 		lose(f, "sp1", "-zsh");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 	});
@@ -321,6 +333,7 @@ describe("the tower tab", () => {
 		for (const shell of ["bash", "-bash", "fish", "sh", "dash", "ksh"]) {
 			const f = await staffed();
 			lose(f, "sp1", shell);
+			f.clock.now += CONTROLLER_STARTING_MS;
 			await giveTowers(f.ctx, true);
 			expect(f.world.sent()).toHaveLength(1);
 		}
@@ -331,6 +344,7 @@ describe("the tower tab", () => {
 		f.world.space("sp1", f.userHome);
 		await giveTowers(f.ctx, false);
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		const p = paths(f.state, "sp1");
 		expect(f.world.sent().map(call => call[4])).toEqual([`env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=sp1 ${path.join(f.install, "program", "tower", "controller.sh")} --allow-home --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`]);
@@ -339,6 +353,7 @@ describe("the tower tab", () => {
 	test("a flight another command records while the restart line is typed stays in the store", async () => {
 		const f = await staffed();
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		f.world.before = cmd => {
 			if (cmd[1] === "send") addFlight(f, "a");
 		};
@@ -375,6 +390,7 @@ describe("the tower tab", () => {
 		const f = await staffed();
 		const controller = controllerOf(f, "sp1");
 		lose(f, "sp1");
+		f.clock.now += CONTROLLER_STARTING_MS;
 		f.world.failHc("send", "internal", "no room");
 		await expect(open(f.ctx, "tower")).rejects.toThrow("hc send failed: no room");
 		expect(controllerOf(f, "sp1")).toEqual(controller);

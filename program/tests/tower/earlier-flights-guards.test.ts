@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, spyOn, test } from "bun:test";
 import { sessionName, WORKSPACE_GONE } from "../../../core/store/tickets/names.ts";
-import { closeEarlierFlights, GONE_CONFIRM_MS, GONE_STALE_MS } from "../../tower/earlier-flights.ts";
+import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
 import { type Flight, load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, type Fixture, gitSandbox, flight, staffed, controllerOf } from "../../../testing/world.ts";
 import { type Stage, key, withTickets, claim, proves, strand, run, runAfterGiving, markerPath, marker, flightIds, ticket, observe, tree, notDb, heard, released, cursors, newestLog, KILL, WAIT, RM, GONE_TEXT, statusOfSp9, confirmed, leftAlone, endsNothing } from "../../../testing/earlier-flights.ts";
@@ -216,22 +216,14 @@ describe("closing an earlier tower's flights", () => {
 		expect(fs.existsSync(markerPath(empty.f))).toBe(false);
 	});
 
-	test("a marker older than GONE_STALE_MS is rewritten as a first sighting and closes nothing, while one exactly GONE_STALE_MS old still closes", async () => {
-		const at = 2 * GONE_STALE_MS;
-		const stale = await strand();
-		fs.writeFileSync(markerPath(stale.f), String(stale.t0 + at - GONE_STALE_MS - 1));
-		await run(stale, at);
-		expect(marker(stale.f)).toBe(String(stale.t0 + at));
-		expect(stale.f.world.ran("hc", "kill")).toEqual([]);
-		expect(flightIds(stale.f)).toEqual(["a"]);
-		expect(ticket(stale.f, 1)).toMatchObject({ state: "claimed", holder: stale.session });
-
-		const edge = await strand();
-		fs.writeFileSync(markerPath(edge.f), String(edge.t0 + at - GONE_STALE_MS));
-		await run(edge, at);
-		expect(edge.f.world.ran("hc", "kill")).toEqual([KILL(edge.ta)]);
-		expect(flightIds(edge.f)).toEqual([]);
-		expect(ticket(edge.f, 1)).toMatchObject({ state: "ready", holder: null });
+	test("a marker older than 5 minutes still confirms and closes orphaned flights (no upper bound)", async () => {
+		const at = 10 * 60_000;
+		const s = await strand();
+		fs.writeFileSync(markerPath(s.f), String(s.t0));
+		await run(s, at);
+		expect(s.f.world.ran("hc", "kill")).toEqual([KILL(s.ta)]);
+		expect(flightIds(s.f)).toEqual([]);
+		expect(ticket(s.f, 1)).toMatchObject({ state: "ready", holder: null });
 	});
 
 	test("a flight terminal whose hc get has no argv field, or an argv that is not a list, is ended by kill, wait and rm, then the flight is closed", async () => {

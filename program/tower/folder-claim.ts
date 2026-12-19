@@ -20,6 +20,9 @@ export interface FolderClaimContext {
 
 export { folderHeldMessage };
 
+/** How long an unrecorded-controller claim counts as in-flight before it may be freed as stale. */
+export const CLAIM_IN_FLIGHT_MS = 30_000;
+
 /** Reads `hc ls --all` for stale-claim checks; returns `undefined` on any `AirportError` so cleanup fails closed. */
 export async function readLiveTerminals(ctx: Pick<Context, "run">): Promise<Live | undefined> {
 	try {
@@ -32,19 +35,21 @@ export async function readLiveTerminals(ctx: Pick<Context, "run">): Promise<Live
 
 /**
  * Whether `claim` is demonstrably stale: fails closed (`false`) when `hc ls --all` is unavailable or reports
- * the holder's controller terminal `live`, or when that terminal still sits in a tab of the holder's listed workspace.
+ * the holder's controller terminal `live`, when that terminal still sits in a tab of the holder's listed workspace,
+ * or when the holder has no recorded controller yet and its claim is younger than `CLAIM_IN_FLIGHT_MS`.
  */
 export function isClaimStale(
 	claim: FolderClaim,
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	spaces: readonly AppSpace[],
 	live: Live | undefined,
+	now: number = Date.now(),
 ): boolean {
 	if (!live) return false;
 	const entry = known.get(claim.tower_id);
 	if (entry?.error) return false;
 	const tower = entry?.tower;
-	if (!tower?.controller) return true;
+	if (!tower?.controller) return now - claim.claimed_at >= CLAIM_IN_FLIGHT_MS;
 	const terminal = tower.controller.terminal;
 	if (live.get(terminal)?.state === "live") return false;
 	const space = spaces.find(candidate => candidate.machine === null && candidate.id === claim.tower_id);
@@ -60,6 +65,7 @@ export async function ensureFolderAvailable(
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	live: Live | undefined | (() => Promise<Live | undefined>),
 	earlier?: string,
+	now: number = Date.now(),
 ): Promise<void> {
 	if (store.mode !== "server") return;
 	const claims = await store.listFolderClaims(placeKey);
@@ -70,7 +76,7 @@ export async function ensureFolderAvailable(
 		return;
 	}
 	const resolvedLive = typeof live === "function" ? await live() : live;
-	if (isClaimStale(claim, known, spaces, resolvedLive)) {
+	if (isClaimStale(claim, known, spaces, resolvedLive, now)) {
 		await store.releaseFolderClaim(claim.tower_id, { expectedTokenId: claim.token_id });
 		return;
 	}

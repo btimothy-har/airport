@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { sessionName } from "../../../core/store/tickets/names.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
 import { open } from "../../tower/open.ts";
-import { type Flight, load, paths, update } from "../../../core/store/store.ts";
+import { openProgramStore } from "../../store.ts";
+import { AirportError, type Flight, load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, fixture, gitSandbox, giveTowers, flight, controllerOf, runOp } from "../../../testing/world.ts";
 import { key, withTickets, claim, seed, proves, strand, run, markerPath, marker, flightIds, ticket, observe, tree, notDb, heard, cursors, KILL, WAIT, RM, GONE_TEXT, endsNothing } from "../../../testing/earlier-flights.ts";
 
@@ -385,5 +386,27 @@ describe("closing an earlier tower's flights", () => {
 				expect(out).toMatch(/\nalpha: /);
 			}
 		}
+	});
+
+	test("closeEarlierFlights treats a flight already removed by another concurrent pass as closed with no error, and turns a failing listTowers into one error line", async () => {
+		const s = await strand();
+		await run(s, 0);
+		s.f.clock.now = s.t0 + GONE_CONFIRM_MS;
+		const store = openProgramStore(s.f.ctx);
+		const alreadyRemoved = {
+			...store,
+			removeFlight: async () => {
+				throw new AirportError("flight a was started or closed by another command");
+			},
+		};
+		expect(await closeEarlierFlights(s.f.ctx, alreadyRemoved)).toEqual([]);
+		const failingList = {
+			...store,
+			listTowers: async () => {
+				throw new Error("server unreachable");
+			},
+		};
+		expect(await closeEarlierFlights(s.f.ctx, failingList)).toEqual(["closing earlier flights: server unreachable"]);
+		store.dispose();
 	});
 });

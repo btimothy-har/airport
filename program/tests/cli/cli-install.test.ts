@@ -56,7 +56,7 @@ describe("airport install, upgrade and version", () => {
 	const installedFiles = (home: string): number => ["airport", "mods"].reduce((sum, dir) => sum + fs.readdirSync(path.join(home, dir), { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory()).length, 0);
 
 	const NO_KEYS = (home: string): string =>
-		`Did not set up the airport's keys: ${path.join(home, "keys.json")} does not exist. Add them to its "layout:airport" section: "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "mod.open:airport-tickets".`;
+		`Did not set up the airport's keys: ${path.join(home, "keys.json")} does not exist. Add them to its "layout:airport" section: "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "airport.tickets".`;
 	// These installs have no agent folder in their environment, and the source they install has no extras folder to lay.
 	const NO_EXTRAS = "extras: no omp agent folder (set PI_CODING_AGENT_DIR or HOME): extras were not laid";
 	const SESSIONS_INTRO = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):";
@@ -130,7 +130,7 @@ describe("airport install, upgrade and version", () => {
 			`State folder: ${s.state}.`,
 			`Linked ${path.join(s.io.env.XDG_BIN_HOME as string, "airport")} to ${path.join(program, "airport")}.`,
 			NO_EXTRAS,
-			`Bound in ${keys} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t mod.open:airport-tickets`,
+			`Bound in ${keys} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`,
 		]);
 		expect(lines.slice(6)).toEqual(RUNNING);
 	});

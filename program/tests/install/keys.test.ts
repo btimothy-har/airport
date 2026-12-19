@@ -11,8 +11,8 @@ afterAll(() => {
 });
 
 const STOCK = { global: { "cmd-n": "space.new" }, terminal: { "cmd-f": "terminal.search" } };
-const AIRPORT = { "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "mod.open:airport-tickets" };
-const BY_HAND = `Add them to its "layout:airport" section: "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "mod.open:airport-tickets".`;
+const AIRPORT = { "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "airport.tickets" };
+const BY_HAND = `Add them to its "layout:airport" section: "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "airport.tickets".`;
 
 /** A Herdr home holding keys.json with `text` (none: no file), and the file's path. */
 const home = (text?: string): { dir: string; file: string } => {
@@ -29,7 +29,7 @@ test.each([
 ])("an absent layout:airport section is written with %s kept, and the other sections stay", (_case, indent, end) => {
 	const { dir, file } = home(`${JSON.stringify(STOCK, null, indent)}${end}`);
 
-	expect(setUpKeys(dir)).toEqual([`Bound in ${file} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t mod.open:airport-tickets`]);
+	expect(setUpKeys(dir)).toEqual([`Bound in ${file} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`]);
 
 	expect(fs.readFileSync(file, "utf8")).toBe(`${JSON.stringify({ ...STOCK, "layout:airport": AIRPORT }, null, indent)}${end}`);
 });

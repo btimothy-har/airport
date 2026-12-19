@@ -240,7 +240,7 @@ describe("install", () => {
 			...["cli.ts"].map(name => `airport/program/cli/${name}`),
 			...["close-flight.ts", "copies.ts", "flight-state.ts", "flightplan.ts", "guards.ts", "launch.ts", "messages.ts", "new-flight.ts", "ops.ts", "sessions.ts", "start-flight.ts", "status.ts", "ticket-views.ts"].map(name => `airport/program/flights/${name}`),
 			...["extras.ts", "install.ts", "keys.ts", "server-agent.ts", "upgrade.ts"].map(name => `airport/program/install/${name}`),
-			...["choosers.ts", "controller-command.ts", "earlier-flights.ts", "folder-claim.ts", "give-tower.ts", "old-files.ts", "open.ts", "park.ts", "take-up.ts", "tower-tab.ts", "types.ts", "controller.sh"].map(name => `airport/program/tower/${name}`),
+			...["choosers.ts", "controller-command.ts", "earlier-flights.ts", "folder-claim.ts", "give-tower.ts", "old-files.ts", "open.ts", "park.ts", "take-up.ts", "tower-lock.ts", "tower-tab.ts", "types.ts", "controller.sh"].map(name => `airport/program/tower/${name}`),
 			...["devils-advocate.md", "flight-reviewer.md", "flight-validator.md"].map(name => `airport/prompts/agents/${name}`),
 			...["plugin.json"].map(name => `airport/prompts/commands/.claude-plugin/${name}`),
 			...["away.md", "offline.md", "back.md", "briefing.md", "reset.md"].map(name => `airport/prompts/commands/commands/${name}`),
@@ -791,7 +791,7 @@ describe("install", () => {
 
 describe("the airport's keys", () => {
 	const STOCK_KEYS = { global: { "cmd-n": "space.new", "cmd-t": "tab.new" }, terminal: { "cmd-f": "terminal.search" } };
-	const AIRPORT_SECTION = { "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "mod.open:airport-tickets" };
+	const AIRPORT_SECTION = { "cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-alt-t": "airport.tower", "cmd-shift-t": "airport.tickets" };
 
 	test("an install sets up the keys in the Herdr home's keys.json and resolves with its line, and a second install resolves with none", async () => {
 		const home = herdrHome();
@@ -801,7 +801,7 @@ describe("the airport's keys", () => {
 
 		const first = await install(home, SOURCE, tools(), herdrWindow(home).run, env);
 
-		expect(first.keys).toEqual([`Bound in ${file} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t mod.open:airport-tickets`]);
+		expect(first.keys).toEqual([`Bound in ${file} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`]);
 		expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ ...STOCK_KEYS, "layout:airport": AIRPORT_SECTION });
 
 		const bytes = fs.readFileSync(file, "utf8");

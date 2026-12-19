@@ -126,7 +126,7 @@ fn dispatch(
             }
             Err(AirportError::new(format!("{op} is not implemented yet")))
         }
-        "open" | "choose" | "tick" | "install" | "park" | "tower" | "place" => {
+        "open" | "choose" | "install" | "park" | "tower" | "place" => {
             Err(AirportError::new(format!("{cmd} is not implemented yet")))
         }
         _ => return None,
