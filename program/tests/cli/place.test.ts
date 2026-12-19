@@ -158,6 +158,12 @@ describe("airport place CLI", () => {
 		expect(clearedAll.code).toBe(1);
 		expect(clearedAll.err).toContain("airport place remove");
 
+		// Setting place settings on a non-existent place folder warns, matching the missing worktree folder warning.
+		const missingPlace = path.join(tmp, "repo-missing");
+		const onMissing = await run(["place", "set", missingPlace, "--setup-command", "bin/setup"]);
+		expect(onMissing.code).toBe(0);
+		expect(onMissing.out).toContain(`Warning: place folder ${missingPlace} does not exist yet.`);
+
 		const listed = await run(["place", "list"]);
 		expect(listed.code).toBe(0);
 		expect(listed.out).toContain(repo);

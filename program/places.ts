@@ -156,6 +156,9 @@ export async function runPlace(ctx: Context, cwd: string, rest: string[]): Promi
 			setup_command: setupCommand,
 		});
 		const lines = [`Saved place settings for ${saved.folder}:`, ...formatPlaceFields(saved)];
+		if (!fs.existsSync(saved.folder)) {
+			lines.push(`Warning: place folder ${saved.folder} does not exist yet.`);
+		}
 		if (saved.worktree_folder && !fs.existsSync(saved.worktree_folder)) {
 			lines.push(`Warning: worktree folder ${saved.worktree_folder} does not exist yet.`);
 		}
