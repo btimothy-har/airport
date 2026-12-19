@@ -70,12 +70,29 @@ pub enum PlanAnswerAction {
     Approve,
     Refuse,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanFindingDisposition {
+    Fixed,
+    Declined,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PlanFindingAnswer {
+    pub disposition: PlanFindingDisposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 4000)]
+    pub reason: Option<String>,
+}
+
 /// Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanFinding {
     pub priority: PlanPriority,
     pub title: String,
     pub evidence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<PlanFindingAnswer>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -248,6 +265,8 @@ pub enum PlanAct {
         result: String,
         #[serde(default)]
         commits: Vec<PlanText>,
+        #[serde(default)]
+        answers: Vec<PlanFindingAnswer>,
     },
     Add {
         step: NewPlanStep,

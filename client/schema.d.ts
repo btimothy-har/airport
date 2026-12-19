@@ -1210,6 +1210,7 @@ export interface components {
             op: "start";
             spec?: string | null;
         } | {
+            answers?: components["schemas"]["PlanFindingAnswer"][];
             commits?: components["schemas"]["PlanText"][];
             id: string;
             /** @enum {string} */
@@ -1309,10 +1310,17 @@ export interface components {
         };
         /** @description Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length). */
         PlanFinding: {
+            answer?: null | components["schemas"]["PlanFindingAnswer"];
             evidence: string;
             priority: components["schemas"]["PlanPriority"];
             title: string;
         };
+        PlanFindingAnswer: {
+            disposition: components["schemas"]["PlanFindingDisposition"];
+            reason?: string | null;
+        };
+        /** @enum {string} */
+        PlanFindingDisposition: "fixed" | "declined";
         PlanHold: {
             reason: components["schemas"]["PlanHoldReason"];
             /** Format: int64 */

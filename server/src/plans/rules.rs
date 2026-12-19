@@ -1,7 +1,8 @@
 use crate::plans::contract::{
     CreatePlanRequest, NewPlanStep, Plan, PlanAct, PlanActor, PlanAnswerAction, PlanCheck,
-    PlanEnded, PlanHold, PlanHoldReason, PlanLogEntry, PlanLogWhat, PlanPriority, PlanState,
-    PlanStep, PlanStepKind, PlanStepState, PlanText, PlanVerdict,
+    PlanCommandResult, PlanEnded, PlanFinding, PlanFindingAnswer, PlanFindingDisposition, PlanHold,
+    PlanHoldReason, PlanLogEntry, PlanLogWhat, PlanPriority, PlanState, PlanStep, PlanStepKind,
+    PlanStepState, PlanText, PlanVerdict,
 };
 use crate::store::StoreError;
 use std::collections::HashSet;
@@ -9,6 +10,16 @@ use std::collections::HashSet;
 pub const TRIES: i64 = 2;
 pub const MAX_TEXT: usize = 4000;
 pub(crate) const HEADLINE_MAX: usize = 200;
+
+const BLOCKING_HOLD_TEXT: &str = "failed checks included a failing command or P0/P1 finding";
+
+fn is_p2_p3_only_fail(commands: &[PlanCommandResult], findings: &[PlanFinding]) -> bool {
+    !commands.iter().any(|c| c.exit_code != 0)
+        && !findings.is_empty()
+        && !findings
+            .iter()
+            .any(|f| matches!(f.priority, PlanPriority::P0 | PlanPriority::P1))
+}
 
 #[derive(Debug, Clone)]
 pub struct ApplyOutcome {
@@ -388,10 +399,16 @@ fn check_act_lengths(act: &PlanAct) -> Result<(), StoreError> {
             id,
             result,
             commits,
+            answers,
         } => {
             check_len(id, "id")?;
             check_len(result, "result")?;
             check_texts_len(commits, "commits")?;
+            for answer in answers {
+                if let Some(reason) = &answer.reason {
+                    check_len(reason, "reason")?;
+                }
+            }
         }
         PlanAct::Add {
             step,
@@ -526,6 +543,7 @@ pub fn apply_act(
             id,
             result,
             commits,
+            answers,
         } => {
             let idx = target_index(&next, &id)?;
             if next.steps[idx].state == PlanStepState::Planned {
@@ -547,6 +565,58 @@ pub fn apply_act(
                 ));
             }
             let was_checking = next.steps[idx].state == PlanStepState::Checking;
+            let last_failed_idx = next.steps[idx]
+                .checks
+                .iter()
+                .rposition(|c| c.verdict == Some(PlanVerdict::Fail));
+            let expected_answers = last_failed_idx
+                .map(|i| next.steps[idx].checks[i].findings.len())
+                .unwrap_or(0);
+            if expected_answers == 0 {
+                if !answers.is_empty() {
+                    return Err(StoreError::BadRequest(
+                        "answers are only given after a failed check with findings".into(),
+                    ));
+                }
+            } else {
+                let fail_idx = last_failed_idx.expect("expected_answers > 0 implies failed check");
+                let already_answered = next.steps[idx].checks[fail_idx]
+                    .findings
+                    .iter()
+                    .all(|f| f.answer.is_some());
+                if !(was_checking && already_answered && answers.is_empty()) {
+                    let check_n = next.steps[idx].checks[fail_idx].n;
+                    if answers.len() != expected_answers {
+                        return Err(StoreError::BadRequest(format!(
+                            "end needs {expected_answers} answers for the findings of check {check_n} (got {})",
+                            answers.len()
+                        )));
+                    }
+                    let mut normalized = Vec::with_capacity(answers.len());
+                    for (i, answer) in answers.into_iter().enumerate() {
+                        let reason = opt_non_blank(answer.reason);
+                        if answer.disposition == PlanFindingDisposition::Declined
+                            && reason.is_none()
+                        {
+                            return Err(StoreError::BadRequest(format!(
+                                "declined finding {} needs a reason",
+                                i + 1
+                            )));
+                        }
+                        normalized.push(PlanFindingAnswer {
+                            disposition: answer.disposition,
+                            reason,
+                        });
+                    }
+                    for (finding, answer) in next.steps[idx].checks[fail_idx]
+                        .findings
+                        .iter_mut()
+                        .zip(normalized)
+                    {
+                        finding.answer = Some(answer);
+                    }
+                }
+            }
             let step = &mut next.steps[idx];
             step.result = Some(result.clone());
             if is_checked(kind) || was_checking {
@@ -592,6 +662,7 @@ pub fn apply_act(
                     "step {id} is not being checked"
                 )));
             }
+            let is_later_review = next.steps[idx].checks.iter().any(|c| c.verdict.is_some());
             let Some(check) = next.steps[idx].checks.last_mut() else {
                 return Err(StoreError::Conflict(format!("step {id} has no open check")));
             };
@@ -603,12 +674,22 @@ pub fn apply_act(
             }
             let corrections = filled_strings(corrections);
             let checker = opt_non_blank(Some(checker));
-            let consumes_try = commands.iter().any(|c| c.exit_code != 0)
-                || findings.is_empty()
-                || findings
-                    .iter()
-                    .any(|f| matches!(f.priority, PlanPriority::P0 | PlanPriority::P1));
-            check.verdict = Some(verdict);
+            let findings: Vec<PlanFinding> = findings
+                .into_iter()
+                .map(|mut f| {
+                    f.answer = None;
+                    f
+                })
+                .collect();
+            let p2_p3_only = is_p2_p3_only_fail(&commands, &findings);
+            let effective_verdict = if verdict == PlanVerdict::Fail && is_later_review && p2_p3_only
+            {
+                PlanVerdict::Pass
+            } else {
+                verdict
+            };
+            let consumes_try = !p2_p3_only;
+            check.verdict = Some(effective_verdict);
             check.at = Some(at);
             check.explanation = Some(explanation.clone());
             check.findings = findings;
@@ -616,7 +697,7 @@ pub fn apply_act(
             check.commands = commands;
             check.checker = checker;
 
-            match verdict {
+            match effective_verdict {
                 PlanVerdict::Pass => {
                     next.steps[idx].state = PlanStepState::Completed;
                     next.steps[idx].finished = Some(at);
@@ -647,7 +728,7 @@ pub fn apply_act(
                                 &mut next,
                                 PlanHoldReason::Failed,
                                 Some(id.clone()),
-                                String::new(),
+                                BLOCKING_HOLD_TEXT.to_string(),
                                 None,
                                 at,
                             );
