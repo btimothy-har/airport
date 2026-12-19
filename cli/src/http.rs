@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 pub const SERVER_URL_ENV: &str = "AIRPORT_SERVER_URL";
 pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
@@ -18,13 +18,11 @@ pub const MAX_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RECV_TIMEOUT: Duration = Duration::from_secs(30);
-
-fn trimmed_env(env: &dyn Env, key: &str) -> Option<String> {
+pub(crate) fn trimmed_env(env: &dyn Env, key: &str) -> Option<String> {
     env.get(key)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientError {
     pub status: u16,
@@ -233,7 +231,8 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
-    pub fn token_file(&self) -> Option<&Path> {
+    #[cfg(test)]
+    pub(crate) fn token_file(&self) -> Option<&std::path::Path> {
         self.token_file.as_deref()
     }
 

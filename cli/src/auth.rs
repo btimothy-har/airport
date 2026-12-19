@@ -2,16 +2,17 @@
 
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, SERVER_HOME_ENV, SERVER_URL_ENV,
-    SERVER_URL_FILE_ENV, ServerConfig, TOKEN_FILE_ENV,
+    SERVER_URL_FILE_ENV, ServerConfig, TOKEN_FILE_ENV, trimmed_env,
 };
 use crate::{AirportError, Env};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-fn env_str(env: &dyn Env, key: &str) -> Option<String> {
-    env.get(key)
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
+fn is_local_space_id(space: &str) -> bool {
+    (1..=80).contains(&space.len())
+        && space
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 impl ServerConfig {
@@ -20,8 +21,8 @@ impl ServerConfig {
             Self::from_env(env).ok_or_else(|| AirportError::new("server URL is not configured"))?;
         if cfg.url_file.is_none()
             && cfg.admin_token_file.is_none()
-            && env_str(env, SERVER_HOME_ENV).is_none()
-            && env_str(env, "AIRPORT_FLIGHT").is_none()
+            && trimmed_env(env, SERVER_HOME_ENV).is_none()
+            && trimmed_env(env, "AIRPORT_FLIGHT").is_none()
         {
             return Err(AirportError::new(format!(
                 "{SERVER_URL_ENV} requires {SERVER_URL_FILE_ENV} or {SERVER_HOME_ENV} so the host token can be found"
@@ -51,7 +52,7 @@ impl ServerConfig {
         {
             return Some(f);
         }
-        env_str(env, SERVER_HOME_ENV).and_then(|h| check(Path::new(&h).join("human-token")))
+        trimmed_env(env, SERVER_HOME_ENV).and_then(|h| check(Path::new(&h).join("human-token")))
     }
 
     pub fn admin_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
@@ -64,7 +65,7 @@ impl ServerConfig {
     }
 
     pub fn caller_client(&self, env: &dyn Env, space: &str) -> Result<HttpClient, AirportError> {
-        if env_str(env, "AIRPORT_FLIGHT").is_some() {
+        if trimmed_env(env, "AIRPORT_FLIGHT").is_some() {
             let tok = self.token_file.clone().ok_or_else(|| {
                 AirportError::new(format!(
                     "{TOKEN_FILE_ENV} is required for flight commands in server mode"
@@ -77,8 +78,8 @@ impl ServerConfig {
         {
             return Ok(self.client(tok.clone()));
         }
-        if self.resolve_host_token_file(env).is_some() {
-            return self.admin_client(env);
+        if let Some(file) = self.resolve_host_token_file(env) {
+            return Ok(self.client(file));
         }
         self.token_file
             .clone()
@@ -96,12 +97,17 @@ impl ServerConfig {
         space: &str,
     ) -> Result<HttpClient, AirportError> {
         if let Some(tok) = &self.token_file
-            && env_str(env, "AIRPORT_FLIGHT").is_none()
+            && trimmed_env(env, "AIRPORT_FLIGHT").is_none()
             && env.get("AIRPORT_SPACE").as_deref() == Some(space)
         {
             return Ok(self.client(tok.clone()));
         }
-        let link = airport_home(env)
+        if !is_local_space_id(space) {
+            return Err(AirportError::new(format!(
+                "not a local workspace id: {space}"
+            )));
+        }
+        let link = airport_home(env)?
             .join("spaces")
             .join(space)
             .join("controller.token");
@@ -126,18 +132,25 @@ impl ServerConfig {
     }
 }
 
-pub fn airport_home(env: &dyn Env) -> PathBuf {
-    env_str(env, "AIRPORT_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env_str(env, "XDG_STATE_HOME").map(|p| PathBuf::from(p).join("airport")))
-        .unwrap_or_else(|| {
-            PathBuf::from(env_str(env, "HOME").unwrap_or_default()).join(".local/state/airport")
-        })
+pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
+    if let Some(p) = trimmed_env(env, "AIRPORT_HOME") {
+        return Ok(PathBuf::from(p));
+    }
+    if let Some(p) = trimmed_env(env, "XDG_STATE_HOME") {
+        return Ok(PathBuf::from(p).join("airport"));
+    }
+    let home = trimmed_env(env, "HOME")
+        .ok_or_else(|| AirportError::new("HOME is not set: cannot locate airport state folder"))?;
+    Ok(PathBuf::from(home).join(".local/state/airport"))
 }
 
 fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
     if let Some(parent) = link_path.parent() {
-        fs::create_dir_all(parent)?;
+        let mut b = fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(parent)?;
     }
     let tmp = link_path.with_extension(format!("token.tmp.{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
@@ -145,6 +158,7 @@ fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, &tmp)?;
     fs::rename(&tmp, link_path)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,26 +182,44 @@ mod tests {
         };
         assert_eq!(req_err(&[]), "server URL is not configured");
         assert!(req_err(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]).contains(SERVER_URL_FILE_ENV));
+        assert!(airport_home(&env_of(&[])).is_err());
 
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let [uf, hu, fl, ct, mi] =
             ["server-url", "human-token", "f", "c", "m"].map(|n| dir.join(n));
-        for p in [&hu, &fl, &ct, &mi] {
-            fs::write(p, "t").unwrap();
+        for (p, v) in [
+            (&hu, "human"),
+            (&fl, "flight"),
+            (&ct, "ctrl"),
+            (&mi, "minted"),
+        ] {
+            fs::write(p, v).unwrap();
         }
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         fs::write(&uf, format!("http://{}", l.local_addr().unwrap())).unwrap();
         let ms = mi.to_str().unwrap().to_string();
         let srv = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
-            let mut buf = [0u8; 2048];
-            let n = io::Read::read(&mut s, &mut buf).unwrap();
+            let mut br = io::BufReader::new(s.try_clone().unwrap());
+            let (mut head, mut cl) = (String::new(), 0usize);
+            loop {
+                let mut line = String::new();
+                if io::BufRead::read_line(&mut br, &mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    cl = v.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&line);
+            }
+            let mut body = vec![0u8; cl];
+            io::Read::read_exact(&mut br, &mut body).unwrap();
             let b = format!(r#"{{"token_file":"{ms}"}}"#);
             let r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b}", b.len());
             let _ = io::Write::write_all(&mut s, r.as_bytes());
-            String::from_utf8_lossy(&buf[..n]).into_owned()
+            (head, String::from_utf8(body).unwrap())
         });
         fn s(p: &Path) -> &str {
             p.to_str().unwrap()
@@ -201,12 +233,14 @@ mod tests {
         let base = [(SERVER_URL_FILE_ENV, u), ("AIRPORT_HOME", s(&h))];
         assert_eq!(
             (pick(&base, "admin"), pick(&base, "caller")),
-            (hu.clone(), hu)
+            (hu.clone(), hu.clone())
         );
         let flt = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_FLIGHT", "owl-1"),
+            ("AIRPORT_SPACE", "sp1"),
             (TOKEN_FILE_ENV, s(&fl)),
+            ("AIRPORT_HOME", s(&h)),
         ];
         assert_eq!(pick(&flt, "caller"), fl);
         let sp = [
@@ -215,18 +249,34 @@ mod tests {
             (TOKEN_FILE_ENV, s(&ct)),
         ];
         assert_eq!((pick(&sp, "caller"), pick(&sp, "ctrl")), (ct.clone(), ct));
+        let wrong_sp = [
+            (SERVER_URL_FILE_ENV, u),
+            ("AIRPORT_SPACE", "sp2"),
+            (TOKEN_FILE_ENV, s(&fl)),
+        ];
+        assert_eq!(pick(&wrong_sp, "caller"), hu);
+
+        let bad = ServerConfig::require_from_env(&env_of(&base)).unwrap();
+        for id in ["../x", "remote/sp1"] {
+            let msg = bad
+                .controller_client(&env_of(&base), id)
+                .err()
+                .unwrap()
+                .message;
+            assert!(msg.contains("not a local workspace id"));
+        }
 
         let link = h.join("spaces/sp1/controller.token");
         assert_eq!(pick(&base, "ctrl"), link);
         assert_eq!(fs::read_link(&link).unwrap(), mi);
-        assert_eq!(pick(&base, "ctrl"), link);
+        assert_eq!(pick(&flt, "ctrl"), link);
 
-        let req = srv.join().unwrap();
-        let lo = req.to_ascii_lowercase();
-        assert!(req.starts_with("POST /api/v1/tokens HTTP/1.1\r\n"));
+        let (head, raw) = srv.join().unwrap();
+        let lo = head.to_ascii_lowercase();
+        assert!(head.starts_with("POST /api/v1/tokens HTTP/1.1\r\n"));
         assert!(lo.contains("\r\ncontent-type: application/json\r\n"));
-        let raw = req.split_once("\r\n\r\n").unwrap().1;
-        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert!(lo.contains("\r\nauthorization: bearer human\r\n"));
+        let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             body,
             serde_json::json!({"role":"controller","tower_id":"sp1","flight_id":null,"terminal_key":"controller:sp1"})

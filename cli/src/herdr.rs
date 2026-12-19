@@ -20,10 +20,8 @@ impl From<HerdrError> for AirportError {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TerminalInfo {
     pub state: String,
-    #[serde(default)]
     pub status: Option<String>,
 }
-
 fn run_json(
     runner: &dyn CommandRunner,
     prog: &str,
@@ -123,7 +121,7 @@ pub fn live_terminals(
 /// other callers read `herdr.space` from `hc get <HC_TERMINAL_ID> --json`.
 pub fn space_of(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
     let space = if env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty()) {
-        env.get("AIRPORT_SPACE").filter(|v| !v.is_empty())
+        env.get("AIRPORT_SPACE")
     } else if let Some(terminal) = env.get("HC_TERMINAL_ID").filter(|v| !v.is_empty()) {
         hc_json::<serde_json::Value>(runner, &["get", &terminal, "--json"])?
             .get("labels")
@@ -133,7 +131,7 @@ pub fn space_of(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, Air
     } else {
         None
     };
-    space.ok_or_else(|| {
+    space.filter(|s| !s.is_empty()).ok_or_else(|| {
         AirportError::new("no tower here: run this in a terminal of a Herdr workspace")
     })
 }
