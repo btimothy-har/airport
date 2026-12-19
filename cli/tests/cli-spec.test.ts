@@ -92,12 +92,28 @@ describeCli("airport CLI behaviour specs", target => {
 			stderr: "",
 		});
 
+		const missingPlace = path.join(path.dirname(f.repo), "place-missing");
+		const onMissing = await f.run(target, ["place", "set", missingPlace, "--setup-command", "bin/setup"]);
+		expect(onMissing.code).toBe(0);
+		expect(onMissing.stdout).toContain(`Warning: place folder ${missingPlace} does not exist yet.\n`);
+		expect((await f.run(target, ["place", "remove", missingPlace])).code).toBe(0);
+
+		const ctrlNoTower = await f.run(target, ["place", "show"], {
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-missing", AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
+		});
+		expect(ctrlNoTower.code).toBe(1);
+
 		expect(await f.run(target, ["place", "set", "--setup-command", "x"], { env: { AIRPORT_ROLE: "controller" } })).toEqual({
 			code: 1,
 			stdout: "",
 			stderr: "airport place set runs in a terminal of yours, not in a controller's or flight's session\n",
 		});
 		expect(await f.run(target, ["place", "show"], { env: { AIRPORT_ROLE: "flight" } })).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "airport place show runs in a terminal of yours or a controller's session, not in a flight's session\n",
+		});
+		expect(await f.run(target, ["place", "show"], { env: { AIRPORT_FLIGHT: "owl-1" } })).toEqual({
 			code: 1,
 			stdout: "",
 			stderr: "airport place show runs in a terminal of yours or a controller's session, not in a flight's session\n",

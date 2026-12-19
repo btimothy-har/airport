@@ -71,12 +71,12 @@ pub fn run_process() -> ExitCode {
     let runner = run::SystemRunner;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"));
+    let cwd = std::env::current_dir().ok();
     let user_home = env
         .get("HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/"));
+        .or_else(auth::user_home_dir);
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
@@ -85,8 +85,11 @@ pub fn run_process() -> ExitCode {
         &env,
         install_dir.as_deref(),
         &runner,
-        &cwd,
-        &user_home,
+        cli::CliIo {
+            cwd: cwd.as_deref(),
+            user_home: user_home.as_deref(),
+            columns: None,
+        },
     );
     let mut stdout = io::stdout().lock();
     for line in out.stdout {

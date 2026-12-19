@@ -12,7 +12,7 @@ const PLACE_USAGE: &str = "place needs set | list | show | remove";
 const SET_USAGE: &str = "place set [<folder>] [--worktree-folder <dir> | --clear-worktree-folder] [--extra-path <rel>]... [--clear-extra-paths] [--setup-command <cmd> | --clear-setup-command]";
 pub const SERVER_OLDER_MESSAGE: &str = "the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal";
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 struct ParsedSet {
     folder: Option<String>,
     worktree_folder: Option<Option<String>>,
@@ -144,15 +144,26 @@ fn lexical_abs(path: &Path) -> PathBuf {
     }
 }
 
-pub fn repo_path(given: &str, cwd: &Path, user_home: &Path) -> PathBuf {
+pub fn repo_path(
+    given: &str,
+    cwd: Option<&Path>,
+    user_home: Option<&Path>,
+) -> Result<PathBuf, AirportError> {
     let joined = if given == "~" {
-        user_home.to_path_buf()
+        user_home
+            .ok_or_else(|| AirportError::new("cannot locate user home directory"))?
+            .to_path_buf()
     } else if let Some(rest) = given.strip_prefix("~/") {
-        user_home.join(rest)
+        user_home
+            .ok_or_else(|| AirportError::new("cannot locate user home directory"))?
+            .join(rest)
+    } else if Path::new(given).is_absolute() {
+        PathBuf::from(given)
     } else {
-        cwd.join(given)
+        cwd.ok_or_else(|| AirportError::new("cannot read the current folder"))?
+            .join(given)
     };
-    lexical_abs(&joined)
+    Ok(lexical_abs(&joined))
 }
 
 pub fn folder_place_key(dir: &Path) -> String {
@@ -190,8 +201,8 @@ fn resolve_show_client(
 pub fn run_place(
     args: &[String],
     env: &dyn Env,
-    cwd: &Path,
-    user_home: &Path,
+    cwd: Option<&Path>,
+    user_home: Option<&Path>,
 ) -> Result<Vec<String>, AirportError> {
     let Some((sub, rest)) = args.split_first() else {
         return Err(AirportError::new(PLACE_USAGE));
@@ -215,18 +226,21 @@ pub fn run_place(
         _ => return Err(AirportError::new(PLACE_USAGE)),
     }
 
-    if ServerConfig::from_env(env).is_none() {
-        return Err(AirportError::new(
-            "place settings are only available in server mode",
-        ));
-    }
-    let cfg = ServerConfig::require_from_env(env)?;
+    let require_server = || -> Result<ServerConfig, AirportError> {
+        if ServerConfig::from_env(env).is_none() {
+            return Err(AirportError::new(
+                "place settings are only available in server mode",
+            ));
+        }
+        ServerConfig::require_from_env(env)
+    };
 
     match sub.as_str() {
         "list" => {
             if !rest.is_empty() {
                 return Err(AirportError::new("place list takes no arguments"));
             }
+            let cfg = require_server()?;
             let client = cfg.admin_client(env)?;
             let res: PlaceSettingsListResponse = client
                 .request_json("GET", "/api/v1/places", true)
@@ -245,6 +259,7 @@ pub fn run_place(
             if rest.len() > 1 {
                 return Err(AirportError::new("place show takes at most one folder"));
             }
+            let cfg = require_server()?;
             let space = env.get("AIRPORT_SPACE").filter(|v| !v.is_empty());
             let client = resolve_show_client(&cfg, env, space.as_deref())?;
             let folder = if rest.is_empty()
@@ -254,12 +269,12 @@ pub fn run_place(
                 let path = format!("/api/v1/towers/{}", encode_segment(sp));
                 match client.request_json::<ServerTower>("GET", &path, true) {
                     Ok(t) => t.place_key,
-                    Err(e) if e.status == 404 => folder_place_key(&repo_path(".", cwd, user_home)),
+                    Err(e) if e.status == 404 => folder_place_key(&repo_path(".", cwd, user_home)?),
                     Err(e) => return Err(AirportError::new(e.message)),
                 }
             } else {
                 let target = rest.first().map(String::as_str).unwrap_or(".");
-                folder_place_key(&repo_path(target, cwd, user_home))
+                folder_place_key(&repo_path(target, cwd, user_home)?)
             };
             let path = format!("/api/v1/places/resolve?folder={}", encode_segment(&folder));
             let res: ResolvePlaceSettingsResponse = client
@@ -281,8 +296,9 @@ pub fn run_place(
             if rest.len() > 1 {
                 return Err(AirportError::new("place remove takes at most one folder"));
             }
+            let cfg = require_server()?;
             let target = rest.first().map(String::as_str).unwrap_or(".");
-            let folder = folder_place_key(&repo_path(target, cwd, user_home));
+            let folder = folder_place_key(&repo_path(target, cwd, user_home)?);
             let client = cfg.admin_client(env)?;
             let path = format!("/api/v1/places?folder={}", encode_segment(&folder));
             let _: () = client
@@ -292,14 +308,15 @@ pub fn run_place(
         }
         "set" => {
             let parsed = parse_set_args(rest)?;
+            let cfg = require_server()?;
             let folder = folder_place_key(&repo_path(
                 parsed.folder.as_deref().unwrap_or("."),
                 cwd,
                 user_home,
-            ));
+            )?);
             let (worktree_folder, clear_worktree_folder) = match parsed.worktree_folder {
                 Some(Some(raw)) => (
-                    Some(folder_place_key(&repo_path(&raw, cwd, user_home))),
+                    Some(folder_place_key(&repo_path(&raw, cwd, user_home)?)),
                     None,
                 ),
                 Some(None) => (None, Some(true)),
@@ -411,24 +428,34 @@ mod tests {
             );
         }
     }
-
     #[test]
-    fn repo_path_expands_tilde_and_normalizes_segments() {
-        let cwd = Path::new("/repos/alpha/sub");
-        let home = Path::new("/users/demo");
-        assert_eq!(repo_path("~", cwd, home), PathBuf::from("/users/demo"));
+    fn repo_path_expands_tilde_normalizes_segments_and_refuses_missing_cwd_or_home() {
+        let cwd = Some(Path::new("/repos/alpha/sub"));
+        let home = Some(Path::new("/users/demo"));
         assert_eq!(
-            repo_path("~/work/../wt", cwd, home),
+            repo_path("~/work/../wt", cwd, home).unwrap(),
             PathBuf::from("/users/demo/wt")
         );
         assert_eq!(
-            repo_path("../beta", cwd, home),
+            repo_path("../beta", cwd, home).unwrap(),
             PathBuf::from("/repos/alpha/beta")
+        );
+        assert_eq!(
+            repo_path("/abs/path", None, None).unwrap(),
+            PathBuf::from("/abs/path")
+        );
+        assert_eq!(
+            repo_path(".", None, home).unwrap_err().message,
+            "cannot read the current folder"
+        );
+        assert_eq!(
+            repo_path("~/repo", cwd, None).unwrap_err().message,
+            "cannot locate user home directory"
         );
     }
 
     #[test]
-    fn maps_older_server_404_and_refuses_local_mode() {
+    fn maps_older_server_404_and_checks_args_before_server_mode() {
         assert_eq!(
             map_place_error(ClientError::new(404, "http_error", "Not Found")).message,
             SERVER_OLDER_MESSAGE
@@ -437,16 +464,27 @@ mod tests {
             map_place_error(ClientError::new(404, "not_found", "no place settings")).message,
             "no place settings"
         );
-        let err = run_place(
-            &ss(&["list"]),
-            &env_of(&[]),
-            Path::new("/tmp"),
-            Path::new("/tmp"),
-        )
-        .unwrap_err();
         assert_eq!(
-            err.message,
+            run_place(
+                &ss(&["list"]),
+                &env_of(&[]),
+                Some(Path::new("/tmp")),
+                Some(Path::new("/tmp"))
+            )
+            .unwrap_err()
+            .message,
             "place settings are only available in server mode"
+        );
+        assert_eq!(
+            run_place(
+                &ss(&["set", "--bogus"]),
+                &env_of(&[]),
+                Some(Path::new("/tmp")),
+                Some(Path::new("/tmp"))
+            )
+            .unwrap_err()
+            .message,
+            "unknown option for place set: --bogus"
         );
     }
 }

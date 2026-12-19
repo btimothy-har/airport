@@ -11,20 +11,20 @@ pub struct CliOutput {
     pub stderr: Vec<String>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CliIo<'a> {
+    pub cwd: Option<&'a Path>,
+    pub user_home: Option<&'a Path>,
+    pub columns: Option<usize>,
+}
+
 pub fn run_cli(
     args: &[String],
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
 ) -> CliOutput {
-    run_cli_with_io(
-        args,
-        env,
-        install_dir,
-        runner,
-        Path::new("/"),
-        Path::new("/"),
-    )
+    run_cli_with_io(args, env, install_dir, runner, CliIo::default())
 }
 
 pub fn run_cli_with_io(
@@ -32,8 +32,7 @@ pub fn run_cli_with_io(
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
-    cwd: &Path,
-    user_home: &Path,
+    io: CliIo<'_>,
 ) -> CliOutput {
     let Some((_, rest)) = args.split_first() else {
         return usage_error();
@@ -42,7 +41,7 @@ pub fn run_cli_with_io(
         return usage_error();
     };
 
-    match dispatch(cmd.as_str(), tail, env, install_dir, runner, cwd, user_home) {
+    match dispatch(cmd.as_str(), tail, env, install_dir, runner, io) {
         Some(Ok(stdout)) => CliOutput {
             code: 0,
             stdout,
@@ -71,8 +70,7 @@ fn dispatch(
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
-    cwd: &Path,
-    user_home: &Path,
+    io: CliIo<'_>,
 ) -> Option<Result<Vec<String>, AirportError>> {
     Some(match cmd {
         "version" => Ok(vec![version::build_text(
@@ -154,7 +152,7 @@ fn dispatch(
             Err(AirportError::new(format!("{op} is not implemented yet")))
         }
         "park" => park::run_park(runner, env).map(|s| vec![s]),
-        "place" => places::run_place(args, env, cwd, user_home),
+        "place" => places::run_place(args, env, io.cwd, io.user_home),
         "open" | "choose" | "tick" | "install" | "tower" => {
             Err(AirportError::new(format!("{cmd} is not implemented yet")))
         }
