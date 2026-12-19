@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { choose, open } from "../../tower/open.ts";
 import { ensureController } from "../../tower/tower-tab.ts";
+import { takeTowerLock, withTowerLock } from "../../tower/tower-lock.ts";
 import { controllerArgv } from "../../tower/controller-command.ts";
 import { runOp } from "../../flights/ops.ts";
 import { type Context } from "../../../core/host/run.ts";
@@ -461,6 +462,33 @@ describe("towers only where asked", () => {
 		const synced = JSON.parse(fs.readFileSync(path.join(layouts, "airport.json"), "utf8")) as { theme?: string; cloned_from?: string };
 		expect(synced.theme).toBe("fresh");
 		expect(synced.cloned_from).toBe("main");
+	});
+
+	test("tower.lock refreshes its mtime while a holder works past the stale time, and is taken after release or without refresh", async () => {
+		const f = fixture();
+		const staleMs = 80;
+		const refreshMs = 20;
+		// Exercises real filesystem mtime refresh via fs.utimesSync against tryLock's Date.now() check.
+		await withTowerLock(
+			f.ctx,
+			async () => {
+				await Bun.sleep(staleMs + 50);
+				expect(takeTowerLock(f.ctx, staleMs)).toBeUndefined();
+			},
+			{ staleMs, refreshMs },
+		);
+		// After release, a second taker acquires the lock immediately.
+		const afterRelease = takeTowerLock(f.ctx, staleMs);
+		expect(afterRelease).toBeDefined();
+		afterRelease!.release();
+		// Without refresh (a dead holder), a lock older than staleMs is taken over.
+		const abandoned = takeTowerLock(f.ctx, staleMs);
+		expect(abandoned).toBeDefined();
+		const old = new Date(Date.now() - staleMs - 50);
+		fs.utimesSync(abandoned!.dir, old, old);
+		const takenOver = takeTowerLock(f.ctx, staleMs);
+		expect(takenOver).toBeDefined();
+		takenOver!.release();
 	});
 
 });

@@ -8,10 +8,10 @@ const TOWER_LOCK_WAIT_MS = 30_000;
 const TOWER_LOCK_POLL_MS = 200;
 
 /** The tower lock for `ctx.home`, or undefined while another `open tower` or `choose` holds it. */
-export function takeTowerLock(ctx: Context): { dir: string; release: () => void } | undefined {
+export function takeTowerLock(ctx: Context, staleMs = TOWER_LOCK_STALE_MS): { dir: string; release: () => void } | undefined {
 	fs.mkdirSync(ctx.home, { recursive: true, mode: 0o700 });
 	const dir = path.join(ctx.home, "tower.lock");
-	const release = tryLock(dir, TOWER_LOCK_STALE_MS);
+	const release = tryLock(dir, staleMs);
 	return release ? { dir, release } : undefined;
 }
 
@@ -20,10 +20,16 @@ export function takeTowerLock(ctx: Context): { dir: string; release: () => void 
  * Refreshes the lock's mtime every 15 s while the holder is alive so a slow `herdr-app`/`hc`/`git` chain cannot lose its lock
  * at the 60 s stale mark; a dead holder stops refreshing and its lock is taken over after 60 s.
  */
-export async function withTowerLock<T>(ctx: Context, work: () => Promise<T>): Promise<T> {
+export async function withTowerLock<T>(
+	ctx: Context,
+	work: () => Promise<T>,
+	opts: { staleMs?: number; refreshMs?: number } = {},
+): Promise<T> {
+	const staleMs = opts.staleMs ?? TOWER_LOCK_STALE_MS;
+	const refreshMs = opts.refreshMs ?? TOWER_LOCK_REFRESH_MS;
 	const began = ctx.now();
 	for (;;) {
-		const held = takeTowerLock(ctx);
+		const held = takeTowerLock(ctx, staleMs);
 		if (held) {
 			const timer = setInterval(() => {
 				try {
@@ -32,7 +38,7 @@ export async function withTowerLock<T>(ctx: Context, work: () => Promise<T>): Pr
 				} catch {
 					// Best-effort refresh; if the lock dir is gone, finally's release handles cleanup.
 				}
-			}, TOWER_LOCK_REFRESH_MS);
+			}, refreshMs);
 			timer.unref();
 			try {
 				return await work();
