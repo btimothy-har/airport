@@ -1,9 +1,10 @@
 use super::{
     CopyContext, Git, Repo, TREE_TIMEOUT, WorkingCopy, WorkingCopyKind, claim_folder, first_line,
-    folder_name, make_full_copy, mkdir_0700, real, stamp_of, start_point, subfolder_of,
+    folder_name, io_error_code, make_full_copy, mkdir_0700, real, stamp_of, start_point,
+    subfolder_of,
 };
 use crate::AirportError;
-use crate::run::{CommandOutput, RunOptions};
+use crate::run::CommandOutput;
 use crate::text::prompt_line;
 pub use airport_protocol::PlaceSettings;
 use std::collections::HashSet;
@@ -16,16 +17,7 @@ pub struct ServerCopyOptions<'a> {
     pub place: Option<&'a PlaceSettings>,
 }
 
-fn output_line(done: &CommandOutput) -> String {
-    let src = if !done.stdout.trim().is_empty() {
-        &done.stdout
-    } else {
-        &done.stderr
-    };
-    first_line(src)
-}
-
-fn checked(git: &Git<'_>, args: &[&str], label: &str) -> Result<CommandOutput, String> {
+pub(super) fn checked(git: &Git<'_>, args: &[&str], label: &str) -> Result<CommandOutput, String> {
     let out = git.timed(args, TREE_TIMEOUT);
     if out.code == 0 {
         Ok(out)
@@ -61,7 +53,7 @@ fn checkout_kind(ctx: &CopyContext<'_>, tower_dir: &Path) -> Result<WorkingCopyK
     )))
 }
 
-fn rollback(ctx: &CopyContext<'_>, place: &Repo, folder: &Path, added: bool) -> String {
+pub(super) fn rollback(ctx: &CopyContext<'_>, place: &Repo, folder: &Path, added: bool) -> String {
     let mut left = Vec::new();
     let folder_s = folder.to_string_lossy();
     if added {
@@ -95,7 +87,7 @@ fn rollback(ctx: &CopyContext<'_>, place: &Repo, folder: &Path, added: bool) -> 
 pub fn make_copy(
     ctx: &CopyContext<'_>,
     place: &Repo,
-    flight: &str,
+    _flight: &str,
     server: ServerCopyOptions<'_>,
 ) -> Result<WorkingCopy, AirportError> {
     let rel = subfolder_of(&place.main, server.tower_dir);
@@ -111,7 +103,7 @@ pub fn make_copy(
     let sparse_paths: Vec<String> = rel
         .iter()
         .chain(extra.iter())
-        .filter(|p| !p.is_empty() && seen.insert((*p).clone()))
+        .filter(|p| seen.insert((*p).clone()))
         .cloned()
         .collect();
     if kind == WorkingCopyKind::Partial && sparse_paths.is_empty() {
@@ -160,13 +152,17 @@ pub fn make_copy(
         .map(PathBuf::from)
         .unwrap_or_else(|| patch_dir.clone());
     if let Err(e) = mkdir_0700(&dir) {
+        let code = io_error_code(&e);
         let msg = if wt_opt.is_some() {
             format!(
-                "cannot use worktree_folder {} from place settings: {e}",
+                "cannot use worktree_folder {} from place settings: {code}",
                 dir.display()
             )
         } else {
-            format!("cannot create working copy folder {}: {e}", dir.display())
+            format!(
+                "cannot create working copy folder {}: {code}",
+                dir.display()
+            )
         };
         return Err(AirportError::new(msg));
     }
@@ -231,45 +227,6 @@ pub fn make_copy(
         && !has_sub
     {
         return Err(fail(format!("folder {r} does not exist on {base}"), true));
-    }
-    if let Some(setup) = server.place.and_then(|p| p.setup_command.as_deref()) {
-        let work_dir = rel
-            .as_deref()
-            .filter(|_| has_sub)
-            .map(|r| folder.join(r))
-            .unwrap_or_else(|| folder.clone());
-        let env = [
-            ("AIRPORT_COPY", folder_s.clone()),
-            ("AIRPORT_WORK_DIR", work_dir.to_string_lossy().into_owned()),
-            ("AIRPORT_SUBFOLDER", rel.clone().unwrap_or_default()),
-            ("AIRPORT_FLIGHT", flight.to_string()),
-            ("AIRPORT_BRANCH", branch.clone()),
-            (
-                "AIRPORT_PLACE",
-                server.tower_dir.to_string_lossy().into_owned(),
-            ),
-        ];
-        let done = ctx.runner.run(
-            &ctx.shell,
-            &["-c", setup],
-            RunOptions {
-                cwd: Some(&folder),
-                env: &env,
-                timeout: Some(TREE_TIMEOUT),
-            },
-        );
-        if done.code != 0 {
-            let detail: String = prompt_line(&output_line(&done)).chars().take(200).collect();
-            let suffix = if detail.is_empty() {
-                String::new()
-            } else {
-                format!(": {detail}")
-            };
-            return Err(fail(
-                format!("the setup command failed (exit {}){suffix}", done.code),
-                true,
-            ));
-        }
     }
     // Create the branch last, atomically (create-only) and without running checkout hooks.
     let head = checked(&inside, &["rev-parse", "HEAD"], "git rev-parse HEAD")
