@@ -7,10 +7,6 @@ use std::collections::HashMap;
 
 /// How long a terminal may run without an agent showing before its session counts as ended.
 pub const STARTING_MS: i64 = 120_000;
-
-/// Why a session's claims go back to the queue, whichever command finds it ended.
-pub const SESSION_ENDED: &str = "the flight's session ended";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
     Starting,
@@ -109,8 +105,10 @@ mod tests {
         assert_eq!(st("t1", 999_999), SessionState::Live);
         assert_eq!(st("t2", 120_999), SessionState::Starting);
         assert_eq!(st("t2", 121_000), SessionState::Ended);
-        assert_eq!(st("t3", 1001), SessionState::Ended);
-        assert_eq!(st("t4", 1001), SessionState::Ended);
+        assert_eq!(
+            (st("t3", 1001), st("t4", 1001)),
+            (SessionState::Ended, SessionState::Ended)
+        );
 
         struct Rec(Mutex<Vec<String>>);
         impl CommandRunner for Rec {
@@ -129,14 +127,13 @@ mod tests {
             }
         }
         let rec = Rec(Mutex::new(Vec::new()));
-        assert_eq!(
-            end_terminal(&rec, "t9").as_deref(),
-            Some("hc wait failed: still alive")
-        );
+        let err = end_terminal(&rec, "t9");
+        assert_eq!(err.as_deref(), Some("hc wait failed: still alive"));
         assert_eq!(*rec.0.lock().unwrap(), vec!["kill", "wait", "rm"]);
         assert_eq!(assigned_line(&[], true), None);
+        let line = assigned_line(&[3, 7], false);
         assert_eq!(
-            assigned_line(&[3, 7], false).as_deref(),
+            line.as_deref(),
             Some("Assigned to its earlier session and not claimed: #3, #7: assign them again")
         );
     }

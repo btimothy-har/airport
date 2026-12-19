@@ -3,14 +3,6 @@
 use crate::herdr::{app_json, hc_json};
 use crate::run::CommandRunner;
 use crate::{AirportError, Env};
-use serde::Deserialize;
-use std::collections::HashMap;
-
-#[derive(Deserialize)]
-struct TerminalLabels {
-    #[serde(default)]
-    labels: Option<HashMap<String, String>>,
-}
 
 pub fn run_park(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
     let role = env.get("AIRPORT_ROLE");
@@ -19,16 +11,17 @@ pub fn run_park(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, Air
             "park is a flight's command: a tower's terminal is a tab",
         ));
     }
-    let terminal = env.get("HC_TERMINAL_ID").filter(|v| !v.is_empty());
-    let Some(terminal) = terminal.filter(|_| role.as_deref() == Some("flight")) else {
+    let Some(terminal) = env
+        .get("HC_TERMINAL_ID")
+        .filter(|v| !v.is_empty() && role.as_deref() == Some("flight"))
+    else {
         return Err(AirportError::new("park runs in a flight's session"));
     };
-    let got: TerminalLabels = hc_json(runner, &["get", &terminal, "--json"])?;
-    let in_tab = got
-        .labels
-        .and_then(|l| l.get("herdr.tab").cloned())
-        .is_some_and(|v| !v.is_empty());
-    if !in_tab {
+    let got: serde_json::Value = hc_json(runner, &["get", &terminal, "--json"])?;
+    if got["labels"]["herdr.tab"]
+        .as_str()
+        .is_none_or(str::is_empty)
+    {
         return Err(AirportError::new(format!(
             "{terminal} is in no tab: nothing to park"
         )));

@@ -463,6 +463,7 @@ mod tests {
     struct FakeTransport {
         replies: RefCell<VecDeque<Result<RawResponse, TransportError>>>,
         seen: RefCell<Vec<(String, String, Option<String>)>>,
+        bodies: RefCell<Vec<Option<String>>>,
     }
 
     impl FakeTransport {
@@ -470,6 +471,7 @@ mod tests {
             Self {
                 replies: RefCell::new(replies.into()),
                 seen: RefCell::new(Vec::new()),
+                bodies: RefCell::new(Vec::new()),
             }
         }
     }
@@ -480,13 +482,14 @@ mod tests {
             method: &str,
             url: &str,
             bearer: Option<&str>,
-            _body: Option<&str>,
+            body: Option<&str>,
         ) -> Result<RawResponse, TransportError> {
             self.seen.borrow_mut().push((
                 method.to_string(),
                 url.to_string(),
                 bearer.map(ToString::to_string),
             ));
+            self.bodies.borrow_mut().push(body.map(ToString::to_string));
             self.replies
                 .borrow_mut()
                 .pop_front()
@@ -752,22 +755,21 @@ mod tests {
     fn encode_segment_and_post_json_match_contract() {
         assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
         assert_eq!(encode_segment("a-b_c.d~1"), "a-b_c.d~1");
-        let reply = RawResponse {
+        let r = RawResponse {
             status: 200,
             reason: "OK".into(),
             body: r#"{"ok":true}"#.into(),
         };
-        let url = BaseUrl::Static("http://127.0.0.1:9999".into());
-        let client = HttpClient::with_parts(
-            FakeTransport::new(vec![Ok(reply)]),
-            FakeClock::new(),
-            url,
-            None,
-            RetryPolicy::default(),
-        );
-        let res: serde_json::Value = client
-            .post_json("/api/v1/test", &serde_json::json!({"a": 1}), false)
+        let u = BaseUrl::Static("http://127.0.0.1:9999".into());
+        let t = FakeTransport::new(vec![Ok(r)]);
+        let c = HttpClient::with_parts(t, FakeClock::new(), u, None, RetryPolicy::default());
+        let res: serde_json::Value = c
+            .post_json("/t", &serde_json::json!({"a": 1}), false)
             .unwrap();
         assert_eq!(res["ok"], true);
+        assert_eq!(
+            c.transport.bodies.borrow()[0].as_deref(),
+            Some(r#"{"a":1}"#)
+        );
     }
 }

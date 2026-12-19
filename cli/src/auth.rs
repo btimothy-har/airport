@@ -42,21 +42,16 @@ impl ServerConfig {
     }
 
     pub fn resolve_host_token_file(&self, env: &dyn Env) -> Option<PathBuf> {
-        let sibling = |p: &Path| p.join("human-token");
-        self.admin_token_file
-            .clone()
-            .or_else(|| {
-                self.url_file
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(sibling)
-                    .filter(|p| p.exists())
-            })
-            .or_else(|| {
-                env_str(env, SERVER_HOME_ENV)
-                    .map(|h| sibling(Path::new(&h)))
-                    .filter(|p| p.exists())
-            })
+        let check = |p: PathBuf| p.exists().then_some(p);
+        if let Some(f) = &self.admin_token_file {
+            return Some(f.clone());
+        }
+        if let Some(p) = self.url_file.as_deref().and_then(Path::parent)
+            && let Some(f) = check(p.join("human-token"))
+        {
+            return Some(f);
+        }
+        env_str(env, SERVER_HOME_ENV).and_then(|h| check(Path::new(&h).join("human-token")))
     }
 
     pub fn admin_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
@@ -154,23 +149,25 @@ fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::test_env::env_of;
-    use std::net::TcpListener;
-
-    fn tok(c: Result<HttpClient, AirportError>) -> PathBuf {
-        c.unwrap().token_file().unwrap().to_path_buf()
+    fn pick(pairs: &[(&str, &str)], role: &str) -> PathBuf {
+        let e = env_of(pairs);
+        let c = ServerConfig::require_from_env(&e).unwrap();
+        let client = match role {
+            "admin" => c.admin_client(&e),
+            "caller" => c.caller_client(&e, "sp1"),
+            _ => c.controller_client(&e, "sp1"),
+        };
+        client.unwrap().token_file().unwrap().to_path_buf()
     }
-
     #[test]
     fn resolves_admin_caller_and_controller_tokens_including_mint_and_reuse() {
-        assert_eq!(
-            ServerConfig::require_from_env(&env_of(&[]))
+        let req_err = |p| {
+            ServerConfig::require_from_env(&env_of(p))
                 .unwrap_err()
-                .message,
-            "server URL is not configured"
-        );
-        let e = ServerConfig::require_from_env(&env_of(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]))
-            .unwrap_err();
-        assert!(e.message.contains(SERVER_URL_FILE_ENV));
+                .message
+        };
+        assert_eq!(req_err(&[]), "server URL is not configured");
+        assert!(req_err(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]).contains(SERVER_URL_FILE_ENV));
 
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -180,50 +177,60 @@ mod tests {
         for p in [&hu, &fl, &ct, &mi] {
             fs::write(p, "t").unwrap();
         }
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         fs::write(&uf, format!("http://{}", l.local_addr().unwrap())).unwrap();
         let ms = mi.to_str().unwrap().to_string();
         let srv = std::thread::spawn(move || {
-            if let Ok((mut s, _)) = l.accept() {
-                let _ = io::Read::read(&mut s, &mut [0u8; 1024]);
-                let b = format!(r#"{{"token_file":"{ms}"}}"#);
-                let _ = io::Write::write_all(
-                    &mut s,
-                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b}", b.len()).as_bytes(),
-                );
-            }
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = io::Read::read(&mut s, &mut buf).unwrap();
+            let b = format!(r#"{{"token_file":"{ms}"}}"#);
+            let r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+            let _ = io::Write::write_all(&mut s, r.as_bytes());
+            String::from_utf8_lossy(&buf[..n]).into_owned()
         });
-
-        let (u, home) = (uf.to_str().unwrap(), dir.join("home"));
-        let env = env_of(&[
-            (SERVER_URL_FILE_ENV, u),
-            ("AIRPORT_HOME", home.to_str().unwrap()),
-        ]);
-        let cfg = ServerConfig::require_from_env(&env).unwrap();
-        assert_eq!(tok(cfg.admin_client(&env)), hu);
-        assert_eq!(tok(cfg.caller_client(&env, "sp1")), hu);
-
-        let fe = env_of(&[
+        fn s(p: &Path) -> &str {
+            p.to_str().unwrap()
+        }
+        let (u, h) = (s(&uf), dir.join("home"));
+        let adm = [
+            (SERVER_URL_ENV, "http://127.0.0.1:9"),
+            (ADMIN_TOKEN_FILE_ENV, s(&hu)),
+        ];
+        assert_eq!(pick(&adm, "admin"), hu);
+        let base = [(SERVER_URL_FILE_ENV, u), ("AIRPORT_HOME", s(&h))];
+        assert_eq!(
+            (pick(&base, "admin"), pick(&base, "caller")),
+            (hu.clone(), hu)
+        );
+        let flt = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_FLIGHT", "owl-1"),
-            (TOKEN_FILE_ENV, fl.to_str().unwrap()),
-        ]);
-        let fc = ServerConfig::require_from_env(&fe).unwrap();
-        assert_eq!(tok(fc.caller_client(&fe, "sp1")), fl);
-
-        let se = env_of(&[
+            (TOKEN_FILE_ENV, s(&fl)),
+        ];
+        assert_eq!(pick(&flt, "caller"), fl);
+        let sp = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_SPACE", "sp1"),
-            (TOKEN_FILE_ENV, ct.to_str().unwrap()),
-        ]);
-        let sc = ServerConfig::require_from_env(&se).unwrap();
-        assert_eq!(tok(sc.caller_client(&se, "sp1")), ct);
-        assert_eq!(tok(sc.controller_client(&se, "sp1")), ct);
+            (TOKEN_FILE_ENV, s(&ct)),
+        ];
+        assert_eq!((pick(&sp, "caller"), pick(&sp, "ctrl")), (ct.clone(), ct));
 
-        let link = home.join("spaces/sp1/controller.token");
-        assert_eq!(tok(cfg.controller_client(&env, "sp1")), link);
+        let link = h.join("spaces/sp1/controller.token");
+        assert_eq!(pick(&base, "ctrl"), link);
         assert_eq!(fs::read_link(&link).unwrap(), mi);
-        assert_eq!(tok(cfg.controller_client(&env, "sp1")), link);
-        let _ = (srv.join(), fs::remove_dir_all(&dir));
+        assert_eq!(pick(&base, "ctrl"), link);
+
+        let req = srv.join().unwrap();
+        let lo = req.to_ascii_lowercase();
+        assert!(req.starts_with("POST /api/v1/tokens HTTP/1.1\r\n"));
+        assert!(lo.contains("\r\ncontent-type: application/json\r\n"));
+        let raw = req.split_once("\r\n\r\n").unwrap().1;
+        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"role":"controller","tower_id":"sp1","flight_id":null,"terminal_key":"controller:sp1"})
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -38,12 +38,19 @@ fn run_json(
     (out.code, serde_json::from_str(text).ok(), text.to_string())
 }
 
+fn decode<T: DeserializeOwned>(label: &str, body: serde_json::Value) -> Result<T, HerdrError> {
+    serde_json::from_value(body).map_err(|e| HerdrError {
+        message: format!("{label} failed: {e}"),
+        kind: None,
+    })
+}
+
 pub fn hc_json<T: DeserializeOwned>(
     runner: &dyn CommandRunner,
     args: &[&str],
 ) -> Result<T, HerdrError> {
     let (code, body, text) = run_json(runner, "hc", args);
-    let sub = args.first().copied().unwrap_or("");
+    let label = format!("hc {}", args.first().copied().unwrap_or(""));
     let err = body
         .as_ref()
         .and_then(|v| v.get("error"))
@@ -58,14 +65,11 @@ pub fn hc_json<T: DeserializeOwned>(
             .and_then(|v| v.as_str())
             .unwrap_or(&text);
         return Err(HerdrError {
-            message: format!("hc {sub} failed: {msg}"),
+            message: format!("{label} failed: {msg}"),
             kind,
         });
     }
-    serde_json::from_value(body.unwrap()).map_err(|e| HerdrError {
-        message: format!("hc {sub} failed: {e}"),
-        kind: None,
-    })
+    decode(&label, body.unwrap())
 }
 
 pub fn app_json<T: DeserializeOwned>(
@@ -74,24 +78,24 @@ pub fn app_json<T: DeserializeOwned>(
 ) -> Result<T, HerdrError> {
     let (code, body, text) = run_json(runner, "herdr-app", args);
     let name = if args.first() == Some(&"do") {
-        args.get(1).copied().unwrap_or("do")
+        args.get(1)
     } else {
-        args.first().copied().unwrap_or("")
-    };
+        args.first()
+    }
+    .copied()
+    .unwrap_or("");
+    let label = format!("herdr-app {name}");
     let err = body
         .as_ref()
         .and_then(|v| v.get("error"))
         .and_then(|v| v.as_str());
     if code != 0 || err.is_some() || body.is_none() {
         return Err(HerdrError {
-            message: format!("herdr-app {name} failed: {}", err.unwrap_or(&text)),
+            message: format!("{label} failed: {}", err.unwrap_or(&text)),
             kind: err.map(String::from),
         });
     }
-    serde_json::from_value(body.unwrap()).map_err(|e| HerdrError {
-        message: format!("herdr-app {name} failed: {e}"),
-        kind: None,
-    })
+    decode(&label, body.unwrap())
 }
 
 pub fn live_terminals(
@@ -166,10 +170,8 @@ mod tests {
             _ => out(1, "", "boom"),
         });
         let t1 = &live_terminals(&r).unwrap()["t1"];
-        assert_eq!(
-            (t1.state.as_str(), t1.status.as_deref()),
-            ("live", Some("busy"))
-        );
+        assert_eq!(t1.state, "live");
+        assert_eq!(t1.status.as_deref(), Some("busy"));
         let e = hc_json::<Value>(&r, &["kill", "t9"]).unwrap_err();
         assert_eq!(e.kind.as_deref(), Some("not_found"));
         assert_eq!(e.message, "hc kill failed: gone");
@@ -178,13 +180,17 @@ mod tests {
             ae.message,
             "herdr-app terminal.park failed: no Herdr window"
         );
-        let re = hc_json::<Value>(&r, &["get", "t1"]).unwrap_err();
-        assert_eq!(re.message, "hc get failed: boom");
-        let f_env = env_of(&[("AIRPORT_FLIGHT", "owl-1"), ("AIRPORT_SPACE", "sp9")]);
-        assert_eq!(space_of(&r, &f_env).unwrap(), "sp9");
-        let c_env = env_of(&[("HC_TERMINAL_ID", "t5")]);
-        assert_eq!(space_of(&r, &c_env).unwrap(), "sp1");
-        let ne = space_of(&r, &env_of(&[])).unwrap_err();
-        assert!(ne.message.starts_with("no tower here:"));
+        let ge = hc_json::<Value>(&r, &["get", "t1"]).unwrap_err();
+        assert_eq!(ge.message, "hc get failed: boom");
+        let f = env_of(&[("AIRPORT_FLIGHT", "owl-1"), ("AIRPORT_SPACE", "sp9")]);
+        assert_eq!(space_of(&r, &f).unwrap(), "sp9");
+        let c = env_of(&[("HC_TERMINAL_ID", "t5")]);
+        assert_eq!(space_of(&r, &c).unwrap(), "sp1");
+        assert!(
+            space_of(&r, &env_of(&[]))
+                .unwrap_err()
+                .message
+                .starts_with("no tower here:")
+        );
     }
 }
