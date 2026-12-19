@@ -1,5 +1,7 @@
 use super::*;
-use airport_protocol::{LabelColour, LabelName, Ticket, TicketUnderCount, TicketUpdateKind};
+use airport_protocol::{
+    LabelColour, LabelName, Ticket, TicketUnderCount, TicketUpdate, TicketUpdateKind,
+};
 
 #[rustfmt::skip]
 fn ticket(id: i64, state: TicketState, title: &str) -> Ticket {

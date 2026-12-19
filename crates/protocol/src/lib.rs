@@ -293,6 +293,47 @@ pub struct ScratchpadListResponse {
     pub more: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TokenRole {
+    Human,
+    Controller,
+    Pilot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MintTokenRequest {
+    pub role: TokenRole,
+    pub tower_id: Option<String>,
+    pub flight_id: Option<String>,
+    pub terminal_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MintTokenResponse {
+    pub token_id: String,
+    pub token_file: String,
+    pub role: TokenRole,
+    pub terminal_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReleaseAllTicketsRequest {
+    pub holder: String,
+    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 8000))]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ReleaseAllTicketsResponse {
+    pub tickets: Vec<Ticket>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

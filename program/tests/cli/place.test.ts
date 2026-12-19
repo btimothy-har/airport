@@ -16,7 +16,7 @@ afterEach(() => {
 });
 afterAll(cleanTempDirs);
 
-function startPlaceStandIn(older = false, controllerTower?: { id: string; placeKey: string; folder: string }) {
+function startPlaceStandIn(older: false | 404 | 405 = false, controllerTower?: { id: string; placeKey: string; folder: string }) {
 	const places = new Map<string, PlaceSettings>();
 	const srv = Bun.serve({
 		hostname: "127.0.0.1",
@@ -24,7 +24,8 @@ function startPlaceStandIn(older = false, controllerTower?: { id: string; placeK
 		async fetch(req) {
 			const url = new URL(req.url);
 			const auth = req.headers.get("authorization");
-			if (older) return new Response("not found", { status: 404 });
+			if (older === 404) return new Response("not found", { status: 404 });
+			if (older === 405 && req.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
 			if (controllerTower && url.pathname === `/api/v1/towers/${controllerTower.id}` && req.method === "GET") {
 				return Response.json({
 					id: controllerTower.id,
@@ -212,11 +213,18 @@ describe("airport place CLI", () => {
 		}
 
 		// Older server returning 404 on /api/v1/places reports SERVER_OLDER_MESSAGE.
-		const older = startPlaceStandIn(true);
+		const older = startPlaceStandIn(404);
 		const hOlder = harness(() => ({}));
 		hOlder.io.env = { ...hOlder.io.env, ...older.env };
 		expect(await main(["place", "list"], hOlder.io)).toBe(1);
 		expect(hOlder.err).toEqual([SERVER_OLDER_MESSAGE]);
+
+		// Older server returning 405 on /api/v1/places also reports SERVER_OLDER_MESSAGE.
+		const older405 = startPlaceStandIn(405);
+		const hOlder405 = harness(() => ({}));
+		hOlder405.io.env = { ...hOlder405.io.env, ...older405.env };
+		expect(await main(["place", "set", "--setup-command", "bin/setup"], hOlder405.io)).toBe(1);
+		expect(hOlder405.err).toEqual([SERVER_OLDER_MESSAGE]);
 	});
 
 	test("place show with no folder in a controller session defaults to the tower's own folder", async () => {
