@@ -25,7 +25,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
             "/api/v1/places",
-            get(list_places).put(put_place).delete(delete_place),
+            get(list_places)
+                .put(put_place)
+                .patch(patch_place)
+                .delete(delete_place),
         )
         .route("/api/v1/places/resolve", get(resolve_place))
 }

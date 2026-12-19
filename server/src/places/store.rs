@@ -1,4 +1,4 @@
-use crate::places::contract::{PlaceSettings, PutPlaceSettingsRequest};
+use crate::places::contract::{PatchPlaceSettingsRequest, PlaceSettings, PutPlaceSettingsRequest};
 use crate::store::{Store, StoreError, internal, now_ms};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
