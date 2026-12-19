@@ -226,6 +226,12 @@ pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String,
     let ssh_base = ctx
         .env
         .get("GIT_SSH_COMMAND")
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let cfg = git.run(&["config", "--get", "core.sshCommand"]);
+            let val = cfg.stdout.trim();
+            (cfg.code == 0 && !val.is_empty()).then(|| val.to_string())
+        })
         .unwrap_or_else(|| "ssh".into());
     let quiet = [("GIT_SSH_COMMAND", format!("{ssh_base} -o BatchMode=yes"))];
     if branch.is_empty() {
@@ -403,6 +409,9 @@ fn save_and_remove(
         line: format!("Its working copy stays at {}: {why}", copy.path.display()),
         kept: true,
     };
+    if !copy.path.join(".git").exists() {
+        return stays("it is not a git working copy".into());
+    }
     let inside = Git {
         ctx,
         dir: &copy.path,
@@ -438,7 +447,7 @@ fn save_and_remove(
     if let Err(why) = step(add_args) {
         return stays(why);
     }
-    let _ = fs::create_dir_all(patch_dir);
+    let _ = mkdir_0700(patch_dir);
     let base_name = copy
         .path
         .file_name()

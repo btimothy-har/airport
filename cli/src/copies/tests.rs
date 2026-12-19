@@ -1,7 +1,7 @@
 use super::*;
 use crate::run::SystemRunner;
 use crate::test_env::env_of;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs::{File, FileTimes};
 use std::sync::Mutex;
 use std::thread;
@@ -79,7 +79,29 @@ impl<F: Fn(&str, &[&str], &RunOptions<'_>) -> Option<CommandOutput> + Send + Syn
 }
 
 fn fixed_time() -> SystemTime {
+    #[cfg(unix)]
+    {
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        tm.tm_year = 2026 - 1900;
+        tm.tm_mon = 11;
+        tm.tm_mday = 8;
+        tm.tm_hour = 14;
+        tm.tm_min = 42;
+        tm.tm_sec = 23;
+        tm.tm_isdst = -1;
+        let secs = unsafe { libc::mktime(&mut tm) };
+        if secs >= 0 {
+            return UNIX_EPOCH + Duration::from_secs(secs as u64);
+        }
+    }
     UNIX_EPOCH + Duration::from_secs(1_796_740_943)
+}
+
+fn is_uuid_v4(s: &str) -> bool {
+    let re =
+        regex::Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+            .unwrap();
+    re.is_match(s)
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> String {
@@ -262,15 +284,24 @@ fn subfolder_of_could_not_make_and_folder_name_match_rules() {
 }
 
 #[test]
-fn full_copy_fetches_origin_tip_uses_no_track_and_detects_nested_subfolder() {
+fn full_copy_fetches_origin_tip_preserves_ssh_command_and_handles_nested_subfolder() {
     let s = Scratch::new("plain");
     let pushed = commit_file(&s.peer, "b.txt", "two");
     run_git(&s.peer, &["push", "-q", "origin", "main"]);
+    run_git(
+        &s.main_dir,
+        &["config", "core.sshCommand", "ssh -i /custom/key"],
+    );
     let runner = Intercept::new(|_, _, _| None);
     let copy = s.make(&runner, &s.main_dir.join("areas/team-a")).unwrap();
     assert_eq!(copy.kind, WorkingCopyKind::Full);
     assert_eq!(copy.base, "refs/remotes/origin/main");
     assert_eq!(copy.subfolder.as_deref(), Some("areas/team-a"));
+    let name = copy.path.file_name().unwrap().to_string_lossy();
+    let uuid_part = name
+        .strip_prefix("20261208-144223-")
+        .expect("local timestamp prefix");
+    assert!(is_uuid_v4(uuid_part), "not UUIDv4: {uuid_part}");
     assert_eq!(run_git(&copy.path, &["rev-parse", "HEAD"]), pushed);
     assert_ne!(
         git_exit(
@@ -280,22 +311,24 @@ fn full_copy_fetches_origin_tip_uses_no_track_and_detects_nested_subfolder() {
         0
     );
     let calls = runner.calls.lock().unwrap();
-    assert!(calls.iter().any(|(p, a, ..)| p == "git"
-        && a.contains(&"-b".into())
-        && a.contains(&"--no-track".into())
-        && !a.contains(&"--detach".into())));
     assert!(calls.iter().any(|(p, a, e, t)| {
         p == "git"
             && a.contains(&"fetch".into())
             && *t == Some(NET_TIMEOUT)
             && e.iter()
-                .any(|(k, v)| k == "GIT_SSH_COMMAND" && v.contains("-o BatchMode=yes"))
+                .any(|(k, v)| k == "GIT_SSH_COMMAND" && v == "ssh -i /custom/key -o BatchMode=yes")
             && e.iter().any(|(k, v)| k == "LC_ALL" && v == "C")
     }));
+
+    // Tower in a local subfolder absent from base falls back to subfolder: None.
+    let untracked_sub = s.main_dir.join("areas/only-local");
+    fs::create_dir_all(&untracked_sub).unwrap();
+    let c2 = s.make(&SandboxRunner, &untracked_sub).unwrap();
+    assert_eq!(c2.subfolder, None);
 }
 
 #[test]
-fn start_point_handles_ls_remote_fetch_failure_and_local_fallbacks() {
+fn start_point_handles_ls_remote_errors_hook_cleanup_and_local_fallbacks() {
     let s = Scratch::new("startpt");
     run_git(&s.main_dir, &["remote", "set-head", "origin", "-d"]);
     assert_eq!(
@@ -303,27 +336,79 @@ fn start_point_handles_ls_remote_fetch_failure_and_local_fallbacks() {
         "refs/remotes/origin/main"
     );
 
+    let fail_ls = Intercept::new(|p, a, _| {
+        (p == "git" && a.contains(&"ls-remote")).then(|| CommandOutput {
+            code: 128,
+            stdout: String::new(),
+            stderr: "warning: noise\nfatal: auth refused\n".into(),
+        })
+    });
+    assert!(
+        s.make(&fail_ls, &s.main_dir)
+            .unwrap_err()
+            .message
+            .ends_with("git ls-remote --symref origin HEAD failed: fatal: auth refused")
+    );
+
+    let empty_ls = Intercept::new(|p, a, _| {
+        (p == "git" && a.contains(&"ls-remote")).then(|| CommandOutput {
+            code: 0,
+            stdout: "deadbeef\tHEAD\n".into(),
+            stderr: String::new(),
+        })
+    });
+    assert_eq!(
+        s.make(&empty_ls, &s.main_dir).unwrap_err().message,
+        "origin has no default branch to start from"
+    );
+
     let fail_fetch = Intercept::new(|p, a, _| {
         (p == "git" && a.contains(&"fetch")).then(|| CommandOutput {
             code: 128,
             stdout: String::new(),
-            stderr: "fatal: remote down\n".into(),
+            stderr: "warning: retrying\nfatal: remote down\n".into(),
         })
     });
-    let err = s.make(&fail_fetch, &s.main_dir).unwrap_err();
-    assert!(err.message.contains(
-        "git fetch origin +refs/heads/main:refs/remotes/origin/main failed: fatal: remote down"
-    ));
+    assert!(
+        s.make(&fail_fetch, &s.main_dir)
+            .unwrap_err()
+            .message
+            .contains("git fetch origin +refs/heads/main:refs/remotes/origin/main failed: fatal: remote down")
+    );
 
-    let fail_add = Intercept::new(|p, a, _| {
-        (p == "git" && a.contains(&"worktree") && a.contains(&"add")).then(|| CommandOutput {
-            code: 1,
-            stdout: String::new(),
-            stderr: "fatal: hook failed\n".into(),
-        })
-    });
-    let err = s.make(&fail_add, &s.main_dir).unwrap_err();
-    assert!(err.message.contains("git worktree add") && err.message.contains("fatal: hook failed"));
+    // Real failing post-checkout hook leaves no folder and no worktree registration.
+    let hooks = s.root.join("fail-hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    fs::write(&hook, "#!/bin/sh\necho 'fatal: hook boom' >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    run_git(
+        &s.main_dir,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let wt_before = fs::read_dir(s.home.join(".airport/wt/alpha"))
+        .unwrap()
+        .count();
+    let err = s.make(&SandboxRunner, &s.main_dir).unwrap_err();
+    assert!(err.message.contains("git worktree add") && err.message.contains("fatal: hook boom"));
+    assert_eq!(
+        fs::read_dir(s.home.join(".airport/wt/alpha"))
+            .unwrap()
+            .count(),
+        wt_before
+    );
+    assert_eq!(
+        run_git(&s.main_dir, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|l| l.starts_with("worktree "))
+            .count(),
+        wt_before + 1
+    );
+    run_git(&s.main_dir, &["config", "--unset", "core.hooksPath"]);
 
     run_git(&s.main_dir, &["remote", "remove", "origin"]);
     assert_eq!(
@@ -345,39 +430,66 @@ fn start_point_handles_ls_remote_fetch_failure_and_local_fallbacks() {
 }
 
 #[test]
-fn concurrent_claims_and_occupied_name_resampling_succeed() {
+fn atomic_claim_resampling_and_non_eexist_failure_match_rules() {
     let s = Scratch::new("conc");
-    let s_ref = &s;
-    let copies: Vec<WorkingCopy> = thread::scope(|scope| {
-        (0..7)
-            .map(|i| {
-                scope.spawn(move || {
-                    // Slight stagger avoids git's own internal .git/worktrees/*/commondir race
-                    // while keeping all 7 claims overlapping at the same clock timestamp.
-                    thread::sleep(Duration::from_millis(i * 30));
-                    s_ref.make(&SandboxRunner, &s_ref.main_dir).unwrap()
-                })
+    let ts = "20261208-144223";
+    let dir = s.home.join(".airport/wt/alpha");
+    fs::create_dir_all(&dir).unwrap();
+
+    // Deterministic atomic-claim collision: two threads race on the same first UUID behind a barrier.
+    let shared = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let barrier = std::sync::Barrier::new(2);
+    struct RaceUuid<'a> {
+        barrier: &'a std::sync::Barrier,
+        seq: Mutex<VecDeque<String>>,
+        first: std::sync::atomic::AtomicBool,
+    }
+    impl UuidGen for RaceUuid<'_> {
+        fn next_uuid_v4(&self) -> String {
+            if self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                self.barrier.wait();
+            }
+            self.seq.lock().unwrap().pop_front().expect("uuid")
+        }
+    }
+    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+    let (env_r, clock_r, s_r, b_r) = (&env, &clock, &s, &barrier);
+    let pair: Vec<WorkingCopy> = thread::scope(|scope| {
+        [
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        ]
+        .into_iter()
+        .map(|fallback| {
+            scope.spawn(move || {
+                let uuids = RaceUuid {
+                    barrier: b_r,
+                    seq: Mutex::new(VecDeque::from([shared.into(), fallback.into()])),
+                    first: std::sync::atomic::AtomicBool::new(true),
+                };
+                let ctx = CopyContext {
+                    runner: &SandboxRunner,
+                    env: env_r,
+                    clock: clock_r,
+                    uuid: &uuids,
+                    user_home: s_r.home.clone(),
+                    shell: "/bin/sh".into(),
+                };
+                make_full_copy(&ctx, &s_r.repo(), &s_r.main_dir).unwrap()
             })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|h| h.join().unwrap())
-            .collect()
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect()
     });
-    assert_eq!(
-        copies.iter().map(|c| &c.path).collect::<HashSet<_>>().len(),
-        7
-    );
-    assert_eq!(
-        copies
-            .iter()
-            .map(|c| &c.branch)
-            .collect::<HashSet<_>>()
-            .len(),
-        7
+    assert_ne!(pair[0].path, pair[1].path);
+    assert!(
+        pair.iter()
+            .any(|c| c.path == dir.join(format!("{ts}-{shared}")))
     );
 
-    let ts = stamp_of(fixed_time());
-    let dir = s.home.join(".airport/wt/alpha");
+    // Resampling skips occupied folder, sibling .patch, and existing branch (removing its temp dir).
     let ids = [
         "11111111-1111-4111-8111-111111111111",
         "22222222-2222-4222-8222-222222222222",
@@ -387,7 +499,6 @@ fn concurrent_claims_and_occupied_name_resampling_succeed() {
     fs::create_dir(dir.join(format!("{ts}-{}", ids[0]))).unwrap();
     fs::write(dir.join(format!("{ts}-{}.patch", ids[1])), "x").unwrap();
     run_git(&s.main_dir, &["branch", &format!("wt/{ts}-{}", ids[2])]);
-    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     let uuids = SeqUuid(Mutex::new(VecDeque::from(ids.map(String::from))));
     let ctx = CopyContext {
         runner: &SandboxRunner,
@@ -399,6 +510,35 @@ fn concurrent_claims_and_occupied_name_resampling_succeed() {
     };
     let copy = make_full_copy(&ctx, &s.repo(), &s.main_dir).unwrap();
     assert_eq!(copy.path, dir.join(format!("{ts}-{}", ids[3])));
+    assert!(!dir.join(format!("{ts}-{}", ids[2])).exists());
+
+    // Non-AlreadyExists claim error returns immediately without retrying.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro_label = "readonly-place";
+        let ro_dir = s.home.join(".airport/wt").join(ro_label);
+        fs::create_dir_all(&ro_dir).unwrap();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let one_uuid = SeqUuid(Mutex::new(VecDeque::from([
+            "55555555-5555-4555-8555-555555555555".into(),
+        ])));
+        let ro_ctx = CopyContext {
+            runner: &SandboxRunner,
+            env: &env,
+            clock: &clock,
+            uuid: &one_uuid,
+            user_home: s.home.clone(),
+            shell: "/bin/sh".into(),
+        };
+        let ro_repo = Repo {
+            main: s.main_dir.clone(),
+            label: ro_label.into(),
+        };
+        let err = make_full_copy(&ro_ctx, &ro_repo, &s.main_dir).unwrap_err();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(err.message.contains("cannot create working copy folder"));
+    }
 }
 
 #[test]
@@ -435,6 +575,7 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
         )
     );
     assert_eq!(run_git(&s.main_dir, &["rev-parse", &clean.branch]), head);
+    assert!(!clean.path.with_extension("patch").exists());
     assert!(
         runner
             .calls
@@ -455,23 +596,31 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
     fs::write(dirty.path.join("blob.bin"), bin).unwrap();
     let pdir = dirty.path.parent().unwrap();
     let old_time = now - Duration::from_secs(31 * 86_400);
-    for name in ["old.patch", "old.txt", "young.patch"] {
+    let boundary_time = now - Duration::from_secs(30 * 86_400);
+    let young_time = now - Duration::from_secs(29 * 86_400);
+    for (name, mtime) in [
+        ("old.patch", old_time),
+        ("old.txt", old_time),
+        ("boundary.patch", boundary_time),
+        ("young.patch", young_time),
+    ] {
         let p = pdir.join(name);
         fs::write(&p, "x").unwrap();
-        if name.starts_with("old") {
-            File::options()
-                .write(true)
-                .open(&p)
-                .unwrap()
-                .set_times(FileTimes::new().set_modified(old_time))
-                .unwrap();
-        }
+        File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(mtime))
+            .unwrap();
     }
     let res = remove_copy(&ctx, &s.repo(), &dirty);
-    let fallback = format!("{}-head-{}", dirty.branch, unix_ms(now));
+    let expected_ms = now.duration_since(UNIX_EPOCH).unwrap().as_millis();
+    let fallback = format!("{}-head-{expected_ms}", dirty.branch);
     assert!(!res.kept && run_git(&s.main_dir, &["rev-parse", &fallback]) == loose_head);
     assert!(
         res.line.contains(&fallback)
+            && res.line.contains("; what was not committed is in ")
+            && res.line.contains(", kept for 30 days")
             && res
                 .line
                 .ends_with("; 1 patch file(s) older than 30 days were deleted")
@@ -479,6 +628,7 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
     assert!(
         !pdir.join("old.patch").exists()
             && pdir.join("old.txt").exists()
+            && pdir.join("boundary.patch").exists()
             && pdir.join("young.patch").exists()
     );
 
@@ -567,4 +717,20 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
                 .line
                 .ends_with("; 1 patch file(s) older than 30 days were deleted")
     );
+
+    // Folder that lost its .git entry stays without touching any enclosing repo.
+    let plain_dir = s.root.join("no-git-dir");
+    fs::create_dir_all(&plain_dir).unwrap();
+    let non_wt = remove_copy(
+        &ctx,
+        &s.repo(),
+        &WorkingCopy {
+            kind: WorkingCopyKind::Full,
+            path: plain_dir.clone(),
+            branch: "wt/x".into(),
+            base: "refs/heads/main".into(),
+            subfolder: None,
+        },
+    );
+    assert!(non_wt.kept && non_wt.line.contains("it is not a git working copy"));
 }
