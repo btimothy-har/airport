@@ -2,7 +2,7 @@ use super::*;
 use crate::test_env::env_of;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
@@ -58,6 +58,9 @@ fn sha(s: &str) -> String {
 }
 fn yours(to: &str) -> String {
     format!("extras: {to} is yours: left as it is, the airport's copy is not laid")
+}
+fn changed(to: &str) -> String {
+    format!("extras: {to} was changed by you: left as it is, and no longer the airport's")
 }
 fn read(root: &Path, rel: &str) -> String {
     fs::read_to_string(root.join(rel)).unwrap()
@@ -249,6 +252,64 @@ fn duplicate_target_across_units_is_refused() {
 }
 
 #[test]
+fn source_update_refreshes_owned_leaves_edited_and_relays_deleted() {
+    let (_s, src, agent) = scratch_agent("refresh", FIXTURE);
+    lay_extras(&src, &agent);
+    put(
+        &src,
+        &[
+            ("extras/b/rules/r.md", "R2"),
+            ("extras/b/agents/g.md", "G2"),
+        ],
+    );
+    put(&agent, &[("agents/g.md", "MINE")]);
+    fs::remove_file(agent.join("commands/c.md")).unwrap();
+    age_files(&agent);
+    let before = snapshot(&agent);
+    let want = vec![changed("agents/g.md"), laid_line(&agent, 1, 1, 0)];
+    assert_eq!(lay_extras(&src, &agent), want);
+    let after = snapshot(&agent);
+    assert_eq!(read(&agent, "rules/r.md"), "R2");
+    assert_eq!(read(&agent, "commands/c.md"), "C1");
+    for f in [
+        "WATCHDOG.yml",
+        "agents/g.md",
+        "skills/s/SKILL.md",
+        "skills/s/refs/x.md",
+    ] {
+        assert_eq!(after[f], before[f], "{f}");
+    }
+    let kept = [
+        ("WATCHDOG.yml", "W1"),
+        ("commands/c.md", "C1"),
+        ("rules/r.md", "R2"),
+        ("skills/s/SKILL.md", "S1"),
+        ("skills/s/refs/x.md", "X1"),
+    ];
+    assert_eq!(manifest_of(&agent), manifest_for(&kept, &[]));
+    assert_eq!(lay_extras(&src, &agent), vec![yours("agents/g.md")]);
+}
+
+#[test]
+fn dropped_source_unit_removes_only_unchanged_owned_files() {
+    let (_s, src, agent) = scratch_agent("drop", FIXTURE);
+    lay_extras(&src, &agent);
+    fs::remove_dir_all(src.join("extras/b")).unwrap();
+    put(&agent, &[("rules/r.md", "MINE")]);
+    fs::remove_file(agent.join("agents/g.md")).unwrap();
+    let want = vec![changed("rules/r.md"), laid_line(&agent, 0, 0, 1)];
+    assert_eq!(lay_extras(&src, &agent), want);
+    assert_eq!(read(&agent, "rules/r.md"), "MINE");
+    assert_eq!(fs::read_dir(agent.join("commands")).unwrap().count(), 0);
+    let kept = [
+        ("WATCHDOG.yml", "W1"),
+        ("skills/s/SKILL.md", "S1"),
+        ("skills/s/refs/x.md", "X1"),
+    ];
+    assert_eq!(manifest_of(&agent), manifest_for(&kept, &[]));
+}
+
+#[test]
 fn preexisting_user_file_is_left_untouched_and_unrecorded() {
     for t in [
         "rules/r.md",
@@ -264,6 +325,44 @@ fn preexisting_user_file_is_left_untouched_and_unrecorded() {
         assert_eq!(read(&agent, t), "MINE");
         assert_eq!(manifest_of(&agent), manifest_for(LAID, &[t]));
     }
+}
+
+#[test]
+fn non_extras_keys_in_manifest_are_ignored_untouched_and_dropped() {
+    let (s, src, agent) = scratch_agent("ignored", FIXTURE);
+    let locals = [
+        ("notes.txt", "N"),
+        ("rules/sub/x.md", "M"),
+        ("skills/x.md", "D"),
+    ];
+    put(&s.0, &[("outside", "X")]);
+    put(&agent, &locals);
+    let mf = agent.join(EXTRAS_MANIFEST);
+    let bad = [
+        ("../outside", "X"),
+        ("notes.txt", "N"),
+        ("rules/sub/x.md", "M"),
+        ("skills/../../outside", "X"),
+        ("skills/./x.md", "D"),
+    ];
+    let map: serde_json::Map<String, Value> = bad
+        .iter()
+        .map(|(k, v)| ((*k).into(), json!([sha(v)])))
+        .collect();
+    fs::write(&mf, json!({ "version": 1, "files": map }).to_string()).unwrap();
+
+    let p = mf.display();
+    let mut want: Vec<String> = bad
+        .iter()
+        .map(|(k, _)| format!("extras: ignored {k} in {p}: it is not an extras file"))
+        .collect();
+    want.push(laid_line(&agent, 6, 0, 0));
+    assert_eq!(lay_extras(&src, &agent), want);
+    assert_eq!(read(&s.0, "outside"), "X");
+    for (k, v) in locals {
+        assert_eq!(read(&agent, k), v);
+    }
+    assert_eq!(manifest_of(&agent), manifest_for(LAID, &[]));
 }
 
 #[test]
@@ -314,35 +413,63 @@ fn damaged_or_invalid_manifest_and_empty_source_stop_without_changes() {
 #[test]
 fn symlinks_at_target_or_ancestor_are_treated_as_persons() {
     let places = [
-        ("rules/r.md", "rules/r.md", ""),
-        ("rules/r.md", "rules", "r.md"),
-        ("skills/s/SKILL.md", "skills/s", "SKILL.md"),
-        ("skills/s/refs/x.md", "skills/s/refs", "x.md"),
+        ("rules/r.md", "extras/b/rules/r.md", "rules/r.md", ""),
+        ("rules/r.md", "extras/b/rules/r.md", "rules", "r.md"),
+        (
+            "skills/s/SKILL.md",
+            "extras/a/skills/s/SKILL.md",
+            "skills/s",
+            "SKILL.md",
+        ),
+        (
+            "skills/s/refs/x.md",
+            "extras/a/skills/s/refs/x.md",
+            "skills/s/refs",
+            "x.md",
+        ),
     ];
-    for (target, link_at, inside) in places {
-        let (s, src, agent) =
-            scratch_agent(&format!("sym-lay-{}", link_at.replace('/', "_")), FIXTURE);
-        let out = s.0.join("outside");
-        fs::create_dir_all(&out).unwrap();
-        let link_path = agent.join(link_at);
-        fs::create_dir_all(link_path.parent().unwrap()).unwrap();
-        let dest = if inside.is_empty() {
-            out.join("file")
-        } else {
-            out.clone()
-        };
-        symlink(dest, &link_path).unwrap();
-        age_files(&out);
-        let behind = snapshot(&out);
-        let notes = lay_extras(&src, &agent);
-        assert!(notes.contains(&yours(target)), "lay {link_at}: {notes:?}");
-        assert_eq!(snapshot(&out), behind);
-        assert!(
-            fs::symlink_metadata(&link_path)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
+    for (target, from, link_at, inside) in places {
+        for op in ["lay", "refresh", "remove"] {
+            let files: Vec<_> = FIXTURE
+                .iter()
+                .copied()
+                .filter(|(f, _)| op != "remove" || *f != from)
+                .collect();
+            let (s, src, agent) =
+                scratch_agent(&format!("sym-{op}-{}", link_at.replace('/', "_")), &files);
+            let out = s.0.join("outside");
+            fs::create_dir_all(&out).unwrap();
+            let inner = if inside.is_empty() { "file" } else { inside };
+            if op != "lay" {
+                put(&out, &[(inner, "THEIRS")]);
+                let mf = json!({ "version": 1, "files": { target: [sha("THEIRS")] } });
+                put(&agent, &[(EXTRAS_MANIFEST, &mf.to_string())]);
+            }
+            let link_path = agent.join(link_at);
+            fs::create_dir_all(link_path.parent().unwrap()).unwrap();
+            let dest = if inside.is_empty() {
+                out.join("file")
+            } else {
+                out.clone()
+            };
+            symlink(dest, &link_path).unwrap();
+            age_files(&out);
+            let behind = snapshot(&out);
+            let notes = lay_extras(&src, &agent);
+            let want = if op == "lay" {
+                yours(target)
+            } else {
+                changed(target)
+            };
+            assert!(notes.contains(&want), "{op} {link_at}: {notes:?}");
+            assert_eq!(snapshot(&out), behind);
+            assert!(
+                fs::symlink_metadata(&link_path)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
     }
 }
 
@@ -385,4 +512,77 @@ fn lock_contention_waits_with_clock_releases_on_retry_and_takes_over_stale() {
             .join(format!("{EXTRAS_LOCK}.{}.stale", std::process::id()))
             .exists()
     );
+}
+
+#[test]
+fn agent_file_error_failed_refresh_and_replace_cleanup() {
+    let (_s, src, agent) = scratch_agent("agent-file", FIXTURE);
+    fs::write(&agent, "x").unwrap();
+    let notes = lay_extras(&src, &agent);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].starts_with(&format!("extras: could not use {}:", agent.display())));
+    assert!(notes[0].ends_with(": extras were not laid"));
+
+    let (_s, src, agent) = scratch_agent("refresh-fail", FIXTURE);
+    lay_extras(&src, &agent);
+    put(&src, &[("extras/b/rules/r.md", "R2")]);
+    let obstacle = agent.join(format!("rules/r.md.new-{}", std::process::id()));
+    fs::create_dir(&obstacle).unwrap();
+    let notes = lay_extras(&src, &agent);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].starts_with("extras: could not lay rules/r.md: "));
+    assert_eq!(read(&agent, "rules/r.md"), "R1");
+    let mf = || manifest_of(&agent)["files"]["rules/r.md"].clone();
+    assert_eq!(mf(), json!([sha("R1"), sha("R2")]));
+    fs::remove_dir(&obstacle).unwrap();
+    assert_eq!(lay_extras(&src, &agent), vec![laid_line(&agent, 0, 1, 0)]);
+    assert_eq!(read(&agent, "rules/r.md"), "R2");
+    assert_eq!(mf(), json!([sha("R2")]));
+
+    let s = Scratch::new("replace-fail");
+    let dir = s.0.join("target-is-dir");
+    fs::create_dir(&dir).unwrap();
+    assert!(replace(&dir, b"hello").is_err());
+    assert!(
+        !s.0.join(format!("target-is-dir.new-{}", std::process::id()))
+            .exists()
+    );
+}
+
+#[test]
+fn manifest_is_written_before_lay_and_refresh_work_runs() {
+    let pairs = [
+        ("extras/w/WATCHDOG.yml", "W1"),
+        ("extras/b/rules/r.md", "R1"),
+    ];
+    let (_s, src, agent) = scratch_agent("manifest-first", &pairs);
+    let mf_block = agent.join(format!("{EXTRAS_MANIFEST}.new-{}", std::process::id()));
+    let mf = || manifest_of(&agent)["files"]["WATCHDOG.yml"].clone();
+    let run_blocked = || {
+        fs::create_dir_all(&mf_block).unwrap();
+        let notes = lay_extras(&src, &agent);
+        fs::remove_dir(&mf_block).unwrap();
+        assert!(notes.iter().any(|n| n.contains("could not use")));
+    };
+
+    // Block manifest write before first lay: WATCHDOG.yml must not be created.
+    run_blocked();
+    assert!(!agent.join("WATCHDOG.yml").exists());
+
+    // Abort run on the second target before final write_manifest: WATCHDOG.yml is recorded.
+    let rules_dir = agent.join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    let chmod = |m| fs::set_permissions(&rules_dir, fs::Permissions::from_mode(m)).unwrap();
+    chmod(0o000);
+    let notes = lay_extras(&src, &agent);
+    chmod(0o755);
+    assert!(notes.iter().any(|n| n.contains("could not use")));
+    assert_eq!(read(&agent, "WATCHDOG.yml"), "W1");
+    assert_eq!(mf(), json!([sha("W1")]));
+
+    // Block manifest write before refresh: WATCHDOG.yml must keep W1 (not overwritten with W2).
+    put(&src, &[("extras/w/WATCHDOG.yml", "W2")]);
+    run_blocked();
+    assert_eq!(read(&agent, "WATCHDOG.yml"), "W1");
+    assert_eq!(mf(), json!([sha("W1")]));
 }
