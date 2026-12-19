@@ -308,22 +308,29 @@ fn revoke_controller_token_falls_back_to_cas_on_404_and_removes_token_link() {
     ];
     assert_eq!(*http.calls.borrow(), expected);
     assert!(!link.exists());
+
+    for bad_id in ["remote/sp1", "/tmp/evil"] {
+        let bad_http = FakeHttp::new(&[raw(204, "")]);
+        let err = revoke_controller_token(&bad_http.client(), &home, bad_id, "tok2").unwrap_err();
+        assert_eq!(err.message, format!("not a local workspace id: {bad_id}"));
+    }
     let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
 fn read_live_terminals_fails_closed_and_run_tower_enforces_guards() {
-    struct Fail;
-    impl CommandRunner for Fail {
+    struct ScriptedRunner(i32, &'static str);
+    impl CommandRunner for ScriptedRunner {
         fn run(&self, _: &str, _: &[&str], _: RunOptions<'_>) -> CommandOutput {
             CommandOutput {
-                code: 1,
-                stdout: String::new(),
-                stderr: "no hc".into(),
+                code: self.0,
+                stdout: self.1.into(),
+                stderr: String::new(),
             }
         }
     }
-    assert!(read_live_terminals(&Fail).is_none());
+    assert!(read_live_terminals(&ScriptedRunner(1, "")).is_none());
+    assert!(read_live_terminals(&ScriptedRunner(0, "{}")).is_none());
 
     type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a str);
     let plain =

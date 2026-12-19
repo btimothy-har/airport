@@ -1,13 +1,13 @@
 //! Folder claims, stale-claim release, and `airport tower release [<folder>]`,
 //! matching `program/tower/folder-claim.ts` and the folder-claim slice of `program/server-store.ts`.
 
-use crate::auth::airport_home;
+use crate::auth::{airport_home, is_local_space_id};
 use crate::guards;
 use crate::herdr::{self, TerminalInfo};
 use crate::http::{
     ClientError, HttpClient, ServerConfig, Transport, encode_segment, parse_error_response,
 };
-use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key};
+use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
 use crate::run::CommandRunner;
 use crate::tower::types::AppSpace;
 use crate::{AirportError, Clock, Env};
@@ -205,6 +205,11 @@ pub fn revoke_controller_token<T: Transport, C: Clock>(
         Err(err) if err.status == 404 => release_folder_claim(admin, space, Some(token_id))?,
         Err(err) => return Err(FolderClaimError::from(err)),
     }
+    if !is_local_space_id(space) {
+        return Err(FolderClaimError::other(format!(
+            "not a local workspace id: {space}"
+        )));
+    }
     let link = home.join("spaces").join(space).join("controller.token");
     if let Err(err) = fs::remove_file(&link)
         && err.kind() != io::ErrorKind::NotFound
@@ -255,10 +260,11 @@ fn resolve_folder_arg(
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(|e| AirportError::new(e.to_string()))?,
     };
-    Ok(match folder_arg {
+    let joined = match folder_arg {
         Some(arg) => base.join(arg),
         None => base,
-    })
+    };
+    Ok(lexical_abs(&joined))
 }
 
 pub fn release_folder_by_hand(
