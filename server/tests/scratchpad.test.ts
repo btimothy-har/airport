@@ -812,7 +812,6 @@ describe("scratchpad HTTP API", () => {
 		// Stop the first server and start a fresh server on the same home directory.
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
-		procs.pop();
 
 		const restarted = await startServer(home);
 		await seedTower(restarted.url, home, restarted.human, "t-new", "/work/place-a");

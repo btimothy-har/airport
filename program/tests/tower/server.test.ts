@@ -103,7 +103,7 @@ describe("program/tower server mode", () => {
 		const sp2Token = path.join(paths(f.state, "sp2").dir, "controller.token");
 		const ctrl2 = createClient({ baseUrl: srv.url, tokenFile: sp2Token });
 		const pad = await ctrl2.scratchpad.list("sp2");
-		expect(pad.entries.map(e => e.text)).toEqual(["keep this note across workspace ids"]);
+		expect(pad.entries.map(e => [e.text, e.tower_id])).toEqual([["keep this note across workspace ids", "sp2"]]);
 	});
 
 	test("takeUpEarlier in server mode does not take up an unlisted earlier tower from a sibling nested folder of the same git repository", async () => {
@@ -120,6 +120,8 @@ describe("program/tower server mode", () => {
 		const spAToken = path.join(paths(f.state, "sp-a").dir, "controller.token");
 		const ctrlA = createClient({ baseUrl: srv.url, tokenFile: spAToken });
 		await ctrlA.scratchpad.create("sp-a", { text: "note from package a", standing_rule: false });
+		fs.mkdirSync(paths(f.state, "sp-a").ompSessions, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp-a").ompSessions, "session.jsonl"), "{}\n");
 
 		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
 		showSpace(f, "sp-b", pkgB);
@@ -133,6 +135,7 @@ describe("program/tower server mode", () => {
 		const padB = await createClient({ baseUrl: srv.url, tokenFile: spBToken }).scratchpad.list("sp-b");
 		expect(padB.entries).toEqual([]);
 		expect((await ctrlA.scratchpad.list("sp-a")).entries.map(e => e.text)).toEqual(["note from package a"]);
+		expect(fs.existsSync(path.join(paths(f.state, "sp-a").ompSessions, "session.jsonl"))).toBe(true);
 	});
 
 	test("sessionsOnOldFiles and tick operate against server towers without local store.json or airport.db", async () => {
@@ -205,7 +208,7 @@ describe("program/tower server mode", () => {
 		).toThrow("AIRPORT_SERVER_HOME");
 	});
 
-	test("take-up stays retriable while taken-from exists, folder-shared scratchpad works without minting an earlier controller token, and clears taken-from on final 403 or 409 refusal", async () => {
+	test("take-up stays retriable while taken-from exists, folder-shared scratchpad needs no take-up of an empty tower, and clears taken-from on final 403 or 409 refusal", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const ctx = serverCtx(f.ctx, srv);
@@ -226,10 +229,10 @@ describe("program/tower server mode", () => {
 		const oldMinted = await admin.http.mintToken({ role: "controller", tower_id: "sp-old", flight_id: null, terminal_key: "controller:sp-old" });
 		await createClient({ baseUrl: srv.url, tokenFile: oldMinted.token_file }).scratchpad.create("sp-old", { text: "Carry this note forward", standing_rule: false });
 
-		// Open a new workspace on the same folder: sp-new sees sp-old's scratchpad via folder ownership without minting sp-old/controller.token.
+		// Open a new workspace on the same folder: sp-old has no conversation so it is not taken up, yet sp-new sees sp-old's scratchpad via folder ownership.
 		showSpace(f, "sp-new", f.repo);
 		await giveTower(ctx, false);
-		expect(fs.existsSync(path.join(paths(f.state, "sp-old").dir, "controller.token"))).toBe(false);
+		expect((await admin.agents.getTower("sp-new")).taken_from).toBeNull();
 		const spNewToken = path.join(paths(f.state, "sp-new").dir, "controller.token");
 		const ctrlNew = createClient({ baseUrl: srv.url, tokenFile: spNewToken });
 		expect((await ctrlNew.scratchpad.list("sp-new", { all: true })).entries.map(e => e.text)).toContain("Carry this note forward");
@@ -265,7 +268,7 @@ describe("program/tower server mode", () => {
 		expect(res3.errors).toEqual([]);
 		expect(fs.existsSync(marker3)).toBe(false);
 		const dst3Token = path.join(paths(f3.state, "sp-dst3").dir, "controller.token");
-		expect((await createClient({ baseUrl: srv.url, tokenFile: dst3Token }).scratchpad.list("sp-dst3", { all: true })).entries.map(e => e.text)).toContain("Deferred retry note");
+		expect((await createClient({ baseUrl: srv.url, tokenFile: dst3Token }).scratchpad.list("sp-dst3", { all: true })).entries.map(e => [e.text, e.tower_id])).toContainEqual(["Deferred retry note", "sp-dst3"]);
 
 		// Final 403 refusal (sp-src3 was already taken up by sp-dst3): reports once and removes taken-from so the next tick succeeds.
 		const forbiddenMarker = path.join(paths(f.state, "sp-new").dir, "taken-from");
