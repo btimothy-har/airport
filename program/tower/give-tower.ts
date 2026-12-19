@@ -2,7 +2,6 @@ import * as path from "node:path";
 import { plainPlaceText } from "../../core/host/places.ts";
 import { type Context, type Live, appJson, folderPlaceKey, real } from "../../core/host/run.ts";
 import { AirportError } from "../../core/store/store.ts";
-import { serverPlaceKey } from "../server-store.ts";
 import { openProgramStore } from "../store.ts";
 import { controllerFolder } from "./controller-command.ts";
 import { ensureFolderAvailable, readLiveTerminals } from "./folder-claim.ts";
@@ -39,10 +38,6 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 			const listed = new Set(spaces.map(candidate => candidate.id));
 			const earlier = known.get(space.id)?.tower ? undefined : await earlierTowerOf(ctx, space, known, listed);
 			const existingTower = known.get(space.id)?.tower;
-			if (store.mode === "server") {
-				const placeKey = existingTower ? serverPlaceKey(existingTower) : folderPlaceKey(space.folder);
-				await ensureFolderAvailable(store, placeKey, space.id, spaces, known, getLive, earlier);
-			}
 			// A folder with neither git (with a main checkout) nor an entry in the places file is plain omp: it gets no tower, unless it had one.
 			if (!existingTower && !earlier) {
 				const place = await controllerFolder(ctx, space);
