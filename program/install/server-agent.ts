@@ -15,6 +15,7 @@ export const AGENT_LAUNCHCTL_ENV = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const BOOTOUT_WAIT_ATTEMPTS = 20;
 const BOOTOUT_WAIT_MS = 100;
+const HEALTH_PROBE_MS = 2_000;
 
 type ServerAgentAction = "on" | "off" | "restart" | "status";
 
@@ -150,8 +151,12 @@ export async function serverAgent(
 
 	if (action === "restart") {
 		const printed = await opts.run([launchctl, "print", service]);
-		if (printed.code !== 0) {
+		if (printed.code === 3 || printed.code === 113) {
 			throw new AirportError(`airport server-agent: ${label} is not loaded: run \`airport server-agent on\` to start it`);
+		}
+		if (printed.code !== 0) {
+			const detail = (printed.stderr || printed.stdout).trim();
+			throw new AirportError(`airport server-agent: launchctl print failed: ${detail || `exit ${printed.code}`}`);
 		}
 		const out = await opts.run([launchctl, "kickstart", "-k", service]);
 		if (out.code !== 0) {
@@ -170,11 +175,11 @@ export async function serverAgent(
 		if (statusRes.code === 0) {
 			const url = statusRes.stdout.trim();
 			const baseFetch = opts.fetch ?? globalThis.fetch;
-			const probeFetch: FetchLike = (input, init) => baseFetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(2_000) });
+			const probeFetch: FetchLike = (input, init) => baseFetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(HEALTH_PROBE_MS) });
 			let commit = "";
 			try {
 				const health = await createClient({ baseUrl: url, fetch: probeFetch }).http.health();
-				commit = health.commit?.trim() ?? "";
+				commit = health.commit.trim();
 			} catch {
 				// Health probe is best-effort: keep `up (<url>)` on any error.
 			}

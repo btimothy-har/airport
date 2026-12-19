@@ -1549,9 +1549,7 @@ describe("omp-session server mode", () => {
 			{ [SERVER_URL_ENV]: rig.server!.running.url, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
 			rig.home,
 		);
-		const liveCommit = await store.serverCommit();
-		expect(typeof liveCommit).toBe("string");
-		expect(liveCommit!.length).toBeGreaterThan(0);
+		expect(await store.serverCommit()).toBe("unknown");
 
 		await rig.server!.running.stop();
 		expect(await store.serverCommit()).toBeUndefined();

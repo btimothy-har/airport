@@ -1,5 +1,5 @@
 /**
- * A session's name, the notice that the airport was installed again, and the `/park` command: what every session does from its start, whatever its role.
+ * A session's name, the footer notice for a newer airport install or server build, and the `/park` command: what every session does from its start, whatever its role.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { type Build, buildText, readBuild, readServerBuild, shortCommit } from "../../core/host/build.ts";
@@ -79,12 +79,12 @@ export function registerLifecycle(s: AirportSession): void {
 		pi.appendEntry(NAME_ENTRY, { name });
 	};
 	let footer: Timer | undefined;
-	/** Tells the person when the airport was installed again since this session loaded it; an install in the middle of its rewrite has no version file and changes nothing. */
+	/** Tells the person when the airport was installed again since this session loaded it and, in server mode, when the running server's build differs from the installed one; an install in the middle of its rewrite has no version file and changes nothing. */
 	const checkInstall = async (ctx: ExtensionContext): Promise<void> => {
 		const installed = readBuild(install);
 		if (!installed) return;
-		const serverCommit = store.mode === "server" ? await store.serverCommit() : undefined;
-		const installedServer = store.mode === "server" ? readServerBuild(install) : undefined;
+		const serverCommit = await store.serverCommit();
+		const installedServer = serverCommit ? readServerBuild(install) : undefined;
 		ctx.ui.setStatus("airport", footerNotice(installed, started, serverCommit, installedServer));
 	};
 	// A session is named when it starts, and again after `/new`, which starts one with no name.

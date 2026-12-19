@@ -194,6 +194,14 @@ describe("the footer notice", () => {
 			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
 		],
 		[
+			"server only differs when server-version commit is unknown",
+			DEV_NEW,
+			DEV_NEW,
+			DEV_OLD.commit,
+			DEV_UNKNOWN,
+			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+		],
+		[
 			"both session and server differ with a fresh installed server binary",
 			REL_NEW,
 			REL_OLD,

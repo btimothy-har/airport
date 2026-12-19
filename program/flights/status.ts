@@ -126,7 +126,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			done: mine.filter(ticket => ticket.state === "done").map(({ id, doneBy }) => ({ id, flight: doneBy ? flightOfSession(doneBy) : "" })),
 		};
 	});
-	const commit = store.mode === "server" ? await store.serverCommit() : undefined;
+	const commit = await store.serverCommit();
 	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, flights, queues, unreadable: !live });
 	return json ? JSON.stringify({ ...listed, text } satisfies StatusJson) : text;
 }

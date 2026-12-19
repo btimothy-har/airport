@@ -8,8 +8,9 @@ import { sessionName } from "../../../core/store/tickets/names.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
 import { runOp } from "../../flights/ops.ts";
+import { status } from "../../flights/status.ts";
 import { listTickets, showScratchpad, showTicket } from "../../flights/ticket-views.ts";
-import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../store.ts";
+import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../store.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 
 gitSandbox();
@@ -981,6 +982,39 @@ describe("program/flights server mode", () => {
 		const text = await runOp("status", {}, ctx);
 		expect(text).toContain("Queue of alpha\nready: none\nnew: none\ndone: none");
 		expect(text.split("\n")[0]).toEndWith(", server unknown");
+	});
+
+	test("status shortens a full server commit to seven characters and omits the suffix when serverCommit returns undefined", async () => {
+		const srv = await startServer(mkHome());
+		const { ctx } = await setupTower(srv);
+		const realStore = openProgramStore(ctx);
+		const tower = (await realStore.loadTower("sp1"))!;
+		try {
+			const full = await status(ctx, tower, { ...realStore, serverCommit: async () => "0123456789abcdef" }, false, false);
+			expect(full.split("\n")[0]).toEndWith(", server 0123456");
+			const missing = await status(ctx, tower, { ...realStore, serverCommit: async () => undefined }, false, false);
+			expect(missing.split("\n")[0]).not.toContain(", server ");
+		} finally {
+			realStore.dispose();
+		}
+	});
+
+	test("ProgramStore.serverCommit resolves undefined without throwing on a legacy health body or unreachable server", async () => {
+		const standIn = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+		});
+		const f = fixture();
+		const store = openProgramStore({ home: f.ctx.home, env: { [SERVER_URL_ENV]: `http://127.0.0.1:${standIn.port}`, AIRPORT_SERVER_HOME: mkHome() } });
+		try {
+			expect(await store.serverCommit()).toBeUndefined();
+			standIn.stop(true);
+			expect(await store.serverCommit()).toBeUndefined();
+		} finally {
+			standIn.stop(true);
+			store.dispose();
+		}
 	});
 
 	test("status in server mode uses the tower's immutable server place_key even when space_folder differs", async () => {

@@ -359,6 +359,19 @@ describe("server-agent", () => {
 		expect(calls).toEqual([["/stub/launchctl", "print", "gui/501/com.example.airport.test"]]);
 	});
 
+	test("restart reports launchctl print failure on non-not-loaded exit codes", async () => {
+		const box = sandbox();
+		const calls: string[][] = [];
+		const run: Run = async cmd => {
+			calls.push(cmd);
+			return { code: 1, stdout: "", stderr: "domain unavailable\n" };
+		};
+		const err = await serverAgent("restart", { install: box.install, userHome: box.userHome, env: box.overrides(), run, platform: "darwin", uid: 501 }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(AirportError);
+		expect((err as AirportError).message).toBe("airport server-agent: launchctl print failed: domain unavailable");
+		expect(calls).toEqual([["/stub/launchctl", "print", "gui/501/com.example.airport.test"]]);
+	});
+
 	test("restart reports launchctl kickstart failure with stderr", async () => {
 		const box = sandbox();
 		const run: Run = async cmd => {
