@@ -165,12 +165,13 @@ function parseRun(args: string[]): LaunchCall | undefined {
 
 /**
  * A scripted Herdr window, herdr-core and omp. It answers the commands the airport runs (`hc get`, `ls`, `send`, `run`,
- * `wait`, `read`, `kill` and `rm`, `herdr-app ls` and `do`) and runs git for real; any other command throws, so a test fails
+ * `wait`, `read`, `kill` and `rm`, `herdr-app ls`, `status` and `do`) and runs git for real; any other command throws, so a test fails
  * when the code runs one. A launched flight is a live terminal showing an agent; what omp does inside it, a test scripts with
  * `setState` and a session row (`register`).
  */
 export class World {
 	spaces: FakeSpace[] = [];
+	/** Mod popups currently showing, by name: `mod.open` toggles one and `herdr-app status` lists them. */
 	overlays: string[] = [];
 	terminals = new Map<string, FakeTerminal>();
 	shown: { space: string | null; tab: string | null; pane?: string } = { space: null, tab: null };
@@ -427,16 +428,8 @@ export class World {
 			}));
 			return reply({ spaces, recent: [] });
 		}
-		if (args.length === 1 && args[0] === "status") {
-			const failure = this.fail.get("status");
-			if (failure) return { code: 1, stdout: "", stderr: `herdr-app: ${failure}\n` };
-			return reply({ overlays: [...this.overlays] });
-		}
-		if (args[0] === "do" && args.length === 2 && args[1].endsWith(".focus")) {
-			const failure = this.fail.get(args[1]);
-			if (failure) return reply({ error: failure }, 1);
-			return reply({ ok: true });
-		}
+		if (args.length === 1 && args[0] === "status") return reply({ overlays: [...this.overlays] });
+		if (args[0] === "do" && args.length === 2 && args[1] === "airport-tickets.focus") return reply({ ok: true });
 		if (args[0] !== "do" || args.length !== 3) throw new Error(`unexpected command: herdr-app ${args.join(" ")}`);
 		const command = args[1];
 		const a = JSON.parse(args[2]) as Args;

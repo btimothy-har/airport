@@ -9,7 +9,7 @@ import { World } from "./world.ts";
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const SHIM_PATH = path.resolve(import.meta.dir, "herdr-shim.ts");
 const DEFAULT_RUST_BIN = path.resolve(REPO_ROOT, "target/debug/airport");
-const STRIPPED_PREFIXES = ["AIRPORT_", "HERDR_", "HC_", "PI_"];
+const ENV_ALLOWLIST = ["TERM", "LANG", "LC_ALL", "TZ"] as const;
 
 export const RUST_CLI_BIN_ENV = "AIRPORT_RUST_CLI_BIN";
 
@@ -25,34 +25,25 @@ export interface CliResult {
 }
 
 export interface RunOptions {
-	cwd?: string;
-	env?: Record<string, string | undefined>;
-	stdin?: string;
-	/** Set only by harness tests that assert an unexpected stand-in command was recorded. */
-	allowUnexpected?: boolean;
+	env?: Record<string, string>;
 }
 
 export interface CliFixture {
+	/** Scripted Herdr window/core state; its call log records `hc` and `herdr-app` invocations made through the shims. */
 	world: World;
-	root: string;
 	repo: string;
-	home: string;
-	state: string;
-	tmp: string;
-	bin: string;
+	placeKey: string;
 	server?: RunningServer;
 	unexpected: string[];
 	run(target: CliTarget, argv: string[], opts?: RunOptions): Promise<CliResult>;
-	dispose(): Promise<void>;
 }
 
-const activeFixtures = new Set<CliFixture>();
+const cleanups = new Set<() => void>();
 
 /** Disposes every active CLI fixture and any scratch server it started; each spec file registers `afterEach(cleanupCliFixtures)`. */
 export async function cleanupCliFixtures(): Promise<void> {
-	for (const fixture of [...activeFixtures]) {
-		await fixture.dispose();
-	}
+	for (const cleanup of [...cleanups]) cleanup();
+	cleanups.clear();
 	await cleanupTestServers();
 }
 
@@ -64,10 +55,11 @@ export function resolveCliTargets(env: NodeJS.ProcessEnv = process.env): { targe
 		if (!trimmed) {
 			return { targets, skippedRust: `rust binary skipped (${RUST_CLI_BIN_ENV} is empty)` };
 		}
-		if (!fs.existsSync(trimmed)) {
-			throw new Error(`${RUST_CLI_BIN_ENV} points to missing binary: ${trimmed}`);
+		const bin = path.resolve(trimmed);
+		if (!fs.existsSync(bin)) {
+			throw new Error(`${RUST_CLI_BIN_ENV} points to missing binary: ${bin}`);
 		}
-		targets.push({ name: "rust", cmd: [trimmed] });
+		targets.push({ name: "rust", cmd: [bin] });
 		return { targets };
 	}
 	if (fs.existsSync(DEFAULT_RUST_BIN)) {
@@ -79,7 +71,11 @@ export function resolveCliTargets(env: NodeJS.ProcessEnv = process.env): { targe
 
 let loggedSkip = false;
 
-/** Runs a black-box CLI spec suite as a table over every active binary target, skipping the Rust leg with a clear line when absent. */
+/**
+ * Runs a black-box CLI spec suite as a table over every active binary target.
+ * Skips the Rust leg with a clear line when the default binary is absent (or `AIRPORT_RUST_CLI_BIN` is empty),
+ * and fails immediately when `AIRPORT_RUST_CLI_BIN` names a missing file.
+ */
 export function describeCli(name: string, define: (target: CliTarget) => void): void {
 	const { targets, skippedRust } = resolveCliTargets();
 	describe(name, () => {
@@ -118,6 +114,7 @@ function initGitRepo(repo: string, gitconfig: string): void {
 }
 
 export async function createCliFixture(options: { server?: boolean } = {}): Promise<CliFixture> {
+	const server = options.server ? await startServer(mkHome()) : undefined;
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-cli-spec-")));
 	const repo = path.join(root, "alpha");
 	const home = path.join(root, "home");
@@ -136,23 +133,13 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 		hostname: "127.0.0.1",
 		port: 0,
 		async fetch(req) {
-			const pathname = new URL(req.url).pathname;
-			if (req.method !== "POST" || pathname !== "/exec") {
-				return new Response("not found", { status: 404 });
-			}
-			const { tool, argv, cwd } = (await req.json()) as { tool: string; argv: string[]; cwd?: string };
-			if (tool !== "hc" && tool !== "herdr-app") {
-				const message = `unexpected tool: ${tool}`;
-				unexpected.push(message);
-				return Response.json({ code: 126, stdout: "", stderr: `${message}\n` }, { status: 400 });
-			}
+			const { tool, argv } = (await req.json()) as { tool: string; argv: string[] };
 			try {
-				const result = await world.run([tool, ...argv], { cwd });
-				return Response.json(result);
+				return Response.json(await world.run([tool, ...argv]));
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				unexpected.push(message);
-				return Response.json({ code: 126, stdout: "", stderr: `${message}\n` }, { status: 400 });
+				return Response.json({ code: 126, stdout: "", stderr: `${message}\n` });
 			}
 		},
 	});
@@ -160,35 +147,19 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 	writeShim(bin, "hc", bridgeUrl);
 	writeShim(bin, "herdr-app", bridgeUrl);
 
-	let server: RunningServer | undefined;
-	if (options.server) {
-		try {
-			server = await startServer(mkHome());
-		} catch (error) {
-			bridge.stop(true);
-			fs.rmSync(root, { recursive: true, force: true });
-			throw error;
-		}
-	}
+	cleanups.add(() => {
+		bridge.stop(true);
+		fs.rmSync(root, { recursive: true, force: true });
+	});
 
-	let disposed = false;
-	const fixture: CliFixture = {
+	return {
 		world,
-		root,
 		repo,
-		home,
-		state,
-		tmp,
-		bin,
+		placeKey: fs.realpathSync.native(repo),
 		server,
 		unexpected,
 		async run(target, argv, opts = {}) {
-			const env: Record<string, string> = {};
-			for (const [key, value] of Object.entries(process.env)) {
-				if (value === undefined || key === "OMPCODE" || STRIPPED_PREFIXES.some(prefix => key.startsWith(prefix))) continue;
-				env[key] = value;
-			}
-			Object.assign(env, {
+			const env: Record<string, string> = {
 				PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
 				HOME: home,
 				TMPDIR: tmp,
@@ -197,25 +168,26 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 				XDG_CONFIG_HOME: path.join(root, "xdg-config"),
 				XDG_DATA_HOME: path.join(root, "xdg-data"),
 				XDG_CACHE_HOME: path.join(root, "xdg-cache"),
+				XDG_BIN_HOME: path.join(root, "xdg-bin"),
+				XDG_RUNTIME_DIR: path.join(root, "xdg-run"),
 				AIRPORT_HOME: state,
 				GIT_CONFIG_GLOBAL: gitconfig,
 				GIT_CONFIG_NOSYSTEM: "1",
-			});
+			};
+			for (const key of ENV_ALLOWLIST) {
+				const value = process.env[key];
+				if (value !== undefined) env[key] = value;
+			}
 			if (server) {
 				env[SERVER_URL_FILE_ENV] = server.urlFile;
 				env[ADMIN_TOKEN_FILE_ENV] = server.humanTokenFile;
 			}
-			if (opts.env) {
-				for (const [key, value] of Object.entries(opts.env)) {
-					if (value === undefined) delete env[key];
-					else env[key] = value;
-				}
-			}
+			if (opts.env) Object.assign(env, opts.env);
 			const beforeUnexpected = unexpected.length;
 			const child = Bun.spawn([...target.cmd, ...argv], {
-				cwd: opts.cwd ?? repo,
+				cwd: repo,
 				env,
-				stdin: opts.stdin !== undefined ? new Blob([opts.stdin]) : "ignore",
+				stdin: "ignore",
 				stdout: "pipe",
 				stderr: "pipe",
 			});
@@ -224,20 +196,10 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 				new Response(child.stderr).text(),
 				child.exited,
 			]);
-			if (!opts.allowUnexpected && unexpected.length > beforeUnexpected) {
+			if (unexpected.length > beforeUnexpected) {
 				throw new Error(`unexpected stand-in command(s): ${unexpected.slice(beforeUnexpected).join("; ")}`);
 			}
 			return { code, stdout, stderr };
 		},
-		async dispose() {
-			if (disposed) return;
-			disposed = true;
-			activeFixtures.delete(fixture);
-			bridge.stop(true);
-			if (server) await server.stop();
-			fs.rmSync(root, { recursive: true, force: true });
-		},
 	};
-	activeFixtures.add(fixture);
-	return fixture;
 }
