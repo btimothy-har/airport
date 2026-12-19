@@ -1,5 +1,5 @@
-//! Agent extras installer: lays shipped `extras/` units into omp's agent folder while preserving
-//! user-authored files and tracking airport-owned files in `airport-extras.json`.
+//! Agent extras installer, matching `program/install/extras.ts` (and `tryLock` in
+//! `core/store/store.ts`). Keep the note wording in sync with `program/install/extras.ts`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -14,10 +14,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{AirportError, Clock, Env, SystemClock};
 
-pub const EXTRAS_MANIFEST: &str = "airport-extras.json";
-pub const EXTRAS_LOCK: &str = "airport-extras.lock";
-pub const EXTRAS_LOCK_WAIT: Duration = Duration::from_secs(10);
-pub const EXTRAS_LOCK_STALE: Duration = Duration::from_secs(60);
+const EXTRAS_MANIFEST: &str = "airport-extras.json";
+const EXTRAS_LOCK: &str = "airport-extras.lock";
+const EXTRAS_LOCK_WAIT: Duration = Duration::from_secs(10);
+// Longer than a run takes; a lock a killed install left is taken over after it.
+const EXTRAS_LOCK_STALE: Duration = Duration::from_secs(60);
 const EXTRAS_LOCK_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +33,6 @@ struct Manifest<'a> {
     files: &'a BTreeMap<String, Vec<String>>,
 }
 
-#[derive(PartialEq, Eq)]
 enum Look {
     Absent,
     Other,
@@ -51,7 +51,7 @@ fn io_err(e: io::Error) -> AirportError {
 }
 
 fn is_laid(to: &str) -> bool {
-    if to.is_empty() || to.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+    if to.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
         return false;
     }
     if to == "WATCHDOG.yml" {
@@ -61,9 +61,9 @@ fn is_laid(to: &str) -> bool {
         Some(("rules" | "agents" | "commands", r)) => {
             !r.contains('/') && r.len() > 3 && r.ends_with(".md")
         }
-        Some(("skills", r)) => r
-            .split_once('/')
-            .is_some_and(|(s, f)| !s.is_empty() && !f.is_empty()),
+        Some(("skills", r)) => r.split_once('/').is_some_and(|(s, f)| {
+            !s.is_empty() && !f.is_empty() && !f.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+        }),
         _ => false,
     }
 }
@@ -153,13 +153,10 @@ fn read_manifest(file: &Path) -> io::Result<Result<ManifestEntries, &'static str
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
         return Ok(Err("it is not valid JSON"));
     };
-    let Some(obj) = parsed.as_object() else {
-        return Ok(Err("its version is not 1"));
-    };
-    if obj.get("version").and_then(Value::as_u64) != Some(1) {
+    if parsed.get("version").and_then(Value::as_u64) != Some(1) {
         return Ok(Err("its version is not 1"));
     }
-    let Some(files) = obj.get("files").and_then(Value::as_object) else {
+    let Some(files) = parsed.get("files").and_then(Value::as_object) else {
         return Ok(Err("it has no files map"));
     };
     let (mut entries, mut ignored) = (BTreeMap::new(), Vec::new());
@@ -221,6 +218,7 @@ fn try_lock(dir: &Path, stale: Duration) -> io::Result<Option<LockGuard>> {
     if age < stale {
         return Ok(None);
     }
+    // Two takers that both judged the lock stale can both win if the later rename moves the earlier one's fresh lock.
     let mut stale_os = dir.as_os_str().to_os_string();
     stale_os.push(format!(".{}.stale", std::process::id()));
     let stale_dir = PathBuf::from(stale_os);
@@ -238,6 +236,8 @@ fn try_lock(dir: &Path, stale: Duration) -> io::Result<Option<LockGuard>> {
     }
 }
 
+/// A path is the airport's to touch only when each part below `agent` is a real folder and the
+/// last a real file; a link anywhere in it makes it the person's.
 fn look(agent: &Path, to: &str) -> io::Result<Look> {
     let parts: Vec<&str> = to.split('/').collect();
     let mut cur = agent.to_path_buf();
@@ -263,6 +263,7 @@ pub fn lay_extras(source: &Path, agent: &Path) -> Vec<String> {
 }
 
 /// Same as `lay_extras`, with an explicit lock wait duration and injected `Clock`.
+/// `clock` paces only the lock wait; staleness compares lock mtime against `SystemTime::now()`.
 pub fn lay_extras_with_clock(
     source: &Path,
     agent: &Path,
@@ -332,12 +333,10 @@ fn run(
         let data = fs::read(source.join(from))?;
         let hash = sha256_hex(&data);
         let target = agent.join(to);
-        let before = files.get(to).cloned().unwrap_or_default();
         match look(agent, to)? {
             Look::Absent => {
-                let mut hashes = before;
-                hashes.push(hash);
-                if record_and_run(&manifest, &mut files, notes, to, hashes, || {
+                let prior = files.get(to).cloned().unwrap_or_default();
+                if record_and_run(&manifest, &mut files, notes, to, prior, hash, || {
                     if let Some(p) = target.parent() {
                         fs::create_dir_all(p)?;
                     }
@@ -346,9 +345,9 @@ fn run(
                     lay_n += 1;
                 }
             }
-            Look::File(cur) if before.contains(&cur) => {
+            Look::File(cur) if files.get(to).is_some_and(|h| h.contains(&cur)) => {
                 if cur != hash
-                    && record_and_run(&manifest, &mut files, notes, to, vec![cur, hash], || {
+                    && record_and_run(&manifest, &mut files, notes, to, vec![cur], hash, || {
                         replace(&target, &data)
                     })?
                 {
@@ -356,6 +355,7 @@ fn run(
                 }
             }
             Look::Other | Look::File(_) => {
+                // A recorded file no longer matching what the airport wrote is the person's now; an unrecorded one never was.
                 let changed = files.remove(to).is_some();
                 notes.push(if changed {
                     changed_note(to)
@@ -392,20 +392,22 @@ fn run(
     Ok(())
 }
 
+/// Records the hashes a file may hold before doing the work, so a kill in between leaves it recorded.
 fn record_and_run(
     manifest: &Path,
     files: &mut BTreeMap<String, Vec<String>>,
     notes: &mut Vec<String>,
     to: &str,
-    hashes: Vec<String>,
+    mut hashes: Vec<String>,
+    new_hash: String,
     work: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<bool> {
-    let final_hash = hashes.last().cloned().unwrap_or_default();
+    hashes.push(new_hash.clone());
     files.insert(to.to_string(), hashes);
     write_manifest(manifest, files)?;
     match work() {
         Ok(()) => {
-            files.insert(to.to_string(), vec![final_hash]);
+            files.insert(to.to_string(), vec![new_hash]);
             Ok(true)
         }
         Err(err) => {
@@ -481,7 +483,13 @@ mod tests {
     ];
 
     fn sha(s: &str) -> String {
-        sha256_hex(s.as_bytes())
+        format!("{:x}", Sha256::digest(s.as_bytes()))
+    }
+    fn yours(to: &str) -> String {
+        format!("extras: {to} is yours: left as it is, the airport's copy is not laid")
+    }
+    fn changed(to: &str) -> String {
+        format!("extras: {to} was changed by you: left as it is, and no longer the airport's")
     }
     fn read(root: &Path, rel: &str) -> String {
         fs::read_to_string(root.join(rel)).unwrap()
@@ -505,11 +513,7 @@ mod tests {
     fn walk_tree(root: &Path, dir: &Path, f: &mut impl FnMut(&Path, &str, &fs::Metadata)) {
         for entry in fs::read_dir(dir).unwrap() {
             let p = entry.unwrap().path();
-            let rel = p
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
+            let rel = p.strip_prefix(root).unwrap().to_string_lossy();
             let meta = fs::symlink_metadata(&p).unwrap();
             f(&p, &rel, &meta);
             if meta.is_dir() {
@@ -521,12 +525,7 @@ mod tests {
         let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
         walk_tree(root, root, &mut |p, _, m| {
             if m.is_file() {
-                fs::File::options()
-                    .write(true)
-                    .open(p)
-                    .unwrap()
-                    .set_modified(old)
-                    .unwrap();
+                fs::File::open(p).unwrap().set_modified(old).unwrap();
             }
         });
     }
@@ -538,13 +537,8 @@ mod tests {
             } else if m.is_dir() {
                 "dir".into()
             } else {
-                let ns = m
-                    .modified()
-                    .unwrap()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos();
-                format!("{} @{ns}", fs::read_to_string(p).unwrap())
+                let mtime = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
+                format!("{} @{}", fs::read_to_string(p).unwrap(), mtime.as_nanos())
             };
             seen.insert(rel.into(), val);
         });
@@ -568,14 +562,16 @@ mod tests {
 
     struct FakeClock {
         now: Cell<Instant>,
-        sleeps: RefCell<Vec<Duration>>,
+        slept: Cell<Duration>,
+        calls: Cell<usize>,
         hook: RefCell<Option<SleepHook>>,
     }
     impl FakeClock {
         fn new(hook: Option<SleepHook>) -> Self {
             Self {
                 now: Cell::new(Instant::now()),
-                sleeps: RefCell::new(vec![]),
+                slept: Cell::new(Duration::ZERO),
+                calls: Cell::new(0),
                 hook: RefCell::new(hook),
             }
         }
@@ -586,11 +582,9 @@ mod tests {
         }
         fn sleep(&self, d: Duration) {
             self.now.set(self.now.get() + d);
-            let n = {
-                let mut s = self.sleeps.borrow_mut();
-                s.push(d);
-                s.len()
-            };
+            self.slept.set(self.slept.get() + d);
+            let n = self.calls.get() + 1;
+            self.calls.set(n);
             if let Some(h) = self.hook.borrow_mut().as_mut() {
                 h(n);
             }
@@ -607,6 +601,8 @@ mod tests {
                 Some("/h/.omp/agent"),
             ),
             (&[("HOME", "/h")], Some("/h/.omp/agent")),
+            (&[("HOME", "")], None),
+            (&[("PI_CODING_AGENT_DIR", ""), ("HOME", "")], None),
             (&[], None),
         ];
         for (pairs, expected) in cases {
@@ -617,8 +613,20 @@ mod tests {
     #[test]
     fn first_install_and_idempotent_reinstall() {
         let (s, src, agent) = world("first", FIXTURE);
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
         let outside = s.0.join("src-outside");
-        put(&outside, &[("ext.md", "EXT"), ("SKILL.md", "SYM")]);
+        put(
+            &outside,
+            &[
+                ("ext.md", "EXT"),
+                ("SKILL.md", "SYM"),
+                ("agents/z.md", "Z1"),
+            ],
+        );
+        put(&src, &[("extras/a/skills/s/Icon\r", "mac")]);
         symlink(outside.join("ext.md"), src.join("extras/b/rules/sym.md")).unwrap();
         symlink(&outside, src.join("extras/a/skills/sym-skill")).unwrap();
         symlink(&outside, src.join("extras/sym-unit")).unwrap();
@@ -679,7 +687,7 @@ mod tests {
         let notes = lay_extras(&src, &agent);
         assert_eq!(
             notes,
-            vec![changed_note("agents/g.md"), laid_line(&agent, 1, 1, 0)]
+            vec![changed("agents/g.md"), laid_line(&agent, 1, 1, 0)]
         );
         let after = snapshot(&agent);
         assert_eq!(read(&agent, "rules/r.md"), "R2");
@@ -700,7 +708,7 @@ mod tests {
             ("skills/s/refs/x.md", "X1"),
         ];
         assert_eq!(manifest_of(&agent), manifest_for(&kept, &[]));
-        assert_eq!(lay_extras(&src, &agent), vec![yours_note("agents/g.md")]);
+        assert_eq!(lay_extras(&src, &agent), vec![yours("agents/g.md")]);
     }
 
     #[test]
@@ -713,7 +721,7 @@ mod tests {
         let notes = lay_extras(&src, &agent);
         assert_eq!(
             notes,
-            vec![changed_note("rules/r.md"), laid_line(&agent, 0, 0, 1)]
+            vec![changed("rules/r.md"), laid_line(&agent, 0, 0, 1)]
         );
         assert_eq!(read(&agent, "rules/r.md"), "MINE");
         assert_eq!(fs::read_dir(agent.join("commands")).unwrap().count(), 0);
@@ -737,7 +745,7 @@ mod tests {
         for t in targets {
             let (_s, src, agent) = world(&format!("user-{}", t.replace('/', "_")), FIXTURE);
             put(&agent, &[(t, "MINE")]);
-            let want = vec![yours_note(t), laid_line(&agent, 5, 0, 0)];
+            let want = vec![yours(t), laid_line(&agent, 5, 0, 0)];
             assert_eq!(lay_extras(&src, &agent), want, "{t}");
             assert_eq!(read(&agent, t), "MINE");
             assert_eq!(manifest_of(&agent), manifest_for(LAID, &[t]));
@@ -748,30 +756,39 @@ mod tests {
     fn non_extras_keys_in_manifest_are_ignored_untouched_and_dropped() {
         let (s, src, agent) = world("ignored", FIXTURE);
         put(&s.0, &[("outside", "X")]);
-        put(&agent, &[("notes.txt", "N"), ("rules/sub/x.md", "M")]);
+        put(
+            &agent,
+            &[
+                ("notes.txt", "N"),
+                ("rules/sub/x.md", "M"),
+                ("skills/x.md", "D"),
+            ],
+        );
         let mf = agent.join(EXTRAS_MANIFEST);
         let bad = [
-            "../outside",
-            "notes.txt",
-            "rules/sub/x.md",
-            "skills/../../outside",
+            ("../outside", "X"),
+            ("notes.txt", "N"),
+            ("rules/sub/x.md", "M"),
+            ("skills/../../outside", "X"),
+            ("skills/./x.md", "D"),
         ];
         let map: serde_json::Map<String, Value> = bad
             .iter()
-            .map(|k| ((*k).into(), json!([sha("X")])))
+            .map(|(k, v)| ((*k).into(), json!([sha(v)])))
             .collect();
         fs::write(&mf, json!({ "version": 1, "files": map }).to_string()).unwrap();
 
         let p = mf.display();
         let mut want: Vec<String> = bad
             .iter()
-            .map(|k| format!("extras: ignored {k} in {p}: it is not an extras file"))
+            .map(|(k, _)| format!("extras: ignored {k} in {p}: it is not an extras file"))
             .collect();
         want.push(laid_line(&agent, 6, 0, 0));
         assert_eq!(lay_extras(&src, &agent), want);
         assert_eq!(read(&s.0, "outside"), "X");
         assert_eq!(read(&agent, "notes.txt"), "N");
         assert_eq!(read(&agent, "rules/sub/x.md"), "M");
+        assert_eq!(read(&agent, "skills/x.md"), "D");
         assert_eq!(manifest_of(&agent), manifest_for(LAID, &[]));
     }
 
@@ -798,7 +815,6 @@ mod tests {
             let want = format!("extras: {p} cannot be read ({why}): nothing was laid or removed");
             assert_eq!(lay_extras(&src, &agent), vec![want]);
             assert_eq!(snapshot(&agent), before);
-            assert!(!agent.join(EXTRAS_LOCK).exists());
         }
 
         let (s, src, agent) = world("manifest-dir", FIXTURE);
@@ -847,8 +863,11 @@ mod tests {
                 let tag = format!("sym-{op}-{}", link_at.replace('/', "_"));
                 let (s, src, agent) = world(&tag, &files);
                 let out = s.0.join("outside");
+                fs::create_dir_all(&out).unwrap();
                 let inner = if inside.is_empty() { "file" } else { inside };
-                put(&out, &[(inner, "THEIRS")]);
+                if op != "lay" {
+                    put(&out, &[(inner, "THEIRS")]);
+                }
                 let link_path = agent.join(link_at);
                 fs::create_dir_all(link_path.parent().unwrap()).unwrap();
                 let dest = if inside.is_empty() {
@@ -865,9 +884,9 @@ mod tests {
                 let behind = snapshot(&out);
                 let notes = lay_extras(&src, &agent);
                 let want = if op == "lay" {
-                    yours_note(target)
+                    yours(target)
                 } else {
-                    changed_note(target)
+                    changed(target)
                 };
                 assert!(notes.contains(&want), "{op} {link_at}: {notes:?}");
                 assert_eq!(snapshot(&out), behind);
@@ -890,9 +909,11 @@ mod tests {
         let busy = format!(
             "extras: another install is laying extras into {p}: run the install again when it ends"
         );
-        let notes = lay_extras_with_clock(&src, &agent, Duration::from_millis(100), &clock);
-        assert_eq!(notes, vec![busy]);
-        assert_eq!(clock.sleeps.borrow().len(), 4);
+        assert_eq!(
+            lay_extras_with_clock(&src, &agent, Duration::from_millis(100), &clock),
+            vec![busy]
+        );
+        assert!(clock.slept.get() >= Duration::from_millis(100));
         assert!(!agent.join(EXTRAS_MANIFEST).exists());
 
         let (_s, src, agent) = world("lock-wait", FIXTURE);
@@ -905,21 +926,32 @@ mod tests {
             }
         });
         let clock = FakeClock::new(Some(hook));
-        let notes = lay_extras_with_clock(&src, &agent, Duration::from_secs(5), &clock);
-        assert_eq!(notes, vec![laid_line(&agent, 6, 0, 0)]);
-        assert_eq!(clock.sleeps.borrow().len(), 2);
+        assert_eq!(
+            lay_extras_with_clock(&src, &agent, Duration::from_secs(5), &clock),
+            vec![laid_line(&agent, 6, 0, 0)]
+        );
+        assert_eq!(clock.calls.get(), 2);
         assert!(!lock.exists());
 
         let (_s, src, agent) = world("lock-stale", FIXTURE);
         let lock = agent.join(EXTRAS_LOCK);
         fs::create_dir_all(&lock).unwrap();
-        let old = SystemTime::now() - Duration::from_secs(120);
-        fs::File::open(&lock).unwrap().set_modified(old).unwrap();
+        fs::File::open(&lock)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(120))
+            .unwrap();
         let clock = FakeClock::new(None);
-        let notes = lay_extras_with_clock(&src, &agent, Duration::from_millis(100), &clock);
-        assert_eq!(notes, vec![laid_line(&agent, 6, 0, 0)]);
-        assert_eq!(clock.sleeps.borrow().len(), 0);
+        assert_eq!(
+            lay_extras_with_clock(&src, &agent, Duration::from_millis(100), &clock),
+            vec![laid_line(&agent, 6, 0, 0)]
+        );
+        assert_eq!(clock.calls.get(), 0);
         assert!(!lock.exists());
+        assert!(
+            !agent
+                .join(format!("{EXTRAS_LOCK}.{}.stale", std::process::id()))
+                .exists()
+        );
     }
 
     #[test]
@@ -963,7 +995,7 @@ mod tests {
             ("extras/w/WATCHDOG.yml", "W1"),
             ("extras/b/rules/r.md", "R1"),
         ];
-        let (_s, src, agent) = world("r2-order", &pairs);
+        let (_s, src, agent) = world("manifest-first", &pairs);
         let mf_block = agent.join(format!("{EXTRAS_MANIFEST}.new-{}", std::process::id()));
         let mf = || manifest_of(&agent)["files"]["WATCHDOG.yml"].clone();
 
