@@ -404,3 +404,6 @@ pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
 
 #[cfg(test)]
 mod partial_tests;
+
+#[cfg(test)]
+mod setup_rollback_tests;
