@@ -8,7 +8,7 @@ import { type Fixture, addFlight, flight, giveTowers, register, runOp, gitSandbo
 import { flightCharter } from "../../../core/format/text.ts";
 import { capitalTwin, endedFlight, fails, flightsOf, held, launchFolder, launched, queued, refuses, refusesAfterCopy, roleFile, storeFlights, storeText, terminalAt, tower } from "../../../testing/flight-ops.ts";
 import { isMain, othersInWorktree } from "../../flights/flight-state.ts";
-import { nestedLaunchCwd } from "../../flights/launch.ts";
+import { launchFlight, nestedLaunchCwd } from "../../flights/launch.ts";
 import { openProgramStore } from "../../store.ts";
 
 gitSandbox();
@@ -591,6 +591,35 @@ describe("nested-folder launch cwd and worktree-root alignment", () => {
 				expect(await othersInWorktree(f.ctx, store, loaded, b, f.linked)).toEqual([`a (${a.terminal})`]);
 			} finally {
 				store.dispose();
+			}
+		}));
+
+	test("continued server-mode launches keep legacy copies without kind or subfolder at the copy root and honour a recorded subfolder", () =>
+		tower(async (f) => {
+			const teamA = path.join(f.repo, "areas", "team-a");
+			const linkedA = path.join(f.linked, "areas", "team-a");
+			const linkedB = path.join(f.linked, "areas", "team-b");
+			for (const dir of [teamA, linkedA, linkedB]) fs.mkdirSync(dir, { recursive: true });
+			const local = openProgramStore(f.ctx);
+			const serverStoreStub = {
+				...local,
+				mode: "server" as const,
+				serverEnvForLaunch: (tokenFile: string) => ({ AIRPORT_SERVER_URL: "http://127.0.0.1:1", AIRPORT_TOKEN_FILE: tokenFile }),
+				flightTokenPath: (_space: string, id: string) => path.join(paths(f.state, "sp1").dir, `flight-${id}.token`),
+				revokeFlightToken: async () => {},
+				mintFlightToken: async () => {},
+			};
+			try {
+				const loaded = { ...(await local.loadTower("sp1"))!, placeKey: teamA };
+				const legacy = addFlight(f, "legacy", { copy: { path: f.linked, branch: "wt/legacy", base: "refs/heads/main" } });
+				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, legacy, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
+				expect(f.world.runs().at(-1)!.cwd).toBe(f.linked);
+
+				const recorded = addFlight(f, "rec", { copy: { path: f.linked, branch: "wt/rec", base: "refs/heads/main", subfolder: "areas/team-b" } });
+				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, recorded, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
+				expect(f.world.runs().at(-1)!.cwd).toBe(linkedB);
+			} finally {
+				local.dispose();
 			}
 		}));
 });
