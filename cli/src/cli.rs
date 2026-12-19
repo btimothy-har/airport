@@ -105,10 +105,10 @@ fn dispatch(
             }
             Err(AirportError::new("server-agent is not implemented yet"))
         }
-        Command::Flightplan
-            if matches!(args.first().map(String::as_str), Some("resume" | "stop")) =>
-        {
-            guards::refuse_change_in_agent_shell("flightplan", env)?;
+        "flightplan" if matches!(args.first().map(String::as_str), Some("resume" | "stop")) => {
+            if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
+                return Some(Err(err));
+            }
             Err(AirportError::new("flightplan is not implemented yet"))
         }
         op @ ("new" | "start" | "assign" | "send" | "close" | "status" | "sessions"

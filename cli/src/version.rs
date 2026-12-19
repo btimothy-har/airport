@@ -36,7 +36,11 @@ pub fn resolve_install_dir(exe: Option<&Path>) -> Option<PathBuf> {
     if parent.file_name().and_then(|n| n.to_str()) != Some("bin") {
         return None;
     }
-    PathBuf::from(".")
+    let install = parent.parent()?;
+    install
+        .join("airport")
+        .exists()
+        .then(|| install.to_path_buf())
 }
 
 #[cfg(test)]
