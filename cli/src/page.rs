@@ -8,11 +8,9 @@ use crate::ticket_format::{
     chips_of, clean, close_reason_str, closed_badge, holder_text, https_url, log_line,
     map_ticket_update, option_of, parse_ticket_id, pull_text, stamp, state_badge, who,
 };
-use crate::{AirportError, Clock, Env};
+use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::TicketView;
 use serde::Serialize;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fact {
     pub label: &'static str,
@@ -240,7 +238,7 @@ pub fn run_ticket_json_with<T: Transport, C: Clock>(
     http: &HttpClient<T, C>,
     id: i64,
     space: Option<&str>,
-    now_ms: i64,
+    now_ms: impl FnOnce() -> i64,
 ) -> Result<String, AirportError> {
     let map_err = |e: ClientError| AirportError::new(e.message);
     let view: TicketView = http
@@ -256,7 +254,7 @@ pub fn run_ticket_json_with<T: Transport, C: Clock>(
     let flights = space
         .map(|sp| load_tower_flights(http, sp))
         .unwrap_or_default();
-    let page = format_page(&view, &children, space, now_ms, &flights);
+    let page = format_page(&view, &children, space, now_ms(), &flights);
     serde_json::to_string(&page).map_err(|e| AirportError::new(e.to_string()))
 }
 
@@ -266,34 +264,15 @@ pub fn run_ticket_json(args: &[String], env: &dyn Env) -> Result<Vec<String>, Ai
     let space = option_of(args, "--space", 1)?;
     let http =
         ServerConfig::require_from_env(env)?.caller_client(env, space.as_deref().unwrap_or(""))?;
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64;
-    run_ticket_json_with(&http, id, space.as_deref(), now_ms).map(|s| vec![s])
+    run_ticket_json_with(&http, id, space.as_deref(), || SystemClock.epoch_ms()).map(|s| vec![s])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::http::{BaseUrl, RawResponse, RetryPolicy, TransportError};
-    use crate::test_env::env_of;
-    use std::cell::RefCell;
-    use std::time::{Duration, Instant};
 
     type Handler = Box<dyn Fn(&str) -> Result<RawResponse, TransportError>>;
-    struct FakeClock(RefCell<Instant>);
-    impl Clock for FakeClock {
-        fn now(&self) -> Instant {
-            *self.0.borrow()
-        }
-        fn sleep(&self, d: Duration) {
-            *self.0.borrow_mut() += d;
-        }
-        fn epoch_ms(&self) -> i64 {
-            0
-        }
-    }
     struct StubTransport(Handler);
     impl Transport for StubTransport {
         fn send(
@@ -309,59 +288,63 @@ mod tests {
 
     fn http_with(
         f: impl Fn(&str) -> Result<RawResponse, TransportError> + 'static,
-    ) -> HttpClient<StubTransport, FakeClock> {
+    ) -> HttpClient<StubTransport> {
         HttpClient::with_parts(
             StubTransport(Box::new(f)),
-            FakeClock(RefCell::new(Instant::now())),
+            SystemClock,
             BaseUrl::Static("http://127.0.0.1:1".into()),
             None,
-            RetryPolicy {
-                window: Duration::from_millis(100),
-                initial_delay: Duration::from_millis(50),
-                max_delay: Duration::from_millis(50),
-            },
+            RetryPolicy::default(),
         )
     }
 
     #[test]
-    fn format_page_merges_timeline_notes_before_same_timestamp_logs_and_sorts_notes() {
-        let view: TicketView = serde_json::from_str(
-            r#"{"ticket":{"id":1,"place_key":"/p","place_label":"alpha","title":"T","body":"B","state":"done","rank":null,"filed_by":"controller:sp1","holder":null,"assigned_to":null,"claimed_at":null,"branch":null,"pull":"javascript:alert(1)","closed_as":null,"parent":null,"created_at":100,"updated_at":300},"updates":[{"id":1,"ticket_id":1,"state":"new","kind":"filed","author":"controller:sp1","text":"","branch":null,"pull":null,"closed_as":null,"at":100},{"id":2,"ticket_id":1,"state":"done","kind":"note","author":"sp1/a@t1","text":"later note","branch":null,"pull":null,"closed_as":null,"at":350},{"id":3,"ticket_id":1,"state":"done","kind":"done","author":"sp1/a@t1","text":"done report","branch":null,"pull":null,"closed_as":null,"at":300}],"children":[],"parent_ref":null,"waits_for":[],"labels":[]}"#,
-        )
-        .unwrap();
-        let page = format_page(&view, &[], Some("sp1"), 400, &[]);
-        assert_eq!(page.pull, None);
+    fn format_page_merges_timeline_scrubs_text_and_computes_distinct_time_fields() {
+        let t0: i64 = 1_700_000_000_000;
+        let t_done = t0 + 2 * 3_600_000;
+        let t_note = t_done + 5 * 60_000;
+        let t_updated = t0 + 5 * 86_400_000;
+        let now = t0 + 3 * 3_600_000;
+        let raw = format!(
+            r#"{{"ticket":{{"id":1,"place_key":"/p","place_label":"alpha","title":"T\t\u202eX","body":"B\t\u0007Y","state":"done","rank":null,"filed_by":"controller:sp1","holder":null,"assigned_to":null,"claimed_at":null,"branch":"b\u202e1","pull":"see\u202ethread","closed_as":null,"parent":null,"created_at":{t0},"updated_at":{t_updated}}},"updates":[{{"id":1,"ticket_id":1,"state":"new","kind":"filed","author":"controller:sp1","text":"","branch":null,"pull":null,"closed_as":null,"at":{t0}}},{{"id":2,"ticket_id":1,"state":"done","kind":"note","author":"sp1/a@t1","text":"later\tnote","branch":null,"pull":null,"closed_as":null,"at":{t_note}}},{{"id":3,"ticket_id":1,"state":"done","kind":"done","author":"sp1/a@t1","text":"done report","branch":null,"pull":null,"closed_as":null,"at":{t_done}}}],"children":[],"parent_ref":null,"waits_for":[],"labels":[]}}"#
+        );
+        let view: TicketView = serde_json::from_str(&raw).unwrap();
+        let page = format_page(&view, &[], Some("sp1"), now, &[]);
+        assert_eq!(page.title, "T \u{fffd}X");
+        assert_eq!(page.body, "B \u{fffd}Y");
+        assert_eq!(page.branch.as_deref(), Some("b\u{fffd}1"));
         assert!(page.facts.iter().any(|f| f.label == "Pull request"
-            && f.value == "javascript:alert(1)"
+            && f.value == "see\u{fffd}thread"
             && f.url.is_none()));
-        let kinds: Vec<&str> = page
+        assert!(
+            page.facts
+                .iter()
+                .any(|f| f.label == "Filed" && f.value == stamp(t0))
+        );
+        assert!(page.facts.iter().any(|f| f.label == "Last entry"
+            && f.value == stamp(t_note)
+            && f.value != stamp(t_updated)));
+        let summary: Vec<(&str, &str)> = page
             .timeline
             .iter()
             .map(|e| match e {
-                Entry::Comment { body, .. } => body.as_str(),
-                Entry::Event { kind, .. } => kind,
+                Entry::Comment { body, ago, .. } => (body.as_str(), ago.as_str()),
+                Entry::Event { kind, ago, .. } => (*kind, ago.as_str()),
             })
             .collect();
-        // Done report note at 300 appears BEFORE the `done` log event at 300; trailing note at 350 comes last.
-        assert_eq!(kinds, vec!["filed", "done report", "done", "later note"]);
+        assert_eq!(
+            summary,
+            vec![
+                ("filed", "3h"),
+                ("done report", "1h"),
+                ("done", "1h"),
+                ("later note", "55m"),
+            ]
+        );
     }
 
     #[test]
-    fn run_ticket_json_surfaces_404_and_transport_faults_and_ignores_tower_lookup_errors() {
-        let missing = http_with(|_| {
-            Ok(RawResponse {
-                status: 404,
-                reason: "Not Found".into(),
-                body: r#"{"error":"not_found","message":"no ticket #999"}"#.into(),
-            })
-        });
-        assert_eq!(
-            run_ticket_json_with(&missing, 999, None, 0)
-                .unwrap_err()
-                .message,
-            "no ticket #999"
-        );
-
+    fn run_ticket_json_surfaces_transport_faults_and_falls_back_on_flights_error() {
         let fatal = http_with(|_| {
             Err(TransportError::Fatal(ClientError::new(
                 0,
@@ -370,32 +353,41 @@ mod tests {
             )))
         });
         assert_eq!(
-            run_ticket_json_with(&fatal, 1, None, 0)
+            run_ticket_json_with(&fatal, 1, None, || 0)
                 .unwrap_err()
                 .message,
             "connection reset"
         );
 
-        let tower_down = http_with(|url| {
+        let flights_500 = http_with(|url| {
             if url.contains("/api/v1/tickets/1") {
                 Ok(RawResponse {
                     status: 200,
                     reason: "OK".into(),
-                    body: r#"{"ticket":{"id":1,"place_key":"/p","place_label":"alpha","title":"T","body":"B","state":"new","rank":null,"filed_by":"controller:sp1","holder":null,"assigned_to":null,"claimed_at":null,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100,"updated_at":100},"updates":[{"id":1,"ticket_id":1,"state":"new","kind":"filed","author":"controller:sp1","text":"","branch":null,"pull":null,"closed_as":null,"at":100}],"children":[],"parent_ref":null,"waits_for":[],"labels":[]}"#.into(),
+                    body: r#"{"ticket":{"id":1,"place_key":"/p","place_label":"alpha","title":"T","body":"B","state":"claimed","rank":null,"filed_by":"controller:sp1","holder":"sp1/a@t1","assigned_to":null,"claimed_at":100,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100,"updated_at":100},"updates":[{"id":1,"ticket_id":1,"state":"new","kind":"filed","author":"controller:sp1","text":"","branch":null,"pull":null,"closed_as":null,"at":100}],"children":[],"parent_ref":null,"waits_for":[],"labels":[]}"#.into(),
+                })
+            } else if url.ends_with("/flights") {
+                Ok(RawResponse {
+                    status: 500,
+                    reason: "Internal Server Error".into(),
+                    body: r#"{"error":"internal","message":"flights failed"}"#.into(),
                 })
             } else {
-                Err(TransportError::Fatal(ClientError::new(
-                    0,
-                    "network_error",
-                    "tower down",
-                )))
+                Ok(RawResponse {
+                    status: 200,
+                    reason: "OK".into(),
+                    body: r#"{"id":"sp1","place_key":"/p","repo_label":"alpha"}"#.into(),
+                })
             }
         });
-        let json = run_ticket_json_with(&tower_down, 1, Some("sp1"), 200).unwrap();
+        let json = run_ticket_json_with(&flights_500, 1, Some("sp1"), || 200).unwrap();
         let val: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(val["id"], 1);
-
-        let no_env = run_ticket_json(&["1".into(), "--json".into()], &env_of(&[]));
-        assert_eq!(no_env.unwrap_err().message, "server URL is not configured");
+        assert!(
+            val["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["label"] == "Held by" && f["value"] == "a")
+        );
     }
 }

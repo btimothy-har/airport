@@ -34,7 +34,7 @@ async function seedTicketPageFixture() {
 		title: "Held task",
 		body: "Line one\nLine two",
 		parent: parent.id,
-		labels: ["idea"],
+		labels: ["idea", "bug", "ux", "docs"],
 		waits_for: [blocker.id],
 	});
 	await admin.tickets.updateLabelColour("idea", "cyan");
@@ -65,8 +65,9 @@ describeCli("airport ticket --json behaviour specs", target => {
 			branch: "feat/parser",
 			pull: "https://github.com/o/r/pull/40",
 			body: "Line one\nLine two",
-			labels: [{ text: "idea", tone: "ansi6" }],
 		});
+		expect(page.labels.map((l: { text: string }) => l.text)).toEqual(["bug", "docs", "idea", "ux"]);
+		expect(page.labels).toContainEqual({ text: "idea", tone: "ansi6" });
 		expect(page.facts).toContainEqual({ label: "Held by", value: "a · Fix parser" });
 		expect(page.facts).toContainEqual({ label: "Branch", value: "feat/parser" });
 		expect(page.facts).toContainEqual({ label: "Pull request", value: "#40", url: "https://github.com/o/r/pull/40" });
@@ -80,6 +81,10 @@ describeCli("airport ticket --json behaviour specs", target => {
 		const plain = JSON.parse(noSpace.stdout);
 		expect(plain.facts).toContainEqual({ label: "Held by", value: "sp1/a@t1" });
 		expect(plain.facts).toContainEqual({ label: "Filed by", value: "controller:sp1" });
+
+		const unknownSpace = await f.run(target, ["ticket", String(held.id), "--json", "--space", "sp9"], { env: { TZ: "UTC" } });
+		expect(unknownSpace.code).toBe(0);
+		expect(JSON.parse(unknownSpace.stdout).facts).toContainEqual({ label: "Held by", value: "sp1/a@t1" });
 
 		const parentRes = await f.run(target, ["ticket", String(parent.id), "--json", "--space", "sp1"], { env: { TZ: "UTC" } });
 		expect(parentRes.code).toBe(0);
@@ -127,10 +132,10 @@ describeCli("airport ticket --json behaviour specs", target => {
 });
 
 describe("ticket --json byte-for-byte parity", () => {
-	test("Rust and TypeScript commands emit identical JSON bytes for ticket --json", async () => {
-		const { targets } = resolveCliTargets();
-		if (targets.length < 2) return;
-		const [ts, rust] = targets;
+	test.skipIf(resolveCliTargets().targets.length < 2)(
+		"Rust and TypeScript commands emit identical JSON bytes for ticket --json",
+		async () => {
+			const [ts, rust] = resolveCliTargets().targets;
 		const { f, parent, held, nonHttps } = await seedTicketPageFixture();
 		for (const [argv, tz] of [
 			[["ticket", String(held.id), "--json", "--space", "sp1"], "UTC"],
