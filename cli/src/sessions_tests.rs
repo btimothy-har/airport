@@ -1,0 +1,114 @@
+use super::*;
+use crate::test_env::env_of;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn argv(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_string()).collect()
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("airport-sess-{label}-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn parse_sessions_edge_bounds_and_flags() {
+    let ok: &[(&[&str], Option<&str>, usize)] = &[
+        (&[], None, DEFAULT_SESSIONS),
+        (&["--limit", "1"], None, 1),
+        (&["--limit", "50"], None, 50),
+        (&["--other", "f1", "--limit", "3"], Some("f1"), 3),
+        (&[""], None, DEFAULT_SESSIONS),
+    ];
+    for &(args, flight, limit) in ok {
+        let got = parse_sessions(&argv(args)).unwrap();
+        assert_eq!(got, (flight.map(String::from), limit));
+    }
+    for args in [
+        &["--limit", ""][..],
+        &["--limit", "-1"],
+        &["--limit", "2.5"],
+        &["--limit", "10x"],
+    ] {
+        let msg = parse_sessions(&argv(args)).unwrap_err().message;
+        assert_eq!(msg, "sessions needs a limit of 1 to 50");
+    }
+}
+
+#[test]
+fn parse_instant_ms_validates_calendar_dates_and_leap_years() {
+    assert_eq!(parse_instant_ms("1970-01-01T00-00-00-000Z"), Some(0));
+    let nov = parse_instant_ms("2026-11-18T10-00-00-000Z");
+    assert_eq!(nov, Some(1_794_996_000_000));
+    assert!(parse_instant_ms("2024-02-29T23-59-59-999Z").is_some());
+    for bad in [
+        "2026-02-29T00-00-00-000Z",
+        "2026-02-30T00-00-00-000Z",
+        "2026-04-31T00-00-00-000Z",
+        "2026-13-01T00-00-00-000Z",
+        "2026-00-01T00-00-00-000Z",
+        "2026-01-01T24-00-00-000Z",
+        "2026-01-01T00-60-00-000Z",
+        "not-a-date",
+    ] {
+        assert_eq!(parse_instant_ms(bad), None, "bad={bad}");
+    }
+}
+
+#[test]
+fn omp_sessions_folder_follows_env_precedence() {
+    let dir = temp_dir("omp");
+    let (xdg, home, agent) = (dir.join("xdg"), dir.join("home"), dir.join("agent"));
+    fs::create_dir_all(&xdg).unwrap();
+    let e1 = env_of(&[("XDG_DATA_HOME", xdg.to_str().unwrap())]);
+    let p1 = omp_sessions_folder(&e1, Some(&home)).unwrap();
+    assert_eq!(p1, home.join(".omp/agent/sessions"));
+    fs::create_dir_all(xdg.join("omp")).unwrap();
+    let p2 = omp_sessions_folder(&e1, Some(&home)).unwrap();
+    assert_eq!(p2, xdg.join("omp/sessions"));
+    let e2 = env_of(&[
+        ("PI_CODING_AGENT_DIR", agent.to_str().unwrap()),
+        ("XDG_DATA_HOME", xdg.to_str().unwrap()),
+    ]);
+    let p3 = omp_sessions_folder(&e2, Some(&home)).unwrap();
+    assert_eq!(p3, agent.join("sessions"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn first_line_file_title_and_code_point_cap() {
+    let tags: String = std::iter::repeat_n('\u{e0041}', 600).collect();
+    assert_eq!(title_of(&format!("{tags}hidden")), "");
+
+    let dir = temp_dir("first-line");
+    let put = |n: &str, b: &str| {
+        let p = dir.join(n);
+        fs::write(&p, b).unwrap();
+        p
+    };
+    let ok = put(
+        "ok.jsonl",
+        r#"{"type":"title","title":"Fix\tthe\u001b[31m door"}"#,
+    );
+    assert_eq!(
+        file_title(&ok).unwrap().as_deref(),
+        Some("Fix the\u{fffd}[31m door")
+    );
+    let blank = put("blank.jsonl", "{\"type\":\"title\",\"title\":\"   \"}\n");
+    assert_eq!(file_title(&blank).unwrap(), None);
+    let other = put("other.jsonl", "{\"type\":\"message\",\"title\":\"x\"}\n");
+    assert_eq!(file_title(&other).unwrap(), None);
+    let huge = format!(
+        "{{\"type\":\"title\",\"title\":\"{}\"}}\n",
+        "a".repeat(9000)
+    );
+    let long = put("long.jsonl", &huge);
+    assert_eq!(first_line(&long).unwrap(), None);
+    assert_eq!(file_title(&long).unwrap(), None);
+    assert_eq!(first_line(&dir.join("missing.jsonl")).unwrap(), None);
+    let _ = fs::remove_dir_all(&dir);
+}
