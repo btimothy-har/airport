@@ -16,7 +16,7 @@ fn set_mtime(path: &Path, time: SystemTime) {
 
 #[test]
 fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_expires_patches() {
-    let s = Scratch::new("rm-all", false);
+    let s = Scratch::new("rm-all");
     let now = UNIX_EPOCH + Duration::from_secs(1_796_740_943);
     let (env, clock, tracer) = (env_of(&[]), FixedClock(now), Intercept::new(|_, _, _| None));
     let ctx = s.ctx(&tracer, &env, &clock, &RandomUuid);
@@ -138,7 +138,7 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
 
 #[test]
 fn remove_copy_ignores_user_diff_settings_refuses_existing_patch_and_guards_non_linked_paths() {
-    let s = Scratch::new("rm-guards", false);
+    let s = Scratch::new("rm-guards");
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
 
@@ -271,6 +271,35 @@ fn remove_copy_ignores_user_diff_settings_refuses_existing_patch_and_guards_non_
     };
     let res = remove_copy(&ctx, &s.repo("alpha"), &main_copy);
     assert!(res.kept && res.line.contains("not a linked working copy"));
+    assert!(run_git(&s.main_dir, &["diff", "--cached", "--name-only"]).is_empty());
+
+    // Registered linked worktree whose .git file was deleted must be refused before staging the enclosing main checkout.
+    let nested_wt = s.main_dir.join("nested-wt");
+    run_git(
+        &s.main_dir,
+        &[
+            "worktree",
+            "add",
+            "--no-track",
+            "-b",
+            "wt/nested",
+            nested_wt.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::remove_file(nested_wt.join(".git")).unwrap();
+    let lost_git = remove_copy(
+        &ctx,
+        &s.repo("alpha"),
+        &WorkingCopy {
+            kind: WorkingCopyKind::Full,
+            path: nested_wt,
+            branch: "wt/nested".into(),
+            base: "refs/heads/main".into(),
+            subfolder: None,
+        },
+    );
+    assert!(lost_git.kept && lost_git.line.contains("not a linked working copy"));
     assert!(run_git(&s.main_dir, &["diff", "--cached", "--name-only"]).is_empty());
 
     let plain = s.root.join("no-git-dir");

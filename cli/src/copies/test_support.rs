@@ -157,6 +157,7 @@ pub(super) fn commit_file(dir: &Path, rel: &str, text: &str) -> String {
 pub(super) struct Scratch {
     pub(super) root: PathBuf,
     pub(super) home: PathBuf,
+    pub(super) origin: PathBuf,
     pub(super) peer: PathBuf,
     pub(super) main_dir: PathBuf,
 }
@@ -195,6 +196,7 @@ impl Scratch {
         run_git(&root, &["clone", "-q", o, p]);
         fs::create_dir_all(peer.join("areas/team-a")).unwrap();
         fs::write(peer.join("a.txt"), "one").unwrap();
+        fs::write(peer.join(".gitignore"), "*.log\n").unwrap();
         fs::write(peer.join("areas/team-a/a.txt"), "a\n").unwrap();
         run_git(&peer, &["add", "-A"]);
         run_git(&peer, &["commit", "-q", "-m", "initial"]);
@@ -203,6 +205,7 @@ impl Scratch {
         Self {
             root,
             home,
+            origin,
             peer,
             main_dir,
         }
