@@ -11,6 +11,7 @@ import { main } from "../../cli/cli.ts";
 import { runOp } from "../../flights/ops.ts";
 import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
+import { ensureFolderAvailable, reconcileFolderClaims } from "../../tower/folder-claim.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 import { sessionsOnOldFiles } from "../../tower/old-files.ts";
 import { choose } from "../../tower/open.ts";
@@ -463,15 +464,20 @@ describe("program/tower server mode", () => {
 		const sp1Tower = await admin.agents.getTower("sp1");
 		const sp1Terminal = sp1Tower.controller!.terminal;
 
-		// Live controller terminal: claim stays held.
+		// Live controller terminal in a listed workspace: claim stays held.
 		expect((await tick(ctx, false)).errors).toEqual([]);
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// Unlisted workspace whose controller terminal is still live in hc ls: fail closed, claim stays held.
+		const sp1Space = f.world.spaces.splice(0, 1)[0];
+		expect((await tick(ctx, false)).errors).toEqual([]);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+		f.world.spaces.unshift(sp1Space);
 
 		// Finished terminal still sitting in sp1's tab: claim stays held until the tab or workspace is closed.
 		f.world.setState(sp1Terminal, "finished");
 		expect((await tick(ctx, false)).errors).toEqual([]);
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
-
 		// Close sp1's workspace, but fail hc ls: fail closed, do NOT release claim.
 		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
 		showSpace(f, "sp2", f.repo);
@@ -739,5 +745,49 @@ describe("program/tower server mode", () => {
 		expect(f.world.did("tab.close")[0]).toMatchObject({ confirmed: true });
 		expect(fs.existsSync(path.join(paths(f.state, "sp2").dir, "controller.token"))).toBe(false);
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+	});
+
+	test("stale and handoff claim releases send expected_token_id CAS so a newer claim is never clobbered", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		const oldClaim = (await admin.agents.listFolderClaims(placeKey))[0];
+		expect(oldClaim?.tower_id).toBe("sp1");
+
+		// Close sp1 so Herdr shows sp1 as stale, then replace sp1's claim with a fresh token on the real server.
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		const freshMint = await admin.http.mintToken({
+			role: "controller",
+			tower_id: "sp1",
+			flight_id: null,
+			terminal_key: "controller:sp1",
+		});
+		await admin.agents.releaseFolderClaim("sp1", { expectedTokenId: oldClaim.token_id });
+		await createClient({ baseUrl: srv.url, tokenFile: freshMint.token_file }).agents.claimFolder("sp1");
+
+		const store = openProgramStore(ctx);
+		try {
+			const known = new Map((await store.listTowers()).map(entry => [path.basename(entry.paths.dir), entry]));
+			const staleViewStore = { ...store, listFolderClaims: async () => [oldClaim] };
+
+			// 1. ensureFolderAvailable stale branch must guard DELETE with expectedTokenId.
+			await ensureFolderAvailable(staleViewStore, placeKey, "sp2", [], known, new Map());
+			expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.token_id)).toEqual([freshMint.token_id]);
+
+			// 2. reconcileFolderClaims stale branch must guard DELETE with expectedTokenId.
+			await reconcileFolderClaims(store, [], known, new Map(), [oldClaim]);
+			expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.token_id)).toEqual([freshMint.token_id]);
+
+			// 3. ensureFolderAvailable earlier-tower handoff branch must also guard with expectedTokenId CAS.
+			await ensureFolderAvailable(staleViewStore, placeKey, "sp2", [], known, new Map(), "sp1");
+			expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.token_id)).toEqual([freshMint.token_id]);
+		} finally {
+			store.dispose();
+		}
 	});
 });
