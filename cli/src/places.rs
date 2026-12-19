@@ -172,7 +172,7 @@ pub fn folder_place_key(dir: &Path) -> String {
 }
 
 pub fn map_place_error(err: ClientError) -> AirportError {
-    if err.status == 404 && err.code != "not_found" {
+    if (err.status == 404 && err.code != "not_found") || err.status == 405 {
         AirportError::new(SERVER_OLDER_MESSAGE)
     } else {
         AirportError::new(err.message)
@@ -462,6 +462,10 @@ mod tests {
     fn maps_older_server_404_and_checks_args_before_server_mode() {
         assert_eq!(
             map_place_error(ClientError::new(404, "http_error", "Not Found")).message,
+            SERVER_OLDER_MESSAGE
+        );
+        assert_eq!(
+            map_place_error(ClientError::new(405, "http_error", "Method Not Allowed")).message,
             SERVER_OLDER_MESSAGE
         );
         assert_eq!(
