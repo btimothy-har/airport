@@ -297,8 +297,19 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
     let service = format!("{domain}/{}", cfg.label);
     let bin = ctx.install_dir.join("bin/airport-server");
     let srv_home = resolve_server_home(ctx.env, ctx.user_home, ctx.cwd);
+    let home_str = srv_home.to_string_lossy().into_owned();
     let launchctl = |args: &[&str]| ctx.runner.run(&cfg.launchctl, args, RunOptions::default());
-
+    let server_status = || {
+        let env_pair = [(SERVER_HOME_ENV, home_str.clone())];
+        ctx.runner.run(
+            &bin.to_string_lossy(),
+            &["status"],
+            RunOptions {
+                env: &env_pair,
+                ..RunOptions::default()
+            },
+        )
+    };
     match action {
         ServerAgentAction::On => {
             let interval = trimmed(ctx.env, SERVER_RESTART_INTERVAL_ENV);
@@ -316,17 +327,8 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
                 )));
             }
             let loaded_before = launchctl(&["print", &service]).code == 0;
-            let home_str = srv_home.to_string_lossy().into_owned();
             if !loaded_before {
-                let env_pair = [(SERVER_HOME_ENV, home_str.clone())];
-                let existing = ctx.runner.run(
-                    &bin.to_string_lossy(),
-                    &["status"],
-                    RunOptions {
-                        env: &env_pair,
-                        ..RunOptions::default()
-                    },
-                );
+                let existing = server_status();
                 if existing.code == 0 {
                     return Err(fail(format!(
                         "a server is already running for {} ({}) outside launchd: stop it first",
@@ -448,15 +450,7 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
                 "not loaded"
             };
             let server_state = if is_file(&bin) {
-                let env_pair = [(SERVER_HOME_ENV, srv_home.to_string_lossy().into_owned())];
-                let st = ctx.runner.run(
-                    &bin.to_string_lossy(),
-                    &["status"],
-                    RunOptions {
-                        env: &env_pair,
-                        ..RunOptions::default()
-                    },
-                );
+                let st = server_status();
                 if st.code == 0 {
                     let url = st.stdout.trim();
                     let client = HttpClient::with_parts(

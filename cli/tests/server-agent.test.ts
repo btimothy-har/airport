@@ -139,7 +139,7 @@ describeCli("airport server-agent", target => {
 describe("Rust server-agent installed layout", () => {
 	const rustBin = resolveCliTargets().targets.find(t => t.name === "rust")?.cmd[0];
 
-	test.skipIf(!rustBin)("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
+	test.skipIf(!rustBin || !isMac)("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
 		const f = await createCliFixture({ server: true });
 		const box = makeAgentSandbox("com.example.airport.installed");
 		const install = path.join(box.root, "install");
@@ -171,9 +171,10 @@ describe("Rust server-agent installed layout", () => {
 		const reloadOn = await runInstalled(["server-agent", "on"]);
 		expect(reloadOn.code).toBe(0);
 		expect(fs.readFileSync(box.logFile, "utf8")).toContain("bootout ");
+		expect(fs.readFileSync(box.plistPath, "utf8")).not.toContain("AIRPORT_BIND");
 
 		const liveStatus = await runInstalled(["server-agent", "status"], { STUB_SERVER_URL: f.server!.url });
 		expect(liveStatus.code).toBe(0);
-		expect(liveStatus.stdout).toContain(`server: up (${f.server!.url}`);
+		expect(liveStatus.stdout).toContain(`server: up (${f.server!.url}, build `);
 	});
 });
