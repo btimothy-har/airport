@@ -7,6 +7,9 @@ import { type Flight, load, paths } from "../../../core/store/store.ts";
 import { type Fixture, addFlight, flight, giveTowers, register, runOp, gitSandbox } from "../../../testing/world.ts";
 import { flightCharter } from "../../../core/format/text.ts";
 import { capitalTwin, endedFlight, fails, flightsOf, held, launchFolder, launched, queued, refuses, refusesAfterCopy, roleFile, storeFlights, storeText, terminalAt, tower } from "../../../testing/flight-ops.ts";
+import { isMain, othersInWorktree } from "../../flights/flight-state.ts";
+import { nestedLaunchCwd } from "../../flights/launch.ts";
+import { openProgramStore } from "../../store.ts";
 
 gitSandbox();
 
@@ -547,5 +550,47 @@ describe("the flight is recorded only once its launch held", () => {
 			};
 			expect(await fails(f, "new", { input: { id: "a", title: "t", charter: "c" } })).toBe("flight a did not start (exit 3)");
 			wentBack(t, n);
+		}));
+});
+
+describe("nested-folder launch cwd and worktree-root alignment", () => {
+	test("nestedLaunchCwd returns the matching subfolder when it exists in the worktree and falls back to the worktree root otherwise", () => {
+		const root = fs.mkdtempSync(path.join(fs.realpathSync("/tmp"), "airport-nested-"));
+		try {
+			const repoMain = path.join(root, "repo");
+			const worktree = path.join(root, "wt");
+			const outside = path.join(root, "elsewhere");
+			for (const dir of [path.join(repoMain, "areas", "team-a"), path.join(repoMain, "only-in-main"), path.join(worktree, "areas", "team-a"), outside]) {
+				fs.mkdirSync(dir, { recursive: true });
+			}
+			expect(nestedLaunchCwd(path.join(repoMain, "areas", "team-a"), repoMain, worktree)).toBe(path.join(worktree, "areas", "team-a"));
+			expect(nestedLaunchCwd(repoMain, repoMain, worktree)).toBe(worktree);
+			expect(nestedLaunchCwd(path.join(repoMain, "only-in-main"), repoMain, worktree)).toBe(worktree);
+			expect(nestedLaunchCwd(outside, repoMain, worktree)).toBe(worktree);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("isMain and othersInWorktree compare Git worktree roots for subfolder paths and worktrees nested inside main", () =>
+		tower(async (f) => {
+			const mainSub = path.join(f.repo, "sub");
+			const linkedSub = path.join(f.linked, "sub");
+			const nestedWt = path.join(f.repo, "worktrees", "wt-nested");
+			const nestedSub = path.join(nestedWt, "sub");
+			for (const dir of [mainSub, linkedSub, nestedSub]) fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(nestedWt, ".git"), "gitdir: ../../.git/worktrees/wt-nested\n");
+			const a = addFlight(f, "a", { copy: { path: f.linked, branch: "wt/a", base: "refs/heads/main" } });
+			const b = addFlight(f, "b", { copy: { path: f.linked, branch: "wt/b", base: "refs/heads/main" } });
+			register(f, a, linkedSub);
+			expect(isMain(a, mainSub)).toBe(true);
+			expect(isMain(a, nestedSub)).toBe(false);
+			const store = openProgramStore(f.ctx);
+			try {
+				const loaded = (await store.loadTower("sp1"))!;
+				expect(await othersInWorktree(f.ctx, store, loaded, b, f.linked)).toEqual([`a (${a.terminal})`]);
+			} finally {
+				store.dispose();
+			}
 		}));
 });

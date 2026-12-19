@@ -1,5 +1,5 @@
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
-import { type Context, type Live, hcJson, liveTerminals, real } from "../../core/host/run.ts";
+import { type Context, type Live, hcJson, liveTerminals, real, worktreeRoot } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Flight, type SessionState } from "../../core/store/store.ts";
 import type { ProgramStore } from "../store.ts";
 
@@ -15,9 +15,14 @@ export function flightOf(tower: Tower, id: string): Flight {
 	return flight;
 }
 
-/** Whether `dir` is the flight's main checkout, as real paths where both exist. */
+/** The folder used to compare `dir` against `flight`: Git worktree root for Git repository flights, exact real path for custom-command copies and folder places. */
+export function normalizeWorktree(flight: Flight, dir: string): string {
+	return flight.copy.custom || flight.repo.folder ? real(dir) : worktreeRoot(dir);
+}
+
+/** Whether `dir` is inside the flight's main checkout. */
 export function isMain(flight: Flight, dir: string): boolean {
-	return real(dir) === real(flight.repo.main);
+	return normalizeWorktree(flight, dir) === real(flight.repo.main);
 }
 
 /**
@@ -28,7 +33,8 @@ export function isMain(flight: Flight, dir: string): boolean {
  */
 export async function othersInWorktree(ctx: Context, store: ProgramStore, tower: Tower, flight: Flight, worktree: string, live?: Live): Promise<string[]> {
 	const own = sessionPrefix(tower.space, flight.id);
-	const rows = (await store.allSessionRows()).filter(row => !row.key.startsWith(own) && !!row.worktree && real(row.worktree) === real(worktree));
+	const target = normalizeWorktree(flight, worktree);
+	const rows = (await store.allSessionRows()).filter(row => !row.key.startsWith(own) && !!row.worktree && normalizeWorktree(flight, row.worktree) === target);
 	if (rows.length === 0) return [];
 	const listed = live ?? (await liveTerminals(ctx.run));
 	const towers = (await store.listTowers()).flatMap(({ tower: found }) => (found ? [found] : []));

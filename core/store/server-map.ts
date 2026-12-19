@@ -36,9 +36,11 @@ export function toFlight(rec: FlightRecord): Flight {
 		terminal: rec.terminal,
 		launched: rec.launched,
 		copy: {
+			...(rec.copy.kind ? { kind: rec.copy.kind } : {}),
 			path: rec.copy.path,
 			branch: rec.copy.branch,
 			base: rec.copy.base,
+			...(rec.copy.subfolder ? { subfolder: rec.copy.subfolder } : {}),
 			...(rec.copy.custom ? { custom: rec.copy.custom } : {}),
 		},
 	};
@@ -53,7 +55,7 @@ export function fromFlight(flight: Flight): FlightRecord {
 		effort: flight.effort,
 		terminal: flight.terminal,
 		launched: flight.launched,
-		copy: { path: flight.copy.path, branch: flight.copy.branch, base: flight.copy.base, custom: flight.copy.custom },
+		copy: { kind: flight.copy.kind, path: flight.copy.path, branch: flight.copy.branch, base: flight.copy.base, subfolder: flight.copy.subfolder, custom: flight.copy.custom },
 	};
 }
 

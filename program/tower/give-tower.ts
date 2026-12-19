@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { plainPlaceText } from "../../core/host/places.ts";
+import { plainPlaceText, serverPlainPlaceText } from "../../core/host/places.ts";
 import { type Context, type Live, appJson, folderPlaceKey, real } from "../../core/host/run.ts";
 import { AirportError } from "../../core/store/store.ts";
 import { openProgramStore } from "../store.ts";
@@ -18,7 +18,7 @@ const PLAIN_TAB = "omp";
  * a controller at its shell restarted and a tower of fewer panes given the rest. A tower tab made now has all its panes already.
  */
 export async function giveTower(ctx: Context, restore: boolean, made?: () => Promise<string>, chosenFolder?: string): Promise<string | undefined> {
-	let plain: string | undefined;
+	let plain: { folder: string; server: boolean } | undefined;
 	await withTickLock(ctx, async () => {
 		const store = openProgramStore(ctx);
 		try {
@@ -40,9 +40,9 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 			const existingTower = known.get(space.id)?.tower;
 			// A folder with neither git (with a main checkout) nor an entry in the places file is plain omp: it gets no tower, unless it had one.
 			if (!existingTower && !earlier) {
-				const place = await controllerFolder(ctx, space);
+				const place = await controllerFolder(ctx, space, undefined, store.mode === "server");
 				if (!place.repo) {
-					plain = place.folder;
+					plain = { folder: place.folder, server: store.mode === "server" };
 					if (!space.tabs.some(tab => tab.name === PLAIN_TAB)) await appJson(ctx.run, ["do", "tab.new", JSON.stringify({ space: space.id, name: PLAIN_TAB, folder: place.folder, argv: ["omp", ...(place.folder === real(ctx.userHome) ? ["--allow-home"] : [])], focus: true })]);
 					return;
 				}
@@ -60,5 +60,5 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 			store.dispose();
 		}
 	});
-	return plain === undefined ? undefined : `${plainPlaceText(ctx.userHome, plain)} A plain omp session is open there.`;
+	return plain === undefined ? undefined : `${plain.server ? serverPlainPlaceText(plain.folder) : plainPlaceText(ctx.userHome, plain.folder)} A plain omp session is open there.`;
 }

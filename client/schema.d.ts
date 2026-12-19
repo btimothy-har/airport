@@ -244,6 +244,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_places"];
+        put: operations["put_place"];
+        post?: never;
+        delete: operations["delete_place"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/places/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["resolve_place"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans": {
         parameters: {
             query?: never;
@@ -1184,6 +1216,17 @@ export interface components {
             label: string;
             main: string;
         };
+        PlaceSettings: {
+            extra_paths: string[];
+            folder: string;
+            setup_command?: string | null;
+            /** Format: int64 */
+            updated_at: number;
+            worktree_folder?: string | null;
+        };
+        PlaceSettingsListResponse: {
+            places: components["schemas"]["PlaceSettings"][];
+        };
         Plan: {
             base: string;
             /** Format: int64 */
@@ -1388,6 +1431,12 @@ export interface components {
             sent_now?: boolean | null;
             text: string;
         };
+        PutPlaceSettingsRequest: {
+            extra_paths?: string[];
+            folder: string;
+            setup_command?: string | null;
+            worktree_folder?: string | null;
+        };
         RegisterSessionRequest: {
             key: string;
             terminal: string;
@@ -1398,6 +1447,9 @@ export interface components {
         };
         ReleaseAllTicketsResponse: {
             tickets: components["schemas"]["Ticket"][];
+        };
+        ResolvePlaceSettingsResponse: {
+            place?: null | components["schemas"]["PlaceSettings"];
         };
         ResyncData: {
             /** Format: int64 */
@@ -1646,11 +1698,15 @@ export interface components {
         };
         /** @enum {string} */
         WaitOutcome: "idle_started" | "queued_aside" | "unconfirmed" | "withdrawn" | "failed";
+        /** @enum {string} */
+        WorkingCopyKind: "full" | "partial";
         WorkingCopyRecord: {
             base: string;
             branch: string;
             custom?: string | null;
+            kind?: components["schemas"]["WorkingCopyKind"];
             path: string;
+            subfolder?: string | null;
         };
         /** @enum {string} */
         WorkspaceAsk: "none" | "waits" | "answered";
@@ -2407,6 +2463,152 @@ export interface operations {
                 };
             };
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_places: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceSettingsListResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_place: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPlaceSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceSettings"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_place: {
+        parameters: {
+            query: {
+                folder: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resolve_place: {
+        parameters: {
+            query: {
+                folder: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvePlaceSettingsResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
