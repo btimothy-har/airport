@@ -1,11 +1,18 @@
 pub mod auth;
+pub mod board;
 pub mod cli;
+pub mod copies;
 pub mod extras;
 pub mod flight_state;
+pub mod flightplan;
 pub mod guards;
 pub mod herdr;
 pub mod http;
+pub mod ops;
+pub mod page;
 pub mod park;
+pub mod places;
+pub mod plan_format;
 pub mod run;
 pub mod server_agent;
 pub mod text;
@@ -45,6 +52,14 @@ pub trait Clock {
     fn now(&self) -> Instant;
     fn sleep(&self, duration: Duration);
     fn epoch_ms(&self) -> i64;
+    fn now_system(&self) -> SystemTime {
+        let ms = self.epoch_ms();
+        if ms >= 0 {
+            UNIX_EPOCH + Duration::from_millis(ms as u64)
+        } else {
+            UNIX_EPOCH - Duration::from_millis(ms.unsigned_abs())
+        }
+    }
 }
 
 impl<C: Clock + ?Sized> Clock for &C {
@@ -83,12 +98,29 @@ impl Clock for SystemClock {
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
     let runner = run::SystemRunner;
+    let clock = SystemClock;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
+    let cwd = std::env::current_dir().ok();
+    let user_home = env
+        .get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(auth::user_home_dir);
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let out = cli::run_cli(&args, &env, install_dir.as_deref(), &runner);
+    let out = cli::run_cli_with_io(
+        &args,
+        &env,
+        install_dir.as_deref(),
+        &runner,
+        &clock,
+        cli::CliIo {
+            cwd: cwd.as_deref(),
+            user_home: user_home.as_deref(),
+        },
+    );
     let mut stdout = io::stdout().lock();
     for line in out.stdout {
         if writeln!(stdout, "{line}").is_err() {

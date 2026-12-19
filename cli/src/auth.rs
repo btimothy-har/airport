@@ -144,7 +144,7 @@ impl ServerConfig {
 }
 
 #[cfg(unix)]
-fn user_home_dir() -> Option<PathBuf> {
+pub(crate) fn user_home_dir() -> Option<PathBuf> {
     use std::ffi::CStr;
     use std::os::unix::ffi::OsStrExt;
     unsafe {
@@ -158,7 +158,7 @@ fn user_home_dir() -> Option<PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn user_home_dir() -> Option<PathBuf> {
+pub(crate) fn user_home_dir() -> Option<PathBuf> {
     None
 }
 
