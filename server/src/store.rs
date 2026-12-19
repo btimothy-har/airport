@@ -8,9 +8,12 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
+type SchemaMigrate = fn(&rusqlite::Transaction<'_>) -> Result<(), String>;
+
 struct SchemaStep {
     name: &'static str,
     ddl: &'static [&'static str],
+    migrate: Option<SchemaMigrate>,
 }
 
 const CORE_DDL: &str = "
@@ -45,42 +48,57 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
     SchemaStep {
         name: "core",
         ddl: &[CORE_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "auth_and_deliveries",
         ddl: &[crate::auth::TOKENS_DDL, crate::deliveries::DELIVERIES_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "workspace_core",
         ddl: &[crate::workspace::store::WORKSPACE_CORE_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "scratchpad",
         ddl: &[crate::scratchpad::SCRATCHPAD_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "message_board",
         ddl: &[crate::message_board::MESSAGE_BOARD_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "agents",
         ddl: &[crate::agents::AGENTS_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "plans",
         ddl: &[crate::plans::PLANS_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "tickets",
         ddl: &[crate::tickets::TICKETS_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "controller_session_needs",
         ddl: &[crate::agents::CONTROLLER_SESSION_NEEDS_DDL],
+        migrate: None,
     },
     SchemaStep {
         name: "folder_claims",
         ddl: &[crate::agents::FOLDER_CLAIMS_DDL],
+        migrate: None,
+    },
+    SchemaStep {
+        name: "ticket_update_kind",
+        ddl: &[crate::tickets::TICKET_UPDATE_KIND_DDL],
+        migrate: Some(crate::tickets::backfill_ticket_update_kinds),
     },
 ];
 
@@ -250,6 +268,9 @@ fn apply_schema_steps(conn: &mut Connection, from_version: usize) -> Result<(), 
         for sql in step.ddl {
             tx.execute_batch(sql)
                 .map_err(|e| format!("schema step {} ddl: {e}", step.name))?;
+        }
+        if let Some(migrate) = step.migrate {
+            migrate(&tx).map_err(|e| format!("schema step {} migrate: {e}", step.name))?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next_version};"))
             .map_err(|e| format!("schema step {} user_version: {e}", step.name))?;

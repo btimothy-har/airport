@@ -4,8 +4,8 @@ use crate::tickets::store::row_to_update;
 use rusqlite::{Connection, params};
 
 // Shared legacy literal matching `WORKSPACE_GONE` in `core/store/tickets/names.ts`:
-// written on `released` updates when closing flights of an earlier tower whose workspace is gone.
-const WORKSPACE_GONE: &str = "its tower's workspace is gone";
+// written on `release_workspace_gone` updates when closing flights of an earlier tower whose workspace is gone.
+pub(crate) const WORKSPACE_GONE: &str = "its tower's workspace is gone";
 
 // Callers pairing this with `controller_news` must run both inside the same SQLite transaction
 // so the returned cursor and updates come from the same read snapshot.
@@ -43,7 +43,7 @@ pub(crate) fn controller_news(
     let tower_prefix = format!("{tower_id}/");
 
     conn.prepare(
-        "SELECT u.id, u.ticket_id, u.state, u.author, u.text, u.branch, u.pull, u.closed_as, u.at
+        "SELECT u.id, u.ticket_id, u.state, u.kind, u.author, u.text, u.branch, u.pull, u.closed_as, u.at
          FROM ticket_updates u
          JOIN tickets t ON t.id = u.ticket_id
          WHERE u.id > ?1
@@ -55,62 +55,31 @@ pub(crate) fn controller_news(
                    AND instr(u.author, '/') > 1
                    AND instr(substr(u.author, instr(u.author, '/') + 1), '@') > 0
                    AND (
-                       (
-                           instr(u.author, ?5) = 1
-                           AND u.state IN ('blocked', 'done', 'ready')
-                           AND (
-                               SELECT u2.state FROM ticket_updates u2
-                               WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                               ORDER BY u2.id DESC LIMIT 1
-                           ) <> u.state
-                       )
+                       u.kind = 'filed'
                        OR (
-                           u.state = 'new'
-                           AND NOT EXISTS (
-                               SELECT 1 FROM ticket_updates u2
-                               WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                           )
+                           instr(u.author, ?4) = 1
+                           AND u.kind IN ('block', 'done', 'release')
                        )
                    )
                )
                OR (
-                   u.state = 'ready'
+                   u.kind = 'release_workspace_gone'
                    AND u.author = ?3
-                   AND instr(u.text, ?4) = 1
                )
                OR (
-                   u.state = 'ready'
-                   AND (
-                       SELECT u2.state FROM ticket_updates u2
-                       WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                       ORDER BY u2.id DESC LIMIT 1
-                   ) IN ('claimed', 'blocked')
+                   u.kind = 'release_session_end'
                    AND instr(
                        COALESCE(
                            (
                                SELECT u3.author FROM ticket_updates u3
-                               WHERE u3.ticket_id = u.ticket_id AND u3.id < u.id
-                                 AND u3.state = 'claimed'
-                                 AND (
-                                     COALESCE(
-                                         (
-                                             SELECT u4.state FROM ticket_updates u4
-                                             WHERE u4.ticket_id = u3.ticket_id AND u4.id < u3.id
-                                             ORDER BY u4.id DESC LIMIT 1
-                                         ),
-                                         ''
-                                     ) <> 'claimed'
-                                     OR (
-                                         instr(u3.author, 'controller:') <> 1
-                                         AND instr(u3.author, '/') > 1
-                                         AND instr(substr(u3.author, instr(u3.author, '/') + 1), '@') > 0
-                                     )
-                                 )
+                               WHERE u3.ticket_id = u.ticket_id
+                                 AND u3.id < u.id
+                                 AND u3.kind IN ('claim', 'takeover')
                                ORDER BY u3.id DESC LIMIT 1
                            ),
                            ''
                        ),
-                       ?5
+                       ?4
                    ) = 1
                )
            )
@@ -118,7 +87,7 @@ pub(crate) fn controller_news(
     )
     .map_err(internal)?
     .query_map(
-        params![after, tower_place, controller_actor, WORKSPACE_GONE, tower_prefix],
+        params![after, tower_place, controller_actor, tower_prefix],
         row_to_update,
     )
     .map_err(internal)?

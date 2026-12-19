@@ -358,7 +358,9 @@ describe("single-place towers, cross-place controller access, and shared-place i
 		async (expectedType, action) => {
 			const w = await setupPlacesWorld("/work/place-main");
 			const base = action === "create" ? null : await mkTicket(w.url, w.ctrl1, { place_key: "/work/place-main", title: "Base" });
-
+			if (action === "assign") {
+				await api(w.url, `/api/v1/tickets/${base!.id}/updates`, "POST", bearer(w.ctrl1), { state: "ready", text: "ready" });
+			}
 			const sse2 = await openSse(w.url, w.ctrl2, "?tower_id=t2");
 			const sse3 = await openSse(w.url, w.ctrl3, "?tower_id=t3");
 			try {

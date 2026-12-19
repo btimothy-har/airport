@@ -282,7 +282,7 @@ describe("server-mode flight mailbox", () => {
 		await ctrl.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
 		const assigned = await ctrl.tickets.assign(
 			ticket.id,
-			{ terminal_key: "t7", sent_back: false, text: "check edge case" },
+			{ terminal_key: "t7", text: "check edge case" },
 			{ wait: true },
 		);
 		expect(assigned.delivery_outcome).toBe("queued_aside");

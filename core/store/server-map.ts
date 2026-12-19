@@ -10,7 +10,6 @@ import {
 	type ScratchpadEntry as ServerScratchpadEntry,
 	type SessionRecord,
 	type Ticket as ServerTicket,
-	type TicketState as ServerTicketState,
 	type TicketUpdate as ServerTicketUpdate,
 	type TicketView as ServerTicketView,
 	type Tower as ServerTower,
@@ -19,7 +18,6 @@ import { scrub } from "../format/text.ts";
 import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
-import { isControllerName } from "./tickets/names.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
 export function asAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
@@ -101,97 +99,85 @@ export function toTicket(t: ServerTicket): Ticket {
 	};
 }
 
-function isAdminAuthor(author: string): boolean {
-	return author === "human" || author.startsWith("controller:");
-}
+const SERVER_OLDER_MESSAGE = "server is older than airport: run `airport server-agent restart`";
 
-type ClassifiedUpdate = {
+type MappedUpdate = {
 	note?: Note;
 	log?: LogEntry;
 	latest: ListedTicket["latest"];
 };
 
-function classifyTicketUpdate(
-	u: ServerTicketView["updates"][number],
-	previousState: ServerTicketState | null | undefined,
-	fallbackClosedAs: string | null | undefined,
-	isTakeover: boolean,
-): ClassifiedUpdate {
-	if (u.state === previousState && !isTakeover) {
-		if (u.text.trim() !== "") {
+function requireUpdateKind(u: ServerTicketUpdate): ServerTicketUpdate["kind"] {
+	if (!u.kind) throw new AirportError(SERVER_OLDER_MESSAGE);
+	return u.kind;
+}
+
+function mapTicketUpdate(u: ServerTicketUpdate, fallbackClosedAs: string | null | undefined): MappedUpdate {
+	const kind = requireUpdateKind(u);
+	const hasText = u.text.trim() !== "";
+	const note: Note | undefined = hasText
+		? { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at }
+		: undefined;
+	switch (kind) {
+		case "filed":
 			return {
-				note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at },
-				latest: { type: "note", author: u.author, at: u.at },
+				log: { type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at },
+				latest: { type: "log", kind: "filed", author: u.author, text: "", at: u.at },
+			};
+		case "note":
+			if (note) return { note, latest: { type: "note", author: u.author, at: u.at } };
+			return { latest: { type: "log", kind: "done", author: u.author, text: "", at: u.at } };
+		case "promote":
+			return {
+				...(note ? { note } : {}),
+				log: { type: "log", ticket: u.ticket_id, kind: "promoted", author: u.author, text: u.text, at: u.at },
+				latest: { type: "log", kind: "promoted", author: u.author, text: u.text, at: u.at },
+			};
+		case "rerank":
+			if (note) return { note, latest: { type: "note", author: u.author, at: u.at } };
+			return { latest: { type: "log", kind: "promoted", author: u.author, text: "", at: u.at } };
+		case "claim":
+		case "takeover":
+			return {
+				...(note ? { note } : {}),
+				log: { type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at },
+				latest: { type: "log", kind: "claimed", author: u.author, text: "", at: u.at },
+			};
+		case "block":
+			return {
+				log: { type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at },
+				latest: { type: "log", kind: "blocked", author: u.author, text: u.text, at: u.at },
+			};
+		case "done":
+			return {
+				...(note ? { note } : {}),
+				log: { type: "log", ticket: u.ticket_id, kind: "done", author: u.author, text: "", at: u.at },
+				latest: { type: "log", kind: "done", author: u.author, text: "", at: u.at },
+			};
+		case "release":
+		case "release_session_end":
+		case "release_workspace_gone":
+		case "return":
+			return {
+				log: { type: "log", ticket: u.ticket_id, kind: "released", author: u.author, text: u.text, at: u.at },
+				latest: { type: "log", kind: "released", author: u.author, text: u.text, at: u.at },
+			};
+		case "close": {
+			const reason = u.closed_as ?? fallbackClosedAs ?? "dropped";
+			const closeText = hasText ? `${reason}\n${u.text}` : reason;
+			return {
+				log: { type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at },
+				latest: { type: "log", kind: "closed", author: u.author, text: reason, at: u.at },
 			};
 		}
-		// Server accepts empty same-state text only for `ready -> ready` re-ranks; legacy empty `done -> done` falls through.
-		if (u.state === "ready") {
-			return {
-				latest: { type: "log", kind: "promoted", author: u.author, text: "", at: u.at },
-			};
-		}
 	}
-	if (u.state === "new") {
-		return {
-			log: { type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at },
-			latest: { type: "log", kind: "filed", author: u.author, text: "", at: u.at },
-		};
-	}
-	if (u.state === "ready") {
-		const released = previousState === "claimed" || previousState === "blocked" || previousState === "done";
-		const kind = released ? "released" : "promoted";
-		return {
-			...(!released && u.text.trim() !== ""
-				? { note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at } }
-				: {}),
-			log: { type: "log", ticket: u.ticket_id, kind, author: u.author, text: u.text, at: u.at },
-			latest: { type: "log", kind, author: u.author, text: u.text, at: u.at },
-		};
-	}
-	if (u.state === "claimed") {
-		return {
-			...(u.text.trim() !== ""
-				? { note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at } }
-				: {}),
-			log: { type: "log", ticket: u.ticket_id, kind: "claimed", author: u.author, text: u.text, at: u.at },
-			latest: { type: "log", kind: "claimed", author: u.author, text: "", at: u.at },
-		};
-	}
-	if (u.state === "blocked") {
-		return {
-			log: { type: "log", ticket: u.ticket_id, kind: "blocked", author: u.author, text: u.text, at: u.at },
-			latest: { type: "log", kind: "blocked", author: u.author, text: u.text, at: u.at },
-		};
-	}
-	if (u.state === "done") {
-		return {
-			...(u.text.trim() !== ""
-				? { note: { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at } }
-				: {}),
-			log: { type: "log", ticket: u.ticket_id, kind: "done", author: u.author, text: "", at: u.at },
-			latest: { type: "log", kind: "done", author: u.author, text: "", at: u.at },
-		};
-	}
-	const reason = u.closed_as ?? fallbackClosedAs ?? "dropped";
-	const closeText = u.text.trim() ? `${reason}\n${u.text}` : reason;
-	return {
-		log: { type: "log", ticket: u.ticket_id, kind: "closed", author: u.author, text: closeText, at: u.at },
-		latest: { type: "log", kind: "closed", author: u.author, text: reason, at: u.at },
-	};
 }
 
 export function toListedTicket(item: ServerListedTicket): ListedTicket {
 	const ticket = toTicket(item.ticket);
 	const u = item.latest_update;
-	const isTakeover =
-		u !== null &&
-		u !== undefined &&
-		u.state === "claimed" &&
-		item.previous_state === "claimed" &&
-		u.author === ticket.holder &&
-		u.at === ticket.claimedAt;
 	const latest = u
-		? classifyTicketUpdate(u, item.previous_state, ticket.closedAs, isTakeover).latest
+		? mapTicketUpdate(u, ticket.closedAs).latest
 		: { type: "log" as const, kind: "filed" as const, author: ticket.filedBy, text: "", at: ticket.created };
 	return {
 		...ticket,
@@ -207,17 +193,10 @@ export function toTicketView(view: ServerTicketView): TicketDetail {
 	const ticket = toTicket(view.ticket);
 	const notes: Note[] = [];
 	const log: LogEntry[] = [];
-	let prev: ServerTicketState | undefined;
-	let holder: string | undefined;
 	for (const u of view.updates) {
-		const isTakeover = prev === "claimed" && u.state === "claimed" && holder !== undefined && u.author !== holder && !isAdminAuthor(u.author);
-		const classified = classifyTicketUpdate(u, prev, view.ticket.closed_as, isTakeover);
-		if (classified.note) notes.push(classified.note);
-		if (classified.log) {
-			log.push(classified.log);
-			if (classified.log.kind === "claimed") holder = u.author;
-		}
-		prev = u.state;
+		const mapped = mapTicketUpdate(u, view.ticket.closed_as);
+		if (mapped.note) notes.push(mapped.note);
+		if (mapped.log) log.push(mapped.log);
 	}
 	return {
 		...ticket,
@@ -353,16 +332,17 @@ export async function actOnServerPlan(
 
 /** Maps a server controller-news ticket update to a local `LogEntry` with its id. */
 export function toNewsEntry(u: ServerTicketUpdate): LogEntry & { id: number } {
+	const updateKind = requireUpdateKind(u);
 	const kind: LogKind =
-		u.state === "done"
+		updateKind === "done"
 			? "done"
-			: u.state === "blocked"
+			: updateKind === "block"
 				? "blocked"
-				: u.state === "ready"
-					? isControllerName(u.author) || u.author === "human"
+				: updateKind === "release"
+					? "let go"
+					: updateKind === "release_session_end" || updateKind === "release_workspace_gone"
 						? "released"
-						: "let go"
-					: "filed";
+						: "filed";
 	return {
 		type: "log",
 		id: u.id,

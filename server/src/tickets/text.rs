@@ -1,5 +1,7 @@
 use crate::store::StoreError;
-use crate::tickets::contract::{CloseReason, LabelColour, LabelName, TicketState};
+use crate::tickets::contract::{
+    CloseReason, LabelColour, LabelName, TicketState, TicketUpdateKind,
+};
 use std::collections::BTreeSet;
 
 pub const MAX_TITLE_LEN: usize = 120;
@@ -41,6 +43,47 @@ pub fn str_to_state(s: &str) -> rusqlite::Result<TicketState> {
         _ => Err(rusqlite::Error::InvalidColumnType(
             0,
             "state".into(),
+            rusqlite::types::Type::Text,
+        )),
+    }
+}
+
+pub fn kind_to_str(k: TicketUpdateKind) -> &'static str {
+    match k {
+        TicketUpdateKind::Filed => "filed",
+        TicketUpdateKind::Note => "note",
+        TicketUpdateKind::Promote => "promote",
+        TicketUpdateKind::Rerank => "rerank",
+        TicketUpdateKind::Claim => "claim",
+        TicketUpdateKind::Takeover => "takeover",
+        TicketUpdateKind::Block => "block",
+        TicketUpdateKind::Done => "done",
+        TicketUpdateKind::Release => "release",
+        TicketUpdateKind::ReleaseSessionEnd => "release_session_end",
+        TicketUpdateKind::ReleaseWorkspaceGone => "release_workspace_gone",
+        TicketUpdateKind::Return => "return",
+        TicketUpdateKind::Close => "close",
+    }
+}
+
+pub fn str_to_kind(s: &str) -> rusqlite::Result<TicketUpdateKind> {
+    match s {
+        "filed" => Ok(TicketUpdateKind::Filed),
+        "note" => Ok(TicketUpdateKind::Note),
+        "promote" => Ok(TicketUpdateKind::Promote),
+        "rerank" => Ok(TicketUpdateKind::Rerank),
+        "claim" => Ok(TicketUpdateKind::Claim),
+        "takeover" => Ok(TicketUpdateKind::Takeover),
+        "block" => Ok(TicketUpdateKind::Block),
+        "done" => Ok(TicketUpdateKind::Done),
+        "release" => Ok(TicketUpdateKind::Release),
+        "release_session_end" => Ok(TicketUpdateKind::ReleaseSessionEnd),
+        "release_workspace_gone" => Ok(TicketUpdateKind::ReleaseWorkspaceGone),
+        "return" => Ok(TicketUpdateKind::Return),
+        "close" => Ok(TicketUpdateKind::Close),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            "kind".into(),
             rusqlite::types::Type::Text,
         )),
     }

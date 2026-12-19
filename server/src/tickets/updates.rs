@@ -3,8 +3,9 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
-    Ticket, TicketState, TicketUpdatedEventData,
+    Ticket, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
+use crate::tickets::news::WORKSPACE_GONE;
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
     holder_belongs_to_other_tower, insert_update_tx, require_ticket, row_to_stored_ticket,
@@ -158,6 +159,7 @@ fn plan_transition(
                 check_withdrawal()?;
                 Ok(TransitionAction::Claim {
                     preserve_claimed_at: false,
+                    takeover: true,
                 })
             } else {
                 Err(StoreError::Conflict(format!(
@@ -190,6 +192,7 @@ fn plan_transition(
             check_withdrawal()?;
             Ok(TransitionAction::Claim {
                 preserve_claimed_at: false,
+                takeover: false,
             })
         }
         (TicketState::Blocked, TicketState::Claimed) => {
@@ -203,6 +206,7 @@ fn plan_transition(
             }
             Ok(TransitionAction::Claim {
                 preserve_claimed_at: is_exact_holder,
+                takeover: !is_exact_holder,
             })
         }
         (TicketState::Done, TicketState::Claimed) => {
@@ -214,6 +218,7 @@ fn plan_transition(
             check_withdrawal()?;
             Ok(TransitionAction::Claim {
                 preserve_claimed_at: false,
+                takeover: false,
             })
         }
         (TicketState::Claimed, TicketState::Blocked) => {
@@ -365,7 +370,7 @@ pub fn post_ticket_update(
         if matches!(action, TransitionAction::ClaimNoOp) {
             let update = tx
                 .query_row(
-                    "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
+                    "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
                      FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
                     params![ticket_id],
                     row_to_update,
@@ -390,6 +395,19 @@ pub fn post_ticket_update(
             )));
         }
 
+        let update_kind = match action {
+            TransitionAction::SameState { rerank: true } => TicketUpdateKind::Rerank,
+            TransitionAction::SameState { rerank: false } => TicketUpdateKind::Note,
+            TransitionAction::ClaimNoOp => unreachable!("handled before mutation"),
+            TransitionAction::Promote => TicketUpdateKind::Promote,
+            TransitionAction::Claim { takeover: true, .. } => TicketUpdateKind::Takeover,
+            TransitionAction::Claim { takeover: false, .. } => TicketUpdateKind::Claim,
+            TransitionAction::HolderState => TicketUpdateKind::Block,
+            TransitionAction::Done => TicketUpdateKind::Done,
+            TransitionAction::Release { from_done: true } => TicketUpdateKind::Return,
+            TransitionAction::Release { from_done: false } => TicketUpdateKind::Release,
+            TransitionAction::Close(_) => TicketUpdateKind::Close,
+        };
         match action {
             TransitionAction::SameState { rerank } => {
                 if rerank {
@@ -412,6 +430,7 @@ pub fn post_ticket_update(
             }
             TransitionAction::Claim {
                 preserve_claimed_at,
+                ..
             } => {
                 let claimed_at = if preserve_claimed_at {
                     stored.ticket.claimed_at.unwrap_or(now)
@@ -492,6 +511,7 @@ pub fn post_ticket_update(
             NewUpdate {
                 ticket_id,
                 state: req.state,
+                kind: update_kind,
                 author: &caller.actor,
                 text: &text,
                 branch: branch.as_deref(),
@@ -577,11 +597,18 @@ pub fn release_all_tickets(
                 params![now, stored.ticket.place_key, tid, holder_terminal],
             )
             .map_err(internal)?;
+            let kind = if caller.actor.starts_with("controller:") && reason.starts_with(WORKSPACE_GONE)
+            {
+                TicketUpdateKind::ReleaseWorkspaceGone
+            } else {
+                TicketUpdateKind::ReleaseSessionEnd
+            };
             let update = insert_update_tx(
                 &tx,
                 NewUpdate {
                     ticket_id: tid,
                     state: TicketState::Ready,
+                    kind,
                     author: &caller.actor,
                     text: &reason,
                     branch: stored.ticket.branch.as_deref(),

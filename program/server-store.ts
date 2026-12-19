@@ -563,7 +563,6 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 					id,
 					{
 						terminal_key: flight.terminal,
-						sent_back: input.back,
 						text: input.text || undefined,
 						seen_holder: input.holder,
 					},

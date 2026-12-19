@@ -4,15 +4,17 @@ use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
-    TicketUpdate, TicketView, TicketWaitRef,
+    TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
 pub use crate::tickets::metadata::{
     list_labels, record_assignment, rollback_assignment, update_label_colour,
     update_ticket_metadata, withdraw_assignment,
 };
+use crate::tickets::news::WORKSPACE_GONE;
 use crate::tickets::text::{
-    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, normalize_labels, state_to_str,
-    str_to_close, str_to_colour, str_to_state, validate_body, validate_non_empty, validate_title,
+    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
+    state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
+    validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -275,19 +277,20 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
 
 pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
     let closed_as = r
-        .get::<_, Option<String>>(7)?
+        .get::<_, Option<String>>(8)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     Ok(TicketUpdate {
         id: r.get(0)?,
         ticket_id: r.get(1)?,
         state: str_to_state(&r.get::<_, String>(2)?)?,
-        author: r.get(3)?,
-        text: r.get(4)?,
-        branch: r.get(5)?,
-        pull: r.get(6)?,
+        kind: str_to_kind(&r.get::<_, String>(3)?)?,
+        author: r.get(4)?,
+        text: r.get(5)?,
+        branch: r.get(6)?,
+        pull: r.get(7)?,
         closed_as,
-        at: r.get(8)?,
+        at: r.get(9)?,
     })
 }
 
@@ -410,6 +413,7 @@ pub(crate) fn set_waits_tx(
 pub(crate) struct NewUpdate<'a> {
     pub ticket_id: i64,
     pub state: TicketState,
+    pub kind: TicketUpdateKind,
     pub author: &'a str,
     pub text: &'a str,
     pub branch: Option<&'a str>,
@@ -423,11 +427,12 @@ pub(crate) fn insert_update_tx(
     u: NewUpdate<'_>,
 ) -> Result<TicketUpdate, StoreError> {
     conn.execute(
-        "INSERT INTO ticket_updates (ticket_id, state, author, text, branch, pull, closed_as, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, branch, pull, closed_as, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             u.ticket_id,
             state_to_str(u.state),
+            kind_to_str(u.kind),
             u.author,
             u.text,
             u.branch,
@@ -442,6 +447,7 @@ pub(crate) fn insert_update_tx(
         id,
         ticket_id: u.ticket_id,
         state: u.state,
+        kind: u.kind,
         author: u.author.to_string(),
         text: u.text.to_string(),
         branch: u.branch.map(str::to_string),
@@ -457,7 +463,7 @@ pub(crate) fn build_ticket_view(
 ) -> Result<TicketView, StoreError> {
     let updates = conn
         .prepare(
-            "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
+            "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
              FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id ASC",
         )
         .map_err(internal)?
@@ -627,6 +633,7 @@ pub fn create_ticket(
             NewUpdate {
                 ticket_id: id,
                 state: TicketState::New,
+                kind: TicketUpdateKind::Filed,
                 author: &caller.actor,
                 text: "filed",
                 branch: None,
@@ -776,31 +783,20 @@ pub fn list_tickets(
         let mut out = Vec::with_capacity(tickets.len());
         for stored in tickets {
             let tid = stored.ticket.id;
-            let mut recent_stmt = conn
-                .prepare(
-                    "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
-                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 2",
+            let latest_update = conn
+                .query_row(
+                    "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
+                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![tid],
+                    row_to_update,
                 )
+                .optional()
                 .map_err(internal)?;
-            let mut recent = recent_stmt
-                .query_map(params![tid], row_to_update)
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?
-                .into_iter();
-            let latest_update = recent.next();
-            let previous_state = recent.next().map(|u| u.state);
             let done_by: Option<String> = if stored.ticket.state == TicketState::Done {
                 conn.query_row(
-                    "SELECT u.author FROM ticket_updates u
-                     WHERE u.ticket_id = ?1 AND u.state = 'done'
-                       AND COALESCE(
-                           (SELECT u2.state FROM ticket_updates u2
-                            WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                            ORDER BY u2.id DESC LIMIT 1),
-                           ''
-                       ) <> 'done'
-                     ORDER BY u.id DESC LIMIT 1",
+                    "SELECT author FROM ticket_updates
+                     WHERE ticket_id = ?1 AND kind = 'done'
+                     ORDER BY id DESC LIMIT 1",
                     params![tid],
                     |r| r.get(0),
                 )
@@ -833,7 +829,6 @@ pub fn list_tickets(
             out.push(ListedTicket {
                 ticket: stored.ticket,
                 latest_update,
-                previous_state,
                 done_by,
                 under: (under_all > 0).then_some(TicketUnderCount {
                     all: under_all,

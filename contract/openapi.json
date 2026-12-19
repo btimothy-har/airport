@@ -4148,12 +4148,6 @@
               "null"
             ]
           },
-          "sent_back": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "terminal_key": {
             "type": "string"
           },
@@ -5014,9 +5008,16 @@
         "type": "object",
         "required": [
           "status",
-          "commit"
+          "commit",
+          "api_version"
         ],
         "properties": {
+          "api_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic HTTP API version, incremented when callers need a new server capability.",
+            "minimum": 0
+          },
           "commit": {
             "type": "string",
             "description": "The commit the server was compiled from, or `unknown` when the build did not say."
@@ -5113,16 +5114,6 @@
               "type": "integer",
               "format": "int64"
             }
-          },
-          "previous_state": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TicketState"
-              }
-            ]
           },
           "ticket": {
             "$ref": "#/components/schemas/Ticket"
@@ -7124,6 +7115,7 @@
           "id",
           "ticket_id",
           "state",
+          "kind",
           "author",
           "text",
           "at"
@@ -7156,6 +7148,9 @@
             "type": "integer",
             "format": "int64"
           },
+          "kind": {
+            "$ref": "#/components/schemas/TicketUpdateKind"
+          },
           "pull": {
             "type": [
               "string",
@@ -7175,6 +7170,24 @@
             "format": "int64"
           }
         }
+      },
+      "TicketUpdateKind": {
+        "type": "string",
+        "enum": [
+          "filed",
+          "note",
+          "promote",
+          "rerank",
+          "claim",
+          "takeover",
+          "block",
+          "done",
+          "release",
+          "release_session_end",
+          "release_workspace_gone",
+          "return",
+          "close"
+        ]
       },
       "TicketUpdatedEventData": {
         "type": "object",

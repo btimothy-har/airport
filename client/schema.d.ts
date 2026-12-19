@@ -852,7 +852,6 @@ export interface components {
         };
         AssignTicketRequest: {
             seen_holder?: string | null;
-            sent_back?: boolean | null;
             terminal_key: string;
             text?: string | null;
         };
@@ -1059,6 +1058,11 @@ export interface components {
             claims: components["schemas"]["FolderClaim"][];
         };
         HealthResponse: {
+            /**
+             * Format: int32
+             * @description Monotonic HTTP API version, incremented when callers need a new server capability.
+             */
+            api_version: number;
             /** @description The commit the server was compiled from, or `unknown` when the build did not say. */
             commit: string;
             status: string;
@@ -1080,7 +1084,6 @@ export interface components {
             labels: components["schemas"]["TicketLabel"][];
             latest_update?: null | components["schemas"]["TicketUpdate"];
             open_waits_for: number[];
-            previous_state?: null | components["schemas"]["TicketState"];
             ticket: components["schemas"]["Ticket"];
             under?: null | components["schemas"]["TicketUnderCount"];
         };
@@ -1556,12 +1559,15 @@ export interface components {
             closed_as?: null | components["schemas"]["CloseReason"];
             /** Format: int64 */
             id: number;
+            kind: components["schemas"]["TicketUpdateKind"];
             pull?: string | null;
             state: components["schemas"]["TicketState"];
             text: string;
             /** Format: int64 */
             ticket_id: number;
         };
+        /** @enum {string} */
+        TicketUpdateKind: "filed" | "note" | "promote" | "rerank" | "claim" | "takeover" | "block" | "done" | "release" | "release_session_end" | "release_workspace_gone" | "return" | "close";
         TicketUpdatedEventData: {
             state: components["schemas"]["TicketState"];
             /** Format: int64 */

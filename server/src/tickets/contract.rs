@@ -15,6 +15,24 @@ pub enum TicketState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum TicketUpdateKind {
+    Filed,
+    Note,
+    Promote,
+    Rerank,
+    Claim,
+    Takeover,
+    Block,
+    Done,
+    Release,
+    ReleaseSessionEnd,
+    ReleaseWorkspaceGone,
+    Return,
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum CloseReason {
     Merged,
     Dropped,
@@ -103,6 +121,7 @@ pub struct TicketUpdate {
     pub id: i64,
     pub ticket_id: i64,
     pub state: TicketState,
+    pub kind: TicketUpdateKind,
     pub author: String,
     #[schema(max_length = 8000)]
     pub text: String,
@@ -138,7 +157,6 @@ pub struct TicketUnderCount {
 pub struct ListedTicket {
     pub ticket: Ticket,
     pub latest_update: Option<TicketUpdate>,
-    pub previous_state: Option<TicketState>,
     pub done_by: Option<String>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
@@ -232,8 +250,6 @@ pub struct TicketMetadataUpdateRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AssignTicketRequest {
     pub terminal_key: String,
-    #[serde(default)]
-    pub sent_back: Option<bool>,
     #[serde(default)]
     #[schema(max_length = 2000)]
     pub text: Option<String>,

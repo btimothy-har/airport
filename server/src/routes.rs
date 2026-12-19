@@ -166,6 +166,7 @@ async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".into(),
         commit: env!("AIRPORT_SERVER_COMMIT").into(),
+        api_version: crate::contract::API_VERSION,
     })
 }
 

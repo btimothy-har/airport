@@ -1,6 +1,7 @@
 use super::places::PlaceMap;
 use crate::store::StoreError;
-use crate::tickets::contract::{CloseReason, TicketState};
+use crate::tickets::contract::{CloseReason, TicketState, TicketUpdateKind};
+use crate::tickets::news::WORKSPACE_GONE;
 use crate::tickets::store::{NewUpdate, insert_update_tx};
 use crate::tickets::text::{
     close_to_str, colour_to_str, is_valid_label_raw, state_to_str, str_to_close, str_to_colour,
@@ -505,22 +506,27 @@ fn copy_history(
         }
 
         let mut state = TicketState::New;
+        let mut holder: Option<String> = None;
         let mut last_closed_as = None;
         let mut next_note = 0;
 
         for entry in &logs {
-            while next_note < notes.len() && notes[next_note].at <= entry.at {
-                insert_note_update(tx, ticket.id, state, &notes[next_note])?;
-                next_note += 1;
+            if entry.kind != "filed" {
+                while next_note < notes.len() && notes[next_note].at <= entry.at {
+                    insert_note_update(tx, ticket.id, state, &notes[next_note])?;
+                    next_note += 1;
+                }
             }
-            let projected = project_log_entry(entry, state)?;
+            let projected = project_log_entry(entry, state, holder.as_deref())?;
             state = projected.state;
+            holder = projected.next_holder;
             last_closed_as = projected.closed_as;
             insert_update_tx(
                 tx,
                 NewUpdate {
                     ticket_id: ticket.id,
                     state,
+                    kind: projected.kind,
                     author: &projected.author,
                     text: &projected.caption,
                     branch: None,
@@ -565,6 +571,7 @@ fn insert_note_update(
         NewUpdate {
             ticket_id,
             state,
+            kind: TicketUpdateKind::Note,
             author: &note.author,
             text: &note.body,
             branch: None,
@@ -579,6 +586,8 @@ fn insert_note_update(
 
 struct ProjectedLog {
     state: TicketState,
+    kind: TicketUpdateKind,
+    next_holder: Option<String>,
     author: String,
     caption: String,
     closed_as: Option<CloseReason>,
@@ -587,6 +596,7 @@ struct ProjectedLog {
 fn project_log_entry(
     entry: &LegacyLog,
     current_state: TicketState,
+    current_holder: Option<&str>,
 ) -> Result<ProjectedLog, String> {
     let mut closed_as = None;
     let state = match entry.kind.as_str() {
@@ -645,6 +655,8 @@ fn project_log_entry(
     };
     Ok(ProjectedLog {
         state,
+        kind,
+        next_holder,
         author,
         caption,
         closed_as,
