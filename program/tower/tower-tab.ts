@@ -67,6 +67,20 @@ async function claimBeforeOpen(store: ProgramStore, p: Paths, base: Tower, claim
 		await store.claimFolder(base.space);
 		claimCtx?.freshlyClaimed?.add(base.space);
 	} catch (error) {
+		if (error instanceof AirportError && error.kind === "folder_claimed") {
+			try {
+				const current = (await store.listFolderClaims(serverPlaceKey(base)))[0];
+				if (current && current.tower_id === base.space && current.token_id !== tokenId) {
+					await store.releaseFolderClaim(base.space, { expectedTokenId: current.token_id });
+					await store.claimFolder(base.space);
+					claimCtx?.freshlyClaimed?.add(base.space);
+					return claimed;
+				}
+			} catch (retryError) {
+				await rollbackClaim(store, p, base.space, claimed, false);
+				throw retryError;
+			}
+		}
 		await rollbackClaim(store, p, base.space, claimed, false);
 		throw error;
 	}

@@ -82,6 +82,8 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 				if (error instanceof AirportError && error.kind === "server_older") {
 					serverOlder = true;
 					errors.push(error.message);
+				} else if (error instanceof AirportError) {
+					note("folder claims", error);
 				} else {
 					throw error;
 				}
@@ -95,17 +97,23 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 				continue;
 			}
 			const tower = entry?.tower;
-			if (serverOlder && !tower) continue;
+			if (serverOlder && !tower?.controller) continue;
 			try {
-				// A workspace with no store has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
+				// A workspace with no recorded controller has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
 				// back with an earlier controller's terminal.
 				let earlier: string | undefined;
-				if (!tower && !fs.existsSync(path.join(paths(ctx.home, space.id).dir, "taken-from"))) {
-					earlier = await earlierTowerOf(ctx, space, known, listed);
-					if (earlier === undefined) continue;
+				let pendingCreate = false;
+				if (!tower?.controller) {
+					if (fs.existsSync(path.join(paths(ctx.home, space.id).dir, "taken-from"))) {
+						pendingCreate = true;
+					} else {
+						earlier = await earlierTowerOf(ctx, space, known, listed);
+						if (earlier !== undefined) pendingCreate = true;
+						else if (!tower || !boot) continue;
+					}
 				}
 				const terminals = tower?.flights.map(flight => flight.terminal) ?? [];
-				let restore = boot;
+				let restore = boot || pendingCreate;
 				if (!restore && terminals.length > 0) {
 					const live = await (reading ??= liveTerminals(ctx.run));
 					restore = terminals.some(terminal => live.get(terminal)?.state === "live");

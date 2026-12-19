@@ -101,7 +101,7 @@ describe("program/tower server mode", () => {
 		fs.mkdirSync(paths(f.state, "sp1").ompSessions, { recursive: true });
 		fs.writeFileSync(path.join(paths(f.state, "sp1").ompSessions, "session.jsonl"), "{}\n");
 
-		// Simulate sp1 gone (close its tabs so its controller terminal ends) and sp2 opened for the same repo; first make tab.new fail to prove no half-created sp2 tower is left on the server.
+		// Simulate sp1 gone (close its tabs so its controller terminal ends) and sp2 opened for the same repo; first make tab.new fail to prove sp2 is left with no controller, no taken_from, and no claim.
 		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
 		showSpace(f, "sp2", f.repo);
 		const failingCtx: Context = {
@@ -755,27 +755,52 @@ describe("program/tower server mode", () => {
 
 		showSpace(f, "sp2", f.repo);
 		let hcGets = 0;
-		const racingCtx: Context = {
-			...ctx,
-			run: async (cmd, opts) => {
-				const res = await ctx.run(cmd, opts);
-				// Trigger sp1's claim on the 2nd hc get (ensureController's controllerFolder, after checkFolderAvailable and before claimBeforeOpen).
-				if (cmd[0] === "hc" && cmd[1] === "get" && ++hcGets === 2) {
-					await sp1Client.agents.claimFolder("sp1");
+		let capturedBearer = "";
+		const proxy = Bun.serve({
+			port: 0,
+			async fetch(req) {
+				const url = new URL(req.url);
+				if (req.method === "POST" && url.pathname === "/api/v1/towers/sp2/claim") {
+					capturedBearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
 				}
-				return res;
+				return fetch(`${srv.url}${url.pathname}${url.search}`, {
+					method: req.method,
+					headers: req.headers,
+					body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+				});
 			},
-		};
-
-		await expectFolderClaimed(() => giveTower(racingCtx, false), "sp1", placeKey);
-		expect(f.world.did("tab.new")).toHaveLength(0);
-		expect(fs.lstatSync(sp2Link, { throwIfNoEntry: false })).toBeUndefined();
-		const sp2Tower = await admin.agents.getTower("sp2");
-		expect(sp2Tower.controller).toBeNull();
-		expect(sp2Tower.taken_from).toBeNull();
-		expect(fs.existsSync(path.join(paths(f.state, "sp1").ompSessions, "conv.jsonl"))).toBe(true);
-		expect(fs.existsSync(paths(f.state, "sp2").ompSessions)).toBe(false);
-		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+		});
+		try {
+			const racingCtx: Context = {
+				...f.ctx,
+				env: {
+					...f.ctx.env,
+					[SERVER_URL_ENV]: `http://127.0.0.1:${proxy.port}`,
+					[ADMIN_TOKEN_FILE_ENV]: srv.humanTokenFile,
+				},
+				run: async (cmd, opts) => {
+					const res = await ctx.run(cmd, opts);
+					// Trigger sp1's claim on the 2nd hc get (ensureController's controllerFolder, after checkFolderAvailable and before claimBeforeOpen).
+					if (cmd[0] === "hc" && cmd[1] === "get" && ++hcGets === 2) {
+						await sp1Client.agents.claimFolder("sp1");
+					}
+					return res;
+				},
+			};
+			await expectFolderClaimed(() => giveTower(racingCtx, false), "sp1", placeKey);
+			expect(capturedBearer).not.toBe("");
+			await expect(createClient({ baseUrl: srv.url, token: capturedBearer }).agents.claimFolder("sp2")).rejects.toMatchObject({ status: 401 });
+			expect(f.world.did("tab.new")).toHaveLength(0);
+			expect(fs.lstatSync(sp2Link, { throwIfNoEntry: false })).toBeUndefined();
+			const sp2Tower = await admin.agents.getTower("sp2");
+			expect(sp2Tower.controller).toBeNull();
+			expect(sp2Tower.taken_from).toBeNull();
+			expect(fs.existsSync(path.join(paths(f.state, "sp1").ompSessions, "conv.jsonl"))).toBe(true);
+			expect(fs.existsSync(paths(f.state, "sp2").ompSessions)).toBe(false);
+			expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+		} finally {
+			proxy.stop(true);
+		}
 	});
 
 	test("stale and handoff claim releases send expected_token_id CAS so a newer claim is never clobbered", async () => {
@@ -989,5 +1014,149 @@ describe("program/tower server mode", () => {
 		const msg = await releaseFolderByHand(ctx, other);
 		expect(msg).toContain(`no tower holds ${folderPlaceKey(other)}`);
 		expect(msg).toContain(`- ${folderPlaceKey(f.repo)} (workspace sp1)`);
+	});
+
+	test("non-boot tick finishes creating a tower after tab.new failed during a take-up", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		fs.mkdirSync(paths(f.state, "sp1").ompSessions, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp1").ompSessions, "conv.jsonl"), "take-up-me\n");
+		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
+		showSpace(f, "sp2", f.repo);
+
+		const failingCtx: Context = {
+			...ctx,
+			run: async (cmd, opts) => {
+				if (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "tab.new") {
+					return { code: 1, stdout: "", stderr: "simulated tab.new failure" };
+				}
+				return ctx.run(cmd, opts);
+			},
+		};
+		await expect(giveTower(failingCtx, false)).rejects.toThrow("simulated tab.new failure");
+
+		// Next non-boot tick must finish creating sp2 and claim the folder.
+		const res = await tick(ctx, false);
+		expect(res.errors).toEqual([]);
+		expect(res.created).toEqual(["sp2"]);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const sp2Tower = await admin.agents.getTower("sp2");
+		expect(sp2Tower.controller).not.toBeNull();
+		expect(sp2Tower.taken_from).toBe("sp1");
+		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp2"]);
+	});
+
+	test("claim bookkeeping error (non-404) is recorded in tick errors and does not stop restoring existing towers", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+		for (const tab of [...f.world.spaces[0].tabs]) {
+			if (tab.name === "tower") f.world.closeTab(tab.id);
+		}
+
+		let failedOnce = false;
+		const proxy = Bun.serve({
+			port: 0,
+			async fetch(req) {
+				const url = new URL(req.url);
+				if (!failedOnce && req.method === "GET" && url.pathname === "/api/v1/folder-claims") {
+					failedOnce = true;
+					return new Response(JSON.stringify({ error: "unavailable", message: "restarting" }), {
+						status: 503,
+						headers: { "content-type": "application/json" },
+					});
+				}
+				return fetch(`${srv.url}${url.pathname}${url.search}`, {
+					method: req.method,
+					headers: req.headers,
+					body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+				});
+			},
+		});
+		try {
+			const blipCtx: Context = {
+				...f.ctx,
+				env: {
+					...f.ctx.env,
+					[SERVER_URL_ENV]: `http://127.0.0.1:${proxy.port}`,
+					[ADMIN_TOKEN_FILE_ENV]: srv.humanTokenFile,
+				},
+			};
+			const res = await tick(blipCtx, true);
+			expect(res.errors).toHaveLength(1);
+			expect(res.errors[0]).toContain("folder claims:");
+			expect(res.created).toEqual(["sp1"]);
+		} finally {
+			proxy.stop(true);
+		}
+	});
+
+	test("tower refused by its own claim under an older token releases via CAS and claims under the new token", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		const oldClaim = (await admin.agents.listFolderClaims(placeKey))[0];
+
+		// Close sp1's tower tab and remove its local controller.token link so the next restore mints a fresh token while sp1 still holds the claim under oldClaim.token_id.
+		for (const tab of [...f.world.spaces[0].tabs]) {
+			if (tab.name === "tower") f.world.closeTab(tab.id);
+		}
+		fs.rmSync(path.join(paths(f.state, "sp1").dir, "controller.token"), { force: true });
+
+		const res = await tick(ctx, true);
+		expect(res.errors).toEqual([]);
+		expect(res.created).toEqual(["sp1"]);
+		const newClaim = (await admin.agents.listFolderClaims(placeKey))[0];
+		expect(newClaim.tower_id).toBe("sp1");
+		expect(newClaim.token_id).not.toBe(oldClaim.token_id);
+	});
+
+	test("rollback of a reused controller token on tab.new failure releases the claim, keeps the token valid, and allows the next boot tick to restore and claim", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+		const tokenLink = path.join(paths(f.state, "sp1").dir, "controller.token");
+		for (const tab of [...f.world.spaces[0].tabs]) {
+			if (tab.name === "tower") f.world.closeTab(tab.id);
+		}
+
+		const failingCtx: Context = {
+			...ctx,
+			run: async (cmd, opts) => {
+				if (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "tab.new") {
+					return { code: 1, stdout: "", stderr: "simulated tab.new failure" };
+				}
+				return ctx.run(cmd, opts);
+			},
+		};
+		const failed = await tick(failingCtx, true);
+		expect(failed.errors).toHaveLength(1);
+		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
+		expect(fs.existsSync(tokenLink)).toBe(true);
+		// Reused token must still be valid (not revoked).
+		const pad = await createClient({ baseUrl: srv.url, tokenFile: tokenLink }).scratchpad.list("sp1");
+		expect(pad.entries).toEqual([]);
+
+		// Next boot tick restores sp1 and re-claims the folder.
+		const recovered = await tick(ctx, true);
+		expect(recovered.errors).toEqual([]);
+		expect(recovered.created).toEqual(["sp1"]);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 });
