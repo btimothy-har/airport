@@ -1,6 +1,5 @@
 use crate::auth::store::random_hex;
 use crate::store::{now_ms, set_mode};
-use crate::utc::utc_date_string;
 use rusqlite::{Connection, OpenFlags, params};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File};
@@ -46,6 +45,22 @@ impl Drop for StagingDirGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Converts Unix epoch seconds to a UTC `YYYY-MM-DD` date string (Howard Hinnant's civil-from-days).
+fn utc_date_string(unix_secs: i64) -> String {
+    let days = unix_secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn is_daily_backup_name(name: &str) -> bool {
@@ -412,8 +427,8 @@ mod tests {
             created.len() >= 2,
             "expected >=2 daily backups, got {created:?}"
         );
-        assert!(log.flush());
-        let log_text = fs::read_to_string(home.join("requests.log")).expect("read requests.log");
+        log.flush();
+        let log_text = crate::log::read_daily_logs(&home);
         assert!(
             log_text.contains(r#" job_error job=backup reason=""#),
             "expected backup job_error line in requests.log, got:\n{log_text}"

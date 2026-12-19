@@ -485,9 +485,9 @@ mod tests {
         drop(guard);
         clock.advance(Duration::from_secs(10));
         task.await.unwrap();
-        assert!(log.flush());
+        log.flush();
 
-        let text = std::fs::read_to_string(dir.join("requests.log")).unwrap();
+        let text = crate::log::read_daily_logs(&dir);
         assert!(
             text.contains(r#" scheduled_restart_deferred detail="requests in progress for 5s""#),
             "expected deferred lifecycle line in requests.log, got:\n{text}"

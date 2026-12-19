@@ -69,12 +69,19 @@ async function stopServer(proc: Bun.Subprocess): Promise<{ exitCode: number; std
 	return { exitCode, stdout, stderr };
 }
 
-function readLogLines(home: string): string[] {
-	const logPath = path.join(home, "requests.log");
-	if (!fs.existsSync(logPath)) return [];
+const DAILY_LOG_RE = /^requests\.log\.\d{4}-\d{2}-\d{2}$/;
+
+function dailyLogFiles(home: string): string[] {
+	if (!fs.existsSync(home)) return [];
 	return fs
-		.readFileSync(logPath, "utf8")
-		.split("\n")
+		.readdirSync(home)
+		.filter((name) => DAILY_LOG_RE.test(name))
+		.sort();
+}
+
+function readLogLines(home: string): string[] {
+	return dailyLogFiles(home)
+		.flatMap((name) => fs.readFileSync(path.join(home, name), "utf8").split("\n"))
 		.filter((line) => line.length > 0);
 }
 async function mintToken(url: string, auth: Record<string, string>, payload: Record<string, unknown>): Promise<string> {
@@ -106,9 +113,9 @@ describe("airport-server request log", () => {
 		expect(stopped1.stdout).toContain(`airport-server serve: created new empty database in ${home}`);
 		expect(fs.existsSync(path.join(home, "server.log"))).toBe(false);
 
-		const logPath = path.join(home, "requests.log");
-		expect(fs.existsSync(logPath)).toBe(true);
-		expect(fs.statSync(logPath).mode & 0o777).toBe(0o600);
+		const files = dailyLogFiles(home);
+		expect(files).toHaveLength(1);
+		expect(fs.statSync(path.join(home, files[0]!)).mode & 0o777).toBe(0o600);
 
 		const lines1 = readLogLines(home);
 		expect(lines1.every((l) => UTC_TS.test(l))).toBe(true);
@@ -344,103 +351,23 @@ describe("airport-server request log", () => {
 		}
 	});
 
-	test("rotates requests.log by size without losing lines and prunes rotated files by count (including max_files=0)", async () => {
-		// Size rotation keeps every line across rotation boundaries when max_files allows all rotated files.
-		const homeKeep = mkHome();
-		const sKeep = await startServer(homeKeep, {
-			AIRPORT_LOG_MAX_BYTES: "250",
-			AIRPORT_LOG_MAX_FILES: "10",
-		});
-		for (let i = 1; i <= 8; i++) {
-			const r = await fetch(`${sKeep.url}/api/v1/keep-${i}`);
-			expect(r.status).toBe(404);
-		}
-		await stopServer(sKeep.proc);
-		const keepRotated = fs.readdirSync(homeKeep).filter((n) => n.startsWith("requests.log."));
-		expect(keepRotated.length).toBeGreaterThanOrEqual(2);
-		const allKeepText = ["requests.log", ...keepRotated].map((n) => fs.readFileSync(path.join(homeKeep, n), "utf8")).join("\n");
-		for (let i = 1; i <= 8; i++) {
-			expect(allKeepText).toContain(`path=/api/v1/keep-${i} status=404`);
-		}
-
-		// Count pruning keeps at most max_files newest rotated files.
+	test("keeps only the newest AIRPORT_LOG_MAX_DAYS daily log files and leaves server.log alone", async () => {
 		const home = mkHome();
-		const { url, proc } = await startServer(home, {
-			AIRPORT_LOG_MAX_BYTES: "220",
-			AIRPORT_LOG_MAX_FILES: "2",
-		});
-		// Plant server.log and a hand-made copy to prove rotation/pruning never touches them.
+		for (const date of ["2020-01-01", "2020-01-02", "2020-01-03", "2020-01-04"]) {
+			fs.writeFileSync(path.join(home, `requests.log.${date}`), `old ${date}\n`);
+		}
 		const serverLogPath = path.join(home, "server.log");
-		const manualBackupPath = path.join(home, "requests.log.bak");
 		fs.writeFileSync(serverLogPath, "launchd start line\n");
-		fs.writeFileSync(manualBackupPath, "manual backup\n");
-		for (let i = 1; i <= 16; i++) {
-			const r = await fetch(`${url}/api/v1/r-${String(i).padStart(2, "0")}`);
-			expect(r.status).toBe(404);
-		}
+
+		const { url, proc } = await startServer(home, { AIRPORT_LOG_MAX_DAYS: "2" });
+		const r = await fetch(`${url}/api/v1/health`);
+		expect(r.status).toBe(200);
 		await stopServer(proc);
 
+		const remaining = dailyLogFiles(home);
+		expect(remaining).toHaveLength(2);
+		expect(fs.statSync(path.join(home, remaining[1]!)).mode & 0o777).toBe(0o600);
 		expect(fs.readFileSync(serverLogPath, "utf8")).toBe("launchd start line\n");
-		expect(fs.readFileSync(manualBackupPath, "utf8")).toBe("manual backup\n");
-		const rotated = fs.readdirSync(home).filter((n) => /^requests\.log\.\d{8}T\d{9}Z-\d+$/.test(n));
-		expect(rotated).toHaveLength(2);
-		for (const name of rotated) {
-			expect(fs.statSync(path.join(home, name)).mode & 0o777).toBe(0o600);
-		}
-		expect(fs.existsSync(path.join(home, "requests.log"))).toBe(true);
-		expect(readLogLines(home).at(-1)).toMatch(/ stop reason=graceful$/);
-		const survivingText = ["requests.log", ...rotated].map((n) => fs.readFileSync(path.join(home, n), "utf8")).join("\n");
-		expect(survivingText).toContain("path=/api/v1/r-16 ");
-		expect(survivingText).toContain("path=/api/v1/r-15 ");
-		expect(survivingText).not.toContain("path=/api/v1/r-01 ");
-		// max_files=0 keeps no rotated files.
-		const homeZero = mkHome();
-		const sZero = await startServer(homeZero, {
-			AIRPORT_LOG_MAX_BYTES: "200",
-			AIRPORT_LOG_MAX_FILES: "0",
-		});
-		for (let i = 0; i < 10; i++) {
-			const r = await fetch(`${sZero.url}/api/v1/health`);
-			expect(r.status).toBe(200);
-		}
-		await stopServer(sZero.proc);
-		expect(fs.readdirSync(homeZero).filter((n) => n.startsWith("requests.log."))).toHaveLength(0);
-		expect(fs.existsSync(path.join(homeZero, "requests.log"))).toBe(true);
-	});
-
-	test("prunes rotated log files older than AIRPORT_LOG_MAX_AGE_SECS on startup and rotation", async () => {
-		const home = mkHome();
-		const staleOnStartup = path.join(home, "requests.log.20200101T000000000Z-0");
-		fs.writeFileSync(staleOnStartup, "old startup line\n");
-		const past = new Date(Date.now() - 120_000);
-		fs.utimesSync(staleOnStartup, past, past);
-
-		const { url, proc } = await startServer(home, {
-			AIRPORT_LOG_MAX_BYTES: "250",
-			AIRPORT_LOG_MAX_FILES: "50",
-			AIRPORT_LOG_MAX_AGE_SECS: "60",
-		});
-
-		// Startup pruning runs asynchronously on the writer thread; poll briefly until removed.
-		const startupDeadline = Date.now() + 2000;
-		while (Date.now() < startupDeadline && fs.existsSync(staleOnStartup)) {
-			await Bun.sleep(20); // Poll until startup prune completes on background writer thread.
-		}
-		expect(fs.existsSync(staleOnStartup)).toBe(false);
-		// Plant another stale rotated file while running and trigger a rotation to prove rotation-time age pruning.
-		const staleOnRotate = path.join(home, "requests.log.20200102T000000000Z-0");
-		fs.writeFileSync(staleOnRotate, "old rotate line\n");
-		fs.utimesSync(staleOnRotate, past, past);
-
-		for (let i = 0; i < 10; i++) {
-			const r = await fetch(`${url}/api/v1/health`);
-			expect(r.status).toBe(200);
-		}
-		await stopServer(proc);
-
-		expect(fs.existsSync(staleOnRotate)).toBe(false);
-		const freshRotated = fs.readdirSync(home).filter((n) => n.startsWith("requests.log."));
-		expect(freshRotated.length).toBeGreaterThan(0);
 	});
 
 	test("logs scheduled restart lifecycle line alongside stderr before graceful stop", async () => {

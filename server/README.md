@@ -12,18 +12,15 @@ Server home (`<home>`) resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOM
 - `migrate` imports a prepared legacy copy into a new database.
 - `backup <destination>` writes a consistent mode-`0600` copy of the database `serve` opens (`AIRPORT_SERVER_DB_PATH`, else `<home>/airport.db`) to a new path on a filesystem supporting hard links, whether or not a server is running; it refuses an existing destination, stale SQLite sidecars, or a missing parent directory, and merges any uncheckpointed WAL left after a crash into the source database (no data lost).
 
-
 ## Request log
 
-`serve` appends one single-line UTC record per answered HTTP request (`request method= path= status= ms= role= [tower=] [flight=] [reason="..."]`), SSE stream (`sse_open` and `sse_close`, where `sse_close`'s `ms=` is total connection duration), server start/stop (`start`, `stop`), and background job errors (`job_error`) to `<home>/requests.log` (mode `0600`). Query strings, tokens, cookies, headers, request/response bodies, and user/agent free text are never logged; on `5xx` responses, `reason` records a safe error category only (never raw error text or stored data). `<home>/server.log` remains separate for launchd's stdout/stderr (including `serve`'s one-line startup notice) so launchd's open file descriptor is never disrupted by rotation.
+`serve` appends one single-line UTC record per answered HTTP request (`request method= path= status= ms= role= [tower=] [flight=] [reason="..."]`), SSE stream (`sse_open` and `sse_close`, where `sse_close`'s `ms=` is total connection duration), server start/stop (`start`, `stop`), scheduled restarts (`scheduled_restart`, `scheduled_restart_deferred`), and background job errors (`job_error`) to a daily UTC log file `<home>/requests.log.YYYY-MM-DD` (mode `0600`), managed by `tracing-appender`. Query strings, tokens, cookies, headers, request/response bodies, and user/agent free text are never logged; on `5xx` responses, `reason` records a safe error category only (never raw error text or stored data). `<home>/server.log` remains separate for launchd's stdout/stderr (including `serve`'s one-line startup notice) so launchd's open file descriptor is never disrupted by rotation.
 
-`requests.log` rotates and prunes itself automatically (on startup, after each rotation, and hourly while idle, ordered and aged by the UTC timestamp in each rotated filename; these settings govern `requests.log` only, not `server.log`, and apply to `airport-server serve`—`airport server-agent on` does not forward them, matching `AIRPORT_EVENT_*`):
+Daily request log files are pruned by recency on startup and on daily rollover (a day's log is small—about 1 to 7 MB for ten sessions—so no size cap is needed; this setting governs `requests.log.YYYY-MM-DD` only, not `server.log`, and applies to `airport-server serve`—`airport server-agent on` does not forward it, matching `AIRPORT_EVENT_*`):
 
-- `AIRPORT_LOG_MAX_BYTES`: rotate `requests.log` to `requests.log.<YYYYMMDDTHHMMSSmmmZ>-<seq>` when appending a line would exceed this size in bytes (default `10485760`, 10 MiB; `0` or invalid uses default).
-- `AIRPORT_LOG_MAX_FILES`: maximum number of rotated `requests.log.*` files kept (default `5`; `0` keeps none; invalid uses default).
-- `AIRPORT_LOG_MAX_AGE_SECS`: remove rotated `requests.log.*` files older than this many seconds (default `1209600`, 14 days; `0` or invalid uses default).
+- `AIRPORT_LOG_MAX_DAYS`: number of daily `requests.log.YYYY-MM-DD` files to keep (default `7`; `0` or invalid uses default).
 
-Log writes run asynchronously on a bounded 1024-line queue and drop lines on I/O errors or queue saturation so logging never fails or slows requests.
+Log writes run asynchronously through `tracing-appender`'s lossy non-blocking writer, dropping lines on I/O errors or queue saturation so logging never fails or slows requests; the writer guard is held until after the `stop` line and flushed on graceful shutdown.
 
 ## Authentication and threat model
 
