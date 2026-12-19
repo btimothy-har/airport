@@ -257,7 +257,7 @@ export interface paths {
         delete: operations["delete_place"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["patch_place"];
         trace?: never;
     };
     "/api/v1/places/resolve": {
@@ -1213,6 +1213,14 @@ export interface components {
             goal: string;
             id: string;
             kind: components["schemas"]["PlanStepKind"];
+        };
+        PatchPlaceSettingsRequest: {
+            clear_setup_command?: boolean | null;
+            clear_worktree_folder?: boolean | null;
+            extra_paths?: string[] | null;
+            folder: string;
+            setup_command?: string | null;
+            worktree_folder?: string | null;
         };
         PlaceRef: {
             folder?: boolean | null;
@@ -2596,6 +2604,45 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_place: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPlaceSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceSettings"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

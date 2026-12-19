@@ -995,6 +995,54 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "patch_place",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPlaceSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/places/resolve": {
@@ -5671,6 +5719,50 @@
           },
           "kind": {
             "$ref": "#/components/schemas/PlanStepKind"
+          }
+        }
+      },
+      "PatchPlaceSettingsRequest": {
+        "type": "object",
+        "required": [
+          "folder"
+        ],
+        "properties": {
+          "clear_setup_command": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clear_worktree_folder": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "extra_paths": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "folder": {
+            "type": "string"
+          },
+          "setup_command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
