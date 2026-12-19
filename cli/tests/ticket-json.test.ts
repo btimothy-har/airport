@@ -105,7 +105,7 @@ describeCli("airport ticket --json behaviour specs", target => {
 			[["ticket", "-1", "--json"], "ticket needs a ticket number\n"],
 			[["ticket", "##1", "--json"], "ticket needs a ticket number\n"],
 			[["ticket", "x", "--json"], "ticket needs a ticket number\n"],
-			[["ticket", "999", "--json"], "no ticket #999\n"],
+			[["ticket", "99999", "--json"], "no ticket #99999\n"],
 			[["ticket", String(held.id), "--json", "--space"], "--space needs a value\n"],
 		] as [string[], string][]) {
 			const res = await f.run(target, argv);
