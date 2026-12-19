@@ -344,6 +344,16 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
+    pub fn send_raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+        auth: bool,
+    ) -> Result<RawResponse, ClientError> {
+        self.send_with_retry(method, path, body, auth)
+    }
+
     pub fn request_json<R: DeserializeOwned>(
         &self,
         method: &str,

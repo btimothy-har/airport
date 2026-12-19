@@ -109,3 +109,33 @@ pub struct SessionRecord {
 pub struct SessionListResponse {
     pub sessions: Vec<SessionRecord>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FolderClaim {
+    pub place_key: String,
+    pub tower_id: String,
+    pub token_id: String,
+    pub claimed_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FolderClaimListResponse {
+    pub claims: Vec<FolderClaim>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FolderClaimHolder {
+    pub place_key: String,
+    pub tower_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FolderClaimConflictResponse {
+    pub error: String,
+    pub message: String,
+    pub claim: FolderClaimHolder,
+}

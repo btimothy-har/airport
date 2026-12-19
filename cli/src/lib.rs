@@ -19,6 +19,7 @@ pub mod server_agent;
 pub mod text;
 pub mod ticket_format;
 pub mod ticket_views;
+pub mod tower;
 pub mod upgrade;
 pub mod version;
 

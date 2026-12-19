@@ -4,7 +4,10 @@ use crate::tickets::TicketUpdate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub use airport_protocol::{ControllerRecord, Tower};
+pub use airport_protocol::{
+    ControllerRecord, FolderClaim, FolderClaimConflictResponse, FolderClaimHolder,
+    FolderClaimListResponse, Tower,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateTowerRequest {
@@ -84,30 +87,4 @@ pub struct ScrubContextResponse {
     pub worktrees: Vec<String>,
     pub flight_titles: Vec<String>,
     pub ticket_titles: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct FolderClaim {
-    pub place_key: String,
-    pub tower_id: String,
-    pub token_id: String,
-    pub claimed_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct FolderClaimListResponse {
-    pub claims: Vec<FolderClaim>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct FolderClaimHolder {
-    pub place_key: String,
-    pub tower_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct FolderClaimConflictResponse {
-    pub error: String,
-    pub message: String,
-    pub claim: FolderClaimHolder,
 }
