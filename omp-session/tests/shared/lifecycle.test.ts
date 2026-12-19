@@ -167,7 +167,7 @@ describe("the footer notice", () => {
 			REL_OLD,
 			REL_NEW.commit,
 			REL_NEW,
-			"Update: /restart (empty input)",
+			"airport was updated: /restart this session when the input box is empty",
 		],
 		[
 			"server only differs with a matching installed server binary",
@@ -175,7 +175,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			DEV_NEW,
-			"Update: terminal: airport server-agent restart",
+			"airport was updated: run `airport server-agent restart` in a plain terminal",
 		],
 		[
 			"server only differs with a stale installed server binary",
@@ -183,7 +183,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			DEV_OLD,
-			"Update: terminal: make airport SERVER=1 then airport server-agent restart",
+			"airport was updated: in a terminal, run `make airport SERVER=1` then `airport server-agent restart`",
 		],
 		[
 			"server only differs when no server-version file was recorded",
@@ -191,7 +191,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			undefined,
-			"Update: terminal: airport server-agent restart",
+			"airport was updated: run `airport server-agent restart` in a plain terminal",
 		],
 		[
 			"server only differs when server-version commit is unknown",
@@ -199,7 +199,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			DEV_UNKNOWN,
-			"Update: terminal: airport server-agent restart",
+			"airport was updated: run `airport server-agent restart` in a plain terminal",
 		],
 		[
 			"both session and server differ with a fresh installed server binary",
@@ -207,7 +207,7 @@ describe("the footer notice", () => {
 			REL_OLD,
 			REL_OLD.commit,
 			REL_NEW,
-			"Update: /restart (empty input); terminal: airport server-agent restart",
+			"airport was updated: /restart (empty input); terminal: `airport server-agent restart`",
 		],
 		[
 			"both session and server differ with a stale installed server binary",
@@ -215,7 +215,7 @@ describe("the footer notice", () => {
 			DEV_OLD,
 			DEV_OLD.commit,
 			DEV_OLD,
-			"Update: /restart (empty input); terminal: make airport SERVER=1 then airport server-agent restart",
+			"airport updated: /restart (no draft); shell: make airport SERVER=1 then airport server-agent restart",
 		],
 		["unreachable server commit is undefined", DEV_NEW, DEV_NEW, undefined, DEV_NEW, undefined],
 		["empty server commit produces no notice", DEV_NEW, DEV_NEW, "", DEV_NEW, undefined],

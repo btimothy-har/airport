@@ -33,21 +33,21 @@ export function footerNotice(
 		serverCommit !== "unknown" &&
 		installed.commit !== "unknown" &&
 		serverCommit !== installed.commit;
-	const parts: string[] = [];
-	if (sessionDiffers) {
-		parts.push("/restart (empty input)");
-	}
 	if (serverDiffers) {
 		const needsRebuild =
 			installedServer !== undefined &&
 			installedServer.commit !== "unknown" &&
 			installedServer.commit !== installed.commit;
-		parts.push(needsRebuild
-			? "terminal: make airport SERVER=1 then airport server-agent restart"
-			: "terminal: airport server-agent restart");
+		if (sessionDiffers) {
+			return needsRebuild
+				? "airport updated: /restart (no draft); shell: make airport SERVER=1 then airport server-agent restart"
+				: "airport was updated: /restart (empty input); terminal: `airport server-agent restart`";
+		}
+		return needsRebuild
+			? "airport was updated: in a terminal, run `make airport SERVER=1` then `airport server-agent restart`"
+			: "airport was updated: run `airport server-agent restart` in a plain terminal";
 	}
-	if (parts.length === 0) return undefined;
-	return `Update: ${parts.join("; ")}`;
+	return sessionDiffers ? "airport was updated: /restart this session when the input box is empty" : undefined;
 }
 
 export function registerLifecycle(s: AirportSession): void {
