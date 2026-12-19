@@ -653,6 +653,39 @@ fn project_log_entry(
         }
         _ => unreachable!("validated above"),
     };
+    let (kind, next_holder) = match entry.kind.as_str() {
+        "filed" => (TicketUpdateKind::Filed, None),
+        "promoted" => (TicketUpdateKind::Promote, None),
+        "claimed" => {
+            let is_takeover = matches!(current_state, TicketState::Claimed | TicketState::Blocked)
+                && current_holder != Some(entry.author.as_str());
+            (
+                if is_takeover {
+                    TicketUpdateKind::Takeover
+                } else {
+                    TicketUpdateKind::Claim
+                },
+                Some(entry.author.clone()),
+            )
+        }
+        "done" => (TicketUpdateKind::Done, None),
+        "given" | "sent back" => (TicketUpdateKind::Note, current_holder.map(str::to_string)),
+        "let go" => (TicketUpdateKind::Release, None),
+        "released" => {
+            let kind = if current_state == TicketState::Done {
+                TicketUpdateKind::Return
+            } else if entry.author.starts_with("controller:")
+                && entry.text.starts_with(WORKSPACE_GONE)
+            {
+                TicketUpdateKind::ReleaseWorkspaceGone
+            } else {
+                TicketUpdateKind::ReleaseSessionEnd
+            };
+            (kind, None)
+        }
+        "closed" => (TicketUpdateKind::Close, None),
+        _ => unreachable!("validated above"),
+    };
     Ok(ProjectedLog {
         state,
         kind,

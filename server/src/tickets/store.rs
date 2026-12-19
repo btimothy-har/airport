@@ -83,6 +83,149 @@ CREATE TABLE IF NOT EXISTS ticket_withdrawals (
     PRIMARY KEY (ticket_id, terminal_key)
 );";
 
+pub const TICKET_UPDATE_KIND_DDL: &str = "
+ALTER TABLE ticket_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'
+    CHECK (kind IN (
+        'filed', 'note', 'promote', 'rerank', 'claim', 'takeover',
+        'block', 'done', 'release', 'release_session_end',
+        'release_workspace_gone', 'return', 'close'
+    ));
+";
+
+pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let rows: Vec<(i64, i64, TicketState, String, String)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, ticket_id, state, author, text
+                 FROM ticket_updates
+                 ORDER BY ticket_id ASC, id ASC",
+            )
+            .map_err(|e| format!("prepare backfill: {e}"))?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    str_to_state(&r.get::<_, String>(2)?)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(|e| format!("query backfill: {e}"))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("read backfill: {e}"))?
+    };
+
+    let mut update_stmt = tx
+        .prepare("UPDATE ticket_updates SET kind = ?1 WHERE id = ?2")
+        .map_err(|e| format!("prepare backfill update: {e}"))?;
+
+    let mut current_ticket: Option<i64> = None;
+    let mut prev_state: Option<TicketState> = None;
+    let mut holder: Option<String> = None;
+
+    for (id, ticket_id, state, author, text) in rows {
+        if current_ticket != Some(ticket_id) {
+            current_ticket = Some(ticket_id);
+            prev_state = None;
+            holder = None;
+        }
+        let is_admin = author == "human" || author.starts_with("controller:");
+        let kind = match state {
+            TicketState::New => {
+                if prev_state.is_none() {
+                    TicketUpdateKind::Filed
+                } else {
+                    TicketUpdateKind::Note
+                }
+            }
+            TicketState::Ready => match prev_state {
+                None | Some(TicketState::New) => TicketUpdateKind::Promote,
+                Some(TicketState::Ready) => {
+                    if text.trim().is_empty() {
+                        TicketUpdateKind::Rerank
+                    } else {
+                        TicketUpdateKind::Note
+                    }
+                }
+                Some(TicketState::Done) => TicketUpdateKind::Return,
+                Some(TicketState::Claimed | TicketState::Blocked) => {
+                    let kind = if !is_admin || holder.as_deref() == Some(author.as_str()) {
+                        TicketUpdateKind::Release
+                    } else if author.starts_with("controller:")
+                        && (text.starts_with(WORKSPACE_GONE)
+                            || text
+                                .strip_prefix("released: ")
+                                .is_some_and(|rest| rest.starts_with(WORKSPACE_GONE)))
+                    {
+                        TicketUpdateKind::ReleaseWorkspaceGone
+                    } else {
+                        TicketUpdateKind::ReleaseSessionEnd
+                    };
+                    holder = None;
+                    kind
+                }
+                Some(TicketState::Closed) => TicketUpdateKind::Note,
+            },
+            TicketState::Claimed => match prev_state {
+                None
+                | Some(
+                    TicketState::New | TicketState::Ready | TicketState::Done | TicketState::Closed,
+                ) => {
+                    holder = Some(author);
+                    TicketUpdateKind::Claim
+                }
+                Some(TicketState::Blocked) => {
+                    if holder.as_deref() == Some(author.as_str()) {
+                        TicketUpdateKind::Claim
+                    } else {
+                        holder = Some(author);
+                        TicketUpdateKind::Takeover
+                    }
+                }
+                Some(TicketState::Claimed) => {
+                    if holder.as_deref() != Some(author.as_str()) && !is_admin {
+                        holder = Some(author);
+                        TicketUpdateKind::Takeover
+                    } else {
+                        TicketUpdateKind::Note
+                    }
+                }
+            },
+            TicketState::Blocked => {
+                if prev_state == Some(TicketState::Blocked) {
+                    TicketUpdateKind::Note
+                } else {
+                    holder = Some(author);
+                    TicketUpdateKind::Block
+                }
+            }
+            TicketState::Done => {
+                if prev_state == Some(TicketState::Done) {
+                    TicketUpdateKind::Note
+                } else {
+                    holder = None;
+                    TicketUpdateKind::Done
+                }
+            }
+            TicketState::Closed => {
+                if prev_state == Some(TicketState::Closed) {
+                    TicketUpdateKind::Note
+                } else {
+                    holder = None;
+                    TicketUpdateKind::Close
+                }
+            }
+        };
+        prev_state = Some(state);
+        update_stmt
+            .execute(params![kind_to_str(kind), id])
+            .map_err(|e| format!("backfill ticket_updates #{id}: {e}"))?;
+    }
+    Ok(())
+}
+
 pub(crate) const TICKET_COLS: &str = "id, place_key, place_label, title, body, state, rank, filed_by, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as, parent, created_at, updated_at";
 
 #[derive(Debug, Clone)]

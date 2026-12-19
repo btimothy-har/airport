@@ -76,13 +76,20 @@ fn place_in_ready_queue(
 }
 
 enum TransitionAction {
-    SameState { rerank: bool },
+    SameState {
+        rerank: bool,
+    },
     ClaimNoOp,
     Promote,
-    Claim { preserve_claimed_at: bool },
+    Claim {
+        preserve_claimed_at: bool,
+        takeover: bool,
+    },
     HolderState,
     Done,
-    Release { from_done: bool },
+    Release {
+        from_done: bool,
+    },
     Close(CloseReason),
 }
 
