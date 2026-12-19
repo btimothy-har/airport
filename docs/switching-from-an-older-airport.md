@@ -225,13 +225,14 @@ In a second terminal (export the same `AIRPORT_SERVER_HOME` there first if you u
   - `agent: loaded`
   - `server: up (http://127.0.0.1:7420)`
 
-The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: by default the server shuts down gracefully after 4 hours, when no request is in progress, and launchd starts it again. Set `AIRPORT_RESTART_INTERVAL_SECS` when running `server-agent on` to change the interval in seconds (`0` disables scheduled restarts). The hand-started `serve` above does not restart on a schedule.
+The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: every 4 hours by default, the server waits up to 75 s for in-progress HTTP requests to finish (open event streams do not delay it and are closed on exit), logs `airport-server serve: restarting on schedule` to `<server home>/server.log`, exits `0`, and launchd starts it again (if still busy after 75 s, it logs `scheduled restart deferred …` and tries again one interval later). Set `AIRPORT_RESTART_INTERVAL_SECS` when running `server-agent on` to change the interval in seconds (`0` disables scheduled restarts); every `server-agent on` rewrites the plist from the current environment, so pass it again when reloading (and re-run `server-agent on` once if an older plist exists). The hand-started `serve` above has no `AIRPORT_SERVER_MANAGED=1` and never exits on schedule.
 
 **If `server-agent on` refuses:**
 - `a server is already running for <server home> (<url>) outside launchd: stop it first` — stop the hand-started `serve` process and run `server-agent on` again.
 - `airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session` — run it in an ordinary terminal outside any airport session.
 - `airport server-agent: server binary not installed at <path>: install with SERVER=1 first` — re-run step 3's `make airport SERVER=1`.
 - `airport server-agent: launchctl bootstrap failed (…)` — check the printed `launchctl` detail, run `server-agent off`, and retry `server-agent on`.
+- `airport server-agent: invalid AIRPORT_RESTART_INTERVAL_SECS <value>: use a non-negative integer number of seconds` — set it to a non-negative integer (up to `u64::MAX`; `0` disables scheduled restarts), or unset it, and run `server-agent on` again.
 
 (On non-macOS Unix hosts, `airport server-agent` prints `airport server-agent: only supported on macOS`. Run `<herdr home>/airport/bin/airport-server serve` under your own service manager.)
 

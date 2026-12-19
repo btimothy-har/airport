@@ -2,7 +2,13 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 pub const DEFAULT_RESTART_INTERVAL_SECS: u64 = 14_400;
+// Exceeds the longest single request (deliveries wait=true: MAX_WAIT_TTL_MS + MAX_GRACE_MS = 65s).
 pub const DEFAULT_QUIET_WAIT_SECS: u64 = 75;
+const _: () = assert!(
+    DEFAULT_QUIET_WAIT_SECS * 1000
+        > (crate::deliveries::routes::MAX_WAIT_TTL_MS + crate::deliveries::routes::MAX_GRACE_MS)
+            as u64
+);
 pub const MANAGED_ENV: &str = "AIRPORT_SERVER_MANAGED";
 pub const RESTART_INTERVAL_ENV: &str = "AIRPORT_RESTART_INTERVAL_SECS";
 
@@ -23,15 +29,15 @@ impl RestartConfig {
         if managed.map(str::trim) != Some("1") {
             return None;
         }
-        let secs = match interval.map(str::trim) {
-            None | Some("") => DEFAULT_RESTART_INTERVAL_SECS,
-            Some(raw) if raw.bytes().all(|b| b.is_ascii_digit()) => match raw.parse::<u64>() {
-                Ok(0) => return None,
-                Ok(n) => n,
-                Err(_) => DEFAULT_RESTART_INTERVAL_SECS,
-            },
-            Some(_) => DEFAULT_RESTART_INTERVAL_SECS,
-        };
+        // Invalid or overflowing values fall back to the default so a bad plist edit cannot crash-loop launchd.
+        let secs = interval
+            .map(str::trim)
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(DEFAULT_RESTART_INTERVAL_SECS);
+        if secs == 0 {
+            return None;
+        }
         Some(Self {
             interval: Duration::from_secs(secs),
             quiet_wait: Duration::from_secs(DEFAULT_QUIET_WAIT_SECS),
@@ -79,7 +85,7 @@ pub struct InFlightGuard {
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        self.tx.send_modify(|n| *n = n.saturating_sub(1));
+        self.tx.send_modify(|n| *n -= 1);
     }
 }
 
@@ -96,21 +102,25 @@ impl Clock for TokioClock {
     }
 }
 
+fn deferred_message(d: Duration) -> String {
+    format!(
+        "airport-server serve: scheduled restart deferred (requests in progress for {}s)",
+        d.as_secs()
+    )
+}
+
 pub async fn wait_for_scheduled_restart<C: Clock>(
     cfg: &RestartConfig,
     tracker: &InFlightTracker,
     clock: &C,
 ) {
     wait_for_scheduled_restart_with_hook(cfg, tracker, clock, |d| {
-        eprintln!(
-            "airport-server serve: scheduled restart deferred (requests in progress for {}s)",
-            d.as_secs()
-        );
+        eprintln!("{}", deferred_message(d));
     })
     .await;
 }
 
-pub async fn wait_for_scheduled_restart_with_hook<C: Clock>(
+async fn wait_for_scheduled_restart_with_hook<C: Clock>(
     cfg: &RestartConfig,
     tracker: &InFlightTracker,
     clock: &C,
@@ -118,9 +128,6 @@ pub async fn wait_for_scheduled_restart_with_hook<C: Clock>(
 ) {
     loop {
         clock.sleep(cfg.interval).await;
-        if tracker.count() == 0 {
-            return;
-        }
         tokio::select! {
             biased;
             _ = tracker.wait_until_idle() => return,
@@ -175,12 +182,12 @@ mod tests {
     #[test]
     fn from_values_parses_managed_gate_and_interval_matrix() {
         let default_cfg = Some(RestartConfig {
-            interval: Duration::from_secs(DEFAULT_RESTART_INTERVAL_SECS),
-            quiet_wait: Duration::from_secs(DEFAULT_QUIET_WAIT_SECS),
+            interval: Duration::from_secs(14_400),
+            quiet_wait: Duration::from_secs(75),
         });
         let custom_3600 = Some(RestartConfig {
             interval: Duration::from_secs(3600),
-            quiet_wait: Duration::from_secs(DEFAULT_QUIET_WAIT_SECS),
+            quiet_wait: Duration::from_secs(75),
         });
 
         let cases = &[
@@ -225,6 +232,12 @@ mod tests {
                 "managed non-numeric falls back",
                 Some("1"),
                 Some("abc"),
+                default_cfg,
+            ),
+            (
+                "managed u64 overflow falls back",
+                Some("1"),
+                Some("18446744073709551616"),
                 default_cfg,
             ),
         ];
@@ -386,6 +399,10 @@ mod tests {
             *deferred.lock().unwrap(),
             vec![Duration::from_secs(DEFAULT_QUIET_WAIT_SECS)]
         );
+        assert_eq!(
+            deferred_message(Duration::from_secs(75)),
+            "airport-server serve: scheduled restart deferred (requests in progress for 75s)"
+        );
 
         // Request finishes 25s later; restart must wait until the next full interval.
         clock.advance(Duration::from_secs(25));
@@ -396,8 +413,9 @@ mod tests {
             "must wait for next interval after deferral"
         );
 
-        // Advance to just before 14475 + 14400 = 28875s.
+        // Hold a second request across the retry window to prove retries never cut requests either.
         clock.advance(Duration::from_secs(DEFAULT_RESTART_INTERVAL_SECS - 26));
+        let guard2 = tracker.track();
         settle().await;
         assert!(
             !task.is_finished(),
@@ -407,8 +425,16 @@ mod tests {
         clock.advance(Duration::from_secs(1));
         settle().await;
         assert!(
+            !task.is_finished(),
+            "retry window must also wait while a request is in flight"
+        );
+
+        clock.advance(Duration::from_secs(10));
+        drop(guard2);
+        settle().await;
+        assert!(
             task.is_finished(),
-            "must fire immediately at next window once idle"
+            "must fire immediately once retry window goes idle"
         );
         assert_eq!(
             task.await.unwrap(),
@@ -416,6 +442,7 @@ mod tests {
                 DEFAULT_RESTART_INTERVAL_SECS
                     + DEFAULT_QUIET_WAIT_SECS
                     + DEFAULT_RESTART_INTERVAL_SECS
+                    + 10
             )
         );
         assert_eq!(deferred.lock().unwrap().len(), 1);

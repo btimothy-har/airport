@@ -754,22 +754,19 @@ describe("airport HTTP server", () => {
 		expect(stderr).toContain("airport-server serve: restarting on schedule");
 	});
 
-	test("scheduled restart stays disabled when unmanaged or when interval is 0", async () => {
-		const cases: [string, Record<string, string | undefined>][] = [
-			["unmanaged", { AIRPORT_SERVER_MANAGED: undefined, AIRPORT_RESTART_INTERVAL_SECS: "1" }],
-			["managed interval 0", { AIRPORT_SERVER_MANAGED: "1", AIRPORT_RESTART_INTERVAL_SECS: "0" }],
-		];
-		for (const [label, env] of cases) {
-			const home = mkHome();
-			const { url, proc } = await startServer(home, env);
-			await Bun.sleep(1400);
-			expect(proc.exitCode, label).toBeNull();
-			expect((await fetch(`${url}/api/v1/health`)).status, label).toBe(200);
-			proc.kill("SIGTERM");
-			expect(await proc.exited, label).toBe(0);
-			const stderr = await new Response(proc.stderr as ReadableStream).text();
-			expect(stderr, label).not.toContain("restarting on schedule");
-		}
+	test.each<[string, Record<string, string | undefined>]>([
+		["unmanaged", { AIRPORT_SERVER_MANAGED: undefined, AIRPORT_RESTART_INTERVAL_SECS: "1" }],
+		["managed interval 0", { AIRPORT_SERVER_MANAGED: "1", AIRPORT_RESTART_INTERVAL_SECS: "0" }],
+	])("scheduled restart stays disabled when %s", async (label, env) => {
+		const home = mkHome();
+		const { url, proc } = await startServer(home, env);
+		await Bun.sleep(1400);
+		expect(proc.exitCode, label).toBeNull();
+		expect((await fetch(`${url}/api/v1/health`)).status, label).toBe(200);
+		proc.kill("SIGTERM");
+		expect(await proc.exited, label).toBe(0);
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr, label).not.toContain("restarting on schedule");
 	});
 
 	test("SIGTERM while managed exits cleanly without logging a scheduled restart", async () => {

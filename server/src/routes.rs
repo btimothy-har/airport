@@ -64,14 +64,13 @@ async fn check_host(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+// Guard drops when the handler returns its response head; accurate because /api/v1/events is the
+// only long-lived streamed body and is registered outside this layer in build_router.
 async fn track_in_flight(
     State(tracker): State<InFlightTracker>,
     req: Request,
     next: Next,
 ) -> Response {
-    if req.uri().path() == "/api/v1/events" {
-        return next.run(req).await;
-    }
     let _guard = tracker.track();
     next.run(req).await
 }
@@ -107,7 +106,6 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/deliveries/{delivery_id}/withdraw",
             post(deliveries::withdraw_delivery),
         )
-        .route("/api/v1/events", get(stream_events))
         .merge(agents::towers::routes::routes())
         .merge(agents::flights::routes::routes())
         .merge(agents::sessions::routes::routes())
@@ -120,6 +118,7 @@ pub fn build_router(state: AppState) -> Router {
             state.in_flight.clone(),
             track_in_flight,
         ))
+        .route("/api/v1/events", get(stream_events))
         .layer(middleware::from_fn(check_host))
         .with_state(state)
 }

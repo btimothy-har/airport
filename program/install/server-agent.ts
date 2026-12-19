@@ -97,7 +97,7 @@ export async function serverAgent(
 
 	if (action === "on") {
 		const restartInterval = opts.env[SERVER_RESTART_INTERVAL_ENV]?.trim();
-		if (restartInterval && !/^\d+$/.test(restartInterval)) {
+		if (restartInterval && (!/^\d+$/.test(restartInterval) || BigInt(restartInterval) > 18446744073709551615n)) {
 			throw new AirportError(`airport server-agent: invalid ${SERVER_RESTART_INTERVAL_ENV} ${restartInterval}: use a non-negative integer number of seconds`);
 		}
 		if (!fs.statSync(serverBin, { throwIfNoEntry: false })?.isFile()) {
