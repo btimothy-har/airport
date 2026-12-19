@@ -248,7 +248,7 @@ describe("http client", () => {
 		await firstAttemptSeen.promise;
 		await startServer(home);
 
-		expect(await pending).toEqual({ status: "ok" });
+		expect(await pending).toEqual({ status: "ok", commit: "unknown" });
 		expect(urlReads).toBeGreaterThan(1);
 	});
 

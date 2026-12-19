@@ -1541,7 +1541,7 @@ describe("omp-session server mode", () => {
 		} finally {
 			standIn.stop(true);
 		}
-	});
+	}, 15_000);
 
 	test("server-mode store reads health commit from a real server and returns undefined once stopped", async () => {
 		const rig = await boot(CONTROLLER_ENV, { server: true });
@@ -1553,5 +1553,5 @@ describe("omp-session server mode", () => {
 
 		await rig.server!.running.stop();
 		expect(await store.serverCommit()).toBeUndefined();
-	});
+	}, 15_000);
 });

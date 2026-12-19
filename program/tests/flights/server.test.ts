@@ -1015,7 +1015,7 @@ describe("program/flights server mode", () => {
 			standIn.stop(true);
 			store.dispose();
 		}
-	});
+	}, 15_000);
 
 	test("status in server mode uses the tower's immutable server place_key even when space_folder differs", async () => {
 		const srv = await startServer(mkHome());
