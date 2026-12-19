@@ -1,14 +1,18 @@
-//! Board data, scope resolution, bucketing, filtering, and JSON formatting for `airport board`,
-//! matching `resolveScope` and `formatBoard` in `program/board/board.ts` byte-for-byte.
+//! `airport board <space id> [--scope ...] [--assignee ...] [--label ...] [--find ...]`,
+//! matching `boardJson` and `formatBoard` in `program/board/board.ts` byte-for-byte in server mode,
+//! except that transport faults (status 0) print the shared HTTP client's message.
 
-use crate::AirportError;
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::scrub;
 use crate::ticket_format::{
-    Badge, Chip, LatestItem, SHOWN, ServerTower, TitledFlight, ago, chips_of, holder_text,
-    https_url, js_trim, latest_of, log_line, pull_text, state_badge, tower_label, waits_for_text,
-    who,
+    Badge, Chip, FlightListResponse, LatestItem, SHOWN, ServerTower, TitledFlight, ago, chips_of,
+    holder_text, https_url, js_trim, latest_of, log_line, option_of, pull_text, state_badge,
+    tower_label, waits_for_text, who,
 };
-use airport_protocol::{ListedTicket, TicketPlace, TicketState};
+use crate::{AirportError, Clock, Env, SystemClock};
+use airport_protocol::{
+    ListedTicket, TicketListResponse, TicketPlace, TicketPlaceListResponse, TicketState,
+};
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -507,6 +511,74 @@ pub fn format_board(
         multi_repo: resolved.repos.len() > 1,
         empty: resolved.repos.is_empty().then_some(NO_TICKETS_ANYWHERE),
     }
+}
+
+pub fn run_board_with<T: Transport>(
+    http: &HttpClient<T>,
+    space: &str,
+    query: &BoardQuery,
+) -> Result<String, AirportError> {
+    let map_err = |e: ClientError| AirportError::new(e.message);
+    let map_tower_err = |e: ClientError| {
+        if e.status == 404 {
+            AirportError::new("this workspace has no tower yet")
+        } else {
+            AirportError::new(e.message)
+        }
+    };
+    let enc = encode_segment(space);
+    let tower: ServerTower = http
+        .request_json("GET", &format!("/api/v1/towers/{enc}"), true)
+        .map_err(map_tower_err)?;
+    let flights: FlightListResponse = http
+        .request_json("GET", &format!("/api/v1/towers/{enc}/flights"), true)
+        .map_err(map_tower_err)?;
+    let tower_repos = vec![TicketPlace {
+        key: tower.place_key.clone(),
+        label: tower_label(&tower),
+    }];
+    let places: TicketPlaceListResponse = http
+        .request_json("GET", "/api/v1/tickets/places", true)
+        .map_err(map_err)?;
+    let resolved = resolve_scope(&tower_repos, &places.places, query)?;
+    let listed = if resolved.repos.is_empty() {
+        Vec::new()
+    } else {
+        let qs = resolved
+            .repos
+            .iter()
+            .map(|r| format!("place={}", encode_segment(&r.key)))
+            .collect::<Vec<_>>()
+            .join("&");
+        http.request_json::<TicketListResponse>("GET", &format!("/api/v1/tickets?{qs}"), true)
+            .map_err(map_err)?
+            .tickets
+    };
+    serde_json::to_string(&format_board(
+        &tower,
+        &flights.flights,
+        &resolved,
+        listed,
+        SystemClock.epoch_ms(),
+        query,
+    ))
+    .map_err(|e| AirportError::new(e.to_string()))
+}
+
+pub fn run_board(args: &[String], env: &dyn Env) -> Result<Vec<String>, AirportError> {
+    let space = args
+        .first()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AirportError::new("board needs <space id>"))?;
+    let query = BoardQuery {
+        scope: option_of(args, "--scope", 1)?,
+        assignee: option_of(args, "--assignee", 1)?,
+        label: option_of(args, "--label", 1)?,
+        find: option_of(args, "--find", 1)?,
+    };
+    let http = ServerConfig::require_from_env(env)?.caller_client(env, space)?;
+    run_board_with(&http, space, &query).map(|s| vec![s])
 }
 
 #[cfg(test)]

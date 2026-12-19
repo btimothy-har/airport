@@ -1,6 +1,7 @@
 use crate::run::CommandRunner;
 use crate::{
-    AirportError, Clock, Env, flightplan, guards, ops, page, park, places, ticket_views, version,
+    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, ticket_views,
+    version,
 };
 use std::path::Path;
 
@@ -106,7 +107,7 @@ fn dispatch(
             if let Err(err) = guards::refuse_in_agent_shell(env) {
                 return Some(Err(err));
             }
-            Err(AirportError::new("board is not implemented yet"))
+            board::run_board(args, env)
         }
         "scratchpad" => {
             if let Err(err) = guards::refuse_as_agent(
