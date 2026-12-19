@@ -573,6 +573,12 @@ describe("program/tower server mode", () => {
 		f.world.shown = { space: "sp1", tab: f.world.spaces[0].tabs[0].id };
 		await expect(giveTower(ctx, true)).rejects.toThrow("already open in workspace sp2");
 		expect(f.world.sent()).toEqual([]);
+
+		// Once sp2 closes and its claim is free, relaunching sp1's ownShell re-claims the folder for sp1.
+		for (const tab of [...f.world.spaces[1].tabs]) f.world.closeTab(tab.id);
+		await tick(ctx, true);
+		expect(f.world.sent()).toHaveLength(1);
+		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 
 	test("first tick migrates pre-existing live controllers by earliest since, leaves a duplicate live controller running, and reports it", async () => {
@@ -630,7 +636,7 @@ describe("program/tower server mode", () => {
 				run: f.ctx.run,
 				interactive: async () => 0,
 				anyKey: async () => {},
-				env,
+				env: { ...env, AIRPORT_HOME: f.state },
 				cwd,
 				install: f.ctx.install,
 				userHome: f.ctx.userHome,
@@ -666,15 +672,14 @@ describe("program/tower server mode", () => {
 		expect(released.code).toBe(0);
 		expect(released.out).toEqual([`Released folder ${placeKey} (was held by tower sp1) and revoked its controller token.`]);
 		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
-		expect(fs.existsSync(tokenLink)).toBe(false);
+		expect(fs.lstatSync(tokenLink, { throwIfNoEntry: false })).toBeUndefined();
 		await expect(createClient({ baseUrl: srv.url, token: rawToken }).agents.claimFolder("sp1")).rejects.toMatchObject({ status: 401 });
 
 		// Subsequent tick does NOT mint a new token or re-claim for sp1.
 		const afterTick = await tick(ctx, false);
 		expect(afterTick.errors).toEqual([]);
 		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
-		expect(fs.existsSync(tokenLink)).toBe(false);
-
+		expect(fs.lstatSync(tokenLink, { throwIfNoEntry: false })).toBeUndefined();
 		// Releasing an unclaimed folder reports no tower holds it (defaulting to cwd).
 		const alreadyFree = await runCli(["tower", "release"], ctx.env, f.repo);
 		expect(alreadyFree.code).toBe(0);
@@ -789,5 +794,50 @@ describe("program/tower server mode", () => {
 		} finally {
 			store.dispose();
 		}
+	});
+
+	test("adopting an unrecorded controller tab claims the folder, and choose rethrows a post-space.new folder_claimed race cleanly", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+
+		// 1. Adopt an existing controller tab that has no tower record yet: folder must be claimed for sp1.
+		const sp1 = f.world.space("sp1", f.repo);
+		await f.world.run(["herdr-app", "do", "tab.new", JSON.stringify({ space: sp1.id, name: "tower", folder: f.repo, argv: ["omp", `--system-prompt-template=${paths(f.state, "sp1").role}`] })]);
+		f.world.shown = { space: "sp1", tab: sp1.tabs[1].id };
+		await giveTower(ctx, true);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+
+		// 2. choose racing a claim that lands right after space.new rethrows folder_claimed without the open-tower suffix.
+		await admin.agents.releaseFolderClaim("sp1");
+		let claimedAfterSpace = false;
+		const sp1Ctrl = createClient({ baseUrl: srv.url, tokenFile: path.join(paths(f.state, "sp1").dir, "controller.token") });
+		const raceCtx: Context = {
+			...ctx,
+			run: async (cmd, opts) => {
+				const res = await ctx.run(cmd, opts);
+				if (!claimedAfterSpace && cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "space.new") {
+					claimedAfterSpace = true;
+					await sp1Ctrl.agents.claimFolder("sp1");
+				}
+				return res;
+			},
+		};
+		const pickRepo: Interactive = async cmd => {
+			const picked = cmd[cmd.indexOf("--chooser-file") + 1];
+			fs.writeFileSync(picked, `${f.repo}\n`);
+			return 0;
+		};
+		let caught: unknown;
+		try {
+			await choose(raceCtx, "yazi", f.repo, pickRepo);
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(AirportError);
+		expect((caught as AirportError).kind).toBe("folder_claimed");
+		expect((caught as AirportError).message).not.toContain("run airport open tower in it");
 	});
 });
