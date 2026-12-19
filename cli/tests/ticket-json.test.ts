@@ -17,6 +17,8 @@ async function seedTicketPageFixture() {
 		launched: 1,
 		copy: { kind: "full", path: f.repo, branch: "feat/parser", base: "main" },
 	});
+	const ctrlToken = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
+	const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: ctrlToken.token_file });
 	const pilotToken = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: "t1" });
 	const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotToken.token_file });
 
@@ -26,7 +28,7 @@ async function seedTicketPageFixture() {
 	const parent = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Parent epic", body: "Parent body" });
 	await admin.tickets.postUpdate(parent.id, { state: "ready", text: "ready" });
 
-	const held = await admin.tickets.create({
+	const held = await ctrl.tickets.create({
 		place_key: f.placeKey,
 		place_label: "alpha",
 		title: "Held task",
@@ -36,7 +38,7 @@ async function seedTicketPageFixture() {
 		waits_for: [blocker.id],
 	});
 	await admin.tickets.updateLabelColour("idea", "cyan");
-	await admin.tickets.postUpdate(held.id, { state: "ready", text: "ready" });
+	await ctrl.tickets.postUpdate(held.id, { state: "ready", text: "ready" });
 	await pilot.tickets.postUpdate(held.id, { state: "claimed", text: "Starting work", branch: "feat/parser" });
 	await pilot.tickets.postUpdate(held.id, { state: "claimed", text: "Progress note", pull: "HTTPS://GITHUB.COM/o/r/pull/40" });
 
@@ -66,14 +68,18 @@ describeCli("airport ticket --json behaviour specs", target => {
 			labels: [{ text: "idea", tone: "ansi6" }],
 		});
 		expect(page.facts).toContainEqual({ label: "Held by", value: "a · Fix parser" });
+		expect(page.facts).toContainEqual({ label: "Branch", value: "feat/parser" });
 		expect(page.facts).toContainEqual({ label: "Pull request", value: "#40", url: "https://github.com/o/r/pull/40" });
 		expect(page.facts).toContainEqual({ label: "Under", value: `#${parent.id} Parent epic`, ticket: parent.id });
 		expect(page.facts).toContainEqual({ label: "Waits for", value: `#${blocker.id} Blocker (ready)`, ticket: blocker.id });
+		expect(page.facts).toContainEqual({ label: "Filed by", value: "controller" });
+		expect(page.timeline.map((e: { author: string }) => e.author)).toEqual(["controller", "controller", "controller", "a", "a", "a"]);
 
 		const noSpace = await f.run(target, ["ticket", `#${held.id}`, "--json"], { env: { TZ: "UTC" } });
 		expect(noSpace.code).toBe(0);
 		const plain = JSON.parse(noSpace.stdout);
 		expect(plain.facts).toContainEqual({ label: "Held by", value: "sp1/a@t1" });
+		expect(plain.facts).toContainEqual({ label: "Filed by", value: "controller:sp1" });
 
 		const parentRes = await f.run(target, ["ticket", String(parent.id), "--json", "--space", "sp1"], { env: { TZ: "UTC" } });
 		expect(parentRes.code).toBe(0);
