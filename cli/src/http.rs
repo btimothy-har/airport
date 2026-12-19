@@ -129,30 +129,26 @@ pub struct UreqTransport {
 }
 
 impl UreqTransport {
-    pub fn with_timeout(timeout: Duration) -> Self {
+    pub fn with_timeouts(connect: Duration, recv: Duration) -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .proxy(None)
-            .timeout_connect(Some(timeout))
-            .timeout_recv_response(Some(timeout))
+            .timeout_connect(Some(connect))
+            .timeout_recv_response(Some(recv))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),
         }
     }
+
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self::with_timeouts(timeout, timeout)
+    }
 }
 
 impl Default for UreqTransport {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .proxy(None)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(RECV_TIMEOUT))
-            .build();
-        Self {
-            agent: ureq::Agent::new_with_config(config),
-        }
+        Self::with_timeouts(CONNECT_TIMEOUT, RECV_TIMEOUT)
     }
 }
 
