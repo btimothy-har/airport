@@ -120,25 +120,8 @@ fn dispatch(
             }
             flightplan::run_flightplan_person(args, runner, env).map(|s| vec![s])
         }
-        "flightplan" => {
-            if let Err(err) = guards::refuse_from_flight("flightplan", env) {
-                return Some(Err(err));
-            }
-            if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
-                return Some(Err(err));
-            }
-            if let Err(err) = guards::refuse_outside_session("flightplan", env) {
-                return Some(Err(err));
-            }
-            match flightplan::parse_plan(args) {
-                Ok((flight, ask)) => ops::run_flight_op("flightplan", runner, env, |cfg, ctx| {
-                    flightplan::run_flightplan(cfg, ctx, &flight, ask, env, clock)
-                })
-                .map(|s| vec![s]),
-                Err(err) => Err(err),
-            }
-        }
-        op @ ("new" | "start" | "assign" | "send" | "close" | "status" | "sessions") => {
+        op @ ("new" | "start" | "assign" | "send" | "close" | "status" | "sessions"
+        | "flightplan") => {
             // Accident guards, not barriers; run in this order before reading arguments or stdin,
             // so a flight's `assign` keeps "flights do not change the tower".
             if let Err(err) = guards::refuse_from_flight(op, env) {
@@ -150,7 +133,16 @@ fn dispatch(
             if let Err(err) = guards::refuse_outside_session(op, env) {
                 return Some(Err(err));
             }
-            Err(AirportError::new(format!("{op} is not implemented yet")))
+            match op {
+                "flightplan" => flightplan::parse_plan(args)
+                    .and_then(|(flight, ask)| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            flightplan::run_flightplan(cfg, ctx, &flight, ask, env, clock)
+                        })
+                    })
+                    .map(|s| vec![s]),
+                _ => Err(AirportError::new(format!("{op} is not implemented yet"))),
+            }
         }
         "park" => park::run_park(runner, env).map(|s| vec![s]),
         "open" | "choose" | "install" | "tower" | "place" => {

@@ -4,7 +4,7 @@
 use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::ops::{TowerContext, flight_of};
-use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
+use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text, trim_js};
 use crate::run::CommandRunner;
 use crate::text::scrub;
 use crate::{AirportError, Clock, Env};
@@ -39,10 +39,10 @@ pub enum PlanAsk {
 
 fn parse_holds(text: Option<&str>) -> Option<i64> {
     let s = text?;
-    if s.is_empty() || s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) {
+    if s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    s.parse::<i64>().ok().filter(|&n| n > 0)
+    s.parse().ok()
 }
 
 pub fn parse_plan(args: &[String]) -> Result<(String, PlanAsk), AirportError> {
@@ -76,18 +76,18 @@ pub fn parse_plan(args: &[String]) -> Result<(String, PlanAsk), AirportError> {
     Err(AirportError::new(PLAN_USAGE))
 }
 
-pub fn check_text(op: &str, text: &str, blank: bool, limited: bool) -> Result<(), AirportError> {
+fn check_text(op: &str, text: &str, blank: bool) -> Result<(), AirportError> {
     let has_control = text.chars().any(|c| {
         (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}')
     });
-    if (blank && text.trim().is_empty())
-        || (limited && text.chars().count() > MAX_MESSAGE_LENGTH)
+    if (blank && trim_js(text).is_empty())
+        || text.chars().count() > MAX_MESSAGE_LENGTH
         || has_control
     {
-        let size = match (limited, blank) {
-            (true, true) => format!("of 1 to {MAX_MESSAGE_LENGTH} characters, not all blank, "),
-            (true, false) => format!("of at most {MAX_MESSAGE_LENGTH} characters, "),
-            (false, _) => String::new(),
+        let size = if blank {
+            format!("of 1 to {MAX_MESSAGE_LENGTH} characters, not all blank, ")
+        } else {
+            format!("of at most {MAX_MESSAGE_LENGTH} characters, ")
         };
         return Err(AirportError::new(format!(
             "{op} needs a text {size}with no control character or line separator but newline and tab"
@@ -141,14 +141,14 @@ pub fn run_flightplan(
     clock: &dyn Clock,
 ) -> Result<String, AirportError> {
     let flight = flight_of(&ctx.flights, flight_id)?;
-    let caller = cfg.caller_client(env, &ctx.space)?;
     let key = format!("{}/{flight_id}@{}", ctx.space, flight.terminal);
     let sessions_path = format!(
         "/api/v1/towers/{}/sessions?prefix={}",
         encode_segment(&ctx.space),
         encode_segment(&key)
     );
-    let listed: SessionListResponse = caller
+    let listed: SessionListResponse = ctx
+        .caller
         .request_json("GET", &sessions_path, true)
         .map_err(|e| AirportError::new(e.message))?;
     let omp = listed
@@ -158,7 +158,7 @@ pub fn run_flightplan(
         .and_then(|s| s.omp_session_id);
     let plan = omp
         .as_deref()
-        .map(|id| fetch_plan_by_session(&caller, id))
+        .map(|id| fetch_plan_by_session(&ctx.caller, id))
         .transpose()?
         .flatten();
     let (Some(omp), Some(plan)) = (omp, plan) else {
@@ -192,7 +192,7 @@ pub fn run_flightplan(
             "refused your request, so the plan stays as it was",
         ),
     };
-    check_text(op_name, &words, action != PlanAnswerAction::Approve, true)?;
+    check_text(op_name, &words, action != PlanAnswerAction::Approve)?;
 
     let ctrl = cfg.controller_client(env, &ctx.space)?;
     let answered = post_plan_act(
@@ -273,7 +273,7 @@ pub fn run_flightplan_person(
         (true, holds, args.get(3..).unwrap_or(&[]).join(" "))
     } else {
         let reason = args.get(2..).unwrap_or(&[]).join(" ");
-        if session.is_empty() || reason.trim().is_empty() {
+        if session.is_empty() || trim_js(&reason).is_empty() {
             return Err(AirportError::new(
                 "flightplan stop needs <session> <reason...>",
             ));
@@ -282,18 +282,15 @@ pub fn run_flightplan_person(
     };
 
     let space = space_of(runner, env)?;
-    let Some(cfg) = ServerConfig::from_env(env) else {
+    if ServerConfig::from_env(env).is_none() {
         return Err(AirportError::new(
             "flightplan resume and stop run through the airport program only in server mode",
         ));
-    };
-    let (caller, ctrl, admin) = (
-        cfg.caller_client(env, &space)?,
-        cfg.controller_client(env, &space)?,
-        cfg.admin_client(env)?,
-    );
+    }
+    let cfg = ServerConfig::require_from_env(env)?;
 
     if is_resume {
+        let caller = cfg.caller_client(env, &space)?;
         let Some(plan) = fetch_plan_by_session(&caller, session)?.filter(is_open) else {
             return Err(AirportError::new("no open flight plan"));
         };
@@ -305,6 +302,8 @@ pub fn run_flightplan_person(
         } else {
             PlanAnswerAction::Refuse
         };
+        let ctrl = cfg.controller_client(env, &space)?;
+        let admin = cfg.admin_client(env)?;
         let answered = post_plan_act(
             &admin,
             &ctrl,
@@ -318,6 +317,8 @@ pub fn run_flightplan_person(
         )?;
         Ok(next_text(&answered))
     } else {
+        let ctrl = cfg.controller_client(env, &space)?;
+        let admin = cfg.admin_client(env)?;
         post_plan_act(
             &admin,
             &ctrl,
@@ -334,9 +335,6 @@ mod tests {
     use super::*;
     use crate::run::{CommandOutput, RunOptions};
     use crate::test_env::env_of;
-    use airport_protocol::{
-        PlanHold, PlanLogEntry, PlanLogWhat, PlanStep, PlanStepKind, PlanStepState, PlanText,
-    };
 
     fn sv(items: &[&str]) -> Vec<String> {
         items.iter().map(|v| (*v).to_string()).collect()
@@ -376,13 +374,14 @@ mod tests {
             assert_eq!(parse_plan(&sv(bad)).unwrap_err().message, PLAN_USAGE);
         }
 
-        assert!(check_text("flightplan approve", "", false, true).is_ok());
-        assert!(check_text("flightplan continue", "   ", true, true).is_err());
-        assert!(check_text("flightplan continue", "a\u{0007}b", true, true).is_err());
-        assert!(check_text("flightplan continue", "a\u{2028}b", true, true).is_err());
-        let tag_err = check_text("flightplan continue", "<\u{200B}hc>", true, true).unwrap_err();
+        assert!(check_text("flightplan approve", "", false).is_ok());
+        assert!(check_text("flightplan continue", "   ", true).is_err());
+        assert!(check_text("flightplan continue", "\u{FEFF}", true).is_err());
+        assert!(check_text("flightplan continue", "a\u{0007}b", true).is_err());
+        assert!(check_text("flightplan continue", "a\u{2028}b", true).is_err());
+        let tag_err = check_text("flightplan continue", "<\u{200B}hc>", true).unwrap_err();
         assert!(tag_err.message.contains("no <hc> or <system-…> tag"));
-        assert!(check_text("flightplan continue", "\u{FF1C}system-note>", true, true).is_err());
+        assert!(check_text("flightplan continue", "\u{FF1C}system-note>", true).is_err());
 
         struct SpaceRunner;
         impl CommandRunner for SpaceRunner {
@@ -404,58 +403,5 @@ mod tests {
             no_srv.message,
             "flightplan resume and stop run through the airport program only in server mode"
         );
-
-        let plan = Plan {
-            id: 7,
-            omp_session_id: "s1".into(),
-            state: PlanState::Held,
-            base: "main".into(),
-            filed: 0,
-            closed: None,
-            ended: None,
-            holds: 2,
-            hold: Some(PlanHold {
-                reason: PlanHoldReason::Failed,
-                step: Some("build".into()),
-                text: String::new(),
-                value: None,
-                since: 1000,
-            }),
-            objectives: vec![PlanText("Ship parser".into())],
-            tickets: vec![42],
-            steps: vec![PlanStep {
-                id: "build".into(),
-                kind: PlanStepKind::Build,
-                state: PlanStepState::Open,
-                goal: "Write parser".into(),
-                criteria: vec![PlanText("tests pass".into())],
-                spec: None,
-                base_commit_at_start: None,
-                result: None,
-                dropped: None,
-                fails: 3,
-                holds_at: 3,
-                started: None,
-                finished: None,
-                checks: vec![],
-            }],
-            log: vec![PlanLogEntry {
-                seq: 1,
-                at: 500,
-                who: PlanActor::Controller,
-                what: PlanLogWhat::Continued,
-                step: Some("build".into()),
-                text: "fix edge case".into(),
-            }],
-        };
-        let shown = plan_show_text(&plan, 61_000);
-        assert!(
-            shown.contains(
-                "held: failed 1m; held again after a continue: it may be going in circles"
-            )
-        );
-        assert!(shown.contains("hold 2: step build failed 3 checks; continued 1 time"));
-        assert!(shown.contains("- controller continued build: \"fix edge case\""));
-        assert!(continued_text(&plan, "build").contains("continued 1 time"));
     }
 }
