@@ -160,6 +160,7 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 	}
 	const wrapper = path.join(program, "airport");
 	const serverBinary = path.join(program, "bin", "airport-server");
+	const serverVersion = path.join(program, "server-version");
 	const previous = readWrapper(wrapper);
 	let resolvedServerHome: string | undefined;
 	let keptServer = false;
@@ -238,8 +239,11 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 		fs.chmodSync(staged, 0o755);
 		fs.renameSync(staged, serverBinary);
 		written.push(serverBinary);
-	} else if (keptServer && fs.existsSync(serverBinary)) {
-		written.push(serverBinary);
+		fs.writeFileSync(serverVersion, `${tools.build.version} ${tools.build.commit}\n`);
+		written.push(serverVersion);
+	} else if (keptServer) {
+		if (fs.existsSync(serverBinary)) written.push(serverBinary);
+		if (fs.existsSync(serverVersion)) written.push(serverVersion);
 	}
 
 	// A terminal Herdr starts has the core's PATH, not a login shell's: the wrapper names the folders of what the program runs, the folder choosers too.

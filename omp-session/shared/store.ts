@@ -87,6 +87,7 @@ export interface SessionStore {
 	placeSession(space: string, key: string, terminal: string, worktree: string): Promise<void>;
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
+	serverCommit(): Promise<string | undefined>;
 
 	// Plans (`now` is local-store only; the server stamps times itself)
 	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
@@ -344,6 +345,9 @@ export function localSessionStore(home: string): SessionStore {
 			throw new AirportError("the message board is only available in server mode");
 		},
 
+		serverCommit() {
+			return Promise.resolve(undefined);
+		},
 		dispose() {
 			ticketsHandle?.dispose();
 			ticketsHandle = undefined;

@@ -274,7 +274,7 @@ describe("server-agent", () => {
 		}
 	});
 
-	test("status reports plist, launchctl print, and airport-server status for up, down, and missing binary", async () => {
+	test("status reports plist, launchctl print, and airport-server status for up (with and without health commit), down, and missing binary", async () => {
 		const box = sandbox();
 		const plistPath = path.join(box.agentDir, "custom.label.plist");
 		fs.mkdirSync(box.agentDir, { recursive: true });
@@ -289,7 +289,21 @@ describe("server-agent", () => {
 			}
 			throw new Error(`unexpected command: ${cmd.join(" ")}`);
 		};
-		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: upRun, platform: "darwin", uid: 501 })).toBe(
+		const healthFetch = async (input: string | URL | Request) => {
+			expect(String(input)).toBe("http://127.0.0.1:7420/api/v1/health");
+			return new Response(JSON.stringify({ status: "ok", commit: "abcdef1234567890" }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		};
+		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: upRun, fetch: healthFetch, platform: "darwin", uid: 501 })).toBe(
+			["label: custom.label", `plist: installed (${plistPath})`, "agent: loaded", "server: up (http://127.0.0.1:7420, build abcdef1)"].join("\n"),
+		);
+
+		const failingFetch = async () => {
+			throw new Error("connection refused");
+		};
+		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: upRun, fetch: failingFetch, platform: "darwin", uid: 501 })).toBe(
 			["label: custom.label", `plist: installed (${plistPath})`, "agent: loaded", "server: up (http://127.0.0.1:7420)"].join("\n"),
 		);
 
@@ -299,7 +313,7 @@ describe("server-agent", () => {
 			if (cmd[0] === box.binary && cmd[1] === "status") return { code: 1, stdout: "", stderr: "server is not running\n" };
 			throw new Error(`unexpected command: ${cmd.join(" ")}`);
 		};
-		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: downRun, platform: "darwin", uid: 501 })).toBe(
+		expect(await serverAgent("status", { install: box.install, userHome: box.userHome, env, run: downRun, fetch: failingFetch, platform: "darwin", uid: 501 })).toBe(
 			["label: custom.label", `plist: absent (${plistPath})`, "agent: not loaded", "server: down (server is not running)"].join("\n"),
 		);
 
@@ -310,13 +324,54 @@ describe("server-agent", () => {
 				userHome: noBin.userHome,
 				env: { AIRPORT_SERVER_HOME: noBin.serverHome, ...noBin.overrides(DEFAULT_AGENT_LABEL) },
 				run: async () => ({ code: 113, stdout: "", stderr: "" }),
+				fetch: failingFetch,
 				platform: "darwin",
 				uid: 501,
 			}),
 		).toBe([`label: ${DEFAULT_AGENT_LABEL}`, `plist: absent (${path.join(noBin.agentDir, `${DEFAULT_AGENT_LABEL}.plist`)})`, "agent: not loaded", `server: not installed (${noBin.binary})`].join("\n"));
 	});
 
-	test.each(["on", "off", "status"] as const)("off macOS, server-agent %s refuses with one line and runs nothing", async action => {
+	test("restart checks launchctl print and runs kickstart -k when the agent is loaded", async () => {
+		const box = sandbox();
+		const calls: string[][] = [];
+		const run: Run = async cmd => {
+			calls.push(cmd);
+			return { code: 0, stdout: "", stderr: "" };
+		};
+		const out = await serverAgent("restart", { install: box.install, userHome: box.userHome, env: box.overrides(), run, platform: "darwin", uid: 501 });
+		expect(out).toBe("Server agent restarted: com.example.airport.test.");
+		expect(calls).toEqual([
+			["/stub/launchctl", "print", "gui/501/com.example.airport.test"],
+			["/stub/launchctl", "kickstart", "-k", "gui/501/com.example.airport.test"],
+		]);
+	});
+
+	test("restart refuses without calling kickstart when the agent is not loaded", async () => {
+		const box = sandbox();
+		const calls: string[][] = [];
+		const run: Run = async cmd => {
+			calls.push(cmd);
+			return { code: 113, stdout: "", stderr: "Could not find service" };
+		};
+		const err = await serverAgent("restart", { install: box.install, userHome: box.userHome, env: box.overrides(), run, platform: "darwin", uid: 501 }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(AirportError);
+		expect((err as AirportError).message).toBe("airport server-agent: com.example.airport.test is not loaded: run `airport server-agent on` to start it");
+		expect(calls).toEqual([["/stub/launchctl", "print", "gui/501/com.example.airport.test"]]);
+	});
+
+	test("restart reports launchctl kickstart failure with stderr", async () => {
+		const box = sandbox();
+		const run: Run = async cmd => {
+			if (cmd[1] === "print") return { code: 0, stdout: "state = running\n", stderr: "" };
+			if (cmd[1] === "kickstart") return { code: 1, stdout: "", stderr: "permission denied\n" };
+			throw new Error(`unexpected command: ${cmd.join(" ")}`);
+		};
+		const err = await serverAgent("restart", { install: box.install, userHome: box.userHome, env: box.overrides(), run, platform: "darwin", uid: 501 }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(AirportError);
+		expect((err as AirportError).message).toBe("airport server-agent: launchctl kickstart failed: permission denied");
+	});
+
+	test.each(["on", "off", "restart", "status"] as const)("off macOS, server-agent %s refuses with one line and runs nothing", async action => {
 		const box = sandbox();
 		const calls: string[][] = [];
 		const run: Run = async cmd => {

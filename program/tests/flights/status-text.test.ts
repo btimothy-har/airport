@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { statusText } from "../../../core/format/text.ts";
 import { sessionName } from "../../../core/store/tickets/names.ts";
 import { type Tickets } from "../../../core/store/tickets/types.ts";
 import { type Flight } from "../../../core/store/store.ts";
@@ -372,6 +373,15 @@ describe("status: the text", () => {
 			t.done([odd], "sp3/flight@t@4", "finished", {}, f.clock.now);
 			expect((await runOp("status", {}, f.ctx)).split("\n").at(-1)).toBe(`done: #${far} (long), #${odd} (flight@t)`);
 		}));
+
+	test.each([
+		["a short server commit", "0123456", "Tower alpha: no flights, airport dev (abcdef1), server 0123456"],
+		["an unknown server commit", "unknown", "Tower alpha: no flights, airport dev (abcdef1), server unknown"],
+		["no server in local mode", undefined, "Tower alpha: no flights, airport dev (abcdef1)"],
+	])("line 1 formats %s", (_case, server, expected) => {
+		const text = statusText({ label: "alpha", version: "dev (abcdef1)", server, flights: [], queues: [], unreadable: false });
+		expect(text.split("\n")[0]).toBe(expected);
+	});
 });
 
 describe("a flight's session file", () => {

@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createClient, type FetchLike } from "../../client/index.ts";
+import { shortCommit } from "../../core/host/build.ts";
 import type { Run } from "../../core/host/run.ts";
 import { SERVER_HOME_ENV, SERVER_URL_FILE_ENV, serverHome } from "../../core/host/server-env.ts";
 import { replace } from "./extras.ts";
@@ -14,7 +16,7 @@ const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const BOOTOUT_WAIT_ATTEMPTS = 20;
 const BOOTOUT_WAIT_MS = 100;
 
-type ServerAgentAction = "on" | "off" | "status";
+type ServerAgentAction = "on" | "off" | "restart" | "status";
 
 function resolveAgentConfig(env: NodeJS.ProcessEnv, userHome: string): { label: string; agentDir: string; plistPath: string; launchctl: string } {
 	const rawLabel = env[AGENT_LABEL_ENV]?.trim();
@@ -77,10 +79,10 @@ function renderAgentPlist(opts: { label: string; binary: string; serverHome: str
 	].join("\n");
 }
 
-/** Manages the per-user macOS launchd agent for the laid `airport-server` binary (`on`, `off`, or `status`). */
+/** Manages the per-user macOS launchd agent for the laid `airport-server` binary (`on`, `off`, `restart`, or `status`). */
 export async function serverAgent(
 	action: ServerAgentAction,
-	opts: { install: string; userHome: string; env: NodeJS.ProcessEnv; run: Run; sleep?: (ms: number) => Promise<void>; platform?: NodeJS.Platform; uid?: number },
+	opts: { install: string; userHome: string; env: NodeJS.ProcessEnv; run: Run; fetch?: FetchLike; sleep?: (ms: number) => Promise<void>; platform?: NodeJS.Platform; uid?: number },
 ): Promise<string> {
 	if ((opts.platform ?? process.platform) !== "darwin") {
 		throw new AirportError("airport server-agent: only supported on macOS");
@@ -146,6 +148,19 @@ export async function serverAgent(
 		return `Server agent off: ${label}.`;
 	}
 
+	if (action === "restart") {
+		const printed = await opts.run([launchctl, "print", service]);
+		if (printed.code !== 0) {
+			throw new AirportError(`airport server-agent: ${label} is not loaded: run \`airport server-agent on\` to start it`);
+		}
+		const out = await opts.run([launchctl, "kickstart", "-k", service]);
+		if (out.code !== 0) {
+			const detail = (out.stderr || out.stdout).trim();
+			throw new AirportError(`airport server-agent: launchctl kickstart failed: ${detail || `exit ${out.code}`}`);
+		}
+		return `Server agent restarted: ${label}.`;
+	}
+
 	const plistState = fs.existsSync(plistPath) ? `installed (${plistPath})` : `absent (${plistPath})`;
 	const printed = await opts.run([launchctl, "print", service]);
 	const agentState = printed.code === 0 ? "loaded" : "not loaded";
@@ -153,7 +168,17 @@ export async function serverAgent(
 	if (fs.statSync(serverBin, { throwIfNoEntry: false })?.isFile()) {
 		const statusRes = await opts.run([serverBin, "status"], { env: { [SERVER_HOME_ENV]: resolvedServerHome } });
 		if (statusRes.code === 0) {
-			serverState = `up (${statusRes.stdout.trim()})`;
+			const url = statusRes.stdout.trim();
+			const baseFetch = opts.fetch ?? globalThis.fetch;
+			const probeFetch: FetchLike = (input, init) => baseFetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(2_000) });
+			let commit = "";
+			try {
+				const health = await createClient({ baseUrl: url, fetch: probeFetch }).http.health();
+				commit = health.commit?.trim() ?? "";
+			} catch {
+				// Health probe is best-effort: keep `up (<url>)` on any error.
+			}
+			serverState = commit ? `up (${url}, build ${shortCommit(commit)})` : `up (${url})`;
 		} else {
 			serverState = `down (${(statusRes.stderr || statusRes.stdout).trim() || "not running"})`;
 		}

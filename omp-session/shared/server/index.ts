@@ -107,6 +107,15 @@ export function serverSessionStore(config: ServerConfig, options?: SessionStoreO
 		...serverTickets(client),
 		...serverNews(client),
 		...serverBoard(client),
+		async serverCommit() {
+			try {
+				const res = await client.http.health();
+				return res.commit.trim() || undefined;
+			} catch {
+				// Best-effort health probe: any transport, timeout, or status failure resolves undefined.
+				return undefined;
+			}
+		},
 		dispose() {},
 	};
 }

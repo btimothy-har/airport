@@ -14,6 +14,7 @@ import { AirportError, paths } from "../../../core/store/store.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import { main as cliMain } from "../../../program/cli/cli.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
+import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { timedFetch } from "../../shared/server/index.ts";
 import { localSessionStore, openSessionStore } from "../../shared/store.ts";
@@ -1442,5 +1443,117 @@ describe("omp-session server mode", () => {
 		const plainTicket = await base.server!.admin.tickets.get(2);
 		expect(plainTicket.ticket.place_key).toBe(fs.realpathSync.native(plainDir));
 		expect(plainTicket.ticket.place_label).toBe("plain-notes");
+	});
+
+	test("server-mode 60 s timer surfaces server-only and combined build notices and stays quiet on unknown or stopped servers", async () => {
+		let healthCommit = "0123456789abcdef";
+		let healthHits = 0;
+		const standIn = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(req) {
+				const url = new URL(req.url);
+				if (url.pathname === "/api/v1/health") {
+					healthHits += 1;
+					return Response.json({ status: "ok", commit: healthCommit });
+				}
+				return new Response("not found", { status: 404 });
+			},
+		});
+
+		const checkFooter = async (rig: Rig): Promise<[string, string | undefined][]> => {
+			const live = rig.footer.filter(timer => !timer.cleared);
+			expect(live).toHaveLength(1);
+			const before = rig.statuses.length;
+			await live[0].run();
+			return rig.statuses.slice(before);
+		};
+
+		try {
+			const rig = await boot(
+				{ ...CONTROLLER_ENV, [SERVER_URL_ENV]: `http://127.0.0.1:${standIn.port}` },
+				{ tower: false },
+			);
+			await rig.fire("session_start");
+
+			// Session loaded 0.2.0 0123456789abcdef; server runs the same commit -> no notice.
+			expect(await checkFooter(rig)).toEqual([["airport", undefined]]);
+
+			// Install a newer build with a matching server-version -> both session and server differ (restart-only).
+			fs.writeFileSync(path.join(rig.dir, "version"), "0.3.0 abcdef1234567890\n");
+			fs.writeFileSync(path.join(rig.dir, "server-version"), "0.3.0 abcdef1234567890\n");
+			expect(await checkFooter(rig)).toEqual([
+				[
+					"airport",
+					"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+				],
+			]);
+
+			// Server only differs (session matches installed) with fresh server-version -> restart-only.
+			healthCommit = "fedcba9876543210";
+			fs.writeFileSync(path.join(rig.dir, "version"), "0.2.0 0123456789abcdef\n");
+			fs.writeFileSync(path.join(rig.dir, "server-version"), "0.2.0 0123456789abcdef\n");
+			expect(await checkFooter(rig)).toEqual([
+				[
+					"airport",
+					"airport 0.2.0 (0123456) is installed; the server runs fedcba9: run `airport server-agent restart` in a plain terminal",
+				],
+			]);
+
+			// Server only differs with stale server-version -> rebuild + restart.
+			fs.writeFileSync(path.join(rig.dir, "server-version"), "0.2.0 fedcba9876543210\n");
+			expect(await checkFooter(rig)).toEqual([
+				[
+					"airport",
+					"airport 0.2.0 (0123456) is installed; the server runs fedcba9: run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal",
+				],
+			]);
+
+			// Missing version file mid-install neither probes health nor updates status.
+			const hitsBeforeMissing = healthHits;
+			fs.rmSync(path.join(rig.dir, "version"));
+			expect(await checkFooter(rig)).toEqual([]);
+			expect(healthHits).toBe(hitsBeforeMissing);
+
+			// Unknown server commit -> no notice when session matches, session-only notice when session differs.
+			healthCommit = "unknown";
+			fs.writeFileSync(path.join(rig.dir, "version"), "0.2.0 0123456789abcdef\n");
+			expect(await checkFooter(rig)).toEqual([["airport", undefined]]);
+			fs.writeFileSync(path.join(rig.dir, "version"), "0.3.0 abcdef1234567890\n");
+			expect(await checkFooter(rig)).toEqual([
+				[
+					"airport",
+					"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty",
+				],
+			]);
+
+			// Stopped (unreachable) server -> never throws, clears notice when session matches, keeps session-only notice when session differs.
+			standIn.stop(true);
+			fs.writeFileSync(path.join(rig.dir, "version"), "0.2.0 0123456789abcdef\n");
+			expect(await checkFooter(rig)).toEqual([["airport", undefined]]);
+			fs.writeFileSync(path.join(rig.dir, "version"), "0.3.0 abcdef1234567890\n");
+			expect(await checkFooter(rig)).toEqual([
+				[
+					"airport",
+					"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty",
+				],
+			]);
+		} finally {
+			standIn.stop(true);
+		}
+	});
+
+	test("server-mode store reads health commit from a real server and returns undefined once stopped", async () => {
+		const rig = await boot(CONTROLLER_ENV, { server: true });
+		const store = openSessionStore(
+			{ [SERVER_URL_ENV]: rig.server!.running.url, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
+			rig.home,
+		);
+		const liveCommit = await store.serverCommit();
+		expect(typeof liveCommit).toBe("string");
+		expect(liveCommit!.length).toBeGreaterThan(0);
+
+		await rig.server!.running.stop();
+		expect(await store.serverCommit()).toBeUndefined();
 	});
 });

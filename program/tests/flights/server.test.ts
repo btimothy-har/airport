@@ -980,6 +980,7 @@ describe("program/flights server mode", () => {
 		const { ctx } = await setupTower(srv);
 		const text = await runOp("status", {}, ctx);
 		expect(text).toContain("Queue of alpha\nready: none\nnew: none\ndone: none");
+		expect(text.split("\n")[0]).toEndWith(", server unknown");
 	});
 
 	test("status in server mode uses the tower's immutable server place_key even when space_folder differs", async () => {

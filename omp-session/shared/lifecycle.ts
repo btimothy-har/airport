@@ -2,7 +2,7 @@
  * A session's name, the notice that the airport was installed again, and the `/park` command: what every session does from its start, whatever its role.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { buildText, readBuild } from "../../core/host/build.ts";
+import { type Build, buildText, readBuild, readServerBuild, shortCommit } from "../../core/host/build.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { type AirportSession } from "./session.ts";
 import { runAirport } from "./airport-process.ts";
@@ -18,6 +18,38 @@ const SESSION_TITLES = {
 };
 /** The session entry that records a name the airport gave: omp records an extension's name and the person's `/rename` alike, as the user's. */
 const NAME_ENTRY = "airport-name";
+
+/** Formats the footer notice when the installed airport build differs from this session or the running server. */
+export function footerNotice(
+	installed: Build,
+	started: Build | undefined,
+	serverCommit: string | undefined,
+	installedServer: Build | undefined,
+): string | undefined {
+	const sessionDiffers = installed.version !== started?.version || installed.commit !== started?.commit;
+	const serverDiffers =
+		serverCommit !== undefined &&
+		serverCommit !== "" &&
+		serverCommit !== "unknown" &&
+		installed.commit !== "unknown" &&
+		serverCommit !== installed.commit;
+	const parts: string[] = [];
+	if (sessionDiffers) {
+		parts.push(`this session runs ${buildText(started)}: /restart when the input box is empty`);
+	}
+	if (serverDiffers) {
+		const needsRebuild =
+			installedServer !== undefined &&
+			installedServer.commit !== "unknown" &&
+			installedServer.commit !== installed.commit;
+		const action = needsRebuild
+			? "run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal"
+			: "run `airport server-agent restart` in a plain terminal";
+		parts.push(`the server runs ${shortCommit(serverCommit)}: ${action}`);
+	}
+	if (parts.length === 0) return undefined;
+	return `airport ${buildText(installed)} is installed; ${parts.join("; ")}`;
+}
 
 export function registerLifecycle(s: AirportSession): void {
 	const { pi, controller, space, value, store, activate, install, started } = s;
@@ -48,19 +80,20 @@ export function registerLifecycle(s: AirportSession): void {
 	};
 	let footer: Timer | undefined;
 	/** Tells the person when the airport was installed again since this session loaded it; an install in the middle of its rewrite has no version file and changes nothing. */
-	const checkInstall = (ctx: ExtensionContext): void => {
+	const checkInstall = async (ctx: ExtensionContext): Promise<void> => {
 		const installed = readBuild(install);
 		if (!installed) return;
-		const same = installed.version === started?.version && installed.commit === started.commit;
-		ctx.ui.setStatus("airport", same ? undefined : `airport ${buildText(installed)} is installed; this session runs ${buildText(started)}: /restart when the input box is empty`);
+		const serverCommit = store.mode === "server" ? await store.serverCommit() : undefined;
+		const installedServer = store.mode === "server" ? readServerBuild(install) : undefined;
+		ctx.ui.setStatus("airport", footerNotice(installed, started, serverCommit, installedServer));
 	};
 	// A session is named when it starts, and again after `/new`, which starts one with no name.
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		await nameSession(ctx);
 		if (footer) ctx.clearTimer(footer);
-		footer = ctx.setInterval(() => {
-			checkInstall(ctx);
+		footer = ctx.setInterval(async () => {
+			await checkInstall(ctx);
 			s.repairMailbox?.();
 		}, 60_000);
 	});

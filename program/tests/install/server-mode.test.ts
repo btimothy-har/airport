@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { readBuild, readServerBuild } from "../../../core/host/build.ts";
 import type { Run } from "../../../core/host/run.ts";
 import { checkoutWithTemplates } from "../../../testing/templates.ts";
 import { install } from "../../install/install.ts";
@@ -175,5 +176,34 @@ describe("server mode install", () => {
 			);
 			expect(fs.existsSync(versionFile)).toBe(true);
 		}
+	});
+
+	test("--server records server-version, plain install preserves it across program updates, --server updates it, and --local deletes it", async () => {
+		const s = sandbox();
+		const srcServer = s.fakeServer();
+		const program = path.join(s.home, "airport");
+		const versionFile = path.join(program, "version");
+		const serverVersionFile = path.join(program, "server-version");
+		const env = { AIRPORT_HOME: s.state, HOME: s.userHome, [AGENT_DIR_ENV]: s.agentDir, [AGENT_LABEL_ENV]: "com.example.test", [AGENT_LAUNCHCTL_ENV]: "stub-launchctl" };
+		const buildA = { version: "dev", commit: "aaaaaaa1111111" };
+		const buildB = { version: "dev", commit: "bbbbbbb2222222" };
+
+		await install(s.home, SOURCE, { ...tools(), build: buildA, server: srcServer, userHome: s.userHome }, s.run, env);
+		expect(fs.readFileSync(serverVersionFile, "utf8")).toBe("dev aaaaaaa1111111\n");
+		expect(readServerBuild(program)).toEqual(buildA);
+
+		await install(s.home, SOURCE, { ...tools(), build: buildB, userHome: s.userHome }, s.run, env);
+		expect(fs.readFileSync(versionFile, "utf8")).toBe("dev bbbbbbb2222222\n");
+		expect(readBuild(program)).toEqual(buildB);
+		expect(fs.readFileSync(serverVersionFile, "utf8")).toBe("dev aaaaaaa1111111\n");
+		expect(readServerBuild(program)).toEqual(buildA);
+
+		await install(s.home, SOURCE, { ...tools(), build: buildB, server: srcServer, userHome: s.userHome }, s.run, env);
+		expect(fs.readFileSync(serverVersionFile, "utf8")).toBe("dev bbbbbbb2222222\n");
+		expect(readServerBuild(program)).toEqual(buildB);
+
+		await install(s.home, SOURCE, { ...tools(), build: buildB, local: true, userHome: s.userHome }, s.run, env);
+		expect(fs.existsSync(serverVersionFile)).toBe(false);
+		expect(readServerBuild(program)).toBeUndefined();
 	});
 });
