@@ -11,4 +11,5 @@ path = "src/main.rs"
 airport-protocol = { path = "../crates/protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 ureq = { version = "3", default-features = false }
