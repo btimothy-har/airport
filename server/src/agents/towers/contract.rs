@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 
 pub use airport_protocol::{
     ControllerRecord, FolderClaim, FolderClaimConflictResponse, FolderClaimHolder,
-    FolderClaimListResponse, Tower,
+    FolderClaimListResponse, Tower, TowerListResponse,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -18,11 +18,6 @@ pub struct CreateTowerRequest {
     pub repo_label: Option<String>,
     #[serde(default)]
     pub controller_terminal_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TowerListResponse {
-    pub towers: Vec<Tower>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

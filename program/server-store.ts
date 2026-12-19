@@ -173,7 +173,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		try {
 			return await fn();
 		} catch (error) {
-			if (error instanceof ClientError && error.status === 404 && error.code !== "not_found") {
+			if (error instanceof ClientError && ((error.status === 404 && error.code !== "not_found") || error.status === 405)) {
 				throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
 			}
 			asAirportError(error);
