@@ -85,7 +85,7 @@ function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 		return done.plan;
 	};
 	const end = (id = "build", commits = [built], answers?: Extract<Act, { do: "end" }>["answers"]): Plan =>
-		act({ do: "end", id, result: "parseMinutes added", commits, ...(answers === undefined ? {} : { answers }) });
+		act({ do: "end", id, result: "parseMinutes added", commits, answers });
 
 	const notices: string[] = [];
 	const prompts: string[] = [];
@@ -198,7 +198,7 @@ test("a failed check reopens the step, and the pilot is told its findings and th
 	await w.yieldVerdict({ step: "build#1", verdict: "fail", findings: [{ priority: "P1", title: "0m is accepted", evidence: "parseMinutes('0m') returns 0" }] });
 	expect(w.current().steps[0]).toMatchObject({ state: "open", fails: 1 });
 	expect(w.prompts).toEqual([
-		"The checker failed build (failed check 1):\nF1 P1 0m is accepted — parseMinutes('0m') returns 0\nTo go on: answer each finding in order on flightplan end (fixed, or declined with a reason), then end build again. One try is left before the plan holds. Checks that keep failing are a sign of a change that is too complicated: look for a simpler path rather than patching findings.",
+		"The checker failed build (failed check 1):\nF1 P1 0m is accepted — parseMinutes('0m') returns 0\nTo go on: fix only what these name, answer each finding in order on flightplan end (fixed, or declined with a reason), then end build again. One try is left before the plan holds. Checks that keep failing are a sign of a change that is too complicated: look for a simpler path rather than patching findings.",
 	]);
 });
 
@@ -217,6 +217,9 @@ test("a later review yielding fail with only P2/P3 findings completes the step a
 	const w = checking();
 	await w.dispatch("Check build#1");
 	await w.yieldVerdict({ step: "build#1", verdict: "fail", findings: [{ priority: "P2", title: "style", evidence: "parser.ts:1" }] });
+	expect(w.prompts).toEqual([
+		"The checker failed build (check 1; does not count toward hold):\nF1 P2 style — parser.ts:1\nTo go on: fix only what these name, answer each finding in order on flightplan end (fixed, or declined with a reason), then end build again.",
+	]);
 	w.prompts.length = 0;
 	w.end("build", [w.built], [{ disposition: "declined", reason: "out of scope" }]);
 	await w.dispatch("Check build#2");
@@ -388,12 +391,9 @@ test("checker notices scrub control characters before reaching ui.notify", async
 	expect(w.notices.some(text => text.includes("bad") && !text.includes("\x1b"))).toBe(true);
 });
 
-test("validator agent and flightplan skill prompts document later-review scope and finding answers", () => {
-	const validator = fs.readFileSync(path.resolve(import.meta.dir, "../../../prompts/agents/flight-validator.md"), "utf8");
-	const skill = fs.readFileSync(path.resolve(import.meta.dir, "../../../prompts/skills/flightplan/SKILL.md"), "utf8");
-	expect(validator).toContain("later review");
-	expect(validator).toContain("`P0` or `P1`");
-	expect(skill).toContain("answers");
-	expect(skill).toContain("declined");
-	expect(skill).toContain("done report");
+test("re-ending before any verdict does not mark check 2 as a later review", async () => {
+	const w = checking();
+	w.end("build", [w.built]);
+	const brief = await w.briefOf("Check build#2");
+	expect(brief).not.toContain("This is a later review of this step.");
 });

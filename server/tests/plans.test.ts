@@ -239,7 +239,7 @@ describe("flight plans HTTP API", () => {
 			const held = await driveToFailedHold(url, pilot1, first.id);
 			expect(held.state).toBe("held");
 			expect(held.holds).toBe(1);
-			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "failed checks included a failing command or P0/P1 finding", value: null });
+			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "failed checks included a failing command, a P0/P1 finding, or no findings", value: null });
 			expect(typeof held.hold?.since).toBe("number");
 			expect(held.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "design", text: "fail 2" });
 			const dupHeld = await postPlan(url, pilot1);
@@ -547,7 +547,7 @@ describe("flight plans HTTP API", () => {
 					verdict: "fail",
 					explanation: "minor nits",
 					findings: [{ priority: "P2", title: "tidy name", evidence: "a.rs:1" }],
-					commands: [{ command: "cargo test", exit_code: 0 }],
+					commands: [],
 					checker: "c1",
 				},
 			});
@@ -864,7 +864,7 @@ describe("flight plans HTTP API", () => {
 					a => {
 						expect(a.state).toBe("held");
 						expect(a.holds).toBe(6);
-						expect(a.hold).toMatchObject({ reason: "failed", step: "build", text: "failed checks included a failing command or P0/P1 finding", value: null });
+						expect(a.hold).toMatchObject({ reason: "failed", step: "build", text: "failed checks included a failing command, a P0/P1 finding, or no findings", value: null });
 						expect(a.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "build", text: "f2" });
 					},
 				],
@@ -1214,8 +1214,23 @@ describe("flight plans HTTP API", () => {
 			expect(held.holds).toBe(1);
 			expect(held.steps[0]!.state).toBe("open");
 			expect(held.steps[0]!.fails).toBe(2);
-			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "failed checks included a failing command or P0/P1 finding", value: null });
+			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "failed checks included a failing command, a P0/P1 finding, or no findings", value: null });
 			expect(held.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "design", text: "f2" });
+		});
+
+		test("re-ending a step before its first verdict still treats the first verdicted check as a first review", async () => {
+			const { url, pilot1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1b" } });
+			const firstVerdict = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "design", n: 2, verdict: "fail", explanation: "nit", findings: [{ priority: "P2", title: "style", evidence: "a:1" }], checker: "c2" },
+			});
+			expect(firstVerdict.steps[0]!.state).toBe("open");
+			expect(firstVerdict.steps[0]!.fails).toBe(0);
+			expect(firstVerdict.steps[0]!.checks[1]!.verdict).toBe("fail");
 		});
 	});
 

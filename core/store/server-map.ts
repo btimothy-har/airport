@@ -304,7 +304,7 @@ export function fromPlanAct(act: PlanAct): ServerPlanAct {
 		case "start":
 			return { op: "start", id: act.id, spec: act.spec };
 		case "end":
-			return { op: "end", id: act.id, result: act.result, commits: act.commits, ...(act.answers !== undefined ? { answers: act.answers } : {}) };
+			return { op: "end", id: act.id, result: act.result, commits: act.commits, answers: act.answers };
 		case "add":
 			return { op: "add", step: act.step, after: act.after, reason: act.reason };
 		case "move":

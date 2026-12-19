@@ -59,7 +59,7 @@ const flown = (f: Fixture, t: Tickets, fails: 1 | 2): void => {
 	act(f, t, { do: "end", id: "parse", result: "built", commits: ["abc123"] });
 	act(f, t, fail(1, "gaps", [{ priority: "P1", title: "no test", evidence: "nothing covers tabs" }]), "checker");
 	if (fails === 1) return;
-	act(f, t, { do: "end", id: "parse", result: "built again", commits: ["abc123"] });
+	act(f, t, { do: "end", id: "parse", result: "built again", commits: ["abc123"], answers: [{ disposition: "fixed" }] });
 	act(f, t, fail(2, "gaps again"), "checker");
 };
 const plan = (t: Tickets): Plan => t.plans.current(OMP)!;
@@ -90,7 +90,7 @@ test("show prints the plan: objectives, each step's state and goal, the dropped 
 			`- "it parses"`,
 			"checks of build:parse:",
 			`- check 1: fail "gaps"`,
-			`  - P1 "no test": "nothing covers tabs"`,
+			`  - P1 "no test": "nothing covers tabs" [fixed]`,
 			`- check 2: fail "gaps again"`,
 			"hold 1: step parse failed 2 checks; continued 0 times",
 			HELD_ONCE,

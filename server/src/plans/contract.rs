@@ -77,7 +77,7 @@ pub enum PlanFindingDisposition {
     Declined,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanFindingAnswer {
     pub disposition: PlanFindingDisposition,
     #[serde(default, skip_serializing_if = "Option::is_none")]

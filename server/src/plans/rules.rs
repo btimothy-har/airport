@@ -11,7 +11,8 @@ pub const TRIES: i64 = 2;
 pub const MAX_TEXT: usize = 4000;
 pub(crate) const HEADLINE_MAX: usize = 200;
 
-const BLOCKING_HOLD_TEXT: &str = "failed checks included a failing command or P0/P1 finding";
+const BLOCKING_HOLD_TEXT: &str =
+    "failed checks included a failing command, a P0/P1 finding, or no findings";
 
 fn is_p2_p3_only_fail(commands: &[PlanCommandResult], findings: &[PlanFinding]) -> bool {
     !commands.iter().any(|c| c.exit_code != 0)
@@ -565,35 +566,26 @@ pub fn apply_act(
                 ));
             }
             let was_checking = next.steps[idx].state == PlanStepState::Checking;
-            let last_failed_idx = next.steps[idx]
+            let failed_with_findings = next.steps[idx]
                 .checks
                 .iter()
-                .rposition(|c| c.verdict == Some(PlanVerdict::Fail));
-            let expected_answers = last_failed_idx
-                .map(|i| next.steps[idx].checks[i].findings.len())
-                .unwrap_or(0);
-            if expected_answers == 0 {
-                if !answers.is_empty() {
-                    return Err(StoreError::BadRequest(
-                        "answers are only given after a failed check with findings".into(),
-                    ));
-                }
-            } else {
-                let fail_idx = last_failed_idx.expect("expected_answers > 0 implies failed check");
-                let already_answered = next.steps[idx].checks[fail_idx]
-                    .findings
-                    .iter()
-                    .all(|f| f.answer.is_some());
+                .rposition(|c| c.verdict == Some(PlanVerdict::Fail))
+                .filter(|&i| !next.steps[idx].checks[i].findings.is_empty());
+            if let Some(fail_idx) = failed_with_findings {
+                let fail_check = &mut next.steps[idx].checks[fail_idx];
+                let already_answered = fail_check.findings.iter().all(|f| f.answer.is_some());
                 if !(was_checking && already_answered && answers.is_empty()) {
-                    let check_n = next.steps[idx].checks[fail_idx].n;
-                    if answers.len() != expected_answers {
+                    let expected = fail_check.findings.len();
+                    if answers.len() != expected {
                         return Err(StoreError::BadRequest(format!(
-                            "end needs {expected_answers} answers for the findings of check {check_n} (got {})",
+                            "end needs {expected} answers for the findings of check {} (got {})",
+                            fail_check.n,
                             answers.len()
                         )));
                     }
-                    let mut normalized = Vec::with_capacity(answers.len());
-                    for (i, answer) in answers.into_iter().enumerate() {
+                    for (i, (finding, answer)) in
+                        fail_check.findings.iter_mut().zip(answers).enumerate()
+                    {
                         let reason = opt_non_blank(answer.reason);
                         if answer.disposition == PlanFindingDisposition::Declined
                             && reason.is_none()
@@ -603,19 +595,16 @@ pub fn apply_act(
                                 i + 1
                             )));
                         }
-                        normalized.push(PlanFindingAnswer {
+                        finding.answer = Some(PlanFindingAnswer {
                             disposition: answer.disposition,
                             reason,
                         });
                     }
-                    for (finding, answer) in next.steps[idx].checks[fail_idx]
-                        .findings
-                        .iter_mut()
-                        .zip(normalized)
-                    {
-                        finding.answer = Some(answer);
-                    }
                 }
+            } else if !answers.is_empty() {
+                return Err(StoreError::BadRequest(
+                    "answers are only given after a failed check with findings".into(),
+                ));
             }
             let step = &mut next.steps[idx];
             step.result = Some(result.clone());

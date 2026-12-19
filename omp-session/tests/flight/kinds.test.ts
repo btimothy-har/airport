@@ -56,7 +56,7 @@ test("renderPrompt fills each placeholder, the agents and the skill from their o
 });
 
 const LATER_RULE =
-	"This is a later review of this step. Look only at behaviour and whether the earlier findings marked fixed really are fixed. Raise no new point on tests or tidiness, and do not re-raise any finding the pilot declined. Report any fault in behaviour or any earlier finding marked fixed that was not actually fixed as P0 or P1; fail only on those.";
+	"This is a later review of this step. This rule overrides any test, fix-guard, or smallest-change bullets in the check text above: look only at behaviour and whether the earlier findings marked fixed really are fixed. Raise no new point on tests or tidiness, and do not re-raise any finding the pilot declined. Report any fault in behaviour or any earlier finding marked fixed that was not actually fixed as P0 or P1; fail only on those.";
 
 function facts(over: Partial<BriefFacts> = {}): BriefFacts {
 	return {

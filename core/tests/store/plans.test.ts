@@ -55,7 +55,7 @@ const flows: Flow[] = [
 	["a passing verdict completes the step and keeps the checker's words on its check", buildChecking(), verdict("build", 1, "pass", { corrections: ["fix the doc"] }), "checker", { state: "active", steps: [{ id: "build", state: "completed", finished: AT, checks: [{ n: 1, verdict: "pass", at: AT, explanation: "all met", corrections: ["fix the doc"], checker: "agent-7" }] }, { id: "review", state: "planned" }] }, [["passed", "build", "all met"]]],
 	["a passing verdict on the last step completes the plan", aPlan([aStep("build", "completed"), aStep("review", "checking", { checks: [aCheck(1)] })]), verdict("review", 1, "pass"), "checker", { state: "complete", closed: AT, steps: [{ id: "build", state: "completed" }, { id: "review", state: "completed", finished: AT }] }, [["passed", "review", "all met"], ["completed", undefined, ""]]],
 	["a failing verdict below the threshold reopens the step and holds nothing", buildChecking(), verdict("build", 1, "fail", { explanation: "gaps", findings: [FINDING] }), "checker", { state: "active", holds: 0, steps: [{ id: "build", state: "open", fails: 1, checks: [{ n: 1, verdict: "fail", findings: [FINDING] }] }, { id: "review", state: "planned" }] }, [["failed", "build", "gaps"]]],
-	["a failing verdict at the threshold reopens the step and holds the plan", aPlan([aStep("build", "checking", { fails: 1, checks: [aCheck(1, { verdict: "fail", at: 1500 }), aCheck(2)] }), aStep("review", "planned")]), verdict("build", 2, "fail", { explanation: "gaps again" }), "checker", { state: "held", holds: 1, steps: [{ id: "build", state: "open", fails: 2, checks: [{ n: 1 }, { n: 2, verdict: "fail", at: AT, explanation: "gaps again" }] }, { id: "review", state: "planned" }] }, [["held", "build", "gaps again"]], { reason: "failed", step: "build", text: "failed checks included a failing command or P0/P1 finding", since: AT }],
+	["a failing verdict at the threshold reopens the step and holds the plan", aPlan([aStep("build", "checking", { fails: 1, checks: [aCheck(1, { verdict: "fail", at: 1500 }), aCheck(2)] }), aStep("review", "planned")]), verdict("build", 2, "fail", { explanation: "gaps again" }), "checker", { state: "held", holds: 1, steps: [{ id: "build", state: "open", fails: 2, checks: [{ n: 1 }, { n: 2, verdict: "fail", at: AT, explanation: "gaps again" }] }, { id: "review", state: "planned" }] }, [["held", "build", "gaps again"]], { reason: "failed", step: "build", text: "failed checks included a failing command, a P0/P1 finding, or no findings", since: AT }],
 	["drop of a planned step drops it at once", aPlan([aStep("build", "open"), aStep("research", "planned"), aStep("review", "planned")]), { do: "drop", id: "research", reason: "not needed" }, "pilot", { state: "active", holds: 0, steps: [{ id: "build", state: "open" }, { id: "research", state: "dropped", dropped: "not needed", finished: AT }, { id: "review", state: "planned" }] }, [["dropped", "research", "not needed"]]],
 	["drop of the last unfinished step completes the plan", aPlan([aStep("review", "completed"), aStep("research", "planned")]), { do: "drop", id: "research", reason: "not needed" }, "pilot", { state: "complete", closed: AT, steps: [{ id: "review", state: "completed" }, { id: "research", state: "dropped" }] }, [["dropped", "research", "not needed"], ["completed", undefined, ""]]],
 	["drop of an open step asks and holds the plan", buildOpen(), { do: "drop", id: "build", reason: "wrong approach" }, "pilot", { state: "held", holds: 1, steps: [{ id: "build", state: "open" }, { id: "review", state: "planned" }] }, [["asked", "build", "wrong approach"]], { reason: "drop", step: "build", text: "wrong approach", since: AT }],
@@ -358,6 +358,14 @@ describe("finding answers and later-review rules", () => {
 		const held = ok(apply(e3, verdict("build", 3, "fail", { explanation: "still broken", findings: [FINDING] }), "checker", AT));
 		expect(held.state).toBe("held");
 		expect(held.steps[0].fails).toBe(2);
-		expect(held.hold).toEqual({ reason: "failed", step: "build", text: "failed checks included a failing command or P0/P1 finding", since: AT });
+		expect(held.hold).toEqual({ reason: "failed", step: "build", text: "failed checks included a failing command, a P0/P1 finding, or no findings", since: AT });
+	});
+
+	test("re-ending a step before its first verdict still treats the first verdicted check as a first review", () => {
+		const c2 = ok(apply(buildChecking(), end("build", "again", ["c2"]), "pilot", AT));
+		const v2 = ok(apply(c2, verdict("build", 2, "fail", { explanation: "nit", findings: [{ priority: "P2", title: "style", evidence: "a:1" }] }), "checker", AT));
+		expect(v2.steps[0].state).toBe("open");
+		expect(v2.steps[0].fails).toBe(0);
+		expect(v2.steps[0].checks[1].verdict).toBe("fail");
 	});
 });

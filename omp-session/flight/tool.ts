@@ -1,6 +1,6 @@
 /** The pilot's `flightplan` tool: each op checks the pilot's input, asks the outside world what it must, makes one change through the store and words the reply from the plan it returns. */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { type Act, current, duration, holdText, nextText, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
+import { type Act, current, declinedFindings, duration, holdText, nextText, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
 import { CHECKER, dispatchCall, listsAgent } from "./checker.ts";
 import { planBase, resolveCommits } from "./commits.ts";
 import type { AsyncPlans } from "./index.ts";
@@ -154,7 +154,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						const open = await plans.current(session);
 						const resolved = open?.state === "active" ? resolveCommits(ctx.cwd, open.base, params.commits ?? []) : { hashes: [] };
 						if ("why" in resolved) return fail(resolved.why);
-						const ended = await act({ do: "end", id, result: params.result!, commits: resolved.hashes, ...(params.answers === undefined ? {} : { answers: params.answers }) });
+						const ended = await act({ do: "end", id, result: params.result!, commits: resolved.hashes, answers: params.answers });
 						if ("why" in ended && ended.why.includes("being checked")) {
 							const latest = await plans.current(session);
 							const step = latest?.steps.find(found => found.id === id);
@@ -164,13 +164,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 							const step = stepIn(plan, id);
 							if (step.state === "checking") return checkingReply(step);
 							if (plan.state === "complete") {
-								const declined = plan.steps.flatMap(s =>
-									s.checks.flatMap(c =>
-										c.findings
-											.filter(f => f.answer?.disposition === "declined")
-											.map(f => `- ${s.id}#${c.n} ${f.title} — ${f.answer!.reason ?? ""}`),
-									),
-								);
+								const declined = declinedFindings(plan);
 								const declinedSection = declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
 								return textOut(`${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.${declinedSection}`);
 							}

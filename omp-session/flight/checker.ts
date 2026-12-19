@@ -7,7 +7,7 @@
  */
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 import { scrub } from "../../core/format/text.ts";
-import { type Check, type Finding, holdText, isOpen, type LogWhat, nextText, type Plan, PRIORITIES, type Priority, type Step, stepName } from "../../core/store/plans.ts";
+import { type Check, declinedFindings, type Finding, holdText, isOpen, type LogWhat, nextText, type Plan, PRIORITIES, type Priority, type Step, stepName } from "../../core/store/plans.ts";
 import { changedLines, commitLines, missingCommits } from "./commits.ts";
 import type { AsyncPlans } from "./index.ts";
 import { type KindDef, kindDef, type KindName, renderBrief, renderPrompt } from "./kinds.ts";
@@ -207,17 +207,26 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const name = stepName(step.kind, id);
 		if (step.state === "completed") {
 			const passed = `The checker passed ${name}.${corrections.length === 0 ? "" : ` Its corrections are recorded with the step: ${corrections.join("; ")}.`}`;
-			return deps.prompt(after.state === "complete" ? `${passed} Flight plan ${after.id} is complete. Report it as your assignment says.` : `${passed} Next: ${nextText(after)}.`);
+			if (after.state === "complete") {
+				const declined = declinedFindings(after);
+				const declinedSection = declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
+				return deps.prompt(`${passed} Flight plan ${after.id} is complete. Report it as your assignment says.${declinedSection}`);
+			}
+			return deps.prompt(`${passed} Next: ${nextText(after)}.`);
 		}
 		const failures = findings.map((f, i) => `F${i + 1} ${f.priority} ${f.title} — ${f.evidence}`).join("\n");
-		const verdictLine = `The checker failed ${name} (failed check ${step.fails}):\n${failures}`;
+		const countLabel = step.fails > 0 ? `failed check ${step.fails}` : `check ${n}; does not count toward hold`;
+		const verdictLine = `The checker failed ${name} (${countLabel}):\n${failures}`;
 		if (after.state === "held") {
 			notify("warning", `flightplan: plan ${after.id} held on ${name} after ${step.fails} failed checks`);
 			return deps.prompt(`${verdictLine}\nThe plan is held: ${holdText(after)}.`);
 		}
-		// The next failed check holds the plan.
+		// The next blocking failed check holds the plan.
 		const warning = step.fails + 1 === step.holdsAt ? " One try is left before the plan holds. Checks that keep failing are a sign of a change that is too complicated: look for a simpler path rather than patching findings." : "";
-		const nextStep = findings.length > 0 ? `To go on: answer each finding in order on flightplan end (fixed, or declined with a reason), then end ${id} again.` : `To go on: fix only what these name, then end ${id} again.`;
+		const nextStep =
+			findings.length > 0
+				? `To go on: fix only what these name, answer each finding in order on flightplan end (fixed, or declined with a reason), then end ${id} again.`
+				: `To go on: fix what failed, then end ${id} again.`;
 		deps.prompt(`${verdictLine}\n${nextStep}${warning}`);
 	});
 	pi.on("tool_result", (event, ctx) => ((ctx.agent.kind === "sub" ? routeSlot[ROUTE_KEY] : undefined) ?? recordYield)(event, ctx));

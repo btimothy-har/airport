@@ -40,7 +40,7 @@ export type Act =
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 const STOP_ALL_WORK = "; stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume";
-const BLOCKING_HOLD_TEXT = "failed checks included a failing command or P0/P1 finding";
+const BLOCKING_HOLD_TEXT = "failed checks included a failing command, a P0/P1 finding, or no findings";
 const isP2P3Only = (findings: readonly Finding[]): boolean => findings.length > 0 && !findings.some(f => f.priority === "P0" || f.priority === "P1");
 const ANSWERED = { continue: "continued", approve: "approved", refuse: "refused" } as const;
 /** Per edit: what its reason must tell, and what the refusal while a step is being checked adds. */
@@ -207,23 +207,21 @@ function transition(plan: Plan, act: Act, by: Who, at: number): string | undefin
 			if (step.kind !== "build" && step.kind !== "review" && act.commits.length > 0) return "commits are named on build and review steps";
 			const wasChecking = step.state === "checking";
 			const lastFailed = step.checks.findLast(c => c.verdict === "fail");
-			const expectedAnswers = lastFailed?.findings.length ?? 0;
+			const failed = lastFailed && lastFailed.findings.length > 0 ? lastFailed : undefined;
 			const answers = act.answers ?? [];
-			if (expectedAnswers === 0) {
+			if (failed === undefined) {
 				if (answers.length > 0) return "answers are only given after a failed check with findings";
 			} else {
-				const alreadyAnswered = lastFailed!.findings.every(f => f.answer !== undefined);
+				const alreadyAnswered = failed.findings.every(f => f.answer !== undefined);
 				if (!(wasChecking && alreadyAnswered && answers.length === 0)) {
-					if (answers.length !== expectedAnswers) return `end needs ${expectedAnswers} answers for the findings of check ${lastFailed!.n} (got ${answers.length})`;
-					const normalized: FindingAnswer[] = [];
+					if (answers.length !== failed.findings.length) return `end needs ${failed.findings.length} answers for the findings of check ${failed.n} (got ${answers.length})`;
 					for (let i = 0; i < answers.length; i++) {
 						const ans = answers[i];
 						const trimmed = ans.reason?.trim() ?? "";
 						const reason = trimmed === "" ? undefined : trimmed;
 						if (ans.disposition === "declined" && reason === undefined) return `declined finding ${i + 1} needs a reason`;
-						normalized.push(reason === undefined ? { disposition: ans.disposition } : { disposition: ans.disposition, reason });
+						failed.findings[i].answer = reason === undefined ? { disposition: ans.disposition } : { disposition: ans.disposition, reason };
 					}
-					for (let i = 0; i < normalized.length; i++) lastFailed!.findings[i].answer = normalized[i];
 				}
 			}
 			step.result = act.result;
@@ -435,3 +433,14 @@ export const headline = (text: string): string => {
 	const longWord = (wordEnd < 0 ? chars.length : wordEnd) - (space + 1) > HEADLINE_MAX;
 	return `${kept.slice(0, space > 0 && !longWord ? space : kept.length).join("")}…`;
 };
+
+/** Every declined finding across the plan, formatted as `- <step>#<n> <title> — <reason>`. */
+export function declinedFindings(plan: Plan): string[] {
+	return plan.steps.flatMap(step =>
+		step.checks.flatMap(check =>
+			check.findings
+				.filter(f => f.answer?.disposition === "declined")
+				.map(f => `- ${step.id}#${check.n} ${f.title} — ${f.answer!.reason ?? ""}`),
+		),
+	);
+}
