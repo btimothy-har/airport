@@ -2,7 +2,8 @@ use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::extract::ApiQuery;
 use crate::places::contract::{
-    PlaceSettingsListResponse, PutPlaceSettingsRequest, ResolvePlaceSettingsResponse,
+    PatchPlaceSettingsRequest, PlaceSettingsListResponse, PutPlaceSettingsRequest,
+    ResolvePlaceSettingsResponse,
 };
 use crate::places::store::{self, normalize_abs_folder};
 use crate::routes::{AppState, map_err};
@@ -24,7 +25,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
             "/api/v1/places",
-            get(list_places).put(put_place).delete(delete_place),
+            get(list_places)
+                .put(put_place)
+                .patch(patch_place)
+                .delete(delete_place),
         )
         .route("/api/v1/places/resolve", get(resolve_place))
 }
@@ -121,6 +125,24 @@ pub async fn put_place(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::put_place(&state.store, req) {
+        Ok(place) => (StatusCode::OK, Json(place)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn patch_place(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    payload: Result<Json<PatchPlaceSettingsRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_human(&auth, "write place settings") {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match store::patch_place(&state.store, req) {
         Ok(place) => (StatusCode::OK, Json(place)).into_response(),
         Err(e) => map_err(e),
     }
