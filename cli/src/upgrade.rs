@@ -73,23 +73,23 @@ impl<R: CommandRunner> ScriptFetcher for CurlFetcher<'_, R> {
             ));
         }
         if out.code != 0 {
-            let detail = if !out.stderr.trim().is_empty() {
-                out.stderr.trim().to_string()
-            } else if !out.stdout.trim().is_empty() {
-                out.stdout.trim().to_string()
-            } else {
+            let stderr = out.stderr.trim();
+            let detail = if stderr.is_empty() {
                 format!("curl exited with status {}", out.code)
+            } else {
+                stderr.to_string()
             };
             return Err(fail(format!("could not reach github.com: {detail}")));
         }
-        let Some((body, code_str)) = out.stdout.rsplit_once('\n') else {
+        let Some((body, status)) = out
+            .stdout
+            .rsplit_once('\n')
+            .and_then(|(b, c)| c.trim().parse::<u16>().ok().map(|s| (b, s)))
+        else {
             return Err(fail(
-                "could not reach github.com: curl returned no HTTP status",
+                "could not reach github.com: curl returned an invalid HTTP status",
             ));
         };
-        let status = code_str.trim().parse::<u16>().map_err(|_| {
-            fail("could not reach github.com: curl returned an invalid HTTP status")
-        })?;
         Ok(FetchedScript {
             status,
             body: body.to_string(),
