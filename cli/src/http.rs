@@ -816,6 +816,8 @@ mod tests {
             .put_json("/t/1", &serde_json::json!({"b": 2}), false)
             .unwrap();
         assert_eq!(put_res["ok"], true);
+        assert_eq!(c.transport.seen.borrow()[0].0, "POST");
+        assert_eq!(c.transport.seen.borrow()[1].0, "PUT");
         assert_eq!(
             c.transport.bodies.borrow()[0].as_deref(),
             Some(r#"{"a":1}"#)

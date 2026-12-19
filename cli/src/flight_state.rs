@@ -1,12 +1,13 @@
 //! Flight session liveness classifier and terminal helpers, matching `program/flights/flight-state.ts`.
 
+use crate::copies::real;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};
 use crate::http::{HttpClient, encode_segment};
 use crate::run::CommandRunner;
+use crate::ticket_format::flight_of_session;
 use crate::{AirportError, Clock};
 use airport_protocol::{FlightRecord, SessionListResponse, Tower, TowerListResponse};
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// How long a terminal may run without an agent showing before its session counts as ended.
@@ -59,10 +60,6 @@ pub fn end_terminal(runner: &dyn CommandRunner, terminal: &str) -> Option<String
     left
 }
 
-fn real(target: &Path) -> PathBuf {
-    fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf())
-}
-
 /// The Git worktree root holding `dir`: walks up from `real(dir)` to the nearest folder
 /// containing a `.git` entry (file or directory), else `real(dir)`. A missing path is returned
 /// as given.
@@ -101,13 +98,6 @@ pub fn normalize_worktree(flight: &FlightRecord, dir: &Path) -> PathBuf {
 /// Whether `dir` is inside the flight's main checkout.
 pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
     normalize_worktree(flight, dir) == real(Path::new(&flight.repo.main))
-}
-
-fn flight_of_session(key: &str) -> &str {
-    let after_slash = key.split_once('/').map_or(key, |(_, rest)| rest);
-    after_slash
-        .split_once('@')
-        .map_or(after_slash, |(id, _)| id)
 }
 
 fn tower_label(tower: &Tower) -> Option<&str> {
@@ -214,6 +204,7 @@ pub fn flight_omp(
 mod tests {
     use super::*;
     use crate::run::{CommandOutput, RunOptions};
+    use std::fs;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
