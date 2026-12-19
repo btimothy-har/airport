@@ -392,3 +392,9 @@ pub fn could_not_make(id: &str, error: AirportError) -> AirportError {
 mod test_support;
 #[cfg(test)]
 mod tests;
+
+mod remove;
+pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};
+
+#[cfg(test)]
+mod remove_tests;
