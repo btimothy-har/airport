@@ -171,6 +171,7 @@ function parseRun(args: string[]): LaunchCall | undefined {
  */
 export class World {
 	spaces: FakeSpace[] = [];
+	overlays: string[] = [];
 	terminals = new Map<string, FakeTerminal>();
 	shown: { space: string | null; tab: string | null; pane?: string } = { space: null, tab: null };
 	calls: string[][] = [];
@@ -426,6 +427,16 @@ export class World {
 			}));
 			return reply({ spaces, recent: [] });
 		}
+		if (args.length === 1 && args[0] === "status") {
+			const failure = this.fail.get("status");
+			if (failure) return { code: 1, stdout: "", stderr: `herdr-app: ${failure}\n` };
+			return reply({ overlays: [...this.overlays] });
+		}
+		if (args[0] === "do" && args.length === 2 && args[1].endsWith(".focus")) {
+			const failure = this.fail.get(args[1]);
+			if (failure) return reply({ error: failure }, 1);
+			return reply({ ok: true });
+		}
 		if (args[0] !== "do" || args.length !== 3) throw new Error(`unexpected command: herdr-app ${args.join(" ")}`);
 		const command = args[1];
 		const a = JSON.parse(args[2]) as Args;
@@ -519,6 +530,13 @@ export class World {
 				// Herdr answers a park of a terminal in no tab, or of none, as it answers any other.
 				for (const space of this.spaces) for (const tab of space.tabs) tab.terminals = tab.terminals.filter(terminal => terminal !== a.terminal);
 				return reply({ pending: true, terminal: a.terminal });
+			}
+			case "mod.open": {
+				const name = String(a.name);
+				const index = this.overlays.indexOf(name);
+				if (index >= 0) this.overlays.splice(index, 1);
+				else this.overlays.push(name);
+				return reply({ ok: true });
 			}
 			default:
 				throw new Error(`unexpected command: herdr-app do ${command}`);
