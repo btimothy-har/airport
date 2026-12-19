@@ -1,5 +1,5 @@
 use crate::run::CommandRunner;
-use crate::{AirportError, Env, guards, park, version};
+use crate::{AirportError, Env, guards, page, park, places, version};
 use std::path::Path;
 
 pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
@@ -11,11 +11,27 @@ pub struct CliOutput {
     pub stderr: Vec<String>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CliIo<'a> {
+    pub cwd: Option<&'a Path>,
+    pub user_home: Option<&'a Path>,
+}
+
 pub fn run_cli(
     args: &[String],
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
+) -> CliOutput {
+    run_cli_with_io(args, env, install_dir, runner, CliIo::default())
+}
+
+pub fn run_cli_with_io(
+    args: &[String],
+    env: &dyn Env,
+    install_dir: Option<&Path>,
+    runner: &dyn CommandRunner,
+    io: CliIo<'_>,
 ) -> CliOutput {
     let Some((_, rest)) = args.split_first() else {
         return usage_error();
@@ -24,7 +40,7 @@ pub fn run_cli(
         return usage_error();
     };
 
-    match dispatch(cmd.as_str(), tail, env, install_dir, runner) {
+    match dispatch(cmd.as_str(), tail, env, install_dir, runner, io) {
         Some(Ok(stdout)) => CliOutput {
             code: 0,
             stdout,
@@ -53,6 +69,7 @@ fn dispatch(
     env: &dyn Env,
     install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
+    io: CliIo<'_>,
 ) -> Option<Result<Vec<String>, AirportError>> {
     Some(match cmd {
         "version" => Ok(vec![version::build_text(
@@ -68,12 +85,14 @@ fn dispatch(
             if let Err(err) = guards::refuse_in_session(env) {
                 return Some(Err(err));
             }
-            if args.iter().any(|a| a == "--json")
-                && let Err(err) = guards::refuse_in_agent_shell(env)
-            {
-                return Some(Err(err));
+            if args.iter().any(|a| a == "--json") {
+                if let Err(err) = guards::refuse_in_agent_shell(env) {
+                    return Some(Err(err));
+                }
+                page::run_ticket_json(args, env)
+            } else {
+                Err(AirportError::new("ticket is not implemented yet"))
             }
-            Err(AirportError::new("ticket is not implemented yet"))
         }
         "board" => {
             if let Err(err) = guards::refuse_in_session(env) {
@@ -134,7 +153,8 @@ fn dispatch(
             Err(AirportError::new(format!("{op} is not implemented yet")))
         }
         "park" => park::run_park(runner, env).map(|s| vec![s]),
-        "open" | "choose" | "install" | "tower" | "place" => {
+        "place" => places::run_place(args, env, io.cwd, io.user_home),
+        "open" | "choose" | "install" | "tower" => {
             Err(AirportError::new(format!("{cmd} is not implemented yet")))
         }
         _ => return None,
