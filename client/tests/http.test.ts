@@ -27,7 +27,7 @@ describe("http client", () => {
 			baseUrl: readUrlFile(srv.urlFile),
 			tokenFile: srv.humanTokenFile,
 		});
-		expect(await human.http.health()).toEqual({ status: "ok" });
+		expect(await human.http.health()).toEqual({ status: "ok", commit: "unknown" });
 
 		const me = await human.http.authMe();
 		expect(me.role).toBe("human");

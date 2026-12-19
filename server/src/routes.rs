@@ -118,9 +118,18 @@ pub(crate) fn map_err(err: StoreError) -> Response {
     }
 }
 
+/// The commit `make airport SERVER=1` compiles the server from (`AIRPORT_SERVER_COMMIT`); `unknown` when unset or blank.
+fn build_commit(raw: Option<&'static str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some(commit) if !commit.is_empty() => commit,
+        _ => "unknown",
+    }
+}
+
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".into(),
+        commit: build_commit(option_env!("AIRPORT_SERVER_COMMIT")).into(),
     })
 }
 
@@ -349,6 +358,17 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    #[test]
+    fn build_commit_is_the_trimmed_value_or_unknown_when_unset_or_blank() {
+        for (raw, expected) in [
+            (None, "unknown"),
+            (Some("  deadbeef1234567890  "), "deadbeef1234567890"),
+            (Some("   "), "unknown"),
+        ] {
+            assert_eq!(build_commit(raw), expected, "raw {raw:?}");
+        }
+    }
 
     #[tokio::test]
     async fn lagged_sse_subscriber_receives_resync_with_reason_lagged() {

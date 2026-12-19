@@ -47,6 +47,8 @@ pub async fn not_implemented() -> axum::response::Response {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct HealthResponse {
     pub status: String,
+    /// The commit the server was compiled from, or `unknown` when the build did not say.
+    pub commit: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

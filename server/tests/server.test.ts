@@ -155,7 +155,7 @@ describe("airport HTTP server", () => {
 
 		const res = await fetch(`${url}/api/v1/health`);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ status: "ok" });
+		expect(await res.json()).toEqual({ status: "ok", commit: "unknown" });
 
 		const rebind = await fetch(`${url}/api/v1/health`, { headers: { host: "evil.example:7420" } });
 		expect(rebind.status).toBe(403);
@@ -510,7 +510,7 @@ describe("airport HTTP server", () => {
 		const second = await startServer(home);
 		const health = await fetch(`${second.url}/api/v1/health`);
 		expect(health.status).toBe(200);
-		expect(await health.json()).toEqual({ status: "ok" });
+		expect(await health.json()).toEqual({ status: "ok", commit: "unknown" });
 	});
 
 	test("bind failure removes a newly created server.lock", async () => {
