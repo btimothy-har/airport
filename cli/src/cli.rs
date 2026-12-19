@@ -1,4 +1,4 @@
-use crate::{AirportError, Env, guards, version};
+use crate::{AirportError, Env, guards, page, version};
 use std::path::Path;
 
 pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
@@ -61,12 +61,14 @@ fn dispatch(
             if let Err(err) = guards::refuse_in_session(env) {
                 return Some(Err(err));
             }
-            if args.iter().any(|a| a == "--json")
-                && let Err(err) = guards::refuse_in_agent_shell(env)
-            {
-                return Some(Err(err));
+            if args.iter().any(|a| a == "--json") {
+                if let Err(err) = guards::refuse_in_agent_shell(env) {
+                    return Some(Err(err));
+                }
+                page::run_ticket_json(args, env)
+            } else {
+                Err(AirportError::new("ticket is not implemented yet"))
             }
-            Err(AirportError::new("ticket is not implemented yet"))
         }
         "board" => {
             if let Err(err) = guards::refuse_in_session(env) {

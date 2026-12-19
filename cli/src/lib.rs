@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod guards;
 pub mod http;
+pub mod page;
 pub mod run;
 pub mod text;
 pub mod ticket_format;
