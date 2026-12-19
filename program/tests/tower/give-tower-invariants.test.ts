@@ -3,11 +3,9 @@ import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { choose, open } from "../../tower/open.ts";
 import { ensureController } from "../../tower/tower-tab.ts";
-import { tick } from "../../tower/tick.ts";
-import { type Context } from "../../../core/host/run.ts";
-import { load, paths, stores } from "../../../core/store/store.ts";
+import { load, paths } from "../../../core/store/store.ts";
 import { type Fixture, fixture, gitSandbox, lose, controllerOf } from "../../../testing/world.ts";
-import { lockOf, files, entries, rows, ENTRIES, ROW, quitIn, refused, shownIn, holders, towerTabs, listing, earlierTower, notesOf, returned } from "../../../testing/tower.ts";
+import { files, entries, rows, ENTRIES, ROW, quitIn, refused, shownIn, holders, towerTabs, listing, earlierTower, notesOf } from "../../../testing/tower.ts";
 
 gitSandbox();
 
@@ -32,16 +30,10 @@ describe("towers only where asked", () => {
 		}
 	});
 
-	test("no path gives a workspace on another machine a tower: a tick skips it, open tower refuses it, and a chooser makes a local workspace", async () => {
+	test("no path gives a workspace on another machine a tower: open tower refuses it, and a chooser makes a local workspace", async () => {
 		const f = fixture();
 		const remote = f.world.space("sp2", f.repo, f.repo, "remote");
 		earlierTower(f, "sp1", remote.tabs[0].terminals[0], 2_000);
-		for (const boot of [true, false]) {
-			f.world.calls.length = 0;
-			expect(await tick(f.ctx, boot)).toEqual({ created: [], errors: [], active: false });
-			expect(f.world.calls).toEqual([["herdr-app", "ls"]]);
-		}
-		expect(fs.existsSync(paths(f.state, "sp2").dir)).toBe(false);
 		shownIn(f, "sp2");
 		f.world.calls.length = 0;
 		expect((await refused(open(f.ctx, "tower"))).message).toBe("a workspace on another machine gets no tower");
@@ -52,86 +44,6 @@ describe("towers only where asked", () => {
 		expect(made.machine).toBeNull();
 		expect(load(paths(f.state, made.id))).toMatchObject({ space: made.id });
 		expect(fs.existsSync(paths(f.state, "sp2").dir)).toBe(false);
-	});
-
-	test("an explicit give and a tick never run together: while open tower or choose makes the tower they hold the tick lock, so a tick answers skipped, and the lock is free afterwards", async () => {
-		for (const how of ["open tower", "choose"]) {
-			const f = fixture();
-			f.world.space("sp3", f.repo);
-			shownIn(f, "sp3");
-			const held: boolean[] = [];
-			const ticks: Promise<unknown>[] = [];
-			f.world.before = cmd => {
-				if (cmd[0] !== "herdr-app" || cmd[2] !== "tab.new") return;
-				held.push(fs.existsSync(lockOf(f)));
-				ticks.push(tick(f.ctx, false));
-			};
-			if (how === "open tower") await open(f.ctx, "tower");
-			else await choose(f.ctx, "yazi", f.plain, quitIn(f.repo));
-			expect([how, held]).toEqual([how, [true]]);
-			expect([how, await Promise.all(ticks)]).toEqual([how, [{ skipped: true, created: [], errors: [], active: true }]]);
-			expect([how, fs.existsSync(lockOf(f))]).toEqual([how, false]);
-			expect([how, (await tick(f.ctx, false)).skipped]).toEqual([how, undefined]);
-		}
-	});
-
-	test("choose waits for a tick that holds the lock, in steps of 500 ms, and gives up after 60 s without making the tower", async () => {
-		const waiting = fixture();
-		waiting.world.space("sp3", waiting.repo);
-		fs.mkdirSync(lockOf(waiting), { recursive: true });
-		const slept: number[] = [];
-		const ctx: Context = {
-			...waiting.ctx,
-			sleep: async ms => {
-				slept.push(ms);
-				waiting.clock.now += ms;
-				if (slept.length === 2) fs.rmSync(lockOf(waiting), { recursive: true });
-			},
-		};
-		await choose(ctx, "yazi", waiting.plain, quitIn(waiting.repo));
-		expect(slept).toEqual([500, 500]);
-		expect(waiting.world.did("tab.new")).toHaveLength(1);
-		expect(fs.existsSync(lockOf(waiting))).toBe(false);
-
-		const stuck = fixture();
-		stuck.world.space("sp3", stuck.repo);
-		fs.mkdirSync(lockOf(stuck), { recursive: true });
-		const began = stuck.clock.now;
-		const error = await refused(choose(stuck.ctx, "yazi", stuck.plain, quitIn(stuck.repo)));
-		expect(error.message).toBe("a tick is running: try again in a moment");
-		expect(stuck.clock.now - began).toBeGreaterThanOrEqual(60_000);
-		expect(stuck.clock.now - began).toBeLessThanOrEqual(60_500);
-		expect(stuck.world.did("space.new")).toEqual([]);
-		expect(stuck.world.spaces.map(space => space.id)).toEqual(["sp3"]);
-		expect(stuck.world.did("tab.new")).toEqual([]);
-		expect(fs.existsSync(lockOf(stuck))).toBe(true);
-	});
-
-	test("open tower reads its workspace once the lock is held, so the tower a tick made while it waited is seen and no second tab is made", async () => {
-		const { f } = returned();
-		shownIn(f, "sp7");
-		fs.mkdirSync(lockOf(f), { recursive: true });
-		const slept: number[] = [];
-		const ctx: Context = {
-			...f.ctx,
-			sleep: async ms => {
-				slept.push(ms);
-				f.clock.now += ms;
-				if (slept.length === 1) {
-					// The tick that held the lock ends and the next one makes the tower.
-					fs.rmSync(lockOf(f), { recursive: true });
-					expect(await tick(f.ctx, true)).toEqual({ created: ["sp7"], errors: [], active: false });
-				}
-			},
-		};
-		await open(ctx, "tower");
-		expect(slept).toEqual([500]);
-		expect(f.world.did("tab.new")).toHaveLength(1);
-		const tower = controllerOf(f, "sp7");
-		expect(towerTabs(f)).toEqual([{ space: "sp7", tab: tower.tab }]);
-		expect(f.world.shown).toEqual({ space: "sp7", tab: tower.tab, pane: `p-${tower.terminal}` });
-		expect(files(f, "sp7")).toEqual(["sp1.jsonl"]);
-		expect(fs.existsSync(lockOf(f))).toBe(false);
 	});
 
 	test("open tower names the proved tower first: the shown workspace holds the controller terminal of the older of two unlisted towers of its folder, and takes up that one", async () => {
@@ -165,45 +77,8 @@ describe("towers only where asked", () => {
 		expect(f.world.did("tab.new").map(each => each.space)).toEqual(["sp3", made]);
 	});
 
-	test("a stale tick lock is taken over by open tower without waiting, and a lock 179 seconds old is waited for until it is released", async () => {
-		for (const [seconds, waits] of [[181, 0], [179, 1]] as const) {
-			const f = fixture();
-			f.world.space("sp3", f.repo);
-			shownIn(f, "sp3");
-			fs.mkdirSync(lockOf(f), { recursive: true });
-			const held = new Date(Date.now() - seconds * 1_000);
-			fs.utimesSync(lockOf(f), held, held);
-			const slept: number[] = [];
-			const ctx: Context = {
-				...f.ctx,
-				sleep: async ms => {
-					slept.push(ms);
-					f.clock.now += ms;
-					if (slept.length === 1) fs.rmSync(lockOf(f), { recursive: true });
-				},
-			};
-			await open(ctx, "tower");
-			expect([seconds, slept.length]).toEqual([seconds, waits]);
-			expect([seconds, f.world.did("tab.new")]).toEqual([seconds, [expect.objectContaining({ space: "sp3" })]]);
-			expect([seconds, fs.existsSync(lockOf(f))]).toEqual([seconds, false]);
-		}
-	});
-
-	test("a take-up that failed after it began is finished by the next tick: a proved workspace by its proof or its marker, and a workspace open tower failed in by the marker alone", async () => {
+	test("a take-up that failed after it began is finished by the next open tower via the taken-from marker", async () => {
 		const marker = (f: Fixture, id: string): boolean => fs.existsSync(path.join(paths(f.state, id).dir, "taken-from"));
-		// A proved workspace.
-		const { f } = returned();
-		f.world.fail.set("tab.new:sp7", "scripted failure");
-		const failed = await tick(f.ctx, true);
-		expect(failed).toEqual({ created: [], errors: [expect.stringMatching(/^sp7: .*scripted failure/)], active: false, pending: true });
-		expect(marker(f, "sp7")).toBe(true);
-		expect([files(f, "sp7"), files(f, "sp1")]).toEqual([["sp1.jsonl"], []]);
-		expect(towerTabs(f)).toEqual([]);
-		f.world.fail.delete("tab.new:sp7");
-		expect(await tick(f.ctx, true)).toEqual({ created: ["sp7"], errors: [], active: false });
-		expect(towerTabs(f)).toEqual([{ space: "sp7", tab: controllerOf(f, "sp7").tab }]);
-		expect([files(f, "sp7"), files(f, "sp1"), marker(f, "sp7")]).toEqual([["sp1.jsonl"], [], false]);
-		// A plain workspace open tower failed in: it has no proof, only the marker.
 		const g = fixture();
 		g.world.space("sp3", g.repo);
 		shownIn(g, "sp3");
@@ -212,9 +87,8 @@ describe("towers only where asked", () => {
 		expect((await refused(open(g.ctx, "tower"))).message).toContain("scripted failure");
 		expect(marker(g, "sp3")).toBe(true);
 		expect([files(g, "sp3"), files(g, "sp0")]).toEqual([["sp0.jsonl"], []]);
-		expect(fs.existsSync(lockOf(g))).toBe(false);
 		g.world.fail.delete("tab.new:sp3");
-		expect(await tick(g.ctx, false)).toEqual({ created: ["sp3"], errors: [], active: false });
+		await open(g.ctx, "tower");
 		expect(towerTabs(g)).toEqual([{ space: "sp3", tab: controllerOf(g, "sp3").tab }]);
 		expect([files(g, "sp3"), files(g, "sp0"), marker(g, "sp3")]).toEqual([["sp0.jsonl"], [], false]);
 	});
@@ -223,24 +97,14 @@ describe("towers only where asked", () => {
 	interface Walk {
 		/** Made by a chooser key or given a tower by `open tower`. */
 		asked: Set<string>;
-		/** Given a tower by a tick because they hold an earlier tower's controller terminal. */
-		proved: Set<string>;
-		/** Listed and neither asked nor proved: made by Cmd-N, or back without the controller's terminal, or holding an address Herdr gave again. */
+		/** Listed and not asked for: made by Cmd-N, or back without its controller, or holding a reused address. */
 		plain: Set<string>;
-		/** The plain workspaces that hold an address Herdr gave again after the earlier controller was recorded, with that address. */
-		late: Map<string, string>;
 	}
-	/**
-	 * The events of the model in the order it explores them: Cmd-N, a tick, two chooser keys, `open tower`, a return with the controller's terminal kept
-	 * and one with it replaced, a Cmd-N holding an address Herdr gave again, a closed tab, `open tower` over it, a closed tab and a boot tick. `after` is told of each
-	 * event once it has run, with the call number its commands start at; a step named `tick` or `boot tick` is a tick.
-	 */
-	const drive = async (f: Fixture, after: (step: string, seen: Walk, from: number) => void): Promise<void> => {
-		const seen: Walk = { asked: new Set(), proved: new Set(), plain: new Set(), late: new Map() };
+	const drive = async (f: Fixture, after: (step: string, seen: Walk) => void): Promise<void> => {
+		const seen: Walk = { asked: new Set(), plain: new Set() };
 		const step = async (name: string, act: () => Promise<unknown> | void): Promise<void> => {
-			const from = f.world.calls.length;
 			await act();
-			after(name, seen, from);
+			after(name, seen);
 		};
 		const chosen: string[] = [];
 		const choice = async (): Promise<void> => {
@@ -272,13 +136,11 @@ describe("towers only where asked", () => {
 			f.world.setState(controller.terminal, "live");
 			f.world.terminal(controller.terminal).createdMs = controller.since + 500;
 			seen.plain.add(id);
-			seen.late.set(id, controller.terminal);
 		};
 		await step("Cmd-N", () => {
 			f.world.space("sp1", f.repo);
 			seen.plain.add("sp1");
 		});
-		await step("tick", () => tick(f.ctx, false));
 		await step("chooser", choice);
 		await step("chooser", choice);
 		const [first, second] = chosen;
@@ -288,77 +150,30 @@ describe("towers only where asked", () => {
 			seen.plain.delete("sp1");
 			seen.asked.add("sp1");
 		});
-		await step("tick", () => tick(f.ctx, false));
 		await step("return, terminal kept", () => returns(first, "sp70", true));
-		await step("tick", async () => {
+		await step("open tower", async () => {
+			shownIn(f, "sp70");
+			await open(f.ctx, "tower");
 			seen.plain.delete("sp70");
-			seen.proved.add("sp70");
-			await tick(f.ctx, false);
+			seen.asked.add("sp70");
 		});
 		await step("return, terminal replaced", () => returns(second, "sp71", false));
-		await step("tick", () => tick(f.ctx, false));
 		await step("Cmd-N, address given again", () => reuse("sp72", second));
-		await step("tick", () => tick(f.ctx, false));
 		await step("closed tab", () => f.world.closeTab(controllerOf(f, "sp70").tab));
-		await step("tick", () => tick(f.ctx, false));
 		await step("open tower", async () => {
 			shownIn(f, "sp70");
 			await open(f.ctx, "tower");
 			seen.asked.add("sp70");
 		});
-		await step("closed tab", () => f.world.closeTab(controllerOf(f, "sp70").tab));
-		await step("boot tick", () => tick(f.ctx, true));
 	};
 
-	test("after each event no workspace has a tower that was neither asked for nor proved, and no terminal or session was started for one", async () => {
+	test("after each event no workspace has a tower that was not asked for, and no terminal or session was started for one", async () => {
 		const f = fixture();
 		await drive(f, (step, seen) => {
-			const owners = new Set([...seen.asked, ...seen.proved]);
-			expect({ step, strays: holders(f).filter(id => !owners.has(id)) }).toEqual({ step, strays: [] });
-			expect({ step, tabs: towerTabs(f).map(tower => tower.space).filter(id => !owners.has(id)) }).toEqual({ step, tabs: [] });
+			expect({ step, strays: holders(f).filter(id => !seen.asked.has(id)) }).toEqual({ step, strays: [] });
+			expect({ step, tabs: towerTabs(f).map(tower => tower.space).filter(id => !seen.asked.has(id)) }).toEqual({ step, tabs: [] });
 			expect({ step, folders: [...seen.plain].filter(id => fs.existsSync(paths(f.state, id).dir)) }).toEqual({ step, folders: [] });
 			expect({ step, started: [...f.world.ran("hc", "run"), ...f.world.ran("hc", "send")] }).toEqual({ step, started: [] });
-		});
-	});
-
-	test("after each event a workspace made by Cmd-N or back without its controller has no tower, and a tick ran only the one ls and the hc get of the unlisted controllers' addresses it holds", async () => {
-		const f = fixture();
-		await drive(f, (step, seen, from) => {
-			const strays = [...seen.plain].filter(id => fs.existsSync(paths(f.state, id).dir) || towerTabs(f).some(tower => tower.space === id));
-			expect({ step, strays }).toEqual({ step, strays: [] });
-			if (!step.endsWith("tick")) return;
-			const ran = f.world.calls.slice(from);
-			// A tower made in the tick is listed once more, for its panes.
-			expect({ step, listings: ran.filter(call => call[0] === "herdr-app" && call[1] === "ls").length }).toEqual({ step, listings: 1 + ran.filter(call => call[2] === "tab.new").length });
-			const listed = new Set(f.world.spaces.map(space => space.id));
-			const unlisted = stores(f.state).flatMap(entry => (entry.tower?.controller && !listed.has(path.basename(entry.paths.dir)) ? [entry.tower.controller.terminal] : []));
-			const target = (call: string[]): unknown[] => {
-				if (call[0] !== "herdr-app" || call[1] !== "do") return [];
-				const args = JSON.parse(call[3]) as Record<string, unknown>;
-				return [args.space, args.id];
-			};
-			for (const id of seen.plain) {
-				const space = f.world.spaces.find(candidate => candidate.id === id)!;
-				const mine = space.tabs.flatMap(tab => tab.terminals);
-				const mineTabs = space.tabs.map(tab => tab.id);
-				const about = ran.filter(call => call.some(arg => mine.includes(arg)) || target(call).some(value => value === id || mineTabs.includes(String(value))));
-				const expected = mine.filter(address => unlisted.includes(address)).map(address => `hc get ${address} --json`);
-				expect({ step, id, about: about.map(call => call.join(" ")).sort() }).toEqual({ step, id, about: expected.sort() });
-			}
-		});
-	});
-
-	test("after each event a workspace holding an address Herdr gave again has no tower, though its proof was read, and one that held the controller's terminal has", async () => {
-		const f = fixture();
-		await drive(f, (step, seen, from) => {
-			const stray = [...seen.late.keys()].filter(id => fs.existsSync(paths(f.state, id).dir) || towerTabs(f).some(tower => tower.space === id));
-			expect({ step, stray }).toEqual({ step, stray: [] });
-			expect({ step, missing: [...seen.proved].filter(id => !fs.existsSync(paths(f.state, id).store)) }).toEqual({ step, missing: [] });
-			if (!step.endsWith("tick")) return;
-			for (const [id, address] of seen.late) {
-				const reads = f.world.calls.slice(from).filter(call => call.join(" ") === `hc get ${address} --json`);
-				expect({ step, id, reads: reads.length }).toEqual({ step, id, reads: 1 });
-			}
 		});
 	});
 
