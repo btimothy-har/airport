@@ -1,3 +1,4 @@
+use airport_server::log::{LogConfig, RequestLog};
 use airport_server::routes::{AppState, build_router};
 use airport_server::store::{HomeLock, Store, StoreConfig, server_home, set_mode};
 use std::fs::{File, TryLockError};
@@ -180,6 +181,9 @@ async fn serve() -> Result<(), String> {
         );
     }
 
+    let request_log = RequestLog::open(&home, LogConfig::from_env());
+    request_log.log_start(actual_addr, store.database_created());
+
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
     let app = build_router(AppState {
@@ -187,12 +191,15 @@ async fn serve() -> Result<(), String> {
         events_tx,
         shutdown_tx: shutdown_tx.clone(),
         on_delivery_acked: None,
+        request_log: request_log.clone(),
     });
 
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(shutdown_tx))
         .await
         .map_err(|e| format!("serve: {e}"));
+    request_log.log_stop(serve_result.as_ref().err().map(String::as_str));
+    request_log.flush();
     // Remove server.url before home_lock drops at scope end: a successor on the same fixed port
     // writes identical content, so removing after lock release could delete the new server's address.
     remove_server_url_if_matches(&home, &url_file_contents);

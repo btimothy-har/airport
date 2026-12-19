@@ -1,6 +1,7 @@
 use crate::agents::flights::FlightEventData;
 use crate::agents::towers::Tower;
 use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
+use crate::log::ServerErrorReason;
 use crate::message_board::{MessageBoardPostEventData, MessageBoardTopicEventData};
 use crate::plans::PlanEventData;
 use crate::scratchpad::ScratchpadEventData;
@@ -26,14 +27,19 @@ pub fn api_error(
     code: &str,
     msg: impl Into<String>,
 ) -> axum::response::Response {
-    (
+    let message = msg.into();
+    let mut resp = (
         status,
         Json(ErrorResponse {
             error: code.to_string(),
-            message: msg.into(),
+            message: message.clone(),
         }),
     )
-        .into_response()
+        .into_response();
+    if status.is_server_error() {
+        resp.extensions_mut().insert(ServerErrorReason(message));
+    }
+    resp
 }
 
 pub async fn not_implemented() -> axum::response::Response {

@@ -1,6 +1,7 @@
 use crate::auth::contract::{AuthIdentity, MintTokenRequest, TokenListResponse, TokenRole};
 use crate::auth::store::{self, RevokeOutcome};
 use crate::contract::{EventType, ServerEvent, ServerEventData, api_error};
+use crate::log::CallerSlot;
 use crate::routes::AppState;
 use crate::store::StoreError;
 use axum::{
@@ -81,6 +82,9 @@ impl FromRequestParts<AppState> for AuthUser {
             let found = store::lookup_token(&state.store, raw)
                 .map_err(map_store_err)?
                 .ok_or_else(|| unauthorized("invalid bearer token"))?;
+            if let Some(slot) = parts.extensions.get::<CallerSlot>() {
+                let _ = slot.0.set(found.identity.clone());
+            }
             return Ok(Self {
                 token_id: found.token_id,
                 identity: found.identity,
@@ -93,6 +97,9 @@ impl FromRequestParts<AppState> for AuthUser {
             let found = store::lookup_token(&state.store, &cookie_tok)
                 .map_err(map_store_err)?
                 .ok_or_else(|| unauthorized("invalid session cookie"))?;
+            if let Some(slot) = parts.extensions.get::<CallerSlot>() {
+                let _ = slot.0.set(found.identity.clone());
+            }
             return Ok(Self {
                 token_id: found.token_id,
                 identity: found.identity,
