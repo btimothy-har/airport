@@ -2,7 +2,7 @@ use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
     AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, scratchpad,
-    ticket_views, version,
+    ticket_views, upgrade, version,
 };
 use std::path::Path;
 
@@ -45,6 +45,28 @@ pub fn run_cli_with_io(
     let Some((cmd, tail)) = rest.split_first() else {
         return usage_error();
     };
+    if cmd == "upgrade" {
+        // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.
+        if let Err(err) = guards::refuse_upgrade_in_session(env) {
+            return CliOutput {
+                code: 1,
+                stdout: Vec::new(),
+                stderr: vec![err.message],
+            };
+        }
+        return match upgrade::run_upgrade_process(tail, env, install_dir, runner) {
+            Ok(code) => CliOutput {
+                code,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            },
+            Err(err) => CliOutput {
+                code: 1,
+                stdout: Vec::new(),
+                stderr: vec![err.message],
+            },
+        };
+    }
 
     match dispatch(cmd.as_str(), tail, env, install_dir, runner, clock, io) {
         Some(Ok(stdout)) => CliOutput {
@@ -118,13 +140,6 @@ fn dispatch(
                 return Some(Err(err));
             }
             scratchpad::run_scratchpad(args, env, runner, io.columns)
-        }
-        "upgrade" => {
-            // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.
-            if let Err(err) = guards::refuse_upgrade_in_session(env) {
-                return Some(Err(err));
-            }
-            Err(AirportError::new("upgrade is not implemented yet"))
         }
         "server-agent" => {
             let action_str = args.first().map(String::as_str).unwrap_or("");
