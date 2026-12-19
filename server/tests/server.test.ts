@@ -459,8 +459,8 @@ describe("airport HTTP server", () => {
 	});
 
 	test.each([
-		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate>\n"],
-		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate>\n"],
+		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate|backup>\n"],
+		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate|backup>\n"],
 		["status with extra arg", ["status", "--extra"], "usage: airport-server status\n"],
 	])("prints exact usage line for %s", async (_label, args, expectedStderr) => {
 		expect(await runCli(args)).toEqual({

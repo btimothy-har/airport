@@ -21,11 +21,17 @@ The install copies everything it needs into the Herdr home (`~/.config/herdr-app
 | The `airport` layout | `<herdr home>/layouts/airport.json` |
 | The link to the wrapper | `~/.local/bin/airport`, or `$XDG_BIN_HOME/airport` |
 | State: each workspace's store, `airport.db` with every ticket, `scratchpad.db` with every controller's scratchpad (see [The scratchpad](scratchpad.md)), `deliveries.db` with the messages handed to flights' sessions and which sessions have armed their mailbox, `wake/` (one small file for each flight session, which the program touches to tell the session a message waits in `deliveries.db`) and `herdr-home` (the Herdr home the folder belongs to) | `~/.local/state/airport/`, or `AIRPORT_HOME`, else the folder under `XDG_STATE_HOME`, as they are when the install runs: the wrapper keeps that folder, so changing it means installing again, with the one line or `make airport`: `airport upgrade` runs under the wrapper and keeps it |
-| Server state (when server mode is used): `airport.db`, `server.url`, `human-token`, `tokens/`, and `server.log` (written by the launchd agent) | `~/.local/state/airport-server/`, or `AIRPORT_SERVER_HOME`, else under `XDG_STATE_HOME`, as they are when `make airport SERVER=1` runs (a plain install keeps the earlier wrapper's `server.url` path) |
+| Server state (when server mode is used): `airport.db`, `backups/`, `server.url`, `human-token`, `tokens/`, and `server.log` (written by the launchd agent) | `~/.local/state/airport-server/`, or `AIRPORT_SERVER_HOME`, else under `XDG_STATE_HOME`, as they are when `make airport SERVER=1` runs (a plain install keeps the earlier wrapper's `server.url` path) |
 | The macOS launchd agent plist (when `airport server-agent on` is run) | `~/Library/LaunchAgents/com.btimothy-har.airport.server.plist` (overridable for testing only by setting `AIRPORT_SERVER_AGENT_LABEL`, `AIRPORT_SERVER_AGENT_DIR`, and `AIRPORT_SERVER_AGENT_LAUNCHCTL` together) |
 | Launch turns, shared by every state folder of the user: `airport-launch.lock` (held while one flight's terminal is started) and `airport-launch-settled` (when the last launch's `hc run` finished; the next waits 5 s after it) | `~/.local/state`, whatever `XDG_STATE_HOME` or `AIRPORT_HOME` says, so airports started with other settings still take turns |
 | A flight's working copy (a repository flight's own checkout, made by `flight new` and `flight start`, removed by `flight close` after it saved a patch of what was not committed) | `~/.airport/wt/<place>/<stamp>`, and beside it `<stamp>.patch` once a close saved one. The stamp is the local date and time followed by a UUID (see [Flights](flights.md)). |
 | The extras, the manifest `airport-extras.json` of the files it laid, and `airport-extras.lock`, held while an install lays them (see [Extras](extras.md)) | omp's agent folder |
+
+**Server database backups.** `airport-server backup <destination>` writes a consistent copy of the server database, whether or not the server is running. The copy has mode 0600, and the command refuses an existing destination.
+
+While running, `airport-server serve` writes one copy per UTC date as `YYYY-MM-DD.db` (mode 0600) in `<server home>/backups/` (mode 0700). By default it checks once a day (`AIRPORT_BACKUP_INTERVAL_SECS=86400`) and keeps the newest seven daily copies (`AIRPORT_BACKUP_KEEP=7`). Set either variable to `0` to turn off automatic backups.
+
+To restore a backup, stop the server. Move `airport.db` and any `airport.db-wal` and `airport.db-shm` files aside. Copy the chosen backup into place as `airport.db`, set its mode to 0600, and start the server again.
 
 An agent folder that cannot be used never stops an install: it is said in a note and the extras are not laid.
 

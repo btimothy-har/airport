@@ -312,6 +312,15 @@ Because step 3 gave the new airport a separate `AIRPORT_HOME`, every record in `
 
 7. End every running controller's `omp`, open each workspace's tower again in the older program (never `/restart` across a mode change), and close and reopen any open ticket board tab.
 
+## Restoring from a backup
+
+The server keeps automatic daily copies of `airport.db` in `<server home>/backups/`, retaining the newest seven daily copies by default. Set `AIRPORT_BACKUP_INTERVAL_SECS` (default `86400`) to change how often the server checks for a new daily copy, and `AIRPORT_BACKUP_KEEP` (default `7`) to change how many copies it keeps. Set either to `0` to turn off automatic backups. For an on-demand copy, run `airport-server backup <destination>` with a new destination path, whether or not the server is running.
+
+1. Stop the server with `airport server-agent off` if you use the login agent, or with `Ctrl-C` or `SIGTERM` if you started it by hand. Confirm `airport-server status` reports `not running` for the same server home.
+2. Move `<server home>/airport.db` and any `airport.db-wal` and `airport.db-shm` sidecars aside.
+3. Copy the chosen backup into place as `<server home>/airport.db` with mode 0600.
+4. Start the server again with `airport server-agent on` or `airport-server serve`, as appropriate.
+
 ## Known limits and do-not list
 
 ### Do not
