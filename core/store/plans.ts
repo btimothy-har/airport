@@ -434,13 +434,13 @@ export const headline = (text: string): string => {
 	return `${kept.slice(0, space > 0 && !longWord ? space : kept.length).join("")}…`;
 };
 
-/** Every declined finding across the plan, formatted as `- <step>#<n> <title> — <reason>`. */
+/** Every declined finding across the plan, formatted as `- <step>#<n> <priority> <title> — <reason>`. */
 export function declinedFindings(plan: Plan): string[] {
 	return plan.steps.flatMap(step =>
 		step.checks.flatMap(check =>
 			check.findings
 				.filter(f => f.answer?.disposition === "declined")
-				.map(f => `- ${step.id}#${check.n} ${f.title} — ${f.answer!.reason ?? ""}`),
+				.map(f => `- ${step.id}#${check.n} ${f.priority} ${f.title} — ${f.answer!.reason ?? ""}`),
 		),
 	);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Act, apply, CHECKED, type Check, type FileInput, type Finding, holdText, type LogWhat, type NewStep, newPlan, nextText, parseStep, type Plan, planLine, type Step, type StepKind, type StepState, TRIES, type Who } from "../../store/plans.ts";
+import { type Act, apply, CHECKED, type Check, declinedFindings, type FileInput, type Finding, holdText, type LogWhat, type NewStep, newPlan, nextText, parseStep, type Plan, planLine, type Step, type StepKind, type StepState, TRIES, type Who } from "../../store/plans.ts";
 
 type Hold = NonNullable<Plan["hold"]>;
 type Result = { plan: Plan } | { why: string };
@@ -367,5 +367,42 @@ describe("finding answers and later-review rules", () => {
 		expect(v2.steps[0].state).toBe("open");
 		expect(v2.steps[0].fails).toBe(0);
 		expect(v2.steps[0].checks[1].verdict).toBe("fail");
+	});
+
+	test("declinedFindings includes each declined finding's step, check number, priority, title, and reason", () => {
+		const p1 = ok(
+			apply(
+				buildChecking(),
+				verdict("build", 1, "fail", {
+					explanation: "issues",
+					findings: [
+						{ priority: "P1", title: "edge crash", evidence: "a:1" },
+						{ priority: "P2", title: "style", evidence: "a:2" },
+						{ priority: "P3", title: "nit", evidence: "a:3" },
+					],
+				}),
+				"checker",
+				AT,
+			),
+		);
+		const p2 = ok(
+			apply(
+				p1,
+				{
+					do: "end",
+					id: "build",
+					result: "answered",
+					commits: ["c2"],
+					answers: [
+						{ disposition: "declined", reason: "handled upstream" },
+						{ disposition: "fixed" },
+						{ disposition: "declined", reason: "out of scope" },
+					],
+				},
+				"pilot",
+				AT,
+			),
+		);
+		expect(declinedFindings(p2)).toEqual(["- build#1 P1 edge crash — handled upstream", "- build#1 P3 nit — out of scope"]);
 	});
 });

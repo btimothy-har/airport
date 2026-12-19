@@ -490,5 +490,5 @@ test("end accepts finding answers, renderStatus shows them, and plan completion 
 	await w.run({ op: "start", id: "review" });
 	const completed = await w.run({ op: "end", id: "review", result: "reviewed" });
 	expect(completed.isError).toBe(false);
-	expect(completed.text).toContain("Declined findings (include in your done report):\n- build#1 style — out of scope");
+	expect(completed.text).toContain("Declined findings (include in your done report):\n- build#1 P2 style — out of scope");
 });
