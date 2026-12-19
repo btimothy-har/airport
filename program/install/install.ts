@@ -220,7 +220,7 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 
 	let start: string;
 	if ("binary" in tools) {
-		// Renamed into place: a keeper's tick may be running the copy it replaces, which may be the program running this install.
+		// Renamed into place: another command may be running the copy it replaces, which may be the program running this install.
 		const binary = path.join(program, "bin", "airport");
 		const staged = `${binary}.new-${process.pid}`;
 		fs.mkdirSync(path.dirname(binary), { recursive: true });
