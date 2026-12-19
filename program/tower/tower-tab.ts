@@ -47,7 +47,7 @@ async function rollbackClaim(store: ProgramStore, p: Paths, space: string, claim
 	}
 }
 
-async function claimBeforeOpen(store: ProgramStore, p: Paths, base: Tower, claimCtx?: FolderClaimContext): Promise<ClaimTicket> {
+async function claimBeforeOpen(store: ProgramStore, p: Paths, base: Tower): Promise<ClaimTicket> {
 	if (store.mode !== "server") return { tokenFile: undefined, tokenId: undefined, mintedHere: false };
 	const tokenLink = path.join(p.dir, "controller.token");
 	const linkBefore = readLinkTarget(tokenLink);
@@ -59,7 +59,6 @@ async function claimBeforeOpen(store: ProgramStore, p: Paths, base: Tower, claim
 	const claimed: ClaimTicket = { tokenFile, tokenId, mintedHere };
 	try {
 		await store.claimFolder(base.space);
-		claimCtx?.freshlyClaimed?.add(base.space);
 	} catch (error) {
 		if (error instanceof AirportError && error.kind === "folder_claimed") {
 			try {
@@ -67,7 +66,6 @@ async function claimBeforeOpen(store: ProgramStore, p: Paths, base: Tower, claim
 				if (current && current.tower_id === base.space && current.token_id !== tokenId) {
 					await store.releaseFolderClaim(base.space, { expectedTokenId: current.token_id });
 					await store.claimFolder(base.space);
-					claimCtx?.freshlyClaimed?.add(base.space);
 					return claimed;
 				}
 			} catch (retryError) {
@@ -149,7 +147,6 @@ async function findControllerTab(ctx: Context, p: Paths, space: AppSpace): Promi
 /**
  * Gives a workspace its tower tab: a controller's tab that no store names is adopted, never made again. With `restore` false
  * a closed tab stays closed; with `restore` true a lost one is opened again, moved first, and a controller back at its shell restarted.
- * `pending`: `restore` was asked and no agent runs in the controller's terminal yet, so the caller should look again.
  * `listed`: the ids of every workspace Herdr lists. A tower made for an id with no store first takes up an earlier tower's conversation (`takeUpEarlier`), the one named by `earlier` first.
  * It makes a tower for any workspace it is given: whether a workspace is to have one is for `choose` and `open` to decide.
  */
@@ -163,7 +160,7 @@ async function checkFolderAvailable(
 ): Promise<void> {
 	if (store.mode !== "server") return;
 	if (claimCtx) {
-		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier, claimCtx.freshlyClaimed);
+		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier);
 		return;
 	}
 	const { spaces } = await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"]);
@@ -179,7 +176,7 @@ export async function ensureController(
 	earlier?: string,
 	storeArg?: ProgramStore,
 	claimCtx?: FolderClaimContext,
-): Promise<"created" | "pending" | "kept"> {
+): Promise<"created" | "kept"> {
 	const p = paths(ctx.home, space.id);
 	const store = storeArg ?? openProgramStore(ctx);
 	try {
@@ -205,7 +202,7 @@ export async function ensureController(
 			const placeKey = tower ? serverPlaceKey(tower) : folderPlaceKey(space.folder);
 			await checkFolderAvailable(ctx, store, placeKey, space.id, claimCtx, earlier);
 			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
-			const claimed = await claimBeforeOpen(store, p, base, claimCtx);
+			const claimed = await claimBeforeOpen(store, p, base);
 			if (!found) {
 				let takenFrom: string | undefined;
 				try {
@@ -235,13 +232,13 @@ export async function ensureController(
 		const ownShell = SHELLS.test(info.foreground?.name ?? "") && info.pid !== undefined && info.foreground?.pid === info.pid;
 		if (ownShell) {
 			await checkFolderAvailable(ctx, store, serverPlaceKey(tower), space.id, claimCtx, earlier);
-			const claimed = await claimBeforeOpen(store, p, tower, claimCtx);
+			const claimed = await claimBeforeOpen(store, p, tower);
 			writeRole(ctx, p, tower);
 			const serverEnv = claimed.tokenFile ? store.serverEnvForLaunch(claimed.tokenFile) : undefined;
 			await hcJson(ctx.run, ["send", "--json", controller.terminal, shellLine(controllerArgv(ctx.install, ctx.home, space.id, p, tower.folder === real(ctx.userHome), serverEnv))]);
 			await store.saveController(space.id, tower, { ...current, launched: ctx.now() });
 		}
-		return "pending";
+		return "kept";
 	} finally {
 		if (!storeArg) store.dispose();
 	}

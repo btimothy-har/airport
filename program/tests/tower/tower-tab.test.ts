@@ -362,7 +362,7 @@ describe("the tower tab", () => {
 		const editing = await staffed();
 		lose(editing, "sp1", "vim");
 		const editingSpaces = JSON.parse((await editing.world.run(["herdr-app", "ls"])).stdout).spaces;
-		expect(await ensureController(editing.ctx, editingSpaces[0], true, new Set(["sp1"]))).toBe("pending");
+		expect(await ensureController(editing.ctx, editingSpaces[0], true, new Set(["sp1"]))).toBe("kept");
 		expect(editing.world.sent()).toEqual([]);
 
 		const running = await staffed();

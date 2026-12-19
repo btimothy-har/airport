@@ -17,7 +17,6 @@ export interface FolderClaimContext {
 	spaces: readonly AppSpace[];
 	known: ReadonlyMap<string, KnownTowerEntry>;
 	live: Live | undefined | (() => Promise<Live | undefined>);
-	freshlyClaimed?: Set<string>;
 }
 
 export { folderHeldMessage };
@@ -41,9 +40,7 @@ export function isClaimStale(
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	spaces: readonly AppSpace[],
 	live: Live | undefined,
-	freshlyClaimed?: ReadonlySet<string>,
 ): boolean {
-	if (freshlyClaimed?.has(claim.tower_id)) return false;
 	if (!live) return false;
 	const entry = known.get(claim.tower_id);
 	if (entry?.error) return false;
@@ -64,7 +61,6 @@ export async function ensureFolderAvailable(
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	live: Live | undefined | (() => Promise<Live | undefined>),
 	earlier?: string,
-	freshlyClaimed?: ReadonlySet<string>,
 ): Promise<void> {
 	if (store.mode !== "server") return;
 	const claims = await store.listFolderClaims(placeKey);
@@ -75,7 +71,7 @@ export async function ensureFolderAvailable(
 		return;
 	}
 	const resolvedLive = typeof live === "function" ? await live() : live;
-	if (isClaimStale(claim, known, spaces, resolvedLive, freshlyClaimed)) {
+	if (isClaimStale(claim, known, spaces, resolvedLive)) {
 		await store.releaseFolderClaim(claim.tower_id, { expectedTokenId: claim.token_id });
 		return;
 	}
