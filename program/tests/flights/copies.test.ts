@@ -182,16 +182,22 @@ test("closing a copy whose head is on no branch makes a branch at that commit fi
 	expect(fs.existsSync(copy.path)).toBe(false);
 });
 
-test("a copy whose patch cannot be written stays, and the answer says why", async () => {
+test.each<[string, (patchPath: string, root: string) => string | undefined]>([
+	["a folder", patchPath => { fs.mkdirSync(patchPath); return undefined; }],
+	["a regular file", patchPath => { fs.writeFileSync(patchPath, "existing"); return undefined; }],
+	["a symlink", (patchPath, root) => { const target = path.join(root, "target.txt"); fs.writeFileSync(target, "keep"); fs.symlinkSync(target, patchPath); return target; }],
+])("a copy stays without overwriting when %s already exists at its patch path", async (_kind, plant) => {
 	const w = await world();
 	const copy = await w.copy();
 	fs.writeFileSync(path.join(copy.path, "new.txt"), "fresh");
-	fs.mkdirSync(`${copy.path}.patch`);
+	const target = plant(`${copy.path}.patch`, w.root);
 
-	const { line: said } = await removeCopy(w.ctx, w.repo, copy);
+	const { line: said, kept } = await removeCopy(w.ctx, w.repo, copy);
 
+	expect(kept).toBe(true);
 	expect(fs.existsSync(path.join(copy.path, "new.txt"))).toBe(true);
-	expect(said).toStartWith(`Its working copy stays at ${copy.path}: git diff failed`);
+	expect(said).toBe(`Its working copy stays at ${copy.path}: patch file ${copy.path}.patch already exists`);
+	if (target) expect(fs.readFileSync(target, "utf8")).toBe("keep");
 });
 
 test("a copy that is gone already still has the old patches of its place's folder deleted", async () => {
@@ -222,6 +228,33 @@ test("a patch restores bytes that are not UTF-8, in a text file and a binary one
 	git(w.root, "clone", "-q", path.join(w.root, "origin.git"), fresh);
 	git(fresh, "apply", `${copy.path}.patch`);
 	expect([fs.readFileSync(path.join(fresh, "latin.txt")).equals(latin), fs.readFileSync(path.join(fresh, "blob.bin")).equals(binary)]).toEqual([true, true]);
+});
+
+test("a saved patch ignores external diff, textconv, forced colour, and diff.noprefix", async () => {
+	const w = await world();
+	const copy = await w.copy();
+	const extDiff = path.join(w.root, "ext-diff.sh");
+	fs.writeFileSync(extDiff, "#!/bin/sh\necho 'EXTERNAL-DIFF-OUTPUT'\n", { mode: 0o755 });
+	const textconv = path.join(w.root, "textconv.sh");
+	fs.writeFileSync(textconv, "#!/bin/sh\necho 'TEXTCONV-OUTPUT'\n", { mode: 0o755 });
+	git(w.place, "config", "diff.external", extDiff);
+	git(w.place, "config", "color.diff", "always");
+	git(w.place, "config", "color.ui", "always");
+	git(w.place, "config", "diff.noprefix", "true");
+	git(w.place, "config", "diff.fake.textconv", textconv);
+	fs.writeFileSync(path.join(copy.path, ".gitattributes"), "*.bin diff=fake\n");
+	const binary = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x00, 0x01]);
+	fs.writeFileSync(path.join(copy.path, "untracked.txt"), "hello world\n");
+	fs.writeFileSync(path.join(copy.path, "data.bin"), binary);
+
+	const { kept } = await removeCopy(w.ctx, w.repo, copy);
+
+	expect(kept).toBe(false);
+	const fresh = path.join(w.root, "fresh");
+	git(w.root, "clone", "-q", path.join(w.root, "origin.git"), fresh);
+	git(fresh, "apply", `${copy.path}.patch`);
+	expect(fs.readFileSync(path.join(fresh, "untracked.txt"), "utf8")).toBe("hello world\n");
+	expect(fs.readFileSync(path.join(fresh, "data.bin")).equals(binary)).toBe(true);
 });
 
 /** A place whose folder `alpha` has the user's own commands: create makes a git worktree beside it, clean removes it. */
