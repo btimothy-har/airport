@@ -13,10 +13,11 @@ describe("plans client", () => {
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-
 		const sessionId = "sess/1:a";
+		await humanClient.agents.createTower({ id: "t1", place_key: "/work/r-t1", place_path: "/work/r-t1" });
+		await pilotClient.agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1" });
+		await pilotClient.agents.updateSession("t1", "t1/f1@p1", { terminal: "p1", omp_session_id: sessionId });
 		expect(await pilotClient.plans.getBySession(sessionId)).toBeUndefined();
-
 		const created = await pilotClient.plans.create({
 			omp_session_id: sessionId,
 			base: "main",
