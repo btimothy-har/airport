@@ -5,6 +5,8 @@ pub mod herdr;
 pub mod http;
 pub mod ops;
 pub mod park;
+pub mod run;
+pub mod text;
 pub mod version;
 
 use std::io::{self, Write};
