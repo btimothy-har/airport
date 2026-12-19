@@ -4,6 +4,7 @@ use crate::contract::{
     EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
 };
 use crate::deliveries::{self, AckHook};
+use crate::log::{CallerSlot, RequestLog, ServerErrorReason, SseLogged};
 use crate::message_board;
 use crate::plans;
 use crate::restart::InFlightTracker;
@@ -28,6 +29,7 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::Instant;
 use tokio::sync::{broadcast, mpsc, watch};
 
 #[derive(Clone)]
@@ -36,6 +38,7 @@ pub struct AppState {
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub shutdown_tx: watch::Sender<bool>,
     pub on_delivery_acked: Option<AckHook>,
+    pub request_log: RequestLog,
     pub in_flight: InFlightTracker,
 }
 
@@ -62,6 +65,29 @@ async fn check_host(req: Request, next: Next) -> Response {
         }
     }
     next.run(req).await
+}
+async fn log_requests(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    let caller_slot = CallerSlot::default();
+    req.extensions_mut().insert(caller_slot.clone());
+    let started = Instant::now();
+
+    let resp = next.run(req).await;
+
+    if resp.extensions().get::<SseLogged>().is_none() {
+        let status = resp.status();
+        let reason = resp.extensions().get::<ServerErrorReason>().map(|r| r.0);
+        state.request_log.log_request(
+            &method,
+            &path,
+            status.as_u16(),
+            started.elapsed().as_millis(),
+            caller_slot.0.get(),
+            reason,
+        );
+    }
+    resp
 }
 
 // Guard drops when the handler returns its response head; accurate because /api/v1/events is the
@@ -120,6 +146,7 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .route("/api/v1/events", get(stream_events))
         .layer(middleware::from_fn(check_host))
+        .layer(middleware::from_fn_with_state(state.clone(), log_requests))
         .with_state(state)
 }
 
@@ -211,12 +238,30 @@ fn resync_event(reason: ResyncReason, latest_id: i64) -> ServerEvent {
     }
 }
 
+struct SseCloseGuard {
+    log: RequestLog,
+    identity: crate::auth::AuthIdentity,
+    started: Instant,
+}
+
+impl Drop for SseCloseGuard {
+    fn drop(&mut self) {
+        self.log.log_sse_close(
+            "/api/v1/events",
+            self.started.elapsed().as_millis(),
+            Some(&self.identity),
+        );
+    }
+}
+
 async fn stream_events(
     State(state): State<AppState>,
     auth: AuthUser,
+    method: axum::http::Method,
     Query(query): Query<EventsQuery>,
     headers: HeaderMap,
 ) -> Response {
+    let started = Instant::now();
     if auth.identity.role != TokenRole::Human
         && let Some(tid) = &query.tower_id
         && Some(tid.as_str()) != auth.identity.tower_id.as_deref()
@@ -275,7 +320,21 @@ async fn stream_events(
         }
     }
 
+    state.request_log.log_sse_open(
+        method.as_str(),
+        "/api/v1/events",
+        StatusCode::OK.as_u16(),
+        started.elapsed().as_millis(),
+        Some(&identity),
+    );
+    let close_guard = SseCloseGuard {
+        log: state.request_log.clone(),
+        identity: identity.clone(),
+        started,
+    };
+
     tokio::spawn(async move {
+        let _close_guard = close_guard;
         let mut last_sent_id = plan.latest_id;
         if let Some(reason) = plan.resync {
             if !send_or_shutdown(
@@ -329,7 +388,16 @@ async fn stream_events(
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let latest = store.latest_event_id().unwrap_or(last_sent_id);
+                        let latest = match store.latest_event_id() {
+                            Ok(id) => id,
+                            Err(e) => {
+                                _close_guard.log.log_job_error(
+                                    "sse_fanout",
+                                    crate::log::classify_store_error(&e),
+                                );
+                                last_sent_id
+                            }
+                        };
                         last_sent_id = latest;
                         if !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&resync_event(ResyncReason::Lagged, latest))).await {
                             break;
@@ -355,6 +423,7 @@ async fn stream_events(
         "x-accel-buffering",
         axum::http::HeaderValue::from_static("no"),
     );
+    resp.extensions_mut().insert(SseLogged);
     resp
 }
 
@@ -393,6 +462,7 @@ mod tests {
             events_tx: events_tx.clone(),
             shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
+            request_log: RequestLog::noop(),
             in_flight: InFlightTracker::new(),
         });
 

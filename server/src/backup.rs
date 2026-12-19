@@ -116,7 +116,7 @@ fn require_no_sidecars(destination: &Path) -> Result<(), String> {
 
 /// Removes leftover `.airport-backup-*` staging directories in `<home_dir>/backups/` after a crash.
 /// Call on `serve` startup while `HomeLock` is held, before starting the backup loop.
-pub fn cleanup_stale_staging_dirs(home_dir: &Path) {
+pub fn cleanup_stale_staging_dirs(home_dir: &Path, log: &crate::log::RequestLog) {
     let Ok(entries) = fs::read_dir(home_dir.join("backups")) else {
         return;
     };
@@ -133,6 +133,7 @@ pub fn cleanup_stale_staging_dirs(home_dir: &Path) {
                 entry.path().display()
             );
             eprintln!("airport-server backup: {}", format_single_line_error(&msg));
+            log.log_job_error("backup", "io_error");
         }
     }
 }
@@ -299,6 +300,7 @@ pub fn spawn_backup_loop(
     home_dir: PathBuf,
     cfg: BackupConfig,
     shutdown_rx: watch::Receiver<bool>,
+    log: crate::log::RequestLog,
 ) -> Option<tokio::task::JoinHandle<()>> {
     if !cfg.is_enabled() {
         return None;
@@ -311,6 +313,7 @@ pub fn spawn_backup_loop(
         cfg.keep,
         move || now_secs.unwrap_or_else(|| now_ms() / 1000),
         shutdown_rx,
+        log,
     ))
 }
 
@@ -321,6 +324,7 @@ fn spawn_backup_loop_with_clock(
     keep: usize,
     clock: impl Fn() -> i64 + Send + Sync + 'static,
     mut shutdown_rx: watch::Receiver<bool>,
+    log: crate::log::RequestLog,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -337,12 +341,20 @@ fn spawn_backup_loop_with_clock(
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => {
                     eprintln!("airport-server backup: {}", format_single_line_error(&err));
+                    log.log_job_error(
+                        "backup",
+                        crate::log::classify_server_error(
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            &err,
+                        ),
+                    );
                 }
                 Err(err) => {
                     eprintln!(
                         "airport-server backup: {}",
                         format_single_line_error(&err.to_string())
                     );
+                    log.log_job_error("backup", "task_failed");
                 }
             }
             tokio::select! {
@@ -378,6 +390,7 @@ mod tests {
         let day = Arc::new(AtomicI64::new(1_797_552_000)); // 2026-12-18T00:00:00Z
         let day_clone = Arc::clone(&day);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let log = crate::log::RequestLog::open(&home, crate::log::LogConfig::default());
 
         let handle = spawn_backup_loop_with_clock(
             db_path,
@@ -386,8 +399,8 @@ mod tests {
             7,
             move || day_clone.fetch_add(86_400, Ordering::SeqCst),
             shutdown_rx,
+            log.clone(),
         );
-
         tokio::time::sleep(Duration::from_millis(25)).await;
         fs::remove_file(&backups_dir).expect("remove blocking file");
 
@@ -413,6 +426,16 @@ mod tests {
         assert!(
             created.len() >= 2,
             "expected >=2 daily backups, got {created:?}"
+        );
+        log.flush();
+        let log_text = crate::log::read_daily_logs(&home);
+        assert!(
+            log_text.contains(r#" job_error job=backup reason=""#),
+            "expected backup job_error line in requests.log, got:\n{log_text}"
+        );
+        assert!(
+            !log_text.contains(&home.display().to_string()),
+            "backup job_error must not leak file paths into requests.log:\n{log_text}"
         );
         let _ = fs::remove_dir_all(&home);
     }

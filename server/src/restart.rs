@@ -113,9 +113,14 @@ pub async fn wait_for_scheduled_restart<C: Clock>(
     cfg: &RestartConfig,
     tracker: &InFlightTracker,
     clock: &C,
+    log: &crate::log::RequestLog,
 ) {
     wait_for_scheduled_restart_with_hook(cfg, tracker, clock, |d| {
         eprintln!("{}", deferred_message(d));
+        log.log_lifecycle(
+            "scheduled_restart_deferred",
+            Some(&format!("requests in progress for {}s", d.as_secs())),
+        );
     })
     .await;
 }
@@ -288,7 +293,8 @@ mod tests {
             let tracker = tracker.clone();
             let clock = clock.clone();
             async move {
-                wait_for_scheduled_restart(&cfg, &tracker, &clock).await;
+                wait_for_scheduled_restart(&cfg, &tracker, &clock, &crate::log::RequestLog::noop())
+                    .await;
                 clock.now()
             }
         });
@@ -446,5 +452,46 @@ mod tests {
             )
         );
         assert_eq!(deferred.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn scheduled_restart_deferred_writes_lifecycle_line_to_request_log() {
+        let dir = std::env::temp_dir().join(format!("airport-restart-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::log::RequestLog::open(&dir, crate::log::LogConfig::default());
+        let cfg = RestartConfig {
+            interval: Duration::from_secs(10),
+            quiet_wait: Duration::from_secs(5),
+        };
+        let tracker = InFlightTracker::new();
+        let clock = FakeClock::new();
+        let guard = tracker.track();
+
+        let task = tokio::spawn({
+            let tracker = tracker.clone();
+            let clock = clock.clone();
+            let log = log.clone();
+            async move {
+                wait_for_scheduled_restart(&cfg, &tracker, &clock, &log).await;
+            }
+        });
+
+        settle().await;
+        clock.advance(Duration::from_secs(10));
+        settle().await;
+        clock.advance(Duration::from_secs(5));
+        settle().await;
+        drop(guard);
+        clock.advance(Duration::from_secs(10));
+        task.await.unwrap();
+        log.flush();
+
+        let text = crate::log::read_daily_logs(&dir);
+        assert!(
+            text.contains(r#" scheduled_restart_deferred detail="requests in progress for 5s""#),
+            "expected deferred lifecycle line in requests.log, got:\n{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -366,6 +366,7 @@ mod tests {
             events_tx,
             shutdown_tx,
             on_delivery_acked: None,
+            request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
         });
         let implemented: &[(&str, &str)] = &[

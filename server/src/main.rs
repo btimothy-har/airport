@@ -1,6 +1,7 @@
 use airport_server::backup::{
     BackupConfig, backup_database, cleanup_stale_staging_dirs, spawn_backup_loop,
 };
+use airport_server::log::{LogConfig, RequestLog};
 use airport_server::restart::{
     InFlightTracker, RestartConfig, TokioClock, wait_for_scheduled_restart,
 };
@@ -104,6 +105,7 @@ async fn shutdown_signal(
     shutdown_tx: watch::Sender<bool>,
     restart_cfg: Option<RestartConfig>,
     in_flight: InFlightTracker,
+    request_log: RequestLog,
 ) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -121,7 +123,9 @@ async fn shutdown_signal(
 
     let scheduled = async {
         match restart_cfg {
-            Some(cfg) => wait_for_scheduled_restart(&cfg, &in_flight, &TokioClock).await,
+            Some(cfg) => {
+                wait_for_scheduled_restart(&cfg, &in_flight, &TokioClock, &request_log).await
+            }
             None => std::future::pending().await,
         }
     };
@@ -131,6 +135,7 @@ async fn shutdown_signal(
         _ = terminate => {}
         _ = scheduled => {
             eprintln!("airport-server serve: restarting on schedule");
+            request_log.log_lifecycle("scheduled_restart", Some("restarting on schedule"));
         }
     }
     let _ = shutdown_tx.send_replace(true);
@@ -204,11 +209,20 @@ async fn serve() -> Result<(), String> {
         );
     }
 
+    let request_log = RequestLog::open(&home, LogConfig::from_env());
+    request_log.log_start(actual_addr, store.database_created());
+
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
-    cleanup_stale_staging_dirs(&home);
+    cleanup_stale_staging_dirs(&home, &request_log);
     let backup_cfg = BackupConfig::from_env();
-    let backup_task = spawn_backup_loop(db_path, home.clone(), backup_cfg, shutdown_tx.subscribe());
+    let backup_task = spawn_backup_loop(
+        db_path,
+        home.clone(),
+        backup_cfg,
+        shutdown_tx.subscribe(),
+        request_log.clone(),
+    );
     let in_flight = InFlightTracker::new();
     let restart_cfg = RestartConfig::from_env();
     let app = build_router(AppState {
@@ -216,16 +230,24 @@ async fn serve() -> Result<(), String> {
         events_tx,
         shutdown_tx: shutdown_tx.clone(),
         on_delivery_acked: None,
+        request_log: request_log.clone(),
         in_flight: in_flight.clone(),
     });
 
     let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(shutdown_tx, restart_cfg, in_flight))
+        .with_graceful_shutdown(shutdown_signal(
+            shutdown_tx,
+            restart_cfg,
+            in_flight,
+            request_log.clone(),
+        ))
         .await
         .map_err(|e| format!("serve: {e}"));
     if let Some(handle) = backup_task {
         let _ = handle.await;
     }
+    request_log.log_stop(serve_result.as_ref().err().map(String::as_str));
+    request_log.flush();
     // Remove server.url before home_lock drops at scope end: a successor on the same fixed port
     // writes identical content, so removing after lock release could delete the new server's address.
     remove_server_url_if_matches(&home, &url_file_contents);
