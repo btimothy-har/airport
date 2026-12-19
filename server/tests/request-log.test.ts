@@ -209,15 +209,15 @@ describe("airport-server request log", () => {
 		expect(lines.some((l) => / request method=GET path=\/api\/v1\/does-not-exist status=404 ms=\d+ role=anonymous$/.test(l))).toBe(true);
 	});
 
-	test("logs 500 server error with its internal reason", async () => {
+	test("logs 500 server error with a safe category only and never leaks stored or error text", async () => {
 		const home = mkHome();
 		const { url, proc, auth } = await startServer(home);
 
 		const db = new Database(path.join(home, "airport.db"));
-		db.run("CREATE TRIGGER fail_tickets BEFORE INSERT ON tickets BEGIN SELECT RAISE(ABORT, 'simulated_internal_failure'); END;");
+		db.run("CREATE TRIGGER fail_tickets BEFORE INSERT ON tickets BEGIN SELECT RAISE(ABORT, 'SECRET_STORED_TEXT_999'); END;");
 		db.close();
 
-		const res = await fetch(`${url}/api/v1/tickets`, {
+		const triggerRes = await fetch(`${url}/api/v1/tickets`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
@@ -227,15 +227,26 @@ describe("airport-server request log", () => {
 				body: "Trigger 500",
 			}),
 		});
-		expect(res.status).toBe(500);
+		expect(triggerRes.status).toBe(500);
+
+		const db2 = new Database(path.join(home, "airport.db"));
+		db2.run("DROP TABLE tickets;");
+		db2.close();
+
+		const missingTableRes = await fetch(`${url}/api/v1/tickets`, { headers: auth });
+		expect(missingTableRes.status).toBe(500);
 
 		await stopServer(proc);
 		const lines = readLogLines(home);
 		expect(
-			lines.some((l) =>
-				/ request method=POST path=\/api\/v1\/tickets status=500 ms=\d+ role=human reason="simulated_internal_failure"$/.test(l),
-			),
+			lines.some((l) => / request method=POST path=\/api\/v1\/tickets status=500 ms=\d+ role=human reason="internal_error"$/.test(l)),
 		).toBe(true);
+		expect(
+			lines.some((l) => / request method=GET path=\/api\/v1\/tickets status=500 ms=\d+ role=human reason="sqlite_error"$/.test(l)),
+		).toBe(true);
+		const joined = lines.join("\n");
+		expect(joined).not.toContain("SECRET_STORED_TEXT_999");
+		expect(joined).not.toContain("no such table");
 	});
 
 	test("logs SSE stream once on open and once on close (not per event), and logs refused SSE as request", async () => {

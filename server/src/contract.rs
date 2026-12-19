@@ -22,8 +22,8 @@ pub struct ErrorResponse {
     pub message: String,
 }
 
-/// Builds a JSON error response. For 5xx statuses, `msg` is also written to `<home>/requests.log`
-/// as `reason="..."` and must never include tokens, secrets, request bodies, or user/agent free text.
+/// Builds a JSON error response. For 5xx statuses, a safe static error category (never the raw
+/// error text) is attached for `<home>/requests.log`.
 pub fn api_error(
     status: StatusCode,
     code: &str,
@@ -39,7 +39,10 @@ pub fn api_error(
     )
         .into_response();
     if status.is_server_error() {
-        resp.extensions_mut().insert(ServerErrorReason(message));
+        resp.extensions_mut()
+            .insert(ServerErrorReason(crate::log::classify_server_error(
+                status, &message,
+            )));
     }
     resp
 }

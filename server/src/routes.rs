@@ -75,10 +75,7 @@ async fn log_requests(State(state): State<AppState>, mut req: Request, next: Nex
 
     if resp.extensions().get::<SseLogged>().is_none() {
         let status = resp.status();
-        let reason = resp
-            .extensions()
-            .get::<ServerErrorReason>()
-            .map(|r| r.0.as_str());
+        let reason = resp.extensions().get::<ServerErrorReason>().map(|r| r.0);
         state.request_log.log_request(
             &method,
             &path,
@@ -376,9 +373,10 @@ async fn stream_events(
                         let latest = match store.latest_event_id() {
                             Ok(id) => id,
                             Err(e) => {
-                                _close_guard
-                                    .log
-                                    .log_job_error("sse_fanout", &format!("{e:?}"));
+                                _close_guard.log.log_job_error(
+                                    "sse_fanout",
+                                    crate::log::classify_store_error(&e),
+                                );
                                 last_sent_id
                             }
                         };
