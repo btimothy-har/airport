@@ -1,7 +1,10 @@
-use super::{CopyContext, RandomUuid, Repo, UuidGen, make_full_copy};
+use super::{
+    CopyContext, PlaceSettings, RandomUuid, Repo, ServerCopyOptions, UuidGen, WorkingCopy,
+    make_copy, make_full_copy,
+};
 use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::test_env::env_of;
-use crate::{AirportError, Clock, Env, copies::WorkingCopy};
+use crate::{AirportError, Clock, Env};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,7 +65,6 @@ impl<F: Fn(&str, &[&str], &RunOptions<'_>) -> Option<CommandOutput> + Send + Syn
             hook,
         }
     }
-    #[allow(dead_code)]
     pub(super) fn git_calls(&self) -> Vec<Vec<String>> {
         let g = self.calls.lock().unwrap();
         g.iter()
@@ -165,14 +167,10 @@ pub(super) fn commit_file(dir: &Path, rel: &str, text: &str) -> String {
 pub(super) struct Scratch {
     pub(super) root: PathBuf,
     pub(super) home: PathBuf,
-    #[allow(dead_code)]
     pub(super) origin: PathBuf,
     pub(super) peer: PathBuf,
     pub(super) main_dir: PathBuf,
-    #[allow(dead_code)]
     pub(super) wt_root: PathBuf,
-    #[allow(dead_code)]
-    pub(super) tip: String,
 }
 
 impl Drop for Scratch {
@@ -182,7 +180,15 @@ impl Drop for Scratch {
 }
 
 impl Scratch {
-    pub(super) fn new(tag: &str, sparse: bool) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
+        Self::build(tag, false)
+    }
+
+    pub(super) fn new_sparse(tag: &str) -> Self {
+        Self::build(tag, true)
+    }
+
+    fn build(tag: &str, sparse: bool) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -220,7 +226,6 @@ impl Scratch {
         run_git(&peer, &["add", "-A"]);
         run_git(&peer, &["commit", "-q", "-m", "initial"]);
         run_git(&peer, &["push", "-q", "origin", "main"]);
-        let tip = run_git(&peer, &["rev-parse", "HEAD"]);
         if sparse {
             run_git(&root, &["clone", "-q", "--no-checkout", o, m]);
             run_git(&main_dir, &["sparse-checkout", "init", "--cone"]);
@@ -245,7 +250,6 @@ impl Scratch {
             peer,
             main_dir,
             wt_root,
-            tip,
         }
     }
 
@@ -285,4 +289,38 @@ impl Scratch {
             tower,
         )
     }
+}
+
+pub(super) fn place_of(
+    s: &Scratch,
+    wt: Option<&Path>,
+    extra: &[&str],
+    setup: Option<&str>,
+) -> PlaceSettings {
+    PlaceSettings {
+        folder: s.main_dir.to_string_lossy().into(),
+        worktree_folder: wt.map(|p| p.to_string_lossy().into()),
+        extra_paths: extra.iter().map(|p| (*p).into()).collect(),
+        setup_command: setup.map(String::from),
+        updated_at: 1,
+    }
+}
+
+pub(super) fn make_with(
+    s: &Scratch,
+    runner: &dyn CommandRunner,
+    flight: &str,
+    tower: &Path,
+    place: Option<&PlaceSettings>,
+) -> Result<WorkingCopy, AirportError> {
+    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+    make_copy(
+        &s.ctx(runner, &env, &clock, &RandomUuid),
+        &s.repo("alpha"),
+        flight,
+        ServerCopyOptions {
+            tower_dir: tower,
+            place,
+        },
+    )
 }
