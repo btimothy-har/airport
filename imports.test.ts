@@ -32,7 +32,7 @@ describe("import boundaries", () => {
 
 	test("every test sits in its area's tests folder, mirroring a folder of that area", () => {
 		const orphans: string[] = [];
-		for (const area of ["core", "program", "omp-session", "herdr-views", "prompts", "extras", "server", "client"]) {
+		for (const area of ["core", "program", "omp-session", "herdr-views", "prompts", "extras", "server", "client", "cli"]) {
 			const tests = path.join(ROOT, area, "tests");
 			for (const entry of fs.readdirSync(tests, { recursive: true, withFileTypes: true })) {
 				if (!entry.isFile() || !entry.name.endsWith(".test.ts")) continue;
