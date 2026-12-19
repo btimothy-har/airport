@@ -44,8 +44,8 @@ impl InteractiveRunner for FakeSh {
     }
 }
 
-struct World(PathBuf);
-impl World {
+struct Scratch(PathBuf);
+impl Scratch {
     fn new(tag: &str, wrapper: bool, ver: Option<&str>) -> Self {
         let n = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -82,7 +82,7 @@ impl World {
             .message
     }
 }
-impl Drop for World {
+impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -92,12 +92,12 @@ impl Drop for World {
 fn refuses_in_order_before_fetching_anything() {
     let (f, i) = (FakeNet::new(vec![]), FakeSh(0, RefCell::new(Vec::new())));
     assert_eq!(
-        World::new("nw", false, None).err(Some("main"), true, &f, &i),
+        Scratch::new("nw", false, None).err(Some("main"), true, &f, &i),
         "airport upgrade: run it from an installed airport: <herdr home>/airport/airport upgrade"
     );
     for v in [None, Some(""), Some("\n")] {
         assert!(
-            World::new("nv", true, v)
+            Scratch::new("nv", true, v)
                 .err(Some("main"), false, &f, &i)
                 .contains("this install has no version")
         );
@@ -107,12 +107,12 @@ fn refuses_in_order_before_fetching_anything() {
         ("dev\n", "dev (unknown)"),
     ] {
         assert!(
-            World::new("dv", true, Some(v))
+            Scratch::new("dv", true, Some(v))
                 .err(Some("main"), false, &f, &i)
                 .contains(&format!("development install ({shown})"))
         );
     }
-    let w = World::new("bv", true, Some("0.1.0 0123456789abcdef\n"));
+    let w = Scratch::new("bv", true, Some("0.1.0 0123456789abcdef\n"));
     for bad in [
         "main",
         "latest",
@@ -137,7 +137,7 @@ fn refuses_in_order_before_fetching_anything() {
 
 #[test]
 fn handles_release_errors_and_bad_script_version() {
-    let w = World::new("err", true, Some("0.1.0 0123456789abcdef\n"));
+    let w = Scratch::new("err", true, Some("0.1.0 0123456789abcdef\n"));
     let (empty, i) = (FakeNet::new(vec![]), FakeSh(0, RefCell::new(Vec::new())));
     assert_eq!(
         w.err(None, false, &empty, &i),
@@ -178,7 +178,7 @@ fn orders_semver_handles_same_force_move_back_herdr_home_and_exit_code() {
         ("0.2.0-rc.1", "0.2.0", true),
         ("0.99.99", "1.0.0", true),
     ] {
-        let w = World::new("ord", true, Some(&format!("{inst} 0123456789abcdef\n")));
+        let w = Scratch::new("ord", true, Some(&format!("{inst} 0123456789abcdef\n")));
         let body = format!("#!/bin/sh\nversion={newest}\n");
         let (f, i) = (
             FakeNet::new(vec![(LATEST, 200, &body)]),
@@ -188,7 +188,7 @@ fn orders_semver_handles_same_force_move_back_herdr_home_and_exit_code() {
         assert_eq!(i.1.borrow().len(), usize::from(moves));
     }
 
-    let w = World::new("flow", true, Some("0.2.0 0123456789abcdef\n"));
+    let w = Scratch::new("flow", true, Some("0.2.0 0123456789abcdef\n"));
     let u010 = format!("{RELEASES}/download/airport-v0.1.0/install.sh");
     let u020 = format!("{RELEASES}/download/airport-v0.2.0/install.sh");
     let f = FakeNet::new(vec![
@@ -213,7 +213,7 @@ fn orders_semver_handles_same_force_move_back_herdr_home_and_exit_code() {
             vec!["Moving the airport back from 0.2.0 (0123456) to 0.1.0.".into()]
         )
     );
-    let newer = World::new("newer", true, Some("0.3.0 0123456789abcdef\n"));
+    let newer = Scratch::new("newer", true, Some("0.3.0 0123456789abcdef\n"));
     for force in [false, true] {
         let ic = FakeSh(0, RefCell::new(Vec::new()));
         let (r, out) = newer.call(None, force, &empty, &f, &ic);
@@ -229,7 +229,7 @@ fn orders_semver_handles_same_force_move_back_herdr_home_and_exit_code() {
         (Some("dev 0123456789abcdef\n"), "dev (0123456)"),
         (None, "none (no version file)"),
     ] {
-        let dw = World::new("fd", true, v);
+        let dw = Scratch::new("fd", true, v);
         let out = dw
             .call(None, true, &empty, &f, &FakeSh(0, RefCell::new(Vec::new())))
             .1;
