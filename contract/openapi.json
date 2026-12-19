@@ -5875,6 +5875,12 @@
               "op"
             ],
             "properties": {
+              "answers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlanFindingAnswer"
+                }
+              },
               "commits": {
                 "type": "array",
                 "items": {
@@ -6318,6 +6324,16 @@
           "evidence"
         ],
         "properties": {
+          "answer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanFindingAnswer"
+              }
+            ]
+          },
           "evidence": {
             "type": "string"
           },
@@ -6328,6 +6344,31 @@
             "type": "string"
           }
         }
+      },
+      "PlanFindingAnswer": {
+        "type": "object",
+        "required": [
+          "disposition"
+        ],
+        "properties": {
+          "disposition": {
+            "$ref": "#/components/schemas/PlanFindingDisposition"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000
+          }
+        }
+      },
+      "PlanFindingDisposition": {
+        "type": "string",
+        "enum": [
+          "fixed",
+          "declined"
+        ]
       },
       "PlanHold": {
         "type": "object",

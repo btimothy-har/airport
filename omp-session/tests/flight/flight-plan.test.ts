@@ -242,13 +242,13 @@ describe("a flight plan, end to end", () => {
 				flightplan({ op: "end", id: "design", result: "Designed the export." }),
 				dispatch("design#1"),
 				{ until: "The checker failed design (failed check 1)" },
-				flightplan({ op: "end", id: "design", result: "Named the files the check missed." }),
+				flightplan({ op: "end", id: "design", result: "Named the files the check missed.", answers: [{ disposition: "fixed" }] }),
 				dispatch("design#2"),
 				{ until: "The plan is held" },
 				async () => {
 					held.reached.resolve();
 					await held.release.promise;
-					return flightplan({ op: "end", id: "design", result: "Kept to the design, as the controller said." });
+					return flightplan({ op: "end", id: "design", result: "Kept to the design, as the controller said.", answers: [{ disposition: "fixed" }] });
 				},
 				dispatch("design#3"),
 				{ until: "The checker passed design" },
