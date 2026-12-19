@@ -210,7 +210,7 @@ export async function ensureController(
 			if (tower && !restore && !found) return "kept";
 			const placeKey = tower ? serverPlaceKey(tower) : folderPlaceKey(space.folder);
 			await checkFolderAvailable(ctx, store, placeKey, space.id, claimCtx, earlier);
-			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
+			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal, store.mode === "server")), spaceFolder: space.folder, flights: [] };
 			const claimed = await claimBeforeOpen(store, p, base, claimCtx);
 			if (!found) {
 				let takenFrom: string | undefined;

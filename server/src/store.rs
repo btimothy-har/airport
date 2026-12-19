@@ -100,6 +100,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::tickets::TICKET_UPDATE_KIND_DDL],
         migrate: Some(crate::tickets::backfill_ticket_update_kinds),
     },
+    SchemaStep {
+        name: "place_settings",
+        ddl: &[crate::places::PLACES_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]

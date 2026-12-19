@@ -7,6 +7,7 @@ export type TowerListResponse = components["schemas"]["TowerListResponse"];
 export type CreateTowerRequest = components["schemas"]["CreateTowerRequest"];
 export type UpdateTowerRequest = components["schemas"]["UpdateTowerRequest"];
 export type PlaceRef = components["schemas"]["PlaceRef"];
+export type WorkingCopyKind = components["schemas"]["WorkingCopyKind"];
 export type WorkingCopyRecord = components["schemas"]["WorkingCopyRecord"];
 export type FlightEffort = components["schemas"]["FlightEffort"];
 export type FlightCondition = components["schemas"]["FlightCondition"];

@@ -16,6 +16,7 @@ import { refuseAsAgent, refuseChangeInAgentShell, refuseFromFlight, refuseInAgen
 import { type Args, runOp } from "../flights/ops.ts";
 import { listTickets, showScratchpad, showTicket } from "../flights/ticket-views.ts";
 import { park } from "../tower/park.ts";
+import { runPlace } from "../places.ts";
 import { type Run, spaceOf, spawnRun } from "../../core/host/run.ts";
 import { PlanError } from "../../core/store/plan-store.ts";
 import { AirportError, airportHome, type NewFlight } from "../../core/store/store.ts";
@@ -174,6 +175,8 @@ export async function main(
 				throw new AirportError("tower needs release [<folder>]");
 			}
 			io.out(await releaseFolderByHand(ctx, io.cwd, argv[2]));
+		} else if (command === "place") {
+			io.out(await runPlace(ctx, io.cwd, argv.slice(1)));
 		} else if (command === "version") {
 			io.out(buildText(readBuild(io.install)));
 		} else if (command === "tickets") {
@@ -246,7 +249,7 @@ export async function main(
 			}
 			io.out(await runOp(command, args, ctx));
 		} else {
-			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version");
+			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version");
 			return 1;
 		}
 		return 0;

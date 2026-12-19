@@ -122,6 +122,34 @@ describe("PlanView", () => {
 		expect(mounted.done()).toBe(0);
 	});
 
+	test("answered findings show their fixed and declined answers in the findings panel", () => {
+		const answered = play(
+			PLAN,
+			[1, START],
+			[2, END],
+			[
+				3,
+				{
+					do: "verdict",
+					id: "parser",
+					n: 1,
+					verdict: "fail",
+					explanation: "two issues",
+					findings: [
+						{ priority: "P1", title: "bug", evidence: "a:1" },
+						{ priority: "P2", title: "style", evidence: "a:2" },
+					],
+					corrections: [],
+					checker: "c1",
+				},
+			],
+			[4, { do: "end", id: "parser", result: "fixed", commits: ["abc123"], answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "out of scope" }] }],
+		);
+		const findings = mount(answered).press(DOWN, TAB, DOWN, DOWN, ENTER);
+		expect(findings).toContain("answer: fixed");
+		expect(findings).toContain("answer: declined — out of scope");
+	});
+
 	test("a narrow screen shows one pane at a time: the tree, and the panel after Tab", () => {
 		const mounted = mount(FAILED, NARROW);
 		expect(mounted.show()).not.toContain("Objectives");

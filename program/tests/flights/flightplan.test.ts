@@ -59,7 +59,7 @@ const flown = (f: Fixture, t: Tickets, fails: 1 | 2): void => {
 	act(f, t, { do: "end", id: "parse", result: "built", commits: ["abc123"] });
 	act(f, t, fail(1, "gaps", [{ priority: "P1", title: "no test", evidence: "nothing covers tabs" }]), "checker");
 	if (fails === 1) return;
-	act(f, t, { do: "end", id: "parse", result: "built again", commits: ["abc123"] });
+	act(f, t, { do: "end", id: "parse", result: "built again", commits: ["abc123"], answers: [{ disposition: "fixed" }] });
 	act(f, t, fail(2, "gaps again"), "checker");
 };
 const plan = (t: Tickets): Plan => t.plans.current(OMP)!;
@@ -90,7 +90,7 @@ test("show prints the plan: objectives, each step's state and goal, the dropped 
 			`- "it parses"`,
 			"checks of build:parse:",
 			`- check 1: fail "gaps"`,
-			`  - P1 "no test": "nothing covers tabs"`,
+			`  - P1 "no test": "nothing covers tabs" [fixed]`,
 			`- check 2: fail "gaps again"`,
 			"hold 1: step parse failed 2 checks; continued 0 times",
 			HELD_ONCE,
@@ -235,4 +235,35 @@ test("a plan document that cannot be read is an error naming the plan, for show 
 		db.run("UPDATE flight_plans SET doc = 'x'");
 		db.close();
 		for (const run of [runOp("flightplan", { flight: "a", plan: { op: "show" } }, f.ctx), answer(f, "continue", 1, "go")]) expect(await refusal(run)).toContain("cannot be read");
+	}));
+
+test("approving a drop that completes the plan lists declined findings in the delivery to the pilot", () =>
+	inTower(async (f, t) => {
+		const filed = t.plans.file(
+			OMP,
+			{
+				objectives: ["Ship the parser"],
+				tickets: [],
+				base: "main",
+				steps: [
+					{ id: "parse", kind: "build", goal: "Build it", criteria: ["it parses"] },
+					{ id: "r1", kind: "review", goal: "First review", criteria: [] },
+					{ id: "r2", kind: "review", goal: "Final review", criteria: [] },
+				],
+			},
+			f.ctx.now(),
+		);
+		if ("why" in filed) throw new Error(filed.why);
+		act(f, t, { do: "start", id: "parse" });
+		act(f, t, { do: "end", id: "parse", result: "built", commits: ["abc123"] });
+		act(f, t, fail(1, "gaps", [{ priority: "P1", title: "no test", evidence: "missing" }]), "checker");
+		act(f, t, { do: "end", id: "parse", result: "declined", commits: ["abc123"], answers: [{ disposition: "declined", reason: "covered elsewhere" }] });
+		act(f, t, { do: "verdict", id: "parse", n: 2, verdict: "pass", explanation: "ok", findings: [], corrections: [], checker: "c2" }, "checker");
+		act(f, t, { do: "start", id: "r1" });
+		act(f, t, { do: "end", id: "r1", result: "reviewed", commits: [] });
+		act(f, t, { do: "start", id: "r2" });
+		act(f, t, { do: "drop", id: "r2", reason: "covered in r1" });
+		expect(await answer(f, "approve", 1, "agreed")).toBe("answered");
+		expect(plan(t).state).toBe("complete");
+		expect(deliveryRows(f)[0].text).toContain("Declined findings (include in your done report):\n- parse#1 P1 no test — covered elsewhere");
 	}));
