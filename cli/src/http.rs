@@ -18,7 +18,7 @@ pub const MAX_RETRY_DELAY: Duration = Duration::from_millis(250);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RECV_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn trimmed_env(env: &dyn Env, key: &str) -> Option<String> {
+pub(crate) fn trimmed_env(env: &dyn Env, key: &str) -> Option<String> {
     env.get(key)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())

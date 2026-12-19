@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
 
+const isMac = process.platform === "darwin";
 const tempDirs: string[] = [];
 
 afterEach(async () => {
@@ -43,17 +44,14 @@ function makeAgentSandbox(label = "com.example.airport.spec") {
 		AIRPORT_SERVER_AGENT_LAUNCHCTL: launchctl,
 		...extra,
 	});
-	return { root, label, agentDir, serverHome, loadedFile, logFile, launchctl, plistPath, env };
+	return { root, label, agentDir, serverHome, loadedFile, logFile, plistPath, env };
 }
 
 describeCli("airport server-agent", target => {
 	test("refuses missing, unknown, and extra arguments", async () => {
 		const f = await createCliFixture();
 		for (const args of [["server-agent"], ["server-agent", "reload"], ["server-agent", "on", "extra"]]) {
-			const res = await f.run(target, args);
-			expect(res.code).toBe(1);
-			expect(res.stdout).toBe("");
-			expect(res.stderr).toBe("server-agent needs on | off | restart | status\n");
+			expect(await f.run(target, args)).toEqual({ code: 1, stdout: "", stderr: "server-agent needs on | off | restart | status\n" });
 		}
 	});
 
@@ -62,37 +60,42 @@ describeCli("airport server-agent", target => {
 		const box = makeAgentSandbox();
 		for (const role of ["controller", "flight"]) {
 			for (const action of ["on", "off", "restart"]) {
-				const res = await f.run(target, ["server-agent", action], { env: box.env({ AIRPORT_ROLE: role }) });
-				expect(res.code).toBe(1);
-				expect(res.stdout).toBe("");
-				expect(res.stderr).toBe("airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session\n");
+				expect(await f.run(target, ["server-agent", action], { env: box.env({ AIRPORT_ROLE: role }) })).toEqual({
+					code: 1, stdout: "", stderr: "airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session\n",
+				});
 			}
 			const st = await f.run(target, ["server-agent", "status"], { env: box.env({ AIRPORT_ROLE: role }) });
-			expect(st.code).toBe(0);
-			expect(st.stderr).toBe("");
-			expect(st.stdout).toContain(`label: ${box.label}\n`);
+			if (isMac) {
+				expect([st.code, st.stderr]).toEqual([0, ""]);
+				expect(st.stdout).toContain(`label: ${box.label}\n`);
+			} else {
+				expect(st).toEqual({ code: 1, stdout: "", stderr: "airport server-agent: only supported on macOS\n" });
+			}
 		}
 	});
 
-	test("refuses partial override sets and invalid labels before running launchctl", async () => {
+	test.skipIf(isMac)("refuses every action off macOS before running launchctl", async () => {
 		const f = await createCliFixture();
 		const box = makeAgentSandbox();
-
-		const partial = await f.run(target, ["server-agent", "status"], {
-			env: { AIRPORT_SERVER_AGENT_LABEL: "com.example.partial" },
-		});
-		expect(partial.code).toBe(1);
-		expect(partial.stderr).toBe("airport server-agent: AIRPORT_SERVER_AGENT_LABEL, AIRPORT_SERVER_AGENT_DIR, and AIRPORT_SERVER_AGENT_LAUNCHCTL must all be set together\n");
-
-		const badLabel = await f.run(target, ["server-agent", "status"], {
-			env: box.env({ AIRPORT_SERVER_AGENT_LABEL: "../evil" }),
-		});
-		expect(badLabel.code).toBe(1);
-		expect(badLabel.stderr).toBe("airport server-agent: invalid label ../evil: use letters, digits, dots, underscores or hyphens starting with a letter or digit\n");
+		for (const action of ["on", "off", "restart", "status"]) {
+			expect(await f.run(target, ["server-agent", action], { env: box.env() })).toEqual({ code: 1, stdout: "", stderr: "airport server-agent: only supported on macOS\n" });
+		}
 		expect(fs.existsSync(box.logFile)).toBe(false);
 	});
 
-	test("status, restart, and off match launchd lifecycle", async () => {
+	test.skipIf(!isMac)("refuses partial override sets and invalid labels before running launchctl", async () => {
+		const f = await createCliFixture();
+		const box = makeAgentSandbox();
+		expect(await f.run(target, ["server-agent", "status"], { env: { AIRPORT_SERVER_AGENT_LABEL: "com.example.partial" } })).toEqual({
+			code: 1, stdout: "", stderr: "airport server-agent: AIRPORT_SERVER_AGENT_LABEL, AIRPORT_SERVER_AGENT_DIR, and AIRPORT_SERVER_AGENT_LAUNCHCTL must all be set together\n",
+		});
+		expect(await f.run(target, ["server-agent", "status"], { env: box.env({ AIRPORT_SERVER_AGENT_LABEL: "../evil" }) })).toEqual({
+			code: 1, stdout: "", stderr: "airport server-agent: invalid label ../evil: use letters, digits, dots, underscores or hyphens starting with a letter or digit\n",
+		});
+		expect(fs.existsSync(box.logFile)).toBe(false);
+	});
+
+	test.skipIf(!isMac)("status, restart, and off match launchd lifecycle", async () => {
 		const f = await createCliFixture();
 		const box = makeAgentSandbox();
 
@@ -103,32 +106,27 @@ describeCli("airport server-agent", target => {
 		expect(absentLines.slice(0, 3)).toEqual([`label: ${box.label}`, `plist: absent (${box.plistPath})`, "agent: not loaded"]);
 		expect(absentLines[3]).toStartWith("server: not installed (");
 
-		const notLoaded = await f.run(target, ["server-agent", "restart"], { env: box.env() });
-		expect(notLoaded.code).toBe(1);
-		expect(notLoaded.stderr).toBe(`airport server-agent: ${box.label} is not loaded: run \`airport server-agent on\` to start it\n`);
+		expect(await f.run(target, ["server-agent", "restart"], { env: box.env() })).toEqual({
+			code: 1, stdout: "", stderr: `airport server-agent: ${box.label} is not loaded: run \`airport server-agent on\` to start it\n`,
+		});
 
 		fs.mkdirSync(box.agentDir, { recursive: true });
 		fs.writeFileSync(box.plistPath, "<plist/>");
 		fs.writeFileSync(box.loadedFile, "");
 
 		const loaded = await f.run(target, ["server-agent", "status"], { env: box.env() });
-		expect(loaded.code).toBe(0);
+		expect([loaded.code, loaded.stderr]).toEqual([0, ""]);
 		expect(loaded.stdout).toContain(`plist: installed (${box.plistPath})\nagent: loaded\n`);
-
-		const restarted = await f.run(target, ["server-agent", "restart"], { env: box.env() });
-		expect(restarted.code).toBe(0);
-		expect(restarted.stdout).toBe(`Server agent restarted: ${box.label}.\n`);
-
-		const failedOff = await f.run(target, ["server-agent", "off"], {
-			env: box.env({ STUB_BOOTOUT_CODE: "1", STUB_BOOTOUT_ERR: "permission denied" }),
+		expect(await f.run(target, ["server-agent", "restart"], { env: box.env() })).toEqual({
+			code: 0, stdout: `Server agent restarted: ${box.label}.\n`, stderr: "",
 		});
-		expect(failedOff.code).toBe(1);
-		expect(failedOff.stderr).toBe("airport server-agent: launchctl bootout failed: permission denied\n");
+		expect(await f.run(target, ["server-agent", "off"], { env: box.env({ STUB_BOOTOUT_CODE: "1", STUB_BOOTOUT_ERR: "permission denied" }) })).toEqual({
+			code: 1, stdout: "", stderr: "airport server-agent: launchctl bootout failed: permission denied\n",
+		});
 		expect(fs.existsSync(box.plistPath)).toBe(true);
-
-		const off = await f.run(target, ["server-agent", "off"], { env: box.env() });
-		expect(off.code).toBe(0);
-		expect(off.stdout).toBe(`Server agent off: ${box.label}.\n`);
+		expect(await f.run(target, ["server-agent", "off"], { env: box.env() })).toEqual({
+			code: 0, stdout: `Server agent off: ${box.label}.\n`, stderr: "",
+		});
 		expect(fs.existsSync(box.plistPath)).toBe(false);
 	});
 });

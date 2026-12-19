@@ -1,5 +1,9 @@
+//! Per-user macOS launchd service management for `airport-server`, matching
+//! `program/install/server-agent.ts`. Keep user-facing messages in sync with it.
+
 use crate::http::{
     BaseUrl, HttpClient, RetryPolicy, SERVER_URL_FILE_ENV, Transport, UreqTransport,
+    trimmed_env as trimmed,
 };
 use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
@@ -63,12 +67,6 @@ fn fail(msg: impl std::fmt::Display) -> AirportError {
 
 fn io_fail(verb: &str, path: &Path, err: io::Error) -> AirportError {
     fail(format!("could not {verb} {}: {err}", path.display()))
-}
-
-fn trimmed(env: &dyn Env, key: &str) -> Option<String> {
-    env.get(key)
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
 }
 
 fn is_valid_label(label: &str) -> bool {
@@ -145,11 +143,7 @@ fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
     } else if let Some(xdg) = trimmed(env, "XDG_STATE_HOME") {
         PathBuf::from(xdg).join("airport-server")
     } else {
-        env.get("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| user_home.to_path_buf())
-            .join(".local/state/airport-server")
+        user_home.join(".local/state/airport-server")
     };
     resolve_path(cwd, &base)
 }
@@ -300,17 +294,14 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
                 );
                 if st.code == 0 {
                     let url = st.stdout.trim();
-                    let retry = RetryPolicy {
-                        window: Duration::ZERO,
-                        ..RetryPolicy::default()
-                    };
                     let client = HttpClient::with_parts(
                         ctx.transport,
                         ctx.clock,
                         BaseUrl::Static(url.into()),
                         None,
-                        retry,
+                        RetryPolicy::default(),
                     );
+                    // Health probe is best-effort: keep `up (<url>)` on any error.
                     let commit = client
                         .request_json::<HealthResponse>("GET", "/api/v1/health", false)
                         .ok()
