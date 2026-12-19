@@ -2,6 +2,7 @@
 
 use crate::auth::{airport_home, user_home};
 use crate::copies::real;
+use crate::flight_state::tower_label;
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::ops::TowerContext;
 use crate::text::scrub;
@@ -264,19 +265,6 @@ struct Entry {
     title: Option<String>,
 }
 
-fn tower_label(t: &Tower) -> &str {
-    let base = || {
-        Path::new(&t.place_path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&t.place_path)
-    };
-    t.label
-        .as_deref()
-        .or(t.repo_label.as_deref())
-        .unwrap_or_else(base)
-}
-
 fn entry_lines(e: &Entry, title: Option<&str>, holds: &[i64]) -> Vec<String> {
     let mut place = vec![format!("workspace {}", e.space)];
     if let Some(t) = &e.terminal {
@@ -352,7 +340,7 @@ pub fn run_sessions(
 
     let mut entries = Vec::new();
     for (listed, flights, rows) in places {
-        let label_title = title_of(tower_label(&listed));
+        let label_title = title_of(tower_label(&listed).unwrap_or(&listed.place_path));
         for (id, file) in controller_files(&home.join("spaces").join(&listed.id).join("sessions"))?
         {
             let times = times_of(&file)?;
@@ -424,7 +412,7 @@ pub fn run_sessions(
 
     let head = format!(
         "Earlier sessions of the {} tower's folder, newest first {SESSIONS_MARK}:",
-        scrub(tower_label(&ctx.tower))
+        scrub(tower_label(&ctx.tower).unwrap_or(&ctx.tower.place_path))
     );
     let mut out = vec![head];
     for e in shown {

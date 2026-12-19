@@ -116,3 +116,19 @@ fn first_line_file_title_and_code_point_cap() {
     assert_eq!(first_line(&dir.join("missing.jsonl")).unwrap(), None);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn session_files_skips_control_char_folders_and_matches_whole_omp_names() {
+    let dir = temp_dir("files");
+    let (ok, bad) = (dir.join("--work--"), dir.join("bad\x1bdir"));
+    fs::create_dir_all(&ok).unwrap();
+    fs::create_dir_all(&bad).unwrap();
+    let good = ok.join("2026-11-20T01-02-03-456Z_o1.jsonl");
+    fs::write(&good, "{}\n").unwrap();
+    fs::write(ok.join("not-a-session_o2.jsonl"), "{}\n").unwrap();
+    fs::write(bad.join("2026-11-20T01-02-03-456Z_o3.jsonl"), "{}\n").unwrap();
+    let found = session_files(&dir, &["o1", "o2", "o3"]);
+    assert_eq!(found.get("o1"), Some(&good));
+    assert!(!found.contains_key("o2") && !found.contains_key("o3"));
+    let _ = fs::remove_dir_all(&dir);
+}
