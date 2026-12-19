@@ -179,7 +179,6 @@ async fn serve() -> Result<(), String> {
             home.display()
         );
     }
-    let _ = std::io::Write::flush(&mut std::io::stdout());
 
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);

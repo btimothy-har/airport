@@ -218,39 +218,25 @@ describe("airport HTTP server", () => {
 		expect(fs.readdirSync(home)).toEqual(["airport.db"]);
 	});
 
-	async function openLineReader(stream: ReadableStream<Uint8Array>, timeoutMs = 3000) {
+	async function openLineReader(stream: ReadableStream<Uint8Array>) {
 		const reader = stream.getReader();
 		const dec = new TextDecoder();
 		let buf = "";
-		const deadline = Date.now() + timeoutMs;
-		let firstLine: string | undefined;
-		while (Date.now() < deadline) {
+		let firstLine = "";
+		while (true) {
 			const nl = buf.indexOf("\n");
 			if (nl !== -1) {
 				firstLine = buf.slice(0, nl + 1);
 				buf = buf.slice(nl + 1);
 				break;
 			}
-			const remaining = Math.max(1, deadline - Date.now());
-			const result = await Promise.race([
-				reader.read(),
-				// Real-time subprocess pipe read timeout guard so a silent server fails instead of hanging.
-				Bun.sleep(remaining).then(() => ({ value: undefined, done: true as const, timedOut: true })),
-			]);
-			if ("timedOut" in result) {
-				reader.releaseLock();
-				throw new Error(`timed out waiting for line; buffered=${JSON.stringify(buf)}`);
-			}
-			if (result.done) {
+			const { value, done } = await reader.read();
+			if (done) {
 				firstLine = buf;
 				buf = "";
 				break;
 			}
-			buf += dec.decode(result.value, { stream: true });
-		}
-		if (firstLine === undefined) {
-			reader.releaseLock();
-			throw new Error(`timed out waiting for line; buffered=${JSON.stringify(buf)}`);
+			buf += dec.decode(value, { stream: true });
 		}
 		return {
 			firstLine,

@@ -881,7 +881,8 @@ describe("airport-server migrate CLI", () => {
 		expect(fs.statSync(freshHome).mode & 0o777).toBe(0o700);
 		expect(fs.existsSync(path.join(freshHome, "airport.db"))).toBe(true);
 
-		const { url, humanToken } = await startServed(env, freshHome);
+		const { url, humanToken, startLine } = await startServed(env, freshHome);
+		expect(startLine).toBe(`airport-server serve: opened existing database in ${freshHome}\n`);
 		const towers = await api<TowerListResponse>(url, "/api/v1/towers", "GET", bearer(humanToken));
 		expect(towers.status).toBe(200);
 		expect(towers.body.towers).toMatchObject([{ id: "west", place_key: "/sample/main", label: "West" }]);
