@@ -233,6 +233,7 @@ async fn assign_ticket(
             StatusCode::OK,
             Json(AssignTicketResponse {
                 recorded: false,
+                sent_back: false,
                 ticket: rec.ticket,
                 delivery_id: None,
                 delivery_outcome: None,
@@ -246,6 +247,7 @@ async fn assign_ticket(
             StatusCode::OK,
             Json(AssignTicketResponse {
                 recorded: true,
+                sent_back: rec.sent_back,
                 ticket: rec.ticket,
                 delivery_id: None,
                 delivery_outcome: None,
@@ -327,6 +329,7 @@ async fn assign_ticket(
             StatusCode::OK,
             Json(AssignTicketResponse {
                 recorded: false,
+                sent_back: false,
                 ticket: rolled,
                 delivery_id: Some(deliv_resp.delivery.id),
                 delivery_outcome: deliv_resp.outcome,
@@ -345,6 +348,7 @@ async fn assign_ticket(
         StatusCode::OK,
         Json(AssignTicketResponse {
             recorded: true,
+            sent_back: rec.sent_back,
             ticket: latest_ticket,
             delivery_id: Some(deliv_resp.delivery.id),
             delivery_outcome: deliv_resp.outcome,

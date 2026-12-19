@@ -4,6 +4,7 @@ import type { components, operations } from "./schema.d.ts";
 
 export type Ticket = components["schemas"]["Ticket"];
 export type TicketState = components["schemas"]["TicketState"];
+export type TicketUpdateKind = components["schemas"]["TicketUpdateKind"];
 export type CloseReason = components["schemas"]["CloseReason"];
 export type LabelColour = components["schemas"]["LabelColour"];
 export type TicketLabel = components["schemas"]["TicketLabel"];

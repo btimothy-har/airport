@@ -1,61 +1,11 @@
 use crate::deliveries::WaitOutcome;
+pub use airport_protocol::{
+    CloseReason, LabelColour, LabelName, ListedTicket, Ticket, TicketLabel, TicketListResponse,
+    TicketPlace, TicketPlaceListResponse, TicketRef, TicketState, TicketUnderCount, TicketUpdate,
+    TicketUpdateKind, TicketView, TicketWaitRef,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TicketState {
-    New,
-    Ready,
-    Claimed,
-    Blocked,
-    Done,
-    Closed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CloseReason {
-    Merged,
-    Dropped,
-    Completed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LabelColour {
-    Red,
-    Green,
-    Yellow,
-    Blue,
-    Magenta,
-    Cyan,
-}
-
-/// A ticket label name: 1 to 24 ASCII letters/digits joined by single hyphens.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LabelName(pub String);
-
-impl utoipa::PartialSchema for LabelName {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        utoipa::openapi::ObjectBuilder::new()
-            .schema_type(utoipa::openapi::schema::Type::String)
-            .min_length(Some(1))
-            .max_length(Some(24))
-            .pattern(Some("^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"))
-            .build()
-            .into()
-    }
-}
-
-impl utoipa::ToSchema for LabelName {}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketLabel {
-    pub name: LabelName,
-    pub colour: LabelColour,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LabelInUse {
@@ -72,103 +22,6 @@ pub struct LabelListResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateLabelColourRequest {
     pub colour: LabelColour,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Ticket {
-    pub id: i64,
-    pub place_key: String,
-    pub place_label: String,
-    #[schema(min_length = 1, max_length = 120, pattern = "^[^\\r\\n]+$")]
-    pub title: String,
-    #[schema(min_length = 1, max_length = 8000)]
-    pub body: String,
-    pub state: TicketState,
-    pub rank: Option<i64>,
-    pub filed_by: String,
-    pub holder: Option<String>,
-    pub assigned_to: Option<String>,
-    pub claimed_at: Option<i64>,
-    pub branch: Option<String>,
-    #[schema(max_length = 300)]
-    pub pull: Option<String>,
-    pub closed_as: Option<CloseReason>,
-    pub parent: Option<i64>,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketUpdate {
-    pub id: i64,
-    pub ticket_id: i64,
-    pub state: TicketState,
-    pub author: String,
-    #[schema(max_length = 8000)]
-    pub text: String,
-    pub branch: Option<String>,
-    #[schema(max_length = 300)]
-    pub pull: Option<String>,
-    pub closed_as: Option<CloseReason>,
-    pub at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketRef {
-    pub id: i64,
-    pub state: TicketState,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketWaitRef {
-    pub id: i64,
-    pub state: TicketState,
-    pub title: String,
-    pub closed_as: Option<CloseReason>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketUnderCount {
-    pub all: i64,
-    pub closed: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ListedTicket {
-    pub ticket: Ticket,
-    pub latest_update: Option<TicketUpdate>,
-    pub previous_state: Option<TicketState>,
-    pub done_by: Option<String>,
-    pub under: Option<TicketUnderCount>,
-    pub open_waits_for: Vec<i64>,
-    pub labels: Vec<TicketLabel>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketListResponse {
-    pub tickets: Vec<ListedTicket>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketView {
-    pub ticket: Ticket,
-    pub updates: Vec<TicketUpdate>,
-    pub children: Vec<TicketRef>,
-    pub parent_ref: Option<TicketRef>,
-    pub waits_for: Vec<TicketWaitRef>,
-    pub labels: Vec<TicketLabel>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketPlace {
-    pub key: String,
-    pub label: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TicketPlaceListResponse {
-    pub places: Vec<TicketPlace>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -233,8 +86,6 @@ pub struct TicketMetadataUpdateRequest {
 pub struct AssignTicketRequest {
     pub terminal_key: String,
     #[serde(default)]
-    pub sent_back: Option<bool>,
-    #[serde(default)]
     #[schema(max_length = 2000)]
     pub text: Option<String>,
     #[serde(default)]
@@ -244,6 +95,7 @@ pub struct AssignTicketRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AssignTicketResponse {
     pub recorded: bool,
+    pub sent_back: bool,
     pub ticket: Ticket,
     pub delivery_id: Option<i64>,
     pub delivery_outcome: Option<WaitOutcome>,
