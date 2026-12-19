@@ -77,6 +77,8 @@ describe("program/tower server mode", () => {
 		const sp1Token = path.join(paths(f.state, "sp1").dir, "controller.token");
 		const ctrl1 = createClient({ baseUrl: srv.url, tokenFile: sp1Token });
 		await ctrl1.scratchpad.create("sp1", { text: "keep this note across workspace ids", standing_rule: false });
+		fs.mkdirSync(paths(f.state, "sp1").ompSessions, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp1").ompSessions, "session.jsonl"), "{}\n");
 
 		// Simulate sp1 gone (close its tabs so its controller terminal ends) and sp2 opened for the same repo; first make tab.new fail to prove no half-created sp2 tower is left on the server.
 		for (const tab of [...f.world.spaces[0].tabs]) f.world.closeTab(tab.id);
@@ -203,7 +205,7 @@ describe("program/tower server mode", () => {
 		).toThrow("AIRPORT_SERVER_HOME");
 	});
 
-	test("take-up stays retriable while taken-from exists, checks earlier scratchpad without minting an earlier controller token, and clears taken-from on final 403 or 409 refusal", async () => {
+	test("take-up stays retriable while taken-from exists, folder-shared scratchpad works without minting an earlier controller token, and clears taken-from on final 403 or 409 refusal", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const ctx = serverCtx(f.ctx, srv);
@@ -224,7 +226,7 @@ describe("program/tower server mode", () => {
 		const oldMinted = await admin.http.mintToken({ role: "controller", tower_id: "sp-old", flight_id: null, terminal_key: "controller:sp-old" });
 		await createClient({ baseUrl: srv.url, tokenFile: oldMinted.token_file }).scratchpad.create("sp-old", { text: "Carry this note forward", standing_rule: false });
 
-		// Open a new workspace on the same folder: giveTower takes up sp-old without leaving sp-old/controller.token on disk.
+		// Open a new workspace on the same folder: sp-new sees sp-old's scratchpad via folder ownership without minting sp-old/controller.token.
 		showSpace(f, "sp-new", f.repo);
 		await giveTower(ctx, false);
 		expect(fs.existsSync(path.join(paths(f.state, "sp-old").dir, "controller.token"))).toBe(false);
@@ -296,6 +298,64 @@ describe("program/tower server mode", () => {
 		expect(refused409.errors.length).toBe(1);
 		expect(fs.existsSync(conflictMarker)).toBe(false);
 		expect((await tick(ctx4, false)).errors).toEqual([]);
+	});
+	test("takeUpEarlier in server mode picks an older tower holding a conversation over a newer empty tower even when the folder has scratchpad entries", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+
+		await admin.agents.createTower({
+			id: "sp-older",
+			place_key: f.repo,
+			place_path: f.repo,
+			repo_label: "alpha",
+			controller_terminal_key: "controller:sp-older",
+		});
+		await admin.agents.updateTower("sp-older", {
+			label: "alpha",
+			folder: f.repo,
+			space_folder: f.repo,
+			controller: { terminal: "t-older", tab: "tab-older", since: 100, launched: 100 },
+		});
+		fs.mkdirSync(paths(f.state, "sp-older").ompSessions, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp-older").ompSessions, "conv.jsonl"), "older-session\n");
+
+		await admin.agents.createTower({
+			id: "sp-newer-empty",
+			place_key: f.repo,
+			place_path: f.repo,
+			repo_label: "alpha",
+			controller_terminal_key: "controller:sp-newer-empty",
+		});
+		await admin.agents.updateTower("sp-newer-empty", {
+			label: "alpha",
+			folder: f.repo,
+			space_folder: f.repo,
+			controller: { terminal: "t-newer", tab: "tab-newer", since: 200, launched: 200 },
+		});
+
+		const olderMint = await admin.http.mintToken({
+			role: "controller",
+			tower_id: "sp-older",
+			flight_id: null,
+			terminal_key: "controller:sp-older",
+		});
+		await createClient({ baseUrl: srv.url, tokenFile: olderMint.token_file }).scratchpad.create("sp-older", {
+			text: "Shared folder rule",
+			standing_rule: true,
+		});
+		await admin.http.revokeToken(olderMint.token_id);
+
+		showSpace(f, "sp-current", f.repo);
+		await giveTower(ctx, false);
+
+		const currentTower = await admin.agents.getTower("sp-current");
+		expect(currentTower.taken_from).toBe("sp-older");
+		expect(fs.readFileSync(path.join(paths(f.state, "sp-current").ompSessions, "conv.jsonl"), "utf8")).toBe("older-session\n");
+		const currentToken = path.join(paths(f.state, "sp-current").dir, "controller.token");
+		const pad = await createClient({ baseUrl: srv.url, tokenFile: currentToken }).scratchpad.list("sp-current", { all: true });
+		expect(pad.entries.map(e => e.text)).toEqual(["Shared folder rule"]);
 	});
 	test("local-mode closeEarlierFlights opens ticket store before writing gone-since marker and keeps closing earlier flights prefix", async () => {
 		const f = fixture();
