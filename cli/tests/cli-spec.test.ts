@@ -47,13 +47,16 @@ describeCli("airport CLI behaviour specs", target => {
 		await ctrl.tickets.postUpdate(ready.id, { state: "ready", text: "" });
 		await pilot.tickets.postUpdate(ready.id, { state: "claimed", text: "", branch: "feat/x" });
 		await pilot.tickets.postUpdate(ready.id, { state: "claimed", text: "starting\nline two" });
+		const queued = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Queued one", body: "queued" });
+		await ctrl.tickets.postUpdate(queued.id, { state: "ready", text: "" });
 		const old = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Old one", body: "about old" });
 		await ctrl.tickets.postUpdate(old.id, { state: "closed", closed_as: "merged", text: "merged" });
 
-		const expectedOpen = `Tickets of alpha\n\nalpha\n  claimed and done:\n    #${ready.id} claimed Ready one · labels bug · waits for #${dep.id} · held by owl-1 · Mend roof · branch feat/x\n  new:\n    #${dep.id} Dep one\n`;
+		const expectedOpen = `Tickets of alpha\n\nalpha\n  ready, in queue order:\n    #${queued.id} Queued one\n  claimed and done:\n    #${ready.id} claimed Ready one · labels bug · waits for #${dep.id} · held by owl-1 · Mend roof · branch feat/x\n  new:\n    #${dep.id} Dep one\n`;
 		expect(await f.run(target, ["tickets"], { env: { HC_TERMINAL_ID: terminal } })).toEqual({ code: 0, stdout: expectedOpen, stderr: "" });
 		expect(f.world.ran("hc", "get")).toHaveLength(1);
 		expect(f.world.ran("hc", "ls")).toEqual([]);
+		expect(await f.run(target, ["tickets"], { env: { HC_TERMINAL_ID: terminal, OMPCODE: "1" } })).toEqual({ code: 0, stdout: `${AGENT_TEXT_MARK}\n${expectedOpen}`, stderr: "" });
 
 		expect(await f.run(target, ["tickets", "--closed"], { env: { HC_TERMINAL_ID: terminal } })).toEqual({
 			code: 0,
