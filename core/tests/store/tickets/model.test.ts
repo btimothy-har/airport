@@ -41,7 +41,8 @@ interface Lookups {
 	states: TicketState[] | undefined;
 }
 
-const SEQUENCES = 200;
+// 200 sequences exceeded the 60 s limit on CI; halve the count for headroom without shortening any sequence.
+const SEQUENCES = 100;
 const STEPS = 100;
 const REPLAY_SEED: number | undefined = undefined;
 
