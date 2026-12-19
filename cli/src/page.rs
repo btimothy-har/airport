@@ -276,7 +276,7 @@ pub fn run_ticket_json(args: &[String], env: &dyn Env) -> Result<Vec<String>, Ai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{RawResponse, RetryPolicy, TransportError};
+    use crate::http::{BaseUrl, RawResponse, RetryPolicy, TransportError};
     use crate::test_env::env_of;
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
@@ -290,6 +290,9 @@ mod tests {
         fn sleep(&self, d: Duration) {
             *self.0.borrow_mut() += d;
         }
+        fn epoch_ms(&self) -> i64 {
+            0
+        }
     }
     struct StubTransport(Handler);
     impl Transport for StubTransport {
@@ -297,6 +300,7 @@ mod tests {
             &self,
             _m: &str,
             url: &str,
+            _bearer: Option<&str>,
             _b: Option<&str>,
         ) -> Result<RawResponse, TransportError> {
             (self.0)(url)
