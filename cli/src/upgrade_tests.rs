@@ -251,35 +251,34 @@ fn curl_fetcher_parses_status_and_reports_missing_or_failed_curl() {
             self.0.clone()
         }
     }
-    let ok = StubRun(CommandOutput {
-        code: 0,
-        stdout: "#!/bin/sh\nversion=0.2.0\n\n200".into(),
-        stderr: "".into(),
-    });
+    let run = |code, stdout: &str, stderr: &str| {
+        let s = StubRun(CommandOutput {
+            code,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        });
+        CurlFetcher::new(&s).fetch(LATEST)
+    };
     assert_eq!(
-        CurlFetcher::new(&ok).fetch(LATEST).unwrap(),
+        run(0, "#!/bin/sh\nversion=0.2.0\n\n200", "").unwrap(),
         FetchedScript {
             status: 200,
             body: "#!/bin/sh\nversion=0.2.0\n".into()
         }
     );
-    let miss = StubRun(CommandOutput {
-        code: 127,
-        stdout: "".into(),
-        stderr: "".into(),
-    });
     assert_eq!(
-        CurlFetcher::new(&miss).fetch(LATEST).unwrap_err().message,
+        run(127, "", "").unwrap_err().message,
         "airport upgrade: curl is not installed: install curl to use airport upgrade"
     );
-    let net = StubRun(CommandOutput {
-        code: 28,
-        stdout: "".into(),
-        stderr: "curl: (28) Operation timed out\n".into(),
-    });
     assert_eq!(
-        CurlFetcher::new(&net).fetch(LATEST).unwrap_err().message,
+        run(28, "", "curl: (28) Operation timed out\n")
+            .unwrap_err()
+            .message,
         "airport upgrade: could not reach github.com: curl: (28) Operation timed out"
+    );
+    assert_eq!(
+        run(143, "#!/bin/sh\npartial", "").unwrap_err().message,
+        "airport upgrade: could not reach github.com: curl exited with status 143"
     );
 }
 

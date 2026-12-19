@@ -17,6 +17,7 @@ use std::time::Duration;
 
 const RELEASES: &str = "https://github.com/btimothy-har/airport/releases";
 const CURL_MAX_TIME_SECS: &str = "30";
+// Exceeds curl's 30 s --max-time and run::DEFAULT_TIMEOUT (20 s) so curl reports its own timeout.
 const CURL_PROCESS_TIMEOUT: Duration = Duration::from_secs(35);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
