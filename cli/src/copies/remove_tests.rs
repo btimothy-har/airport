@@ -315,4 +315,23 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
         },
     );
     assert!(non_wt.kept && non_wt.line.contains("it is not a git working copy"));
+
+    // First close into a fresh patch folder creates it with mode 0700.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fresh_copy = make_full_copy(&ctx, &s.repo(), &s.main_dir).unwrap();
+        fs::write(fresh_copy.path.join("u.txt"), "u").unwrap();
+        let alt_repo = Repo {
+            main: s.main_dir.clone(),
+            label: "fresh-patch-dir".into(),
+        };
+        assert!(!remove_copy(&ctx, &alt_repo, &fresh_copy).kept);
+        let mode = fs::metadata(s.home.join(".airport/wt/fresh-patch-dir"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+    }
 }

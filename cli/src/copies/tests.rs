@@ -306,10 +306,18 @@ fn full_copy_fetches_origin_tip_preserves_ssh_command_and_handles_nested_subfold
 fn start_point_handles_ls_remote_errors_hook_cleanup_and_local_fallbacks() {
     let s = Scratch::new("startpt");
     run_git(&s.main_dir, &["remote", "set-head", "origin", "-d"]);
+    let ls_trace = Intercept::new(|_, _, _| None);
     assert_eq!(
-        s.make(&SandboxRunner, &s.main_dir).unwrap().base,
+        s.make(&ls_trace, &s.main_dir).unwrap().base,
         "refs/remotes/origin/main"
     );
+    assert!(ls_trace.calls.lock().unwrap().iter().any(|(p, a, e, t)| {
+        p == "git"
+            && a.contains(&"ls-remote".into())
+            && *t == Some(NET_TIMEOUT)
+            && e.iter()
+                .any(|(k, v)| k == "GIT_SSH_COMMAND" && v.contains("-o BatchMode=yes"))
+    }));
 
     let fail_ls = Intercept::new(|p, a, _| {
         (p == "git" && a.contains(&"ls-remote"))
@@ -432,7 +440,12 @@ fn atomic_claim_resampling_and_non_eexist_failure_match_rules() {
         pair.iter()
             .any(|c| c.path == dir.join(format!("{ts}-{shared}")))
     );
-
+    for c in &pair {
+        assert_eq!(
+            run_git(&c.path, &["symbolic-ref", "--short", "HEAD"]),
+            c.branch
+        );
+    }
     // Resampling skips occupied folder, sibling .patch, and existing branch (removing its temp dir).
     let ids = [
         "11111111-1111-4111-8111-111111111111",
@@ -451,8 +464,24 @@ fn atomic_claim_resampling_and_non_eexist_failure_match_rules() {
     )
     .unwrap();
     assert_eq!(copy.path, dir.join(format!("{ts}-{}", ids[3])));
+    assert!(dir.join(format!("{ts}-{}", ids[0])).is_dir());
+    assert_eq!(
+        fs::read_to_string(dir.join(format!("{ts}-{}.patch", ids[1]))).unwrap(),
+        "x"
+    );
+    assert_eq!(
+        git_exit(
+            &s.main_dir,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/wt/{ts}-{}", ids[2])
+            ]
+        ),
+        0
+    );
     assert!(!dir.join(format!("{ts}-{}", ids[2])).exists());
-
     // Non-AlreadyExists claim error returns immediately without retrying.
     #[cfg(unix)]
     {

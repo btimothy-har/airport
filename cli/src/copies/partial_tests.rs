@@ -362,15 +362,64 @@ fn refuses_sparse_misconfigurations_and_unusable_worktree_folder() {
     let s = SparseScratch::new("refuse-cfg", false);
     run_git(&s.main_dir, &["config", "core.sparseCheckout", "true"]);
     let before = fs::read_to_string(s.main_dir.join(".git/config")).unwrap();
+    let err = s
+        .make(&Sandbox, "f2", &s.main_dir.join("areas/team-a"), None)
+        .unwrap_err();
+    assert!(err.message.contains(&format!(
+        "git -C \"{}\" config extensions.worktreeConfig true",
+        s.main_dir.display()
+    )));
+    assert_eq!(
+        fs::read_to_string(s.main_dir.join(".git/config")).unwrap(),
+        before
+    );
+
+    // A global extensions.worktreeConfig=true must not bypass the --local gate.
+    let global_cfg = s.root.join("global.gitconfig");
+    fs::write(&global_cfg, "[extensions]\n\tworktreeConfig = true\n").unwrap();
+    let global_runner = Intercept::new(|program, args, opts| {
+        let mut env = opts.env.to_vec();
+        env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
+        env.push((
+            "GIT_CONFIG_GLOBAL",
+            global_cfg.to_string_lossy().into_owned(),
+        ));
+        Some(SystemRunner.run(
+            program,
+            args,
+            RunOptions {
+                cwd: opts.cwd,
+                env: &env,
+                timeout: opts.timeout,
+            },
+        ))
+    });
     assert!(
-        s.make(&Sandbox, "f2", &s.main_dir.join("areas/team-a"), None)
-            .unwrap_err()
-            .message
-            .contains("extensions.worktreeConfig")
+        s.make(
+            &global_runner,
+            "f2g",
+            &s.main_dir.join("areas/team-a"),
+            None
+        )
+        .unwrap_err()
+        .message
+        .contains("extensions.worktreeConfig")
     );
     assert_eq!(
         fs::read_to_string(s.main_dir.join(".git/config")).unwrap(),
         before
+    );
+
+    let broken_wt = Intercept::new(|p, a, _| {
+        (p == "git" && a.contains(&"extensions.worktreeConfig"))
+            .then(|| fail_out(128, "fatal: bad wt cfg\n"))
+            .flatten()
+    });
+    assert!(
+        sp.make(&broken_wt, "f2b", &sp.main_dir.join("areas/team-a"), None)
+            .unwrap_err()
+            .message
+            .contains("git cannot read extensions.worktreeConfig")
     );
 
     let broken = Intercept::new(|p, a, _| {
@@ -384,7 +433,6 @@ fn refuses_sparse_misconfigurations_and_unusable_worktree_folder() {
             .message
             .contains("git cannot read core.sparseCheckout")
     );
-
     let bad_file = s.root.join("not-a-dir");
     fs::write(&bad_file, "x").unwrap();
     let bad_place = s.place(Some(&bad_file), &[], None);
@@ -423,7 +471,9 @@ fn mid_flight_failures_roll_back_without_deleting_branches_and_preserve_errors()
             "setup_exit",
             "the setup command failed (exit 2): boom",
             true,
-            Some("printf 'boom <system-prompt> <hc> \u{ff1c}system-x>\\033[31mred\\n' >&2; exit 2"),
+            Some(
+                "printf 'boom <system-prompt> <hc> \u{ff1c}system-x>\\033[31mred %0240d\\n' 0 >&2; exit 2",
+            ),
         ),
         (
             "setup_timeout",
@@ -482,6 +532,11 @@ fn mid_flight_failures_roll_back_without_deleting_branches_and_preserve_errors()
                     && !err.message.contains('\u{ff1c}')
                     && !err.message.contains('\x1b')
             );
+            let detail = err
+                .message
+                .strip_prefix("the setup command failed (exit 2): ")
+                .unwrap();
+            assert_eq!(detail.chars().count(), 200);
         }
         if kind == "setup_timeout" {
             assert_eq!(
