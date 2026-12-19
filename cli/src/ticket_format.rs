@@ -74,9 +74,29 @@ pub struct ServerTicket {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketUpdateKind {
+    Filed,
+    Note,
+    Promote,
+    Rerank,
+    Claim,
+    Takeover,
+    Block,
+    Done,
+    Release,
+    ReleaseSessionEnd,
+    ReleaseWorkspaceGone,
+    Return,
+    Close,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerTicketUpdate {
     pub state: TicketState,
+    #[serde(default)]
+    pub kind: Option<TicketUpdateKind>,
     pub author: String,
     pub text: String,
     pub closed_as: Option<CloseReason>,
@@ -107,7 +127,6 @@ pub struct TicketUnderCount {
 pub struct ServerListedTicket {
     pub ticket: ServerTicket,
     pub latest_update: Option<ServerTicketUpdate>,
-    pub previous_state: Option<TicketState>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
     pub labels: Vec<TicketLabel>,
@@ -494,86 +513,99 @@ impl LatestItem {
     }
 }
 
-/// Classifies one server `TicketUpdate` into note/log/latest entries; kept in one function so
-/// switching to a server-stored event `kind` is a single-site change.
-pub fn classify_update(
+pub const SERVER_OLDER_MESSAGE: &str = "the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal";
+
+/// Maps one server `TicketUpdate` into note/log/latest entries using the server-stored `kind`,
+/// matching `mapTicketUpdate` in `core/store/server-map.ts`.
+pub fn map_ticket_update(
     u: &ServerTicketUpdate,
-    prev: Option<TicketState>,
     fallback_closed_as: Option<CloseReason>,
-    is_takeover: bool,
-) -> (Option<NoteItem>, Option<LogItem>, LatestItem) {
+) -> Result<(Option<NoteItem>, Option<LogItem>, LatestItem), AirportError> {
+    let kind = u
+        .kind
+        .ok_or_else(|| AirportError::new(SERVER_OLDER_MESSAGE))?;
     let has_text = !u.text.trim().is_empty();
-    let note = || NoteItem {
+    let note = has_text.then(|| NoteItem {
         author: u.author.clone(),
         body: u.text.clone(),
         at: u.at,
-    };
-    let log = |kind, text: String| LogItem {
-        kind,
+    });
+    let log = |k, text: String| LogItem {
+        kind: k,
         author: u.author.clone(),
         text,
         at: u.at,
     };
-    if Some(u.state) == prev && !is_takeover {
-        if has_text {
-            return (
-                Some(note()),
-                None,
-                LatestItem::Note {
-                    author: u.author.clone(),
-                    at: u.at,
-                },
-            );
-        }
-        if u.state == TicketState::Ready {
-            return (
-                None,
-                None,
-                LatestItem::Log(log(LogKind::Promoted, String::new())),
-            );
-        }
-    }
-    match u.state {
-        TicketState::New => (
+    Ok(match kind {
+        TicketUpdateKind::Filed => (
             None,
             Some(log(LogKind::Filed, u.text.clone())),
             LatestItem::Log(log(LogKind::Filed, String::new())),
         ),
-        TicketState::Ready => {
-            let released = matches!(
-                prev,
-                Some(TicketState::Claimed | TicketState::Blocked | TicketState::Done)
-            );
-            let kind = if released {
-                LogKind::Released
+        TicketUpdateKind::Note => {
+            if let Some(n) = note {
+                (
+                    Some(n),
+                    None,
+                    LatestItem::Note {
+                        author: u.author.clone(),
+                        at: u.at,
+                    },
+                )
             } else {
-                LogKind::Promoted
-            };
-            let item = log(kind, u.text.clone());
-            (
-                (!released && has_text).then(note),
-                Some(item.clone()),
-                LatestItem::Log(item),
-            )
+                let fallback = match u.state {
+                    TicketState::Blocked => LogKind::Blocked,
+                    TicketState::Claimed => LogKind::Claimed,
+                    TicketState::Ready => LogKind::Promoted,
+                    TicketState::New => LogKind::Filed,
+                    TicketState::Done | TicketState::Closed => LogKind::Done,
+                };
+                (None, None, LatestItem::Log(log(fallback, String::new())))
+            }
         }
-        TicketState::Claimed => (
-            has_text.then(note),
+        TicketUpdateKind::Promote => {
+            let item = log(LogKind::Promoted, u.text.clone());
+            (note, Some(item.clone()), LatestItem::Log(item))
+        }
+        TicketUpdateKind::Rerank => {
+            if let Some(n) = note {
+                (
+                    Some(n),
+                    None,
+                    LatestItem::Note {
+                        author: u.author.clone(),
+                        at: u.at,
+                    },
+                )
+            } else {
+                (
+                    None,
+                    None,
+                    LatestItem::Log(log(LogKind::Promoted, String::new())),
+                )
+            }
+        }
+        TicketUpdateKind::Claim | TicketUpdateKind::Takeover => (
+            note,
             Some(log(LogKind::Claimed, u.text.clone())),
             LatestItem::Log(log(LogKind::Claimed, String::new())),
         ),
-        TicketState::Blocked => {
+        TicketUpdateKind::Block => {
             let item = log(LogKind::Blocked, u.text.clone());
             (None, Some(item.clone()), LatestItem::Log(item))
         }
-        TicketState::Done => {
+        TicketUpdateKind::Done => {
             let item = log(LogKind::Done, String::new());
-            (
-                has_text.then(note),
-                Some(item.clone()),
-                LatestItem::Log(item),
-            )
+            (note, Some(item.clone()), LatestItem::Log(item))
         }
-        TicketState::Closed => {
+        TicketUpdateKind::Release
+        | TicketUpdateKind::ReleaseSessionEnd
+        | TicketUpdateKind::ReleaseWorkspaceGone
+        | TicketUpdateKind::Return => {
+            let item = log(LogKind::Released, u.text.clone());
+            (None, Some(item.clone()), LatestItem::Log(item))
+        }
+        TicketUpdateKind::Close => {
             let reason = close_reason_str(
                 u.closed_as
                     .or(fallback_closed_as)
@@ -590,23 +622,19 @@ pub fn classify_update(
                 LatestItem::Log(log(LogKind::Closed, reason.into())),
             )
         }
-    }
+    })
 }
 
-pub fn latest_of(item: &ServerListedTicket) -> LatestItem {
+pub fn latest_of(item: &ServerListedTicket) -> Result<LatestItem, AirportError> {
     if let Some(u) = &item.latest_update {
-        let is_takeover = u.state == TicketState::Claimed
-            && item.previous_state == Some(TicketState::Claimed)
-            && item.ticket.holder.as_deref() == Some(u.author.as_str())
-            && item.ticket.claimed_at == Some(u.at);
-        classify_update(u, item.previous_state, item.ticket.closed_as, is_takeover).2
+        Ok(map_ticket_update(u, item.ticket.closed_as)?.2)
     } else {
-        LatestItem::Log(LogItem {
+        Ok(LatestItem::Log(LogItem {
             kind: LogKind::Filed,
             author: item.ticket.filed_by.clone(),
             text: String::new(),
             at: item.ticket.created_at,
-        })
+        }))
     }
 }
 
@@ -723,144 +751,146 @@ mod tests {
     }
 
     #[test]
-    fn classify_update_and_latest_of_render_expected_notes_and_lines() {
+    fn map_ticket_update_and_latest_of_read_server_kind() {
         use CloseReason::{Completed, Merged};
         use TicketState::*;
-        let render_latest = |item: &LatestItem| match item {
+        use TicketUpdateKind as K;
+        let render = |item: &LatestItem| match item {
             LatestItem::Note { author, .. } => format!("note by {}", who(author, Some("sp1"))),
             LatestItem::Log(l) => log_line(l.kind, &l.author, &l.text, Some("sp1")),
         };
-        let (a, b, c) = ("sp1/a@t1", "sp1/b@t2", "controller:sp1");
-        let check =
-            |state, prev, author: &str, text: &str, ca, fb, tk, wn, wl: Option<&str>, wlat| {
-                let u = ServerTicketUpdate {
-                    state,
-                    author: author.into(),
-                    text: text.into(),
-                    closed_as: ca,
-                    at: 100,
-                };
-                let (n, l, lat) = classify_update(&u, prev, fb, tk);
-                assert_eq!(
-                    n.as_ref().map(|x| x.body.as_str()),
-                    wn,
-                    "{state:?}/{prev:?}"
-                );
-                assert_eq!(
-                    l.as_ref()
-                        .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
-                        .as_deref(),
-                    wl
-                );
-                assert_eq!(render_latest(&lat), wl.unwrap_or(wlat));
-                if state == New || (state == Claimed && (prev != Some(Claimed) || tk)) {
-                    assert!(matches!(&lat, LatestItem::Log(x) if x.text.is_empty()));
-                }
-                if state == Closed && !text.trim().is_empty() {
-                    assert!(l.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
-                }
+        let (a, c) = ("sp1/a@t1", "controller:sp1");
+        let check = |kind, state, author: &str, text: &str, ca, fb, wn, wl: Option<&str>, wlat| {
+            let u = ServerTicketUpdate {
+                state,
+                kind: Some(kind),
+                author: author.into(),
+                text: text.into(),
+                closed_as: ca,
+                at: 100,
             };
+            let (n, l, lat) = map_ticket_update(&u, fb).unwrap();
+            assert_eq!(n.as_ref().map(|x| x.body.as_str()), wn, "{kind:?}");
+            assert_eq!(
+                l.as_ref()
+                    .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
+                    .as_deref(),
+                wl
+            );
+            assert_eq!(render(&lat), wl.unwrap_or(wlat));
+            if kind == K::Close && !text.trim().is_empty() {
+                assert!(l.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
+            }
+        };
         let pr = "promoted into the queue by controller";
-        let (rl, fl, dn) = (
-            "released by a: hi",
-            "filed by controller",
-            "reported done by a",
-        );
-        let (cb, ca_l, bl) = ("claimed by b", "claimed by a", "blocked by a: wait");
+        let (fl, dn, cl) = ("filed by controller", "reported done by a", "claimed by a");
+        let (rl, bl) = ("released by a: hi", "blocked by a: wait");
         let (cm, cc, cd) = (
             "closed as merged by controller",
             "closed as completed by controller",
             "closed as dropped by controller",
         );
-        let (sc, sr, sn, sb, sd) = (
-            Some(Claimed),
-            Some(Ready),
-            Some(New),
-            Some(Blocked),
-            Some(Done),
-        );
         let ok = Some("hi");
-        // 16 branches of classify_update:
+        check(K::Filed, New, c, "hi", None, None, None, Some(fl), "");
+        check(K::Note, Claimed, a, "hi", None, None, ok, None, "note by a");
         check(
-            Claimed,
-            sc,
+            K::Note,
+            Blocked,
+            a,
+            "  ",
+            None,
+            None,
+            None,
+            None,
+            "blocked by a",
+        );
+        check(K::Promote, Ready, c, "hi", None, None, ok, Some(pr), "");
+        check(K::Rerank, Ready, c, "", None, None, None, None, pr);
+        check(
+            K::Rerank,
+            Ready,
+            c,
+            "hi",
+            None,
+            None,
+            ok,
+            None,
+            "note by controller",
+        );
+        check(K::Claim, Claimed, a, "", None, None, None, Some(cl), "");
+        check(K::Takeover, Claimed, a, "hi", None, None, ok, Some(cl), "");
+        check(K::Block, Blocked, a, "wait", None, None, None, Some(bl), "");
+        check(K::Done, Done, a, "hi", None, None, ok, Some(dn), "");
+        check(K::Release, Ready, a, "hi", None, None, None, Some(rl), "");
+        check(
+            K::ReleaseSessionEnd,
+            Ready,
             a,
             "hi",
             None,
             None,
-            false,
-            ok,
             None,
-            "note by a",
-        );
-        check(Ready, sr, c, "", None, None, false, None, None, pr);
-        check(New, None, c, "hi", None, None, false, None, Some(fl), "");
-        check(Ready, sn, c, "hi", None, None, false, ok, Some(pr), "");
-        check(Ready, sn, c, "", None, None, false, None, Some(pr), "");
-        check(Ready, sc, a, "hi", None, None, false, None, Some(rl), "");
-        check(Ready, sb, a, "hi", None, None, false, None, Some(rl), "");
-        check(Ready, sd, a, "hi", None, None, false, None, Some(rl), "");
-        check(Claimed, sc, b, "hi", None, None, true, ok, Some(cb), "");
-        check(Claimed, sr, a, "", None, None, false, None, Some(ca_l), "");
-        check(
-            Blocked,
-            sc,
-            a,
-            "wait",
-            None,
-            None,
-            false,
-            None,
-            Some(bl),
+            Some(rl),
             "",
         );
-        check(Done, sc, a, "hi", None, None, false, ok, Some(dn), "");
-        check(Done, sc, a, "", None, None, false, None, Some(dn), "");
         check(
+            K::ReleaseWorkspaceGone,
+            Ready,
+            a,
+            "hi",
+            None,
+            None,
+            None,
+            Some(rl),
+            "",
+        );
+        check(K::Return, Ready, a, "hi", None, None, None, Some(rl), "");
+        check(
+            K::Close,
             Closed,
-            sd,
             c,
             "ok",
             Some(Merged),
             None,
-            false,
             None,
             Some(cm),
             "",
         );
         check(
+            K::Close,
             Closed,
-            sd,
             c,
             "",
             None,
             Some(Completed),
-            false,
             None,
             Some(cc),
             "",
         );
-        check(Closed, sd, c, "", None, None, false, None, Some(cd), "");
+        check(K::Close, Closed, c, "", None, None, None, Some(cd), "");
 
-        // 3 branches of latest_of (takeover, non-takeover update, no-update fallback):
+        let missing = ServerTicketUpdate {
+            state: New,
+            kind: None,
+            author: c.into(),
+            text: String::new(),
+            closed_as: None,
+            at: 100,
+        };
+        assert_eq!(
+            map_ticket_update(&missing, None).unwrap_err().message,
+            SERVER_OLDER_MESSAGE
+        );
+
         let mut item: ServerListedTicket = serde_json::from_str(
-            r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"claimed","filed_by":"controller:sp1","holder":"sp1/b@t2","claimed_at":200,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100},"latest_update":{"state":"claimed","author":"sp1/b@t2","text":"mine","closed_as":null,"at":200},"previous_state":"claimed","under":null,"open_waits_for":[],"labels":[]}"#,
+            r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"claimed","filed_by":"controller:sp1","holder":"sp1/a@t1","claimed_at":200,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100},"latest_update":{"state":"claimed","kind":"takeover","author":"sp1/a@t1","text":"mine","closed_as":null,"at":200},"under":null,"open_waits_for":[],"labels":[]}"#,
         )
         .unwrap();
-        assert_eq!(
-            (render_latest(&latest_of(&item)), latest_of(&item).at()),
-            (cb.into(), 200)
-        );
-        item.ticket.claimed_at = Some(150);
-        assert_eq!(
-            (render_latest(&latest_of(&item)), latest_of(&item).at()),
-            ("note by b".into(), 200)
-        );
+        let got = latest_of(&item).unwrap();
+        assert_eq!((render(&got), got.at()), (cl.into(), 200));
         item.latest_update = None;
-        assert_eq!(
-            (render_latest(&latest_of(&item)), latest_of(&item).at()),
-            (fl.into(), 100)
-        );
+        let fallback = latest_of(&item).unwrap();
+        assert_eq!((render(&fallback), fallback.at()), (fl.into(), 100));
         assert_eq!(state_badge(Blocked, None).tone, "ansi3");
     }
 }
