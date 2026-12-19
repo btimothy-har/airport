@@ -145,9 +145,6 @@ async function postPlan(url: string, token: string, overrides: Record<string, un
 }
 
 async function filePlan(url: string, token: string, overrides: Record<string, unknown> = {}): Promise<Plan> {
-	if (typeof overrides.omp_session_id === "string" && overrides.omp_session_id !== "sess-1" && overrides.id === undefined) {
-		await registerPilotSession(url, token, overrides.omp_session_id);
-	}
 	const res = await postPlan(url, token, overrides);
 	expect(res.status).toBe(201);
 	return (await res.json()) as Plan;
@@ -185,14 +182,12 @@ async function registerPilotSession(url: string, pilot: string, ompSessionId: st
 
 async function setupWorld() {
 	const { url, human } = await startServer(mkHome());
-	for (const id of ["t1", "t2"]) {
-		const res = await fetch(`${url}/api/v1/towers`, {
-			method: "POST",
-			headers: { ...bearer(human), "content-type": "application/json" },
-			body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/work/r-${id}` }),
-		});
-		expect(res.status).toBe(201);
-	}
+	const towerRes = await fetch(`${url}/api/v1/towers`, {
+		method: "POST",
+		headers: { ...bearer(human), "content-type": "application/json" },
+		body: JSON.stringify({ id: "t1", place_key: "/work/r-t1", place_path: "/work/r-t1" }),
+	});
+	expect(towerRes.status).toBe(201);
 	const pilot1 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term-f1" });
 	const pilot2 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "term-f2" });
 	const pilotNoFlightA = await mintRole(url, human, { role: "pilot", tower_id: "t1", terminal_key: "term-nf-a" });
@@ -951,6 +946,7 @@ describe("flight plans HTTP API", () => {
 			}
 
 			// Approving a drop ask that leaves every step done completes the plan with a "completed" log.
+			await registerPilotSession(url, pilot1, "sess-drop-complete");
 			const pDropComplete = await filePlan(url, pilot1, {
 				omp_session_id: "sess-drop-complete",
 				steps: [
@@ -982,6 +978,7 @@ describe("flight plans HTTP API", () => {
 			};
 
 			// Plan A: planned/dropped/completed/open/checking refusals
+			await registerPilotSession(url, pilot1, "sess-ref-a");
 			const pA = await filePlan(url, pilot1, {
 				omp_session_id: "sess-ref-a",
 				steps: [
@@ -1061,6 +1058,7 @@ describe("flight plans HTTP API", () => {
 			}
 
 			// Commits on non-build/review step -> 400; drop of last non-dropped step -> 409; complete plan -> 409.
+			await registerPilotSession(url, pilot1, "sess-ref-b");
 			const pB = await filePlan(url, pilot1, {
 				omp_session_id: "sess-ref-b",
 				steps: [
@@ -1079,6 +1077,7 @@ describe("flight plans HTTP API", () => {
 			await assertRefused(pB.id, human, { by: "person", act: { op: "stop", reason: "late" } }, 409, "stop on complete plan");
 
 			// Wrong answer actions on criteria/objective asks and failed holds -> 409.
+			await registerPilotSession(url, pilot1, "sess-ref-c");
 			const pC = await filePlan(url, pilot1, { omp_session_id: "sess-ref-c" });
 			await actOk(url, pilot1, pC.id, { by: "pilot", act: { op: "objective", objectives: ["New"], reason: "r" } });
 			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "continue", words: "no", holds: 1 } }, 409, "continue on objective ask");
@@ -1094,6 +1093,7 @@ describe("flight plans HTTP API", () => {
 
 		test("pilot answers every finding on end, with validation, normalization, re-end preservation, and verdict stripping", async () => {
 			const { url, pilot1 } = await setupWorld();
+			await registerPilotSession(url, pilot1, "sess-answers");
 			const plan = await filePlan(url, pilot1, {
 				omp_session_id: "sess-answers",
 				steps: [

@@ -81,17 +81,15 @@ fn plan_event_data(plan: &Plan) -> PlanEventData {
     }
 }
 
-fn ensure_pilot_owns_session(
+fn pilot_owns_session(
     tx: &rusqlite::Transaction<'_>,
     owner: &PlanOwner,
     omp_session_id: &str,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let (Some(tower_id), Some(terminal_key)) =
         (owner.tower_id.as_deref(), owner.terminal_key.as_deref())
     else {
-        return Err(StoreError::Forbidden(
-            "pilots can only file a plan for their own session".into(),
-        ));
+        return Ok(false);
     };
     let mut stmt = tx
         .prepare(
@@ -99,23 +97,18 @@ fn ensure_pilot_owns_session(
              WHERE tower_id = ?1 AND terminal = ?2 AND omp_session_id = ?3",
         )
         .map_err(internal)?;
-    let owned = stmt
+    let rows = stmt
         .query_map(params![tower_id, terminal_key, omp_session_id], |r| {
             r.get::<_, String>(0)
         })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?
-        .into_iter()
-        .any(|key| {
-            pilot_session_key_matches(tower_id, owner.flight_id.as_deref(), terminal_key, &key)
-        });
-    if !owned {
-        return Err(StoreError::Forbidden(
-            "pilots can only file a plan for their own session".into(),
-        ));
+        .map_err(internal)?;
+    for row in rows {
+        let key = row.map_err(internal)?;
+        if pilot_session_key_matches(tower_id, owner.flight_id.as_deref(), terminal_key, &key) {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 pub fn create_plan(
@@ -136,8 +129,10 @@ pub fn create_plan(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
 
-        if require_pilot_session {
-            ensure_pilot_owns_session(&tx, &owner, &plan.omp_session_id)?;
+        if require_pilot_session && !pilot_owns_session(&tx, &owner, &plan.omp_session_id)? {
+            return Err(StoreError::Forbidden(
+                "pilots can only file a plan for their own session".into(),
+            ));
         }
 
         let existing: Option<(i64, PlanOwner)> = tx

@@ -261,6 +261,9 @@ describe("flight plans access control and SSE visibility", () => {
 
 	test("pilots can file a plan only for an omp_session_id owned by their own flight and terminal", async () => {
 		const { url, human, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, pilotOtherTower } = await setupWorld();
+		// Rows whose tower and terminal match the caller, but whose session key names another flight or terminal.
+		await registerSession(url, human, "t1", "t1/f2@term-f1", "term-f1", "sess-wrong-flight-key");
+		await registerSession(url, human, "t1", "t1/nf@term-other", "term-nf-a", "sess-wrong-term-suffix");
 
 		for (const [label, tok, sessionId] of [
 			["same-tower other flight before plan exists", pilot2, "sess-f1"],
@@ -269,6 +272,8 @@ describe("flight plans access control and SSE visibility", () => {
 			["other-tower session by t1 pilot", pilot1, "sess-t2-f1"],
 			["no-flight pilot squatting another terminal", pilotNoFlightB, "sess-nf"],
 			["no-flight pilot squatting a flight's session", pilotNoFlightA, "sess-f1"],
+			["same terminal but session key names another flight", pilot1, "sess-wrong-flight-key"],
+			["no-flight pilot on row with mismatched key suffix", pilotNoFlightA, "sess-wrong-term-suffix"],
 		] as const) {
 			const res = await postPlan(url, tok, sessionId);
 			expect(res.status, label).toBe(403);
@@ -279,16 +284,20 @@ describe("flight plans access control and SSE visibility", () => {
 		expect((await postPlan(url, pilot1, "sess-f1")).status).toBe(201);
 		expect((await postPlan(url, pilotNoFlightA, "sess-nf")).status).toBe(201);
 		expect((await postPlan(url, human, "sess-human-unregistered")).status).toBe(201);
-	});
 
+		// When another scope (human) already holds an open plan on a pilot's own session, the pilot gets 409 without leaking the plan id.
+		expect((await postPlan(url, human, "sess-f2")).status).toBe(201);
+		const hiddenConflict = await postPlan(url, pilot2, "sess-f2");
+		expect(hiddenConflict.status).toBe(409);
+		expect(((await hiddenConflict.json()) as ErrorResponse).message).toBe("session already has an open flight plan");
+	});
 	test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {
 		const { url, human, pilot1, ctrl1, ctrl2 } = await setupWorld();
 		const sseHuman = await openSse(`${url}/api/v1/events`, bearer(human));
 		const sseCtrl1 = await openSse(`${url}/api/v1/events`, bearer(ctrl1));
 		const sseCtrl2 = await openSse(`${url}/api/v1/events`, bearer(ctrl2));
 		try {
-			await registerSession(url, human, "t1", "t1/f1@term-f1", "term-f1", "sess-sse");
-			const res = await postPlan(url, pilot1, "sess-sse");
+			const res = await postPlan(url, pilot1, "sess-f1");
 			expect(res.status).toBe(201);
 			const plan = (await res.json()) as Plan;
 			const hEv = await sseHuman.nextEvent();
@@ -297,10 +306,10 @@ describe("flight plans access control and SSE visibility", () => {
 
 			expect(hEv?.event).toBe("plan_updated");
 			expect(hEv?.data?.tower_id).toBe("t1");
-			expect(hEv?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-sse", state: "active", holds: 0 });
+			expect(hEv?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-f1", state: "active", holds: 0 });
 			expect(c1Ev?.event).toBe("plan_updated");
 			expect(c1Ev?.data?.tower_id).toBe("t1");
-			expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-sse", state: "active", holds: 0 });
+			expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-f1", state: "active", holds: 0 });
 			expect(c2Ev).toBeNull();
 		} finally {
 			sseHuman.close();
