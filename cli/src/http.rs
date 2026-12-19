@@ -140,10 +140,6 @@ impl UreqTransport {
             agent: ureq::Agent::new_with_config(config),
         }
     }
-
-    pub fn with_timeout(timeout: Duration) -> Self {
-        Self::with_timeouts(timeout, timeout)
-    }
 }
 
 impl Default for UreqTransport {
