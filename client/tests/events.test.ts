@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import * as path from "node:path";
 import { ClientError, createClient, readUrlFile, type ResyncData, type ServerEvent } from "../index.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
 
@@ -253,5 +254,38 @@ describe("events stream", () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toBeInstanceOf(ClientError);
 		await expect(stream.ready).rejects.toMatchObject({ status: 403, code: "forbidden" });
+	});
+
+	test("reports unreachable server errors immediately via its own reconnect loop without the HTTP retry delay", async () => {
+		const home = mkHome();
+		const readUrl = readUrlFile(path.join(home, "server.url"));
+		let urlReads = 0;
+		const client = createClient({
+			baseUrl: () => {
+				urlReads++;
+				return readUrl();
+			},
+		});
+
+		const started = Date.now();
+		const firstError = Promise.withResolvers<{ err: Error; readsAtError: number; elapsed: number }>();
+		const stream = client.events({
+			initialRetryMs: 25,
+			maxRetryMs: 50,
+			onEvent: () => {},
+			onError: err => {
+				firstError.resolve({ err, readsAtError: urlReads, elapsed: Date.now() - started });
+			},
+		});
+		try {
+			const observed = await firstError.promise;
+			expect(observed.err).toBeInstanceOf(ClientError);
+			expect(observed.err).toMatchObject({ status: 0, code: "network_error" });
+			expect(observed.readsAtError).toBe(1);
+			expect(observed.elapsed).toBeLessThan(500);
+		} finally {
+			stream.close();
+			await stream.closed;
+		}
 	});
 });

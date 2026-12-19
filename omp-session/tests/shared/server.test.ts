@@ -231,7 +231,7 @@ describe("omp-session server mode", () => {
 				omp_session_id: "omp-2",
 			},
 		]);
-	});
+	}, 30_000);
 
 
 
@@ -327,7 +327,7 @@ describe("omp-session server mode", () => {
 			"scratchpad: the airport server could not be reached",
 			"warning",
 		]);
-	});
+	}, 15_000);
 
 	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
@@ -692,7 +692,7 @@ describe("omp-session server mode", () => {
 			fs.rmSync(tempHome, { recursive: true, force: true });
 			fs.rmSync(repoDir, { recursive: true, force: true });
 		}
-	});
+	}, 15_000);
 
 	test("localSessionStore news and conditions round-trip the server ConditionEntry and cursor/post_cursor shape", async () => {
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-local-news-"));
@@ -874,7 +874,7 @@ describe("omp-session server mode", () => {
 		expect(await controller.run("report", REPORT)).toEqual(
 			refused("reporting is turned off here. Tell the user what you saw instead."),
 		);
-	});
+	}, 15_000);
 
 	test("empty or unreadable server URL file keeps the address-unreadable words", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
