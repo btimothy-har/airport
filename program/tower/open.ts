@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type Context, appJson, hcJson } from "../../core/host/run.ts";
 import { AirportError } from "../../core/store/store.ts";
+import { syncLayout } from "../install/install.ts";
 import { openProgramStore } from "../store.ts";
 import { CHOOSERS } from "./choosers.ts";
 import { giveTower } from "./give-tower.ts";
@@ -62,7 +63,16 @@ async function kill(ctx: Context, address: string): Promise<void> {
  * `tickets` and `tickets-tab` show the ticket board instead; `tower` gives the shown workspace a tower, or shows the one it has (`giveTower`).
  */
 export async function open(ctx: Context, name: string | undefined): Promise<string | void> {
-	if (name === "tower") return giveTower(ctx, true);
+	if (name === "tower") {
+		let layoutError: string | undefined;
+		try {
+			syncLayout(path.dirname(ctx.install));
+		} catch (error) {
+			layoutError = `layout: ${error instanceof Error ? error.message : String(error)}`;
+		}
+		const said = await giveTower(ctx, true);
+		return [said, layoutError].filter(Boolean).join("\n") || undefined;
+	}
 	const form = VIEW_FORMS[name ?? ""];
 	if (form) return openView(ctx, ...form);
 	const chooser = CHOOSERS[name ?? ""];

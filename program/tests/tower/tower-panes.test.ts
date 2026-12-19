@@ -3,10 +3,9 @@ import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { choose, open } from "../../tower/open.ts";
 import { controllerArgv } from "../../tower/controller-command.ts";
-import { tick } from "../../tower/tick.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { load, paths, update } from "../../../core/store/store.ts";
-import { addFlight, type Fixture, fixture, git, gitSandbox, giveTowers, lose, type PaneNode, controllerOf } from "../../../testing/world.ts";
+import { type Fixture, fixture, git, gitSandbox, lose, type PaneNode, controllerOf } from "../../../testing/world.ts";
 import { quitIn, refused } from "../../../testing/tower.ts";
 
 gitSandbox();
@@ -60,23 +59,6 @@ describe("towers only where asked", () => {
 			expect(markerThen).toEqual([false, false]);
 			expect(f.world.did("pane.split")).toEqual([{ direction: "down", pane }]);
 			expect([layoutOf(f), f.world.spaces[0].tabs.map(tab => tab.name)]).toEqual([CANONICAL, ["tower", "1"]]);
-		});
-
-		test.each<[string, boolean, boolean]>([
-			["a boot tick", true, false],
-			["a tick while a flight of the workspace is live", false, true],
-		])("%s makes a closed tower tab again with its panes, and focuses nothing", async (_case, boot, liveFlight) => {
-			const f = plain();
-			f.world.space("sp2", f.repo);
-			await giveTowers(f.ctx, false);
-			f.world.closeTab(controllerOf(f, "sp2").tab);
-			f.world.shown = { space: "sp1", tab: f.world.spaces[0].tabs[0].id };
-			if (liveFlight) addFlight(f, "a", {}, "sp2");
-			f.world.calls.length = 0;
-			const shown = { ...f.world.shown };
-			await tick(f.ctx, boot);
-			expect([layoutOf(f, "sp2"), f.world.shown, f.world.spaces[1].tabs.map(tab => tab.name)]).toEqual([CANONICAL, shown, ["tower", "1"]]);
-			expect(f.world.order().filter(command => ["pane.focus", "tab.select"].includes(command))).toEqual([]);
 		});
 
 		test("open tower adds a missing shell below the controller without ending it, and keeps the tree on repeat", async () => {
@@ -133,15 +115,6 @@ describe("towers only where asked", () => {
 			await expect(open(f.ctx, "tower")).rejects.toThrow("herdr-app pane.focus failed: layout unavailable");
 		});
 
-		test.each<[string, () => Promise<Fixture>]>([
-			["the shell exited", () => towered(true)],
-			["the shell swapped ahead of the controller", async () => { const f = await towered(); tabOf(f).terminals.reverse(); return f; }],
-		])("a tick, boot or not, leaves a tower with %s as it is", async (_case, make) => {
-			const f = await make();
-			const tree = f.world.treeOf(controllerOf(f, "sp1").tab);
-			for (const boot of [false, true]) expect(await tick(f.ctx, boot)).toEqual({ created: [], errors: [], active: false });
-			expect([f.world.order(), f.world.sent(), f.world.treeOf(controllerOf(f, "sp1").tab)]).toEqual([[], [], tree]);
-		});
 
 		test("open tower adopts a controller listed after a shell and infers folder from it", async () => {
 			const f = plain();
@@ -158,28 +131,26 @@ describe("towers only where asked", () => {
 			expect([f.world.did("tab.new"), load(paths(f.state, "sp1"))]).toEqual([[], expect.objectContaining({ label: "beta", folder: beta, controller: expect.objectContaining({ terminal: controller, tab: tab.id }) })]);
 		});
 
-		test("boot tick syncs a stale controller.tab across a relaunch", async () => {
+		test("open tower syncs a stale controller.tab across a relaunch", async () => {
 			const f = await towered();
 			const tower = controllerOf(f, "sp1");
 			await f.world.run(["herdr-app", "do", "tab.move", JSON.stringify({ id: tower.tab, index: 2 })]);
 			update(paths(f.state, "sp1"), stored => ({ ...stored!, controller: { ...tower, tab: "tb-old", launched: 0 } }));
 			lose(f, "sp1");
 			f.world.calls.length = 0;
-			await tick(f.ctx, true);
+			await open(f.ctx, "tower");
 			expect([f.world.did("tab.move"), f.world.sent().map(call => call[3]), controllerOf(f, "sp1")]).toEqual([[{ id: tower.tab, index: 1 }], [tower.terminal], { terminal: tower.terminal, tab: tower.tab, since: tower.since, launched: f.clock.now }]);
 		});
 
 		const STEPS: Record<string, (f: Fixture) => Promise<unknown> | void> = {
 			"open tower": f => open(f.ctx, "tower"),
-			tick: f => tick(f.ctx, false),
-			"boot tick": f => tick(f.ctx, true),
 			"shell split fails": async f => { f.world.fail.set("pane.split:down", "layout unavailable"); await expect(open(f.ctx, "tower")).rejects.toThrow("layout unavailable"); f.world.fail.clear(); },
 			"close shell": f => f.world.closePane(shellPaneOf(f)),
 			"close tower": f => f.world.closeTab(controllerOf(f, "sp1").tab),
 		};
 		test.each<[string, string[]]>([
-			["new tower closes and reopens", ["open tower", "tick", "close shell", "open tower", "boot tick", "close tower", "boot tick", "open tower"]],
-			["new tower with transient shell split failure", ["shell split fails", "open tower", "close shell", "tick", "open tower", "close tower", "tick", "boot tick"]],
+			["new tower closes and reopens", ["open tower", "close shell", "open tower", "close tower", "open tower"]],
+			["new tower with transient shell split failure", ["shell split fails", "open tower", "close shell", "open tower", "close tower", "open tower"]],
 		])("in %s, invariants hold across every transition", async (_case, steps) => {
 			const f = plain();
 			let controller: string | undefined;
@@ -194,7 +165,6 @@ describe("towers only where asked", () => {
 				if (step === "close tower") controller = undefined;
 				if (step.startsWith("close")) continue;
 				expect([fs.existsSync(path.join(paths(f.state, "sp1").dir, "taken-from")), f.world.did("tab.close"), f.world.did("terminal.park"), f.world.ran("hc", "kill")]).toEqual([false, [], [], []]);
-				if (step.endsWith("tick")) expect(f.world.shown).toEqual(shownBefore);
 				const now = controllerOf(f, "sp1");
 				const tower = f.world.spaces[0].tabs.find(tab => tab.terminals.includes(now.terminal));
 				if (!tower) continue;
