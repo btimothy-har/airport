@@ -18,7 +18,6 @@ export interface FolderClaimContext {
 	known: ReadonlyMap<string, KnownTowerEntry>;
 	live: Live | undefined | (() => Promise<Live | undefined>);
 	freshlyClaimed?: Set<string>;
-	serverOlder?: boolean;
 }
 
 export { folderHeldMessage };
@@ -81,82 +80,6 @@ export async function ensureFolderAvailable(
 		return;
 	}
 	throw new AirportError(folderHeldMessage(claim), "folder_claimed");
-}
-
-export async function reconcileFolderClaims(
-	store: ProgramStore,
-	spaces: readonly AppSpace[],
-	known: ReadonlyMap<string, KnownTowerEntry>,
-	live: Live | undefined,
-	existingClaims: FolderClaim[],
-): Promise<string[]> {
-	const claims = new Map<string, FolderClaim>();
-	const errors: string[] = [];
-	if (store.mode !== "server") return errors;
-
-	for (const claim of existingClaims) {
-		if (isClaimStale(claim, known, spaces, live)) {
-			await store.releaseFolderClaim(claim.tower_id, { expectedTokenId: claim.token_id });
-		} else {
-			claims.set(claim.place_key, claim);
-		}
-	}
-
-	if (!live) return errors;
-
-	const groups = new Map<string, { space: AppSpace; tower: Tower }[]>();
-	for (const space of spaces) {
-		if (space.machine !== null) continue;
-		const tower = known.get(space.id)?.tower;
-		if (!tower?.controller) continue;
-		const terminal = tower.controller.terminal;
-		const inTab = space.tabs.some(tab => tab.terminals.some(entry => entry.terminal === terminal));
-		const info = live.get(terminal);
-		if (!inTab || info?.state !== "live" || info.status === null) continue;
-		const key = serverPlaceKey(tower);
-		const list = groups.get(key) ?? [];
-		list.push({ space, tower });
-		groups.set(key, list);
-	}
-
-	for (const [placeKey, group] of groups) {
-		group.sort(
-			(a, b) =>
-				a.tower.controller!.since - b.tower.controller!.since ||
-				(a.tower.space < b.tower.space ? -1 : a.tower.space > b.tower.space ? 1 : 0),
-		);
-		if (!claims.has(placeKey)) {
-			for (const { tower } of group) {
-				try {
-					const claimed = await store.claimFolder(tower.space, { mintIfMissing: false });
-					if (claimed) {
-						claims.set(placeKey, claimed);
-						break;
-					}
-				} catch (error) {
-					if (error instanceof AirportError && error.kind === "folder_claimed") {
-						const fresh = await store.listFolderClaims(placeKey);
-						if (fresh[0]) claims.set(placeKey, fresh[0]);
-						break;
-					}
-					errors.push(`${tower.label} (${tower.space}): ${error instanceof Error ? error.message : String(error)}`);
-					break;
-				}
-			}
-		}
-		const holder = claims.get(placeKey);
-		if (holder) {
-			for (const { tower } of group) {
-				if (tower.space !== holder.tower_id) {
-					errors.push(
-						`${tower.label} (${tower.space}): folder is already held by workspace ${holder.tower_id}; this controller was left running — close this workspace or terminal if you do not need it`,
-					);
-				}
-			}
-		}
-	}
-
-	return errors;
 }
 
 export async function releaseFolderByHand(ctx: Context, cwd: string, folderArg?: string): Promise<string> {

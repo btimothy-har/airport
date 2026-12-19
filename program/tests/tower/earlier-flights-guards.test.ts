@@ -2,11 +2,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, spyOn, test } from "bun:test";
 import { sessionName, WORKSPACE_GONE } from "../../../core/store/tickets/names.ts";
-import { GONE_CONFIRM_MS, GONE_STALE_MS } from "../../tower/earlier-flights.ts";
-import { tick } from "../../tower/tick.ts";
+import { closeEarlierFlights, GONE_CONFIRM_MS, GONE_STALE_MS } from "../../tower/earlier-flights.ts";
 import { type Flight, load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, type Fixture, gitSandbox, flight, staffed, controllerOf } from "../../../testing/world.ts";
-import { type Stage, key, withTickets, claim, proves, strand, run, runAfterGiving, markerPath, marker, flightIds, ticket, observe, tree, notDb, heard, released, cursors, newestLog, KILL, WAIT, RM, GONE_TEXT, failSecondLs, statusOfSp9, confirmed, leftAlone, endsNothing } from "../../../testing/earlier-flights.ts";
+import { type Stage, key, withTickets, claim, proves, strand, run, runAfterGiving, markerPath, marker, flightIds, ticket, observe, tree, notDb, heard, released, cursors, newestLog, KILL, WAIT, RM, GONE_TEXT, statusOfSp9, confirmed, leftAlone, endsNothing } from "../../../testing/earlier-flights.ts";
 
 gitSandbox();
 
@@ -114,7 +113,7 @@ describe("closing an earlier tower's flights", () => {
 	test("a failing fresh read closes nothing, leaves the marker as it is and adds exactly one closing earlier flights line", async () => {
 		const second = await strand();
 		confirmed(second);
-		failSecondLs(second.f);
+		second.f.world.fail.set("ls", "scripted");
 		const before = observe(second.f);
 		const failed = await run(second, 0);
 		expect(failed.errors).toHaveLength(1);
@@ -134,17 +133,14 @@ describe("closing an earlier tower's flights", () => {
 		expect(flightIds(hc.f)).toEqual(["a"]);
 	});
 
-	test("one tower's failure is a line, not a failed tick: a gone-since that cannot be read adds one line starting with the tower's label, the loop's created and active stand, and nothing is closed", async () => {
+	test("one tower's failure is a line, not a thrown error: a gone-since that cannot be read adds one line starting with the tower's label, and nothing is closed", async () => {
 		const s = await strand();
 		const { f } = s;
 		fs.mkdirSync(markerPath(f));
 		const first = await run(s, 0);
-		expect(first).toMatchObject({ created: [], active: false });
-		expect(first.failed).toBeUndefined();
 		expect(first.errors).toHaveLength(1);
 		expect(first.errors[0]).toStartWith("alpha: ");
 		const second = await run(s, GONE_CONFIRM_MS);
-		expect(second).toMatchObject({ created: [], active: false });
 		expect(second.errors).toHaveLength(1);
 		expect(second.errors[0]).toStartWith("alpha: ");
 		expect(f.world.ran("hc", "kill")).toEqual([]);
@@ -152,12 +148,12 @@ describe("closing an earlier tower's flights", () => {
 		expect(ticket(f, 1)).toMatchObject({ state: "claimed", holder: s.session });
 	});
 
-	test("the closing issues no command and writes nothing when no store with flights has a same-folder store of another id, and an idle tower costs one herdr-app ls", async () => {
+	test("the closing issues no command and writes nothing when no store with flights has a same-folder store of another id", async () => {
 		const idle = await staffed();
 		const treeBefore = tree(idle.state, notDb);
 		idle.world.calls.length = 0;
-		await tick(idle.ctx, false);
-		expect(idle.world.calls).toEqual([["herdr-app", "ls"]]);
+		expect(await closeEarlierFlights(idle.ctx)).toEqual([]);
+		expect(idle.world.calls).toEqual([]);
 		expect(tree(idle.state, notDb)).toEqual(treeBefore);
 
 		const alone = await strand({ successor: false });
@@ -165,7 +161,7 @@ describe("closing an earlier tower's flights", () => {
 		alone.f.world.calls.length = 0;
 		await run(alone, 0);
 		await run(alone, GONE_CONFIRM_MS);
-		expect(alone.f.world.calls).toEqual([["herdr-app", "ls"], ["herdr-app", "ls"]]);
+		expect(alone.f.world.calls).toEqual([]);
 		expect([tree(alone.f.state, notDb), observe(alone.f)]).toEqual(before);
 	});
 
@@ -253,7 +249,7 @@ describe("closing an earlier tower's flights", () => {
 		}
 	});
 
-	test("at tick level: a terminal address that another store holds, as its flight's terminal or as its controller's, without a tab of a listed workspace showing it, is not ended and the flight is closed", async () => {
+	test("at sweep level: a terminal address that another store holds, as its flight's terminal or as its controller's, without a tab of a listed workspace showing it, is not ended and the flight is closed", async () => {
 		for (const held of ["flight", "controller"] as const) {
 			const s = await strand();
 			const { f, ta } = s;
@@ -365,39 +361,15 @@ describe("closing an earlier tower's flights", () => {
 		expect(f.world.ran("git")).toHaveLength(gits);
 	});
 
-	test("the loop's results are as before: a take-up still happens in the first tick, before the marker, and a tick that closes, or fails to, still answers created and active as the loop made them", async () => {
-		const s = await strand({
-			prepare: ({ f }) => {
-				fs.mkdirSync(paths(f.state, "sp1").ompSessions, { recursive: true });
-				fs.writeFileSync(path.join(paths(f.state, "sp1").ompSessions, "a.jsonl"), "the conversation");
-			},
-		});
-		const { f, ta } = s;
-		expect(await run(s, 0)).toEqual({ created: [], errors: [], active: false });
-		expect(fs.readdirSync(paths(f.state, "sp9").ompSessions)).toEqual(["a.jsonl"]);
-		expect(fs.existsSync(paths(f.state, "sp1").ompSessions)).toBe(false);
-		expect(marker(f)).toBe(String(s.t0));
-		expect(flightIds(f)).toEqual(["a"]);
-
-		f.world.failHc("kill", "denied", "no", ta);
-		expect(await run(s, GONE_CONFIRM_MS)).toEqual({ created: [], errors: [`alpha: flight a: terminal ${ta} could not be ended (hc kill failed: no)`], active: false });
-		f.world.hcFail.delete(`kill:${ta}`);
-		// A tick makes a tower only for a workspace that holds an earlier tower's controller terminal: sp11 holds sp12's.
-		const returned = f.world.space("sp11", f.plain);
-		update(paths(f.state, "sp12"), () => ({ version: 2, space: "sp12", label: "plain", folder: f.plain, spaceFolder: f.plain, controller: { terminal: returned.tabs[0].terminals[0], tab: "tb-gone", since: f.clock.now, launched: f.clock.now }, flights: [] }));
-		expect(await run(s, 2 * GONE_CONFIRM_MS)).toEqual({ created: ["sp11"], errors: [], active: false });
-		expect(flightIds(f)).toEqual([]);
-	});
-
-	test("a second and a third run after a close change nothing and run one herdr-app ls each", async () => {
+	test("a second and a third run after a close change nothing and run no commands", async () => {
 		const s = await strand();
 		const { f } = s;
 		await run(s, 0);
 		await run(s, GONE_CONFIRM_MS);
 		const before = [observe(f), tree(f.state, notDb), heard(f)];
 		f.world.calls.length = 0;
-		for (const ms of [2 * GONE_CONFIRM_MS, 3 * GONE_CONFIRM_MS]) expect(await run(s, ms)).toEqual({ created: [], errors: [], active: false });
-		expect(f.world.calls).toEqual([["herdr-app", "ls"], ["herdr-app", "ls"]]);
+		for (const ms of [2 * GONE_CONFIRM_MS, 3 * GONE_CONFIRM_MS]) expect(await run(s, ms)).toEqual({ errors: [] });
+		expect(f.world.calls).toEqual([]);
 		expect([observe(f), tree(f.state, notDb), heard(f)]).toEqual(before);
 	});
 
@@ -439,28 +411,4 @@ describe("closing an earlier tower's flights", () => {
 		expect(released(s.f, 1)).toMatchObject([{ author: "controller:sp3", text: GONE_TEXT }]);
 	});
 
-	test("a command that meets the tick's budget fails with tick out of time, reported as the closing's line or as the flight's, leaving the flight and its claims", async () => {
-		const reading = await strand();
-		confirmed(reading);
-		let n = 0;
-		reading.f.world.before = cmd => {
-			if (cmd[0] === "herdr-app" && cmd[1] === "ls" && ++n === 2) reading.f.clock.now += 91_000;
-		};
-		const read = await run(reading, 0);
-		expect(read.errors).toEqual(["closing earlier flights: tick out of time"]);
-		expect(marker(reading.f)).toBe(String(reading.t0 - GONE_CONFIRM_MS));
-		expect(flightIds(reading.f)).toEqual(["a"]);
-		expect(ticket(reading.f, 1).state).toBe("claimed");
-
-		const flightLine = await strand();
-		confirmed(flightLine);
-		flightLine.f.world.before = cmd => {
-			if (cmd[0] === "hc" && cmd[1] === "ls") flightLine.f.clock.now += 91_000;
-		};
-		const late = await run(flightLine, 0);
-		expect(late.errors).toEqual(["alpha: flight a: tick out of time"]);
-		expect(flightIds(flightLine.f)).toEqual(["a"]);
-		expect(ticket(flightLine.f, 1)).toMatchObject({ state: "claimed", holder: flightLine.session });
-		expect(flightLine.f.world.ran("hc", "kill")).toEqual([]);
-	});
 });

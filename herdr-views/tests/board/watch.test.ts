@@ -97,11 +97,16 @@ test("an empty watch folder (server mode) starts no file watcher", async () => {
 	expect(watchers).toEqual([]);
 });
 
-test("the keeper runs airport open with each command's name unchanged, tower among them, and lists no names of its own", async () => {
-	const keeper = Object.assign(Object.create(Keeper.prototype), { kick: () => {} });
+test("the keeper makes no tick call on init and forwards each command name unchanged to airport open", async () => {
+	commands = [];
+	runs = [];
+	Keeper.prototype.init.call(Object.create(Keeper.prototype), {}, cx);
+	await settle();
+	expect(runs).toEqual([]);
+
 	commands = ["tower", "yazi", "finder"];
 	runs = [];
-	Keeper.prototype.init.call(keeper, {}, cx);
+	Keeper.prototype.init.call(Object.create(Keeper.prototype), {}, cx);
 	await settle();
 	expect(runs).toEqual([["open", "tower"], ["open", "yazi"], ["open", "finder"]]);
 });

@@ -9,8 +9,6 @@ import { ensureFolderAvailable, type FolderClaimContext, readLiveTerminals } fro
 import { takeUpEarlier } from "./take-up.ts";
 import type { AppSpace } from "./types.ts";
 
-// omp takes a while to start after the launch line is typed; a shell seen sooner is not a lost controller.
-const RELAUNCH_AFTER_MS = 60_000;
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|ksh)$/;
 
 interface ClaimTicket {
@@ -51,10 +49,6 @@ async function rollbackClaim(store: ProgramStore, p: Paths, space: string, claim
 
 async function claimBeforeOpen(store: ProgramStore, p: Paths, base: Tower, claimCtx?: FolderClaimContext): Promise<ClaimTicket> {
 	if (store.mode !== "server") return { tokenFile: undefined, tokenId: undefined, mintedHere: false };
-	if (claimCtx?.serverOlder) {
-		const tokenFile = await store.ensureControllerToken(base.space);
-		return { tokenFile, tokenId: undefined, mintedHere: false };
-	}
 	const tokenLink = path.join(p.dir, "controller.token");
 	const linkBefore = readLinkTarget(tokenLink);
 	await store.ensureTowerExists(base);
@@ -167,7 +161,7 @@ async function checkFolderAvailable(
 	claimCtx: FolderClaimContext | undefined,
 	earlier?: string,
 ): Promise<void> {
-	if (store.mode !== "server" || claimCtx?.serverOlder) return;
+	if (store.mode !== "server") return;
 	if (claimCtx) {
 		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier, claimCtx.freshlyClaimed);
 		return;
@@ -239,7 +233,7 @@ export async function ensureController(
 		if (info.status !== null) return "kept";
 		// Only the terminal's own shell is typed into: a shell started inside it (su, sudo -s) can belong to another user.
 		const ownShell = SHELLS.test(info.foreground?.name ?? "") && info.pid !== undefined && info.foreground?.pid === info.pid;
-		if (ownShell && ctx.now() - controller.launched > RELAUNCH_AFTER_MS) {
+		if (ownShell) {
 			await checkFolderAvailable(ctx, store, serverPlaceKey(tower), space.id, claimCtx, earlier);
 			const claimed = await claimBeforeOpen(store, p, tower, claimCtx);
 			writeRole(ctx, p, tower);

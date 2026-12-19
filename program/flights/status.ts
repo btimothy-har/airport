@@ -11,6 +11,7 @@ import { type FlightView, type QueueView, statusText } from "../../core/format/t
 import type { ProgramStore } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOmp, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 import { shownPlaces } from "./ticket-views.ts";
+import { closeEarlierFlights } from "../tower/earlier-flights.ts";
 
 // How long a flight's agent may sit at rest (any status but working, blocked or error: `idle`, or `done` after a turn), holding a claimed or assigned ticket, before it counts as `idle`.
 export const IDLE_MS = 10 * 60_000;
@@ -94,6 +95,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			if (holder && terminal !== undefined && live.get(terminal)?.state !== "live") stale.push({ id, holder });
 		}
 		if (stale.length > 0) await store.releaseStaleHolders(tower.space, stale, SESSION_ENDED, now);
+		await closeEarlierFlights(ctx, store);
 	}
 	const listed: StatusJson = {
 		space: tower.space,
