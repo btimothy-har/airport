@@ -19,6 +19,7 @@ export const DELIVERY_POLL_MS = 25;
 export interface ProgramStore {
 	readonly mode: "local" | "server";
 	serverEnvForLaunch(tokenFile: string): Record<string, string>;
+	serverCommit(): Promise<string | undefined>;
 
 	// Towers & flights
 	loadTower(space: string): Promise<Tower | undefined>;
@@ -351,6 +352,10 @@ function localStore(home: string): ProgramStore {
 			} finally {
 				pad.dispose();
 			}
+		},
+
+		serverCommit() {
+			return Promise.resolve(undefined);
 		},
 
 		dispose() {

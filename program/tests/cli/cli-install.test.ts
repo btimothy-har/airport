@@ -335,20 +335,20 @@ describe("airport install, upgrade and version", () => {
 
 	test("server-agent refuses missing, unknown, or extra arguments", async () => {
 		const bad = harness(() => ({}));
-		for (const args of [["server-agent"], ["server-agent", "restart"], ["server-agent", "on", "extra"]]) {
+		for (const args of [["server-agent"], ["server-agent", "reload"], ["server-agent", "on", "extra"]]) {
 			bad.err.length = 0;
 			expect(await main(args, bad.io)).toBe(1);
-			expect(bad.err).toEqual(["server-agent needs on | off | status"]);
+			expect(bad.err).toEqual(["server-agent needs on | off | restart | status"]);
 		}
 	});
 
-	test("server-agent on and off are refused inside a controller or flight session while status stays allowed", async () => {
+	test("server-agent on, off, and restart are refused inside a controller or flight session while status stays allowed", async () => {
 		for (const role of ["controller", "flight"]) {
-			for (const action of ["on", "off"]) {
+			for (const action of ["on", "off", "restart"]) {
 				const h = harness(() => ({ code: 0 }));
 				h.io.env.AIRPORT_ROLE = role;
 				expect(await main(["server-agent", action], h.io)).toBe(1);
-				expect(h.err).toEqual(["airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session"]);
+				expect(h.err).toEqual(["airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session"]);
 			}
 			const status = harness(() => ({ code: 1 }));
 			status.io.env.AIRPORT_ROLE = role;

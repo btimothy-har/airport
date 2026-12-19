@@ -223,13 +223,13 @@ In a second terminal (export the same `AIRPORT_SERVER_HOME` there first if you u
   - `label: com.btimothy-har.airport.server`
   - `plist: installed (~/Library/LaunchAgents/com.btimothy-har.airport.server.plist)`
   - `agent: loaded`
-  - `server: up (http://127.0.0.1:7420)`
+  - `server: up (http://127.0.0.1:7420, build <short commit>)`
 
-The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: every 4 hours by default, the server waits up to 75 s for in-progress HTTP requests to finish (open event streams do not delay it and are closed on exit), logs `airport-server serve: restarting on schedule` to `<server home>/server.log`, exits `0`, and launchd starts it again (if still busy after 75 s, it logs `scheduled restart deferred …` and tries again one interval later). Set `AIRPORT_RESTART_INTERVAL_SECS` when running `server-agent on` to change the interval in seconds (`0` disables scheduled restarts); every `server-agent on` rewrites the plist from the current environment, so pass it again when reloading (and re-run `server-agent on` once if an older plist exists). The hand-started `serve` above has no `AIRPORT_SERVER_MANAGED=1` and never exits on schedule.
+The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: every 4 hours by default, the server waits up to 75 s for in-progress HTTP requests to finish (open event streams do not delay it and are closed on exit), logs `airport-server serve: restarting on schedule` to `<server home>/server.log`, exits `0`, and launchd starts it again (if still busy after 75 s, it logs `scheduled restart deferred …` and tries again one interval later). Set `AIRPORT_RESTART_INTERVAL_SECS` when running `server-agent on` to change the interval in seconds (`0` disables scheduled restarts); every `server-agent on` rewrites the plist from the current environment, so pass it again when reloading. Because `airport server-agent restart` uses `launchctl kickstart -k` without rewriting the plist, after upgrading an older plist run `server-agent on` again so it gets `AIRPORT_SERVER_MANAGED=1`. The hand-started `serve` above has no `AIRPORT_SERVER_MANAGED=1` and never exits on schedule.
 
 **If `server-agent on` refuses:**
 - `a server is already running for <server home> (<url>) outside launchd: stop it first` — stop the hand-started `serve` process and run `server-agent on` again.
-- `airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session` — run it in an ordinary terminal outside any airport session.
+- `airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session` — run it in an ordinary terminal outside any airport session.
 - `airport server-agent: server binary not installed at <path>: install with SERVER=1 first` — re-run step 3's `make airport SERVER=1`.
 - `airport server-agent: launchctl bootstrap failed (…)` — check the printed `launchctl` detail, run `server-agent off`, and retry `server-agent on`.
 - `airport server-agent: invalid AIRPORT_RESTART_INTERVAL_SECS <value>: use a non-negative integer number of seconds` — set it to a non-negative integer (up to `u64::MAX`; `0` disables scheduled restarts), or unset it, and run `server-agent on` again.
@@ -332,4 +332,4 @@ Because step 3 gave the new airport a separate `AIRPORT_HOME`, every record in `
 - **Folder renames and moves:** A tower keeps the canonical folder path it was created with. Renaming or moving that folder, or retargeting a symlink to it, gives a new tower opened there a new, empty queue while the old tickets remain under the old path.
 - **Nested-folder towers:** A tower opened at a subfolder inside a repository has its own queue (separate from the repository root) and refuses a new flight naming another folder, but its flights still start at the top of their working copy.
 - **POSIX paths only:** Canonical place paths are POSIX paths only.
-- **Login agent is macOS only:** `airport server-agent on|off|status` uses macOS `launchd` (`~/Library/LaunchAgents/com.btimothy-har.airport.server.plist`).
+- **Login agent is macOS only:** `airport server-agent on|off|restart|status` uses macOS `launchd` (`~/Library/LaunchAgents/com.btimothy-har.airport.server.plist`).
