@@ -293,8 +293,7 @@ describe("flight plans access control and SSE visibility", () => {
 	});
 
 	test("a pilot cannot PATCH its own session to another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
-		const { url, pilot1, pilot2, pilotOtherTower } = await setupWorld();
-
+		const { url, human, pilot1, pilot2, pilotOtherTower } = await setupWorld();
 		// Same-tower and other-tower pilots cannot steal pilot1's omp_session_id via PATCH, and filing stays 403.
 		for (const [label, tok, tower, key, terminal] of [
 			["same-tower other flight", pilot2, "t1", "t1/f2@term-f2", "term-f2"],
@@ -341,7 +340,16 @@ describe("flight plans access control and SSE visibility", () => {
 		});
 		expect(afterRereg.status).toBe(409);
 		expect((await postPlan(url, pilot2, "sess-f1")).status).toBe(403);
-		expect((await postPlan(url, pilot1, "sess-f1")).status).toBe(201);
+
+		// A restarted flight (`--continue`) in a new terminal transfers its own omp_session_id off its old terminal row and can file.
+		const pilot1Restarted = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term-f1b" });
+		await registerSession(url, pilot1Restarted, "t1", "t1/f1@term-f1b", "term-f1b", "sess-f1");
+		const listed = (await (await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, { headers: bearer(human) })).json()) as {
+			sessions: { key: string; omp_session_id: string | null }[];
+		};
+		expect(listed.sessions.find(s => s.key === "t1/f1@term-f1")?.omp_session_id).toBeNull();
+		expect(listed.sessions.find(s => s.key === "t1/f1@term-f1b")?.omp_session_id).toBe("sess-f1");
+		expect((await postPlan(url, pilot1Restarted, "sess-f1")).status).toBe(201);
 	});
 	test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {
 		const { url, human, pilot1, ctrl1, ctrl2 } = await setupWorld();

@@ -742,15 +742,19 @@ mod tests {
     fn unique_session_omp_id_step_deduplicates_keeping_newest_and_enforces_uniqueness() {
         let home = temp_dir("dedup-sessions");
         let db_path = home.join("airport.db");
+        let step_idx = SCHEMA_STEPS
+            .iter()
+            .position(|s| s.name == "unique_session_omp_id")
+            .expect("unique_session_omp_id step");
         {
             let conn = Connection::open(&db_path).expect("open pre-step db");
-            for step in &SCHEMA_STEPS[..11] {
+            for step in &SCHEMA_STEPS[..step_idx] {
                 for sql in step.ddl {
                     conn.execute_batch(sql).expect(step.name);
                 }
             }
-            conn.execute_batch("PRAGMA user_version = 11;")
-                .expect("set v11");
+            conn.execute_batch(&format!("PRAGMA user_version = {step_idx};"))
+                .expect("set pre-step version");
             for id in ["t1", "t2"] {
                 conn.execute(
                     "INSERT INTO towers (id, place_key, place_path, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -763,6 +767,9 @@ mod tests {
                 ("t1", "t1/f2@p2", "p2", Some("/wt/2"), Some("dup-1")),
                 ("t1", "t1/f3@p3", "p3", Some("/wt/3"), Some("dup-2")),
                 ("t2", "t2/f1@p1", "p1", Some("/wt/4"), Some("dup-2")),
+                // Newer rowid has lexicographically smaller key to prove MAX(rowid), not MAX(key).
+                ("t1", "t1/f9@p9", "p9", Some("/wt/9"), Some("dup-3")),
+                ("t1", "t1/f0@p0", "p0", Some("/wt/0"), Some("dup-3")),
                 ("t1", "t1/f4@p4", "p4", Some("/wt/5"), Some("uniq-1")),
                 ("t1", "t1/f5@p5", "p5", None, None),
                 ("t2", "t2/f2@p2", "p2", None, None),
@@ -776,12 +783,12 @@ mod tests {
         }
 
         let _store =
-            Store::open(&db_path, &home, StoreConfig::default()).expect("upgrade v11 -> v12");
+            Store::open(&db_path, &home, StoreConfig::default()).expect("upgrade through dedup");
         let conn = Connection::open(&db_path).expect("reopen upgraded db");
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .expect("read user_version");
-        assert_eq!(version, 12);
+        assert_eq!(version, SCHEMA_STEPS.len() as i64);
 
         let read = |tower: &str, key: &str| -> (Option<String>, Option<String>) {
             conn.query_row(
@@ -800,6 +807,11 @@ mod tests {
         assert_eq!(
             read("t2", "t2/f1@p1"),
             (Some("/wt/4".into()), Some("dup-2".into()))
+        );
+        assert_eq!(read("t1", "t1/f9@p9"), (Some("/wt/9".into()), None));
+        assert_eq!(
+            read("t1", "t1/f0@p0"),
+            (Some("/wt/0".into()), Some("dup-3".into()))
         );
         assert_eq!(
             read("t1", "t1/f4@p4"),
