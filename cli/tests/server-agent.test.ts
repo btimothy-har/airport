@@ -141,15 +141,14 @@ describeCli("airport server-agent", target => {
 describe("Rust server-agent installed layout", () => {
 	const rustBin = resolveCliTargets().targets.find(t => t.name === "rust")?.cmd[0];
 
-	test("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
-		if (!rustBin) return;
+	test.skipIf(!rustBin)("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
 		const f = await createCliFixture({ server: true });
 		const box = makeAgentSandbox("com.example.airport.installed");
 		const install = path.join(box.root, "install");
 		const binDir = path.join(install, "bin");
 		fs.mkdirSync(binDir, { recursive: true });
 		const cliCopy = path.join(binDir, "airport");
-		fs.copyFileSync(rustBin, cliCopy);
+		fs.copyFileSync(rustBin!, cliCopy);
 		fs.writeFileSync(path.join(install, "airport"), "#!/bin/sh\n", { mode: 0o755 });
 		const serverStub = path.join(binDir, "airport-server");
 		fs.writeFileSync(
