@@ -1,6 +1,5 @@
 use crate::{AirportError, Env};
 use airport_protocol::{ErrorResponse, HealthResponse};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs;
 use std::io;
@@ -118,7 +117,6 @@ pub enum BaseUrl {
 #[derive(Debug, Clone)]
 pub enum TokenSource {
     None,
-    Static(String),
     File(PathBuf),
 }
 
@@ -202,16 +200,6 @@ impl HttpClient {
     fn resolve_token(&self) -> Result<Option<String>, AttemptError> {
         match &self.token {
             TokenSource::None => Ok(None),
-            TokenSource::Static(token) => {
-                let trimmed = token.trim();
-                if trimmed.is_empty() {
-                    return Err(AttemptError::Fatal(AirportError::with_code(
-                        "bearer token is empty",
-                        "token_unavailable",
-                    )));
-                }
-                Ok(Some(trimmed.to_string()))
-            }
             TokenSource::File(path) => match fs::read_to_string(path) {
                 Ok(text) => {
                     let trimmed = text.trim();
@@ -235,46 +223,19 @@ impl HttpClient {
         &self,
         method: &str,
         path: &str,
-        query: &[(&str, &str)],
-        body_json: Option<&str>,
         auth: bool,
     ) -> Result<(u16, String, String), AttemptError> {
         let url = format!("{}{}", self.resolve_base_url()?, path);
         let token = if auth { self.resolve_token()? } else { None };
 
         let mut req = ureq::http::Request::builder().method(method).uri(&url);
-        if !query.is_empty() {
-            let mut full = url;
-            full.push('?');
-            for (idx, (k, v)) in query.iter().enumerate() {
-                if idx > 0 {
-                    full.push('&');
-                }
-                full.push_str(&encode_component(k));
-                full.push('=');
-                full.push_str(&encode_component(v));
-            }
-            req = ureq::http::Request::builder().method(method).uri(&full);
-        }
         if let Some(tok) = token {
             req = req.header("authorization", format!("Bearer {tok}"));
         }
-        let result = if let Some(json) = body_json {
-            let built = req
-                .header("content-type", "application/json")
-                .body(json)
-                .map_err(|e| {
-                    AttemptError::Fatal(AirportError::with_code(e.to_string(), "network_error"))
-                })?;
-            self.agent.run(built)
-        } else {
-            let built = req.body(()).map_err(|e| {
-                AttemptError::Fatal(AirportError::with_code(e.to_string(), "network_error"))
-            })?;
-            self.agent.run(built)
-        };
-
-        let mut resp = result.map_err(classify_transport_error)?;
+        let built = req.body(()).map_err(|e| {
+            AttemptError::Fatal(AirportError::with_code(e.to_string(), "network_error"))
+        })?;
+        let mut resp = self.agent.run(built).map_err(classify_transport_error)?;
         let status = resp.status().as_u16();
         let reason = resp.status().canonical_reason().unwrap_or("").to_string();
         let text = resp.body_mut().read_to_string().map_err(|e| {
@@ -287,18 +248,9 @@ impl HttpClient {
         &self,
         method: &str,
         path: &str,
-        query: &[(&str, &str)],
-        body: Option<&impl Serialize>,
         auth: bool,
     ) -> Result<T, AirportError> {
-        let body_json = match body {
-            Some(b) => {
-                Some(serde_json::to_string(b).map_err(|e| AirportError::new(e.to_string()))?)
-            }
-            None => None,
-        };
-        let (status, reason, text) =
-            self.send_with_retry(method, path, query, body_json.as_deref(), auth)?;
+        let (status, reason, text) = self.send_with_retry(method, path, auth)?;
         if !(200..300).contains(&status) {
             return Err(parse_error_response(status, &reason, &text));
         }
@@ -310,14 +262,12 @@ impl HttpClient {
         &self,
         method: &str,
         path: &str,
-        query: &[(&str, &str)],
-        body_json: Option<&str>,
         auth: bool,
     ) -> Result<(u16, String, String), AirportError> {
         let deadline = Instant::now() + self.retry.window;
         let mut delay = self.retry.initial_delay;
         loop {
-            match self.send_once(method, path, query, body_json, auth) {
+            match self.send_once(method, path, auth) {
                 Ok(ok) => return Ok(ok),
                 Err(AttemptError::Fatal(err)) => return Err(err),
                 Err(AttemptError::PreConnect(err)) => {
@@ -334,7 +284,7 @@ impl HttpClient {
     }
 
     pub fn health(&self) -> Result<HealthResponse, AirportError> {
-        self.request_json("GET", "/api/v1/health", &[], None::<&()>, false)
+        self.request_json("GET", "/api/v1/health", false)
     }
 }
 
@@ -373,18 +323,6 @@ pub fn parse_error_response(status: u16, reason: &str, body: &str) -> AirportErr
         }
     }
     AirportError::with_code(message, code)
-}
-
-fn encode_component(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -510,9 +448,7 @@ mod tests {
             TokenSource::File(token_file),
             fast_retry(),
         );
-        let res: HealthResponse = client
-            .request_json("GET", "/api/v1/health", &[], None::<&()>, true)
-            .unwrap();
+        let res: HealthResponse = client.request_json("GET", "/api/v1/health", true).unwrap();
         writer.join().unwrap();
         let req = server.join().unwrap();
         assert_eq!(res.status, "ok");
