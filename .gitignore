@@ -21,5 +21,6 @@ herdr-views/*/jsconfig.json
 # The prompt templates: built by `make template`
 prompts/templates/FLIGHT_TEMPLATE.md
 
-# Rust server build artifacts
+# Rust build artifacts
+/target/
 server/target/

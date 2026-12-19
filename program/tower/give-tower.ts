@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { plainPlaceText } from "../../core/host/places.ts";
+import { plainPlaceText, serverPlainPlaceText } from "../../core/host/places.ts";
 import { type Context, type Live, appJson, folderPlaceKey, real } from "../../core/host/run.ts";
 import { AirportError } from "../../core/store/store.ts";
 import { openProgramStore } from "../store.ts";
@@ -37,10 +37,10 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 		const existingTower = known.get(space.id)?.tower;
 		// A folder with neither git (with a main checkout) nor an entry in the places file is plain omp: it gets no tower, unless it had one.
 		if (!existingTower && !earlier) {
-			const place = await controllerFolder(ctx, space);
+			const place = await controllerFolder(ctx, space, undefined, store.mode === "server");
 			if (!place.repo) {
 				if (!space.tabs.some(tab => tab.name === PLAIN_TAB)) await appJson(ctx.run, ["do", "tab.new", JSON.stringify({ space: space.id, name: PLAIN_TAB, folder: place.folder, argv: ["omp", ...(place.folder === real(ctx.userHome) ? ["--allow-home"] : [])], focus: true })]);
-				return `${plainPlaceText(ctx.userHome, place.folder)} A plain omp session is open there.`;
+				return `${store.mode === "server" ? serverPlainPlaceText(place.folder) : plainPlaceText(ctx.userHome, place.folder)} A plain omp session is open there.`;
 			}
 		}
 		const outcome = await ensureController(ctx, space, restore || !existingTower?.controller, listed, earlier, store, { spaces, known, live: getLive });

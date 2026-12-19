@@ -36,9 +36,11 @@ export function toFlight(rec: FlightRecord): Flight {
 		terminal: rec.terminal,
 		launched: rec.launched,
 		copy: {
+			...(rec.copy.kind ? { kind: rec.copy.kind } : {}),
 			path: rec.copy.path,
 			branch: rec.copy.branch,
 			base: rec.copy.base,
+			...(rec.copy.subfolder ? { subfolder: rec.copy.subfolder } : {}),
 			...(rec.copy.custom ? { custom: rec.copy.custom } : {}),
 		},
 	};
@@ -53,7 +55,7 @@ export function fromFlight(flight: Flight): FlightRecord {
 		effort: flight.effort,
 		terminal: flight.terminal,
 		launched: flight.launched,
-		copy: { path: flight.copy.path, branch: flight.copy.branch, base: flight.copy.base, custom: flight.copy.custom },
+		copy: { kind: flight.copy.kind, path: flight.copy.path, branch: flight.copy.branch, base: flight.copy.base, subfolder: flight.copy.subfolder, custom: flight.copy.custom },
 	};
 }
 
@@ -257,7 +259,12 @@ export function toPlan(p: ServerPlan): Plan {
 					...(c.verdict ? { verdict: c.verdict } : {}),
 					...(c.explanation ? { explanation: c.explanation } : {}),
 					...(c.checker ? { checker: c.checker } : {}),
-					findings: c.findings,
+					findings: c.findings.map(f => ({
+						priority: f.priority,
+						title: f.title,
+						evidence: f.evidence,
+						...(f.answer ? { answer: { disposition: f.answer.disposition, ...(f.answer.reason ? { reason: f.answer.reason } : {}) } } : {}),
+					})),
 					corrections: c.corrections,
 				})),
 				...(s.spec ? { spec: s.spec } : {}),
@@ -299,7 +306,7 @@ export function fromPlanAct(act: PlanAct): ServerPlanAct {
 		case "start":
 			return { op: "start", id: act.id, spec: act.spec };
 		case "end":
-			return { op: "end", id: act.id, result: act.result, commits: act.commits };
+			return { op: "end", id: act.id, result: act.result, commits: act.commits, answers: act.answers };
 		case "add":
 			return { op: "add", step: act.step, after: act.after, reason: act.reason };
 		case "move":

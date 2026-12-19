@@ -15,7 +15,7 @@ type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 type ServerEvent = components["schemas"]["ServerEvent"];
 type MintTokenResponse = components["schemas"]["MintTokenResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 
@@ -102,7 +102,7 @@ function sampleFlight(id: string, overrides: Partial<FlightRecord> = {}): Flight
 		effort: "med",
 		terminal: `term-${id}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main", custom: null },
+		copy: { kind: "full", path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main", custom: null },
 		...overrides,
 	};
 }
@@ -357,7 +357,7 @@ describe("agents flights endpoints", () => {
 });
 
 describe("agents sessions endpoints", () => {
-	test("sessions enforce newest-first order, re-register reset, literal prefix matching, terminal-matched PATCH, and forget", async () => {
+	test("sessions enforce newest-first order, re-register preservation, literal prefix matching, terminal-matched PATCH, and forget", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
@@ -414,7 +414,7 @@ describe("agents sessions endpoints", () => {
 		});
 		expect(wrongTerm.status).toBe(404);
 
-		// Set fields on s1, then re-register s1 to verify fields clear and s1 moves to the front.
+		// Set fields on s1, then re-register s1 to verify fields are preserved rather than cleared.
 		const encKey1 = encodeURIComponent("t1/fix_build@s1");
 		const setS1 = await fetch(`${url}/api/v1/towers/t1/sessions/${encKey1}`, {
 			method: "PATCH",
@@ -423,7 +423,7 @@ describe("agents sessions endpoints", () => {
 		});
 		expect(setS1.status).toBe(200);
 		const rereg = await register("t1/fix_build@s1", "s1");
-		expect(rereg).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: null, omp_session_id: null });
+		expect(rereg).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
 
 		// Literal `_` prefix does not match `fixXbuild`.
 		const filtered = await fetch(
@@ -433,11 +433,11 @@ describe("agents sessions endpoints", () => {
 		expect(filtered.status).toBe(200);
 		const filteredRows = ((await filtered.json()) as SessionListResponse).sessions;
 		expect(filteredRows.map((s) => s.key)).toEqual([
-			"t1/fix_build@s1",
 			"t1/fix_build@s3",
 			"t1/fix_build@s2",
+			"t1/fix_build@s1",
 		]);
-		expect(filteredRows[0]).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: null, omp_session_id: null });
+		expect(filteredRows[2]).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
 
 		// Forget removes only matching literal prefix.
 		const forgot = await fetch(

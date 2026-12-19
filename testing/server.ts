@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createClient, type FetchLike, type MintTokenRequest } from "../client/index.ts";
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../server/target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 

@@ -224,7 +224,7 @@ describe("install", () => {
 
 		const installed = [
 			"mods/airport/main.js", "mods/airport/mod.json", "mods/airport-tickets/main.js", "mods/airport-tickets/mod.json",
-			...["agents.ts", "deliveries.ts", "errors.ts", "events.ts", "http.ts", "index.ts", "message-board.ts", "plans.ts", "schema.d.ts", "scratchpad.ts", "tickets.ts"].map(name => `airport/client/${name}`),
+			...["agents.ts", "deliveries.ts", "errors.ts", "events.ts", "http.ts", "index.ts", "message-board.ts", "places.ts", "plans.ts", "schema.d.ts", "scratchpad.ts", "tickets.ts"].map(name => `airport/client/${name}`),
 			...["text.ts", "links.ts"].map(name => `airport/core/format/${name}`),
 			...["build.ts", "places.ts", "run.ts", "server-env.ts", "templates.ts"].map(name => `airport/core/host/${name}`),
 			...["store.ts", "server-map.ts", "sqlite.ts", "scratchpad.ts", "deliveries.ts", "plans.ts", "plan-store.ts"].map(name => `airport/core/store/${name}`),
@@ -235,7 +235,7 @@ describe("install", () => {
 			...["publish.ts", "reporter.ts", "reporter.md", "reporter.yml"].map(name => `airport/omp-session/reporter/${name}`),
 			...["extension.ts", "session.ts", "store.ts", "lifecycle.ts", "airport-process.ts", "tool-reply.ts", "turns.ts", "flight-params.ts", "board-tool.ts", "ticket-tool.ts", "ticket-text.ts", "report-tool.ts", "report-filing.ts"].map(name => `airport/omp-session/shared/${name}`),
 			...["index.ts", "towers.ts", "plans.ts", "scratchpad.ts", "deliveries.ts", "tickets.ts", "news.ts", "board.ts"].map(name => `airport/omp-session/shared/server/${name}`),
-			...["server-store.ts", "store.ts"].map(name => `airport/program/${name}`),
+			...["places.ts", "server-store.ts", "store.ts"].map(name => `airport/program/${name}`),
 			...["board.ts"].map(name => `airport/program/board/${name}`),
 			...["cli.ts"].map(name => `airport/program/cli/${name}`),
 			...["close-flight.ts", "copies.ts", "flight-state.ts", "flightplan.ts", "guards.ts", "launch.ts", "messages.ts", "new-flight.ts", "ops.ts", "sessions.ts", "start-flight.ts", "status.ts", "ticket-views.ts"].map(name => `airport/program/flights/${name}`),

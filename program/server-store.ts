@@ -169,6 +169,17 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		}
 	};
 
+	const runPlaceRoute = async <T>(fn: () => Promise<T>): Promise<T> => {
+		try {
+			return await fn();
+		} catch (error) {
+			if (error instanceof ClientError && error.status === 404 && error.code !== "not_found") {
+				throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
+			}
+			asAirportError(error);
+		}
+	};
+
 	return {
 		mode: "server",
 
@@ -647,6 +658,23 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				return undefined;
 			}
 		},
+
+		listPlaces: () => runPlaceRoute(() => adminClient().places.list()),
+		resolvePlace: (folder, space) =>
+			runPlaceRoute(async () => {
+				const c = env.AIRPORT_FLIGHT
+					? await callerClient(space)
+					: env.AIRPORT_ROLE === "controller" && space
+						? await controllerClient(space)
+						: resolveHostTokenFile()
+							? adminClient()
+							: space
+								? await controllerClient(space)
+								: adminClient();
+				return c.places.resolve(folder);
+			}),
+		setPlace: req => runPlaceRoute(() => adminClient().places.set(req)),
+		removePlace: folder => runPlaceRoute(() => adminClient().places.remove(folder)),
 
 		dispose() {},
 	};

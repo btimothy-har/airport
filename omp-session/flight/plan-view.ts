@@ -207,6 +207,10 @@ function findingsPanel(step: Step, check: Check, theme: ViewTheme, width: number
 	for (const finding of check.findings) {
 		putLines(out, width, `${finding.priority}  ${finding.title}`);
 		putLines(out, width, finding.evidence, 4);
+		if (finding.answer !== undefined) {
+			const answerLine = finding.answer.reason === undefined ? `answer: ${finding.answer.disposition}` : `answer: ${finding.answer.disposition} — ${finding.answer.reason}`;
+			putLines(out, width, answerLine, 4);
+		}
 		out.push("");
 	}
 	if (check.corrections.length > 0) {

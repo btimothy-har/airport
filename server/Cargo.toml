@@ -8,6 +8,7 @@ name = "airport-server"
 path = "src/main.rs"
 
 [dependencies]
+airport-protocol = { path = "../crates/protocol", features = ["openapi"] }
 axum = "0.8"
 futures-util = "0.3"
 getrandom = "0.2"

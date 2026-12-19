@@ -174,12 +174,14 @@ function parseRun(args: string[]): LaunchCall | undefined {
 
 /**
  * A scripted Herdr window, herdr-core and omp. It answers the commands the airport runs (`hc get`, `ls`, `send`, `run`,
- * `wait`, `read`, `kill` and `rm`, `herdr-app ls` and `do`) and runs git for real; any other command throws, so a test fails
+ * `wait`, `read`, `kill` and `rm`, `herdr-app ls`, `status` and `do`) and runs git for real; any other command throws, so a test fails
  * when the code runs one. A launched flight is a live terminal showing an agent; what omp does inside it, a test scripts with
  * `setState` and a session row (`register`).
  */
 export class World {
 	spaces: FakeSpace[] = [];
+	/** Mod popups currently showing, by name: `mod.open` toggles one and `herdr-app status` lists them. */
+	overlays: string[] = [];
 	terminals = new Map<string, FakeTerminal>();
 	shown: { space: string | null; tab: string | null; pane?: string } = { space: null, tab: null };
 	calls: string[][] = [];
@@ -435,6 +437,8 @@ export class World {
 			}));
 			return reply({ spaces, recent: [] });
 		}
+		if (args.length === 1 && args[0] === "status") return reply({ overlays: [...this.overlays] });
+		if (args[0] === "do" && args.length === 2 && args[1] === "airport-tickets.focus") return reply({ ok: true });
 		if (args[0] !== "do" || args.length !== 3) throw new Error(`unexpected command: herdr-app ${args.join(" ")}`);
 		const command = args[1];
 		const a = JSON.parse(args[2]) as Args;
@@ -528,6 +532,13 @@ export class World {
 				// Herdr answers a park of a terminal in no tab, or of none, as it answers any other.
 				for (const space of this.spaces) for (const tab of space.tabs) tab.terminals = tab.terminals.filter(terminal => terminal !== a.terminal);
 				return reply({ pending: true, terminal: a.terminal });
+			}
+			case "mod.open": {
+				const name = String(a.name);
+				const index = this.overlays.indexOf(name);
+				if (index >= 0) this.overlays.splice(index, 1);
+				else this.overlays.push(name);
+				return reply({ ok: true });
 			}
 			default:
 				throw new Error(`unexpected command: herdr-app do ${command}`);

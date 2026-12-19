@@ -60,6 +60,21 @@ CREATE TABLE IF NOT EXISTS folder_claims (
 CREATE INDEX IF NOT EXISTS idx_folder_claims_token_id ON folder_claims (token_id);
 ";
 
+pub const SESSIONS_UNIQUE_OMP_ID_DDL: &str = "
+UPDATE sessions
+SET omp_session_id = NULL
+WHERE omp_session_id IS NOT NULL
+  AND rowid NOT IN (
+      SELECT MAX(rowid)
+      FROM sessions
+      WHERE omp_session_id IS NOT NULL
+      GROUP BY omp_session_id
+  );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_omp_session_id
+    ON sessions (omp_session_id)
+    WHERE omp_session_id IS NOT NULL;
+";
+
 pub(crate) fn require_tower_access(
     auth: &AuthUser,
     tower_id: &str,
@@ -85,6 +100,18 @@ pub(crate) fn require_tower_access(
     Ok(())
 }
 
+pub(crate) fn pilot_session_key_matches(
+    tower_id: &str,
+    flight_id: Option<&str>,
+    terminal: &str,
+    key: &str,
+) -> bool {
+    match flight_id {
+        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{terminal}"),
+        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{terminal}")),
+    }
+}
+
 pub(crate) fn require_pilot_session(
     auth: &AuthUser,
     tower_id: &str,
@@ -108,11 +135,7 @@ pub(crate) fn require_pilot_session(
             "pilots can only update their own terminal session",
         ));
     }
-    let key_matches = match auth.identity.flight_id.as_deref() {
-        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{own_term}"),
-        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{own_term}")),
-    };
-    if !key_matches {
+    if !pilot_session_key_matches(tower_id, auth.identity.flight_id.as_deref(), own_term, key) {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",

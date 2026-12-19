@@ -5,11 +5,11 @@ import { type Plan, planLine } from "../../core/store/plans.ts";
 import { buildText, readBuild, shortCommit } from "../../core/host/build.ts";
 import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Condition, type Flight, type StatusJson, reposOf } from "../../core/store/store.ts";
-import { serverPlaceOf } from "../server-store.ts";
+import { serverPlaceKey, serverPlaceOf } from "../server-store.ts";
 import { sessionFiles } from "./sessions.ts";
 import { type FlightView, type QueueView, statusText } from "../../core/format/text.ts";
 import type { ProgramStore } from "../store.ts";
-import { SESSION_ENDED, STARTING_MS, flightOmp, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
+import { SESSION_ENDED, STARTING_MS, flightOmp, isMain, normalizeWorktree, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 import { shownPlaces } from "./ticket-views.ts";
 import { closeEarlierFlights } from "../tower/earlier-flights.ts";
 
@@ -60,7 +60,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 	for (const flight of tower.flights) {
 		const name = sessionName(tower.space, flight.id, flight.terminal);
 		const row = await store.sessionRow(tower.space, name);
-		const base = { flight, activity: live?.get(flight.terminal)?.status ?? null, worktree: row?.worktree || undefined, omp: row?.omp };
+		const base = { flight, activity: live?.get(flight.terminal)?.status ?? null, worktree: row?.worktree ? normalizeWorktree(flight, row.worktree) : undefined, omp: row?.omp };
 		if (!live) {
 			views.push({ ...base, session: "unknown" });
 			continue;
@@ -130,7 +130,14 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 		};
 	});
 	const commit = await store.serverCommit();
-	const baseText = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, flights, queues, unreadable: !live });
+	// Best-effort for status display: an older server without /api/v1/places/resolve must not break `status`; other errors surface.
+	const place = store.mode === "server" && !reading
+		? await store.resolvePlace(serverPlaceKey(tower), tower.space).catch((error: unknown) => {
+			if (error instanceof AirportError && error.kind === "server_older") return null;
+			throw error;
+		})
+		: null;
+	const baseText = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, place: place ?? undefined, flights, queues, unreadable: !live });
 	const text = closingErrors.length > 0 ? `${baseText}\n${closingErrors.join("\n")}` : baseText;
 	return json ? JSON.stringify({ ...listed, text } satisfies StatusJson) : text;
 }

@@ -332,6 +332,7 @@ describe("omp-session server mode", () => {
 
 	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
+		flight.sessionId = "omp-plan-1";
 		await flight.fire("session_start");
 
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
@@ -510,7 +511,7 @@ describe("omp-session server mode", () => {
 				);
 			};
 			await dispatchCheck("build#2", "fail");
-			expect((await runFp({ op: "end", id: "build", result: "try 2", commits: [headSha] })).content[0].text).toContain("build#3");
+			expect((await runFp({ op: "end", id: "build", result: "try 2", commits: [headSha], answers: [{ disposition: "fixed" }] })).content[0].text).toContain("build#3");
 			await dispatchCheck("build#3", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
@@ -542,7 +543,7 @@ describe("omp-session server mode", () => {
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
 
 			// A third failed check opens hold #2, which the person lifts via `/flightplan resume` through `runAirport` -> `airport flightplan resume`.
-			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha] })).content[0].text).toContain("build#4");
+			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha], answers: [{ disposition: "fixed" }] })).content[0].text).toContain("build#4");
 			await dispatchCheck("build#4", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 

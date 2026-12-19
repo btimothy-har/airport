@@ -1,7 +1,7 @@
 /**
  * What only a flight's session has: where it works recorded for the tower, its `flight` tool, the mailbox and the stop in the wrong folder.
  */
-import * as fs from "node:fs";
+import { real, worktreeRoot } from "../../core/host/run.ts";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { scrub } from "../../core/format/text.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
@@ -27,6 +27,9 @@ const flightToolDescription = (serverMode: boolean): string => `Shows the flight
 export function registerFlight(s: AirportSession): void {
 	const { pi, space, terminal, self, value, store, activate } = s;
 	let registered = false;
+	const repoKey = value("AIRPORT_REPO");
+	const plainOrCustom = repoKey.startsWith("place:") || repoKey.startsWith("folder:");
+	const worktreeOf = (cwd: string): string => (plainOrCustom ? real(cwd) : worktreeRoot(cwd));
 	let placed: string | undefined;
 	let identified: string | undefined;
 	const ensureRegistered = async (): Promise<void> => {
@@ -37,8 +40,8 @@ export function registerFlight(s: AirportSession): void {
 	/** Records where the session works and its omp session id, when either changed since this process last did. */
 	const record = async (ctx: { cwd: string; sessionManager: { getSessionId(): string } }): Promise<void> => {
 		await ensureRegistered();
-		// omp may spell the folder differently from the real path (`/tmp` for `/private/tmp`); the store and the controller compare real paths.
-		const folder = fs.existsSync(ctx.cwd) ? fs.realpathSync(ctx.cwd) : ctx.cwd;
+		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
+		const folder = worktreeOf(ctx.cwd);
 		if (placed !== folder) {
 			await store.placeSession(space, self, terminal, folder);
 			placed = folder;
@@ -70,7 +73,7 @@ export function registerFlight(s: AirportSession): void {
 		await activate();
 		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
 		// in its main checkout is left for its first turn to record.
-		const [here, main] = [ctx.cwd, value("AIRPORT_MAIN")].map(dir => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir));
+		const [here, main] = [worktreeOf(ctx.cwd), real(value("AIRPORT_MAIN"))];
 		await tryRecord(ctx, here === main);
 		if (ctx.mode !== "tui") return;
 		mailbox.open(ctx);
@@ -135,7 +138,7 @@ export function registerFlight(s: AirportSession): void {
 	// The airport makes the flight's working copy and starts omp in it; a session still in the main checkout would change the controller's own files.
 	pi.on("tool_call", (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		const [here, main] = [ctx.cwd, value("AIRPORT_MAIN")].map(dir => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir));
+		const [here, main] = [worktreeOf(ctx.cwd), real(value("AIRPORT_MAIN"))];
 		return here === main ? { block: true, reason: NO_WORKTREE } : undefined;
 	});
 }
