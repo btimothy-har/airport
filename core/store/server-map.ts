@@ -257,7 +257,12 @@ export function toPlan(p: ServerPlan): Plan {
 					...(c.verdict ? { verdict: c.verdict } : {}),
 					...(c.explanation ? { explanation: c.explanation } : {}),
 					...(c.checker ? { checker: c.checker } : {}),
-					findings: c.findings,
+					findings: c.findings.map(f => ({
+						priority: f.priority,
+						title: f.title,
+						evidence: f.evidence,
+						...(f.answer ? { answer: { disposition: f.answer.disposition, ...(f.answer.reason ? { reason: f.answer.reason } : {}) } } : {}),
+					})),
 					corrections: c.corrections,
 				})),
 				...(s.spec ? { spec: s.spec } : {}),
@@ -299,7 +304,7 @@ export function fromPlanAct(act: PlanAct): ServerPlanAct {
 		case "start":
 			return { op: "start", id: act.id, spec: act.spec };
 		case "end":
-			return { op: "end", id: act.id, result: act.result, commits: act.commits };
+			return { op: "end", id: act.id, result: act.result, commits: act.commits, answers: act.answers };
 		case "add":
 			return { op: "add", step: act.step, after: act.after, reason: act.reason };
 		case "move":

@@ -14,7 +14,9 @@ export type HoldReason = "failed" | "drop" | "criteria" | "objective"; // the la
 export type Who = "pilot" | "checker" | "controller" | "person";
 export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 export type Priority = (typeof PRIORITIES)[number];
-export interface Finding { priority: Priority; title: string; evidence: string }
+export type FindingDisposition = "fixed" | "declined";
+export interface FindingAnswer { disposition: FindingDisposition; reason?: string }
+export interface Finding { priority: Priority; title: string; evidence: string; answer?: FindingAnswer }
 export interface Check { n: number; started: number; commits: string[]; verdict?: "pass" | "fail"; at?: number; explanation?: string; findings: Finding[]; corrections: string[]; checker?: string }
 export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; fails: number; holdsAt: number; started?: number; finished?: number; checks: Check[] }
 export type LogWhat = "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
@@ -26,7 +28,7 @@ export interface FileInput { objectives: string[]; tickets: number[]; steps: New
 export type Act =
 	| { do: "file" }
 	| { do: "start"; id: string; spec?: string }
-	| { do: "end"; id: string; result: string; commits: string[] }
+	| { do: "end"; id: string; result: string; commits: string[]; answers?: FindingAnswer[] }
 	| { do: "add"; step: NewStep; after?: string; reason: string }
 	| { do: "move"; id: string; after?: string; reason: string }
 	| { do: "drop"; id: string; reason: string }
@@ -38,6 +40,8 @@ export type Act =
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 const STOP_ALL_WORK = "; stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume";
+const BLOCKING_HOLD_TEXT = "failed checks included a failing command, a P0/P1 finding, or no findings";
+const isP2P3Only = (findings: readonly Finding[]): boolean => findings.length > 0 && !findings.some(f => f.priority === "P0" || f.priority === "P1");
 const ANSWERED = { continue: "continued", approve: "approved", refuse: "refused" } as const;
 /** Per edit: what its reason must tell, and what the refusal while a step is being checked adds. */
 const EDITS = {
@@ -201,8 +205,27 @@ function transition(plan: Plan, act: Act, by: Who, at: number): string | undefin
 			if (act.result.trim() === "") return "end needs result";
 			if (step.kind === "build" && act.commits.length === 0) return "end needs commits: name the commits you made for this step";
 			if (step.kind !== "build" && step.kind !== "review" && act.commits.length > 0) return "commits are named on build and review steps";
+			const wasChecking = step.state === "checking";
+			const lastFailed = step.checks.findLast(c => c.verdict === "fail");
+			const failed = lastFailed && lastFailed.findings.length > 0 ? lastFailed : undefined;
+			const answers = act.answers ?? [];
+			if (failed === undefined) {
+				if (answers.length > 0) return "answers are only given after a failed check with findings";
+			} else {
+				const alreadyAnswered = failed.findings.every(f => f.answer !== undefined);
+				if (!(wasChecking && alreadyAnswered && answers.length === 0)) {
+					if (answers.length !== failed.findings.length) return `end needs ${failed.findings.length} answers for the findings of check ${failed.n} (got ${answers.length}); pass answers: [{disposition: "fixed" | "declined", reason?}] in order (declined needs a reason)`;
+					for (let i = 0; i < answers.length; i++) {
+						const ans = answers[i];
+						const trimmed = ans.reason?.trim() ?? "";
+						const reason = trimmed === "" ? undefined : trimmed;
+						if (ans.disposition === "declined" && reason === undefined) return `declined finding ${i + 1} needs a reason`;
+						failed.findings[i].answer = reason === undefined ? { disposition: ans.disposition } : { disposition: ans.disposition, reason };
+					}
+				}
+			}
 			step.result = act.result;
-			if (CHECKED[step.kind] || step.state === "checking") {
+			if (CHECKED[step.kind] || wasChecking) {
 				step.state = "checking";
 				step.checks.push({ n: step.checks.length + 1, started: at, commits: act.commits, findings: [], corrections: [] });
 				note("checking", act.result, step.id);
@@ -217,20 +240,28 @@ function transition(plan: Plan, act: Act, by: Who, at: number): string | undefin
 		case "verdict": {
 			const step = stepOf(plan, act.id);
 			if (step?.state !== "checking") return `step ${act.id} is not being checked`;
+			const isLaterReview = step.checks.some(c => c.verdict !== undefined);
 			const check = step.checks[step.checks.length - 1];
 			if (act.n !== check.n) return `check ${act.n} of ${act.id} is not its open check (${check.n})`;
-			Object.assign(check, { verdict: act.verdict, at, explanation: act.explanation, findings: act.findings, corrections: act.corrections, checker: act.checker });
-			if (act.verdict === "pass") {
+			const findings: Finding[] = act.findings.map(({ priority, title, evidence }) => ({ priority, title, evidence }));
+			const p2p3Only = isP2P3Only(findings);
+			const effectiveVerdict = act.verdict === "fail" && isLaterReview && p2p3Only ? "pass" : act.verdict;
+			Object.assign(check, { verdict: effectiveVerdict, at, explanation: act.explanation, findings, corrections: act.corrections, checker: act.checker });
+			if (effectiveVerdict === "pass") {
 				step.state = "completed";
 				step.finished = at;
 				note("passed", act.explanation, step.id);
 			} else {
 				step.state = "open";
-				step.fails += 1;
-				if (step.fails < step.holdsAt) note("failed", act.explanation, step.id);
-				else {
-					holdPlan("failed", step.id, "");
-					note("held", act.explanation, step.id);
+				if (!p2p3Only) {
+					step.fails += 1;
+					if (step.fails < step.holdsAt) note("failed", act.explanation, step.id);
+					else {
+						holdPlan("failed", step.id, BLOCKING_HOLD_TEXT);
+						note("held", act.explanation, step.id);
+					}
+				} else {
+					note("failed", act.explanation, step.id);
 				}
 			}
 			break;
@@ -402,3 +433,20 @@ export const headline = (text: string): string => {
 	const longWord = (wordEnd < 0 ? chars.length : wordEnd) - (space + 1) > HEADLINE_MAX;
 	return `${kept.slice(0, space > 0 && !longWord ? space : kept.length).join("")}…`;
 };
+
+/** Every declined finding across the plan, formatted as `- <step>#<n> <priority> <title> — <reason>`. */
+export function declinedFindings(plan: Plan): string[] {
+	return plan.steps.flatMap(step =>
+		step.checks.flatMap(check =>
+			check.findings
+				.filter(f => f.answer?.disposition === "declined")
+				.map(f => `- ${step.id}#${check.n} ${f.priority} ${f.title} — ${f.answer!.reason ?? ""}`),
+		),
+	);
+}
+
+/** The `\nDeclined findings ...` block appended to completion notices when the plan has declined findings, else `""`. */
+export function declinedSection(plan: Plan): string {
+	const declined = declinedFindings(plan);
+	return declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
+}

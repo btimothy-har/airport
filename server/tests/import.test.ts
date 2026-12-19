@@ -548,7 +548,7 @@ describe("airport-server migrate CLI", () => {
 			{
 				n: 1, started: 412, commits: ["c111111"], verdict: "fail", at: 414,
 				explanation: "Missing guard",
-				findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42" }],
+				findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42", answer: { disposition: "fixed" } }],
 				corrections: ["Add guard"], commands: [], checker: "chk-1",
 			},
 			{
