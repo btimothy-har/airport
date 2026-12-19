@@ -59,7 +59,7 @@ async function change(...paths: string[]): Promise<string[][]> {
 beforeEach(async () => {
 	watchers = [];
 	held = Promise.resolve();
-	// Without init, which would start a tick or a timer: only the state the watch and the read use, and a quiet window long past, so a
+	// Without init, which would start the board's refresh timer: only the state the watch and the read use, and a quiet window long past, so a
 	// mod that still had one would not hide behind it.
 	const board = Object.assign(Object.create(Board.prototype), { loading: false, again: false, quietUntil: 0, open: null, readSpace: null, scope: "tower", assignee: "", find: { value: () => "" }, watched: null });
 	board.watch({ watch: FOLDER, watchFile: TICKETS }, cx);

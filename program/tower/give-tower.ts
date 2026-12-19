@@ -52,8 +52,8 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 		const shown = outcome === "created" ? await freshSpace(ctx, space.id) : space;
 		const { pane } = towerTab(shown, controller);
 		await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);
-		await closeEarlierFlights(ctx, store);
-		return undefined;
+		const closingErrors = await closeEarlierFlights(ctx, store);
+		return closingErrors.length > 0 ? closingErrors.join("\n") : undefined;
 	} finally {
 		store.dispose();
 	}

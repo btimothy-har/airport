@@ -88,6 +88,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 		views.push({ ...base, session: state, condition, plan, planHolds });
 	}
 	// A session no flight of this store names (its workspace was closed) is settled by its holder's terminal, whichever tower's status runs.
+	let closingErrors: string[] = [];
 	if (live && !reading) {
 		const stale: { id: number; holder: string }[] = [];
 		for (const { id, holder } of await store.listTickets(tower.space, repos.map(repo => repo.key), ["claimed"])) {
@@ -95,7 +96,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			if (holder && terminal !== undefined && live.get(terminal)?.state !== "live") stale.push({ id, holder });
 		}
 		if (stale.length > 0) await store.releaseStaleHolders(tower.space, stale, SESSION_ENDED, now);
-		await closeEarlierFlights(ctx, store);
+		closingErrors = await closeEarlierFlights(ctx, store);
 	}
 	const listed: StatusJson = {
 		space: tower.space,
@@ -129,6 +130,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 		};
 	});
 	const commit = await store.serverCommit();
-	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, flights, queues, unreadable: !live });
+	const baseText = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, flights, queues, unreadable: !live });
+	const text = closingErrors.length > 0 ? `${baseText}\n${closingErrors.join("\n")}` : baseText;
 	return json ? JSON.stringify({ ...listed, text } satisfies StatusJson) : text;
 }

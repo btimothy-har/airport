@@ -39,7 +39,7 @@ The Rust HTTP server and its interface live alongside today's code under the tar
 | the omp extensions, the flight plan engine, the reporter | [docs/refs/layout-omp-session.md](docs/refs/layout-omp-session.md) |
 | a role prompt, the template builder, a skill or agent | [docs/refs/layout-prompts.md](docs/refs/layout-prompts.md) |
 | names, environment variables, the tools the halves share, assigning and claiming | [docs/refs/how-the-halves-meet.md](docs/refs/how-the-halves-meet.md) |
-| the mod, the tick, its locks, when a workspace gets a tower | [docs/refs/rules-tower.md](docs/refs/rules-tower.md) |
+| the Herdr key bridge, folder claims, when a workspace gets a tower | [docs/refs/rules-tower.md](docs/refs/rules-tower.md) |
 | sessions, claims, launches, closing, how a flight is started and ended | [docs/refs/rules-flights.md](docs/refs/rules-flights.md) |
 | how a working copy is made or removed | [docs/refs/rules-working-copies.md](docs/refs/rules-working-copies.md) |
 | the ticket store or how tickets are read | [docs/refs/rules-tickets.md](docs/refs/rules-tickets.md) |

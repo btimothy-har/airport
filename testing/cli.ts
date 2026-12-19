@@ -62,7 +62,7 @@ export const harness = (reply: (cmd: string[]) => Reply, stdin = ""): Harness =>
 
 export const json = (body: unknown): Reply => ({ stdout: JSON.stringify(body) });
 
-/** The context `main` builds from a harness's io, which `giveTowers` needs to give a workspace its tower before a tick; resolves to the workspaces that got one. */
+/** The context `main` builds from a harness's io, which `giveTowers` needs to give a workspace its tower; resolves to the workspaces that got one. */
 export const towersOf = (h: Harness, restore = false): Promise<string[]> => {
 	const ctx: Context = { run: h.io.run, home: airportHome(h.io.env), install: h.io.install, userHome: h.io.userHome, shell: "/bin/zsh", env: h.io.env, now: h.io.now, sleep: h.io.sleep, random: h.io.random };
 	return giveTowers(ctx, restore);

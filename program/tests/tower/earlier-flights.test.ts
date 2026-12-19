@@ -371,4 +371,19 @@ describe("closing an earlier tower's flights", () => {
 		expect(flightIds(viaFlight.f)).toEqual(["a"]);
 		expect(ticket(viaFlight.f, 1)).toMatchObject({ state: "claimed", holder: viaFlight.session });
 	});
+
+	test("open tower and controller status surface errors from closeEarlierFlights instead of discarding them", async () => {
+		for (const trigger of ["open tower", "controller status"] as const) {
+			const s = await strand();
+			fs.mkdirSync(markerPath(s.f), { recursive: true });
+			if (trigger === "open tower") {
+				s.f.world.shown = { space: "sp9", tab: controllerOf(s.f, "sp9").tab };
+				const out = await open(s.f.ctx, "tower");
+				expect(out).toMatch(/^alpha: /);
+			} else {
+				const out = await runOp("status", {}, { ...s.f.ctx, env: { ...s.f.ctx.env, AIRPORT_ROLE: "controller", HC_TERMINAL_ID: controllerOf(s.f, "sp9").terminal } });
+				expect(out).toMatch(/\nalpha: /);
+			}
+		}
+	});
 });
