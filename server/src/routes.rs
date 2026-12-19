@@ -6,6 +6,7 @@ use crate::contract::{
 use crate::deliveries::{self, AckHook};
 use crate::log::{CallerSlot, RequestLog, ServerErrorReason, SseLogged};
 use crate::message_board;
+use crate::places;
 use crate::plans;
 use crate::restart::InFlightTracker;
 use crate::scratchpad;
@@ -139,6 +140,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(message_board::routes::routes())
         .merge(scratchpad::routes::routes())
         .merge(plans::routes::routes())
+        .merge(places::routes::routes())
         .merge(workspace::routes::router())
         .layer(middleware::from_fn_with_state(
             state.in_flight.clone(),

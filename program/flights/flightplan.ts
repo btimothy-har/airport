@@ -1,6 +1,6 @@
 import { sessionName } from "../../core/store/tickets/names.ts";
 import { DeliveryError } from "../../core/store/deliveries.ts";
-import { isOpen, nextText } from "../../core/store/plans.ts";
+import { declinedSection, isOpen, nextText } from "../../core/store/plans.ts";
 import { type Context } from "../../core/host/run.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
 import { type Tower, AirportError } from "../../core/store/store.ts";
@@ -29,7 +29,7 @@ export async function flightplan(ctx: Context, tower: Tower, store: ProgramStore
 	const verb = { continue: "let the held step of your flight plan continue", approve: "approved your request, so the plan is now as you asked", refuse: "refused your request, so the plan stays as it was" }[ask.op];
 	let told = "answered";
 	try {
-		await store.deliver(ctx, tower, flight, CONTROLLER_SENDER, `The controller ${verb}${ask.words === "" ? "" : `: ${ask.words}`}\nNext: ${nextText(answered.plan)}`, "plan_hold");
+		await store.deliver(ctx, tower, flight, CONTROLLER_SENDER, `The controller ${verb}${ask.words === "" ? "" : `: ${ask.words}`}\nNext: ${nextText(answered.plan)}${answered.plan.state === "complete" ? declinedSection(answered.plan) : ""}`, "plan_hold");
 	} catch (error) {
 		if (!(error instanceof AirportError || error instanceof DeliveryError)) throw error;
 		told = `answered, but flight ${id} did not take the message: tell it with flight send`;

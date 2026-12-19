@@ -23,6 +23,19 @@ export function folderPlaceKey(dir: string): string {
 	return fs.existsSync(dir) ? fs.realpathSync.native(dir) : path.resolve(dir);
 }
 
+/** The Git worktree root holding `dir`: walks up from `real(dir)` to the nearest folder containing a `.git` entry (file or directory), else `real(dir)`. A path that does not exist is returned as given. */
+export function worktreeRoot(dir: string): string {
+	if (!fs.existsSync(dir)) return dir;
+	const start = fs.realpathSync(dir);
+	let cur = start;
+	for (;;) {
+		if (fs.existsSync(path.join(cur, ".git"))) return cur;
+		const parent = path.dirname(cur);
+		if (parent === cur) return start;
+		cur = parent;
+	}
+}
+
 /**
  * Runs a program to the end; one that cannot be started answers like a shell's "command not found", and one that outlives
  * its limit is ended (code 124): SIGTERM, then SIGKILL two seconds later.
@@ -63,7 +76,7 @@ export const spawnRun: Run = async (cmd, options) => {
  * or in a bare repository. When git cannot answer (an unsafe repository, a broken worktree link, git missing or too slow) it throws
  * an `AirportError` with the first line of the failure: a guess would give the folder a place of its own for good.
  */
-export async function repoFor(cwd: string, run: Run, home: string): Promise<Repo | undefined> {
+export async function repoFor(cwd: string, run: Run, home: string, opts?: { ignorePlacesFile?: boolean }): Promise<Repo | undefined> {
 	let stat: fs.Stats;
 	try {
 		stat = fs.statSync(cwd);
@@ -73,9 +86,9 @@ export async function repoFor(cwd: string, run: Run, home: string): Promise<Repo
 		throw error;
 	}
 	if (!stat.isDirectory()) return undefined;
-	// An entry in the user's places file wins over git: the folder is a place whose working copies the user's commands make and remove.
+	// An entry in the user's places file wins over git in local mode: in server mode the file is not read.
 	const dir = fs.realpathSync(cwd);
-	if (commandsFor(home, dir)) return { key: `place:${dir}`, label: path.basename(dir) || dir, main: dir };
+	if (!opts?.ignorePlacesFile && commandsFor(home, dir)) return { key: `place:${dir}`, label: path.basename(dir) || dir, main: dir };
 	// In the C locale, since a folder place is told by git's own words. A broken worktree link says `not a git repository: <path>`
 	// with no parents searched: that folder is in a repository git cannot read.
 	const common = await run(["git", "rev-parse", "--git-common-dir"], { cwd, env: { LC_ALL: "C" } });

@@ -2,11 +2,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
-import { type Context } from "../../../core/host/run.ts";
+import { SERVER_OLDER_MESSAGE } from "../../../core/format/text.ts";
+import { type Context, spawnRun } from "../../../core/host/run.ts";
 import { paths } from "../../../core/store/store.ts";
 import { sessionName } from "../../../core/store/tickets/names.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
-import { fixture, gitSandbox } from "../../../testing/world.ts";
+import { fixture, git, gitSandbox } from "../../../testing/world.ts";
 import { runOp } from "../../flights/ops.ts";
 import { status } from "../../flights/status.ts";
 import { listTickets, showScratchpad, showTicket } from "../../flights/ticket-views.ts";
@@ -541,8 +542,8 @@ describe("program/flights server mode", () => {
 		const f = fixture();
 		const otherRepo = path.join(path.dirname(f.repo), "other-repo");
 		fs.mkdirSync(otherRepo, { recursive: true });
-		await f.ctx.run(["git", "-C", otherRepo, "init", "-q", "-b", "main"]);
-		await f.ctx.run(["git", "-C", otherRepo, "commit", "-q", "--allow-empty", "-m", "init"]);
+		git(otherRepo, "init", "-q", "-b", "main");
+		git(otherRepo, "commit", "-q", "--allow-empty", "-m", "init");
 		const sp = f.world.space("sp1", f.repo);
 		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
 		const ctx = serverCtx(f.ctx, srv);
@@ -1044,5 +1045,162 @@ describe("program/flights server mode", () => {
 		const customCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-custom", HC_TERMINAL_ID: sp.tabs[0].terminals[0] });
 		const text = await runOp("status", {}, customCtx);
 		expect(text).toContain("new: #1");
+	});
+
+	test("a nested-folder tower in server mode starts flights in the matching subfolder and status agrees on the worktree root", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const committedSub = path.join(f.repo, "areas", "team-a");
+		fs.mkdirSync(committedSub, { recursive: true });
+		fs.writeFileSync(path.join(committedSub, "README.md"), "team-a\n");
+		git(f.repo, "add", "areas/team-a/README.md");
+		git(f.repo, "commit", "-q", "-m", "add team-a");
+		const sp = f.world.space("sp-nested", committedSub);
+		f.world.shown = { space: "sp-nested", tab: sp.tabs[0].id };
+		const baseCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-nested" });
+		await giveTower(baseCtx, false);
+		const ctrlTerm = f.world.spaces[0].tabs[0].terminals[0];
+		const ctrlToken = path.join(paths(f.state, "sp-nested").dir, "controller.token");
+		const ctx: Context = {
+			...f.ctx,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, [TOKEN_FILE_ENV]: ctrlToken, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-nested", HC_TERMINAL_ID: ctrlTerm },
+		};
+
+		await runOp("new", { input: { id: "f1", title: "Nested work", charter: "Work in team-a." } }, ctx);
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		const [created] = await admin.agents.listFlights("sp-nested");
+		const runCmd = f.world.calls.find(c => c[0] === "hc" && c[1] === "run")!;
+		expect(runCmd[runCmd.indexOf("--cwd") + 1]).toBe(path.join(created.copy.path, "areas", "team-a"));
+
+		const pilot = createClient({ baseUrl: srv.url, tokenFile: path.join(paths(f.state, "sp-nested").dir, "flight-f1.token") });
+		const key1 = sessionName("sp-nested", "f1", created.terminal);
+		await pilot.agents.registerSession("sp-nested", { key: key1, terminal: created.terminal });
+		await pilot.agents.updateSession("sp-nested", key1, { terminal: created.terminal, worktree: path.join(created.copy.path, "areas", "team-a") });
+		f.world.terminals.get(created.terminal)!.status = { app: "omp", state: "idle" };
+
+		const parsed = JSON.parse(await runOp("status", { json: true, withText: true }, ctx));
+		expect(parsed.flights[0].worktree).toBe(fs.realpathSync(created.copy.path));
+		expect(parsed.flights[0].condition).toBeUndefined();
+		expect(parsed.text).not.toContain("worktree ");
+
+		// An untracked subfolder that does not exist in the working copy falls back to the worktree root.
+		const untrackedSub = path.join(f.repo, "local-only");
+		fs.mkdirSync(untrackedSub, { recursive: true });
+		const sp2 = f.world.space("sp-untracked", untrackedSub);
+		f.world.shown = { space: "sp-untracked", tab: sp2.tabs[0].id };
+		await giveTower(serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-untracked" }), false);
+		const ctrlTerm2 = f.world.spaces[1].tabs[0].terminals[0];
+		const ctrlToken2 = path.join(paths(f.state, "sp-untracked").dir, "controller.token");
+		const ctx2: Context = {
+			...f.ctx,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, [TOKEN_FILE_ENV]: ctrlToken2, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-untracked", HC_TERMINAL_ID: ctrlTerm2 },
+		};
+		await runOp("new", { input: { id: "f2", title: "Fallback work", charter: "Fallback to copy root." } }, ctx2);
+		const [created2] = await admin.agents.listFlights("sp-untracked");
+		const runCmd2 = f.world.calls.filter(c => c[0] === "hc" && c[1] === "run").at(-1)!;
+		expect(runCmd2[runCmd2.indexOf("--cwd") + 1]).toBe(created2.copy.path);
+	});
+
+	test("server-mode new, start, and status use server place settings for sparse copies, giveTower refuses a plain folder, and new fails with server_older on 404", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const wtRoot = path.join(path.dirname(f.repo), "custom-wt");
+		const sparseRepo = path.join(path.dirname(f.repo), "sparse-repo");
+		fs.mkdirSync(wtRoot, { recursive: true });
+		for (const rel of ["areas/team-a", "areas/team-b", "tools/meta"]) fs.mkdirSync(path.join(f.repo, rel), { recursive: true });
+		fs.writeFileSync(path.join(f.repo, "areas/team-a/a.txt"), "a\n");
+		fs.writeFileSync(path.join(f.repo, "areas/team-b/b.txt"), "b\n");
+		fs.writeFileSync(path.join(f.repo, "tools/meta/cfg.yml"), "ok: true\n");
+		git(f.repo, "add", "-A");
+		git(f.repo, "commit", "-q", "-m", "add sparse layout");
+		git(path.dirname(f.repo), "clone", "-q", "--no-checkout", f.repo, sparseRepo);
+		git(sparseRepo, "sparse-checkout", "init", "--cone");
+		git(sparseRepo, "sparse-checkout", "set", "areas/team-a", "areas/team-b", "tools/meta");
+		git(sparseRepo, "checkout", "-q", "main");
+		const teamA = fs.realpathSync(path.join(sparseRepo, "areas/team-a"));
+		const sparseReal = fs.realpathSync(sparseRepo);
+
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.places.set({
+			folder: sparseReal,
+			worktree_folder: fs.realpathSync(wtRoot),
+			extra_paths: ["tools/meta"],
+			setup_command: 'echo "$AIRPORT_FLIGHT" > .setup-ok',
+		});
+
+		const runWithShell: Context["run"] = (cmd, opts) => (cmd[0] === "/bin/sh" ? spawnRun(cmd, opts) : f.ctx.run(cmd, opts));
+		const sp = f.world.space("sp-sparse", teamA);
+		f.world.shown = { space: "sp-sparse", tab: sp.tabs[0].id };
+		await giveTower(serverCtx({ ...f.ctx, shell: "/bin/sh", run: runWithShell }, srv, { AIRPORT_SPACE: "sp-sparse" }), false);
+		const ctrlTerm = f.world.spaces[0].tabs[0].terminals[0];
+		const ctrlToken = path.join(paths(f.state, "sp-sparse").dir, "controller.token");
+		const ctx: Context = {
+			...f.ctx,
+			shell: "/bin/sh",
+			run: runWithShell,
+			env: { ...f.ctx.env, [SERVER_URL_FILE_ENV]: srv.urlFile, [TOKEN_FILE_ENV]: ctrlToken, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-sparse", HC_TERMINAL_ID: ctrlTerm },
+		};
+
+		await runOp("new", { input: { id: "f1", title: "Sparse work", charter: "Build in team-a." } }, ctx);
+		const [created] = await admin.agents.listFlights("sp-sparse");
+		expect(created.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });
+		expect(path.dirname(created.copy.path)).toBe(fs.realpathSync(wtRoot));
+		expect(fs.readFileSync(path.join(created.copy.path, ".setup-ok"), "utf8").trim()).toBe("f1");
+		expect(fs.existsSync(path.join(created.copy.path, "tools/meta/cfg.yml"))).toBe(true);
+		expect(fs.existsSync(path.join(created.copy.path, "areas/team-b"))).toBe(false);
+
+		const statusOut = await runOp("status", {}, ctx);
+		expect(statusOut).toContain(`Place settings from ${sparseReal}: worktree folder ${fs.realpathSync(wtRoot)}, extra paths tools/meta, setup command set`);
+		expect(statusOut).toContain(`working copy ${created.copy.path} (partial), branch ${created.copy.branch}, subfolder areas/team-a`);
+
+		// Deleting the copy and running `start` remakes a partial copy with the same place settings.
+		fs.rmSync(created.copy.path, { recursive: true, force: true });
+		f.world.terminals.get(created.terminal)!.state = "finished";
+		await runOp("start", { flight: "f1" }, ctx);
+		const [restarted] = await admin.agents.listFlights("sp-sparse");
+		expect(restarted.copy.path).not.toBe(created.copy.path);
+		expect(restarted.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });
+		expect(path.dirname(restarted.copy.path)).toBe(fs.realpathSync(wtRoot));
+		expect(fs.readFileSync(path.join(restarted.copy.path, ".setup-ok"), "utf8").trim()).toBe("f1");
+
+		// A plain folder is refused by giveTower and `new` (both default and explicit `repo`).
+		const realPlain = fs.realpathSync(f.plain);
+		const spPlain = f.world.space("sp-plain", f.plain);
+		f.world.shown = { space: "sp-plain", tab: spPlain.tabs[0].id };
+		const plainMsg = await giveTower(serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-plain" }), false);
+		expect(plainMsg).toContain("is plain omp, not an airport");
+		await admin.agents.createTower({ id: "sp-plain", place_key: realPlain, place_path: realPlain });
+		const plainCtx = serverCtx(f.ctx, srv, { AIRPORT_SPACE: "sp-plain", AIRPORT_ROLE: "controller", HC_TERMINAL_ID: spPlain.tabs[0].terminals[0] });
+		for (const repo of [undefined, realPlain]) {
+			const err = await runOp("new", { input: { id: "f-plain", title: "Plain", charter: "Should fail.", ...(repo ? { repo } : {}) } }, plainCtx)
+				.then(() => "")
+				.catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+			expect(err).toContain("is plain omp, not an airport");
+		}
+
+		// Older server answering 404 on /api/v1/places/resolve fails `new` with SERVER_OLDER_MESSAGE, while `status` ignores 404 and surfaces 500 (R8).
+		let resolveStatus = 404;
+		const proxy = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(req) {
+				const u = new URL(req.url);
+				if (u.pathname === "/api/v1/places/resolve") return new Response("err", { status: resolveStatus });
+				return fetch(`${srv.url}${u.pathname}${u.search}`, { method: req.method, headers: req.headers, body: req.body });
+			},
+		});
+		try {
+			const olderCtx: Context = {
+				...ctx,
+				env: { ...ctx.env, [SERVER_URL_FILE_ENV]: undefined, [SERVER_URL_ENV]: `http://127.0.0.1:${proxy.port}`, [ADMIN_TOKEN_FILE_ENV]: srv.humanTokenFile },
+			};
+			await expect(runOp("new", { input: { id: "f2", title: "Older server", charter: "Should fail." } }, olderCtx)).rejects.toThrow(SERVER_OLDER_MESSAGE);
+			const olderStatus = await runOp("status", {}, olderCtx);
+			expect(olderStatus).not.toContain("Place settings");
+			resolveStatus = 500;
+			await expect(runOp("status", {}, olderCtx)).rejects.toThrow();
+		} finally {
+			proxy.stop(true);
+		}
 	});
 });

@@ -79,7 +79,7 @@ function writePlans(tickets: Tickets): void {
 		findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42" }],
 		corrections: ["Add guard"], checker: "chk-1",
 	}, "checker", 414);
-	act("sess-complete", { do: "end", id: "build", result: "Added guard", commits: ["c222222"] }, "pilot", 416);
+	act("sess-complete", { do: "end", id: "build", result: "Added guard", commits: ["c222222"], answers: [{ disposition: "fixed" }] }, "pilot", 416);
 	act("sess-complete", {
 		do: "verdict", id: "build", n: 2, verdict: "pass", explanation: "Guard verified",
 		findings: [], corrections: [], checker: "chk-2",

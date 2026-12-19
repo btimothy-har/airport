@@ -193,7 +193,7 @@ async function driveToFailedHold(url: string, pilot: string, planId: number, ste
 			checker: "c1",
 		},
 	});
-	await actOk(url, pilot, planId, { by: "pilot", act: { op: "end", id: stepId, result: "try 2", commits: [] } });
+	await actOk(url, pilot, planId, { by: "pilot", act: { op: "end", id: stepId, result: "try 2", commits: [], answers: [{ disposition: "fixed" }] } });
 	return actOk(url, pilot, planId, {
 		by: "checker",
 		act: {
@@ -239,7 +239,7 @@ describe("flight plans HTTP API", () => {
 			const held = await driveToFailedHold(url, pilot1, first.id);
 			expect(held.state).toBe("held");
 			expect(held.holds).toBe(1);
-			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "", value: null });
+			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "failed checks included a failing command, a P0/P1 finding, or no findings", value: null });
 			expect(typeof held.hold?.since).toBe("number");
 			expect(held.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "design", text: "fail 2" });
 			const dupHeld = await postPlan(url, pilot1);
@@ -328,7 +328,7 @@ describe("flight plans HTTP API", () => {
 			expect(cur.steps[0]!.fails).toBe(0);
 			assertPlanInvariants(cur);
 			for (let n = 2; n <= 3; n++) {
-				cur = await actOk(url, pilot1, p1.id, { by: "pilot", act: { op: "end", id: "build", result: `r${n}`, commits: [`c${n}`] } });
+				cur = await actOk(url, pilot1, p1.id, { by: "pilot", act: { op: "end", id: "build", result: `r${n}`, commits: [`c${n}`], answers: [{ disposition: "fixed" }] } });
 				cur = await actOk(url, pilot1, p1.id, {
 					by: "checker",
 					act: { op: "verdict", id: "build", n, verdict: "fail", explanation: "broken", findings: [{ priority: "P1", title: "bug", evidence: "x" }], checker: "v" },
@@ -533,36 +533,57 @@ describe("flight plans HTTP API", () => {
 			}
 		});
 
-		test("non-blocking P2/P3 fails with passing commands reopen without consuming tries", async () => {
+		test("first review P2/P3-only fail reopens without consuming a try, and later review P2/P3-only fail completes as pass", async () => {
 			const { url, pilot1 } = await setupWorld();
 			const plan = await filePlan(url, pilot1);
 			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "attempt 1" } });
+			const firstFail = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: {
+					op: "verdict",
+					id: "design",
+					n: 1,
+					verdict: "fail",
+					explanation: "minor nits",
+					findings: [{ priority: "P2", title: "tidy name", evidence: "a.rs:1" }],
+					commands: [],
+					checker: "c1",
+				},
+			});
+			expect(firstFail.state).toBe("active");
+			expect(firstFail.holds).toBe(0);
+			expect(firstFail.steps[0]!.state).toBe("open");
+			expect(firstFail.steps[0]!.fails).toBe(0);
+			expect(firstFail.steps[0]!.checks[0]!.verdict).toBe("fail");
+			expect(firstFail.log.at(-1)).toMatchObject({ who: "checker", what: "failed", step: "design", text: "minor nits" });
 
-			for (let n = 1; n <= 3; n++) {
-				await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: `attempt ${n}` } });
-				const after = await actOk(url, pilot1, plan.id, {
-					by: "checker",
-					act: {
-						op: "verdict",
-						id: "design",
-						n,
-						verdict: "fail",
-						explanation: "minor nits",
-						findings: [{ priority: n === 1 ? "P2" : "P3", title: "nit", evidence: "style" }],
-						commands: n === 3 ? [] : [{ command: "cargo test", exit_code: 0 }],
-						checker: "c1",
-					},
-				});
-				expect(after.state).toBe("active");
-				expect(after.holds).toBe(0);
-				expect(after.steps[0]!.state).toBe("open");
-				expect(after.steps[0]!.fails).toBe(0);
-				const chk = after.steps[0]!.checks[n - 1]!;
-				expect(chk.verdict).toBe("fail");
-				expect(chk.findings).toEqual([{ priority: n === 1 ? "P2" : "P3", title: "nit", evidence: "style" }]);
-				expect(chk.commands).toEqual(n === 3 ? [] : [{ command: "cargo test", exit_code: 0 }]);
-				expect(after.log.at(-1)).toMatchObject({ who: "checker", what: "failed", step: "design", text: "minor nits" });
-			}
+			await actOk(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "design", result: "attempt 2", answers: [{ disposition: "declined", reason: "out of scope" }] },
+			});
+			const secondCheck = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: {
+					op: "verdict",
+					id: "design",
+					n: 2,
+					verdict: "fail",
+					explanation: "still minor nit",
+					findings: [{ priority: "P3", title: "minor nit", evidence: "a.rs:9" }],
+					commands: [{ command: "cargo test", exit_code: 0 }],
+					checker: "c2",
+				},
+			});
+			expect(secondCheck.state).toBe("active");
+			expect(secondCheck.holds).toBe(0);
+			expect(secondCheck.steps[0]!.state).toBe("completed");
+			expect(typeof secondCheck.steps[0]!.finished).toBe("number");
+			expect(secondCheck.steps[0]!.fails).toBe(0);
+			const chk2 = secondCheck.steps[0]!.checks[1]!;
+			expect(chk2.verdict).toBe("pass");
+			expect(chk2.findings).toEqual([{ priority: "P3", title: "minor nit", evidence: "a.rs:9" }]);
+			expect(secondCheck.log.at(-1)).toMatchObject({ who: "checker", what: "passed", step: "design", text: "still minor nit" });
 		});
 
 		test.each([
@@ -833,7 +854,7 @@ describe("flight plans HTTP API", () => {
 				[
 					"end build #2",
 					pilot1,
-					{ by: "pilot", act: { op: "end", id: "build", result: "built 2", commits: ["sha2"] } },
+					{ by: "pilot", act: { op: "end", id: "build", result: "built 2", commits: ["sha2"], answers: [{ disposition: "fixed" }] } },
 					a => expect(a.steps[1]!.checks).toHaveLength(2),
 				],
 				[
@@ -843,7 +864,7 @@ describe("flight plans HTTP API", () => {
 					a => {
 						expect(a.state).toBe("held");
 						expect(a.holds).toBe(6);
-						expect(a.hold).toMatchObject({ reason: "failed", step: "build", text: "", value: null });
+						expect(a.hold).toMatchObject({ reason: "failed", step: "build", text: "failed checks included a failing command, a P0/P1 finding, or no findings", value: null });
 						expect(a.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "build", text: "f2" });
 					},
 				],
@@ -861,7 +882,7 @@ describe("flight plans HTTP API", () => {
 				[
 					"end build #3 and pass",
 					pilot1,
-					{ by: "pilot", act: { op: "end", id: "build", result: "built 3", commits: ["sha3"] } },
+					{ by: "pilot", act: { op: "end", id: "build", result: "built 3", commits: ["sha3"], answers: [{ disposition: "fixed" }] } },
 					a => expect(a.steps[1]!.checks).toHaveLength(3),
 				],
 				[
@@ -1041,6 +1062,203 @@ describe("flight plans HTTP API", () => {
 			await driveToFailedHold(url, pilot1, pC.id);
 			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "approve", words: "ok", holds: 3 } }, 409, "approve on failed hold");
 			await assertRefused(pC.id, ctrl1, { by: "controller", act: { op: "answer", action: "refuse", words: "no", holds: 3 } }, 409, "refuse on failed hold");
+		});
+
+		test("pilot answers every finding on end, with validation, normalization, re-end preservation, and verdict stripping", async () => {
+			const { url, pilot1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1, {
+				omp_session_id: "sess-answers",
+				steps: [
+					{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] },
+					{ id: "review", kind: "review", goal: "Review", criteria: [] },
+				],
+			});
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "build" } });
+
+			// Unexpected answers before any failed check -> 400.
+			const unexpected = await postAct(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "build", result: "r1", commits: ["c1"], answers: [{ disposition: "fixed" }] },
+			});
+			expect(unexpected.status).toBe(400);
+			expect(((await unexpected.json()) as ErrorResponse).message).toBe("answers are only given after a failed check with findings");
+
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "build", result: "r1", commits: ["c1"] } });
+			// Checker-supplied answer on Verdict is stripped.
+			const v1 = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: {
+					op: "verdict",
+					id: "build",
+					n: 1,
+					verdict: "fail",
+					explanation: "two findings",
+					findings: [
+						{ priority: "P2", title: "bug", evidence: "a:1", answer: { disposition: "fixed" } },
+						{ priority: "P2", title: "style", evidence: "a:2" },
+					],
+					checker: "c1",
+				},
+			});
+			expect(v1.steps[0]!.checks[0]!.findings[0]).toEqual({ priority: "P2", title: "bug", evidence: "a:1" });
+
+			// Missing/mismatched count -> 400.
+			for (const bad of [[], [{ disposition: "fixed" }], [{ disposition: "fixed" }, { disposition: "fixed" }, { disposition: "fixed" }]]) {
+				const res = await postAct(url, pilot1, plan.id, {
+					by: "pilot",
+					act: { op: "end", id: "build", result: "r2", commits: ["c2"], answers: bad as never },
+				});
+				expect(res.status).toBe(400);
+				expect(((await res.json()) as ErrorResponse).message).toBe(`end needs 2 answers for the findings of check 1 (got ${bad.length}); pass answers: [{disposition: "fixed" | "declined", reason?}] in order (declined needs a reason)`);
+			}
+
+			// Declined without non-blank reason -> 400; over-length reason -> 400.
+			for (const reason of [undefined, "   "]) {
+				const res = await postAct(url, pilot1, plan.id, {
+					by: "pilot",
+					act: { op: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "declined", reason }, { disposition: "fixed" }] },
+				});
+				expect(res.status).toBe(400);
+				expect(((await res.json()) as ErrorResponse).message).toBe("declined finding 1 needs a reason");
+			}
+			const tooLong = await postAct(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "x".repeat(4001) }] },
+			});
+			expect(tooLong.status).toBe(400);
+			expect(((await tooLong.json()) as ErrorResponse).message).toBe("reason is 4001 characters; keep it to 4000 or fewer");
+
+			// Valid answers: fixed blank reason normalized to omitted; declined trimmed.
+			const end2 = await actOk(url, pilot1, plan.id, {
+				by: "pilot",
+				act: {
+					op: "end",
+					id: "build",
+					result: "r2",
+					commits: ["c2"],
+					answers: [
+						{ disposition: "fixed", reason: "   " },
+						{ disposition: "declined", reason: "  out of scope  " },
+					],
+				},
+			});
+			expect(end2.steps[0]!.checks[0]!.findings[0]!.answer).toEqual({ disposition: "fixed" });
+			expect(end2.steps[0]!.checks[0]!.findings[1]!.answer).toEqual({ disposition: "declined", reason: "out of scope" });
+
+			// Re-end while checking: empty answers preserves; non-empty replaces.
+			const reEndKeep = await actOk(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "build", result: "r2b", commits: ["c2b"] },
+			});
+			expect(reEndKeep.steps[0]!.checks).toHaveLength(3);
+			expect(reEndKeep.steps[0]!.checks[0]!.findings[1]!.answer).toEqual({ disposition: "declined", reason: "out of scope" });
+
+			const reEndReplace = await actOk(url, pilot1, plan.id, {
+				by: "pilot",
+				act: {
+					op: "end",
+					id: "build",
+					result: "r2c",
+					commits: ["c2c"],
+					answers: [
+						{ disposition: "fixed", reason: "  renamed helper  " },
+						{ disposition: "declined", reason: "reverted" },
+					],
+				},
+			});
+			expect(reEndReplace.steps[0]!.checks[0]!.findings[0]!.answer).toEqual({ disposition: "fixed", reason: "renamed helper" });
+			expect(reEndReplace.steps[0]!.checks[0]!.findings[1]!.answer).toEqual({ disposition: "declined", reason: "reverted" });
+
+			// A subsequent failed check with empty findings binds answers to that last failed check (no answers expected, earlier answers preserved).
+			await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "build", n: 4, verdict: "fail", explanation: "cmd failed", findings: [], commands: [{ command: "cargo test", exit_code: 1 }], checker: "c4" },
+			});
+			const unexpectedAfterEmpty = await postAct(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "build", result: "r3", commits: ["c3"], answers: [{ disposition: "fixed" }] },
+			});
+			expect(unexpectedAfterEmpty.status).toBe(400);
+			expect(((await unexpectedAfterEmpty.json()) as ErrorResponse).message).toBe("answers are only given after a failed check with findings");
+			const afterEmpty = await actOk(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "build", result: "r3", commits: ["c3"] },
+			});
+			expect(afterEmpty.steps[0]!.checks[0]!.findings[0]!.answer).toEqual({ disposition: "fixed", reason: "renamed helper" });
+		});
+
+		test.each([
+			["P1 finding", [{ priority: "P1" as const, title: "unmade fix", evidence: "a:1" }], []],
+			["P0 finding", [{ priority: "P0" as const, title: "crash", evidence: "a:2" }], [{ command: "cargo test", exit_code: 0 }]],
+			["failing command with P2 finding", [{ priority: "P2" as const, title: "nit", evidence: "a:3" }], [{ command: "cargo test", exit_code: 1 }]],
+			["empty findings", [], [{ command: "cargo test", exit_code: 0 }]],
+		])("later review fails and holds at holds_at on %s", async (_label, findings, commands) => {
+			const { url, pilot1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1" } });
+			// First review fails with P1 -> fails = 1.
+			await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "design", n: 1, verdict: "fail", explanation: "f1", findings: [{ priority: "P1", title: "gap", evidence: "e" }], checker: "c1" },
+			});
+			await actOk(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "design", result: "r2", answers: [{ disposition: "fixed" }] },
+			});
+			const held = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "design", n: 2, verdict: "fail", explanation: "f2", findings, commands, checker: "c2" },
+			});
+			expect(held.state).toBe("held");
+			expect(held.holds).toBe(1);
+			expect(held.steps[0]!.state).toBe("open");
+			expect(held.steps[0]!.fails).toBe(2);
+			expect(held.hold).toMatchObject({ reason: "failed", step: "design", text: "failed checks included a failing command, a P0/P1 finding, or no findings", value: null });
+			expect(held.log.at(-1)).toMatchObject({ who: "checker", what: "held", step: "design", text: "f2" });
+		});
+
+		test("re-ending a step before its first verdict still treats the first verdicted check as a first review", async () => {
+			const { url, pilot1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1b" } });
+			const firstVerdict = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "design", n: 2, verdict: "fail", explanation: "nit", findings: [{ priority: "P2", title: "style", evidence: "a:1" }], checker: "c2" },
+			});
+			expect(firstVerdict.steps[0]!.state).toBe("open");
+			expect(firstVerdict.steps[0]!.fails).toBe(0);
+			expect(firstVerdict.steps[0]!.checks[1]!.verdict).toBe("fail");
+		});
+
+		test("answers on a first open check while checking are refused with 400", async () => {
+			const { url, pilot1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1" } });
+			const res = await postAct(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "design", result: "r1b", answers: [{ disposition: "fixed" }] },
+			});
+			expect(res.status).toBe(400);
+			expect(((await res.json()) as ErrorResponse).message).toBe("answers are only given after a failed check with findings");
+		});
+
+		test("after a continue, a later P2/P3-only fail completes the step as pass", async () => {
+			const { url, pilot1, ctrl1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await driveToFailedHold(url, pilot1, plan.id);
+			await actOk(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "continue", words: "one more", holds: 1 } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "try 3", answers: [{ disposition: "fixed" }] } });
+			const after = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "design", n: 3, verdict: "fail", explanation: "style nit", findings: [{ priority: "P2", title: "nit", evidence: "a:1" }], checker: "c3" },
+			});
+			expect(after.state).toBe("active");
+			expect(after.steps[0]!.state).toBe("completed");
+			expect(after.steps[0]!.checks[2]!.verdict).toBe("pass");
 		});
 	});
 

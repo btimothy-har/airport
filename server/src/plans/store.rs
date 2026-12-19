@@ -383,6 +383,7 @@ mod tests {
                 id: "build".into(),
                 result: "done".into(),
                 commits: vec![PlanText("c1".into())],
+                answers: vec![],
             },
             PlanActor::Pilot,
             102,
@@ -402,6 +403,7 @@ mod tests {
                     priority: PlanPriority::P2,
                     title: "nit".into(),
                     evidence: "style".into(),
+                    answer: None,
                 }],
                 corrections: vec![],
                 commands: vec![PlanCommandResult {

@@ -386,7 +386,7 @@ describe("renderStatus", () => {
 		w.act(start("build"));
 		w.act(end("build", [w.built]));
 		w.act({ do: "verdict", id: "build", n: 1, verdict: "fail", explanation: "untested", findings: [{ priority: "P1", title: "Missing test", evidence: "no test" }], corrections: [], checker: CHECKER }, "checker");
-		return w.act(end("build", [w.built]));
+		return w.act({ do: "end", id: "build", result: "built", commits: [w.built], answers: [{ disposition: "fixed" }] });
 	};
 
 	const STOP_ALL_WORK = "; stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume";
@@ -430,7 +430,7 @@ describe("renderStatus", () => {
 		[
 			"a step with a failed check, its finding, and a check that is running",
 			failedThenChecking,
-			[...head("active", "tickets: 1"), "- build checking: Add parseMinutes", ...buildLines, "  check 1: fail", "    P1 Missing test", "  check 2: running", review, "next: wait for the verdict on build"],
+			[...head("active", "tickets: 1"), "- build checking: Add parseMinutes", ...buildLines, "  check 1: fail", "    P1 Missing test [fixed]", "  check 2: running", review, "next: wait for the verdict on build"],
 		],
 	])("shows %s", (_case, plan, expected) => {
 		expect(renderStatus(plan(world()), 1000).split("\n")).toEqual(expected);
@@ -453,4 +453,42 @@ test("end refused as already being checked answers with the open check's dispatc
 	expect(retried.isError).toBe(false);
 	expect(retried.text).toContain("build is being checked (build#1");
 	expect(retried.text).toContain('Check build#1');
+});
+
+test("end accepts finding answers, renderStatus shows them, and plan completion lists declined findings for the done report", async () => {
+	const w = world();
+	await w.run({ op: "start", id: "build" });
+	await w.run({ op: "end", id: "build", result: "built", commits: [w.built] });
+	w.act(
+		{
+			do: "verdict",
+			id: "build",
+			n: 1,
+			verdict: "fail",
+			explanation: "findings",
+			findings: [
+				{ priority: "P1", title: "bug", evidence: "a:1" },
+				{ priority: "P2", title: "style", evidence: "a:2" },
+			],
+			corrections: [],
+			checker: CHECKER,
+		},
+		"checker",
+	);
+	const retried = await w.run({
+		op: "end",
+		id: "build",
+		result: "answered",
+		commits: [w.built],
+		answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "out of scope" }],
+	});
+	expect(retried.isError).toBe(false);
+	const status = renderStatus(w.current()!, 1000);
+	expect(status).toContain("    P1 bug [fixed]");
+	expect(status).toContain("    P2 style [declined: out of scope]");
+	w.act({ do: "verdict", id: "build", n: 2, verdict: "pass", explanation: "ok", findings: [], corrections: [], checker: CHECKER }, "checker");
+	await w.run({ op: "start", id: "review" });
+	const completed = await w.run({ op: "end", id: "review", result: "reviewed" });
+	expect(completed.isError).toBe(false);
+	expect(completed.text).toContain("Declined findings (include in your done report):\n- build#1 P2 style — out of scope");
 });

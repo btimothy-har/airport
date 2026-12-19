@@ -20,8 +20,9 @@ export interface Repo { key: string; label: string; main: string; folder?: true 
 /** A flight's effort, in the words of omp's `task` tool; how a launch turns it into omp's arguments is `launchFlight`'s. */
 export const EFFORTS = ["lo", "med", "hi"] as const;
 export type Effort = (typeof EFFORTS)[number];
-/** A flight's working copy as the airport made it: where it is, its branch, and the ref it was cut from (`refs/remotes/origin/<d>`, or `refs/heads/<d>` in a place with no origin). */
-export interface WorkingCopy { path: string; branch: string; base: string; custom?: string }
+export type WorkingCopyKind = "full" | "partial";
+/** A flight's working copy as the airport made it: kind, where it is, its branch, the ref it was cut from (`refs/remotes/origin/<d>`, or `refs/heads/<d>` in a place with no origin), and optional subfolder for a nested-folder tower. */
+export interface WorkingCopy { kind?: WorkingCopyKind; path: string; branch: string; base: string; subfolder?: string; custom?: string }
 export interface Flight { id: string; title: string; charter: string; repo: Repo; effort?: Effort; terminal: string; launched: number; copy: WorkingCopy }
 export interface Controller { terminal: string; tab: string; since: number; launched: number }
 /** `spaceFolder`: the folder Herdr gave the workspace when the tower was made (a workspace's own, where `folder` is its repository's). `placeKey`: the server's immutable folder `place_key`, set only for towers loaded from the server (absent in local mode). */
