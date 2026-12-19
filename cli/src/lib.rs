@@ -3,9 +3,11 @@ pub mod cli;
 pub mod copies;
 pub mod extras;
 pub mod flight_state;
+pub mod flightplan;
 pub mod guards;
 pub mod herdr;
 pub mod http;
+pub mod ops;
 pub mod page;
 pub mod park;
 pub mod places;
@@ -80,6 +82,7 @@ impl Clock for SystemClock {
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
     let runner = run::SystemRunner;
+    let clock = SystemClock;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
     let cwd = std::env::current_dir().ok();
@@ -96,6 +99,7 @@ pub fn run_process() -> ExitCode {
         &env,
         install_dir.as_deref(),
         &runner,
+        &clock,
         cli::CliIo {
             cwd: cwd.as_deref(),
             user_home: user_home.as_deref(),
