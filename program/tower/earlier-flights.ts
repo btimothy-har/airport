@@ -3,15 +3,12 @@ import * as path from "node:path";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import { closeGone } from "../flights/close-flight.ts";
 import { type Context, type Live, appJson, liveTerminals } from "../../core/host/run.ts";
-import { AirportError } from "../../core/store/store.ts";
+import { AirportError, type Tower } from "../../core/store/store.ts";
 import { openProgramStore, type ProgramStore } from "../store.ts";
 import type { AppSpace } from "./types.ts";
 
 /** How long an earlier tower must have been seen gone, by a marker, before its flights are closed. */
 export const GONE_CONFIRM_MS = 30_000;
-/** How old a marker may be and still confirm: an older one is rewritten as a first sighting, so a close rests on two readings close together. */
-export const GONE_STALE_MS = 300_000;
-
 /**
  * Closes the flights of earlier towers of this folder whose workspace is gone. Guards: nothing runs and nothing is written without
  * the ticket file and a store with flights and a controller beside a same-folder store of another id (or a marker); a tower counts as
@@ -23,7 +20,12 @@ export const GONE_STALE_MS = 300_000;
 export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore): Promise<string[]> {
 	const store = storeArg ?? openProgramStore(ctx);
 	try {
-		const entries = (await store.listTowers()).map(entry => ({ ...entry, id: path.basename(entry.paths.dir), marker: path.join(entry.paths.dir, "gone-since") }));
+		let entries: { paths: { dir: string; store: string; role: string; ompSessions: string }; tower?: Tower; error?: string; id: string; marker: string }[];
+		try {
+			entries = (await store.listTowers()).map(entry => ({ ...entry, id: path.basename(entry.paths.dir), marker: path.join(entry.paths.dir, "gone-since") }));
+		} catch (error) {
+			return [`closing earlier flights: ${error instanceof Error ? error.message : String(error)}`];
+		}
 		const worth = entries.some(
 			entry => fs.existsSync(entry.marker) || (entry.tower?.controller && entry.tower.flights.length > 0 && entries.some(other => other.id !== entry.id && other.tower && other.tower.folder === entry.tower?.folder)),
 		);
@@ -76,7 +78,7 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 					const text = fs.existsSync(entry.marker) ? fs.readFileSync(entry.marker, "utf8").trim() : "";
 					const since = /^\d+$/.test(text) ? Number(text) : Number.NaN;
 					const now = ctx.now();
-					if (!Number.isSafeInteger(since) || since > now || now - since > GONE_STALE_MS) {
+					if (!Number.isSafeInteger(since) || since > now) {
 						fs.writeFileSync(entry.marker, String(now));
 						continue;
 					}
@@ -92,13 +94,15 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 							await closeGone(ctx, tower, flight, successor, store, live, held);
 						} catch (error) {
 							if (!(error instanceof AirportError)) throw error;
+							// Another concurrent closing pass already removed this flight: count it as closed.
+							if (error.message.includes("was started or closed by another command")) continue;
 							// `closeGone`'s own messages already open with `flight <id>`; a budget or hc error does not.
 							errors.push(`${tower.label}: ${error.message.startsWith(`flight ${flight.id}`) ? "" : `flight ${flight.id}: `}${error.message}`);
 						}
 					}
 					if (((await store.loadTower(entry.id))?.flights.length ?? 0) === 0) fs.rmSync(entry.marker, { force: true });
 				} catch (error) {
-					// One tower's failure (a busy ticket file, a marker that cannot be read or written, an unreadable store) is a line, not a failed tick.
+					// One tower's failure (a busy ticket file, a marker that cannot be read or written, an unreadable store) is a line, not a thrown error.
 					errors.push(`${tower?.label ?? entry.id}: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			}

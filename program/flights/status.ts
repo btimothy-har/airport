@@ -11,6 +11,7 @@ import { type FlightView, type QueueView, statusText } from "../../core/format/t
 import type { ProgramStore } from "../store.ts";
 import { SESSION_ENDED, STARTING_MS, flightOmp, isMain, normalizeWorktree, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 import { shownPlaces } from "./ticket-views.ts";
+import { closeEarlierFlights } from "../tower/earlier-flights.ts";
 
 // How long a flight's agent may sit at rest (any status but working, blocked or error: `idle`, or `done` after a turn), holding a claimed or assigned ticket, before it counts as `idle`.
 export const IDLE_MS = 10 * 60_000;
@@ -87,6 +88,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 		views.push({ ...base, session: state, condition, plan, planHolds });
 	}
 	// A session no flight of this store names (its workspace was closed) is settled by its holder's terminal, whichever tower's status runs.
+	let closingErrors: string[] = [];
 	if (live && !reading) {
 		const stale: { id: number; holder: string }[] = [];
 		for (const { id, holder } of await store.listTickets(tower.space, repos.map(repo => repo.key), ["claimed"])) {
@@ -94,6 +96,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			if (holder && terminal !== undefined && live.get(terminal)?.state !== "live") stale.push({ id, holder });
 		}
 		if (stale.length > 0) await store.releaseStaleHolders(tower.space, stale, SESSION_ENDED, now);
+		closingErrors = await closeEarlierFlights(ctx, store);
 	}
 	const listed: StatusJson = {
 		space: tower.space,
@@ -134,6 +137,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			throw error;
 		})
 		: null;
-	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, place: place ?? undefined, flights, queues, unreadable: !live });
+	const baseText = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, place: place ?? undefined, flights, queues, unreadable: !live });
+	const text = closingErrors.length > 0 ? `${baseText}\n${closingErrors.join("\n")}` : baseText;
 	return json ? JSON.stringify({ ...listed, text } satisfies StatusJson) : text;
 }

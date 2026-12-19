@@ -7,14 +7,14 @@ import { openProgramStore, type ProgramStore } from "../store.ts";
 import type { AppSpace } from "./types.ts";
 
 /**
- * Before a new tower's first launch (a tick with a proof, `choose`, `open tower`): the tower takes up the conversation of an earlier tower
+ * Before a new tower's first launch (`choose`, `open tower`): the tower takes up the conversation of an earlier tower
  * of its folder whose workspace Herdr no longer lists, whose controller terminal does not hold an omp (a terminal live with an agent status
  * does: `--continue` would start a fresh session; a shell does not) and that holds a session file (or, in local mode only, a scratchpad entry; in server mode the scratchpad belongs to the folder). It tries the tower
  * `earlier` names first, then the tower made for a workspace of its own folder (`spaceFolder`), then the newest by its controller's `since`.
  * What the tower holds moves, so it is taken up once and a chain of ids works. The one write under another workspace's id. The sessions
  * move last, and a marker in the new tower's folder names the tower taken until the tower is launched (`openController` removes it), so a
- * run that fails leaves the tower holding something or the new one launched without a store, and the next run that makes this tower (a tick
- * does, for a workspace with the marker) finishes with that tower and takes no other.
+ * run that fails leaves the tower holding something or the new one launched without a store, and the next `open tower` (which sees the marker)
+ * finishes with that tower and takes no other.
  */
 export async function takeUpEarlier(ctx: Context, p: Paths, base: Tower, listed: ReadonlySet<string>, earlier?: string, storeArg?: ProgramStore): Promise<string | undefined> {
 	const holds = (dir: string): boolean => fs.existsSync(dir) && fs.readdirSync(dir).length > 0;

@@ -5,7 +5,7 @@ export const TICKET_FILE = "airport.db";
 export const SCHEMA_VERSION = 3;
 
 // `noted` is not part of `Ticket`: 1 once the holder or a session of its flight has written a note, or the holder reported done, since the claim; the note that sets
-// it records the branch. A controller's `logCursor` is null until it asks for news, has news marked read or has its news started (`startNews`, by the tick's closing of an earlier tower's flights), and its `messageCursor`
+// it records the branch. A controller's `logCursor` is null until it asks for news, has news marked read or has its news started (`startNews`, by `closeEarlierFlights`), and its `messageCursor`
 // until it has news marked read; null counts as 0 for a message, and only a log cursor is seeded.
 // `created`, `updated` and `claimedAt` are kept as a record for someone reading the file; no code reads them.
 // `log` and `messages` ids never come back (AUTOINCREMENT): nothing deletes a row today; the key guards against a future delete handing an id a cursor has passed out again.

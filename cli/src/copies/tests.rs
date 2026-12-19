@@ -7,7 +7,7 @@ use std::thread;
 
 #[test]
 fn subfolder_of_could_not_make_and_folder_name_match_rules() {
-    let s = Scratch::new("sub", false);
+    let s = Scratch::new("sub");
     assert_eq!(
         subfolder_of(&s.main_dir, &s.main_dir.join("areas/team-a")),
         Some("areas/team-a".into())
@@ -31,7 +31,7 @@ fn subfolder_of_could_not_make_and_folder_name_match_rules() {
 
 #[test]
 fn full_copy_fetches_origin_tip_preserves_ssh_command_and_handles_nested_subfolder() {
-    let s = Scratch::new("plain", false);
+    let s = Scratch::new("plain");
     let pushed = commit_file(&s.peer, "b.txt", "two");
     run_git(&s.peer, &["push", "-q", "origin", "main"]);
     run_git(
@@ -88,7 +88,7 @@ fn full_copy_fetches_origin_tip_preserves_ssh_command_and_handles_nested_subfold
 
 #[test]
 fn start_point_handles_ls_remote_errors_hook_cleanup_and_local_fallbacks() {
-    let s = Scratch::new("startpt", false);
+    let s = Scratch::new("startpt");
     run_git(&s.main_dir, &["remote", "set-head", "origin", "-d"]);
     let ls_trace = Intercept::new(|_, _, _| None);
     assert_eq!(
@@ -181,7 +181,7 @@ fn start_point_handles_ls_remote_errors_hook_cleanup_and_local_fallbacks() {
 
 #[test]
 fn atomic_claim_resampling_and_non_eexist_failure_match_rules() {
-    let s = Scratch::new("conc", false);
+    let s = Scratch::new("conc");
     let ts = "20261208-144223";
     let dir = s.home.join(".airport/wt/alpha");
     fs::create_dir_all(&dir).unwrap();
