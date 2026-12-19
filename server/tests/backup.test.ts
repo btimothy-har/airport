@@ -218,8 +218,11 @@ describe("airport-server serve daily backups", () => {
 
 		const srv = await startServer(home);
 		await waitFor(
-			() => fs.readdirSync(backupsDir).some((n) => /^\d{4}-\d{2}-\d{2}\.db$/.test(n)),
-			"initial daily backup",
+			() => {
+				const entries = fs.readdirSync(backupsDir);
+				return entries.length === 1 && /^\d{4}-\d{2}-\d{2}\.db$/.test(entries[0]!);
+			},
+			"initial daily backup and staging cleanup",
 		);
 		const afterDate = new Date().toISOString().slice(0, 10);
 		const entries = fs.readdirSync(backupsDir).sort();
