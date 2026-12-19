@@ -111,26 +111,25 @@ pub(crate) fn mkdir_0700(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
+/// Returns the POSIX errno name if known, else the numeric errno (never raw `io::Error` text,
+/// matching TypeScript's `error.code`).
 pub(crate) fn io_error_code(err: &io::Error) -> String {
     #[cfg(unix)]
     if let Some(code) = err.raw_os_error() {
-        let name = match code {
-            libc::EACCES => Some("EACCES"),
-            libc::EEXIST => Some("EEXIST"),
-            libc::ELOOP => Some("ELOOP"),
-            libc::ENAMETOOLONG => Some("ENAMETOOLONG"),
-            libc::ENOENT => Some("ENOENT"),
-            libc::ENOSPC => Some("ENOSPC"),
-            libc::ENOTDIR => Some("ENOTDIR"),
-            libc::EPERM => Some("EPERM"),
-            libc::EROFS => Some("EROFS"),
-            _ => None,
+        return match code {
+            libc::EACCES => "EACCES".into(),
+            libc::EEXIST => "EEXIST".into(),
+            libc::ELOOP => "ELOOP".into(),
+            libc::ENAMETOOLONG => "ENAMETOOLONG".into(),
+            libc::ENOENT => "ENOENT".into(),
+            libc::ENOSPC => "ENOSPC".into(),
+            libc::ENOTDIR => "ENOTDIR".into(),
+            libc::EPERM => "EPERM".into(),
+            libc::EROFS => "EROFS".into(),
+            other => format!("errno {other}"),
         };
-        if let Some(name) = name {
-            return name.to_string();
-        }
     }
-    err.to_string()
+    format!("{:?}", err.kind())
 }
 
 pub(crate) fn stamp_of(now: SystemTime) -> String {
