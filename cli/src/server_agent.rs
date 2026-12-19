@@ -9,7 +9,6 @@ use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::HealthResponse;
-use std::ffi::CStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -170,23 +169,6 @@ fn is_file(path: &Path) -> bool {
     fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
 }
 
-fn system_user_home(env: &dyn Env) -> PathBuf {
-    if let Some(home) = env.get("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home);
-    }
-    // SAFETY: `getuid`/`getpwuid` are standard POSIX calls; `pw_dir` is copied immediately.
-    unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if !pw.is_null() && !(*pw).pw_dir.is_null() {
-            let dir = CStr::from_ptr((*pw).pw_dir).to_string_lossy();
-            if !dir.is_empty() {
-                return PathBuf::from(dir.into_owned());
-            }
-        }
-    }
-    PathBuf::from("/")
-}
-
 pub fn run_server_agent_process(
     action: ServerAgentAction,
     env: &dyn Env,
@@ -197,7 +179,7 @@ pub fn run_server_agent_process(
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| cwd.clone());
-    let user_home = system_user_home(env);
+    let user_home = crate::auth::user_home(env)?;
     let (runner, clock) = (SystemRunner, SystemClock);
     let transport = UreqTransport::with_timeouts(HEALTH_PROBE_TIMEOUT, HEALTH_PROBE_TIMEOUT);
     // SAFETY: `getuid` has no preconditions and returns the process's real UID.
