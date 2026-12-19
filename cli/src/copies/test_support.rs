@@ -14,8 +14,11 @@ impl Clock for FixedClock {
         Instant::now()
     }
     fn sleep(&self, _: Duration) {}
-    fn now_system(&self) -> SystemTime {
+    fn epoch_ms(&self) -> i64 {
         self.0
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64
     }
 }
 
