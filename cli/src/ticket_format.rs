@@ -694,60 +694,98 @@ mod tests {
         assert_eq!(ago(0, 300_000), "5m");
         assert_eq!(ago(0, 10_800_000), "3h");
         assert_eq!(ago(0, 30 * 86_400_000), "30d");
-        let old_ms = 1_730_635_200_000_i64; // 2024-11-03 12:00 UTC (Nov 3 in UTC-11..UTC+11)
-        assert_eq!(ago(old_ms, old_ms + 31 * 86_400_000), "Nov 3");
-        let tm = local_tm(old_ms);
-        let want_stamp = format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}",
-            tm.tm_year + 1900,
-            tm.tm_mon + 1,
-            tm.tm_mday,
-            tm.tm_hour,
-            tm.tm_min
+        // Pin to non-UTC TZ (UTC+05:30) so gmtime_r fails both stamp and ago >30d.
+        unsafe extern "C" {
+            fn tzset();
+        }
+        let prev_tz = std::env::var_os("TZ");
+        // SAFETY: only this test in the suite mutates TZ; restored before returning.
+        unsafe {
+            std::env::set_var("TZ", "Asia/Kolkata");
+            tzset();
+        }
+        let cross_day_ms = 1_730_673_000_000_i64; // 2024-11-03 22:30 UTC -> 2024-11-04 04:00 IST
+        let (got_stamp, got_ago) = (
+            stamp(cross_day_ms),
+            ago(cross_day_ms, cross_day_ms + 31 * 86_400_000),
         );
-        assert_eq!(stamp(old_ms), want_stamp);
+        unsafe {
+            match prev_tz {
+                Some(v) => std::env::set_var("TZ", v),
+                None => std::env::remove_var("TZ"),
+            }
+            tzset();
+        }
+        assert_eq!(
+            (got_stamp.as_str(), got_ago.as_str()),
+            ("2024-11-04 04:00", "Nov 4")
+        );
     }
 
     #[test]
-    fn classify_update_and_log_line_handle_transitions_notes_and_takeovers() {
+    fn classify_update_and_latest_of_render_expected_notes_and_lines() {
         use TicketState::*;
-        let upd = |state, author: &str, text: &str, closed_as| ServerTicketUpdate {
-            state,
-            author: author.into(),
-            text: text.into(),
-            closed_as,
-            at: 100,
+        let render_latest = |item: &LatestItem| match item {
+            LatestItem::Note { author, .. } => format!("note by {}", who(author, Some("sp1"))),
+            LatestItem::Log(l) => log_line(l.kind, &l.author, &l.text, Some("sp1")),
         };
-        let (n, l, lat) = classify_update(
-            &upd(Claimed, "sp1/a@t1", "note", None),
-            Some(Claimed),
-            None,
-            false,
+        let (a, b, c) = ("sp1/a@t1", "sp1/b@t2", "controller:sp1");
+        let check = |state, prev, author: &str, text: &str, fb, tk, wn, wl: Option<&str>, wlat| {
+            let u = ServerTicketUpdate {
+                state,
+                author: author.into(),
+                text: text.into(),
+                closed_as: None,
+                at: 100,
+            };
+            let (n, l, lat) = classify_update(&u, prev, fb, tk);
+            assert_eq!(n.as_ref().map(|x| x.body.as_str()), wn, "{state:?}");
+            assert_eq!(
+                l.as_ref()
+                    .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
+                    .as_deref(),
+                wl
+            );
+            assert_eq!(render_latest(&lat), wl.unwrap_or(wlat));
+            if state == New {
+                assert!(matches!(&lat, LatestItem::Log(x) if x.text.is_empty()));
+            }
+        };
+        let (pr, cl) = (
+            "promoted into the queue by controller",
+            "closed as completed by controller",
         );
-        assert!(n.is_some() && l.is_none() && matches!(lat, LatestItem::Note { .. }));
-        let (n, l, _) = classify_update(
-            &upd(Claimed, "sp1/b@t2", "take", None),
-            Some(Claimed),
+        let (rl, fl, dn) = (
+            "released by a: hi",
+            "filed by controller",
+            "reported done by a",
+        );
+        let (sc, sr, sn, sd) = (Some(Claimed), Some(Ready), Some(New), Some(Done));
+        let ok = Some("hi");
+        let cm = Some(CloseReason::Completed);
+        check(Claimed, sc, a, "hi", None, false, ok, None, "note by a");
+        check(
+            Claimed,
+            sc,
+            b,
+            "hi",
             None,
             true,
+            ok,
+            Some("claimed by b"),
+            "",
         );
-        assert!(n.is_some() && l.unwrap().kind == LogKind::Claimed);
-        let (n, l, _) = classify_update(
-            &upd(Ready, "sp1/a@t1", "back", None),
-            Some(Claimed),
-            None,
-            false,
-        );
-        assert!(n.is_none() && l.unwrap().kind == LogKind::Released);
-        let u = upd(Closed, "controller:sp1", "done", Some(CloseReason::Merged));
-        let (_, l, _) = classify_update(&u, Some(Done), None, false);
-        let line = log_line(
-            LogKind::Closed,
-            "controller:sp1",
-            &l.unwrap().text,
-            Some("sp1"),
-        );
-        assert_eq!(line, "closed as merged by controller");
+        check(Ready, sc, a, "hi", None, false, None, Some(rl), "");
+        check(Ready, sn, c, "hi", None, false, ok, Some(pr), "");
+        check(Ready, sr, c, "", None, false, None, None, pr);
+        check(New, None, c, "hi", None, false, None, Some(fl), "");
+        check(Done, sc, a, "hi", None, false, ok, Some(dn), "");
+        check(Closed, sd, c, "ok", cm, false, None, Some(cl), "");
+        let takeover: ServerListedTicket = serde_json::from_str(
+            r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"claimed","filed_by":"controller:sp1","holder":"sp1/b@t2","claimed_at":200,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100},"latest_update":{"state":"claimed","author":"sp1/b@t2","text":"mine","closed_as":null,"at":200},"previous_state":"claimed","under":null,"open_waits_for":[],"labels":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(render_latest(&latest_of(&takeover)), "claimed by b");
         assert_eq!(state_badge(Blocked, None).tone, "ansi3");
     }
 }
