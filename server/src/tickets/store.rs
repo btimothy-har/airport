@@ -4,15 +4,16 @@ use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
-    TicketUpdate, TicketView, TicketWaitRef,
+    TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
 pub use crate::tickets::metadata::{
     list_labels, record_assignment, rollback_assignment, update_label_colour,
     update_ticket_metadata, withdraw_assignment,
 };
 use crate::tickets::text::{
-    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, normalize_labels, state_to_str,
-    str_to_close, str_to_colour, str_to_state, validate_body, validate_non_empty, validate_title,
+    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
+    release_kind_for, state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state,
+    validate_body, validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -80,6 +81,192 @@ CREATE TABLE IF NOT EXISTS ticket_withdrawals (
     withdrawn_at INTEGER NOT NULL,
     PRIMARY KEY (ticket_id, terminal_key)
 );";
+
+pub const TICKET_UPDATE_KIND_DDL: &str = "
+ALTER TABLE ticket_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'
+    CHECK (kind IN (
+        'filed', 'note', 'promote', 'rerank', 'claim', 'takeover',
+        'block', 'done', 'release', 'release_session_end',
+        'release_workspace_gone', 'return', 'close'
+    ));
+";
+
+/// Deterministically backfills `ticket_updates.kind` for pre-upgrade rows, walking each ticket's
+/// updates in `id ASC` order:
+/// - Leading `new` run: marks the row matching `(tickets.filed_by, tickets.created_at)` with empty
+///   or `"filed"` text as `filed` (falling back to the first row) so pre-upgrade imported same-ms
+///   notes before `filed` stay `note`.
+/// - `ready -> ready`: historical reranks with non-empty text cannot be told from notes because
+///   rank changes were not stored; backfill maps empty text to `rerank` and non-empty text to `note`.
+/// - `claimed|blocked -> ready`: pilot -> `release`; admin (`controller:*` or `human`, even if the
+///   tracked holder) -> `release_kind_for` (matching `release_all_tickets`, stripping legacy
+///   importer's `"released: "` caption prefix).
+///   same holder on `blocked` -> `claim`; same holder or admin on `claimed` -> `note`.
+/// - `done -> done`: empty text -> `done` (legacy repeated-done log); non-empty -> `note`.
+pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    struct Row {
+        id: i64,
+        ticket_id: i64,
+        state: TicketState,
+        author: String,
+        text: String,
+        at: i64,
+        filed_by: String,
+        created_at: i64,
+    }
+    let rows: Vec<Row> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT u.id, u.ticket_id, u.state, u.author, u.text, u.at, t.filed_by, t.created_at
+                 FROM ticket_updates u
+                 JOIN tickets t ON t.id = u.ticket_id
+                 ORDER BY u.ticket_id ASC, u.id ASC",
+            )
+            .map_err(|e| format!("prepare backfill: {e}"))?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok(Row {
+                    id: r.get(0)?,
+                    ticket_id: r.get(1)?,
+                    state: str_to_state(&r.get::<_, String>(2)?)?,
+                    author: r.get(3)?,
+                    text: r.get(4)?,
+                    at: r.get(5)?,
+                    filed_by: r.get(6)?,
+                    created_at: r.get(7)?,
+                })
+            })
+            .map_err(|e| format!("query backfill: {e}"))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("read backfill: {e}"))?
+    };
+
+    let mut update_stmt = tx
+        .prepare("UPDATE ticket_updates SET kind = ?1 WHERE id = ?2")
+        .map_err(|e| format!("prepare backfill update: {e}"))?;
+
+    let mut start = 0;
+    while start < rows.len() {
+        let ticket_id = rows[start].ticket_id;
+        let mut end = start + 1;
+        while end < rows.len() && rows[end].ticket_id == ticket_id {
+            end += 1;
+        }
+        let slice = &rows[start..end];
+        let leading_new_end = slice
+            .iter()
+            .position(|r| r.state != TicketState::New)
+            .unwrap_or(slice.len());
+        let filed_row_id = slice[..leading_new_end]
+            .iter()
+            .find(|r| {
+                r.author == r.filed_by
+                    && r.at == r.created_at
+                    && (r.text.is_empty() || r.text == "filed")
+            })
+            .or_else(|| slice[..leading_new_end].first())
+            .map(|r| r.id);
+
+        let mut prev_state: Option<TicketState> = None;
+        let mut holder: Option<&str> = None;
+
+        for row in slice {
+            let is_admin = row.author == "human" || row.author.starts_with("controller:");
+            let kind = match row.state {
+                TicketState::New => {
+                    if Some(row.id) == filed_row_id {
+                        TicketUpdateKind::Filed
+                    } else {
+                        TicketUpdateKind::Note
+                    }
+                }
+                TicketState::Ready => match prev_state {
+                    None | Some(TicketState::New) => TicketUpdateKind::Promote,
+                    Some(TicketState::Ready) => {
+                        // Historical reranks with non-empty text cannot be told from notes because rank changes were not stored.
+                        if row.text.trim().is_empty() {
+                            TicketUpdateKind::Rerank
+                        } else {
+                            TicketUpdateKind::Note
+                        }
+                    }
+                    Some(TicketState::Done) => TicketUpdateKind::Return,
+                    Some(TicketState::Claimed | TicketState::Blocked) => {
+                        let kind = if !is_admin {
+                            TicketUpdateKind::Release
+                        } else {
+                            // Strip the `"released: "` prefix that `import/tickets.rs` prepends to legacy captions.
+                            let raw = row.text.strip_prefix("released: ").unwrap_or(&row.text);
+                            release_kind_for(&row.author, raw)
+                        };
+                        holder = None;
+                        kind
+                    }
+                    Some(TicketState::Closed) => TicketUpdateKind::Note,
+                },
+                TicketState::Claimed => match prev_state {
+                    None
+                    | Some(
+                        TicketState::New
+                        | TicketState::Ready
+                        | TicketState::Done
+                        | TicketState::Closed,
+                    ) => {
+                        holder = Some(row.author.as_str());
+                        TicketUpdateKind::Claim
+                    }
+                    Some(TicketState::Blocked) => {
+                        if holder == Some(row.author.as_str()) {
+                            TicketUpdateKind::Claim
+                        } else {
+                            holder = Some(row.author.as_str());
+                            TicketUpdateKind::Takeover
+                        }
+                    }
+                    Some(TicketState::Claimed) => {
+                        if holder != Some(row.author.as_str()) && !is_admin {
+                            holder = Some(row.author.as_str());
+                            TicketUpdateKind::Takeover
+                        } else {
+                            TicketUpdateKind::Note
+                        }
+                    }
+                },
+                TicketState::Blocked => {
+                    if prev_state == Some(TicketState::Blocked) {
+                        TicketUpdateKind::Note
+                    } else {
+                        holder = Some(row.author.as_str());
+                        TicketUpdateKind::Block
+                    }
+                }
+                TicketState::Done => {
+                    if prev_state == Some(TicketState::Done) && !row.text.trim().is_empty() {
+                        TicketUpdateKind::Note
+                    } else {
+                        holder = None;
+                        TicketUpdateKind::Done
+                    }
+                }
+                TicketState::Closed => {
+                    if prev_state == Some(TicketState::Closed) {
+                        TicketUpdateKind::Note
+                    } else {
+                        holder = None;
+                        TicketUpdateKind::Close
+                    }
+                }
+            };
+            prev_state = Some(row.state);
+            update_stmt
+                .execute(params![kind_to_str(kind), row.id])
+                .map_err(|e| format!("backfill ticket_updates #{}: {e}", row.id))?;
+        }
+        start = end;
+    }
+    Ok(())
+}
 
 pub(crate) const TICKET_COLS: &str = "id, place_key, place_label, title, body, state, rank, filed_by, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as, parent, created_at, updated_at";
 
@@ -275,19 +462,20 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
 
 pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
     let closed_as = r
-        .get::<_, Option<String>>(7)?
+        .get::<_, Option<String>>(8)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     Ok(TicketUpdate {
         id: r.get(0)?,
         ticket_id: r.get(1)?,
         state: str_to_state(&r.get::<_, String>(2)?)?,
-        author: r.get(3)?,
-        text: r.get(4)?,
-        branch: r.get(5)?,
-        pull: r.get(6)?,
+        kind: str_to_kind(&r.get::<_, String>(3)?)?,
+        author: r.get(4)?,
+        text: r.get(5)?,
+        branch: r.get(6)?,
+        pull: r.get(7)?,
         closed_as,
-        at: r.get(8)?,
+        at: r.get(9)?,
     })
 }
 
@@ -410,6 +598,7 @@ pub(crate) fn set_waits_tx(
 pub(crate) struct NewUpdate<'a> {
     pub ticket_id: i64,
     pub state: TicketState,
+    pub kind: TicketUpdateKind,
     pub author: &'a str,
     pub text: &'a str,
     pub branch: Option<&'a str>,
@@ -423,11 +612,12 @@ pub(crate) fn insert_update_tx(
     u: NewUpdate<'_>,
 ) -> Result<TicketUpdate, StoreError> {
     conn.execute(
-        "INSERT INTO ticket_updates (ticket_id, state, author, text, branch, pull, closed_as, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, branch, pull, closed_as, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             u.ticket_id,
             state_to_str(u.state),
+            kind_to_str(u.kind),
             u.author,
             u.text,
             u.branch,
@@ -442,6 +632,7 @@ pub(crate) fn insert_update_tx(
         id,
         ticket_id: u.ticket_id,
         state: u.state,
+        kind: u.kind,
         author: u.author.to_string(),
         text: u.text.to_string(),
         branch: u.branch.map(str::to_string),
@@ -457,7 +648,7 @@ pub(crate) fn build_ticket_view(
 ) -> Result<TicketView, StoreError> {
     let updates = conn
         .prepare(
-            "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
+            "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
              FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id ASC",
         )
         .map_err(internal)?
@@ -627,6 +818,7 @@ pub fn create_ticket(
             NewUpdate {
                 ticket_id: id,
                 state: TicketState::New,
+                kind: TicketUpdateKind::Filed,
                 author: &caller.actor,
                 text: "filed",
                 branch: None,
@@ -776,31 +968,20 @@ pub fn list_tickets(
         let mut out = Vec::with_capacity(tickets.len());
         for stored in tickets {
             let tid = stored.ticket.id;
-            let mut recent_stmt = conn
-                .prepare(
-                    "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
-                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 2",
+            let latest_update = conn
+                .query_row(
+                    "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
+                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
+                    params![tid],
+                    row_to_update,
                 )
+                .optional()
                 .map_err(internal)?;
-            let mut recent = recent_stmt
-                .query_map(params![tid], row_to_update)
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?
-                .into_iter();
-            let latest_update = recent.next();
-            let previous_state = recent.next().map(|u| u.state);
             let done_by: Option<String> = if stored.ticket.state == TicketState::Done {
                 conn.query_row(
-                    "SELECT u.author FROM ticket_updates u
-                     WHERE u.ticket_id = ?1 AND u.state = 'done'
-                       AND COALESCE(
-                           (SELECT u2.state FROM ticket_updates u2
-                            WHERE u2.ticket_id = u.ticket_id AND u2.id < u.id
-                            ORDER BY u2.id DESC LIMIT 1),
-                           ''
-                       ) <> 'done'
-                     ORDER BY u.id DESC LIMIT 1",
+                    "SELECT author FROM ticket_updates
+                     WHERE ticket_id = ?1 AND kind = 'done'
+                     ORDER BY id DESC LIMIT 1",
                     params![tid],
                     |r| r.get(0),
                 )
@@ -833,7 +1014,6 @@ pub fn list_tickets(
             out.push(ListedTicket {
                 ticket: stored.ticket,
                 latest_update,
-                previous_state,
                 done_by,
                 under: (under_all > 0).then_some(TicketUnderCount {
                     all: under_all,
