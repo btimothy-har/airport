@@ -18,7 +18,7 @@
 | File | Read it before changing |
 |---|---|
 | [how-the-halves-meet.md](how-the-halves-meet.md) | names, environment, the mark, the `flight`, `ticket` and `report` tools, assigning and claiming |
-| [rules-tower.md](rules-tower.md) | the Herdr mod, the tick, its locks, when a workspace gets a tower |
+| [rules-tower.md](rules-tower.md) | the Herdr key bridge, locks, when a workspace gets a tower |
 | [rules-flights.md](rules-flights.md) | session states, claims and releases, launches, a flight's name, closing, delivery and killing |
 | [rules-working-copies.md](rules-working-copies.md) | how a flight's working copy is made and removed |
 | [rules-tickets.md](rules-tickets.md) | reading tickets, the ticket store |
@@ -41,7 +41,7 @@ The text refers to a section by its bold name, for example "see **Delivery and k
 
 | Section | File |
 |---|---|
-| Mod and tick | rules-tower.md |
+| Mod and tower | rules-tower.md |
 | Flights and claims, Launches take turns, Delivery and killing, A flight's name | rules-flights.md |
 | Working copies | rules-working-copies.md |
 | Reading tickets, The ticket store | rules-tickets.md |

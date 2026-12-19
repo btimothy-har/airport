@@ -9,7 +9,7 @@ afterEach(cleanup);
 // A second reading of the sheet as an in-memory model (no SQL). The store and the model get the same long random
 // sequences of operations; after every step the call's outcome and everything a caller can see are compared. A failure
 // names the seed and the step: set REPLAY_SEED to that seed to run it alone with every step printed.
-// `repos` only reads, and what it reads is compared through `list`; the model leaves it out, as the flight plans, which no ticket operation touches. `moveController` is left out too: only a tower taking up an earlier one's id calls it, and its own test reads the row. So is `startNews`, which only the tick's closing of an earlier tower's flights calls, and whose tests read the row.
+// `repos` only reads, and what it reads is compared through `list`; the model leaves it out, as the flight plans, which no ticket operation touches. `moveController` is left out too: only a tower taking up an earlier one's id calls it, and its own test reads the row. So is `startNews`, which only `closeEarlierFlights` calls, and whose tests read the row.
 type Shelf = Omit<Tickets, "dispose" | "repos" | "plans" | "moveController" | "startNews">;
 type Controller = { logCursor: number | null; messageCursor: number | null; watch: number };
 type ModelLog = LogEntry & { id: number };

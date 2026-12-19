@@ -87,6 +87,9 @@ fn save_and_remove(
         line: format!("Its working copy stays at {}: {why}", copy.path.display()),
         kept: true,
     };
+    if !copy.path.join(".git").is_file() {
+        return stays("it is not a linked working copy of this repository".into());
+    }
     match is_linked_worktree(ctx, place, &copy.path) {
         Ok(true) => {}
         Ok(false) => return stays("it is not a linked working copy of this repository".into()),

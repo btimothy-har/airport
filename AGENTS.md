@@ -1,6 +1,6 @@
 # airport: working on this extension
 
-A Herdr extension, not an omp plugin. Three parts share one ticket file: the `airport` program (gives a Herdr workspace a controller when the workspace is asked to have one, and keeps its flights), a Herdr mod that runs the program on a timer, and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension that opens the same file. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
+A Herdr extension, not an omp plugin. Three parts share one ticket file: the `airport` program (gives a Herdr workspace a controller when the workspace is asked to have one, and keeps its flights), a small Herdr key-bridge mod that forwards airport keys to `airport open` (no timer), and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension that opens the same file. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
 
 This file is a map. The detail is in [docs/refs/](docs/refs/README.md): read the file there that covers what you change before you change it, and keep it true in the same change.
 
@@ -39,7 +39,7 @@ The Rust HTTP server, shared wire types, and Rust CLI live in a root Cargo works
 | the omp extensions, the flight plan engine, the reporter | [docs/refs/layout-omp-session.md](docs/refs/layout-omp-session.md) |
 | a role prompt, the template builder, a skill or agent | [docs/refs/layout-prompts.md](docs/refs/layout-prompts.md) |
 | names, environment variables, the tools the halves share, assigning and claiming | [docs/refs/how-the-halves-meet.md](docs/refs/how-the-halves-meet.md) |
-| the mod, the tick, its locks, when a workspace gets a tower | [docs/refs/rules-tower.md](docs/refs/rules-tower.md) |
+| the Herdr key bridge, folder claims, when a workspace gets a tower | [docs/refs/rules-tower.md](docs/refs/rules-tower.md) |
 | sessions, claims, launches, closing, how a flight is started and ended | [docs/refs/rules-flights.md](docs/refs/rules-flights.md) |
 | how a working copy is made or removed | [docs/refs/rules-working-copies.md](docs/refs/rules-working-copies.md) |
 | the ticket store or how tickets are read | [docs/refs/rules-tickets.md](docs/refs/rules-tickets.md) |
