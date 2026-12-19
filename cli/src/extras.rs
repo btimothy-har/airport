@@ -1,7 +1,7 @@
 //! Agent extras installer, matching `program/install/extras.ts` (and `tryLock` in
 //! `core/store/store.ts`). Keep the note wording in sync with `program/install/extras.ts`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -258,8 +258,8 @@ fn look(agent: &Path, to: &str) -> io::Result<Look> {
     Ok(Look::File(sha256_hex(&fs::read(&cur)?)))
 }
 
-/// Lays `extra_files(source)` below `agent`, tracked in `<agent>/airport-extras.json`,
-/// and returns the notes for the install. Never fails.
+/// Lays, refreshes, and removes `extra_files(source)` below `agent`, tracked in
+/// `<agent>/airport-extras.json`, and returns the notes for the install. Never fails.
 pub fn lay_extras(source: &Path, agent: &Path) -> Vec<String> {
     lay_extras_with_clock(source, agent, EXTRAS_LOCK_WAIT, &SystemClock)
 }
@@ -330,7 +330,7 @@ fn run(
         ));
     }
 
-    let mut lay_n = 0usize;
+    let (mut lay_n, mut ref_n, mut rem_n) = (0usize, 0usize, 0usize);
     for ExtraFile { from, to } in wanted {
         let data = fs::read(source.join(from))?;
         let hash = sha256_hex(&data);
@@ -347,16 +347,48 @@ fn run(
                     lay_n += 1;
                 }
             }
-            Look::File(cur) if files.get(to).is_some_and(|h| h.contains(&cur)) => {}
-            Look::Other | Look::File(_) => notes.push(yours_note(to)),
+            Look::File(cur) if files.get(to).is_some_and(|h| h.contains(&cur)) => {
+                if cur != hash
+                    && record_and_run(&manifest, &mut files, notes, to, vec![cur], hash, || {
+                        replace(&target, &data)
+                    })?
+                {
+                    ref_n += 1;
+                }
+            }
+            Look::Other | Look::File(_) => {
+                // A recorded file no longer matching what the airport wrote is the person's now; an unrecorded one never was.
+                let changed = files.remove(to).is_some();
+                notes.push(if changed {
+                    changed_note(to)
+                } else {
+                    yours_note(to)
+                });
+            }
         }
     }
 
+    let wanted_set: BTreeSet<&str> = wanted.iter().map(|f| f.to.as_str()).collect();
+    for to in files.keys().cloned().collect::<Vec<_>>() {
+        if wanted_set.contains(to.as_str()) {
+            continue;
+        }
+        match look(agent, &to)? {
+            Look::File(cur) if files.get(&to).is_some_and(|h| h.contains(&cur)) => {
+                fs::remove_file(agent.join(&to))?;
+                rem_n += 1;
+            }
+            Look::Absent => {}
+            Look::Other | Look::File(_) => notes.push(changed_note(&to)),
+        }
+        files.remove(&to);
+    }
+
     write_manifest(&manifest, &files)?;
-    if lay_n > 0 {
+    if lay_n + ref_n + rem_n > 0 {
         let p = agent.display();
         notes.push(format!(
-            "Laid extras in {p}: {lay_n} new, 0 refreshed, 0 removed."
+            "Laid extras in {p}: {lay_n} new, {ref_n} refreshed, {rem_n} removed."
         ));
     }
     Ok(())
@@ -389,6 +421,10 @@ fn record_and_run(
 
 fn yours_note(to: &str) -> String {
     format!("extras: {to} is yours: left as it is, the airport's copy is not laid")
+}
+
+fn changed_note(to: &str) -> String {
+    format!("extras: {to} was changed by you: left as it is, and no longer the airport's")
 }
 
 #[cfg(test)]

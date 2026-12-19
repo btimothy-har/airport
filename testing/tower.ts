@@ -7,8 +7,6 @@ import { appJson } from "../core/host/run.ts";
 import { AirportError, paths, stores, update } from "../core/store/store.ts";
 import { type Fixture, fixture, ticketsOf } from "./world.ts";
 
-/** The lock a tick, `open tower` and `choose` take. */
-export const lockOf = (f: Fixture): string => path.join(f.state, "tick.lock");
 export const files = (f: Fixture, id: string): string[] => (fs.existsSync(paths(f.state, id).ompSessions) ? fs.readdirSync(paths(f.state, id).ompSessions) : []);
 export const entries = (f: Fixture, id: string): [number, string, boolean][] => {
 	const pad = openScratchpad(path.join(f.state, SCRATCHPAD_FILE));
@@ -52,7 +50,7 @@ export const shownIn = (f: Fixture, id: string): void => {
 export const app = (f: Fixture, from = 0): string[] => f.world.calls.slice(from).filter(call => call[0] === "herdr-app").map(call => (call[1] === "do" ? call[2] : call[1]));
 export const holders = (f: Fixture): string[] => stores(f.state).map(entry => path.basename(entry.paths.dir));
 export const towerTabs = (f: Fixture): { space: string; tab: string }[] => f.world.spaces.flatMap(space => space.tabs.filter(tab => tab.name === "tower").map(tab => ({ space: space.id, tab: tab.id })));
-/** What `herdr-app ls` lists, as `tick` and `open` read it. */
+/** What `herdr-app ls` lists, as `open` reads it. */
 export const listing = async (f: Fixture): Promise<{ spaces: AppSpace[]; listed: Set<string> }> => {
 	const { spaces } = await appJson<{ spaces: AppSpace[] }>(f.ctx.run, ["ls"]);
 	return { spaces, listed: new Set(spaces.map(space => space.id)) };

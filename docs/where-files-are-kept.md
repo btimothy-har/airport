@@ -8,9 +8,9 @@ The install copies everything it needs into the Herdr home (`~/.config/herdr-app
 
 | What it writes | Where |
 |---|---|
-| The keeper mod | `<herdr home>/mods/airport/` |
+| The keeper mod (key bridge) | `<herdr home>/mods/airport/` |
 | The ticket board mod | `<herdr home>/mods/airport-tickets/` |
-| The airport's three keys (`cmd-shift-n`, `cmd-alt-n`, `cmd-shift-t`), when `layout:airport` is absent | `<herdr home>/keys.json` |
+| The airport's four keys (`cmd-shift-n`, `cmd-alt-n`, `cmd-alt-t`, `cmd-shift-t`), when `layout:airport` is absent | `<herdr home>/keys.json` |
 | The compiled program | `<herdr home>/airport/bin/airport` |
 | The Rust server binary (when installed with `make airport SERVER=1`) | `<herdr home>/airport/bin/airport-server` |
 | The `server-version` file, `<version> <commit>` of the airport build that laid `bin/airport-server` (written by `make airport SERVER=1`, kept by a plain `make airport`, removed when an install ends in local mode) | `<herdr home>/airport/server-version` |
