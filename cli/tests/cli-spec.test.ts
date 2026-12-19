@@ -187,7 +187,7 @@ describeCli("airport CLI behaviour specs", target => {
 		expect(onMissing.stdout).toContain(`Warning: place folder ${missingPlace} does not exist yet.\n`);
 		expect((await f.run(target, ["place", "remove", missingPlace])).code).toBe(0);
 
-		// Controller `place show` with missing tower falls back to cwd: refused for another folder, succeeds when cwd is the tower's folder.
+		// Controller `place show` with missing tower falls back to cwd: refused for a controller token of another folder, succeeds with a host token.
 		expect(
 			await f.run(target, ["place", "show"], {
 				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-missing", AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
