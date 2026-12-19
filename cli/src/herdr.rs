@@ -1,9 +1,10 @@
 //! Shared runner for Herdr's two CLI tools (`hc` and `herdr-app`), matching `core/host/run.ts`.
 
+use crate::auth::is_flight_env;
 use crate::run::{CommandRunner, RunOptions};
 use crate::{AirportError, Env};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,16 +18,24 @@ impl From<HerdrError> for AirportError {
         AirportError::new(err.message)
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalInfo {
     pub state: String,
     pub status: Option<String>,
 }
-fn run_json(
-    runner: &dyn CommandRunner,
-    prog: &str,
-    args: &[&str],
-) -> (i32, Option<serde_json::Value>, String) {
+
+fn is_js_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn run_json(runner: &dyn CommandRunner, prog: &str, args: &[&str]) -> (i32, Option<Value>, String) {
     let out = runner.run(prog, args, RunOptions::default());
     let text = if !out.stdout.trim().is_empty() {
         out.stdout.trim()
@@ -36,7 +45,7 @@ fn run_json(
     (out.code, serde_json::from_str(text).ok(), text.to_string())
 }
 
-fn decode<T: DeserializeOwned>(label: &str, body: serde_json::Value) -> Result<T, HerdrError> {
+fn decode<T: DeserializeOwned>(label: &str, body: Value) -> Result<T, HerdrError> {
     serde_json::from_value(body).map_err(|e| HerdrError {
         message: format!("{label} failed: {e}"),
         kind: None,
@@ -52,15 +61,15 @@ pub fn hc_json<T: DeserializeOwned>(
     let err = body
         .as_ref()
         .and_then(|v| v.get("error"))
-        .filter(|e| !e.is_null());
+        .filter(|e| is_js_truthy(e));
     if code != 0 || err.is_some() || body.is_none() {
         let kind = err
             .and_then(|e| e.get("kind"))
-            .and_then(|v| v.as_str())
+            .and_then(Value::as_str)
             .map(String::from);
         let msg = err
             .and_then(|e| e.get("message"))
-            .and_then(|v| v.as_str())
+            .and_then(Value::as_str)
             .unwrap_or(&text);
         return Err(HerdrError {
             message: format!("{label} failed: {msg}"),
@@ -86,7 +95,7 @@ pub fn app_json<T: DeserializeOwned>(
     let err = body
         .as_ref()
         .and_then(|v| v.get("error"))
-        .and_then(|v| v.as_str());
+        .and_then(Value::as_str);
     if code != 0 || err.is_some() || body.is_none() {
         return Err(HerdrError {
             message: format!("{label} failed: {}", err.unwrap_or(&text)),
@@ -99,34 +108,35 @@ pub fn app_json<T: DeserializeOwned>(
 pub fn live_terminals(
     runner: &dyn CommandRunner,
 ) -> Result<HashMap<String, TerminalInfo>, AirportError> {
-    #[derive(Deserialize)]
-    struct Row {
-        address: String,
-        #[serde(flatten)]
-        info: TerminalInfo,
+    let listed: Value = hc_json(runner, &["ls", "--all", "--json"])?;
+    let mut out = HashMap::new();
+    if let Some(rows) = listed.get("terminals").and_then(Value::as_array) {
+        for row in rows {
+            let Some(addr) = row.get("address").and_then(Value::as_str) else {
+                continue;
+            };
+            let state = row
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let status = row.get("status").and_then(Value::as_str).map(String::from);
+            out.insert(addr.to_string(), TerminalInfo { state, status });
+        }
     }
-    #[derive(Deserialize)]
-    struct List {
-        terminals: Vec<Row>,
-    }
-    let listed: List = hc_json(runner, &["ls", "--all", "--json"])?;
-    Ok(listed
-        .terminals
-        .into_iter()
-        .map(|r| (r.address, r.info))
-        .collect())
+    Ok(out)
 }
 
 /// Resolves the Herdr workspace id: flights read `AIRPORT_SPACE` without calling `hc`;
 /// other callers read `herdr.space` from `hc get <HC_TERMINAL_ID> --json`.
 pub fn space_of(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
-    let space = if env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty()) {
+    let space = if is_flight_env(env) {
         env.get("AIRPORT_SPACE")
     } else if let Some(terminal) = env.get("HC_TERMINAL_ID").filter(|v| !v.is_empty()) {
-        hc_json::<serde_json::Value>(runner, &["get", &terminal, "--json"])?
+        hc_json::<Value>(runner, &["get", &terminal, "--json"])?
             .get("labels")
             .and_then(|l| l.get("herdr.space"))
-            .and_then(|v| v.as_str())
+            .and_then(Value::as_str)
             .map(String::from)
     } else {
         None
@@ -141,7 +151,6 @@ mod tests {
     use super::*;
     use crate::run::CommandOutput;
     use crate::test_env::env_of;
-    use serde_json::Value;
 
     struct Fake<F>(F);
     impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Fake<F> {
@@ -159,7 +168,7 @@ mod tests {
 
     #[test]
     fn parses_hc_and_app_json_and_space_of() {
-        let ls_json = r#"{"terminals":[{"address":"t1","state":"live","status":"busy"}]}"#;
+        let ls_json = r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":"busy"},{"address":"t2","status":42},{"odd":true}]}"#;
         let r = Fake(|p: &str, a: &[&str]| match (p, a[0]) {
             ("hc", "ls") => out(0, ls_json, ""),
             ("hc", "kill") => out(1, r#"{"error":{"kind":"not_found","message":"gone"}}"#, ""),
@@ -167,9 +176,16 @@ mod tests {
             ("herdr-app", "do") => out(0, r#"{"error":"no Herdr window"}"#, ""),
             _ => out(1, "", "boom"),
         });
-        let t1 = &live_terminals(&r).unwrap()["t1"];
-        assert_eq!(t1.state, "live");
-        assert_eq!(t1.status.as_deref(), Some("busy"));
+        let live = live_terminals(&r).unwrap();
+        assert_eq!(
+            (live["t1"].state.as_str(), live["t1"].status.as_deref()),
+            ("live", Some("busy"))
+        );
+        assert_eq!(
+            (live["t2"].state.as_str(), live["t2"].status.as_deref()),
+            ("", None)
+        );
+        assert_eq!(live.len(), 2);
         let e = hc_json::<Value>(&r, &["kill", "t9"]).unwrap_err();
         assert_eq!(e.kind.as_deref(), Some("not_found"));
         assert_eq!(e.message, "hc kill failed: gone");

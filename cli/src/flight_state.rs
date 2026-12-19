@@ -52,23 +52,6 @@ pub fn end_terminal(runner: &dyn CommandRunner, terminal: &str) -> Option<String
     left
 }
 
-/// Notice appended by `start` and `close` when an ended session had unclaimed assigned tickets.
-pub fn assigned_line(ids: &[i64], closed: bool) -> Option<String> {
-    if ids.is_empty() {
-        return None;
-    }
-    let list = ids
-        .iter()
-        .map(|id| format!("#{id}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(if closed {
-        format!("Assigned to it and not claimed: {list}: assign them to another flight")
-    } else {
-        format!("Assigned to its earlier session and not claimed: {list}: assign them again")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,7 +78,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_state_and_ends_terminal_and_formats_assigned_line() {
+    fn classifies_state_and_ends_terminal() {
         let live = HashMap::from([
             ("t1".into(), info("live", Some("idle"))),
             ("t2".into(), info("live", None)),
@@ -130,11 +113,5 @@ mod tests {
         let err = end_terminal(&rec, "t9");
         assert_eq!(err.as_deref(), Some("hc wait failed: still alive"));
         assert_eq!(*rec.0.lock().unwrap(), vec!["kill", "wait", "rm"]);
-        assert_eq!(assigned_line(&[], true), None);
-        let line = assigned_line(&[3, 7], false);
-        assert_eq!(
-            line.as_deref(),
-            Some("Assigned to its earlier session and not claimed: #3, #7: assign them again")
-        );
     }
 }

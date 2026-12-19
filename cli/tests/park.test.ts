@@ -24,9 +24,16 @@ describeCli("airport park", target => {
 		const ctrl = await f.run(target, ["park"], { env: { AIRPORT_ROLE: "controller", HC_TERMINAL_ID: terminal } });
 		expect(ctrl.code).toBe(1);
 		expect(ctrl.stderr).toBe("park is a flight's command: a tower's terminal is a tab\n");
-
 		const plain = await f.run(target, ["park"], { env: { HC_TERMINAL_ID: terminal } });
 		expect(plain.code).toBe(1);
 		expect(plain.stderr).toBe("park runs in a flight's session\n");
+
+		const noTerm = await f.run(target, ["park"], { env: { AIRPORT_ROLE: "flight" } });
+		expect(noTerm.code).toBe(1);
+		expect(noTerm.stderr).toBe("park runs in a flight's session\n");
+
+		const missing = await f.run(target, ["park"], { env: { AIRPORT_ROLE: "flight", HC_TERMINAL_ID: "t999" } });
+		expect(missing.code).toBe(1);
+		expect(missing.stderr).toContain("hc get failed:");
 	});
 });

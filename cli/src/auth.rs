@@ -8,6 +8,11 @@ use crate::{AirportError, Env};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+/// Matches TS `Boolean(env.AIRPORT_FLIGHT)`: non-empty, untrimmed.
+pub(crate) fn is_flight_env(env: &dyn Env) -> bool {
+    env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty())
+}
+
 fn is_local_space_id(space: &str) -> bool {
     (1..=80).contains(&space.len())
         && space
@@ -22,7 +27,7 @@ impl ServerConfig {
         if cfg.url_file.is_none()
             && cfg.admin_token_file.is_none()
             && trimmed_env(env, SERVER_HOME_ENV).is_none()
-            && trimmed_env(env, "AIRPORT_FLIGHT").is_none()
+            && !is_flight_env(env)
         {
             return Err(AirportError::new(format!(
                 "{SERVER_URL_ENV} requires {SERVER_URL_FILE_ENV} or {SERVER_HOME_ENV} so the host token can be found"
@@ -65,7 +70,7 @@ impl ServerConfig {
     }
 
     pub fn caller_client(&self, env: &dyn Env, space: &str) -> Result<HttpClient, AirportError> {
-        if trimmed_env(env, "AIRPORT_FLIGHT").is_some() {
+        if is_flight_env(env) {
             let tok = self.token_file.clone().ok_or_else(|| {
                 AirportError::new(format!(
                     "{TOKEN_FILE_ENV} is required for flight commands in server mode"
@@ -97,7 +102,7 @@ impl ServerConfig {
         space: &str,
     ) -> Result<HttpClient, AirportError> {
         if let Some(tok) = &self.token_file
-            && trimmed_env(env, "AIRPORT_FLIGHT").is_none()
+            && !is_flight_env(env)
             && env.get("AIRPORT_SPACE").as_deref() == Some(space)
         {
             return Ok(self.client(tok.clone()));
@@ -127,21 +132,52 @@ impl ServerConfig {
         let target = minted["token_file"]
             .as_str()
             .ok_or_else(|| AirportError::new("mint response missing token_file"))?;
-        atomic_symlink(Path::new(target), &link).map_err(|e| AirportError::new(e.to_string()))?;
+        let target_path = Path::new(target);
+        if !target_path.is_absolute() {
+            return Err(AirportError::new(
+                "server returned a non-absolute token_file path",
+            ));
+        }
+        atomic_symlink(target_path, &link).map_err(|e| AirportError::new(e.to_string()))?;
         Ok(self.client(link))
     }
 }
 
+#[cfg(unix)]
+fn user_home_dir() -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
+    unsafe {
+        let pw = libc::getpwuid(libc::geteuid());
+        if pw.is_null() || (*pw).pw_dir.is_null() {
+            return None;
+        }
+        let bytes = CStr::from_ptr((*pw).pw_dir).to_bytes();
+        (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+}
+
+#[cfg(not(unix))]
+fn user_home_dir() -> Option<PathBuf> {
+    None
+}
+
+/// Mirrors `airportHome` in `core/store/store.ts`: untrimmed non-empty checks for
+/// `AIRPORT_HOME`, `XDG_STATE_HOME`, and `HOME`, falling back to the user's home directory.
 pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
-    if let Some(p) = trimmed_env(env, "AIRPORT_HOME") {
+    if let Some(p) = env.get("AIRPORT_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p));
     }
-    if let Some(p) = trimmed_env(env, "XDG_STATE_HOME") {
+    if let Some(p) = env.get("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p).join("airport"));
     }
-    let home = trimmed_env(env, "HOME")
-        .ok_or_else(|| AirportError::new("HOME is not set: cannot locate airport state folder"))?;
-    Ok(PathBuf::from(home).join(".local/state/airport"))
+    let home = env
+        .get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(user_home_dir)
+        .ok_or_else(|| AirportError::new("cannot locate user home directory"))?;
+    Ok(home.join(".local/state/airport"))
 }
 
 fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
@@ -182,7 +218,15 @@ mod tests {
         };
         assert_eq!(req_err(&[]), "server URL is not configured");
         assert!(req_err(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]).contains(SERVER_URL_FILE_ENV));
-        assert!(airport_home(&env_of(&[])).is_err());
+        // Untrimmed whitespace counts as flight set, matching TS Boolean(env.AIRPORT_FLIGHT).
+        assert!(is_flight_env(&env_of(&[("AIRPORT_FLIGHT", " ")])));
+        assert!(!is_flight_env(&env_of(&[("AIRPORT_FLIGHT", "")])));
+        // airport_home keeps untrimmed env values and falls back to user home when HOME is unset.
+        assert_eq!(
+            airport_home(&env_of(&[("AIRPORT_HOME", " /tmp/a ")])).unwrap(),
+            PathBuf::from(" /tmp/a ")
+        );
+        assert!(airport_home(&env_of(&[])).unwrap().is_absolute());
 
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -201,25 +245,29 @@ mod tests {
         fs::write(&uf, format!("http://{}", l.local_addr().unwrap())).unwrap();
         let ms = mi.to_str().unwrap().to_string();
         let srv = std::thread::spawn(move || {
-            let (mut s, _) = l.accept().unwrap();
-            let mut br = io::BufReader::new(s.try_clone().unwrap());
-            let (mut head, mut cl) = (String::new(), 0usize);
-            loop {
-                let mut line = String::new();
-                if io::BufRead::read_line(&mut br, &mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
+            let mut captured = Vec::new();
+            for reply_tok in [ms.as_str(), "relative/token"] {
+                let (mut s, _) = l.accept().unwrap();
+                let mut br = io::BufReader::new(s.try_clone().unwrap());
+                let (mut head, mut cl) = (String::new(), 0usize);
+                loop {
+                    let mut line = String::new();
+                    if io::BufRead::read_line(&mut br, &mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        cl = v.trim().parse().unwrap_or(0);
+                    }
+                    head.push_str(&line);
                 }
-                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    cl = v.trim().parse().unwrap_or(0);
-                }
-                head.push_str(&line);
+                let mut body = vec![0u8; cl];
+                io::Read::read_exact(&mut br, &mut body).unwrap();
+                let b = format!(r#"{{"token_file":"{reply_tok}"}}"#);
+                let r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+                let _ = io::Write::write_all(&mut s, r.as_bytes());
+                captured.push((head, String::from_utf8(body).unwrap()));
             }
-            let mut body = vec![0u8; cl];
-            io::Read::read_exact(&mut br, &mut body).unwrap();
-            let b = format!(r#"{{"token_file":"{ms}"}}"#);
-            let r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b}", b.len());
-            let _ = io::Write::write_all(&mut s, r.as_bytes());
-            (head, String::from_utf8(body).unwrap())
+            captured
         });
         fn s(p: &Path) -> &str {
             p.to_str().unwrap()
@@ -271,12 +319,20 @@ mod tests {
         assert_eq!(fs::read_link(&link).unwrap(), mi);
         assert_eq!(pick(&flt, "ctrl"), link);
 
-        let (head, raw) = srv.join().unwrap();
+        // Second mint (for sp2) receives a relative token_file and must be refused.
+        let rel_err = bad.controller_client(&env_of(&base), "sp2").err().unwrap();
+        assert_eq!(
+            rel_err.message,
+            "server returned a non-absolute token_file path"
+        );
+
+        let captured = srv.join().unwrap();
+        let (head, raw) = &captured[0];
         let lo = head.to_ascii_lowercase();
         assert!(head.starts_with("POST /api/v1/tokens HTTP/1.1\r\n"));
         assert!(lo.contains("\r\ncontent-type: application/json\r\n"));
         assert!(lo.contains("\r\nauthorization: bearer human\r\n"));
-        let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
         assert_eq!(
             body,
             serde_json::json!({"role":"controller","tower_id":"sp1","flight_id":null,"terminal_key":"controller:sp1"})
