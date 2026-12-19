@@ -1,26 +1,6 @@
+pub use airport_protocol::{ScratchpadEntry, ScratchpadListResponse};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ScratchpadEntry {
-    pub id: i64,
-    pub tower_id: String,
-    #[schema(min_length = 1, max_length = 1000)]
-    pub text: String,
-    pub at: i64,
-    pub standing_rule: bool,
-    pub struck_at: Option<i64>,
-    #[schema(max_length = 200)]
-    pub reason: Option<String>,
-    #[schema(max_length = 3000)]
-    pub evidence: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ScratchpadListResponse {
-    pub entries: Vec<ScratchpadEntry>,
-    pub more: i64,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateScratchpadEntryRequest {
