@@ -3,7 +3,7 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
-    Ticket, TicketState, TicketUpdatedEventData,
+    Ticket, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
@@ -11,8 +11,8 @@ use crate::tickets::store::{
     row_to_update,
 };
 use crate::tickets::text::{
-    MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
-    validate_non_empty, validate_optional_single_line,
+    MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, release_kind_for, state_to_str,
+    validate_body, validate_non_empty, validate_optional_single_line,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
@@ -75,13 +75,20 @@ fn place_in_ready_queue(
 }
 
 enum TransitionAction {
-    SameState { rerank: bool },
+    SameState {
+        rerank: bool,
+    },
     ClaimNoOp,
     Promote,
-    Claim { preserve_claimed_at: bool },
+    Claim {
+        preserve_claimed_at: bool,
+        takeover: bool,
+    },
     HolderState,
     Done,
-    Release { from_done: bool },
+    Release {
+        from_done: bool,
+    },
     Close(CloseReason),
 }
 
@@ -158,6 +165,7 @@ fn plan_transition(
                 check_withdrawal()?;
                 Ok(TransitionAction::Claim {
                     preserve_claimed_at: false,
+                    takeover: true,
                 })
             } else {
                 Err(StoreError::Conflict(format!(
@@ -190,6 +198,7 @@ fn plan_transition(
             check_withdrawal()?;
             Ok(TransitionAction::Claim {
                 preserve_claimed_at: false,
+                takeover: false,
             })
         }
         (TicketState::Blocked, TicketState::Claimed) => {
@@ -203,6 +212,7 @@ fn plan_transition(
             }
             Ok(TransitionAction::Claim {
                 preserve_claimed_at: is_exact_holder,
+                takeover: !is_exact_holder,
             })
         }
         (TicketState::Done, TicketState::Claimed) => {
@@ -214,6 +224,7 @@ fn plan_transition(
             check_withdrawal()?;
             Ok(TransitionAction::Claim {
                 preserve_claimed_at: false,
+                takeover: false,
             })
         }
         (TicketState::Claimed, TicketState::Blocked) => {
@@ -365,7 +376,7 @@ pub fn post_ticket_update(
         if matches!(action, TransitionAction::ClaimNoOp) {
             let update = tx
                 .query_row(
-                    "SELECT id, ticket_id, state, author, text, branch, pull, closed_as, at
+                    "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
                      FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
                     params![ticket_id],
                     row_to_update,
@@ -390,6 +401,19 @@ pub fn post_ticket_update(
             )));
         }
 
+        let update_kind = match action {
+            TransitionAction::SameState { rerank: true } => TicketUpdateKind::Rerank,
+            TransitionAction::SameState { rerank: false } => TicketUpdateKind::Note,
+            TransitionAction::ClaimNoOp => unreachable!("handled before mutation"),
+            TransitionAction::Promote => TicketUpdateKind::Promote,
+            TransitionAction::Claim { takeover: true, .. } => TicketUpdateKind::Takeover,
+            TransitionAction::Claim { takeover: false, .. } => TicketUpdateKind::Claim,
+            TransitionAction::HolderState => TicketUpdateKind::Block,
+            TransitionAction::Done => TicketUpdateKind::Done,
+            TransitionAction::Release { from_done: true } => TicketUpdateKind::Return,
+            TransitionAction::Release { from_done: false } => TicketUpdateKind::Release,
+            TransitionAction::Close(_) => TicketUpdateKind::Close,
+        };
         match action {
             TransitionAction::SameState { rerank } => {
                 if rerank {
@@ -412,6 +436,7 @@ pub fn post_ticket_update(
             }
             TransitionAction::Claim {
                 preserve_claimed_at,
+                ..
             } => {
                 let claimed_at = if preserve_claimed_at {
                     stored.ticket.claimed_at.unwrap_or(now)
@@ -492,6 +517,7 @@ pub fn post_ticket_update(
             NewUpdate {
                 ticket_id,
                 state: req.state,
+                kind: update_kind,
                 author: &caller.actor,
                 text: &text,
                 branch: branch.as_deref(),
@@ -577,11 +603,13 @@ pub fn release_all_tickets(
                 params![now, stored.ticket.place_key, tid, holder_terminal],
             )
             .map_err(internal)?;
+            let kind = release_kind_for(&caller.actor, &reason);
             let update = insert_update_tx(
                 &tx,
                 NewUpdate {
                     ticket_id: tid,
                     state: TicketState::Ready,
+                    kind,
                     author: &caller.actor,
                     text: &reason,
                     branch: stored.ticket.branch.as_deref(),
