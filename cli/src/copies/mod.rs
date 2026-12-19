@@ -111,6 +111,28 @@ pub(crate) fn mkdir_0700(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
+pub(crate) fn io_error_code(err: &io::Error) -> String {
+    #[cfg(unix)]
+    if let Some(code) = err.raw_os_error() {
+        let name = match code {
+            libc::EACCES => Some("EACCES"),
+            libc::EEXIST => Some("EEXIST"),
+            libc::ELOOP => Some("ELOOP"),
+            libc::ENAMETOOLONG => Some("ENAMETOOLONG"),
+            libc::ENOENT => Some("ENOENT"),
+            libc::ENOSPC => Some("ENOSPC"),
+            libc::ENOTDIR => Some("ENOTDIR"),
+            libc::EPERM => Some("EPERM"),
+            libc::EROFS => Some("EROFS"),
+            _ => None,
+        };
+        if let Some(name) = name {
+            return name.to_string();
+        }
+    }
+    err.to_string()
+}
+
 pub(crate) fn stamp_of(now: SystemTime) -> String {
     let secs = now
         .duration_since(UNIX_EPOCH)
@@ -120,18 +142,21 @@ pub(crate) fn stamp_of(now: SystemTime) -> String {
     {
         let t = secs as libc::time_t;
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        if unsafe { !libc::localtime_r(&t, &mut tm).is_null() } {
-            return format!(
-                "{:04}{:02}{:02}-{:02}{:02}{:02}",
-                tm.tm_year + 1900,
-                tm.tm_mon + 1,
-                tm.tm_mday,
-                tm.tm_hour,
-                tm.tm_min,
-                tm.tm_sec
-            );
-        }
+        assert!(
+            unsafe { !libc::localtime_r(&t, &mut tm).is_null() },
+            "localtime_r failed for timestamp {secs}"
+        );
+        format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        )
     }
+    #[cfg(not(unix))]
     format!("19700101-{:06}", secs.unsigned_abs() % 86_400)
 }
 
@@ -278,13 +303,14 @@ pub(crate) fn claim_folder(
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => {
+                let code = io_error_code(&e);
                 let msg = match custom_root {
                     Some(r) => format!(
-                        "cannot use worktree_folder {} from place settings: {e}",
+                        "cannot use worktree_folder {} from place settings: {code}",
                         r.display()
                     ),
                     None => format!(
-                        "cannot create working copy folder {}: {e}",
+                        "cannot create working copy folder {}: {code}",
                         folder.display()
                     ),
                 };
@@ -320,8 +346,9 @@ pub fn make_full_copy(
         .join(folder_name(&place.label));
     mkdir_0700(&dir).map_err(|e| {
         AirportError::new(format!(
-            "cannot create working copy folder {}: {e}",
-            dir.display()
+            "cannot create working copy folder {}: {}",
+            dir.display(),
+            io_error_code(&e)
         ))
     })?;
     let ts = stamp_of(ctx.clock.now_system());
@@ -366,6 +393,8 @@ pub fn could_not_make(id: &str, error: AirportError) -> AirportError {
 }
 
 mod remove;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};

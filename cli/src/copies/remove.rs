@@ -1,9 +1,10 @@
 use super::{
     CopyContext, Git, Repo, TREE_TIMEOUT, WorkingCopy, WorkingCopyKind, first_line, folder_name,
-    mkdir_0700,
+    io_error_code, mkdir_0700, real,
 };
 use crate::AirportError;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +21,33 @@ fn unix_ms(now: SystemTime) -> u128 {
     now.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
+}
+
+/// Returns true only when `copy_path` is a linked working tree of `place.main` (never the main
+/// working tree itself, a plain folder, or a worktree belonging to another repository).
+fn is_linked_worktree(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+    copy_path: &Path,
+) -> Result<bool, String> {
+    let listed = Git {
+        ctx,
+        dir: &place.main,
+    }
+    .run(&["worktree", "list", "--porcelain"]);
+    if listed.code != 0 {
+        return Err(format!(
+            "git worktree list failed: {}",
+            first_line(&listed.stderr)
+        ));
+    }
+    let target = real(copy_path);
+    Ok(listed
+        .stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .skip(1)
+        .any(|wt| real(Path::new(wt)) == target))
 }
 
 /// Removes a flight's working copy after saving uncommitted work as a binary `.patch` file,
@@ -59,8 +87,10 @@ fn save_and_remove(
         line: format!("Its working copy stays at {}: {why}", copy.path.display()),
         kept: true,
     };
-    if !copy.path.join(".git").exists() {
-        return stays("it is not a git working copy".into());
+    match is_linked_worktree(ctx, place, &copy.path) {
+        Ok(true) => {}
+        Ok(false) => return stays("it is not a linked working copy of this repository".into()),
+        Err(why) => return stays(why),
     }
     let inside = Git {
         ctx,
@@ -104,16 +134,60 @@ fn save_and_remove(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "copy".into());
     let patch_file = patch_dir.join(format!("{base_name}.patch"));
-    let out_arg = format!("--output={}", patch_file.display());
-    if let Err(why) = step(&["diff", "--cached", "--binary", &out_arg, "HEAD"]) {
+    match fs::symlink_metadata(&patch_file) {
+        Ok(_) => {
+            return stays(format!(
+                "patch file {} already exists",
+                patch_file.display()
+            ));
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => {
+            return stays(format!(
+                "cannot inspect patch file {}: {}",
+                patch_file.display(),
+                io_error_code(&e)
+            ));
+        }
+    }
+    // Write into a fresh sibling temp file and hard-link into place so nothing already at
+    // `patch_file` (including a symlink) is ever overwritten.
+    let temp = patch_dir.join(format!(
+        ".{base_name}.patch.{}-{}.tmp",
+        std::process::id(),
+        ctx.uuid.next_uuid_v4()
+    ));
+    let out_arg = format!("--output={}", temp.display());
+    if let Err(why) = step(&[
+        "diff",
+        "--cached",
+        "--binary",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--no-relative",
+        &out_arg,
+        "HEAD",
+    ]) {
+        let _ = fs::remove_file(&temp);
         return stays(why);
     }
-    let saving = fs::metadata(&patch_file)
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
-    if !saving {
-        let _ = fs::remove_file(&patch_file);
+    let saving = fs::metadata(&temp).map(|m| m.len() > 0).unwrap_or(false);
+    if saving && let Err(e) = fs::hard_link(&temp, &patch_file) {
+        let _ = fs::remove_file(&temp);
+        return stays(if e.kind() == ErrorKind::AlreadyExists {
+            format!("patch file {} already exists", patch_file.display())
+        } else {
+            format!(
+                "could not save patch file {}: {}",
+                patch_file.display(),
+                io_error_code(&e)
+            )
+        });
     }
+    let _ = fs::remove_file(&temp);
     let patched = if saving {
         format!(
             "; what was not committed is in {}, kept for {PATCH_DAYS} days",
@@ -123,7 +197,7 @@ fn save_and_remove(
         String::new()
     };
     let ignored = inside
-        .timed(&["status", "--porcelain", "--ignored"], TREE_TIMEOUT)
+        .run(&["status", "--porcelain", "--ignored"])
         .stdout
         .lines()
         .filter(|l| l.starts_with("!!"))
