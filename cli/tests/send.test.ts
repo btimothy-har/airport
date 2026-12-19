@@ -168,6 +168,27 @@ describeCli("airport send", target => {
 		expect(abortedRow?.state).toBe("withdrawn");
 
 		// 4. Unacknowledged delivery withdraws after 5 s with exact wording.
+
+		// 5. Shared worktree refuses send; ended session releases held tickets for controller.
+		const sharedWt = `${f.repo}-shared`;
+		await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
+		await clientA.agents.updateSession("sp1", `sp1/owl-1@${tA}`, { terminal: tA, worktree: sharedWt });
+		await clientB.agents.registerSession("sp1", { key: `sp1/owl-2@${tB}`, terminal: tB });
+		await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: sharedWt });
+		const shared = await f.run(target, ["send", "owl-1", "hi"], { env: ctrlEnv });
+		expect(shared.code).toBe(1);
+		expect(shared.stderr).toBe(`flight owl-1 shares its worktree ${sharedWt} with owl-2 (${tB}): bring it to the user\n`);
+
+		const created = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "held", body: "work" });
+		await admin.tickets.postUpdate(created.id, { state: "ready", kind: "promote", text: "" });
+		await clientB.tickets.postUpdate(created.id, { state: "claimed", kind: "claim", text: "starting" });
+		f.world.terminal(tB).state = "finished";
+		const ended = await f.run(target, ["send", "owl-2", "ping"], { env: ctrlEnv });
+		expect(ended.code).toBe(1);
+		expect(ended.stderr).toBe("flight owl-2's session has ended: start it again, on the user's yes\n");
+		const afterRelease = await admin.tickets.get(created.id);
+		expect(afterRelease.ticket.state).toBe("ready");
+		expect(afterRelease.ticket.holder).toBeNull();
 		const timedOut = await f.run(target, ["send", "owl-1", "nobody listening"], { env: ctrlEnv });
 		expect(timedOut.code).toBe(1);
 		expect(timedOut.stderr).toBe(

@@ -2,7 +2,9 @@
 //! including clean delivery withdrawal on SIGTERM/SIGINT.
 
 use crate::auth::is_flight_env;
-use crate::flight_state::{SessionState, session_state_of};
+use crate::flight_state::{
+    SESSION_ENDED, SessionState, is_main, others_in_worktree, session_state_of,
+};
 use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::ops::{TowerContext, flight_of};
@@ -12,20 +14,20 @@ use crate::text::{CONTROLLER_SENDER, check_text, unfit_sender};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, CreateMessageBoardTopicRequest, Delivery,
-    DeliveryKind, DeliveryListResponse, DeliveryState, FlightRecord, WaitOutcome,
+    DeliveryKind, DeliveryListResponse, DeliveryState, FlightRecord, ReleaseAllTicketsRequest,
+    ReleaseAllTicketsResponse, SessionListResponse, WaitOutcome,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, Read};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 pub const DELIVERY_MS: i64 = 5_000;
 pub const STOPPED_SEND: &str = "the send was stopped: nothing was delivered";
-pub const SESSION_ENDED: &str = "the flight's session ended";
-
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 pub struct Runtime<'a> {
@@ -226,6 +228,7 @@ pub fn run_wait_interruptible<R: Send + 'static>(
 }
 
 pub(crate) fn live_flight<'a>(
+    cfg: &ServerConfig,
     ctx: &'a TowerContext,
     id: &str,
     rt: &Runtime<'_>,
@@ -233,6 +236,7 @@ pub(crate) fn live_flight<'a>(
     let flight = flight_of(&ctx.flights, id)?;
     let live = live_terminals(rt.runner)?;
     let from_flight = is_flight_env(rt.env);
+    let key = format!("{}/{}@{}", ctx.space, flight.id, flight.terminal);
     match session_state_of(&flight.terminal, flight.launched, &live, rt.clock) {
         SessionState::Ended => {
             if from_flight {
@@ -255,6 +259,48 @@ pub(crate) fn live_flight<'a>(
             )));
         }
         SessionState::Live => {}
+    }
+    let sessions_path = format!(
+        "/api/v1/towers/{}/sessions?prefix={}",
+        encode_segment(&ctx.space),
+        encode_segment(&key)
+    );
+    let listed: SessionListResponse = ctx
+        .caller
+        .request_json("GET", &sessions_path, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    if let Some(wt) = listed
+        .sessions
+        .into_iter()
+        .find(|s| s.key == key)
+        .and_then(|s| s.worktree)
+        .filter(|w| !w.is_empty())
+        && !is_main(flight, Path::new(&wt))
+    {
+        let list_client = if cfg.resolve_host_token_file(rt.env).is_some() {
+            cfg.admin_client(rt.env)?
+        } else {
+            cfg.caller_client(rt.env, &ctx.space)?
+        };
+        let others = others_in_worktree(
+            rt.runner,
+            &list_client,
+            &ctx.tower,
+            flight,
+            Path::new(&wt),
+            Some(&live),
+        )?;
+        if !others.is_empty() {
+            let tail = if from_flight {
+                "send it to the controller instead"
+            } else {
+                "bring it to the user"
+            };
+            return Err(AirportError::new(format!(
+                "flight {id} shares its worktree {wt} with {}: {tail}",
+                others.join(", ")
+            )));
+        }
     }
     Ok((flight, live))
 }
@@ -314,7 +360,7 @@ pub fn run_send(
         check_text("send", &text, false, false)?;
     }
 
-    let (flight, _live) = live_flight(ctx, id, rt)?;
+    let (flight, _live) = live_flight(cfg, ctx, id, rt)?;
     if rt.stop.load(Ordering::SeqCst) {
         return Err(AirportError::new(STOPPED_SEND));
     }
