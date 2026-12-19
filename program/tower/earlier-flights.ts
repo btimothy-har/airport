@@ -98,7 +98,7 @@ export async function closeEarlierFlights(ctx: Context, storeArg?: ProgramStore)
 					}
 					if (((await store.loadTower(entry.id))?.flights.length ?? 0) === 0) fs.rmSync(entry.marker, { force: true });
 				} catch (error) {
-					// One tower's failure (a busy ticket file, a marker that cannot be read or written, an unreadable store) is a line, not a failed tick.
+					// One tower's failure (a busy ticket file, a marker that cannot be read or written, an unreadable store) is a line, not a thrown error.
 					errors.push(`${tower?.label ?? entry.id}: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			}

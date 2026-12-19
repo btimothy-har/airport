@@ -131,7 +131,7 @@ export async function ensureTowerPanes(ctx: Context, controller: Controller, spa
 /**
  * The first tab named `tower` with a terminal that was started as this workspace's controller: the role file is named in
  * its command, or in what it runs now. A tab the user named `tower` is none. A tab `hc` cannot read stops the
- * workspace for this tick: making a tab beside a controller that could not be recognised would leave two.
+ * workspace for this call: making a tab beside a controller that could not be recognised would leave two.
  */
 async function findControllerTab(ctx: Context, p: Paths, space: AppSpace): Promise<{ tab: AppSpace["tabs"][number]; terminal: string } | undefined> {
 	const wanted = `--system-prompt-template=${p.role}`;
@@ -151,7 +151,7 @@ async function findControllerTab(ctx: Context, p: Paths, space: AppSpace): Promi
  * a closed tab stays closed; with `restore` true a lost one is opened again, moved first, and a controller back at its shell restarted.
  * `pending`: `restore` was asked and no agent runs in the controller's terminal yet, so the caller should look again.
  * `listed`: the ids of every workspace Herdr lists. A tower made for an id with no store first takes up an earlier tower's conversation (`takeUpEarlier`), the one named by `earlier` first.
- * It makes a tower for any workspace it is given: whether a workspace is to have one is for `tick` (a proof), `choose` and `open` to decide.
+ * It makes a tower for any workspace it is given: whether a workspace is to have one is for `choose` and `open` to decide.
  */
 async function checkFolderAvailable(
 	ctx: Context,
