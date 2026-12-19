@@ -319,7 +319,8 @@ pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenRespo
 
 pub fn revoke_token(store: &Store, token_id: &str) -> Result<RevokeOutcome, StoreError> {
     let removed_file = store.with_conn(|conn| {
-        let row: Option<(i64, Option<String>)> = conn
+        let tx = conn.transaction().map_err(internal)?;
+        let row: Option<(i64, Option<String>)> = tx
             .query_row(
                 "SELECT is_bootstrap, token_file FROM tokens WHERE token_id = ?1 AND revoked_at IS NULL",
                 params![token_id],
@@ -333,11 +334,17 @@ pub fn revoke_token(store: &Store, token_id: &str) -> Result<RevokeOutcome, Stor
         if is_bootstrap != 0 {
             return Ok(Err(RevokeOutcome::BootstrapProtected));
         }
-        conn.execute(
+        tx.execute(
             "UPDATE tokens SET revoked_at = ?1 WHERE token_id = ?2",
             params![now_ms(), token_id],
         )
         .map_err(internal)?;
+        tx.execute(
+            "DELETE FROM folder_claims WHERE token_id = ?1",
+            params![token_id],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
         Ok(Ok(token_file))
     })?;
 

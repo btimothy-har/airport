@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { AirportError, createClient } from "../index.ts";
+import { AirportError, createClient, FolderClaimConflictError } from "../index.ts";
 import { cleanupTestServers, mkHome, startServer } from "./helpers.ts";
 
 afterEach(cleanupTestServers);
@@ -108,5 +108,35 @@ describe("agents client", () => {
 		await agents.markControllerRead("t1", { cursor: 7 });
 		await agents.takeUpController("t2", "t1");
 		expect(await agents.getControllerState("t2")).toMatchObject({ tower_id: "t2", watch_seconds: 45, log_cursor: 7 });
+	});
+
+	test("folder claims can be claimed, listed, conflicted with typed holder, and released via CAS", async () => {
+		const srv = await startServer(mkHome());
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({ id: "t1", place_key: "/tmp/shared", place_path: "/tmp/shared" });
+		await admin.agents.createTower({ id: "t2", place_key: "/tmp/shared", place_path: "/tmp/shared" });
+		const m1 = await admin.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const m2 = await admin.http.mintToken({ role: "controller", tower_id: "t2", flight_id: null, terminal_key: "controller:t2" });
+		const c1 = createClient({ baseUrl: srv.url, tokenFile: m1.token_file });
+		const c2 = createClient({ baseUrl: srv.url, tokenFile: m2.token_file });
+
+		const claimed = await c1.agents.claimFolder("t1");
+		expect(claimed).toMatchObject({ place_key: "/tmp/shared", tower_id: "t1", token_id: m1.token_id });
+		expect(await admin.agents.listFolderClaims("/tmp/shared")).toEqual([claimed]);
+
+		let conflict: unknown;
+		try {
+			await c2.agents.claimFolder("t2");
+		} catch (error) {
+			conflict = error;
+		}
+		expect(conflict).toBeInstanceOf(FolderClaimConflictError);
+		expect(conflict).toMatchObject({ status: 409, code: "folder_claimed", claim: claimed });
+
+		await admin.agents.releaseFolderClaim("t1", { expectedTokenId: "tok-wrong" });
+		expect(await admin.agents.listFolderClaims("/tmp/shared")).toEqual([claimed]);
+
+		await admin.agents.releaseFolderClaim("t1", { expectedTokenId: m1.token_id });
+		expect(await admin.agents.listFolderClaims("/tmp/shared")).toEqual([]);
 	});
 });

@@ -78,6 +78,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "controller_session_needs",
         ddl: &[crate::agents::CONTROLLER_SESSION_NEEDS_DDL],
     },
+    SchemaStep {
+        name: "folder_claims",
+        ddl: &[crate::agents::FOLDER_CLAIMS_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]

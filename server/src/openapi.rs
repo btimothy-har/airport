@@ -209,6 +209,15 @@ mod paths {
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scrub-context", params(("tower_id" = String, Path)), responses((status = 200, body = ScrubContextResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_scrub_context() {}
 
+    #[utoipa::path(get, path = "/api/v1/folder-claims", params(("place_key" = Option<String>, Query)), responses((status = 200, body = FolderClaimListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
+    pub async fn list_folder_claims() {}
+
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/claim", params(("tower_id" = String, Path)), responses((status = 200, body = FolderClaim), (status = 401, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = FolderClaimConflictResponse)))]
+    pub async fn claim_folder() {}
+
+    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/claim", params(("tower_id" = String, Path), ("expected_token_id" = Option<String>, Query)), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
+    pub async fn release_folder_claim() {}
+
     // --- Flight Plans ---
 
     #[utoipa::path(post, path = "/api/v1/plans", request_body = CreatePlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -264,6 +273,7 @@ impl Modify for SecurityAddon {
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
         paths::mark_controller_read, paths::take_up_controller, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
+        paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
     ),
     components(schemas(
         ErrorResponse, HealthResponse, Tower, CreateTowerRequest, TowerListResponse,
@@ -302,6 +312,7 @@ impl Modify for SecurityAddon {
         PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFinding, PlanCommandResult, PlanCheck,
         PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
+        FolderClaim, FolderClaimListResponse, FolderClaimConflictResponse,
     ))
 )]
 pub struct ApiDoc;
@@ -339,7 +350,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 65);
+        assert_eq!(op_count, 68);
     }
 
     #[tokio::test]
@@ -427,6 +438,9 @@ mod tests {
             ("post", "/api/v1/towers/{tower_id}/controller/read"),
             ("post", "/api/v1/towers/{tower_id}/controller/take-up"),
             ("get", "/api/v1/towers/{tower_id}/scrub-context"),
+            ("get", "/api/v1/folder-claims"),
+            ("post", "/api/v1/towers/{tower_id}/claim"),
+            ("delete", "/api/v1/towers/{tower_id}/claim"),
             ("post", "/api/v1/plans"),
             ("get", "/api/v1/plans/{plan_id}"),
             ("get", "/api/v1/plans/by-session/{omp_session_id}"),

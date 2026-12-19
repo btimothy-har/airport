@@ -1,10 +1,10 @@
 use crate::agents::flights::{ConditionEntry, FlightCondition, store::list_flights_conn};
 use crate::agents::towers::contract::{
-    ControllerNewsResponse, ControllerState, MarkControllerReadRequest, ScrubContextResponse,
-    Tower, UpdateControllerStateRequest, UpdateTowerRequest,
+    ControllerNewsResponse, ControllerState, FolderClaim, MarkControllerReadRequest,
+    ScrubContextResponse, Tower, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::message_board::store::unread_pilot_posts;
-use crate::store::{Store, StoreError, TOWER_COLS, internal, row_to_tower};
+use crate::store::{Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower};
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;

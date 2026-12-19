@@ -50,6 +50,16 @@ ALTER TABLE controller_state ADD COLUMN post_cursor INTEGER;
 ALTER TABLE flight_conditions ADD COLUMN hold_number INTEGER;
 ";
 
+pub const FOLDER_CLAIMS_DDL: &str = "
+CREATE TABLE IF NOT EXISTS folder_claims (
+    place_key TEXT PRIMARY KEY,
+    tower_id TEXT NOT NULL UNIQUE REFERENCES towers(id) ON DELETE CASCADE,
+    token_id TEXT NOT NULL REFERENCES tokens(token_id) ON DELETE CASCADE,
+    claimed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_folder_claims_token_id ON folder_claims (token_id);
+";
+
 pub(crate) fn require_tower_access(
     auth: &AuthUser,
     tower_id: &str,
