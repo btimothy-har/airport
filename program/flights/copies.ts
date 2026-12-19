@@ -72,6 +72,13 @@ export interface ServerCopyOptions {
 	place: PlaceSettings | null;
 }
 
+/** Relative POSIX path of `target` strictly inside `root`, or `""` when equal or outside. */
+export function subfolderOf(root: string, target: string): string {
+	const rel = path.relative(real(root), real(target));
+	if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return "";
+	return rel.split(path.sep).join("/");
+}
+
 /** Detects whether `towerDir` is a sparse (partial) or full checkout; fails closed on Git errors. */
 async function checkoutKind(ctx: Context, towerDir: string): Promise<WorkingCopyKind> {
 	const res = await gitAt(ctx, towerDir)(["config", "--bool", "--get", "core.sparseCheckout"]);
@@ -117,9 +124,7 @@ async function makeGitWorktree(ctx: Context, place: Repo): Promise<{ path: strin
 /** Server-mode copies use `makeGitWorktree` for plain full checkouts; other copies create `wt/<stamp>` last without hooks. */
 async function makeServerCopy(ctx: Context, place: Repo, flight: string, server: ServerCopyOptions): Promise<WorkingCopy> {
 	const git = gitAt(ctx, place.main);
-	const rawRel = path.relative(real(place.main), real(server.towerDir));
-	const outside = rawRel === ".." || rawRel.startsWith(`..${path.sep}`) || path.isAbsolute(rawRel);
-	const rel = rawRel && !outside ? rawRel.split(path.sep).join("/") : "";
+	const rel = subfolderOf(place.main, server.towerDir);
 	const kind = await checkoutKind(ctx, server.towerDir);
 	if (kind === "full" && !server.place) {
 		const made = await makeGitWorktree(ctx, place);

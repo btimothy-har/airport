@@ -1,13 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { controllerName, sessionName } from "../../core/store/tickets/names.ts";
-import { type Context, hcJson, liveTerminals, real } from "../../core/host/run.ts";
+import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
 import { FLIGHT_TEMPLATE } from "../../core/host/templates.ts";
 import { type Tower, AirportError, type Effort, type Flight, type Paths, tryLock } from "../../core/store/store.ts";
 import { type Launch, flightCharter, flightRole } from "../../core/format/text.ts";
 import { serverPlaceKey } from "../server-store.ts";
 import { ADMIN_TOKEN_FILE_ENV, type ProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../store.ts";
 import { endTerminal, isMain, othersInWorktree } from "./flight-state.ts";
+import { subfolderOf } from "./copies.ts";
 
 // What a flight's effort starts omp with: its model role when omp's settings name it, else its thinking level; `med` starts omp as it starts on its own.
 const EFFORT_ROLES: Partial<Record<Effort, { role: string; thinking: string }>> = { lo: { role: "smol", thinking: "low" }, hi: { role: "slow", thinking: "high" } };
@@ -21,8 +22,8 @@ const LAUNCH_LOCK_POLL_MS = 50;
 
 /** The subfolder of `worktree` matching a server-mode nested-folder tower (`towerDir` strictly inside `repoMain`), or `worktree` when at the repo root or when that subfolder does not exist in `worktree`. */
 export function nestedLaunchCwd(towerDir: string, repoMain: string, worktree: string): string {
-	const rel = path.relative(real(repoMain), real(towerDir));
-	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return worktree;
+	const rel = subfolderOf(repoMain, towerDir);
+	if (!rel) return worktree;
 	const sub = path.join(worktree, rel);
 	return fs.existsSync(sub) && fs.statSync(sub).isDirectory() ? sub : worktree;
 }

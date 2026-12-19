@@ -560,10 +560,18 @@ describe("nested-folder launch cwd and worktree-root alignment", () => {
 			const repoMain = path.join(root, "repo");
 			const worktree = path.join(root, "wt");
 			const outside = path.join(root, "elsewhere");
-			for (const dir of [path.join(repoMain, "areas", "team-a"), path.join(repoMain, "only-in-main"), path.join(worktree, "areas", "team-a"), outside]) {
+			for (const dir of [
+				path.join(repoMain, "areas", "team-a"),
+				path.join(repoMain, "..cache"),
+				path.join(repoMain, "only-in-main"),
+				path.join(worktree, "areas", "team-a"),
+				path.join(worktree, "..cache"),
+				outside,
+			]) {
 				fs.mkdirSync(dir, { recursive: true });
 			}
 			expect(nestedLaunchCwd(path.join(repoMain, "areas", "team-a"), repoMain, worktree)).toBe(path.join(worktree, "areas", "team-a"));
+			expect(nestedLaunchCwd(path.join(repoMain, "..cache"), repoMain, worktree)).toBe(path.join(worktree, "..cache"));
 			expect(nestedLaunchCwd(repoMain, repoMain, worktree)).toBe(worktree);
 			expect(nestedLaunchCwd(path.join(repoMain, "only-in-main"), repoMain, worktree)).toBe(worktree);
 			expect(nestedLaunchCwd(outside, repoMain, worktree)).toBe(worktree);
