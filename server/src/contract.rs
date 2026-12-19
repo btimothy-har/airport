@@ -51,7 +51,6 @@ pub async fn not_implemented() -> axum::response::Response {
     )
 }
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
