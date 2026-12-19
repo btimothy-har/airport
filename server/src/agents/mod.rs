@@ -60,6 +60,21 @@ CREATE TABLE IF NOT EXISTS folder_claims (
 CREATE INDEX IF NOT EXISTS idx_folder_claims_token_id ON folder_claims (token_id);
 ";
 
+pub const SESSIONS_UNIQUE_OMP_ID_DDL: &str = "
+UPDATE sessions
+SET omp_session_id = NULL
+WHERE omp_session_id IS NOT NULL
+  AND rowid NOT IN (
+      SELECT MAX(rowid)
+      FROM sessions
+      WHERE omp_session_id IS NOT NULL
+      GROUP BY omp_session_id
+  );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_omp_session_id
+    ON sessions (omp_session_id)
+    WHERE omp_session_id IS NOT NULL;
+";
+
 pub(crate) fn require_tower_access(
     auth: &AuthUser,
     tower_id: &str,

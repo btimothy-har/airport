@@ -291,6 +291,58 @@ describe("flight plans access control and SSE visibility", () => {
 		expect(hiddenConflict.status).toBe(409);
 		expect(((await hiddenConflict.json()) as ErrorResponse).message).toBe("session already has an open flight plan");
 	});
+
+	test("a pilot cannot PATCH its own session to another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
+		const { url, pilot1, pilot2, pilotOtherTower } = await setupWorld();
+
+		// Same-tower and other-tower pilots cannot steal pilot1's omp_session_id via PATCH, and filing stays 403.
+		for (const [label, tok, tower, key, terminal] of [
+			["same-tower other flight", pilot2, "t1", "t1/f2@term-f2", "term-f2"],
+			["other-tower pilot", pilotOtherTower, "t2", "t2/f1@term-t2-f1", "term-t2-f1"],
+		] as const) {
+			const patch = await fetch(`${url}/api/v1/towers/${tower}/sessions/${encodeURIComponent(key)}`, {
+				method: "PATCH",
+				headers: { ...bearer(tok), "content-type": "application/json" },
+				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
+			});
+			expect(patch.status, `PATCH: ${label}`).toBe(409);
+			expect(((await patch.json()) as ErrorResponse).message).toBe("omp_session_id is already held by another session");
+			const file = await postPlan(url, tok, "sess-f1");
+			expect(file.status, `POST plan: ${label}`).toBe(403);
+		}
+
+		// Re-patching the same row with its own omp_session_id stays 200.
+		const samePatch = await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/f1@term-f1")}`, {
+			method: "PATCH",
+			headers: { ...bearer(pilot1), "content-type": "application/json" },
+			body: JSON.stringify({ terminal: "term-f1", worktree: "/wt/f1", omp_session_id: "sess-f1" }),
+		});
+		expect(samePatch.status).toBe(200);
+
+		// Re-registering pilot1's session preserves its omp_session_id and worktree rather than clearing them.
+		const rereg = await fetch(`${url}/api/v1/towers/t1/sessions`, {
+			method: "POST",
+			headers: { ...bearer(pilot1), "content-type": "application/json" },
+			body: JSON.stringify({ key: "t1/f1@term-f1", terminal: "term-f1" }),
+		});
+		expect(rereg.status).toBe(201);
+		expect(await rereg.json()).toEqual({
+			key: "t1/f1@term-f1",
+			terminal: "term-f1",
+			worktree: "/wt/f1",
+			omp_session_id: "sess-f1",
+		});
+
+		// After re-register, pilot2 still gets 409 on PATCH and 403 on POST /plans, while pilot1 can file.
+		const afterRereg = await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/f2@term-f2")}`, {
+			method: "PATCH",
+			headers: { ...bearer(pilot2), "content-type": "application/json" },
+			body: JSON.stringify({ terminal: "term-f2", omp_session_id: "sess-f1" }),
+		});
+		expect(afterRereg.status).toBe(409);
+		expect((await postPlan(url, pilot2, "sess-f1")).status).toBe(403);
+		expect((await postPlan(url, pilot1, "sess-f1")).status).toBe(201);
+	});
 	test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {
 		const { url, human, pilot1, ctrl1, ctrl2 } = await setupWorld();
 		const sseHuman = await openSse(`${url}/api/v1/events`, bearer(human));

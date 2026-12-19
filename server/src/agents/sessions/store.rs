@@ -3,7 +3,7 @@ use crate::agents::sessions::contract::{
 };
 use crate::agents::towers::store::require_tower;
 use crate::store::{Store, StoreError, internal};
-use rusqlite::params;
+use rusqlite::{ErrorCode, TransactionBehavior, params};
 
 const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id";
 
@@ -49,18 +49,17 @@ pub fn register_session(
     }
     store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
-        conn.execute(
-            "INSERT OR REPLACE INTO sessions (tower_id, key, terminal, worktree, omp_session_id)
-             VALUES (?1, ?2, ?3, NULL, NULL)",
+        conn.query_row(
+            &format!(
+                "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id)
+                 VALUES (?1, ?2, ?3, NULL, NULL)
+                 ON CONFLICT (tower_id, key) DO UPDATE SET terminal = excluded.terminal
+                 RETURNING {SESSION_COLS}"
+            ),
             params![tower_id, req.key, req.terminal],
+            row_to_session,
         )
-        .map_err(internal)?;
-        Ok(SessionRecord {
-            key: req.key,
-            terminal: req.terminal,
-            worktree: None,
-            omp_session_id: None,
-        })
+        .map_err(internal)
     })
 }
 
@@ -101,22 +100,32 @@ pub fn update_session(
         ));
     }
     store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let changed = tx
-            .execute(
-                "UPDATE sessions
-                 SET worktree = COALESCE(?4, worktree),
-                     omp_session_id = COALESCE(?5, omp_session_id)
-                 WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3",
-                params![
-                    tower_id,
-                    session_key,
-                    req.terminal,
-                    req.worktree,
-                    req.omp_session_id,
-                ],
-            )
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
+        let changed = match tx.execute(
+            "UPDATE sessions
+             SET worktree = COALESCE(?4, worktree),
+                 omp_session_id = COALESCE(?5, omp_session_id)
+             WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3",
+            params![
+                tower_id,
+                session_key,
+                req.terminal,
+                req.worktree,
+                req.omp_session_id,
+            ],
+        ) {
+            Ok(n) => n,
+            Err(rusqlite::Error::SqliteFailure(f, _))
+                if matches!(f.code, ErrorCode::ConstraintViolation) =>
+            {
+                return Err(StoreError::Conflict(
+                    "omp_session_id is already held by another session".into(),
+                ));
+            }
+            Err(e) => return Err(internal(e)),
+        };
         if changed == 0 {
             return Err(StoreError::NotFound(format!(
                 "session '{session_key}' for terminal not found in tower '{tower_id}'"
