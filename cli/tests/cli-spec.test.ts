@@ -93,7 +93,7 @@ describeCli("airport CLI behaviour specs", target => {
 		expect(marked.code).toBe(0);
 		expect(marked.stdout).toStartWith(`${AGENT_TEXT_MARK}\n#${ready.id} claimed Ready one\nin alpha · filed by controller:sp1 · held by sp1/owl-1@t9\n`);
 
-		expect(await f.run(target, ["ticket", "999"])).toEqual({ code: 1, stdout: "", stderr: "no ticket #999\n" });
+		expect(await f.run(target, ["ticket", "99999"])).toEqual({ code: 1, stdout: "", stderr: "no ticket #99999\n" });
 		expect(await f.run(target, ["ticket", "bad"])).toEqual({ code: 1, stdout: "", stderr: "ticket needs a ticket number\n" });
 
 		f.world.calls.length = 0;
