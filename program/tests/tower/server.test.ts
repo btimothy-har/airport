@@ -36,7 +36,7 @@ function showSpace(f: ReturnType<typeof fixture>, id: string, folder: string): v
 	const sp = f.world.space(id, folder);
 	f.world.shown = { space: id, tab: sp.tabs[0].id };
 }
-async function expectFolderClaimed(action: () => Promise<unknown>, holder: string): Promise<void> {
+async function expectFolderClaimed(action: () => Promise<unknown>, holder: string, placeKey?: string): Promise<void> {
 	let caught: unknown;
 	try {
 		await action();
@@ -45,9 +45,14 @@ async function expectFolderClaimed(action: () => Promise<unknown>, holder: strin
 	}
 	expect(caught).toBeInstanceOf(AirportError);
 	expect((caught as AirportError).kind).toBe("folder_claimed");
-	expect((caught as AirportError).message).toBe(
-		`this folder's tower is already open in workspace ${holder} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release\` in a plain terminal)`,
-	);
+	if (placeKey !== undefined) {
+		expect((caught as AirportError).message).toBe(
+			`this folder's tower is already open in workspace ${holder} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${placeKey}\` in a plain terminal)`,
+		);
+	} else {
+		expect((caught as AirportError).message).toContain(`this folder's tower is already open in workspace ${holder}`);
+		expect((caught as AirportError).message).toContain("airport tower release ");
+	}
 }
 
 describe("program/tower server mode", () => {
@@ -595,12 +600,12 @@ describe("program/tower server mode", () => {
 			await store.saveController(
 				"sp1",
 				{ version: 2, space: "sp1", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
-				{ terminal: sp1.tabs[0].terminals[0], tab: sp1.tabs[0].id, since: 100, launched: 100 },
+				{ terminal: sp1.tabs[0].terminals[0], tab: sp1.tabs[0].id, since: 200, launched: 200 },
 			);
 			await store.saveController(
 				"sp2",
 				{ version: 2, space: "sp2", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
-				{ terminal: sp2.tabs[0].terminals[0], tab: sp2.tabs[0].id, since: 200, launched: 200 },
+				{ terminal: sp2.tabs[0].terminals[0], tab: sp2.tabs[0].id, since: 100, launched: 100 },
 			);
 			await store.ensureControllerToken("sp1");
 			await store.ensureControllerToken("sp2");
@@ -610,11 +615,11 @@ describe("program/tower server mode", () => {
 
 		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
 		const res = await tick(ctx, false);
-		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
-		expect(res.errors.some(line => line.includes("sp2") && line.includes("sp1"))).toBe(true);
-		// sp2 was left running.
-		expect(f.world.terminal(sp2.tabs[0].terminals[0]).state).toBe("live");
-		expect(f.world.spaces.find(s => s.id === "sp2")?.tabs.length).toBe(1);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp2"]);
+		expect(res.errors.some(line => line.includes("sp1") && line.includes("sp2"))).toBe(true);
+		// sp1 was left running.
+		expect(f.world.terminal(sp1.tabs[0].terminals[0]).state).toBe("live");
+		expect(f.world.spaces.find(s => s.id === "sp1")?.tabs.length).toBe(1);
 	});
 
 	test("airport tower release is refused in agent sessions and local mode, revokes token and frees claim in a plain terminal, and tick does not re-claim", async () => {
@@ -707,7 +712,8 @@ describe("program/tower server mode", () => {
 					{ version: 2, space: "sp1", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
 					{ terminal: "t1", tab: "tb1", since: 1, launched: 1 },
 				),
-			).rejects.toThrow(AirportError);
+			).rejects.toMatchObject({ kind: "conflict" });
+			expect((await admin.agents.getTower("sp1")).place_key).toBe(folderPlaceKey(f.plain));
 		} finally {
 			store.dispose();
 		}
@@ -733,22 +739,25 @@ describe("program/tower server mode", () => {
 
 		showSpace(f, "sp2", f.repo);
 		let raced = false;
+		let sp2MintedToken = "";
 		const racingCtx: Context = {
 			...ctx,
 			run: async (cmd, opts) => {
 				const res = await ctx.run(cmd, opts);
 				if (!raced && cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "tab.new") {
 					raced = true;
+					sp2MintedToken = fs.readFileSync(path.join(paths(f.state, "sp2").dir, "controller.token"), "utf8").trim();
 					await sp1Client.agents.claimFolder("sp1");
 				}
 				return res;
 			},
 		};
 
-		await expectFolderClaimed(() => giveTower(racingCtx, false), "sp1");
+		await expectFolderClaimed(() => giveTower(racingCtx, false), "sp1", placeKey);
 		expect(f.world.did("tab.close")).toHaveLength(1);
 		expect(f.world.did("tab.close")[0]).toMatchObject({ confirmed: true });
-		expect(fs.existsSync(path.join(paths(f.state, "sp2").dir, "controller.token"))).toBe(false);
+		expect(fs.lstatSync(path.join(paths(f.state, "sp2").dir, "controller.token"), { throwIfNoEntry: false })).toBeUndefined();
+		await expect(createClient({ baseUrl: srv.url, token: sp2MintedToken }).agents.claimFolder("sp2")).rejects.toMatchObject({ status: 401 });
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 
@@ -839,5 +848,39 @@ describe("program/tower server mode", () => {
 		expect(caught).toBeInstanceOf(AirportError);
 		expect((caught as AirportError).kind).toBe("folder_claimed");
 		expect((caught as AirportError).message).not.toContain("run airport open tower in it");
+	});
+
+	test("boot tick restoring two closed towers in the same folder opens only one and does not treat its fresh claim as stale", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+
+		const sp1 = f.world.space("sp1", f.repo);
+		const sp2 = f.world.space("sp2", f.repo);
+		const store = openProgramStore(ctx);
+		try {
+			await store.saveController(
+				"sp1",
+				{ version: 2, space: "sp1", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
+				{ terminal: "gone-t1", tab: "gone-tab1", since: 100, launched: 100 },
+			);
+			await store.saveController(
+				"sp2",
+				{ version: 2, space: "sp2", label: "alpha", folder: f.repo, spaceFolder: f.repo, repo: { key: `${f.repo}/.git`, label: "alpha", main: f.repo }, flights: [] },
+				{ terminal: "gone-t2", tab: "gone-tab2", since: 200, launched: 200 },
+			);
+		} finally {
+			store.dispose();
+		}
+		expect(sp1.tabs).toHaveLength(1);
+		expect(sp2.tabs).toHaveLength(1);
+
+		const res = await tick(ctx, true);
+		expect(res.errors).toEqual([]);
+		expect(res.created).toEqual(["sp1"]);
+		expect(f.world.did("tab.new")).toHaveLength(1);
+		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 });

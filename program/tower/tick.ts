@@ -75,10 +75,9 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 					throw error;
 				});
 			}
-			const reconciled = await reconcileFolderClaims(store, spaces, known, liveForClaims, existingClaims);
-			errors.push(...reconciled.errors);
+			errors.push(...(await reconcileFolderClaims(store, spaces, known, liveForClaims, existingClaims)));
 		}
-		const claimCtx = { spaces, known, live: liveForClaims };
+		const claimCtx = { spaces, known, live: liveForClaims, freshlyClaimed: new Set<string>() };
 		for (const space of spaces.filter(candidate => candidate.machine === null)) {
 			const entry = known.get(space.id);
 			if (entry?.error) {

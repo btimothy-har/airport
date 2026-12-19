@@ -13,8 +13,10 @@ import type { AppSpace } from "./types.ts";
 const RELAUNCH_AFTER_MS = 60_000;
 const SHELLS = /^-?(zsh|bash|fish|sh|dash|ksh)$/;
 
-async function openController(ctx: Context, store: ProgramStore, p: Paths, base: Tower, takenFrom?: string): Promise<void> {
+async function openController(ctx: Context, store: ProgramStore, p: Paths, base: Tower, takenFrom?: string, freshlyClaimed?: Set<string>): Promise<void> {
 	writeRole(ctx, p, base);
+	const tokenLink = path.join(p.dir, "controller.token");
+	const hadTokenBefore = fs.lstatSync(tokenLink, { throwIfNoEntry: false }) !== undefined;
 	const tokenFile = await store.ensureControllerToken(base.space);
 	const serverEnv = tokenFile ? store.serverEnvForLaunch(tokenFile) : undefined;
 	const argv = controllerArgv(ctx.install, ctx.home, base.space, p, base.folder === real(ctx.userHome), serverEnv);
@@ -24,6 +26,7 @@ async function openController(ctx: Context, store: ProgramStore, p: Paths, base:
 	await store.saveController(base.space, base, controller);
 	try {
 		await store.claimFolder(base.space);
+		freshlyClaimed?.add(base.space);
 	} catch (error) {
 		if (error instanceof AirportError && error.kind === "folder_claimed") {
 			try {
@@ -31,7 +34,16 @@ async function openController(ctx: Context, store: ProgramStore, p: Paths, base:
 			} catch {
 				// Best-effort rollback of the just-opened tab; preserve the folder_claimed refusal.
 			}
-			fs.rmSync(path.join(p.dir, "controller.token"), { force: true });
+			if (!hadTokenBefore) {
+				try {
+					const target = fs.readlinkSync(tokenLink);
+					const tokenId = path.basename(target, ".tok");
+					if (tokenId) await store.revokeControllerToken(base.space, tokenId);
+				} catch {
+					// Best-effort revoke; still remove the local symlink below.
+				}
+			}
+			fs.rmSync(tokenLink, { force: true });
 		}
 		throw error;
 	}
@@ -103,7 +115,7 @@ async function checkFolderAvailable(
 ): Promise<void> {
 	if (store.mode !== "server") return;
 	if (claimCtx) {
-		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier);
+		await ensureFolderAvailable(store, placeKey, spaceId, claimCtx.spaces, claimCtx.known, claimCtx.live, earlier, claimCtx.freshlyClaimed);
 		return;
 	}
 	const { spaces } = await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"]);
@@ -147,13 +159,14 @@ export async function ensureController(
 			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };
 			if (!found) {
 				const takenFrom = !tower ? await takeUpEarlier(ctx, p, base, listed, earlier, store) : undefined;
-				await openController(ctx, store, p, base, takenFrom);
+				await openController(ctx, store, p, base, takenFrom, claimCtx?.freshlyClaimed);
 				return "created";
 			}
 			writeRole(ctx, p, base);
 			const now = ctx.now();
 			await store.saveController(space.id, base, { terminal: found.terminal, tab: found.tab.id, since: now, launched: now });
 			await store.claimFolder(space.id);
+			claimCtx?.freshlyClaimed?.add(space.id);
 			return "kept";
 		}
 		if (!restore) return "kept";
@@ -174,6 +187,7 @@ export async function ensureController(
 			await hcJson(ctx.run, ["send", "--json", controller.terminal, shellLine(controllerArgv(ctx.install, ctx.home, space.id, p, tower.folder === real(ctx.userHome), serverEnv))]);
 			await store.saveController(space.id, tower, { ...current, launched: ctx.now() });
 			await store.claimFolder(space.id);
+			claimCtx?.freshlyClaimed?.add(space.id);
 		}
 		return "pending";
 	} finally {

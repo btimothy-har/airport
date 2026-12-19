@@ -16,10 +16,11 @@ export interface FolderClaimContext {
 	spaces: readonly AppSpace[];
 	known: ReadonlyMap<string, KnownTowerEntry>;
 	live: Live | undefined | (() => Promise<Live | undefined>);
+	freshlyClaimed?: Set<string>;
 }
 
-export function folderHeldMessage(claim: Pick<FolderClaim, "tower_id">): string {
-	return `this folder's tower is already open in workspace ${claim.tower_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release\` in a plain terminal)`;
+export function folderHeldMessage(claim: Pick<FolderClaim, "tower_id" | "place_key">): string {
+	return `this folder's tower is already open in workspace ${claim.tower_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${claim.place_key}\` in a plain terminal)`;
 }
 
 /** Reads `hc ls --all` for stale-claim checks; returns `undefined` on any `AirportError` so cleanup fails closed. */
@@ -41,7 +42,9 @@ export function isClaimStale(
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	spaces: readonly AppSpace[],
 	live: Live | undefined,
+	freshlyClaimed?: ReadonlySet<string>,
 ): boolean {
+	if (freshlyClaimed?.has(claim.tower_id)) return false;
 	if (!live) return false;
 	const entry = known.get(claim.tower_id);
 	if (entry?.error) return false;
@@ -62,6 +65,7 @@ export async function ensureFolderAvailable(
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	live: Live | undefined | (() => Promise<Live | undefined>),
 	earlier?: string,
+	freshlyClaimed?: ReadonlySet<string>,
 ): Promise<void> {
 	if (store.mode !== "server") return;
 	const claims = await store.listFolderClaims(placeKey);
@@ -72,7 +76,7 @@ export async function ensureFolderAvailable(
 		return;
 	}
 	const resolvedLive = typeof live === "function" ? await live() : live;
-	if (isClaimStale(claim, known, spaces, resolvedLive)) {
+	if (isClaimStale(claim, known, spaces, resolvedLive, freshlyClaimed)) {
 		await store.releaseFolderClaim(claim.tower_id, { expectedTokenId: claim.token_id });
 		return;
 	}
@@ -84,14 +88,13 @@ export async function reconcileFolderClaims(
 	spaces: readonly AppSpace[],
 	known: ReadonlyMap<string, KnownTowerEntry>,
 	live: Live | undefined,
-	existingClaims?: FolderClaim[],
-): Promise<{ claims: Map<string, FolderClaim>; errors: string[] }> {
+	existingClaims: FolderClaim[],
+): Promise<string[]> {
 	const claims = new Map<string, FolderClaim>();
 	const errors: string[] = [];
-	if (store.mode !== "server") return { claims, errors };
+	if (store.mode !== "server") return errors;
 
-	const listed = existingClaims ?? (await store.listFolderClaims());
-	for (const claim of listed) {
+	for (const claim of existingClaims) {
 		if (isClaimStale(claim, known, spaces, live)) {
 			await store.releaseFolderClaim(claim.tower_id, { expectedTokenId: claim.token_id });
 		} else {
@@ -99,7 +102,7 @@ export async function reconcileFolderClaims(
 		}
 	}
 
-	if (!live) return { claims, errors };
+	if (!live) return errors;
 
 	const groups = new Map<string, { space: AppSpace; tower: Tower }[]>();
 	for (const space of spaces) {
@@ -152,7 +155,7 @@ export async function reconcileFolderClaims(
 		}
 	}
 
-	return { claims, errors };
+	return errors;
 }
 
 export async function releaseFolderByHand(ctx: Context, cwd: string, folderArg?: string): Promise<string> {
