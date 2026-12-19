@@ -21,6 +21,44 @@ pub struct HealthResponse {
     pub commit: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlaceSettings {
+    pub folder: String,
+    pub worktree_folder: Option<String>,
+    pub extra_paths: Vec<String>,
+    pub setup_command: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PatchPlaceSettingsRequest {
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_worktree_folder: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_paths: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_setup_command: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlaceSettingsListResponse {
+    pub places: Vec<PlaceSettings>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ResolvePlaceSettingsResponse {
+    pub place: Option<PlaceSettings>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
