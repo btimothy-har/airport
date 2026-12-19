@@ -4,6 +4,7 @@ pub mod guards;
 pub mod http;
 pub mod run;
 pub mod text;
+pub mod ticket_format;
 pub mod version;
 
 use std::io::{self, Write};
