@@ -9,6 +9,7 @@ pub mod park;
 pub mod run;
 pub mod text;
 pub mod ticket_format;
+pub mod ticket_views;
 pub mod version;
 
 use std::io::{self, Write};
@@ -65,6 +66,20 @@ impl Clock for SystemClock {
             .unwrap_or(0)
     }
 }
+fn stdout_columns() -> Option<usize> {
+    unsafe {
+        if libc::isatty(libc::STDOUT_FILENO) == 0 {
+            return None;
+        }
+        let mut ws: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0 && ws.ws_col > 0 {
+            Some(ws.ws_col as usize)
+        } else {
+            None
+        }
+    }
+}
+
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
     let runner = run::SystemRunner;
@@ -73,7 +88,13 @@ pub fn run_process() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let out = cli::run_cli(&args, &env, install_dir.as_deref(), &runner);
+    let out = cli::run_cli_with_columns(
+        &args,
+        &env,
+        install_dir.as_deref(),
+        &runner,
+        stdout_columns(),
+    );
     let mut stdout = io::stdout().lock();
     for line in out.stdout {
         if writeln!(stdout, "{line}").is_err() {
