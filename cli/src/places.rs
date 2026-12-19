@@ -215,8 +215,8 @@ pub fn run_place(
             ),
         )?,
         "show" => {
-            let is_flight = auth::is_flight_env(env)
-                || env.get("AIRPORT_ROLE").as_deref() == Some("flight");
+            let is_flight =
+                auth::is_flight_env(env) || env.get("AIRPORT_ROLE").as_deref() == Some("flight");
             if is_flight {
                 return Err(AirportError::new(
                     "airport place show runs in a terminal of yours or a controller's session, not in a flight's session",
