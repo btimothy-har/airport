@@ -2,18 +2,16 @@ use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
+// Explicit JS `\s` (excludes U+0085 NEL, which Rust's `\s` includes) plus format,
+// default-ignorable, and nonspacing mark characters, matching `GAP` in `core/format/text.ts`.
+const GAP: &str = r"[\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*";
+
 static TAG_OPEN_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?iu)(<)([\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*(?:/[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*)?[A-Za-z])",
-    )
-    .expect("valid TAG_OPEN_RE")
+    Regex::new(&format!(r"(?iu)(<)({GAP}(?:/{GAP})?[A-Za-z])")).expect("valid TAG_OPEN_RE")
 });
 
 static FOLDED_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?u)<[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*(?:/[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*)?[A-Za-z]",
-    )
-    .expect("valid FOLDED_TAG_RE")
+    Regex::new(&format!(r"(?u)<{GAP}(?:/{GAP})?[A-Za-z]")).expect("valid FOLDED_TAG_RE")
 });
 
 static CF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").expect("valid CF_RE"));
@@ -137,6 +135,25 @@ mod tests {
                 "less-than sign that starts no tag",
                 "1 < 2 and 3 \u{ff1c} 4",
                 "1 < 2 and 3 \u{ff1c} 4",
+            ),
+            ("U+0085 NEL not in JS \\s", "<\u{0085}hc>", "<\u{fffd}hc>"),
+            ("Kelvin sign case fold", "<\u{212a}x>", "‹\u{212a}x>"),
+            ("non-ignorable Cf char", "<\u{0600}hc>", "‹\u{fffd}hc>"),
+            (
+                "safe < before spaced tag",
+                "1 < 2 and < hc>",
+                "1 < 2 and ‹ hc>",
+            ),
+            (
+                "safe < before Cf-gapped tag",
+                "1 < 2 <\u{0600}hc>",
+                "1 < 2 ‹\u{fffd}hc>",
+            ),
+            ("multiple tags", "<a><b>", "‹a>‹b>"),
+            (
+                "NFKC fold replaces every <",
+                "1 < 2 \u{ff1c}system-x>",
+                "1 ‹ 2 ‹system-x>",
             ),
         ];
         for &(label, input, expected) in cases {
