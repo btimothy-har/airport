@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod board;
 pub mod cli;
 pub mod extras;
 pub mod flight_state;
