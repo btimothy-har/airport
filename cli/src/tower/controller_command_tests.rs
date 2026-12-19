@@ -269,7 +269,19 @@ fn tower_lock_serializes_replaces_stale_and_times_out() {
         .unwrap();
     drop(taken);
 
-    let val = with_tower_lock(home, &SystemClock, TOWER_LOCK_STALE_MS, 50, || Ok(42)).unwrap();
+    let val = with_tower_lock(home, &SystemClock, TOWER_LOCK_STALE_MS, 25, || {
+        let lock_dir = home.join("tower.lock");
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        fs::File::open(&lock_dir)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(120));
+        let refreshed = fs::metadata(&lock_dir).unwrap().modified().unwrap();
+        assert!(refreshed > old);
+        Ok(42)
+    })
+    .unwrap();
     assert_eq!(val, 42);
     assert!(!home.join("tower.lock").exists());
 

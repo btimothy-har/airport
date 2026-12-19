@@ -1,106 +1,33 @@
 //! Directory lock serializing `open tower` and `choose` for one airport home,
-//! matching `program/tower/tower-lock.ts` and `core/store/store.ts` (`tryLock`).
+//! matching `program/tower/tower-lock.ts`.
 
+use crate::extras::{LockGuard, try_lock_at};
 use crate::{AirportError, Clock};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
-use std::{fs, io, thread};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const TOWER_LOCK_STALE_MS: u64 = 60_000;
 pub const TOWER_LOCK_REFRESH_MS: u64 = 15_000;
 pub const TOWER_LOCK_WAIT_MS: i64 = 30_000;
 pub const TOWER_LOCK_POLL_MS: u64 = 200;
 
-#[derive(Debug)]
-pub struct TowerLockGuard {
-    dir: PathBuf,
-}
-
-impl TowerLockGuard {
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-}
-
-impl Drop for TowerLockGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn dir_mtime_ms(dir: &Path) -> Option<i64> {
-    let mtime = fs::metadata(dir).ok()?.modified().ok()?;
-    mtime
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_millis() as i64)
-}
-
-#[cfg(unix)]
-fn touch_mtime_now(dir: &Path) {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    if let Ok(c_path) = CString::new(dir.as_os_str().as_bytes()) {
-        unsafe {
-            libc::utimes(c_path.as_ptr(), std::ptr::null());
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn touch_mtime_now(_dir: &Path) {}
-
-/// Takes the lock directory `dir`, replacing one at least `stale_ms` old; `Ok(None)` while held.
-pub fn try_lock(
-    dir: &Path,
-    stale_ms: u64,
-    now_ms: i64,
-) -> Result<Option<TowerLockGuard>, AirportError> {
-    match fs::create_dir(dir) {
-        Ok(()) => {
-            return Ok(Some(TowerLockGuard {
-                dir: dir.to_path_buf(),
-            }));
-        }
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(AirportError::new(err.to_string())),
-    }
-
-    let Some(mtime_ms) = dir_mtime_ms(dir) else {
-        return Ok(None);
-    };
-    if now_ms - mtime_ms < stale_ms as i64 {
-        return Ok(None);
-    }
-
-    let stale = PathBuf::from(format!("{}.{}.stale", dir.display(), std::process::id()));
-    let takeover = fs::rename(dir, &stale).and_then(|()| {
-        let _ = fs::remove_dir_all(&stale);
-        fs::create_dir(dir)
-    });
-    match takeover {
-        Ok(()) => Ok(Some(TowerLockGuard {
-            dir: dir.to_path_buf(),
-        })),
-        Err(err)
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(err) => Err(AirportError::new(err.to_string())),
+fn time_from_ms(ms: i64) -> SystemTime {
+    if ms >= 0 {
+        UNIX_EPOCH + Duration::from_millis(ms as u64)
+    } else {
+        UNIX_EPOCH - Duration::from_millis(ms.unsigned_abs())
     }
 }
 
 /// The tower lock for `home`, or `Ok(None)` while another `open tower` or `choose` holds it.
-pub fn take_tower_lock(
+pub(crate) fn take_tower_lock(
     home: &Path,
     stale_ms: u64,
     now_ms: i64,
-) -> Result<Option<TowerLockGuard>, AirportError> {
+) -> Result<Option<LockGuard>, AirportError> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -108,7 +35,12 @@ pub fn take_tower_lock(
     builder
         .create(home)
         .map_err(|e| AirportError::new(e.to_string()))?;
-    try_lock(&home.join("tower.lock"), stale_ms, now_ms)
+    try_lock_at(
+        &home.join("tower.lock"),
+        Duration::from_millis(stale_ms),
+        time_from_ms(now_ms),
+    )
+    .map_err(|e| AirportError::new(e.to_string()))
 }
 
 /// Runs `work` while holding `<home>/tower.lock`, waiting up to 30 s so concurrent `open tower`
@@ -138,8 +70,8 @@ where
                         .wait_timeout(done, interval)
                         .unwrap_or_else(|e| e.into_inner());
                     done = next;
-                    if !*done {
-                        touch_mtime_now(&dir_bg);
+                    if !*done && let Ok(f) = fs::File::open(&dir_bg) {
+                        let _ = f.set_modified(SystemTime::now());
                     }
                 }
             });

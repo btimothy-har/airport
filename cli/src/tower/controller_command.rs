@@ -84,8 +84,8 @@ pub fn controller_role(template: &str, label: &str, in_repo: bool) -> String {
             out.push_str(&escape(scope));
             rest = tail;
         } else {
-            out.push_str("{{");
-            rest = &after[2..];
+            out.push('{');
+            rest = &after[1..];
         }
     }
     out.push_str(rest);
