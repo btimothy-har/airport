@@ -723,3 +723,67 @@ fn copy_preserves_valid_relations_and_rejects_invalid_relations() {
         );
     }
 }
+
+#[test]
+fn copy_records_exact_update_kinds_and_keeps_filed_before_same_ms_notes() {
+    let src = legacy_db();
+    src.execute_batch(
+        "INSERT INTO tickets (id, repo, repoLabel, title, body, state, filedBy, closedAs, created, updated)
+         VALUES (7, 'repo-west', 'West', 'Kinds', 'Body', 'closed', 'controller:west', 'completed', 100, 210);
+         INSERT INTO log (id, ticket, kind, author, text, at) VALUES
+           (1,  7, 'filed',     'controller:west', '', 100),
+           (2,  7, 'promoted',  'controller:west', '', 110),
+           (3,  7, 'given',     'west/f1@t1', 'start', 115),
+           (4,  7, 'claimed',   'west/f1@t1', '', 120),
+           (5,  7, 'claimed',   'west/f2@t2', '', 130),
+           (6,  7, 'let go',    'west/f2@t2', 'handoff', 140),
+           (7,  7, 'claimed',   'west/f1@t1', '', 150),
+           (8,  7, 'released',  'controller:west', 'session ended', 160),
+           (9,  7, 'claimed',   'west/f1@t1', '', 170),
+           (10, 7, 'released',  'controller:west', 'its tower''s workspace is gone: flight f1 was closed', 180),
+           (11, 7, 'claimed',   'west/f1@t1', '', 185),
+           (12, 7, 'done',      'west/f1@t1', '', 190),
+           (13, 7, 'sent back', 'west/f1@t1', 'rework', 195),
+           (14, 7, 'released',  'controller:west', 'reopen', 200),
+           (15, 7, 'closed',    'controller:west', 'completed', 210);
+         INSERT INTO notes (id, ticket, author, body, at) VALUES
+           (1, 7, 'controller:west', 'same-ms note', 100);",
+    )
+    .expect("seed legacy history");
+
+    let dst = target_db();
+    copy(&dst, &src, &PlaceMap::identity_for_legacy(&src)).expect("copy");
+
+    let rows = query_all(
+        &dst,
+        "SELECT kind, text FROM ticket_updates WHERE ticket_id = 7 ORDER BY id ASC",
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    );
+    assert_eq!(
+        rows,
+        vec![
+            ("filed".into(), "".into()),
+            ("note".into(), "same-ms note".into()),
+            ("promote".into(), "".into()),
+            ("note".into(), "given to west/f1@t1: start".into()),
+            ("claim".into(), "".into()),
+            ("takeover".into(), "".into()),
+            ("release".into(), "let go: handoff".into()),
+            ("claim".into(), "".into()),
+            (
+                "release_session_end".into(),
+                "released: session ended".into()
+            ),
+            ("claim".into(), "".into()),
+            (
+                "release_workspace_gone".into(),
+                "released: its tower's workspace is gone: flight f1 was closed".into(),
+            ),
+            ("claim".into(), "".into()),
+            ("done".into(), "".into()),
+            ("note".into(), "sent back to west/f1@t1: rework".into()),
+            ("return".into(), "released: reopen".into()),
+            ("close".into(), "".into()),
+        ]
+    );
+}

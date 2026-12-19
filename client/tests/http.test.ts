@@ -29,7 +29,7 @@ describe("http client", () => {
 			baseUrl: readUrlFile(srv.urlFile),
 			tokenFile: srv.humanTokenFile,
 		});
-		expect(await human.http.health()).toEqual({ status: "ok", commit: "unknown" });
+		expect(await human.http.health()).toEqual({ status: "ok", commit: "unknown", api_version: 1 });
 
 		const me = await human.http.authMe();
 		expect(me.role).toBe("human");
@@ -248,7 +248,7 @@ describe("http client", () => {
 		await firstAttemptSeen.promise;
 		await startServer(home);
 
-		expect(await pending).toEqual({ status: "ok", commit: "unknown" });
+		expect(await pending).toEqual({ status: "ok", commit: "unknown", api_version: 1 });
 		expect(urlReads).toBeGreaterThan(1);
 	});
 
@@ -338,10 +338,10 @@ describe("http client", () => {
 						cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
 					});
 				}
-				return Response.json({ status: "ok", commit: "unknown" });
+				return Response.json({ status: "ok", commit: "unknown", api_version: 1 });
 			},
 		});
-		expect(await nestedRefusedClient.http.health()).toEqual({ status: "ok", commit: "unknown" });
+		expect(await nestedRefusedClient.http.health()).toEqual({ status: "ok", commit: "unknown", api_version: 1 });
 		expect(nestedCalls).toBe(2);
 	});
 

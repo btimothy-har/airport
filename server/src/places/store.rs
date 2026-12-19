@@ -1,6 +1,6 @@
-use crate::places::contract::{PlaceSettings, PutPlaceSettingsRequest};
+use crate::places::contract::{PatchPlaceSettingsRequest, PlaceSettings, PutPlaceSettingsRequest};
 use crate::store::{Store, StoreError, internal, now_ms};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
 pub const PLACES_DDL: &str = "
@@ -188,6 +188,102 @@ pub fn put_place(store: &Store, req: PutPlaceSettingsRequest) -> Result<PlaceSet
             params![folder, worktree_folder, extra_json, setup_command, updated_at],
         )
         .map_err(internal)?;
+        Ok(PlaceSettings {
+            folder,
+            worktree_folder,
+            extra_paths,
+            setup_command,
+            updated_at,
+        })
+    })
+}
+
+pub fn patch_place(
+    store: &Store,
+    req: PatchPlaceSettingsRequest,
+) -> Result<PlaceSettings, StoreError> {
+    let folder = normalize_abs_folder("folder", &req.folder)?;
+    let clear_wt = req.clear_worktree_folder == Some(true);
+    let clear_setup = req.clear_setup_command == Some(true);
+    if req.worktree_folder.is_some() && clear_wt {
+        return Err(StoreError::BadRequest(
+            "cannot combine worktree_folder and clear_worktree_folder".into(),
+        ));
+    }
+    if req.setup_command.is_some() && clear_setup {
+        return Err(StoreError::BadRequest(
+            "cannot combine setup_command and clear_setup_command".into(),
+        ));
+    }
+    if req.worktree_folder.is_none()
+        && !clear_wt
+        && req.extra_paths.is_none()
+        && req.setup_command.is_none()
+        && !clear_setup
+    {
+        return Err(StoreError::BadRequest(
+            "at least one setting change must be provided".into(),
+        ));
+    }
+    let next_wt = match req.worktree_folder.as_deref() {
+        Some(v) => Some(normalize_worktree_folder(Some(v))?),
+        None if clear_wt => Some(None),
+        None => None,
+    };
+    let next_extra = match req.extra_paths.as_deref() {
+        Some(v) => Some(normalize_extra_paths(v)?),
+        None => None,
+    };
+    let next_setup = match req.setup_command.as_deref() {
+        Some(v) => Some(normalize_setup_command(Some(v))?),
+        None if clear_setup => Some(None),
+        None => None,
+    };
+    let updated_at = now_ms();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let existing = tx
+            .query_row(
+                "SELECT folder, worktree_folder, extra_paths_json, setup_command, updated_at
+                 FROM place_settings WHERE folder = ?1",
+                params![folder],
+                row_to_place,
+            )
+            .optional()
+            .map_err(internal)?;
+        let had_existing = existing.is_some();
+        let (cur_wt, cur_extra, cur_setup) = match existing {
+            Some(p) => (p.worktree_folder, p.extra_paths, p.setup_command),
+            None => (None, Vec::new(), None),
+        };
+        let worktree_folder = next_wt.unwrap_or(cur_wt);
+        let extra_paths = next_extra.unwrap_or(cur_extra);
+        let setup_command = next_setup.unwrap_or(cur_setup);
+        if worktree_folder.is_none() && extra_paths.is_empty() && setup_command.is_none() {
+            let msg = if had_existing {
+                format!(
+                    "no place settings would remain for {folder}; use `airport place remove {folder}` to remove them"
+                )
+            } else {
+                format!(
+                    "no place settings exist for {folder}; give at least one setting to save"
+                )
+            };
+            return Err(StoreError::BadRequest(msg));
+        }
+        let extra_json = serde_json::to_string(&extra_paths).map_err(internal)?;
+        tx.execute(
+            "INSERT INTO place_settings (folder, worktree_folder, extra_paths_json, setup_command, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (folder) DO UPDATE SET
+                 worktree_folder = excluded.worktree_folder,
+                 extra_paths_json = excluded.extra_paths_json,
+                 setup_command = excluded.setup_command,
+                 updated_at = excluded.updated_at",
+            params![folder, worktree_folder, extra_json, setup_command, updated_at],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
         Ok(PlaceSettings {
             folder,
             worktree_folder,
