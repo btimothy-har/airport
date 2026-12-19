@@ -1,5 +1,4 @@
-use crate::{AirportError, Clock, Env, SystemClock, normalize_line};
-use airport_protocol::{ErrorResponse, HealthResponse};
+use crate::{Clock, Env, SystemClock};
 use serde::de::DeserializeOwned;
 use std::fs;
 use std::io;
@@ -9,8 +8,6 @@ use std::time::Duration;
 pub const SERVER_URL_ENV: &str = "AIRPORT_SERVER_URL";
 pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
 pub const TOKEN_FILE_ENV: &str = "AIRPORT_TOKEN_FILE";
-pub const ADMIN_TOKEN_FILE_ENV: &str = "AIRPORT_ADMIN_TOKEN_FILE";
-pub const SERVER_HOME_ENV: &str = "AIRPORT_SERVER_HOME";
 
 /// Retry budget for pre-connect failures across a 1–2 s server restart; fits under the 5 s
 /// delivery TTL (each attempt carries its own connect/receive timeout).
@@ -39,14 +36,8 @@ impl ClientError {
         Self {
             status,
             code: code.into(),
-            message: normalize_line(&message.into()),
+            message: message.into(),
         }
-    }
-}
-
-impl From<ClientError> for AirportError {
-    fn from(err: ClientError) -> Self {
-        AirportError::with_code(err.message, err.code)
     }
 }
 
@@ -55,7 +46,6 @@ pub struct ServerConfig {
     pub url: Option<String>,
     pub url_file: Option<PathBuf>,
     pub token_file: Option<PathBuf>,
-    pub admin_token_file: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -71,40 +61,7 @@ impl ServerConfig {
             url,
             url_file,
             token_file: trimmed_env(env, TOKEN_FILE_ENV).map(PathBuf::from),
-            admin_token_file: trimmed_env(env, ADMIN_TOKEN_FILE_ENV).map(PathBuf::from),
         })
-    }
-
-    pub fn resolve_host_token_file(&self, env: &dyn Env) -> Result<PathBuf, AirportError> {
-        if self.url_file.is_none()
-            && self.admin_token_file.is_none()
-            && trimmed_env(env, SERVER_HOME_ENV).is_none()
-            && env.get("AIRPORT_FLIGHT").is_none_or(|v| v.is_empty())
-        {
-            return Err(AirportError::new(format!(
-                "{SERVER_URL_ENV} requires {SERVER_URL_FILE_ENV} or {SERVER_HOME_ENV} so the host token can be found"
-            )));
-        }
-        if let Some(file) = &self.admin_token_file {
-            return Ok(file.clone());
-        }
-        if let Some(url_file) = &self.url_file
-            && let Some(parent) = url_file.parent()
-        {
-            let sibling = parent.join("human-token");
-            if sibling.exists() {
-                return Ok(sibling);
-            }
-        }
-        if let Some(home) = trimmed_env(env, SERVER_HOME_ENV) {
-            let candidate = PathBuf::from(home).join("human-token");
-            if candidate.exists() {
-                return Ok(candidate);
-            }
-        }
-        Err(AirportError::new(format!(
-            "{ADMIN_TOKEN_FILE_ENV} or human-token under the server home is required for host operations"
-        )))
     }
 }
 
@@ -146,7 +103,7 @@ pub enum TransportError {
     Fatal(ClientError),
 }
 
-/// Minimal HTTP transport seam so callers and unit tests can inject faults without a socket.
+/// Minimal HTTP transport seam so unit tests can inject faults without a socket.
 pub trait Transport {
     fn send(
         &self,
@@ -191,13 +148,18 @@ impl Transport for UreqTransport {
         let mut resp = self.agent.run(built).map_err(classify_transport_error)?;
         let status = resp.status().as_u16();
         let reason = resp.status().canonical_reason().unwrap_or("").to_string();
+        let read_body = resp
+            .body_mut()
+            .with_config()
+            .limit(u64::MAX)
+            .read_to_string();
         let body = if (200..300).contains(&status) {
-            resp.body_mut().read_to_string().map_err(|e| {
+            read_body.map_err(|e| {
                 TransportError::Fatal(ClientError::new(0, "network_error", e.to_string()))
             })?
         } else {
             // Fall back to HTTP status text if an error response body cannot be read.
-            resp.body_mut().read_to_string().unwrap_or_default()
+            read_body.unwrap_or_default()
         };
         Ok(RawResponse {
             status,
@@ -345,10 +307,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         };
         serde_json::from_str(body).map_err(|e| ClientError::new(0, "network_error", e.to_string()))
     }
-
-    pub fn health(&self) -> Result<HealthResponse, ClientError> {
-        self.request_json("GET", "/api/v1/health", false)
-    }
 }
 
 fn classify_transport_error(err: ureq::Error) -> TransportError {
@@ -372,17 +330,22 @@ pub fn parse_error_response(status: u16, reason: &str, body: &str) -> ClientErro
         reason.to_string()
     };
 
-    let trimmed = body.trim();
-    if !trimmed.is_empty() {
-        if let Ok(parsed) = serde_json::from_str::<ErrorResponse>(trimmed) {
-            if status != 501 && !parsed.error.is_empty() {
-                code = parsed.error;
+    if !body.is_empty() {
+        match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(val) => {
+                if status != 501
+                    && let Some(err) = val.get("error").and_then(serde_json::Value::as_str)
+                    && !err.is_empty()
+                {
+                    code = err.to_string();
+                }
+                if let Some(msg) = val.get("message").and_then(serde_json::Value::as_str)
+                    && !msg.is_empty()
+                {
+                    message = msg.to_string();
+                }
             }
-            if !parsed.message.is_empty() {
-                message = parsed.message;
-            }
-        } else {
-            message = trimmed.to_string();
+            Err(_) => message = body.to_string(),
         }
     }
     ClientError::new(status, code, message)
@@ -392,9 +355,10 @@ pub fn parse_error_response(status: u16, reason: &str, body: &str) -> ClientErro
 mod tests {
     use super::*;
     use crate::test_env::env_of;
+    use airport_protocol::HealthResponse;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -472,99 +436,18 @@ mod tests {
         }
     }
 
-    fn serve_once(status_line: &str, body: &str) -> (String, thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let resp = format!(
-            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let _ = stream.write_all(resp.as_bytes());
-            String::from_utf8_lossy(&buf[..n]).to_string()
-        });
-        (format!("http://{addr}"), handle)
-    }
-
     #[test]
-    fn reads_server_env_and_resolves_host_token_precedence_without_airport_home() {
-        let dir = temp_dir("env");
-        let home_dir = temp_dir("home");
-        fs::write(dir.join("human-token"), "tok-url\n").unwrap();
-        fs::write(home_dir.join("human-token"), "tok-home\n").unwrap();
-        let url_file = dir.join("server.url");
-        let admin_file = dir.join("admin-token");
-        let dir_s = dir.to_string_lossy().to_string();
-        let home_s = home_dir.to_string_lossy().to_string();
-        let url_s = url_file.to_string_lossy().to_string();
-        let admin_s = admin_file.to_string_lossy().to_string();
+    fn reads_server_env_without_reading_airport_home() {
+        assert!(ServerConfig::from_env(&env_of(&[("AIRPORT_HOME", "/tmp/home")])).is_none());
 
-        assert!(ServerConfig::from_env(&env_of(&[("AIRPORT_HOME", &dir_s)])).is_none());
-
-        // Sibling human-token next to URL file.
         let env = env_of(&[
-            ("AIRPORT_SERVER_URL_FILE", &format!("  {url_s}  ")),
+            ("AIRPORT_SERVER_URL_FILE", "  /tmp/server.url  "),
             ("AIRPORT_TOKEN_FILE", " "),
         ]);
         let cfg = ServerConfig::from_env(&env).unwrap();
-        assert_eq!(cfg.url_file, Some(url_file));
+        assert_eq!(cfg.url, None);
+        assert_eq!(cfg.url_file, Some(PathBuf::from("/tmp/server.url")));
         assert_eq!(cfg.token_file, None);
-        assert_eq!(
-            cfg.resolve_host_token_file(&env).unwrap(),
-            dir.join("human-token")
-        );
-
-        // Explicit ADMIN_TOKEN_FILE wins over sibling and server home.
-        let admin_env = env_of(&[
-            ("AIRPORT_SERVER_URL_FILE", &url_s),
-            ("AIRPORT_ADMIN_TOKEN_FILE", &admin_s),
-            ("AIRPORT_SERVER_HOME", &home_s),
-        ]);
-        let admin_cfg = ServerConfig::from_env(&admin_env).unwrap();
-        assert_eq!(
-            admin_cfg.resolve_host_token_file(&admin_env).unwrap(),
-            admin_file
-        );
-
-        // Falls back to AIRPORT_SERVER_HOME/human-token.
-        let home_env = env_of(&[
-            ("AIRPORT_SERVER_URL", "http://127.0.0.1:7420"),
-            ("AIRPORT_SERVER_HOME", &home_s),
-        ]);
-        let home_cfg = ServerConfig::from_env(&home_env).unwrap();
-        assert_eq!(
-            home_cfg.resolve_host_token_file(&home_env).unwrap(),
-            home_dir.join("human-token")
-        );
-
-        // URL without URL file or server home fails unless AIRPORT_FLIGHT is set.
-        let url_only_env = env_of(&[("AIRPORT_SERVER_URL", "http://127.0.0.1:7420")]);
-        let url_only = ServerConfig::from_env(&url_only_env).unwrap();
-        assert_eq!(
-            url_only
-                .resolve_host_token_file(&url_only_env)
-                .unwrap_err()
-                .message,
-            "AIRPORT_SERVER_URL requires AIRPORT_SERVER_URL_FILE or AIRPORT_SERVER_HOME so the host token can be found"
-        );
-        let flight_env = env_of(&[
-            ("AIRPORT_SERVER_URL", "http://127.0.0.1:7420"),
-            ("AIRPORT_FLIGHT", "owl-1"),
-        ]);
-        let flight_cfg = ServerConfig::from_env(&flight_env).unwrap();
-        assert_eq!(
-            flight_cfg
-                .resolve_host_token_file(&flight_env)
-                .unwrap_err()
-                .message,
-            "AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(&home_dir);
     }
 
     #[test]
@@ -604,6 +487,11 @@ mod tests {
                 reason: "No Content".into(),
                 body: String::new(),
             }),
+            Ok(RawResponse {
+                status: 200,
+                reason: "OK".into(),
+                body: "not json".into(),
+            }),
         ]);
         let client = HttpClient::with_parts(
             transport,
@@ -623,7 +511,7 @@ mod tests {
             ]
         );
 
-        // Rotate token file and prove empty 204 body decodes to () with the new bearer.
+        // Rotate token file and verify empty 204 body decodes to () with the new bearer.
         fs::write(&token_file, "tok-2\n").unwrap();
         let _: () = client
             .request_json("POST", "/api/v1/auth/logout", true)
@@ -632,8 +520,32 @@ mod tests {
         assert_eq!(seen[0].1, "http://127.0.0.1:7420/api/v1/health");
         assert_eq!(seen[0].2.as_deref(), Some("tok-1"));
         assert_eq!(seen[4].2.as_deref(), Some("tok-2"));
+        drop(seen);
 
-        // Empty URL file and missing token file fail immediately without retrying.
+        // Bad 2xx JSON maps to network_error.
+        let bad = client
+            .request_json::<HealthResponse>("GET", "/api/v1/health", false)
+            .unwrap_err();
+        assert_eq!(bad.status, 0);
+        assert_eq!(bad.code, "network_error");
+
+        // Missing URL file retries until window expires; empty URL file fails immediately.
+        let missing_url = HttpClient::with_parts(
+            FakeTransport::new(vec![]),
+            FakeClock::new(),
+            BaseUrl::File(dir.join("absent.url")),
+            None,
+            retry,
+        );
+        assert_eq!(
+            missing_url
+                .request_json::<HealthResponse>("GET", "/api/v1/health", false)
+                .unwrap_err()
+                .code,
+            "network_error"
+        );
+        assert!(!missing_url.clock.sleeps.borrow().is_empty());
+
         let empty_url = dir.join("empty.url");
         fs::write(&empty_url, "  \n").unwrap();
         let empty_client = HttpClient::with_parts(
@@ -643,7 +555,13 @@ mod tests {
             None,
             retry,
         );
-        assert_eq!(empty_client.health().unwrap_err().code, "url_unavailable");
+        assert_eq!(
+            empty_client
+                .request_json::<HealthResponse>("GET", "/api/v1/health", false)
+                .unwrap_err()
+                .code,
+            "url_unavailable"
+        );
         assert!(empty_client.clock.sleeps.borrow().is_empty());
 
         let missing_tok = HttpClient::with_parts(
@@ -664,45 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn ureq_transport_retries_missing_url_file_and_connection_refused_and_never_retries_post_connect()
-     {
-        let dir = temp_dir("ureq");
-        let url_file = dir.join("server.url");
-        let token_file = dir.join("token");
-        fs::write(&token_file, "live-tok\n").unwrap();
-
-        let (url, server) = serve_once("200 OK", r#"{"status":"ok","commit":"abc1234"}"#);
-        let url_file_bg = url_file.clone();
-        let writer = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(30));
-            let tmp = url_file_bg.with_extension("tmp");
-            fs::write(&tmp, format!("{url}/\n")).unwrap();
-            fs::rename(&tmp, &url_file_bg).unwrap();
-        });
-
-        let fast = RetryPolicy {
-            window: Duration::from_millis(500),
-            initial_delay: Duration::from_millis(10),
-            max_delay: Duration::from_millis(30),
-        };
-        let client = HttpClient::with_parts(
-            UreqTransport::default(),
-            SystemClock,
-            BaseUrl::File(url_file),
-            Some(token_file),
-            fast,
-        );
-        let res: HealthResponse = client.request_json("GET", "/api/v1/health", true).unwrap();
-        writer.join().unwrap();
-        let req = server.join().unwrap();
-        assert_eq!(res.status, "ok");
-        assert!(req.starts_with("GET /api/v1/health HTTP/1.1\r\n"));
-        assert!(
-            req.to_ascii_lowercase()
-                .contains("authorization: bearer live-tok")
-        );
-
-        // Real TCP ConnectionRefused is classified PreConnect by UreqTransport.
+    fn ureq_transport_classifies_connection_refused_as_pre_connect_and_drop_as_fatal() {
         let closed = TcpListener::bind("127.0.0.1:0").unwrap();
         let closed_addr = closed.local_addr().unwrap();
         drop(closed);
@@ -727,7 +607,6 @@ mod tests {
                         let _ = stream.set_nonblocking(false);
                         let mut buf = [0u8; 1024];
                         let _ = stream.read(&mut buf);
-                        // Drop immediately after accept without writing a response.
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
@@ -736,6 +615,11 @@ mod tests {
                 }
             }
         });
+        let fast = RetryPolicy {
+            window: Duration::from_millis(200),
+            initial_delay: Duration::from_millis(10),
+            max_delay: Duration::from_millis(20),
+        };
         let drop_client = HttpClient::with_parts(
             UreqTransport::default(),
             SystemClock,
@@ -743,26 +627,38 @@ mod tests {
             None,
             fast,
         );
-        assert_eq!(drop_client.health().unwrap_err().code, "network_error");
+        assert_eq!(
+            drop_client
+                .request_json::<HealthResponse>("GET", "/api/v1/health", false)
+                .unwrap_err()
+                .code,
+            "network_error"
+        );
         stop.store(true, Ordering::SeqCst);
         handle.join().unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 1);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn maps_http_errors_fallbacks_and_bad_json_to_plain_one_line_errors() {
-        let (url, srv) = serve_once(
-            "409 Conflict",
+    fn parses_error_responses_preserving_message_and_independent_json_fields() {
+        let e409 = parse_error_response(
+            409,
+            "Conflict",
             r#"{"error":"conflict","message":"line one\n  line two"}"#,
         );
-        let err = HttpClient::new(BaseUrl::Static(url), None)
-            .health()
-            .unwrap_err();
-        srv.join().unwrap();
-        assert_eq!(err.status, 409);
-        assert_eq!(err.code, "conflict");
-        assert_eq!(err.message, "line one line two");
+        assert_eq!(e409.status, 409);
+        assert_eq!(e409.code, "conflict");
+        assert_eq!(e409.message, "line one\n  line two");
+
+        // Missing or non-string message still keeps server's error code.
+        let missing_msg = parse_error_response(409, "Conflict", r#"{"error":"already_held"}"#);
+        assert_eq!(missing_msg.code, "already_held");
+        assert_eq!(missing_msg.message, "Conflict");
+
+        let bad_msg_type =
+            parse_error_response(400, "Bad Request", r#"{"error":"bad_input","message":42}"#);
+        assert_eq!(bad_msg_type.code, "bad_input");
+        assert_eq!(bad_msg_type.message, "Bad Request");
 
         let e501 = parse_error_response(
             501,
@@ -774,12 +670,10 @@ mod tests {
         assert_eq!(e501.message, "not yet");
 
         let eplain = parse_error_response(502, "Bad Gateway", "upstream\ndown");
-        assert_eq!(eplain.status, 502);
         assert_eq!(eplain.code, "http_error");
-        assert_eq!(eplain.message, "upstream down");
+        assert_eq!(eplain.message, "upstream\ndown");
 
         let eempty = parse_error_response(404, "Not Found", "");
-        assert_eq!(eempty.status, 404);
         assert_eq!(eempty.code, "http_error");
         assert_eq!(eempty.message, "Not Found");
 
@@ -789,13 +683,5 @@ mod tests {
         let eblankjson = parse_error_response(409, "Conflict", r#"{"error":"","message":""}"#);
         assert_eq!(eblankjson.code, "http_error");
         assert_eq!(eblankjson.message, "Conflict");
-
-        let (bad_url, bad_srv) = serve_once("200 OK", "not json");
-        let bad = HttpClient::new(BaseUrl::Static(bad_url), None)
-            .health()
-            .unwrap_err();
-        bad_srv.join().unwrap();
-        assert_eq!(bad.status, 0);
-        assert_eq!(bad.code, "network_error");
     }
 }

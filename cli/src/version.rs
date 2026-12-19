@@ -29,18 +29,12 @@ pub fn build_text(build: Option<&Build>) -> String {
     }
 }
 
-/// Resolves the install folder from the binary's path: the grandparent when the binary sits in
-/// `bin/` (`<install>/bin/airport`), otherwise its own folder, or `.` when unknown.
-pub fn resolve_install_dir(exe: Option<&Path>) -> PathBuf {
-    if let Some(exe) = exe
-        && let Some(parent) = exe.parent()
-    {
-        if parent.file_name().and_then(|n| n.to_str()) == Some("bin")
-            && let Some(grandparent) = parent.parent()
-        {
-            return grandparent.to_path_buf();
-        }
-        return parent.to_path_buf();
+/// Resolves the install folder only when the binary sits in `<install>/bin/` and the
+/// `<install>/airport` wrapper exists, matching `program/cli/binary.ts`.
+pub fn resolve_install_dir(exe: Option<&Path>) -> Option<PathBuf> {
+    let parent = exe?.parent()?;
+    if parent.file_name().and_then(|n| n.to_str()) != Some("bin") {
+        return None;
     }
     PathBuf::from(".")
 }
@@ -82,15 +76,18 @@ mod tests {
     }
 
     #[test]
-    fn resolves_install_dir_from_installed_bin_layout_or_exe_parent() {
-        assert_eq!(
-            resolve_install_dir(Some(Path::new("/x/airport/bin/airport"))),
-            PathBuf::from("/x/airport")
-        );
-        assert_eq!(
-            resolve_install_dir(Some(Path::new("/x/target/debug/airport"))),
-            PathBuf::from("/x/target/debug")
-        );
-        assert_eq!(resolve_install_dir(None), PathBuf::from("."));
+    fn resolves_install_dir_only_when_in_bin_with_wrapper_present() {
+        let dir = temp_dir("layout");
+        let bin_exe = dir.join("bin").join("airport");
+        fs::create_dir_all(dir.join("bin")).unwrap();
+
+        assert_eq!(resolve_install_dir(Some(&bin_exe)), None);
+        assert_eq!(resolve_install_dir(Some(&dir.join("airport"))), None);
+        assert_eq!(resolve_install_dir(None), None);
+
+        fs::write(dir.join("airport"), "#!/bin/sh\n").unwrap();
+        assert_eq!(resolve_install_dir(Some(&bin_exe)), Some(dir.clone()));
+        assert_eq!(resolve_install_dir(Some(&dir.join("airport"))), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

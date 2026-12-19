@@ -104,7 +104,7 @@ describe("cli-spec harness contract", () => {
 		expect(f.unexpected).toEqual(["unexpected command: hc bogus-subcommand"]);
 	});
 
-	test("resolveCliTargets resolves relative, absolute, and default Rust paths, skips empty env, and throws on explicit missing paths", () => {
+	test("resolveCliTargets resolves relative, absolute, and default Rust paths, skips empty or absent default, and throws on explicit missing paths", () => {
 		const rel = "program/cli/cli.ts";
 		const resolved = resolveCliTargets({ [RUST_CLI_BIN_ENV]: rel });
 		expect(resolved.skippedRust).toBeUndefined();
@@ -115,10 +115,15 @@ describe("cli-spec harness contract", () => {
 		expect(empty.targets.map(t => t.name)).toEqual(["ts"]);
 		expect(empty.skippedRust).toContain("is empty");
 
-		const unset = resolveCliTargets({});
-		expect(unset.skippedRust).toBeUndefined();
-		expect(unset.targets.map(t => t.name)).toEqual(["ts", "rust"]);
-		expect(unset.targets[1]?.cmd).toEqual([path.resolve("target/debug/airport")]);
+		const existingDefault = path.resolve(import.meta.dir, "../../program/cli/cli.ts");
+		const present = resolveCliTargets({}, existingDefault);
+		expect(present.skippedRust).toBeUndefined();
+		expect(present.targets.map(t => t.name)).toEqual(["ts", "rust"]);
+		expect(present.targets[1]?.cmd).toEqual([existingDefault]);
+
+		const absent = resolveCliTargets({}, "/nonexistent/default-airport-bin");
+		expect(absent.targets.map(t => t.name)).toEqual(["ts"]);
+		expect(absent.skippedRust).toContain("rust binary absent at /nonexistent/default-airport-bin");
 
 		expect(() => resolveCliTargets({ [RUST_CLI_BIN_ENV]: "/nonexistent/airport-cli-bin" })).toThrow(
 			"AIRPORT_RUST_CLI_BIN points to missing binary: /nonexistent/airport-cli-bin",

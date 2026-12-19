@@ -47,7 +47,10 @@ export async function cleanupCliFixtures(): Promise<void> {
 	await cleanupTestServers();
 }
 
-export function resolveCliTargets(env: NodeJS.ProcessEnv = process.env): { targets: CliTarget[]; skippedRust?: string } {
+export function resolveCliTargets(
+	env: NodeJS.ProcessEnv = process.env,
+	defaultRustBin: string = DEFAULT_RUST_BIN,
+): { targets: CliTarget[]; skippedRust?: string } {
 	const targets: CliTarget[] = [{ name: "ts", cmd: [process.execPath, path.resolve(REPO_ROOT, "program/cli/cli.ts")] }];
 	const explicit = env[RUST_CLI_BIN_ENV];
 	if (explicit !== undefined) {
@@ -62,11 +65,11 @@ export function resolveCliTargets(env: NodeJS.ProcessEnv = process.env): { targe
 		targets.push({ name: "rust", cmd: [bin] });
 		return { targets };
 	}
-	if (fs.existsSync(DEFAULT_RUST_BIN)) {
-		targets.push({ name: "rust", cmd: [DEFAULT_RUST_BIN] });
+	if (fs.existsSync(defaultRustBin)) {
+		targets.push({ name: "rust", cmd: [defaultRustBin] });
 		return { targets };
 	}
-	return { targets, skippedRust: `rust binary absent at ${DEFAULT_RUST_BIN} (set ${RUST_CLI_BIN_ENV} to test it)` };
+	return { targets, skippedRust: `rust binary absent at ${defaultRustBin} (set ${RUST_CLI_BIN_ENV} to test it)` };
 }
 
 let loggedSkip = false;
