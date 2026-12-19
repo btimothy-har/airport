@@ -772,6 +772,9 @@ describe("server-mode flight plan check rule", () => {
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile }, rig.home);
 		try {
 			const session = "omp-check-rule-e2e";
+			const sessionKey = `${SPACE}/a@t7`;
+			await store.registerSession(SPACE, { key: sessionKey, terminal: "t7" });
+			await store.identifySession(SPACE, sessionKey, "t7", session);
 			const filed = await store.planFile(
 				SPACE,
 				session,

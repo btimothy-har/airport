@@ -85,6 +85,18 @@ pub(crate) fn require_tower_access(
     Ok(())
 }
 
+pub(crate) fn pilot_session_key_matches(
+    tower_id: &str,
+    flight_id: Option<&str>,
+    terminal: &str,
+    key: &str,
+) -> bool {
+    match flight_id {
+        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{terminal}"),
+        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{terminal}")),
+    }
+}
+
 pub(crate) fn require_pilot_session(
     auth: &AuthUser,
     tower_id: &str,
@@ -108,11 +120,7 @@ pub(crate) fn require_pilot_session(
             "pilots can only update their own terminal session",
         ));
     }
-    let key_matches = match auth.identity.flight_id.as_deref() {
-        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{own_term}"),
-        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{own_term}")),
-    };
-    if !key_matches {
+    if !pilot_session_key_matches(tower_id, auth.identity.flight_id.as_deref(), own_term, key) {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",

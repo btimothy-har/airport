@@ -16,11 +16,7 @@ use axum::{Json, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ErrorResponse {
-    pub error: String,
-    pub message: String,
-}
+pub use airport_protocol::{ErrorResponse, HealthResponse};
 
 /// Builds a JSON error response. For 5xx statuses, a safe static error category (never the raw
 /// error text) is attached for `<home>/requests.log`.
@@ -55,24 +51,7 @@ pub async fn not_implemented() -> axum::response::Response {
     )
 }
 
-pub const API_VERSION: u32 = 1;
-
-fn unknown_commit() -> String {
-    "unknown".into()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct HealthResponse {
-    pub status: String,
-    /// The commit the server was compiled from, or `unknown` when the build did not say.
-    #[serde(default = "unknown_commit")]
-    #[schema(required = true)]
-    pub commit: String,
-    /// Monotonic HTTP API version, incremented when callers need a new server capability.
-    #[serde(default)]
-    #[schema(required = true)]
-    pub api_version: u32,
-}
+pub use airport_protocol::API_VERSION;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -402,14 +381,5 @@ mod tests {
             let after = serde_json::to_value(&parsed).expect("serialize after");
             assert_eq!(after, before, "lossy round-trip for {:?}", event_type);
         }
-    }
-
-    #[test]
-    fn health_response_decodes_older_body_without_commit_or_api_version() {
-        let parsed: HealthResponse =
-            serde_json::from_str(r#"{"status":"ok"}"#).expect("decode legacy health body");
-        assert_eq!(parsed.status, "ok");
-        assert_eq!(parsed.commit, "unknown");
-        assert_eq!(parsed.api_version, 0);
     }
 }

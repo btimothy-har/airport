@@ -10,7 +10,7 @@ type Tower = components["schemas"]["Tower"];
 type ServerEvent = components["schemas"]["ServerEvent"];
 type ErrorResponse = components["schemas"]["ErrorResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 

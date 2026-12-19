@@ -10,7 +10,7 @@ type MessageBoardPost = components["schemas"]["MessageBoardPost"];
 type DeliveryListResponse = components["schemas"]["DeliveryListResponse"];
 type MintTokenResponse = components["schemas"]["MintTokenResponse"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 

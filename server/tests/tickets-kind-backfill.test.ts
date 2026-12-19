@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
 import { api, bearer, mkTower, mintToken } from "./tickets-fixture.ts";
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 
