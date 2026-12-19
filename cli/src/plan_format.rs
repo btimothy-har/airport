@@ -34,14 +34,49 @@ fn step_name(kind: PlanStepKind, id: &str) -> String {
     }
 }
 
+/// JavaScript `\s` / `String.prototype.trim` whitespace set (includes U+FEFF, excludes U+0085).
+pub(crate) fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
+}
+
+pub(crate) fn trim_js(text: &str) -> &str {
+    text.trim_matches(is_js_ws)
+}
+
+fn collapse_js_ws(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_ws = false;
+    for c in text.chars() {
+        if is_js_ws(c) {
+            if !in_ws {
+                out.push(' ');
+                in_ws = true;
+            }
+        } else {
+            out.push(c);
+            in_ws = false;
+        }
+    }
+    out
+}
+
 fn quote(text: &str) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clean: String = collapsed
+    let clean: String = collapse_js_ws(text)
         .chars()
         .filter(|c| !c.is_control())
-        .take(300)
         .collect();
-    serde_json::to_string(clean.trim()).unwrap_or_else(|_| "\"\"".into())
+    let clipped: String = trim_js(&clean).chars().take(300).collect();
+    serde_json::to_string(&clipped).unwrap_or_else(|_| "\"\"".into())
 }
 
 fn quoted(text: &str) -> String {
@@ -62,14 +97,8 @@ fn duration_text(ms: i64) -> String {
 }
 
 fn headline(text: &str) -> String {
-    let first = text
-        .trim()
-        .split('\n')
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let first_line = trim_js(text).split('\n').next().unwrap_or("");
+    let first = trim_js(&collapse_js_ws(first_line)).to_string();
     let chars: Vec<char> = first.chars().collect();
     if chars.len() <= HEADLINE_MAX {
         return first;
@@ -568,5 +597,50 @@ mod tests {
         assert_eq!(next_text(&plan), "the plan was ended by person: \"stop\"");
         assert_eq!(duration_text(45_000), "45s");
         assert!(headline(&"word ".repeat(60)).ends_with('…'));
+
+        // quote() trims before the 300-code-point cut (preserving a trailing space at index 299)
+        // and matches JS \s (U+FEFF collapsed to space, U+0085 stripped as Cc).
+        let boundary = format!("{} bcd", "a".repeat(299));
+        assert_eq!(quote(&boundary), format!("\"{} \"", "a".repeat(299)));
+        assert_eq!(quote("\u{0001} ".to_string().as_str()), "\"\"");
+        assert_eq!(quote("a\u{FEFF}b"), "\"a b\"");
+        assert_eq!(quote("a\u{0085}b"), "\"ab\"");
+
+        // HELD_ONCE and drop/objective ask hold lines.
+        let mut once = base_plan();
+        once.state = PlanState::Held;
+        once.holds = 1;
+        once.hold = Some(PlanHold {
+            reason: PlanHoldReason::Failed,
+            step: Some("build".into()),
+            text: String::new(),
+            value: None,
+            since: 0,
+        });
+        assert!(
+            plan_show_text(&once, 1000)
+                .contains("Continue only with words that change what the pilot does")
+        );
+        once.hold = Some(PlanHold {
+            reason: PlanHoldReason::Drop,
+            step: Some("review".into()),
+            text: "not needed".into(),
+            value: None,
+            since: 0,
+        });
+        assert!(
+            plan_show_text(&once, 1000)
+                .contains("hold 1: the pilot asks to drop step review: \"not needed\"")
+        );
+        once.hold = Some(PlanHold {
+            reason: PlanHoldReason::Objective,
+            step: None,
+            text: "narrow".into(),
+            value: Some(vec![PlanText("only parser".into())]),
+            since: 0,
+        });
+        assert!(plan_show_text(&once, 1000).contains(
+            "hold 1: the pilot asks to change the objective: \"narrow\"; new value: \"only parser\""
+        ));
     }
 }
