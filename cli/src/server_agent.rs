@@ -3,9 +3,11 @@ use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::HealthResponse;
-use std::ffi::CStr;
-use std::fs;
+use std::collections::BTreeMap;
+use std::ffi::{CStr, OsString};
+use std::fs::{self, DirBuilder};
 use std::io;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -15,6 +17,11 @@ pub const AGENT_DIR_ENV: &str = "AIRPORT_SERVER_AGENT_DIR";
 pub const AGENT_LAUNCHCTL_ENV: &str = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
 pub const SERVER_HOME_ENV: &str = "AIRPORT_SERVER_HOME";
 pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
+pub const SERVER_MANAGED_ENV: &str = "AIRPORT_SERVER_MANAGED";
+pub const SERVER_RESTART_INTERVAL_ENV: &str = "AIRPORT_RESTART_INTERVAL_SECS";
+
+const BOOTOUT_WAIT_ATTEMPTS: usize = 20;
+const BOOTOUT_WAIT_MS: u64 = 100;
 
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -62,6 +69,67 @@ fn fail(msg: impl std::fmt::Display) -> AirportError {
 
 fn io_fail(verb: &str, path: &Path, err: io::Error) -> AirportError {
     fail(format!("could not {verb} {}: {err}", path.display()))
+}
+
+fn escape_xml(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub fn render_agent_plist(
+    label: &str,
+    binary: &Path,
+    server_home: &Path,
+    env: &BTreeMap<String, String>,
+) -> String {
+    let log = escape_xml(&server_home.join("server.log").to_string_lossy());
+    let bin = escape_xml(&binary.to_string_lossy());
+    let lbl = escape_xml(label);
+    let vars = env
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "\t\t<key>{}</key>\n\t\t<string>{}</string>",
+                escape_xml(k),
+                escape_xml(v)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\
+         \t<key>Label</key>\n\t<string>{lbl}</string>\n\
+         \t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{bin}</string>\n\t\t<string>serve</string>\n\t</array>\n\
+         \t<key>EnvironmentVariables</key>\n\t<dict>\n{vars}\n\t</dict>\n\
+         \t<key>RunAtLoad</key>\n\t<true/>\n\
+         \t<key>KeepAlive</key>\n\t<true/>\n\
+         \t<key>StandardOutPath</key>\n\t<string>{log}</string>\n\
+         \t<key>StandardErrorPath</key>\n\t<string>{log}</string>\n\
+         </dict>\n</plist>\n"
+    )
+}
+
+fn replace_file(target: &Path, content: &str) -> io::Result<()> {
+    let mut staged = OsString::from(target.as_os_str());
+    staged.push(format!(".new-{}", std::process::id()));
+    let staged_path = PathBuf::from(staged);
+    let res = fs::write(&staged_path, content).and_then(|()| fs::rename(&staged_path, target));
+    if res.is_err() {
+        let _ = fs::remove_file(&staged_path);
+    }
+    res
 }
 
 fn trimmed(env: &dyn Env, key: &str) -> Option<String> {
@@ -231,13 +299,111 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
         return Err(fail("only supported on macOS"));
     }
     let cfg = resolve_config(ctx.env, ctx.user_home, ctx.cwd)?;
-    let service = format!("gui/{}/{}", ctx.uid, cfg.label);
+    let domain = format!("gui/{}", ctx.uid);
+    let service = format!("{domain}/{}", cfg.label);
     let bin = ctx.install_dir.join("bin/airport-server");
     let srv_home = resolve_server_home(ctx.env, ctx.user_home, ctx.cwd);
     let launchctl = |args: &[&str]| ctx.runner.run(&cfg.launchctl, args, RunOptions::default());
 
     match action {
-        ServerAgentAction::On => Err(AirportError::new("server-agent on is not implemented yet")),
+        ServerAgentAction::On => {
+            let interval = trimmed(ctx.env, SERVER_RESTART_INTERVAL_ENV);
+            if let Some(val) = &interval
+                && (!val.bytes().all(|b| b.is_ascii_digit()) || val.parse::<u64>().is_err())
+            {
+                return Err(fail(format!(
+                    "invalid {SERVER_RESTART_INTERVAL_ENV} {val}: use a non-negative integer number of seconds"
+                )));
+            }
+            if !is_file(&bin) {
+                return Err(fail(format!(
+                    "server binary not installed at {}: install with SERVER=1 first",
+                    bin.display()
+                )));
+            }
+            let loaded_before = launchctl(&["print", &service]).code == 0;
+            let home_str = srv_home.to_string_lossy().into_owned();
+            if !loaded_before {
+                let env_pair = [(SERVER_HOME_ENV, home_str.clone())];
+                let existing = ctx.runner.run(
+                    &bin.to_string_lossy(),
+                    &["status"],
+                    RunOptions {
+                        env: &env_pair,
+                        ..RunOptions::default()
+                    },
+                );
+                if existing.code == 0 {
+                    return Err(fail(format!(
+                        "a server is already running for {} ({}) outside launchd: stop it first",
+                        srv_home.display(),
+                        existing.stdout.trim()
+                    )));
+                }
+            }
+            if let Some(agent_dir) = cfg.plist_path.parent() {
+                fs::create_dir_all(agent_dir).map_err(|e| io_fail("create", agent_dir, e))?;
+            }
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&srv_home)
+                .map_err(|e| io_fail("create", &srv_home, e))?;
+
+            let mut plist_env = BTreeMap::from([
+                (SERVER_HOME_ENV.into(), home_str),
+                (SERVER_MANAGED_ENV.into(), "1".into()),
+            ]);
+            if let Some(bind) = trimmed(ctx.env, "AIRPORT_BIND") {
+                plist_env.insert("AIRPORT_BIND".into(), bind);
+            }
+            if let Some(secs) = interval {
+                plist_env.insert(SERVER_RESTART_INTERVAL_ENV.into(), secs);
+            }
+            let plist = render_agent_plist(&cfg.label, &bin, &srv_home, &plist_env);
+            replace_file(&cfg.plist_path, &plist)
+                .map_err(|e| io_fail("write", &cfg.plist_path, e))?;
+            fs::set_permissions(&cfg.plist_path, fs::Permissions::from_mode(0o644))
+                .map_err(|e| io_fail("chmod", &cfg.plist_path, e))?;
+
+            if loaded_before {
+                let bootout = launchctl(&["bootout", &service]);
+                let mut gone = false;
+                for _ in 0..BOOTOUT_WAIT_ATTEMPTS {
+                    if launchctl(&["print", &service]).code != 0 {
+                        gone = true;
+                        break;
+                    }
+                    ctx.clock.sleep(Duration::from_millis(BOOTOUT_WAIT_MS));
+                }
+                if !gone {
+                    let detail = if bootout.code != 0 {
+                        format!(" ({})", detail_or_exit(&bootout))
+                    } else {
+                        String::new()
+                    };
+                    return Err(fail(format!(
+                        "{} did not unload after bootout{detail} (it is still loaded); plist kept at {}: run `airport server-agent off`, then `on`",
+                        cfg.label,
+                        cfg.plist_path.display()
+                    )));
+                }
+            }
+            let plist_str = cfg.plist_path.to_string_lossy().into_owned();
+            let loaded = launchctl(&["bootstrap", &domain, &plist_str]);
+            if loaded.code != 0 {
+                return Err(fail(format!(
+                    "launchctl bootstrap failed ({}); plist kept at {} and the agent is off",
+                    detail_or_exit(&loaded),
+                    cfg.plist_path.display()
+                )));
+            }
+            Ok(format!(
+                "Server agent on: {} ({}).",
+                cfg.label,
+                cfg.plist_path.display()
+            ))
+        }
         ServerAgentAction::Off => {
             let out = launchctl(&["bootout", &service]);
             if !matches!(out.code, 0 | 3 | 113) {

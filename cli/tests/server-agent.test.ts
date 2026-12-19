@@ -1,8 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
+import { cleanupCliFixtures, createCliFixture, describeCli, resolveCliTargets } from "../../testing/cli-spec.ts";
 
 const tempDirs: string[] = [];
 
@@ -96,6 +96,11 @@ describeCli("airport server-agent", target => {
 		const f = await createCliFixture();
 		const box = makeAgentSandbox();
 
+		const missingBin = await f.run(target, ["server-agent", "on"], { env: box.env() });
+		expect(missingBin.code).toBe(1);
+		expect(missingBin.stderr).toStartWith("airport server-agent: server binary not installed at ");
+		expect(missingBin.stderr).toEndWith("/bin/airport-server: install with SERVER=1 first\n");
+
 		const absent = await f.run(target, ["server-agent", "status"], { env: box.env() });
 		expect(absent.code).toBe(0);
 		expect(absent.stderr).toBe("");
@@ -130,5 +135,48 @@ describeCli("airport server-agent", target => {
 		expect(off.code).toBe(0);
 		expect(off.stdout).toBe(`Server agent off: ${box.label}.\n`);
 		expect(fs.existsSync(box.plistPath)).toBe(false);
+	});
+});
+
+describe("Rust server-agent installed layout", () => {
+	const rustBin = resolveCliTargets().targets.find(t => t.name === "rust")?.cmd[0];
+
+	test("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
+		if (!rustBin) return;
+		const f = await createCliFixture({ server: true });
+		const box = makeAgentSandbox("com.example.airport.installed");
+		const install = path.join(box.root, "install");
+		const binDir = path.join(install, "bin");
+		fs.mkdirSync(binDir, { recursive: true });
+		const cliCopy = path.join(binDir, "airport");
+		fs.copyFileSync(rustBin, cliCopy);
+		fs.writeFileSync(path.join(install, "airport"), "#!/bin/sh\n", { mode: 0o755 });
+		const serverStub = path.join(binDir, "airport-server");
+		fs.writeFileSync(
+			serverStub,
+			'#!/bin/sh\nif [ "$1" = "status" ] && [ -n "$STUB_SERVER_URL" ]; then echo "$STUB_SERVER_URL"; exit 0; fi\necho "not running" >&2; exit 1\n',
+			{ mode: 0o755 },
+		);
+
+		const runInstalled = (args: string[], extra: Record<string, string> = {}) =>
+			f.run({ name: "rust", cmd: [cliCopy] }, args, { env: box.env({ AIRPORT_SERVER_URL_FILE: "", ...extra }) });
+
+		const firstOn = await runInstalled(["server-agent", "on"], { AIRPORT_BIND: "127.0.0.1:0" });
+		expect(firstOn.code).toBe(0);
+		expect(firstOn.stdout).toBe(`Server agent on: ${box.label} (${box.plistPath}).\n`);
+		expect(fs.statSync(box.plistPath).mode & 0o777).toBe(0o644);
+		expect(fs.statSync(box.serverHome).mode & 0o777).toBe(0o700);
+		const plist = fs.readFileSync(box.plistPath, "utf8");
+		expect(plist).toContain(`<string>${serverStub}</string>`);
+		expect(plist).toContain("<key>AIRPORT_BIND</key>\n\t\t<string>127.0.0.1:0</string>");
+		expect(plist).toContain("<key>AIRPORT_SERVER_MANAGED</key>\n\t\t<string>1</string>");
+
+		const reloadOn = await runInstalled(["server-agent", "on"]);
+		expect(reloadOn.code).toBe(0);
+		expect(fs.readFileSync(box.logFile, "utf8")).toContain("bootout ");
+
+		const liveStatus = await runInstalled(["server-agent", "status"], { STUB_SERVER_URL: f.server!.url });
+		expect(liveStatus.code).toBe(0);
+		expect(liveStatus.stdout).toContain(`server: up (${f.server!.url}`);
 	});
 });

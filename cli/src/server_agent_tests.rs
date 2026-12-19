@@ -215,3 +215,73 @@ fn status_health_probe_off_exit_codes_and_restart_errors() {
         assert!(!plist.exists());
     }
 }
+
+#[test]
+fn plist_escapes_xml_and_sorts_env_keys() {
+    let env = BTreeMap::from([
+        ("AIRPORT_SERVER_MANAGED".into(), "1".into()),
+        ("AIRPORT_BIND".into(), "127.0.0.1:0".into()),
+        ("AIRPORT_RESTART_INTERVAL_SECS".into(), "3600".into()),
+    ]);
+    let xml = render_agent_plist(
+        "com.ex.a",
+        Path::new("/a&<b>/bin"),
+        Path::new("/srv'\"x"),
+        &env,
+    );
+    assert!(xml.contains("<string>/a&amp;&lt;b&gt;/bin</string>"));
+    assert!(xml.contains("<string>/srv&apos;&quot;x/server.log</string>"));
+    assert!(xml.contains("<key>AIRPORT_BIND</key>\n\t\t<string>127.0.0.1:0</string>\n\t\t<key>AIRPORT_RESTART_INTERVAL_SECS</key>"));
+}
+
+#[test]
+fn on_refuses_bad_intervals_external_server_bootout_timeout_and_bootstrap_failure() {
+    let b = Box_::new("on-err");
+    for bad in ["-1", "abc", "1.5", "+5", "18446744073709551616"] {
+        let env = b.env("com.ex.a", &[(SERVER_RESTART_INTERVAL_ENV, bad)]);
+        let msg = b
+            .run(ServerAgentAction::On, &env, |_, _| panic!("ran"))
+            .unwrap_err()
+            .message;
+        assert!(msg.contains(&format!("invalid {SERVER_RESTART_INTERVAL_ENV} {bad}")));
+    }
+
+    let env = b.env("com.ex.a", &[]);
+    let plist = b.agents.join("com.ex.a.plist");
+    let ext = b
+        .run(ServerAgentAction::On, &env, |_, a| {
+            if a[0] == "print" {
+                out(113, "", "")
+            } else {
+                out(0, "http://127.0.0.1:7420\n", "")
+            }
+        })
+        .unwrap_err()
+        .message;
+    assert!(ext.contains("outside launchd: stop it first") && !b.agents.exists());
+
+    let stuck = b
+        .run(ServerAgentAction::On, &env, |_, a| {
+            if a[0] == "bootout" {
+                out(1, "", "busy")
+            } else {
+                out(0, "", "")
+            }
+        })
+        .unwrap_err()
+        .message;
+    assert!(
+        stuck.contains("did not unload after bootout (busy)")
+            && *b.clock.0.borrow() == BOOTOUT_WAIT_ATTEMPTS
+    );
+
+    let fail = b
+        .run(ServerAgentAction::On, &env, |_, a| match a[0] {
+            "print" | "status" => out(1, "", ""),
+            "bootstrap" => out(5, "", "bootstrap refused"),
+            _ => out(0, "", ""),
+        })
+        .unwrap_err()
+        .message;
+    assert!(fail.contains("launchctl bootstrap failed (bootstrap refused)") && plist.exists());
+}
