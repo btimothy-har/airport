@@ -1,6 +1,6 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, encode_segment};
 use crate::ticket_format::ServerTower;
-use crate::{AirportError, Env, guards};
+use crate::{AirportError, Env, auth, guards};
 use airport_protocol::{
     PatchPlaceSettingsRequest, PlaceSettings, PlaceSettingsListResponse,
     ResolvePlaceSettingsResponse,
@@ -215,7 +215,7 @@ pub fn run_place(
             ),
         )?,
         "show" => {
-            let is_flight = env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty())
+            let is_flight = auth::is_flight_env(env)
                 || env.get("AIRPORT_ROLE").as_deref() == Some("flight");
             if is_flight {
                 return Err(AirportError::new(
