@@ -1,3 +1,6 @@
+use airport_server::backup::{
+    BackupConfig, backup_database, cleanup_stale_staging_dirs, spawn_backup_loop,
+};
 use airport_server::log::{LogConfig, RequestLog};
 use airport_server::restart::{
     InFlightTracker, RestartConfig, TokioClock, wait_for_scheduled_restart,
@@ -138,6 +141,14 @@ async fn shutdown_signal(
     let _ = shutdown_tx.send_replace(true);
 }
 
+fn server_db_path(home: &Path) -> PathBuf {
+    std::env::var("AIRPORT_SERVER_DB_PATH")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("airport.db"))
+}
+
 async fn serve() -> Result<(), String> {
     let bind_raw = std::env::var("AIRPORT_BIND").unwrap_or_else(|_| "127.0.0.1:7420".into());
     let bind_addr: SocketAddr = bind_raw
@@ -148,11 +159,7 @@ async fn serve() -> Result<(), String> {
     }
 
     let home = server_home()?;
-    let db_path = std::env::var("AIRPORT_SERVER_DB_PATH")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join("airport.db"));
+    let db_path = server_db_path(&home);
 
     let retention_secs = std::env::var("AIRPORT_EVENT_RETENTION_SECS")
         .ok()
@@ -207,6 +214,15 @@ async fn serve() -> Result<(), String> {
 
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
+    cleanup_stale_staging_dirs(&home, &request_log);
+    let backup_cfg = BackupConfig::from_env();
+    let backup_task = spawn_backup_loop(
+        db_path,
+        home.clone(),
+        backup_cfg,
+        shutdown_tx.subscribe(),
+        request_log.clone(),
+    );
     let in_flight = InFlightTracker::new();
     let restart_cfg = RestartConfig::from_env();
     let app = build_router(AppState {
@@ -227,6 +243,9 @@ async fn serve() -> Result<(), String> {
         ))
         .await
         .map_err(|e| format!("serve: {e}"));
+    if let Some(handle) = backup_task {
+        let _ = handle.await;
+    }
     request_log.log_stop(serve_result.as_ref().err().map(String::as_str));
     request_log.flush();
     // Remove server.url before home_lock drops at scope end: a successor on the same fixed port
@@ -288,8 +307,24 @@ async fn main() -> ExitCode {
             eprintln!("airport-server migrate: offline migration is supported on Unix only");
             ExitCode::FAILURE
         }
+        Some("backup") => {
+            let dest = match (args.next(), args.next()) {
+                (Some(d), None) if !d.is_empty() => PathBuf::from(d),
+                _ => {
+                    eprintln!("usage: airport-server backup <destination>");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match server_home().and_then(|home| backup_database(&server_db_path(&home), &dest)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("airport-server backup: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: airport-server <serve|status|openapi|migrate>");
+            eprintln!("usage: airport-server <serve|status|openapi|migrate|backup>");
             ExitCode::FAILURE
         }
     }
