@@ -96,16 +96,11 @@ fn dispatch(
         }
         "server-agent" => {
             let action_str = args.first().map(String::as_str).unwrap_or("");
-            let Some(action) = ServerAgentAction::parse(action_str) else {
+            let (Some(action), 1) = (ServerAgentAction::parse(action_str), args.len()) else {
                 return Some(Err(AirportError::new(
                     "server-agent needs on | off | restart | status",
                 )));
             };
-            if args.len() != 1 {
-                return Some(Err(AirportError::new(
-                    "server-agent needs on | off | restart | status",
-                )));
-            }
             if let Err(err) = guards::refuse_server_agent_in_session(action_str, env) {
                 return Some(Err(err));
             }
