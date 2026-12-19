@@ -300,8 +300,8 @@ pub(crate) fn claim_folder(
     }
 }
 
-/// Makes an ordinary full Git working copy at `<user_home>/.airport/wt/<label>/<stamp>` on
-/// `wt/<stamp>`, cut from the freshly fetched default branch (or local `main`/`master` with no
+/// Makes an ordinary full Git working copy at `<user_home>/.airport/wt/<folder_name(label)>/<stamp>`
+/// on `wt/<stamp>`, cut from the freshly fetched default branch (or local `main`/`master` with no
 /// origin).
 pub fn make_full_copy(
     ctx: &CopyContext<'_>,
