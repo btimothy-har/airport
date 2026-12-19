@@ -440,6 +440,56 @@
         }
       }
     },
+    "/api/v1/folder-claims": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "list_folder_claims",
+        "parameters": [
+          {
+            "name": "place_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderClaimListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -2008,6 +2058,125 @@
             }
           },
           "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/towers/{tower_id}/claim": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "claim_folder",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderClaim"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderClaimConflictResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "release_folder_claim",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_token_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "",
             "content": {
               "application/json": {
@@ -4766,6 +4935,78 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "FolderClaim": {
+        "type": "object",
+        "required": [
+          "place_key",
+          "tower_id",
+          "token_id",
+          "claimed_at"
+        ],
+        "properties": {
+          "claimed_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "place_key": {
+            "type": "string"
+          },
+          "token_id": {
+            "type": "string"
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "FolderClaimConflictResponse": {
+        "type": "object",
+        "required": [
+          "error",
+          "message",
+          "claim"
+        ],
+        "properties": {
+          "claim": {
+            "$ref": "#/components/schemas/FolderClaimHolder"
+          },
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "FolderClaimHolder": {
+        "type": "object",
+        "required": [
+          "place_key",
+          "tower_id"
+        ],
+        "properties": {
+          "place_key": {
+            "type": "string"
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "FolderClaimListResponse": {
+        "type": "object",
+        "required": [
+          "claims"
+        ],
+        "properties": {
+          "claims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderClaim"
+            }
           }
         }
       },

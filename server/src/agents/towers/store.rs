@@ -1,10 +1,10 @@
 use crate::agents::flights::{ConditionEntry, FlightCondition, store::list_flights_conn};
 use crate::agents::towers::contract::{
-    ControllerNewsResponse, ControllerState, MarkControllerReadRequest, ScrubContextResponse,
-    Tower, UpdateControllerStateRequest, UpdateTowerRequest,
+    ControllerNewsResponse, ControllerState, FolderClaim, MarkControllerReadRequest,
+    ScrubContextResponse, Tower, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::message_board::store::unread_pilot_posts;
-use crate::store::{Store, StoreError, TOWER_COLS, internal, row_to_tower};
+use crate::store::{Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower};
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
@@ -597,4 +597,197 @@ pub fn get_scrub_context(
             ticket_titles,
         })
     })
+}
+
+#[derive(Debug)]
+pub enum ClaimOutcome {
+    Claimed(FolderClaim),
+    Held(FolderClaim),
+    TokenRevoked,
+}
+
+fn row_to_claim(r: &rusqlite::Row<'_>) -> rusqlite::Result<FolderClaim> {
+    Ok(FolderClaim {
+        place_key: r.get(0)?,
+        tower_id: r.get(1)?,
+        token_id: r.get(2)?,
+        claimed_at: r.get(3)?,
+    })
+}
+
+pub fn list_folder_claims(
+    store: &Store,
+    place_key: Option<&str>,
+) -> Result<Vec<FolderClaim>, StoreError> {
+    let validated = match place_key {
+        Some(raw) => Some(
+            crate::identifiers::validate_place_key("place_key", raw)
+                .map_err(StoreError::BadRequest)?,
+        ),
+        None => None,
+    };
+    store.with_conn(|conn| match validated {
+        Some(key) => {
+            let found = conn
+                .query_row(
+                    "SELECT place_key, tower_id, token_id, claimed_at
+                     FROM folder_claims WHERE place_key = ?1",
+                    params![key],
+                    row_to_claim,
+                )
+                .optional()
+                .map_err(internal)?;
+            Ok(found.into_iter().collect())
+        }
+        None => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT place_key, tower_id, token_id, claimed_at
+                     FROM folder_claims ORDER BY claimed_at ASC, place_key ASC",
+                )
+                .map_err(internal)?;
+            stmt.query_map([], row_to_claim)
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)
+        }
+    })
+}
+
+pub fn claim_folder(
+    store: &Store,
+    tower_id: &str,
+    token_id: &str,
+) -> Result<ClaimOutcome, StoreError> {
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        // Re-check revocation inside the transaction so a token revoked right after auth cannot insert a phantom claim.
+        let active: bool = tx
+            .query_row(
+                "SELECT 1 FROM tokens WHERE token_id = ?1 AND revoked_at IS NULL",
+                params![token_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(internal)?
+            .is_some();
+        if !active {
+            return Ok(ClaimOutcome::TokenRevoked);
+        }
+        let place_key = tower_place_key(&tx, tower_id)?;
+        let existing = tx
+            .query_row(
+                "SELECT place_key, tower_id, token_id, claimed_at
+                 FROM folder_claims WHERE place_key = ?1",
+                params![place_key],
+                row_to_claim,
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some(claim) = existing {
+            if claim.tower_id == tower_id && claim.token_id == token_id {
+                return Ok(ClaimOutcome::Claimed(claim));
+            }
+            return Ok(ClaimOutcome::Held(claim));
+        }
+        let claim = FolderClaim {
+            place_key,
+            tower_id: tower_id.to_string(),
+            token_id: token_id.to_string(),
+            claimed_at: now_ms(),
+        };
+        tx.execute(
+            "INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                claim.place_key,
+                claim.tower_id,
+                claim.token_id,
+                claim.claimed_at
+            ],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        Ok(ClaimOutcome::Claimed(claim))
+    })
+}
+
+pub fn release_folder_claim(
+    store: &Store,
+    tower_id: &str,
+    expected_token_id: Option<&str>,
+) -> Result<(), StoreError> {
+    if let Some(raw) = expected_token_id
+        && raw.trim().is_empty()
+    {
+        return Err(StoreError::BadRequest(
+            "expected_token_id must be non-empty".into(),
+        ));
+    }
+    store.with_conn(|conn| {
+        match expected_token_id {
+            Some(tok) => {
+                conn.execute(
+                    "DELETE FROM folder_claims WHERE tower_id = ?1 AND token_id = ?2",
+                    params![tower_id, tok.trim()],
+                )
+                .map_err(internal)?;
+            }
+            None => {
+                conn.execute(
+                    "DELETE FROM folder_claims WHERE tower_id = ?1",
+                    params![tower_id],
+                )
+                .map_err(internal)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::towers::CreateTowerRequest;
+    use crate::auth::store::{mint_token, revoke_token};
+    use crate::auth::{MintTokenRequest, TokenRole};
+    use crate::store::StoreConfig;
+    use tokio::sync::broadcast;
+
+    #[test]
+    fn claim_folder_rejects_revoked_token_inside_transaction() {
+        let dir =
+            std::env::temp_dir().join(format!("airport-claim-revoked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap();
+        let (tx, _) = broadcast::channel(8);
+        store
+            .create_tower(
+                CreateTowerRequest {
+                    id: "sp1".into(),
+                    place_key: "/work/repo".into(),
+                    place_path: "/work/repo".into(),
+                    repo_label: None,
+                    controller_terminal_key: None,
+                },
+                &tx,
+            )
+            .unwrap();
+        let minted = mint_token(
+            &store,
+            MintTokenRequest {
+                role: TokenRole::Controller,
+                tower_id: Some("sp1".into()),
+                flight_id: None,
+                terminal_key: Some("controller:sp1".into()),
+            },
+        )
+        .unwrap();
+        revoke_token(&store, &minted.token_id).unwrap();
+        let outcome = claim_folder(&store, "sp1", &minted.token_id).unwrap();
+        assert!(matches!(outcome, ClaimOutcome::TokenRevoked));
+        assert!(list_folder_claims(&store, None).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

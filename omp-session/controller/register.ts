@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
 import { MAX_STANDING } from "../../core/store/scratchpad.ts";
+import { AirportError } from "../../core/store/store.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
 import { type AirportSession } from "../shared/session.ts";
 import { registerLook } from "./look.ts";
@@ -69,4 +70,17 @@ export function registerController(s: AirportSession): void {
 		look.stop(ctx);
 		closeStore();
 	});
+	if (store.mode === "server") {
+		pi.on("session_start", async (_event, ctx) => {
+			if (ctx.agent.kind !== "main") return;
+			try {
+				await store.claimFolder(space);
+			} catch (error) {
+				if (error instanceof AirportError && error.kind === "folder_claimed") {
+					ctx.ui.setStatus("airport-folder-claim", error.message);
+				}
+				// Ignore transient/not-found errors during initial launch so the session still starts.
+			}
+		});
+	}
 }

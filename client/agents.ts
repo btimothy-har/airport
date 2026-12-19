@@ -1,5 +1,5 @@
-import { AirportError } from "./errors.ts";
-import { encodeSegment, type HttpClient } from "./http.ts";
+import { AirportError, ClientError } from "./errors.ts";
+import { encodeSegment, type HttpClient, parseErrorResponse } from "./http.ts";
 import type { components } from "./schema.d.ts";
 
 export type Tower = components["schemas"]["Tower"];
@@ -24,6 +24,19 @@ export type SessionRecord = components["schemas"]["SessionRecord"];
 export type SessionListResponse = components["schemas"]["SessionListResponse"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
 export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
+export type FolderClaim = components["schemas"]["FolderClaim"];
+export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
+export type FolderClaimListResponse = components["schemas"]["FolderClaimListResponse"];
+export type FolderClaimConflictResponse = components["schemas"]["FolderClaimConflictResponse"];
+
+export class FolderClaimConflictError extends AirportError {
+	constructor(
+		message: string,
+		readonly claim: FolderClaimHolder,
+	) {
+		super(message, 409, "folder_claimed");
+	}
+}
 
 export interface AgentsClient {
 	listTowers(): Promise<Tower[]>;
@@ -52,6 +65,9 @@ export interface AgentsClient {
 	takeUpController(towerId: string, fromTowerId: string): Promise<void>;
 
 	getScrubContext(towerId: string): Promise<ScrubContextResponse>;
+	listFolderClaims(placeKey?: string): Promise<FolderClaim[]>;
+	claimFolder(towerId: string): Promise<FolderClaim>;
+	releaseFolderClaim(towerId: string, opts?: { expectedTokenId?: string }): Promise<void>;
 }
 
 export function createAgentsClient(http: HttpClient): AgentsClient {
@@ -205,6 +221,56 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return http.request<ScrubContextResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/scrub-context`,
+				errorClass: AirportError,
+			});
+		},
+
+		async listFolderClaims(placeKey) {
+			const res = await http.request<FolderClaimListResponse>({
+				method: "GET",
+				path: "/api/v1/folder-claims",
+				query: { place_key: placeKey },
+				errorClass: AirportError,
+			});
+			return res.claims;
+		},
+
+		async claimFolder(towerId) {
+			const path = `/api/v1/towers/${encodeSegment(towerId)}/claim`;
+			const res = await http.send({ method: "POST", path, errorClass: AirportError });
+			if (res.status === 409) {
+				const text = await res.text();
+				let parsed: Partial<FolderClaimConflictResponse> | undefined;
+				try {
+					parsed = JSON.parse(text) as Partial<FolderClaimConflictResponse>;
+				} catch {
+					parsed = undefined;
+				}
+				if (parsed?.claim && typeof parsed.message === "string") {
+					throw new FolderClaimConflictError(parsed.message, parsed.claim);
+				}
+				throw new AirportError(text || "folder is already claimed", 409, "folder_claimed");
+			}
+			if (!res.ok) {
+				throw await parseErrorResponse(res, "POST", path, AirportError);
+			}
+			try {
+				return (await res.json()) as FolderClaim;
+			} catch (error) {
+				throw new ClientError(
+					`invalid JSON response from POST ${path}`,
+					res.status,
+					"invalid_response",
+					{ cause: error },
+				);
+			}
+		},
+
+		releaseFolderClaim(towerId, opts) {
+			return http.request<void>({
+				method: "DELETE",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/claim`,
+				query: { expected_token_id: opts?.expectedTokenId },
 				errorClass: AirportError,
 			});
 		},

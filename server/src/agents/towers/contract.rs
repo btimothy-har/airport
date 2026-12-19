@@ -113,3 +113,29 @@ pub struct ScrubContextResponse {
     pub flight_titles: Vec<String>,
     pub ticket_titles: Vec<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FolderClaim {
+    pub place_key: String,
+    pub tower_id: String,
+    pub token_id: String,
+    pub claimed_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FolderClaimListResponse {
+    pub claims: Vec<FolderClaim>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FolderClaimHolder {
+    pub place_key: String,
+    pub tower_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FolderClaimConflictResponse {
+    pub error: String,
+    pub message: String,
+    pub claim: FolderClaimHolder,
+}

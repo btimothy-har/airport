@@ -132,6 +132,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/folder-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_folder_claims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -466,6 +482,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_tower"];
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claim_folder"];
+        delete: operations["release_folder_claim"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/towers/{tower_id}/controller": {
@@ -1006,6 +1038,25 @@ export interface components {
             repo: components["schemas"]["PlaceRef"];
             terminal: string;
             title: string;
+        };
+        FolderClaim: {
+            /** Format: int64 */
+            claimed_at: number;
+            place_key: string;
+            token_id: string;
+            tower_id: string;
+        };
+        FolderClaimConflictResponse: {
+            claim: components["schemas"]["FolderClaimHolder"];
+            error: string;
+            message: string;
+        };
+        FolderClaimHolder: {
+            place_key: string;
+            tower_id: string;
+        };
+        FolderClaimListResponse: {
+            claims: components["schemas"]["FolderClaim"][];
         };
         HealthResponse: {
             /** @description The commit the server was compiled from, or `unknown` when the build did not say. */
@@ -2039,6 +2090,43 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["ServerEvent"];
+                };
+            };
+        };
+    };
+    list_folder_claims: {
+        parameters: {
+            query?: {
+                place_key?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderClaimListResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -3187,6 +3275,96 @@ export interface operations {
                 };
             };
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    claim_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderClaim"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderClaimConflictResponse"];
+                };
+            };
+        };
+    };
+    release_folder_claim: {
+        parameters: {
+            query?: {
+                expected_token_id?: string;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

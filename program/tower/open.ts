@@ -112,9 +112,9 @@ export async function choose(ctx: Context, name: string | undefined, cwd: string
 	if (!folder) return undefined;
 	let made: string | undefined;
 	try {
-		return await giveTower(ctx, false, async () => (made = (await appJson<{ space: string }>(ctx.run, ["do", "space.new", JSON.stringify({ folder })])).space));
+		return await giveTower(ctx, false, async () => (made = (await appJson<{ space: string }>(ctx.run, ["do", "space.new", JSON.stringify({ folder })])).space), folder);
 	} catch (error) {
-		if (made === undefined || !(error instanceof AirportError)) throw error;
+		if (made === undefined || !(error instanceof AirportError) || error.kind === "folder_claimed" || error.kind === "server_older") throw error;
 		const store = openProgramStore(ctx);
 		try {
 			const layout = (await store.loadTower(made))?.controller ? "made with an incomplete tower layout" : "made without its tower";

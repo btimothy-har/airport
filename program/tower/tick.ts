@@ -5,6 +5,7 @@ import { type Context, type Live, appJson, liveTerminals } from "../../core/host
 import { AirportError, paths } from "../../core/store/store.ts";
 import { openProgramStore } from "../store.ts";
 import { closeEarlierFlights } from "./earlier-flights.ts";
+import { reconcileFolderClaims } from "./folder-claim.ts";
 import { earlierTowerOf } from "./take-up.ts";
 import { takeTickLock } from "./tick-lock.ts";
 import { ensureController } from "./tower-tab.ts";
@@ -64,6 +65,31 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 		const listed = new Set(spaces.map(candidate => candidate.id));
 		// One `hc ls` for the loop: a failed one is not run again, and every later reader of the loop gets its error. The closing of earlier flights (below) reads its own, fresh.
 		let reading: Promise<Live> | undefined;
+		let liveForClaims: Live | undefined;
+		let serverOlder = false;
+		if (store.mode === "server") {
+			try {
+				const existingClaims = await store.listFolderClaims();
+				if (known.size > 0 || existingClaims.length > 0) {
+					reading ??= liveTerminals(ctx.run);
+					liveForClaims = await reading.catch(error => {
+						if (error instanceof AirportError) return undefined;
+						throw error;
+					});
+				}
+				errors.push(...(await reconcileFolderClaims(store, spaces, known, liveForClaims, existingClaims)));
+			} catch (error) {
+				if (error instanceof AirportError && error.kind === "server_older") {
+					serverOlder = true;
+					errors.push(error.message);
+				} else if (error instanceof AirportError) {
+					note("folder claims", error);
+				} else {
+					throw error;
+				}
+			}
+		}
+		const claimCtx = { spaces, known, live: liveForClaims, freshlyClaimed: new Set<string>(), serverOlder };
 		for (const space of spaces.filter(candidate => candidate.machine === null)) {
 			const entry = known.get(space.id);
 			if (entry?.error) {
@@ -71,24 +97,32 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 				continue;
 			}
 			const tower = entry?.tower;
+			if (serverOlder && !tower?.controller) continue;
 			try {
-				// A workspace with no store has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
+				// A workspace with no recorded controller has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
 				// back with an earlier controller's terminal.
 				let earlier: string | undefined;
-				if (!tower && !fs.existsSync(path.join(paths(ctx.home, space.id).dir, "taken-from"))) {
-					earlier = await earlierTowerOf(ctx, space, known, listed);
-					if (earlier === undefined) continue;
+				let pendingCreate = false;
+				if (!tower?.controller) {
+					if (fs.existsSync(path.join(paths(ctx.home, space.id).dir, "taken-from"))) {
+						pendingCreate = true;
+					} else {
+						earlier = await earlierTowerOf(ctx, space, known, listed);
+						if (earlier !== undefined) pendingCreate = true;
+						else if (!tower) continue;
+					}
 				}
 				const terminals = tower?.flights.map(flight => flight.terminal) ?? [];
-				let restore = boot;
+				let restore = boot || pendingCreate;
 				if (!restore && terminals.length > 0) {
 					const live = await (reading ??= liveTerminals(ctx.run));
 					restore = terminals.some(terminal => live.get(terminal)?.state === "live");
 				}
-				const outcome = await ensureController(ctx, space, restore, listed, earlier, store);
+				const outcome = await ensureController(ctx, space, restore, listed, earlier, store, claimCtx);
 				if (outcome === "created") created.push(space.id);
 				if (outcome === "pending") pending = true;
 			} catch (error) {
+				if (error instanceof AirportError && error.kind === "folder_claimed") continue;
 				note(tower?.label ?? space.id, error);
 				pending = true;
 			}

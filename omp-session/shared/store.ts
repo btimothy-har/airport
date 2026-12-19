@@ -87,6 +87,7 @@ export interface SessionStore {
 	placeSession(space: string, key: string, terminal: string, worktree: string): Promise<void>;
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
+	claimFolder(space: string): Promise<void>;
 	serverCommit(): Promise<string | undefined>;
 
 	// Plans (`now` is local-store only; the server stamps times itself)
@@ -211,6 +212,7 @@ export function localSessionStore(home: string): SessionStore {
 		async sessionRow(_space, key) {
 			return tickets().sessionRow(key);
 		},
+		async claimFolder() {},
 
 		async planCurrent(_space, ompSessionId) {
 			return tickets().plans.current(ompSessionId);

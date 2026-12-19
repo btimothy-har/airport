@@ -1,8 +1,8 @@
 use crate::agents::require_tower_access;
-use crate::agents::towers::store;
+use crate::agents::towers::store::{self, ClaimOutcome};
 use crate::agents::towers::{
-    CreateTowerRequest, MarkControllerReadRequest, TowerListResponse, UpdateControllerStateRequest,
-    UpdateTowerRequest,
+    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimHolder, FolderClaimListResponse,
+    MarkControllerReadRequest, TowerListResponse, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -18,10 +18,15 @@ use serde::Deserialize;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/folder-claims", get(list_folder_claims))
         .route("/api/v1/towers", get(list_towers).post(create_tower))
         .route(
             "/api/v1/towers/{tower_id}",
             get(get_tower).patch(update_tower),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/claim",
+            post(claim_folder).delete(release_folder_claim),
         )
         .route(
             "/api/v1/towers/{tower_id}/controller",
@@ -58,11 +63,11 @@ pub async fn create_tower(
     auth: AuthUser,
     payload: Result<Json<CreateTowerRequest>, JsonRejection>,
 ) -> Response {
-    if auth.identity.role == TokenRole::Pilot {
+    if auth.identity.role != TokenRole::Human {
         return api_error(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "pilots cannot create towers",
+            "only human tokens can create towers",
         );
     }
     let Json(req) = match payload {
@@ -194,6 +199,111 @@ pub async fn get_scrub_context(
     }
     match store::get_scrub_context(&state.store, &tower_id) {
         Ok(ctx) => (StatusCode::OK, Json(ctx)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct FolderClaimsQuery {
+    place_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ReleaseClaimQuery {
+    expected_token_id: Option<String>,
+}
+
+pub async fn list_folder_claims(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<FolderClaimsQuery>,
+) -> Response {
+    if auth.identity.role != TokenRole::Human {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only human tokens can list folder claims",
+        );
+    }
+    match store::list_folder_claims(&state.store, query.place_key.as_deref()) {
+        Ok(claims) => (StatusCode::OK, Json(FolderClaimListResponse { claims })).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn claim_folder(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if auth.identity.role != TokenRole::Controller {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only a controller token can claim a folder",
+        );
+    }
+    if auth.identity.tower_id.as_deref() != Some(tower_id.as_str()) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "cannot claim a folder for another tower",
+        );
+    }
+    match store::claim_folder(&state.store, &tower_id, &auth.token_id) {
+        Ok(ClaimOutcome::Claimed(claim)) => (StatusCode::OK, Json(claim)).into_response(),
+        Ok(ClaimOutcome::Held(claim)) => (
+            StatusCode::CONFLICT,
+            Json(FolderClaimConflictResponse {
+                error: "folder_claimed".into(),
+                message: format!(
+                    "folder '{}' is already held by tower '{}' (workspace {})",
+                    claim.place_key, claim.tower_id, claim.tower_id
+                ),
+                claim: FolderClaimHolder {
+                    place_key: claim.place_key,
+                    tower_id: claim.tower_id,
+                },
+            }),
+        )
+            .into_response(),
+        Ok(ClaimOutcome::TokenRevoked) => api_error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "invalid bearer token",
+        ),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn release_folder_claim(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    Query(query): Query<ReleaseClaimQuery>,
+) -> Response {
+    let expected = match auth.identity.role {
+        TokenRole::Human => query.expected_token_id.as_deref(),
+        TokenRole::Controller => {
+            if auth.identity.tower_id.as_deref() != Some(tower_id.as_str()) {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "cannot release a folder claim for another tower",
+                );
+            }
+            Some(auth.token_id.as_str())
+        }
+        TokenRole::Pilot => {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "pilots cannot release folder claims",
+            );
+        }
+    };
+    match store::release_folder_claim(&state.store, &tower_id, expected) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => map_err(e),
     }
 }
