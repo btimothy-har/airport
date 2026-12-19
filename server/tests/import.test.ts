@@ -881,7 +881,8 @@ describe("airport-server migrate CLI", () => {
 		expect(fs.statSync(freshHome).mode & 0o777).toBe(0o700);
 		expect(fs.existsSync(path.join(freshHome, "airport.db"))).toBe(true);
 
-		const { url, humanToken } = await startServed(env, freshHome);
+		const { url, humanToken, startLine } = await startServed(env, freshHome);
+		expect(startLine).toBe(`airport-server serve: opened existing database in ${freshHome}\n`);
 		const towers = await api<TowerListResponse>(url, "/api/v1/towers", "GET", bearer(humanToken));
 		expect(towers.status).toBe(200);
 		expect(towers.body.towers).toMatchObject([{ id: "west", place_key: "/sample/main", label: "West" }]);
@@ -916,13 +917,14 @@ describe("airport-server migrate CLI", () => {
 	});
 
 	test.each([
-		["default --to with airport.db", "airport.db", undefined, "destination already exists"],
+		["default --to with airport.db", "airport.db", undefined, "destination already exists: the server home already has a database; if it is an empty one a server created, move it aside"],
 		["default --to with airport.db-wal", "airport.db-wal", undefined, "unsafe destination: destination database-wal sidecar exists"],
 		["default --to with airport.db-shm", "airport.db-shm", undefined, "unsafe destination: destination database-shm sidecar exists"],
 		["default --to with airport.db-journal", "airport.db-journal", undefined, "unsafe destination: destination database-journal sidecar exists"],
-		["explicit --to other.db with airport.db", "airport.db", "other.db", "unsafe destination: server home already has airport.db"],
+		["explicit --to other.db with airport.db", "airport.db", "other.db", "unsafe destination: the server home already has airport.db; if it is an empty one a server created, move it aside"],
 		["explicit --to other.db with airport.db-wal", "airport.db-wal", "other.db", "unsafe destination: server home database-wal sidecar exists"],
-		["explicit --to sub/other.db with airport.db", "airport.db", "sub/other.db", "unsafe destination: server home already has airport.db"],
+		["explicit --to sub/other.db with airport.db", "airport.db", "sub/other.db", "unsafe destination: the server home already has airport.db; if it is an empty one a server created, move it aside"],
+		["explicit --to other.db when other.db exists without airport.db", "other.db", "other.db", "destination already exists: the destination already has a database; if it is an empty one a server created, move it aside"],
 	])("migrate into a server home that already has a database or sidecar refuses without leaving a lock (%s)", (_label, existing, explicitName, expected) => {
 		const { root, copyDir, env } = importFixture("sample");
 		const existingHome = path.join(root, "existing-home");
@@ -940,6 +942,25 @@ describe("airport-server migrate CLI", () => {
 			stderr: `airport-server migrate: ${expected}\n`,
 		});
 		expect(snapshotTree(existingHome)).toEqual(beforeHome);
+		expect(snapshotTree(copyDir)).toEqual(beforeCopy);
+	});
+
+	test("migrate with explicit --to outside server home refuses when destination already exists", () => {
+		const { root, copyDir, env } = importFixture("sample");
+		const destDir = path.join(root, "outside-dest");
+		fs.mkdirSync(destDir, { mode: 0o700 });
+		const target = path.join(destDir, "airport.db");
+		fs.writeFileSync(target, "existing");
+		const beforeDest = snapshotTree(destDir);
+		const beforeCopy = snapshotTree(copyDir);
+
+		const result = runMigrate(["--from", copyDir, "--to", target], env);
+		expect(result).toEqual({
+			exitCode: 1,
+			stdout: "",
+			stderr: "airport-server migrate: destination already exists: the destination already has a database; if it is an empty one a server created, move it aside\n",
+		});
+		expect(snapshotTree(destDir)).toEqual(beforeDest);
 		expect(snapshotTree(copyDir)).toEqual(beforeCopy);
 	});
 

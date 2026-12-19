@@ -111,7 +111,7 @@ fn proof_failures_never_publish_or_leave_staging_behind() {
     for (case, rows, seed, expected_err) in cases {
         let (root, target) = temp_root();
         let expected = expected_rows(rows);
-        let err = publish_verified(&target, |tx| {
+        let err = publish_verified(&target, false, |tx| {
             seed(tx);
             verify(tx, &expected, &ImportSummary::default())
         })
@@ -130,7 +130,7 @@ fn proof_failures_never_publish_or_leave_staging_behind() {
 #[test]
 fn staging_enforces_foreign_keys_immediately_and_cleans_up_on_violation() {
     let (root, target) = temp_root();
-    let err = publish_verified(&target, |tx| {
+    let err = publish_verified(&target, false, |tx| {
         tx.execute(
             "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
                  VALUES (999, 'new', 'human', 'orphan', 1)",
@@ -218,8 +218,10 @@ fn verify_appends_compact_archive_summary_json_line() {
         }],
         ..ImportSummary::default()
     };
-    let (report, warnings) =
-        publish_verified(&target, |tx| verify(tx, &expected_rows(vec![]), &summary)).unwrap();
+    let (report, warnings) = publish_verified(&target, false, |tx| {
+        verify(tx, &expected_rows(vec![]), &summary)
+    })
+    .unwrap();
     assert!(warnings.is_empty());
     assert!(target.exists());
     let lines: Vec<&str> = report.lines().collect();
@@ -384,7 +386,7 @@ fn matching_totals_with_differing_per_ticket_details_fail_prepublication_without
         let place_map = PlaceMap::identity_for_legacy(&legacy);
         let exp = expected(&legacy, &scratch, &[], &place_map).unwrap();
         let (root, target) = temp_root();
-        let err = publish_verified(&target, |tx| {
+        let err = publish_verified(&target, false, |tx| {
             seed(tx);
             verify(tx, &exp, &ImportSummary::default())
         })
@@ -420,7 +422,7 @@ fn matching_per_ticket_counts_and_pairs_publish_with_unchanged_report_output() {
     let place_map = PlaceMap::identity_for_legacy(&legacy);
     let exp = expected(&legacy, &scratch, &[], &place_map).unwrap();
     let (root, target) = temp_root();
-    let (report, warnings) = publish_verified(&target, |tx| {
+    let (report, warnings) = publish_verified(&target, false, |tx| {
         seed_staged_base(tx, &[1, 2, 3, 4]);
         tx.execute_batch(
             "UPDATE tickets SET parent = 3 WHERE id = 4;
@@ -470,8 +472,10 @@ fn verify_escapes_c1_and_bidi_controls_in_archive_summary_json_without_changing_
         ..ImportSummary::default()
     };
     let (root, target) = temp_root();
-    let (report, warnings) =
-        publish_verified(&target, |tx| verify(tx, &expected_rows(vec![]), &summary)).unwrap();
+    let (report, warnings) = publish_verified(&target, false, |tx| {
+        verify(tx, &expected_rows(vec![]), &summary)
+    })
+    .unwrap();
     assert!(warnings.is_empty());
     let line = report.lines().last().unwrap();
     assert_eq!(
@@ -519,7 +523,7 @@ fn expected_and_verify_list_open_tickets_with_pending_handover_by_legacy_write_o
     let place_map = PlaceMap::identity_for_legacy(&legacy);
     let exp = expected(&legacy, &scratch, &[], &place_map).unwrap();
     let (root, target) = temp_root();
-    let (report, warnings) = publish_verified(&target, |tx| {
+    let (report, warnings) = publish_verified(&target, false, |tx| {
         for (id, state) in [
             (1, "ready"),
             (2, "done"),

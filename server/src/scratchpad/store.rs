@@ -142,6 +142,42 @@ pub enum TakeUpOutcome {
     Forbidden(String),
 }
 
+enum ScratchpadScope {
+    Place(String),
+    Tower(String),
+}
+
+impl ScratchpadScope {
+    fn resolve(conn: &rusqlite::Connection, tower_id: &str) -> Result<Self, StoreError> {
+        let place: Option<String> = conn
+            .query_row(
+                "SELECT place_key FROM towers WHERE id = ?1",
+                params![tower_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        Ok(match place {
+            Some(place_key) => Self::Place(place_key),
+            None => Self::Tower(tower_id.to_string()),
+        })
+    }
+
+    fn where_sql(&self) -> &'static str {
+        match self {
+            Self::Place(_) => "tower_id IN (SELECT id FROM towers WHERE place_key = ?1)",
+            Self::Tower(_) => "tower_id = ?1",
+        }
+    }
+
+    fn param(&self) -> &str {
+        match self {
+            Self::Place(p) => p,
+            Self::Tower(t) => t,
+        }
+    }
+}
+
 pub fn create_entry(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -182,10 +218,14 @@ pub fn create_entry(
 
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
+        let scope = ScratchpadScope::resolve(&tx, tower_id)?;
         let standing: i64 = tx
             .query_row(
-                "SELECT COUNT(*) FROM scratchpad_entries WHERE tower_id = ?1 AND struck_at IS NULL",
-                params![tower_id],
+                &format!(
+                    "SELECT COUNT(*) FROM scratchpad_entries WHERE {} AND struck_at IS NULL",
+                    scope.where_sql()
+                ),
+                params![scope.param()],
                 |r| r.get(0),
             )
             .map_err(internal)?;
@@ -250,19 +290,22 @@ pub fn find_entries(
         )));
     }
 
-    let mut sql = format!("SELECT {SELECT_COLS} FROM scratchpad_entries WHERE tower_id = ?1");
-    if !query.struck {
-        sql.push_str(" AND struck_at IS NULL");
-    }
-    if query.standing_rule {
-        sql.push_str(" AND standing_rule = 1");
-    }
-    sql.push_str(" ORDER BY id DESC");
-
     let rows = store.with_conn(|conn| {
+        let scope = ScratchpadScope::resolve(conn, tower_id)?;
+        let mut sql = format!(
+            "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE {}",
+            scope.where_sql()
+        );
+        if !query.struck {
+            sql.push_str(" AND struck_at IS NULL");
+        }
+        if query.standing_rule {
+            sql.push_str(" AND standing_rule = 1");
+        }
+        sql.push_str(" ORDER BY id DESC");
         let mut stmt = conn.prepare(&sql).map_err(internal)?;
         let items = stmt
-            .query_map(params![tower_id], row_to_entry)
+            .query_map(params![scope.param()], row_to_entry)
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
@@ -325,16 +368,18 @@ pub fn get_entries(
         .map(|i| format!("?{}", i + 2))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!(
-        "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE tower_id = ?1 AND id IN ({placeholders})"
-    );
-    let mut bound: Vec<Value> = Vec::with_capacity(unique.len() + 1);
-    bound.push(Value::Text(tower_id.to_string()));
-    for &id in &unique {
-        bound.push(Value::Integer(id));
-    }
 
     let mut found: HashMap<i64, ScratchpadEntry> = store.with_conn(|conn| {
+        let scope = ScratchpadScope::resolve(conn, tower_id)?;
+        let sql = format!(
+            "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE {} AND id IN ({placeholders})",
+            scope.where_sql()
+        );
+        let mut bound: Vec<Value> = Vec::with_capacity(unique.len() + 1);
+        bound.push(Value::Text(scope.param().to_string()));
+        for &id in &unique {
+            bound.push(Value::Integer(id));
+        }
         let mut stmt = conn.prepare(&sql).map_err(internal)?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(bound), row_to_entry)
@@ -353,13 +398,15 @@ pub fn get_entries(
 
 pub fn all_entries(store: &Store, tower_id: &str) -> Result<ScratchpadListResponse, StoreError> {
     let entries = store.with_conn(|conn| {
+        let scope = ScratchpadScope::resolve(conn, tower_id)?;
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE tower_id = ?1 ORDER BY id ASC"
+                "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE {} ORDER BY id ASC",
+                scope.where_sql()
             ))
             .map_err(internal)?;
         let rows = stmt
-            .query_map(params![tower_id], row_to_entry)
+            .query_map(params![scope.param()], row_to_entry)
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
@@ -387,12 +434,14 @@ pub fn strike_entry(
 
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
+        let scope = ScratchpadScope::resolve(&tx, tower_id)?;
         let existing = tx
             .query_row(
                 &format!(
-                    "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE tower_id = ?1 AND id = ?2"
+                    "SELECT {SELECT_COLS} FROM scratchpad_entries WHERE {} AND id = ?2",
+                    scope.where_sql()
                 ),
-                params![tower_id, entry_id],
+                params![scope.param(), entry_id],
                 row_to_entry,
             )
             .optional()
@@ -406,8 +455,8 @@ pub fn strike_entry(
             )));
         }
         tx.execute(
-            "UPDATE scratchpad_entries SET struck_at = ?1, reason = ?2 WHERE tower_id = ?3 AND id = ?4",
-            params![at, why, tower_id, entry_id],
+            "UPDATE scratchpad_entries SET struck_at = ?1, reason = ?2 WHERE id = ?3",
+            params![at, why, entry_id],
         )
         .map_err(internal)?;
         let event = insert_event_tx(

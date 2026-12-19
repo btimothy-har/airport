@@ -207,6 +207,7 @@ export function runMigrationCopy(args: string[], cwd: string, env: Record<string
 export interface ServedImport {
 	url: string;
 	humanToken: string;
+	startLine: string;
 }
 
 export interface ImportFixture {
@@ -264,8 +265,22 @@ export async function startServed(env: Record<string, string>, home: string, tar
 		await stop();
 		throw new Error(`server health check failed (${health.status})`);
 	}
+	const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+	const dec = new TextDecoder();
+	let startLine = "";
+	try {
+		while (!startLine.includes("\n")) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			startLine += dec.decode(value, { stream: true });
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const nl = startLine.indexOf("\n");
+	if (nl !== -1) startLine = startLine.slice(0, nl + 1);
 	const humanToken = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
-	return { url, humanToken };
+	return { url, humanToken, startLine };
 }
 
 export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "claims" = "empty"): ImportFixture {

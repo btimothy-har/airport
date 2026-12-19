@@ -170,6 +170,21 @@ async fn serve() -> Result<(), String> {
     let url_file_contents = write_server_url(&home, actual_addr)?;
     home_lock.keep();
 
+    let action = if store.database_created() {
+        "created new empty database"
+    } else {
+        "opened existing database"
+    };
+    if db_path == home.join("airport.db") {
+        println!("airport-server serve: {action} in {}", home.display());
+    } else {
+        println!(
+            "airport-server serve: {action} at {} (server home: {})",
+            db_path.display(),
+            home.display()
+        );
+    }
+
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
     let backup_cfg = BackupConfig::from_env();

@@ -657,21 +657,135 @@ describe("install", () => {
 		expect(fs.existsSync(lock)).toBe(false);
 	});
 
-	test("install reports the recorded state folder and the earlier wrapper's state folder across reinstalls", async () => {
+	test.each<{
+		label: string;
+		setup: (base: string) => {
+			first?: string;
+			afterFirst?: (wrapper: string) => void;
+			second: string;
+			expectedState: string;
+			expectedPrevious?: string;
+			expectedChanged: boolean;
+		};
+	}>([
+		{
+			label: "first install has no previous state folder and is unchanged",
+			setup: base => {
+				const first = path.join(base, "first's state");
+				return { second: first, expectedState: first, expectedPrevious: undefined, expectedChanged: false };
+			},
+		},
+		{
+			label: "reinstall with the same path is unchanged",
+			setup: base => {
+				const first = path.join(base, "first's state");
+				return { first, second: first, expectedState: first, expectedPrevious: first, expectedChanged: false };
+			},
+		},
+		{
+			label: "reinstall through a symlink to the same folder is unchanged and preserves the written path",
+			setup: base => {
+				const realState = path.join(base, "first's state");
+				const link = path.join(base, "state-link");
+				return {
+					first: realState,
+					afterFirst: () => fs.symlinkSync(realState, link),
+					second: link,
+					expectedState: link,
+					expectedPrevious: realState,
+					expectedChanged: false,
+				};
+			},
+		},
+		{
+			label: "reinstall from a symlink to its real target is unchanged and preserves both written paths",
+			setup: base => {
+				const realState = path.join(base, "first's state");
+				const link = path.join(base, "state-link");
+				fs.mkdirSync(realState, { recursive: true });
+				fs.symlinkSync(realState, link);
+				return { first: link, second: realState, expectedState: realState, expectedPrevious: link, expectedChanged: false };
+			},
+		},
+		{
+			label: "reinstall with an alternate spelling using .. and a trailing slash is unchanged",
+			setup: base => {
+				const first = path.join(base, "first's state");
+				const alt = `${[base, "sub", "..", "first's state"].join(path.sep)}${path.sep}`;
+				return { first, second: alt, expectedState: first, expectedPrevious: first, expectedChanged: false };
+			},
+		},
+		{
+			label: "reinstall when the prior wrapper recorded a trailing slash is unchanged",
+			setup: base => {
+				const first = path.join(base, "first's state");
+				const slashed = `${first}/`;
+				return {
+					first,
+					afterFirst: wrapper => {
+						const text = fs.readFileSync(wrapper, "utf8");
+						fs.writeFileSync(wrapper, text.replace(`AIRPORT_HOME='${first.replaceAll("'", "'\\''")}'`, `AIRPORT_HOME='${slashed.replaceAll("'", "'\\''")}'`));
+					},
+					second: first,
+					expectedState: first,
+					expectedPrevious: slashed,
+					expectedChanged: false,
+				};
+			},
+		},
+		{
+			label: "reinstall to a different folder that does not exist yet reports changed",
+			setup: base => {
+				const first = path.join(base, "first's state");
+				const second = path.join(base, "second state");
+				return { first, second, expectedState: second, expectedPrevious: first, expectedChanged: true };
+			},
+		},
+		{
+			label: "reinstall after the earlier state folder was deleted reports changed without error",
+			setup: base => {
+				const first = path.join(base, "gone state");
+				const second = path.join(base, "second state");
+				return {
+					first,
+					afterFirst: () => fs.rmSync(first, { recursive: true, force: true }),
+					second,
+					expectedState: second,
+					expectedPrevious: first,
+					expectedChanged: true,
+				};
+			},
+		},
+		{
+			label: "reinstall after the earlier symlinked state folder became dangling reports changed without error",
+			setup: base => {
+				const realState = path.join(base, "gone state");
+				const link = path.join(base, "dangling-link");
+				const second = path.join(base, "second state");
+				fs.mkdirSync(realState, { recursive: true });
+				fs.symlinkSync(realState, link);
+				return {
+					first: link,
+					afterFirst: () => fs.rmSync(realState, { recursive: true, force: true }),
+					second,
+					expectedState: second,
+					expectedPrevious: link,
+					expectedChanged: true,
+				};
+			},
+		},
+	])("install state-folder comparison: $label", async ({ setup }) => {
 		const home = herdrHome();
-		const firstState = path.join(path.dirname(home), "first's state");
-		const secondState = path.join(path.dirname(home), "second state");
-		const first = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: firstState });
-		expect(first.stateFolder).toBe(firstState);
-		expect(first.previousStateFolder).toBeUndefined();
-
-		const same = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: firstState });
-		expect(same.stateFolder).toBe(firstState);
-		expect(same.previousStateFolder).toBe(firstState);
-
-		const moved = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: secondState });
-		expect(moved.stateFolder).toBe(secondState);
-		expect(moved.previousStateFolder).toBe(firstState);
+		const base = path.dirname(home);
+		const { first, afterFirst, second, expectedState, expectedPrevious, expectedChanged } = setup(base);
+		if (first !== undefined) {
+			await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: first });
+			afterFirst?.(path.join(home, "airport", "airport"));
+		}
+		const result = await install(home, SOURCE, tools(), herdrWindow(home).run, { AIRPORT_HOME: second });
+		expect(result.stateFolder).toBe(expectedState);
+		expect(result.previousStateFolder).toBe(expectedPrevious);
+		expect(result.stateFolderChanged).toBe(expectedChanged);
 	});
 });
 
