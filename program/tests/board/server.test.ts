@@ -264,8 +264,6 @@ describe("program/board and program/cli server mode", () => {
 					await ctrl.tickets.postUpdate(id, { state: "ready", text: "ready" });
 					await pilot1.tickets.postUpdate(id, { state: "claimed", text: "starting" });
 					await ctrl.tickets.postUpdate(id, { state: "claimed", text: "check-in" });
-					// toListedTicket detects a take-over via at === claimedAt, so the holder's next note must land in a later millisecond.
-					await Bun.sleep(2);
 					await pilot1.tickets.postUpdate(id, { state: "claimed", text: "making progress" });
 				},
 				expectedLatest: { type: "note", author: p1Author },
@@ -291,8 +289,6 @@ describe("program/board and program/cli server mode", () => {
 					await pilot1.tickets.postUpdate(id, { state: "claimed", text: "start" });
 					await ctrl.tickets.assign(id, { terminal_key: "t102", seen_holder: p1Author, text: "take over" });
 					await pilot2.tickets.postUpdate(id, { state: "claimed", text: "taking over" });
-					// toListedTicket detects a take-over via at === claimedAt, so the new holder's next note must land in a later millisecond.
-					await Bun.sleep(2);
 					await pilot2.tickets.postUpdate(id, { state: "claimed", text: "progress update" });
 				},
 				expectedLatest: { type: "note", author: p2Author },

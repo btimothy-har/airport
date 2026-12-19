@@ -121,10 +121,12 @@ describe("server place settings", () => {
 		for (const [token, method, route, body] of [
 			[ctrl, "GET", "/api/v1/places", undefined],
 			[ctrl, "PUT", "/api/v1/places", { folder: "/repos/alpha", setup_command: "evil" }],
+			[ctrl, "PATCH", "/api/v1/places", { folder: "/repos/alpha", setup_command: "evil" }],
 			[ctrl, "DELETE", `/api/v1/places?folder=${encodeURIComponent("/repos/alpha")}`, undefined],
 			[pilot, "GET", "/api/v1/places", undefined],
 			[pilot, "GET", ownUrl, undefined],
 			[pilot, "PUT", "/api/v1/places", { folder: "/repos/alpha", setup_command: "evil" }],
+			[pilot, "PATCH", "/api/v1/places", { folder: "/repos/alpha", setup_command: "evil" }],
 			[pilot, "DELETE", `/api/v1/places?folder=${encodeURIComponent("/repos/alpha")}`, undefined],
 		] as const) {
 			expect((await api(srv.url, token, method, route, body)).status).toBe(403);
@@ -143,6 +145,74 @@ describe("server place settings", () => {
 	])("PUT /api/v1/places rejects %s with 400", async (_label, body) => {
 		const srv = await startServer(mkHome());
 		expect((await api(srv.url, srv.humanToken, "PUT", "/api/v1/places", body)).status).toBe(400);
+	});
+
+	test("PATCH /api/v1/places merges partial fields atomically and rejects conflicting or empty-remaining changes", async () => {
+		const srv = await startServer(mkHome());
+		const created = await api(srv.url, srv.humanToken, "PATCH", "/api/v1/places", {
+			folder: "/repos/alpha",
+			worktree_folder: "/wt/alpha",
+			extra_paths: ["tools/meta"],
+			setup_command: "bin/setup",
+		});
+		expect(created.status).toBe(200);
+		expect(await created.json()).toMatchObject({
+			folder: "/repos/alpha",
+			worktree_folder: "/wt/alpha",
+			extra_paths: ["tools/meta"],
+			setup_command: "bin/setup",
+		});
+
+		const updated = await api(srv.url, srv.humanToken, "PATCH", "/api/v1/places", {
+			folder: "/repos/alpha",
+			setup_command: "bin/new-setup",
+		});
+		expect(updated.status).toBe(200);
+		expect(await updated.json()).toMatchObject({
+			folder: "/repos/alpha",
+			worktree_folder: "/wt/alpha",
+			extra_paths: ["tools/meta"],
+			setup_command: "bin/new-setup",
+		});
+
+		const cleared = await api(srv.url, srv.humanToken, "PATCH", "/api/v1/places", {
+			folder: "/repos/alpha",
+			extra_paths: [],
+			clear_setup_command: true,
+		});
+		expect(cleared.status).toBe(200);
+		expect(await cleared.json()).toMatchObject({
+			folder: "/repos/alpha",
+			worktree_folder: "/wt/alpha",
+			extra_paths: [],
+			setup_command: null,
+		});
+
+		const lastCleared = await api(srv.url, srv.humanToken, "PATCH", "/api/v1/places", {
+			folder: "/repos/alpha",
+			clear_worktree_folder: true,
+		});
+		expect(lastCleared.status).toBe(400);
+		expect(await lastCleared.json()).toMatchObject({
+			message: "no place settings would remain for /repos/alpha; use `airport place remove /repos/alpha` to remove them",
+		});
+
+		const unconfiguredCleared = await api(srv.url, srv.humanToken, "PATCH", "/api/v1/places", {
+			folder: "/repos/unconfigured",
+			clear_setup_command: true,
+		});
+		expect(unconfiguredCleared.status).toBe(400);
+		expect(await unconfiguredCleared.json()).toMatchObject({
+			message: "no place settings exist for /repos/unconfigured; give at least one setting to save",
+		});
+
+		for (const bad of [
+			{ folder: "/repos/alpha" },
+			{ folder: "/repos/alpha", worktree_folder: "/wt/a", clear_worktree_folder: true },
+			{ folder: "/repos/alpha", setup_command: "ok", clear_setup_command: true },
+		]) {
+			expect((await api(srv.url, srv.humanToken, "PATCH", "/api/v1/places", bad)).status).toBe(400);
+		}
 	});
 
 	test("WorkingCopyRecord round-trips kind and subfolder and reads legacy rows without kind as full", async () => {

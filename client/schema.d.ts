@@ -257,7 +257,7 @@ export interface paths {
         delete: operations["delete_place"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["patch_place"];
         trace?: never;
     };
     "/api/v1/places/resolve": {
@@ -884,7 +884,6 @@ export interface components {
         };
         AssignTicketRequest: {
             seen_holder?: string | null;
-            sent_back?: boolean | null;
             terminal_key: string;
             text?: string | null;
         };
@@ -893,6 +892,7 @@ export interface components {
             delivery_id?: number | null;
             delivery_outcome?: null | components["schemas"]["WaitOutcome"];
             recorded: boolean;
+            sent_back: boolean;
             ticket: components["schemas"]["Ticket"];
         };
         AuthIdentity: {
@@ -1091,6 +1091,11 @@ export interface components {
             claims: components["schemas"]["FolderClaim"][];
         };
         HealthResponse: {
+            /**
+             * Format: int32
+             * @description Monotonic HTTP API version, incremented when callers need a new server capability.
+             */
+            api_version: number;
             /** @description The commit the server was compiled from, or `unknown` when the build did not say. */
             commit: string;
             status: string;
@@ -1112,7 +1117,6 @@ export interface components {
             labels: components["schemas"]["TicketLabel"][];
             latest_update?: null | components["schemas"]["TicketUpdate"];
             open_waits_for: number[];
-            previous_state?: null | components["schemas"]["TicketState"];
             ticket: components["schemas"]["Ticket"];
             under?: null | components["schemas"]["TicketUnderCount"];
         };
@@ -1209,6 +1213,14 @@ export interface components {
             goal: string;
             id: string;
             kind: components["schemas"]["PlanStepKind"];
+        };
+        PatchPlaceSettingsRequest: {
+            clear_setup_command?: boolean | null;
+            clear_worktree_folder?: boolean | null;
+            extra_paths?: string[] | null;
+            folder: string;
+            setup_command?: string | null;
+            worktree_folder?: string | null;
         };
         PlaceRef: {
             folder?: boolean | null;
@@ -1616,12 +1628,24 @@ export interface components {
             closed_as?: null | components["schemas"]["CloseReason"];
             /** Format: int64 */
             id: number;
+            kind: components["schemas"]["TicketUpdateKind"];
             pull?: string | null;
             state: components["schemas"]["TicketState"];
             text: string;
             /** Format: int64 */
             ticket_id: number;
         };
+        /**
+         * @description Explicit lifecycle event kind recorded on each `ticket_updates` row:
+         *     `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
+         *     `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
+         *     `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
+         *     `release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`
+         *     (automatic `release-all` when a session ends or an earlier tower's workspace is gone),
+         *     `return` (`done -> ready`), and `close` (`-> closed`).
+         * @enum {string}
+         */
+        TicketUpdateKind: "filed" | "note" | "promote" | "rerank" | "claim" | "takeover" | "block" | "done" | "release" | "release_session_end" | "release_workspace_gone" | "return" | "close";
         TicketUpdatedEventData: {
             state: components["schemas"]["TicketState"];
             /** Format: int64 */
@@ -2580,6 +2604,45 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_place: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPlaceSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceSettings"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

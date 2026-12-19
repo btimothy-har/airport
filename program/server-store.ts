@@ -574,7 +574,6 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 					id,
 					{
 						terminal_key: flight.terminal,
-						sent_back: input.back,
 						text: input.text || undefined,
 						seen_holder: input.holder,
 					},
@@ -583,7 +582,7 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				if (res.delivery_outcome) {
 					throwForWaitOutcome(res.delivery_outcome, flight.id, false);
 				}
-				return { recorded: res.recorded, delivered: Boolean(res.delivery_id || res.delivery_outcome), ticket: toTicket(res.ticket), queued: "" };
+				return { recorded: res.recorded, delivered: Boolean(res.delivery_id || res.delivery_outcome), sentBack: res.sent_back, ticket: toTicket(res.ticket), queued: "" };
 			} catch (error) {
 				if (ctx.signal?.aborted) {
 					await throwForStoppedDelivery(ctrl, flight.terminal, flight.id, d => {

@@ -62,6 +62,72 @@ fn terminal_belongs_to_tower(
     Ok(found.is_some())
 }
 
+fn derive_sent_back(
+    tx: &rusqlite::Connection,
+    caller: &CallerScope,
+    ticket: &Ticket,
+    terminal_key: &str,
+) -> Result<bool, StoreError> {
+    if ticket.state != TicketState::Done {
+        return Ok(false);
+    }
+    let done_author: Option<String> = tx
+        .query_row(
+            "SELECT author FROM ticket_updates
+             WHERE ticket_id = ?1 AND kind = 'done'
+             ORDER BY id DESC LIMIT 1",
+            params![ticket.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some(author) = done_author else {
+        return Ok(false);
+    };
+    let Some((flight_part, done_term)) = author.rsplit_once('@') else {
+        return Ok(false);
+    };
+    let Some((done_tower, done_flight)) = flight_part.split_once('/') else {
+        return Ok(false);
+    };
+    if caller
+        .tower_id
+        .as_deref()
+        .is_some_and(|tid| tid != done_tower)
+    {
+        return Ok(false);
+    }
+    let same_flight: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM flights WHERE tower_id = ?1 AND id = ?2 AND terminal = ?3
+             UNION ALL
+             SELECT 1 FROM tokens WHERE tower_id = ?1 AND flight_id = ?2 AND terminal_key = ?3 AND revoked_at IS NULL
+             LIMIT 1",
+            params![done_tower, done_flight, terminal_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    if same_flight.is_some() {
+        return Ok(true);
+    }
+    let other_owner: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM flights WHERE terminal = ?1
+             UNION ALL
+             SELECT 1 FROM tokens WHERE flight_id IS NOT NULL AND terminal_key = ?1 AND revoked_at IS NULL
+             LIMIT 1",
+            params![terminal_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    if other_owner.is_some() {
+        return Ok(false);
+    }
+    Ok(done_term == terminal_key)
+}
+
 pub fn update_ticket_metadata(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -230,7 +296,6 @@ pub fn record_assignment(
         }
         None => None,
     };
-    let sent_back = req.sent_back.unwrap_or(false);
     let now = now_ms();
     let cfg = store.cfg();
 
@@ -259,6 +324,11 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is held by another tower's flight"
             )));
         }
+        if stored.ticket.state == TicketState::New {
+            return Err(StoreError::Conflict(format!(
+                "ticket #{ticket_id} is new: promote it with `ticket ready` first"
+            )));
+        }
         if let Some(holder) = &stored.ticket.holder
             && req.seen_holder.as_deref() != Some(holder.as_str())
             && !holder_matches_terminal(holder, &terminal_key)
@@ -268,7 +338,7 @@ pub fn record_assignment(
                 ticket: stored.ticket,
                 delivery_tower_id: None,
                 terminal_key,
-                sent_back,
+                sent_back: false,
                 text,
                 rollback: None,
             });
@@ -279,7 +349,7 @@ pub fn record_assignment(
                 "cannot wait for assignment delivery: no tower exists for this place".into(),
             ));
         }
-
+        let sent_back = derive_sent_back(&tx, caller, &stored.ticket, &terminal_key)?;
         let prev_assigned_to = stored.ticket.assigned_to.clone();
         let cleared_withdrawal_at: Option<i64> = tx
             .query_row(

@@ -13,6 +13,31 @@ pub enum TicketState {
     Closed,
 }
 
+/// Explicit lifecycle event kind recorded on each `ticket_updates` row:
+/// `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
+/// `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
+/// `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
+/// `release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`
+/// (automatic `release-all` when a session ends or an earlier tower's workspace is gone),
+/// `return` (`done -> ready`), and `close` (`-> closed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketUpdateKind {
+    Filed,
+    Note,
+    Promote,
+    Rerank,
+    Claim,
+    Takeover,
+    Block,
+    Done,
+    Release,
+    ReleaseSessionEnd,
+    ReleaseWorkspaceGone,
+    Return,
+    Close,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CloseReason {
@@ -103,6 +128,7 @@ pub struct TicketUpdate {
     pub id: i64,
     pub ticket_id: i64,
     pub state: TicketState,
+    pub kind: TicketUpdateKind,
     pub author: String,
     #[schema(max_length = 8000)]
     pub text: String,
@@ -138,7 +164,6 @@ pub struct TicketUnderCount {
 pub struct ListedTicket {
     pub ticket: Ticket,
     pub latest_update: Option<TicketUpdate>,
-    pub previous_state: Option<TicketState>,
     pub done_by: Option<String>,
     pub under: Option<TicketUnderCount>,
     pub open_waits_for: Vec<i64>,
@@ -233,8 +258,6 @@ pub struct TicketMetadataUpdateRequest {
 pub struct AssignTicketRequest {
     pub terminal_key: String,
     #[serde(default)]
-    pub sent_back: Option<bool>,
-    #[serde(default)]
     #[schema(max_length = 2000)]
     pub text: Option<String>,
     #[serde(default)]
@@ -244,6 +267,7 @@ pub struct AssignTicketRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AssignTicketResponse {
     pub recorded: bool,
+    pub sent_back: bool,
     pub ticket: Ticket,
     pub delivery_id: Option<i64>,
     pub delivery_outcome: Option<WaitOutcome>,

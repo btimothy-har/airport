@@ -57,33 +57,33 @@ async function setupNewsHistory() {
 			INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
 			SELECT id, place_key, place_key, title, 'Details', state, filed_by, 0, 0 FROM history;
 
-			INSERT INTO ticket_updates (id, ticket_id, state, author, text, at) VALUES
-				(1, 2, 'new', 'human', '', 0),
-				(2, 2, 'claimed', 't1b/fb@termb', '', 0),
-				(3, 3, 'new', 'human', '', 0),
-				(4, 4, 'new', 'human', '', 0),
-				(5, 5, 'new', 'controller:t1', '', 0),
-				(6, 6, 'new', 'controller:t1', '', 0),
-				(7, 8, 'new', 'human', '', 0),
-				(8, 5, 'claimed', 't1/f1@term1', '', 0),
-				(9, 8, 'claimed', 't1/f1@term1', '', 0),
-				(10, 3, 'done', 't1/f1@term1', '', 0);
+			INSERT INTO ticket_updates (id, ticket_id, state, kind, author, text, at) VALUES
+				(1, 2, 'new', 'filed', 'human', '', 0),
+				(2, 2, 'claimed', 'claim', 't1b/fb@termb', '', 0),
+				(3, 3, 'new', 'filed', 'human', '', 0),
+				(4, 4, 'new', 'filed', 'human', '', 0),
+				(5, 5, 'new', 'filed', 'controller:t1', '', 0),
+				(6, 6, 'new', 'filed', 'controller:t1', '', 0),
+				(7, 8, 'new', 'filed', 'human', '', 0),
+				(8, 5, 'claimed', 'claim', 't1/f1@term1', '', 0),
+				(9, 8, 'claimed', 'claim', 't1/f1@term1', '', 0),
+				(10, 3, 'done', 'done', 't1/f1@term1', '', 0);
 		`);
 		db.query(`
-			INSERT INTO ticket_updates (id, ticket_id, state, author, text, at) VALUES
-				(11, 1, 'new', 't1b/fb@termb', '', 0),
-				(12, 2, 'blocked', 't2/f9@term9', '', 0),
-				(13, 2, 'done', 't1b/fb@termb', '', 0),
-				(14, 2, 'ready', 't1b/fb@termb', '', 0),
-				(15, 3, 'done', 't1/f1@term1', '', 0),
-				(16, 4, 'ready', 'controller:t1', ?1, 0),
-				(17, 5, 'done', 't1/f1@term1', '', 0),
-				(18, 6, 'ready', 'controller:t1', ?1, 0),
-				(19, 4, 'ready', 'controller:t1b', ?1, 0),
-				(20, 4, 'ready', 'controller:t1', 'Ordinary ready', 0),
-				(21, 7, 'new', 'human', '', 0),
-				(22, 8, 'done', 't1/f1@term1', '', 0),
-				(23, 1, 'claimed', 't1b/fb@termb', '', 0)
+			INSERT INTO ticket_updates (id, ticket_id, state, kind, author, text, at) VALUES
+				(11, 1, 'new', 'filed', 't1b/fb@termb', '', 0),
+				(12, 2, 'blocked', 'block', 't2/f9@term9', '', 0),
+				(13, 2, 'done', 'done', 't1b/fb@termb', '', 0),
+				(14, 2, 'ready', 'release', 't1b/fb@termb', '', 0),
+				(15, 3, 'done', 'note', 't1/f1@term1', '', 0),
+				(16, 4, 'ready', 'release_workspace_gone', 'controller:t1', ?1, 0),
+				(17, 5, 'done', 'done', 't1/f1@term1', '', 0),
+				(18, 6, 'ready', 'release_workspace_gone', 'controller:t1', ?1, 0),
+				(19, 4, 'ready', 'release_workspace_gone', 'controller:t1b', ?1, 0),
+				(20, 4, 'ready', 'promote', 'controller:t1', 'Ordinary ready', 0),
+				(21, 7, 'new', 'filed', 'human', '', 0),
+				(22, 8, 'done', 'done', 't1/f1@term1', '', 0),
+				(23, 1, 'claimed', 'claim', 't1b/fb@termb', '', 0)
 		`).run(`${WORKSPACE_GONE}: flight f0 was closed`);
 	} finally {
 		db.close();
@@ -163,17 +163,34 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect(news.body.cursor).toBe(24);
 	});
 
-	test("gone-workspace text alone does not qualify an update for news", async () => {
+	test("gone-workspace text alone does not qualify a promote, note, or human ready update, while release-all does", async () => {
 		const w = await setupWorld();
 		const ticket = await mkTicket(w.url, w.ctrl1);
 		expect((await getNews(w.url, w.ctrl1)).body.cursor).toBe(1);
 		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "new", text: `${WORKSPACE_GONE}: note` })).status).toBe(201);
-		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "ready", text: `note: ${WORKSPACE_GONE}` })).status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "ready", text: `${WORKSPACE_GONE}: promote` })).status).toBe(201);
+		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "ready", text: `${WORKSPACE_GONE}: ready note` })).status).toBe(201);
 		expect((await postUpdate(w.url, w.humanToken, ticket.id, { state: "ready", text: `${WORKSPACE_GONE}: human` })).status).toBe(201);
 		const news = await getNews(w.url, w.ctrl1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates).toEqual([]);
-		expect(news.body.cursor).toBe(4);
+		expect(news.body.cursor).toBe(5);
+
+		// Human release-all with WORKSPACE_GONE text gets release_session_end and still surfaces to the holding tower's controller.
+		expect((await postUpdate(w.url, w.pilot1a, ticket.id, { state: "claimed", text: "" })).status).toBe(201);
+		expect(
+			(
+				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
+					holder: "t1/f1@term1",
+					reason: `${WORKSPACE_GONE}: manual`,
+				})
+			).status,
+		).toBe(200);
+		const afterHumanRelease = await getNews(w.url, w.ctrl1);
+		expect(afterHumanRelease.status).toBe(200);
+		expect(afterHumanRelease.body.updates.map(u => [u.author, u.kind])).toEqual([
+			["human", "release_session_end"],
+		]);
 	});
 
 	test("seeding sets first pull and explicit start_news to newest update id while repeated start leaves initialized cursor alone", async () => {

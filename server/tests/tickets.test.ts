@@ -17,9 +17,9 @@ type TicketListResponse = components["schemas"]["TicketListResponse"];
 type TicketPlaceListResponse = components["schemas"]["TicketPlaceListResponse"];
 type TicketUpdatedEventData = components["schemas"]["TicketUpdatedEventData"];
 type TicketCreatedEventData = components["schemas"]["TicketCreatedEventData"];
+type TicketUpdateKind = components["schemas"]["TicketUpdateKind"];
 type TicketView = components["schemas"]["TicketView"];
 type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsResponse"];
-
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-");
 afterEach(cleanup);
 
@@ -351,7 +351,6 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			(
 				await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), {
 					terminal_key: "term1b",
-					sent_back: true,
 					text: "rework",
 				})
 			).status,
@@ -678,114 +677,58 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(claimRes.body.ticket.holder).toBe("t1/f2@term2");
 	});
 
-	test("list_tickets includes previous_state for release, note on ready, note on blocked, unblock, and take-over", async () => {
+	test("updates and list_tickets record explicit kind for all 13 kinds without previous_state", async () => {
 		const w = await setupWorld();
-		const fileTicket = async (title: string): Promise<Ticket> => {
-			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
-				place_key: "/work/repo-t1",
-				place_label: "Repo T1",
-				title,
-				body: "body",
-			});
-			expect(res.status).toBe(201);
-			return res.body;
-		};
 		const getListed = async (id: number) => {
 			const res = await api<{
 				tickets: Array<{
 					ticket: Ticket;
-					latest_update: { state: string; author: string; text: string; at: number } | null;
-					previous_state: string | null;
+					latest_update: { state: string; kind: string; author: string; text: string; at: number } | null;
+					previous_state?: unknown;
 				}>;
 			}>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
 			expect(res.status).toBe(200);
 			const row = res.body.tickets.find(t => t.ticket.id === id);
 			expect(row).toBeDefined();
+			expect("previous_state" in row!).toBe(false);
 			return row!;
 		};
 
-		const cases: Array<{
-			name: string;
-			setup: (id: number) => Promise<void>;
-			expectedState: string;
-			expectedPrevious: string | null;
-			check?: (row: Awaited<ReturnType<typeof getListed>>) => void;
-		}> = [
-			{
-				name: "release",
-				setup: async id => {
-					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "ready", text: "waiting on dep" })).status).toBe(201);
-				},
-				expectedState: "ready",
-				expectedPrevious: "claimed",
-			},
-			{
-				name: "note on ready",
-				setup: async id => {
-					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "extra context" })).status).toBe(201);
-				},
-				expectedState: "ready",
-				expectedPrevious: "ready",
-			},
-			{
-				name: "note on blocked",
-				setup: async id => {
-					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "blocked", text: "waiting on API" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "blocked", text: "still waiting" })).status).toBe(201);
-				},
-				expectedState: "blocked",
-				expectedPrevious: "blocked",
-			},
-			{
-				name: "unblock",
-				setup: async id => {
-					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "blocked", text: "waiting on API" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "unblocked" })).status).toBe(201);
-				},
-				expectedState: "claimed",
-				expectedPrevious: "blocked",
-			},
-			{
-				name: "take-over",
-				setup: async id => {
-					expect((await postUpdate(w.url, w.ctrl1, id, { state: "ready", text: "go" })).status).toBe(201);
-					expect((await postUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "start" })).status).toBe(201);
-					const assignRes = await api<{ recorded: boolean }>(
-						w.url,
-						`/api/v1/tickets/${id}/assignment`,
-						"PUT",
-						bearer(w.ctrl1),
-						{ terminal_key: "term2", seen_holder: "t1/f1@term1", text: "take over" },
-					);
-					expect(assignRes.status).toBe(200);
-					expect((await postUpdate(w.url, w.pilot1b, id, { state: "claimed", text: "taking over" })).status).toBe(201);
-				},
-				expectedState: "claimed",
-				expectedPrevious: "claimed",
-				check: row => {
-					expect(row.ticket.holder).toBe(row.latest_update!.author);
-					expect(row.ticket.claimed_at).toBe(row.latest_update!.at);
-				},
-			},
-		];
+		const t = await mkTicket(w.url, w.ctrl1, { title: "All 13 kinds" });
+		expect((await getListed(t.id)).latest_update?.kind).toBe("filed");
 
-		for (const c of cases) {
-			const filed = await fileTicket(c.name);
-			const initial = await getListed(filed.id);
-			expect(initial.previous_state).toBeNull();
-			await c.setup(filed.id);
-			const row = await getListed(filed.id);
-			expect(row.latest_update?.state).toBe(c.expectedState);
-			expect(row.previous_state).toBe(c.expectedPrevious);
-			c.check?.(row);
-		}
+		const post = async (tok: string, body: Record<string, unknown>, expectedKind: TicketUpdateKind) => {
+			const res = await postUpdate(w.url, tok, t.id, body);
+			expect(res.status).toBe(201);
+			expect(res.body.update.kind).toBe(expectedKind);
+			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);
+		};
+		const releaseAll = async (tok: string, reason: string, expectedKind: TicketUpdateKind) => {
+			await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
+			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { holder: "t1/f1@term1", reason })).status).toBe(200);
+			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);
+		};
+
+		await post(w.ctrl1, { state: "new", text: "clarify" }, "note");
+		await post(w.ctrl1, { state: "ready", text: "" }, "promote");
+		await post(w.ctrl1, { state: "ready", rank: 1, text: "" }, "rerank");
+		await post(w.ctrl1, { state: "ready", text: "context" }, "note");
+		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
+		await post(w.pilot1a, { state: "claimed", text: "progress" }, "note");
+		await post(w.pilot1a2, { state: "claimed", text: "taking over" }, "takeover");
+		await post(w.pilot1a2, { state: "claimed", text: "note right after takeover" }, "note");
+		await post(w.pilot1a2, { state: "blocked", text: "waiting" }, "block");
+		await post(w.pilot1a2, { state: "claimed", text: "resumed" }, "claim");
+		await post(w.pilot1a2, { state: "blocked", text: "waiting again" }, "block");
+		await post(w.pilot1a, { state: "claimed", text: "takeover blocked" }, "takeover");
+		await post(w.pilot1a, { state: "done", text: "finished" }, "done");
+		await post(w.ctrl1, { state: "ready", text: "reopen" }, "return");
+		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
+		await post(w.pilot1a, { state: "ready", text: "letting go" }, "release");
+		await releaseAll(w.ctrl1, "session ended", "release_session_end");
+		await releaseAll(w.ctrl1, "its tower's workspace is gone: flight f1 was closed", "release_workspace_gone");
+		await releaseAll(w.humanToken, "its tower's workspace is gone: manual", "release_session_end");
+		await post(w.ctrl1, { state: "closed", closed_as: "completed", text: "" }, "close");
 	});
 
 	test("closing a held ticket succeeds for the holding tower's controller and any human, and is refused for another tower's controller", async () => {

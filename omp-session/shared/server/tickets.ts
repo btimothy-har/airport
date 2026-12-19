@@ -1,6 +1,6 @@
 /** Server implementation of the `tickets` domain over `client.tickets`. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
-import { toListedTicket, toTicket, toTicketView } from "../../../core/store/server-map.ts";
+import { requireUpdateKind, toListedTicket, toTicket, toTicketView } from "../../../core/store/server-map.ts";
 import { type LabelInUse, TicketError } from "../../../core/store/tickets/types.ts";
 import type { SessionStore } from "../store.ts";
 import { ruleRefusalMessage } from "./index.ts";
@@ -114,18 +114,10 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			if (!text.trim()) throw new TicketError("a note needs a text");
 			try {
 				const current = await client.tickets.get(id);
-				let lastClaimIdx = -1;
-				let prevState: string | undefined;
-				let holder: string | undefined;
-				for (let i = 0; i < current.updates.length; i++) {
-					const u = current.updates[i];
-					const admin = u.author === "human" || u.author.startsWith("controller:");
-					if (u.state === "claimed" && (prevState !== "claimed" || (!admin && holder !== u.author))) {
-						lastClaimIdx = i;
-						holder = u.author;
-					}
-					prevState = u.state;
-				}
+				const lastClaimIdx = current.updates.findLastIndex(u => {
+					const kind = requireUpdateKind(u);
+					return kind === "claim" || kind === "takeover";
+				});
 				const firstNoteAfterClaim =
 					lastClaimIdx >= 0 &&
 					current.updates[lastClaimIdx].author === by &&
