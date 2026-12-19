@@ -213,22 +213,7 @@ pub fn option_of(args: &[String], name: &str, from: usize) -> Result<Option<Stri
     Ok(None)
 }
 
-/// One-function seam for terminal-safe scrubbing; replace with the shared scrub module once on main.
-pub fn scrub(line: &str) -> String {
-    line.chars()
-        .map(|ch| match ch {
-            '\t' => ' ',
-            '\u{0000}'..='\u{001f}'
-            | '\u{007f}'..='\u{009f}'
-            | '\u{061c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
-            _ => ch,
-        })
-        .collect()
-}
+pub use crate::text::scrub;
 
 pub fn clean(text: &str) -> String {
     text.split('\n').map(scrub).collect::<Vec<_>>().join("\n")
