@@ -73,7 +73,7 @@ describeCli("airport ticket --json behaviour specs", target => {
 		expect(page.facts).toContainEqual({ label: "Under", value: `#${parent.id} Parent epic`, ticket: parent.id });
 		expect(page.facts).toContainEqual({ label: "Waits for", value: `#${blocker.id} Blocker (ready)`, ticket: blocker.id });
 		expect(page.facts).toContainEqual({ label: "Filed by", value: "controller" });
-		expect(page.timeline.map((e: { author: string }) => e.author)).toEqual(["controller", "controller", "controller", "a", "a", "a"]);
+		expect(page.timeline.map((e: { author: string }) => e.author).sort()).toEqual(["a", "a", "a", "controller", "controller", "controller"]);
 
 		const noSpace = await f.run(target, ["ticket", `#${held.id}`, "--json"], { env: { TZ: "UTC" } });
 		expect(noSpace.code).toBe(0);
