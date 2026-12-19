@@ -29,9 +29,9 @@ describeCli("airport sessions", target => {
 		const ctrlTerm = spB.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "spA", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha-old" });
-		await admin.agents.createTower({ id: "spB", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.createTower({ id: "spC", place_key: otherDir, place_path: otherDir, repo_label: "gamma" });
+		for (const [id, p, repo_label] of [["spA", f.repo, "alpha-old"], ["spB", f.repo, "alpha"], ["spC", otherDir, "gamma"]] as const) {
+			await admin.agents.createTower({ id, place_key: p === f.repo ? f.placeKey : p, place_path: p, repo_label });
+		}
 		await admin.agents.upsertFlight("spB", "f1", {
 			id: "f1",
 			title: "Fix\u200b the\u2029door",
@@ -42,23 +42,15 @@ describeCli("airport sessions", target => {
 			copy: { kind: "full", path: f.repo, branch: "feat/x", base: "main" },
 		});
 
-		const reg = async (space: string, id: string, terminal: string, opts: { worktree?: string; omp?: string } = {}) => {
+		for (const [space, id, terminal, worktree, omp] of [
+			["spB", "f1", "t2", "/w/f1b", "o2"], ["spB", "f1", "t0", "/w/f1e", "o0"],
+			["spA", "gone", "t3", "/w/gone", "o3"], ["spB", "old", "t4", "/w/old", "o4"],
+			["spB", "bare", "t5"], ["spC", "elsewhere", "t6", undefined, "o6"],
+		] as const) {
 			const key = `${space}/${id}@${terminal}`;
 			await admin.agents.registerSession(space, { key, terminal });
-			if (opts.worktree || opts.omp) {
-				await admin.agents.updateSession(space, key, {
-					terminal,
-					...(opts.worktree ? { worktree: opts.worktree } : {}),
-					...(opts.omp ? { omp_session_id: opts.omp } : {}),
-				});
-			}
-		};
-		await reg("spB", "f1", "t2", { worktree: "/w/f1b", omp: "o2" });
-		await reg("spB", "f1", "t0", { worktree: "/w/f1e", omp: "o0" });
-		await reg("spA", "gone", "t3", { worktree: "/w/gone", omp: "o3" });
-		await reg("spB", "old", "t4", { worktree: "/w/old", omp: "o4" });
-		await reg("spB", "bare", "t5");
-		await reg("spC", "elsewhere", "t6", { omp: "o6" });
+			if (worktree || omp) await admin.agents.updateSession(space, key, { terminal, ...(worktree ? { worktree } : {}), ...(omp ? { omp_session_id: omp } : {}) });
+		}
 
 		const pilotFor = async (tower_id: string, flight_id: string, terminal_key: string) => {
 			const minted = await admin.http.mintToken({ role: "pilot", tower_id, flight_id, terminal_key });

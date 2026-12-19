@@ -46,16 +46,20 @@ fn parse_instant_ms_validates_calendar_dates_and_leap_years() {
     assert_eq!(nov, Some(1_794_996_000_000));
     assert!(parse_instant_ms("2024-02-29T23-59-59-999Z").is_some());
     for bad in [
-        "2026-02-29T00-00-00-000Z",
-        "2026-02-30T00-00-00-000Z",
-        "2026-04-31T00-00-00-000Z",
-        "2026-13-01T00-00-00-000Z",
-        "2026-00-01T00-00-00-000Z",
+        "2026-02-29",
+        "2026-02-30",
+        "2026-04-31",
+        "2026-13-01",
+        "2026-00-01",
+    ] {
+        assert_eq!(parse_instant_ms(&format!("{bad}T00-00-00-000Z")), None);
+    }
+    for bad in [
         "2026-01-01T24-00-00-000Z",
         "2026-01-01T00-60-00-000Z",
         "not-a-date",
     ] {
-        assert_eq!(parse_instant_ms(bad), None, "bad={bad}");
+        assert_eq!(parse_instant_ms(bad), None);
     }
 }
 
