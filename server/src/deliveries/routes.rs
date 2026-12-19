@@ -22,8 +22,8 @@ pub type AckHook = Arc<dyn Fn(&Store, &Delivery) + Send + Sync>;
 
 const DEFAULT_TTL_MS: i64 = 5_000;
 const MAX_TTL_MS: i64 = 86_400_000;
-const MAX_WAIT_TTL_MS: i64 = 60_000;
-const MAX_GRACE_MS: i64 = 5_000;
+pub(crate) const MAX_WAIT_TTL_MS: i64 = 60_000;
+pub(crate) const MAX_GRACE_MS: i64 = 5_000;
 
 fn map_store_err(err: StoreError) -> Response {
     crate::routes::map_err(err)
@@ -418,6 +418,8 @@ mod tests {
             on_delivery_acked: Some(Arc::new(move |_store, d| {
                 calls_ref.lock().unwrap().push((d.id, d.ack_mode));
             })),
+            request_log: crate::log::RequestLog::noop(),
+            in_flight: crate::restart::InFlightTracker::new(),
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),

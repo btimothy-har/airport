@@ -160,11 +160,11 @@ export async function main(
 			return await upgrade(io.install, wanted, { force: argv.includes("--force") }, { interactive: io.interactive, env: io.env, out: io.out });
 		} else if (command === "server-agent") {
 			const action = argv[1];
-			if ((action !== "on" && action !== "off" && action !== "status") || argv.length !== 2) {
-				throw new AirportError("server-agent needs on | off | status");
+			if ((action !== "on" && action !== "off" && action !== "restart" && action !== "status") || argv.length !== 2) {
+				throw new AirportError("server-agent needs on | off | restart | status");
 			}
-			if ((action === "on" || action === "off") && io.env.AIRPORT_ROLE) {
-				throw new AirportError("airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session");
+			if ((action === "on" || action === "off" || action === "restart") && io.env.AIRPORT_ROLE) {
+				throw new AirportError("airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session");
 			}
 			io.out(await serverAgent(action, { install: io.install, userHome: io.userHome, env: io.env, run: io.run, sleep: io.sleep }));
 		} else if (command === "park") {
@@ -246,7 +246,7 @@ export async function main(
 			}
 			io.out(await runOp(command, args, ctx));
 		} else {
-			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|status> | upgrade [<version>] [--force] | park | version");
+			io.err("usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version");
 			return 1;
 		}
 		return 0;

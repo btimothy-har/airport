@@ -4998,9 +4998,14 @@
       "HealthResponse": {
         "type": "object",
         "required": [
-          "status"
+          "status",
+          "commit"
         ],
         "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The commit the server was compiled from, or `unknown` when the build did not say."
+          },
           "status": {
             "type": "string"
           }

@@ -1055,6 +1055,8 @@ export interface components {
             claims: components["schemas"]["FolderClaim"][];
         };
         HealthResponse: {
+            /** @description The commit the server was compiled from, or `unknown` when the build did not say. */
+            commit: string;
             status: string;
         };
         /** @enum {string} */

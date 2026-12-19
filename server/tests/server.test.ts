@@ -49,7 +49,7 @@ async function runCli(args: string[], extraEnv: Record<string, string> = {}) {
 	};
 }
 
-async function startServer(home: string, extraEnv: Record<string, string> = {}) {
+async function startServer(home: string, extraEnv: Record<string, string | undefined> = {}) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
@@ -155,7 +155,7 @@ describe("airport HTTP server", () => {
 
 		const res = await fetch(`${url}/api/v1/health`);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ status: "ok" });
+		expect(await res.json()).toEqual({ status: "ok", commit: "unknown" });
 
 		const rebind = await fetch(`${url}/api/v1/health`, { headers: { host: "evil.example:7420" } });
 		expect(rebind.status).toBe(403);
@@ -535,8 +535,8 @@ describe("airport HTTP server", () => {
 	});
 
 	test.each([
-		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate>\n"],
-		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate>\n"],
+		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate|backup>\n"],
+		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate|backup>\n"],
 		["status with extra arg", ["status", "--extra"], "usage: airport-server status\n"],
 	])("prints exact usage line for %s", async (_label, args, expectedStderr) => {
 		expect(await runCli(args)).toEqual({
@@ -586,7 +586,7 @@ describe("airport HTTP server", () => {
 		const second = await startServer(home);
 		const health = await fetch(`${second.url}/api/v1/health`);
 		expect(health.status).toBe(200);
-		expect(await health.json()).toEqual({ status: "ok" });
+		expect(await health.json()).toEqual({ status: "ok", commit: "unknown" });
 	});
 
 	test("bind failure removes a newly created server.lock", async () => {
@@ -726,5 +726,135 @@ describe("airport HTTP server", () => {
 				message: "not implemented in this stage",
 			});
 		}
+	});
+
+	test("scheduled restart exits cleanly while idle even with an open SSE stream", async () => {
+		const home = mkHome();
+		const { url, proc, auth } = await startServer(home, {
+			AIRPORT_SERVER_MANAGED: "1",
+			AIRPORT_RESTART_INTERVAL_SECS: "1",
+		});
+		const sse = await openSse(`${url}/api/v1/events`, auth);
+		try {
+			const exitCode = await Promise.race([
+				proc.exited,
+				Bun.sleep(3500).then(() => null),
+			]);
+			expect(exitCode).toBe(0);
+			await sse.waitClosed();
+			const stderr = await new Response(proc.stderr as ReadableStream).text();
+			expect(stderr).toContain("airport-server serve: restarting on schedule");
+			expect(fs.existsSync(path.join(home, "server.url"))).toBe(false);
+
+			// Fresh server on the same home must acquire server.lock and start cleanly.
+			const restarted = await startServer(home, {
+				AIRPORT_SERVER_MANAGED: undefined,
+				AIRPORT_RESTART_INTERVAL_SECS: undefined,
+			});
+			expect((await fetch(`${restarted.url}/api/v1/health`)).status).toBe(200);
+		} finally {
+			sse.close();
+		}
+	});
+
+	test("scheduled restart waits for an in-flight delivery request and never cuts it", async () => {
+		const home = mkHome();
+		const { url, proc, auth } = await startServer(home, {
+			AIRPORT_SERVER_MANAGED: "1",
+			AIRPORT_RESTART_INTERVAL_SECS: "1",
+		});
+		await createTower(url, auth, "t1");
+		const mintRes = await fetch(`${url}/api/v1/tokens`, {
+			method: "POST",
+			headers: { ...auth, "content-type": "application/json" },
+			body: JSON.stringify({
+				role: "controller",
+				tower_id: "t1",
+				flight_id: null,
+				terminal_key: "controller:t1",
+			}),
+		});
+		expect(mintRes.status).toBe(201);
+		const minted = (await mintRes.json()) as components["schemas"]["MintTokenResponse"];
+		const ctrlAuth = { authorization: `Bearer ${fs.readFileSync(minted.token_file, "utf8").trim()}` };
+
+		const waitReq = fetch(`${url}/api/v1/deliveries?wait=true`, {
+			method: "POST",
+			headers: { ...auth, "content-type": "application/json" },
+			body: JSON.stringify({
+				tower_id: "t1",
+				terminal_key: "controller:t1",
+				kind: "workspace_send_now",
+				sender: "human",
+				payload: { channel_id: 1, message_ids: [10] },
+				ttl_ms: 2000,
+			}),
+		});
+
+		// Past the 1s scheduled restart interval, the server must still be running.
+		await Bun.sleep(1300);
+		expect(proc.exitCode).toBeNull();
+
+		const listRes = await fetch(`${url}/api/v1/deliveries?tower_id=t1&terminal_key=controller:t1`, {
+			headers: ctrlAuth,
+		});
+		expect(listRes.status).toBe(200);
+		const listed = (await listRes.json()) as components["schemas"]["DeliveryListResponse"];
+		expect(listed.deliveries.length).toBe(1);
+		const deliveryId = listed.deliveries[0]!.id;
+
+		expect(
+			(await fetch(`${url}/api/v1/deliveries/${deliveryId}/claim`, { method: "POST", headers: ctrlAuth })).status,
+		).toBe(200);
+		expect(
+			(
+				await fetch(`${url}/api/v1/deliveries/${deliveryId}/ack`, {
+					method: "POST",
+					headers: { ...ctrlAuth, "content-type": "application/json" },
+					body: JSON.stringify({ mode: "idle_started" }),
+				})
+			).status,
+		).toBe(200);
+
+		const waitRes = await waitReq;
+		expect(waitRes.status).toBe(200);
+		const waitData = (await waitRes.json()) as components["schemas"]["CreateDeliveryResponse"];
+		expect(waitData.outcome).toBe("idle_started");
+
+		const exitCode = await Promise.race([
+			proc.exited,
+			Bun.sleep(2500).then(() => null),
+		]);
+		expect(exitCode).toBe(0);
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr).toContain("airport-server serve: restarting on schedule");
+	});
+
+	test.each<[string, Record<string, string | undefined>]>([
+		["unmanaged", { AIRPORT_SERVER_MANAGED: undefined, AIRPORT_RESTART_INTERVAL_SECS: "1" }],
+		["managed interval 0", { AIRPORT_SERVER_MANAGED: "1", AIRPORT_RESTART_INTERVAL_SECS: "0" }],
+	])("scheduled restart stays disabled when %s", async (label, env) => {
+		const home = mkHome();
+		const { url, proc } = await startServer(home, env);
+		await Bun.sleep(1400);
+		expect(proc.exitCode, label).toBeNull();
+		expect((await fetch(`${url}/api/v1/health`)).status, label).toBe(200);
+		proc.kill("SIGTERM");
+		expect(await proc.exited, label).toBe(0);
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr, label).not.toContain("restarting on schedule");
+	});
+
+	test("SIGTERM while managed exits cleanly without logging a scheduled restart", async () => {
+		const home = mkHome();
+		const { proc } = await startServer(home, {
+			AIRPORT_SERVER_MANAGED: "1",
+			AIRPORT_RESTART_INTERVAL_SECS: "60",
+		});
+		proc.kill("SIGTERM");
+		expect(await proc.exited).toBe(0);
+		expect(fs.existsSync(path.join(home, "server.url"))).toBe(false);
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr).not.toContain("restarting on schedule");
 	});
 });

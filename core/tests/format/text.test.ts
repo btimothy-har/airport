@@ -217,6 +217,10 @@ describe("statusText", () => {
 		expect(statusText(statusOf({ version: "dev (unknown)", flights: [viewOf(flightOf("a"))] })).split("\n")[0]).toBe("Tower alpha: 1 flight, airport dev (unknown)");
 	});
 
+	test("the first line appends the server build when given", () => {
+		expect(statusText(statusOf({ version: "dev (abcdef1)", server: "0123456" })).split("\n")[0]).toBe("Tower alpha: no flights, airport dev (abcdef1), server 0123456");
+	});
+
 	test("one flight is counted as 1 flight, and a flight with nothing to add takes two lines", () => {
 		const text = statusText(statusOf({ flights: [viewOf(flightOf("a", { title: "Only", terminal: "t3" }), { session: "starting" })] }));
 		expect(text).toBe(["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [starting] Only", "  repo r, terminal t3", COPY].join("\n"));

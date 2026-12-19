@@ -1,6 +1,7 @@
 use crate::agents::flights::FlightEventData;
 use crate::agents::towers::Tower;
 use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
+use crate::log::ServerErrorReason;
 use crate::message_board::{MessageBoardPostEventData, MessageBoardTopicEventData};
 use crate::plans::PlanEventData;
 use crate::scratchpad::ScratchpadEventData;
@@ -21,19 +22,29 @@ pub struct ErrorResponse {
     pub message: String,
 }
 
+/// Builds a JSON error response. For 5xx statuses, a safe static error category (never the raw
+/// error text) is attached for `<home>/requests.log`.
 pub fn api_error(
     status: StatusCode,
     code: &str,
     msg: impl Into<String>,
 ) -> axum::response::Response {
-    (
+    let message = msg.into();
+    let mut resp = (
         status,
         Json(ErrorResponse {
             error: code.to_string(),
-            message: msg.into(),
+            message: message.clone(),
         }),
     )
-        .into_response()
+        .into_response();
+    if status.is_server_error() {
+        resp.extensions_mut()
+            .insert(ServerErrorReason(crate::log::classify_server_error(
+                status, &message,
+            )));
+    }
+    resp
 }
 
 pub async fn not_implemented() -> axum::response::Response {
@@ -44,9 +55,17 @@ pub async fn not_implemented() -> axum::response::Response {
     )
 }
 
+fn unknown_commit() -> String {
+    "unknown".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct HealthResponse {
     pub status: String,
+    /// The commit the server was compiled from, or `unknown` when the build did not say.
+    #[serde(default = "unknown_commit")]
+    #[schema(required = true)]
+    pub commit: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -377,5 +396,13 @@ mod tests {
             let after = serde_json::to_value(&parsed).expect("serialize after");
             assert_eq!(after, before, "lossy round-trip for {:?}", event_type);
         }
+    }
+
+    #[test]
+    fn health_response_decodes_older_body_without_commit_as_unknown() {
+        let parsed: HealthResponse =
+            serde_json::from_str(r#"{"status":"ok"}"#).expect("decode legacy health body");
+        assert_eq!(parsed.status, "ok");
+        assert_eq!(parsed.commit, "unknown");
     }
 }
