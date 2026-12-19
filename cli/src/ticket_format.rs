@@ -724,68 +724,143 @@ mod tests {
 
     #[test]
     fn classify_update_and_latest_of_render_expected_notes_and_lines() {
+        use CloseReason::{Completed, Merged};
         use TicketState::*;
         let render_latest = |item: &LatestItem| match item {
             LatestItem::Note { author, .. } => format!("note by {}", who(author, Some("sp1"))),
             LatestItem::Log(l) => log_line(l.kind, &l.author, &l.text, Some("sp1")),
         };
         let (a, b, c) = ("sp1/a@t1", "sp1/b@t2", "controller:sp1");
-        let check = |state, prev, author: &str, text: &str, fb, tk, wn, wl: Option<&str>, wlat| {
-            let u = ServerTicketUpdate {
-                state,
-                author: author.into(),
-                text: text.into(),
-                closed_as: None,
-                at: 100,
+        let check =
+            |state, prev, author: &str, text: &str, ca, fb, tk, wn, wl: Option<&str>, wlat| {
+                let u = ServerTicketUpdate {
+                    state,
+                    author: author.into(),
+                    text: text.into(),
+                    closed_as: ca,
+                    at: 100,
+                };
+                let (n, l, lat) = classify_update(&u, prev, fb, tk);
+                assert_eq!(
+                    n.as_ref().map(|x| x.body.as_str()),
+                    wn,
+                    "{state:?}/{prev:?}"
+                );
+                assert_eq!(
+                    l.as_ref()
+                        .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
+                        .as_deref(),
+                    wl
+                );
+                assert_eq!(render_latest(&lat), wl.unwrap_or(wlat));
+                if state == New || (state == Claimed && (prev != Some(Claimed) || tk)) {
+                    assert!(matches!(&lat, LatestItem::Log(x) if x.text.is_empty()));
+                }
+                if state == Closed && !text.trim().is_empty() {
+                    assert!(l.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
+                }
             };
-            let (n, l, lat) = classify_update(&u, prev, fb, tk);
-            assert_eq!(n.as_ref().map(|x| x.body.as_str()), wn, "{state:?}");
-            assert_eq!(
-                l.as_ref()
-                    .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
-                    .as_deref(),
-                wl
-            );
-            assert_eq!(render_latest(&lat), wl.unwrap_or(wlat));
-            if state == New {
-                assert!(matches!(&lat, LatestItem::Log(x) if x.text.is_empty()));
-            }
-        };
-        let (pr, cl) = (
-            "promoted into the queue by controller",
-            "closed as completed by controller",
-        );
+        let pr = "promoted into the queue by controller";
         let (rl, fl, dn) = (
             "released by a: hi",
             "filed by controller",
             "reported done by a",
         );
-        let (sc, sr, sn, sd) = (Some(Claimed), Some(Ready), Some(New), Some(Done));
+        let (cb, ca_l, bl) = ("claimed by b", "claimed by a", "blocked by a: wait");
+        let (cm, cc, cd) = (
+            "closed as merged by controller",
+            "closed as completed by controller",
+            "closed as dropped by controller",
+        );
+        let (sc, sr, sn, sb, sd) = (
+            Some(Claimed),
+            Some(Ready),
+            Some(New),
+            Some(Blocked),
+            Some(Done),
+        );
         let ok = Some("hi");
-        let cm = Some(CloseReason::Completed);
-        check(Claimed, sc, a, "hi", None, false, ok, None, "note by a");
+        // 16 branches of classify_update:
         check(
             Claimed,
             sc,
-            b,
+            a,
             "hi",
             None,
-            true,
+            None,
+            false,
             ok,
-            Some("claimed by b"),
+            None,
+            "note by a",
+        );
+        check(Ready, sr, c, "", None, None, false, None, None, pr);
+        check(New, None, c, "hi", None, None, false, None, Some(fl), "");
+        check(Ready, sn, c, "hi", None, None, false, ok, Some(pr), "");
+        check(Ready, sn, c, "", None, None, false, None, Some(pr), "");
+        check(Ready, sc, a, "hi", None, None, false, None, Some(rl), "");
+        check(Ready, sb, a, "hi", None, None, false, None, Some(rl), "");
+        check(Ready, sd, a, "hi", None, None, false, None, Some(rl), "");
+        check(Claimed, sc, b, "hi", None, None, true, ok, Some(cb), "");
+        check(Claimed, sr, a, "", None, None, false, None, Some(ca_l), "");
+        check(
+            Blocked,
+            sc,
+            a,
+            "wait",
+            None,
+            None,
+            false,
+            None,
+            Some(bl),
             "",
         );
-        check(Ready, sc, a, "hi", None, false, None, Some(rl), "");
-        check(Ready, sn, c, "hi", None, false, ok, Some(pr), "");
-        check(Ready, sr, c, "", None, false, None, None, pr);
-        check(New, None, c, "hi", None, false, None, Some(fl), "");
-        check(Done, sc, a, "hi", None, false, ok, Some(dn), "");
-        check(Closed, sd, c, "ok", cm, false, None, Some(cl), "");
-        let takeover: ServerListedTicket = serde_json::from_str(
+        check(Done, sc, a, "hi", None, None, false, ok, Some(dn), "");
+        check(Done, sc, a, "", None, None, false, None, Some(dn), "");
+        check(
+            Closed,
+            sd,
+            c,
+            "ok",
+            Some(Merged),
+            None,
+            false,
+            None,
+            Some(cm),
+            "",
+        );
+        check(
+            Closed,
+            sd,
+            c,
+            "",
+            None,
+            Some(Completed),
+            false,
+            None,
+            Some(cc),
+            "",
+        );
+        check(Closed, sd, c, "", None, None, false, None, Some(cd), "");
+
+        // 3 branches of latest_of (takeover, non-takeover update, no-update fallback):
+        let mut item: ServerListedTicket = serde_json::from_str(
             r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"claimed","filed_by":"controller:sp1","holder":"sp1/b@t2","claimed_at":200,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100},"latest_update":{"state":"claimed","author":"sp1/b@t2","text":"mine","closed_as":null,"at":200},"previous_state":"claimed","under":null,"open_waits_for":[],"labels":[]}"#,
         )
         .unwrap();
-        assert_eq!(render_latest(&latest_of(&takeover)), "claimed by b");
+        assert_eq!(
+            (render_latest(&latest_of(&item)), latest_of(&item).at()),
+            (cb.into(), 200)
+        );
+        item.ticket.claimed_at = Some(150);
+        assert_eq!(
+            (render_latest(&latest_of(&item)), latest_of(&item).at()),
+            ("note by b".into(), 200)
+        );
+        item.latest_update = None;
+        assert_eq!(
+            (render_latest(&latest_of(&item)), latest_of(&item).at()),
+            (fl.into(), 100)
+        );
         assert_eq!(state_badge(Blocked, None).tone, "ansi3");
     }
 }
