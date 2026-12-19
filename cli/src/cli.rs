@@ -1,5 +1,5 @@
 use crate::run::CommandRunner;
-use crate::{AirportError, Env, guards, park, ticket_views, version};
+use crate::{AirportError, Env, guards, park, scratchpad, ticket_views, version};
 use std::path::Path;
 
 pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
@@ -112,7 +112,7 @@ fn dispatch(
             ) {
                 return Some(Err(err));
             }
-            Err(AirportError::new("scratchpad is not implemented yet"))
+            scratchpad::run_scratchpad(args, env, runner, io.columns)
         }
         "upgrade" => {
             // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.

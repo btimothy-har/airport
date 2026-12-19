@@ -7,6 +7,7 @@ pub mod herdr;
 pub mod http;
 pub mod park;
 pub mod run;
+pub mod scratchpad;
 pub mod text;
 pub mod ticket_format;
 pub mod ticket_views;
