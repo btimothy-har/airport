@@ -130,7 +130,7 @@ pub fn pull_text(pull: &str) -> String {
     "pull request".into()
 }
 
-fn flight_of_session(name: &str) -> &str {
+pub(crate) fn flight_of_session(name: &str) -> &str {
     match (name.find('/'), name.rfind('@')) {
         (Some(s), Some(a)) if s < a => &name[s + 1..a],
         _ => name,
