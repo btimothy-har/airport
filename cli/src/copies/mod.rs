@@ -15,12 +15,9 @@ pub struct Repo {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkingCopyKind {
-    Full,
-    Partial,
-}
+pub use airport_protocol::WorkingCopyKind;
 
+/// Local working-copy metadata using `PathBuf`; becomes `airport_protocol::WorkingCopyRecord` at the server boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkingCopy {
     pub kind: WorkingCopyKind,
