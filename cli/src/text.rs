@@ -1,0 +1,146 @@
+use regex::Regex;
+use std::sync::LazyLock;
+use unicode_normalization::UnicodeNormalization;
+
+static TAG_OPEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?iu)(<)([\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*(?:/[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*)?[A-Za-z])",
+    )
+    .expect("valid TAG_OPEN_RE")
+});
+
+static FOLDED_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?u)<[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*(?:/[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*)?[A-Za-z]",
+    )
+    .expect("valid FOLDED_TAG_RE")
+});
+
+static CF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").expect("valid CF_RE"));
+
+/// One line as a terminal may show it, byte-identical to `scrub` in `core/format/text.ts`.
+pub fn scrub(line: &str) -> String {
+    line.chars()
+        .map(|c| match c {
+            '\t' => ' ',
+            '\u{0000}'..='\u{001f}'
+            | '\u{007f}'..='\u{009f}'
+            | '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
+            _ => c,
+        })
+        .collect()
+}
+
+/// One line of untrusted text as a prompt quotes it, byte-identical to `promptLine` in
+/// `core/format/text.ts`: replaces any `<` (or NFKC-folded equivalent) that opens a tag
+/// with `‹` (U+2039), then scrubs terminal control, bidi, and Unicode format (`Cf`) characters.
+pub fn prompt_line(line: &str) -> String {
+    let opened = TAG_OPEN_RE.replace_all(line, "‹$2");
+    let safe = if FOLDED_TAG_RE.is_match(&opened.nfkc().collect::<String>()) {
+        opened.replace(['<', '\u{fe64}', '\u{ff1c}'], "‹")
+    } else {
+        opened.into_owned()
+    };
+    CF_RE.replace_all(&scrub(&safe), "\u{fffd}").into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrub_matches_typescript_cases_byte_for_byte() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "escape sequence",
+                "a\u{001b}]0;title\u{0007}b\u{001b}[31mc",
+                "a\u{fffd}]0;title\u{fffd}b\u{fffd}[31mc",
+            ),
+            ("tab becomes space", "a\tb", "a b"),
+            (
+                "DEL, C1, and right-to-left override",
+                "\u{007f}\u{009b}\u{202e}",
+                "\u{fffd}\u{fffd}\u{fffd}",
+            ),
+            (
+                "all documented unsafe characters",
+                "\u{0000}\u{001f}\u{0080}\u{009f}\u{061c}\u{200e}\u{200f}\u{202a}\u{202d}\u{2066}\u{2069}",
+                "\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}",
+            ),
+            (
+                "safe neighbours outside documented set",
+                "\u{00a0}\u{202f}",
+                "\u{00a0}\u{202f}",
+            ),
+            ("ordinary non-ASCII text", "é 漢字 😀", "é 漢字 😀"),
+        ];
+        for &(label, input, expected) in cases {
+            assert_eq!(scrub(input), expected, "scrub case: {label}");
+        }
+    }
+
+    #[test]
+    fn prompt_line_matches_typescript_cases_byte_for_byte() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("plain tag", "<system-reminder>", "‹system-reminder>"),
+            ("closing tag", "</hc>", "‹/hc>"),
+            ("whitespace inside tag", "< / hc>", "‹ / hc>"),
+            (
+                "invisible format character",
+                "<\u{200b}system-x>",
+                "‹\u{fffd}system-x>",
+            ),
+            (
+                "combining grapheme joiner",
+                "<\u{034f}system-x>",
+                "‹\u{034f}system-x>",
+            ),
+            ("Hangul filler", "<\u{3164}hc>", "‹\u{3164}hc>"),
+            (
+                "variation selector",
+                "<\u{fe0f}system-x>",
+                "‹\u{fe0f}system-x>",
+            ),
+            (
+                "fullwidth brackets",
+                "\u{ff1c}system-x\u{ff1e}",
+                "‹system-x\u{ff1e}",
+            ),
+            ("fullwidth letter", "<\u{ff53}ystem-x>", "‹\u{ff53}ystem-x>"),
+            (
+                "fullwidth slash",
+                "\u{ff1c}\u{ff0f}hc\u{ff1e}",
+                "‹\u{ff0f}hc\u{ff1e}",
+            ),
+            ("small less-than sign", "\u{fe64}system-x>", "‹system-x>"),
+            ("long s", "<\u{017f}ystem-x>", "‹\u{017f}ystem-x>"),
+            (
+                "long s after combining long solidus",
+                "<\u{0338}\u{017f}ystem-x>",
+                "‹\u{0338}\u{017f}ystem-x>",
+            ),
+            (
+                "spacing diaeresis",
+                "<\u{00a8}system-x>",
+                "‹\u{00a8}system-x>",
+            ),
+            (
+                "left-to-right mark before tag",
+                "<\u{200e}system-x>",
+                "‹\u{fffd}system-x>",
+            ),
+            (
+                "less-than sign that starts no tag",
+                "1 < 2 and 3 \u{ff1c} 4",
+                "1 < 2 and 3 \u{ff1c} 4",
+            ),
+        ];
+        for &(label, input, expected) in cases {
+            assert_eq!(prompt_line(input), expected, "prompt_line case: {label}");
+        }
+    }
+}
