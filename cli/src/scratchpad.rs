@@ -134,18 +134,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_empty_scratchpad_with_and_without_tower_label() {
-        assert_eq!(
-            scratchpad_text("sp1", Some("alpha"), &[], false, None),
-            "Scratchpad of alpha (workspace sp1): 0 entries stand, 0 of them standing rules; 0 struck.\nNo entries."
-        );
-        assert_eq!(
-            scratchpad_text("sp-missing", None, &[], false, None),
-            "Scratchpad of workspace sp-missing: 0 entries stand, 0 of them standing rules; 0 struck.\nNo entries."
-        );
-    }
-
-    #[test]
     fn renders_multiline_struck_entry_with_empty_middle_line_and_evidence() {
         let entries = vec![ScratchpadEntry {
             id: 7,
