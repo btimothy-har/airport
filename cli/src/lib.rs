@@ -17,6 +17,7 @@ pub mod run;
 pub mod server_agent;
 pub mod text;
 pub mod ticket_format;
+pub mod ticket_views;
 pub mod version;
 
 use std::io::{self, Write};
@@ -95,6 +96,26 @@ impl Clock for SystemClock {
             .unwrap_or(0)
     }
 }
+#[cfg(unix)]
+fn stdout_columns() -> Option<usize> {
+    unsafe {
+        if libc::isatty(libc::STDOUT_FILENO) == 0 {
+            return None;
+        }
+        let mut ws: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0 && ws.ws_col > 0 {
+            Some(ws.ws_col as usize)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn stdout_columns() -> Option<usize> {
+    None
+}
+
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
     let runner = run::SystemRunner;
@@ -119,6 +140,7 @@ pub fn run_process() -> ExitCode {
         cli::CliIo {
             cwd: cwd.as_deref(),
             user_home: user_home.as_deref(),
+            columns: stdout_columns(),
         },
     );
     let mut stdout = io::stdout().lock();

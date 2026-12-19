@@ -1,7 +1,8 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, version,
+    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, ticket_views,
+    version,
 };
 use std::path::Path;
 
@@ -18,8 +19,8 @@ pub struct CliOutput {
 pub struct CliIo<'a> {
     pub cwd: Option<&'a Path>,
     pub user_home: Option<&'a Path>,
+    pub columns: Option<usize>,
 }
-
 pub fn run_cli(
     args: &[String],
     env: &dyn Env,
@@ -85,7 +86,7 @@ fn dispatch(
             if let Err(err) = guards::refuse_in_session(env) {
                 return Some(Err(err));
             }
-            Err(AirportError::new("tickets is not implemented yet"))
+            ticket_views::run_tickets(args, env, runner, io.columns)
         }
         "ticket" => {
             if let Err(err) = guards::refuse_in_session(env) {
@@ -97,7 +98,7 @@ fn dispatch(
                 }
                 page::run_ticket_json(args, env)
             } else {
-                Err(AirportError::new("ticket is not implemented yet"))
+                ticket_views::run_ticket(args, env, runner, io.columns)
             }
         }
         "board" => {
@@ -217,7 +218,7 @@ mod tests {
             (
                 &["airport", "ticket", "5"],
                 &[("OMPCODE", "1")],
-                "ticket is not implemented yet",
+                "server URL is not configured",
             ),
             (
                 &["airport", "tickets", "--closed"],
