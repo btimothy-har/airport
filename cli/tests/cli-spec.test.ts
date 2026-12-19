@@ -203,6 +203,49 @@ describeCli("airport CLI behaviour specs", target => {
 			stderr: "airport place show runs in a terminal of yours or a controller's session, not in a flight's session\n",
 		});
 	});
+
+	test("scratchpad prints standing and struck entries, --space without tower, empty state, and refuses agent shells", async () => {
+		const f = await createCliFixture({ server: true });
+		const sp = f.world.space("sp1", f.repo);
+		const terminal = sp.tabs[0].terminals[0];
+
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const ctrlTok = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
+		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: ctrlTok.token_file });
+
+		expect(await f.run(target, ["scratchpad"], { env: { HC_TERMINAL_ID: terminal } })).toEqual({
+			code: 0,
+			stdout: "Scratchpad of alpha (workspace sp1): 0 entries stand, 0 of them standing rules; 0 struck.\nNo entries.\n",
+			stderr: "",
+		});
+
+		await ctrl.scratchpad.create("sp1", { text: "Keep diffs small.", standing_rule: true, evidence: "Agreed in review." });
+		const old = await ctrl.scratchpad.create("sp1", { text: "Old line 1\n\nOld line 3", standing_rule: false });
+		await ctrl.scratchpad.strike("sp1", old.id, "done");
+
+		const standing = await f.run(target, ["scratchpad"], { env: { HC_TERMINAL_ID: terminal } });
+		expect(standing.code).toBe(0);
+		expect(standing.stdout).toContain("Scratchpad of alpha (workspace sp1): 1 entry stands, 1 of them a standing rule; 1 struck.\n\nS1 ");
+		expect(standing.stdout).toContain(", standing rule\n  Keep diffs small.\n  Evidence:\n    Agreed in review.\n");
+		expect(standing.stdout).not.toContain("Old line 1");
+
+		const withStruck = await f.run(target, ["scratchpad", "--struck", "--space", "sp1"]);
+		expect(withStruck.code).toBe(0);
+		expect(withStruck.stdout).toContain("  ~~Old line 1~~\n\n  ~~Old line 3~~ [done]\n");
+
+		expect(await f.run(target, ["scratchpad", "--space", "sp-unknown"])).toEqual({
+			code: 0,
+			stdout: "Scratchpad of workspace sp-unknown: 0 entries stand, 0 of them standing rules; 0 struck.\nNo entries.\n",
+			stderr: "",
+		});
+
+		expect(await f.run(target, ["scratchpad"], { env: { OMPCODE: "1" } })).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own\n",
+		});
+	});
 });
 
 // Commands not yet ported to Rust stay on the TypeScript target until their pieces land.

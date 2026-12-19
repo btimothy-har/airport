@@ -1,8 +1,8 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, ticket_views,
-    version,
+    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, scratchpad,
+    ticket_views, version,
 };
 use std::path::Path;
 
@@ -117,7 +117,7 @@ fn dispatch(
             ) {
                 return Some(Err(err));
             }
-            Err(AirportError::new("scratchpad is not implemented yet"))
+            scratchpad::run_scratchpad(args, env, runner, io.columns)
         }
         "upgrade" => {
             // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.
