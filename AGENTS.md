@@ -1,6 +1,6 @@
 # airport: working on this extension
 
-A Herdr extension, not an omp plugin. Three parts share one ticket file: the `airport` program (gives a Herdr workspace a controller when the workspace is asked to have one, and keeps its flights), a Herdr mod that runs the program on a timer, and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension that opens the same file. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
+A Herdr extension, not an omp plugin. Three parts share one ticket file: the `airport` program (gives a Herdr workspace a controller when the workspace is asked to have one, and keeps its flights), a small Herdr key-bridge mod that forwards airport keys to `airport open` (no timer), and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension that opens the same file. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
 
 This file is a map. The detail is in [docs/refs/](docs/refs/README.md): read the file there that covers what you change before you change it, and keep it true in the same change.
 
