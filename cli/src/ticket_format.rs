@@ -535,7 +535,7 @@ pub enum TimelineItem {
 }
 
 /// Merges server `TicketUpdate` rows into one chronological timeline (notes sorted by timestamp
-/// and emitted before log events at the same timestamp, matching `core/format/text.ts`).
+/// and emitted before log events at the same timestamp, matching `timeline` in `core/store/tickets/entries.ts`).
 pub fn build_timeline(
     updates: &[TicketUpdate],
     fallback_closed_as: Option<CloseReason>,

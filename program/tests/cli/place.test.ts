@@ -16,7 +16,7 @@ afterEach(() => {
 });
 afterAll(cleanTempDirs);
 
-function startPlaceStandIn(older: boolean | number = false, controllerTower?: { id: string; placeKey: string; folder: string }) {
+function startPlaceStandIn(older: false | 404 | 405 = false, controllerTower?: { id: string; placeKey: string; folder: string }) {
 	const places = new Map<string, PlaceSettings>();
 	const srv = Bun.serve({
 		hostname: "127.0.0.1",
@@ -24,7 +24,8 @@ function startPlaceStandIn(older: boolean | number = false, controllerTower?: { 
 		async fetch(req) {
 			const url = new URL(req.url);
 			const auth = req.headers.get("authorization");
-			if (older) return new Response(older === 405 ? "Method Not Allowed" : "not found", { status: typeof older === "number" ? older : 404 });
+			if (older === 404) return new Response("not found", { status: 404 });
+			if (older === 405 && req.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
 			if (controllerTower && url.pathname === `/api/v1/towers/${controllerTower.id}` && req.method === "GET") {
 				return Response.json({
 					id: controllerTower.id,
@@ -212,7 +213,7 @@ describe("airport place CLI", () => {
 		}
 
 		// Older server returning 404 on /api/v1/places reports SERVER_OLDER_MESSAGE.
-		const older = startPlaceStandIn(true);
+		const older = startPlaceStandIn(404);
 		const hOlder = harness(() => ({}));
 		hOlder.io.env = { ...hOlder.io.env, ...older.env };
 		expect(await main(["place", "list"], hOlder.io)).toBe(1);
