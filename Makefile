@@ -41,6 +41,7 @@ typecheck: image
 server-check:
 	cargo fmt --check
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo check -p airport --all-targets
 	cargo test --workspace
 	cargo run -p airport-server -- openapi | diff -u contract/openapi.json -
 	bun install --cwd client --frozen-lockfile

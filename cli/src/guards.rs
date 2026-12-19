@@ -1,3 +1,10 @@
+//! Session and agent-shell accident guards, matching `program/flights/guards.ts` and
+//! `program/cli/cli.ts`.
+//!
+//! These are guards against mistakes, not security barriers: they rest on `AIRPORT_ROLE`,
+//! `AIRPORT_FLIGHT`, and `OMPCODE`, which a session can set or unset. Keep their refusal wording
+//! in sync with `program/flights/guards.ts`.
+
 use crate::{AirportError, Env};
 
 pub const CONTROLLER_ROLE: &str = "controller";
@@ -6,7 +13,8 @@ fn non_empty(env: &dyn Env, key: &str) -> bool {
     env.get(key).is_some_and(|v| !v.is_empty())
 }
 
-/// A flight runs `status` and `send` and nothing else; `sessions` is the controller's alone.
+/// A flight runs `status` and `send` and nothing else; `sessions` is the controller's alone,
+/// as it lists what sessions wrote. Checked first, before reading arguments or stdin.
 pub fn refuse_from_flight(op: &str, env: &dyn Env) -> Result<(), AirportError> {
     if !non_empty(env, "AIRPORT_FLIGHT") || op == "status" || op == "send" {
         return Ok(());
@@ -20,6 +28,8 @@ pub fn refuse_from_flight(op: &str, env: &dyn Env) -> Result<(), AirportError> {
 }
 
 /// `send` runs in a controller's or flight's session; `assign` and `flightplan` in a controller's.
+/// Asked after `refuse_from_flight` (so a flight's `assign` keeps the flight refusal), before
+/// arguments or stdin are read.
 pub fn refuse_outside_session(op: &str, env: &dyn Env) -> Result<(), AirportError> {
     if env.get("AIRPORT_ROLE").as_deref() == Some(CONTROLLER_ROLE) {
         return Ok(());
@@ -42,7 +52,8 @@ pub fn refuse_outside_session(op: &str, env: &dyn Env) -> Result<(), AirportErro
     Ok(())
 }
 
-/// Flight commands other than `status` are refused in an agent's shell (`OMPCODE` set).
+/// `new`, `start`, `assign`, `send`, `close`, and `sessions` are the `flight` tool's in an
+/// agent's shell, `flightplan` the `flightplan` tool's. The extension runs without `OMPCODE`.
 pub fn refuse_change_in_agent_shell(op: &str, env: &dyn Env) -> Result<(), AirportError> {
     if non_empty(env, "OMPCODE") && op != "status" {
         let tool = if op == "flightplan" {
@@ -57,6 +68,7 @@ pub fn refuse_change_in_agent_shell(op: &str, env: &dyn Env) -> Result<(), Airpo
     Ok(())
 }
 
+/// A session must get agents' text only through the `ticket` tool, which marks it as theirs.
 pub fn refuse_in_session(env: &dyn Env) -> Result<(), AirportError> {
     if non_empty(env, "AIRPORT_ROLE") {
         return Err(AirportError::new(
@@ -66,6 +78,8 @@ pub fn refuse_in_session(env: &dyn Env) -> Result<(), AirportError> {
     Ok(())
 }
 
+/// The board's JSON commands print agents' text with no marking line, so they are refused in a
+/// shell an omp agent started.
 pub fn refuse_in_agent_shell(env: &dyn Env) -> Result<(), AirportError> {
     if non_empty(env, "OMPCODE") {
         return Err(AirportError::new(
@@ -75,6 +89,7 @@ pub fn refuse_in_agent_shell(env: &dyn Env) -> Result<(), AirportError> {
     Ok(())
 }
 
+/// Person-only commands refused in an airport session or an omp agent's shell.
 pub fn refuse_as_agent(env: &dyn Env, refusal: &str) -> Result<(), AirportError> {
     if non_empty(env, "AIRPORT_ROLE") || non_empty(env, "OMPCODE") {
         return Err(AirportError::new(refusal));
@@ -103,14 +118,7 @@ pub fn refuse_server_agent_in_session(action: &str, env: &dyn Env) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-
-    fn env_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-            .collect()
-    }
+    use crate::test_env::env_of;
 
     #[test]
     fn flight_guard_allows_status_and_send_and_refuses_others() {
@@ -173,11 +181,22 @@ mod tests {
         );
         assert!(refuse_in_agent_shell(&omp).is_err());
 
-        for env in [
-            env_of(&[("AIRPORT_ROLE", "controller")]),
-            env_of(&[("AIRPORT_ROLE", "flight")]),
-            omp,
-        ] {
+        let flight_role = env_of(&[("AIRPORT_ROLE", "flight")]);
+        assert_eq!(
+            refuse_in_session(&flight_role).unwrap_err().message,
+            "airport sessions read tickets with the ticket tool"
+        );
+        assert!(refuse_server_agent_in_session("status", &flight_role).is_ok());
+        for action in ["on", "off", "restart"] {
+            assert_eq!(
+                refuse_server_agent_in_session(action, &flight_role)
+                    .unwrap_err()
+                    .message,
+                "airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session"
+            );
+        }
+
+        for env in [env_of(&[("AIRPORT_ROLE", "controller")]), flight_role, omp] {
             assert_eq!(
                 refuse_as_agent(&env, "person only").unwrap_err().message,
                 "person only"
@@ -187,13 +206,5 @@ mod tests {
         assert!(refuse_as_agent(&blank, "person only").is_ok());
         assert!(refuse_in_session(&blank).is_ok());
         assert!(refuse_upgrade_in_session(&blank).is_ok());
-        assert!(
-            refuse_server_agent_in_session("status", &env_of(&[("AIRPORT_ROLE", "flight")]))
-                .is_ok()
-        );
-        assert!(
-            refuse_server_agent_in_session("restart", &env_of(&[("AIRPORT_ROLE", "flight")]))
-                .is_err()
-        );
     }
 }

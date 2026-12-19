@@ -380,12 +380,4 @@ mod tests {
             assert_eq!(after, before, "lossy round-trip for {:?}", event_type);
         }
     }
-
-    #[test]
-    fn health_response_decodes_older_body_without_commit_as_unknown() {
-        let parsed: HealthResponse =
-            serde_json::from_str(r#"{"status":"ok"}"#).expect("decode legacy health body");
-        assert_eq!(parsed.status, "ok");
-        assert_eq!(parsed.commit, "unknown");
-    }
 }

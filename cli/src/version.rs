@@ -1,8 +1,5 @@
-use crate::Env;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-pub const INSTALL_DIR_ENV: &str = "AIRPORT_INSTALL_DIR";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
@@ -32,12 +29,9 @@ pub fn build_text(build: Option<&Build>) -> String {
     }
 }
 
-pub fn resolve_install_dir(env: &dyn Env, exe: Option<&Path>) -> PathBuf {
-    if let Some(dir) = env.get(INSTALL_DIR_ENV).map(|s| s.trim().to_string())
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
+/// Resolves the install folder from the binary's path: the grandparent when the binary sits in
+/// `bin/` (`<install>/bin/airport`), otherwise its own folder, or `.` when unknown.
+pub fn resolve_install_dir(exe: Option<&Path>) -> PathBuf {
     if let Some(exe) = exe
         && let Some(parent) = exe.parent()
     {
@@ -70,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_version_file_and_missing_file_like_existing_command() {
+    fn formats_version_file_and_missing_file_like_the_typescript_command() {
         let cases = [
             (Some("0.2.0 0123456789abcdef\n"), "0.2.0 (0123456)"),
             (Some("dev\n"), "dev (unknown)"),
@@ -85,5 +79,18 @@ mod tests {
             assert_eq!(build_text(read_build(&dir).as_ref()), expected);
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn resolves_install_dir_from_installed_bin_layout_or_exe_parent() {
+        assert_eq!(
+            resolve_install_dir(Some(Path::new("/x/airport/bin/airport"))),
+            PathBuf::from("/x/airport")
+        );
+        assert_eq!(
+            resolve_install_dir(Some(Path::new("/x/target/debug/airport"))),
+            PathBuf::from("/x/target/debug")
+        );
+        assert_eq!(resolve_install_dir(None), PathBuf::from("."));
     }
 }
