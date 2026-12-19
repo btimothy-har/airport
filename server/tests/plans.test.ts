@@ -145,6 +145,9 @@ async function postPlan(url: string, token: string, overrides: Record<string, un
 }
 
 async function filePlan(url: string, token: string, overrides: Record<string, unknown> = {}): Promise<Plan> {
+	if (typeof overrides.omp_session_id === "string" && overrides.omp_session_id !== "sess-1" && overrides.id === undefined) {
+		await registerPilotSession(url, token, overrides.omp_session_id);
+	}
 	const res = await postPlan(url, token, overrides);
 	expect(res.status).toBe(201);
 	return (await res.json()) as Plan;
@@ -164,8 +167,32 @@ async function actOk(url: string, token: string, planId: number, req: PlanActReq
 	return (await res.json()) as Plan;
 }
 
+async function registerPilotSession(url: string, pilot: string, ompSessionId: string) {
+	const key = "t1/f1@term-f1";
+	const reg = await fetch(`${url}/api/v1/towers/t1/sessions`, {
+		method: "POST",
+		headers: { ...bearer(pilot), "content-type": "application/json" },
+		body: JSON.stringify({ key, terminal: "term-f1" }),
+	});
+	expect(reg.status).toBe(201);
+	const upd = await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent(key)}`, {
+		method: "PATCH",
+		headers: { ...bearer(pilot), "content-type": "application/json" },
+		body: JSON.stringify({ terminal: "term-f1", omp_session_id: ompSessionId }),
+	});
+	expect(upd.status).toBe(200);
+}
+
 async function setupWorld() {
 	const { url, human } = await startServer(mkHome());
+	for (const id of ["t1", "t2"]) {
+		const res = await fetch(`${url}/api/v1/towers`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/work/r-${id}` }),
+		});
+		expect(res.status).toBe(201);
+	}
 	const pilot1 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term-f1" });
 	const pilot2 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "term-f2" });
 	const pilotNoFlightA = await mintRole(url, human, { role: "pilot", tower_id: "t1", terminal_key: "term-nf-a" });
@@ -173,6 +200,7 @@ async function setupWorld() {
 	const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: "t1", terminal_key: "term-c1" });
 	const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: "t2", terminal_key: "term-c2" });
 	const pilotOtherTower = await mintRole(url, human, { role: "pilot", tower_id: "t2", flight_id: "f1", terminal_key: "term-t2-f1" });
+	await registerPilotSession(url, pilot1, "sess-1");
 	return { url, human, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, ctrl1, ctrl2, pilotOtherTower };
 }
 

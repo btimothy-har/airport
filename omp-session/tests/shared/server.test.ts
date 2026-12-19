@@ -332,6 +332,7 @@ describe("omp-session server mode", () => {
 
 	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
+		flight.sessionId = "omp-plan-1";
 		await flight.fire("session_start");
 
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));

@@ -80,11 +80,65 @@ fn plan_event_data(plan: &Plan) -> PlanEventData {
     }
 }
 
+fn ensure_pilot_owns_session(
+    tx: &rusqlite::Transaction<'_>,
+    owner: &PlanOwner,
+    omp_session_id: &str,
+) -> Result<(), StoreError> {
+    let (Some(tower_id), Some(terminal_key)) =
+        (owner.tower_id.as_deref(), owner.terminal_key.as_deref())
+    else {
+        return Err(StoreError::Forbidden(
+            "pilots can only file a plan for their own session".into(),
+        ));
+    };
+    let owned = match owner.flight_id.as_deref() {
+        Some(flight_id) => {
+            let expected_key = format!("{tower_id}/{flight_id}@{terminal_key}");
+            tx.query_row(
+                "SELECT 1 FROM sessions
+                 WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3 AND omp_session_id = ?4
+                 LIMIT 1",
+                params![tower_id, expected_key, terminal_key, omp_session_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(internal)?
+            .is_some()
+        }
+        None => {
+            let prefix = format!("{tower_id}/");
+            let suffix = format!("@{terminal_key}");
+            let mut stmt = tx
+                .prepare(
+                    "SELECT key FROM sessions
+                     WHERE tower_id = ?1 AND terminal = ?2 AND omp_session_id = ?3",
+                )
+                .map_err(internal)?;
+            stmt.query_map(params![tower_id, terminal_key, omp_session_id], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?
+            .into_iter()
+            .any(|key| key.starts_with(&prefix) && key.ends_with(&suffix))
+        }
+    };
+    if !owned {
+        return Err(StoreError::Forbidden(
+            "pilots can only file a plan for their own session".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn create_plan(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     req: CreatePlanRequest,
     owner: PlanOwner,
+    require_pilot_session: bool,
     same_scope: impl FnOnce(&PlanOwner) -> bool,
 ) -> Result<Plan, StoreError> {
     let at = now_ms();
@@ -96,6 +150,10 @@ pub fn create_plan(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
+
+        if require_pilot_session {
+            ensure_pilot_owns_session(&tx, &owner, &plan.omp_session_id)?;
+        }
 
         let existing: Option<(i64, PlanOwner)> = tx
             .query_row(

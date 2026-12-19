@@ -116,9 +116,15 @@ async fn create_plan(
     }
     let owner = owner_from_identity(&auth.identity);
     let identity = auth.identity;
-    match store::create_plan(&state.store, &state.events_tx, req, owner, |open_owner| {
-        in_plan_scope(open_owner, &identity)
-    }) {
+    let require_pilot_session = identity.role == TokenRole::Pilot;
+    match store::create_plan(
+        &state.store,
+        &state.events_tx,
+        req,
+        owner,
+        require_pilot_session,
+        |open_owner| in_plan_scope(open_owner, &identity),
+    ) {
         Ok(plan) => (StatusCode::CREATED, Json(plan)).into_response(),
         Err(e) => map_err(e),
     }
