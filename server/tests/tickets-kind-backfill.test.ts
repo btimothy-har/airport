@@ -54,8 +54,8 @@ async function startAt(home: string) {
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
 }
 
-/** Seeds a pre-v11 database (PRAGMA user_version = 10, no `kind` column on `ticket_updates`) by starting and stopping the server once, then downgrading `ticket_updates` to the v10 schema and inserting fixture rows. */
-async function seedV10Database(): Promise<string> {
+/** Seeds a pre-upgrade database (PRAGMA user_version = 11, no `kind` column on `ticket_updates`) by starting and stopping the server once, then downgrading `ticket_updates` to the pre-kind schema and inserting fixture rows. */
+async function seedPreKindDatabase(): Promise<string> {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "airport-backfill-"));
 	temps.push(home);
 	const initial = await startAt(home);
@@ -135,7 +135,7 @@ async function seedV10Database(): Promise<string> {
 		`).run(`${WORKSPACE_GONE}: flight f1 was closed`, `released: ${WORKSPACE_GONE}: flight f1 was closed`);
 		db.exec("UPDATE tickets SET holder = 't1/f2@term2', holder_flight = 't1/f2', claimed_at = 1000 WHERE id = 2;");
 		db.exec("INSERT INTO controller_state (tower_id, log_cursor) VALUES ('t1', 35);");
-		db.exec("PRAGMA user_version = 10;");
+		db.exec("PRAGMA user_version = 11;");
 		db.exec("PRAGMA foreign_keys = ON;");
 	} finally {
 		db.close();
@@ -143,16 +143,16 @@ async function seedV10Database(): Promise<string> {
 	return home;
 }
 
-describe("ticket_updates.kind pre-v11 backfill migration", () => {
-	test("upgrading a user_version 10 database backfills all 13 kinds, resolves same-ms takeover+note, and preserves done_by and controller news", async () => {
-		const home = await seedV10Database();
+describe("ticket_updates.kind backfill migration", () => {
+	test("upgrading a user_version 11 database backfills all 13 kinds, resolves same-ms takeover+note, and preserves done_by and controller news", async () => {
+		const home = await seedPreKindDatabase();
 		const s = await startAt(home);
 		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1b" });
 
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		try {
 			const row = db.query("PRAGMA user_version").get() as { user_version: number };
-			expect(row.user_version).toBe(11);
+			expect(row.user_version).toBe(12);
 		} finally {
 			db.close();
 		}
