@@ -1,21 +1,16 @@
 //! `airport ticket <n> --json [--space <id>]`, matching `pageJson` and `formatPage` in
 //! `program/board/board.ts` byte-for-byte in server mode.
 
-use crate::http::{
-    BaseUrl, ClientError, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
-    TOKEN_FILE_ENV, Transport, UreqTransport,
-};
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::scrub;
 use crate::ticket_format::{
     Badge, Chip, FlightListResponse, NOTE_BADGE, NoteItem, ServerTower, TitledFlight, ago,
     chips_of, clean, close_reason_str, closed_badge, holder_text, https_url, log_line,
     map_ticket_update, option_of, parse_ticket_id, pull_text, stamp, state_badge, who,
 };
-use crate::{AirportError, Clock, Env, SystemClock};
+use crate::{AirportError, Clock, Env};
 use airport_protocol::TicketView;
 use serde::Serialize;
-use std::fmt::Write;
-use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -225,84 +220,6 @@ pub fn format_page(
     }
 }
 
-fn encode_segment(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for b in value.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
-fn trimmed_env(env: &dyn Env, key: &str) -> Option<String> {
-    env.get(key)
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
-// Temporary local caller-client helper until the shared client lands in `cli/src/http.rs`.
-fn caller_http_client(
-    env: &dyn Env,
-    space: Option<&str>,
-) -> Result<HttpClient<UreqTransport, SystemClock>, AirportError> {
-    let config = ServerConfig::from_env(env).ok_or_else(|| {
-        AirportError::new(format!(
-            "{SERVER_URL_ENV} or {SERVER_URL_FILE_ENV} is required"
-        ))
-    })?;
-    let admin = trimmed_env(env, "AIRPORT_ADMIN_TOKEN_FILE");
-    let server_home = trimmed_env(env, "AIRPORT_SERVER_HOME");
-    let in_flight = env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty());
-    if config.url_file.is_none() && admin.is_none() && server_home.is_none() && !in_flight {
-        return Err(AirportError::new(format!(
-            "{SERVER_URL_ENV} requires {SERVER_URL_FILE_ENV} or AIRPORT_SERVER_HOME so the host token can be found"
-        )));
-    }
-    let base_url = match config.url {
-        Some(url) => BaseUrl::Static(url),
-        None => BaseUrl::File(config.url_file.clone().expect("checked above")),
-    };
-    let host_token = admin
-        .map(PathBuf::from)
-        .or_else(|| {
-            config
-                .url_file
-                .as_deref()
-                .and_then(Path::parent)
-                .map(|d| d.join("human-token"))
-                .filter(|p| p.exists())
-        })
-        .or_else(|| {
-            server_home
-                .map(|h| Path::new(&h).join("human-token"))
-                .filter(|p| p.exists())
-        });
-    let token_file = if in_flight {
-        config.token_file.ok_or_else(|| {
-            AirportError::new(format!(
-                "{TOKEN_FILE_ENV} is required for flight commands in server mode"
-            ))
-        })?
-    } else if let Some(tok) = &config.token_file
-        && space.is_some()
-        && env.get("AIRPORT_SPACE").as_deref() == space
-    {
-        tok.clone()
-    } else if let Some(host) = host_token {
-        host
-    } else if let Some(tok) = config.token_file {
-        tok
-    } else {
-        return Err(AirportError::new(format!(
-            "{TOKEN_FILE_ENV} or AIRPORT_ADMIN_TOKEN_FILE is required in server mode"
-        )));
-    };
-    Ok(HttpClient::new(base_url, Some(token_file)))
-}
-
 fn load_tower_flights<T: Transport, C: Clock>(
     http: &HttpClient<T, C>,
     space: &str,
@@ -347,7 +264,8 @@ pub fn run_ticket_json(args: &[String], env: &dyn Env) -> Result<Vec<String>, Ai
     let id = parse_ticket_id(args.first().map(String::as_str))
         .ok_or_else(|| AirportError::new("ticket needs a ticket number"))?;
     let space = option_of(args, "--space", 1)?;
-    let http = caller_http_client(env, space.as_deref())?;
+    let http =
+        ServerConfig::require_from_env(env)?.caller_client(env, space.as_deref().unwrap_or(""))?;
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -474,9 +392,6 @@ mod tests {
         assert_eq!(val["id"], 1);
 
         let no_env = run_ticket_json(&["1".into(), "--json".into()], &env_of(&[]));
-        assert_eq!(
-            no_env.unwrap_err().message,
-            "AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE is required"
-        );
+        assert_eq!(no_env.unwrap_err().message, "server URL is not configured");
     }
 }
