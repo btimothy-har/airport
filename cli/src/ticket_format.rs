@@ -1,6 +1,7 @@
 //! Shared ticket wire types, option parsing, text/time/URL formatting, badges, and
-//! update classification matching `core/format/text.ts`, `core/format/links.ts`,
-//! `core/store/tickets/entries.ts`, `core/store/server-map.ts`, and `program/board/board.ts`.
+//! update mapping matching `core/format/text.ts`, `core/format/links.ts`,
+//! `core/store/tickets/entries.ts`, `core/store/server-map.ts`, `program/cli/cli.ts`, and
+//! `program/board/board.ts`.
 
 use crate::AirportError;
 use serde::{Deserialize, Serialize};
@@ -66,7 +67,6 @@ pub struct ServerTicket {
     pub state: TicketState,
     pub filed_by: String,
     pub holder: Option<String>,
-    pub claimed_at: Option<i64>,
     pub branch: Option<String>,
     pub pull: Option<String>,
     pub closed_as: Option<CloseReason>,
@@ -95,7 +95,6 @@ pub enum TicketUpdateKind {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerTicketUpdate {
     pub state: TicketState,
-    #[serde(default)]
     pub kind: Option<TicketUpdateKind>,
     pub author: String,
     pub text: String,
@@ -154,7 +153,6 @@ pub struct ServerTower {
     pub place_key: String,
     pub place_path: String,
     pub repo_label: Option<String>,
-    #[serde(default)]
     pub label: Option<String>,
 }
 
@@ -206,7 +204,7 @@ pub const NOTE_BADGE: Badge = badge(
 pub fn parse_ticket_id(text: Option<&str>) -> Option<i64> {
     let raw = text?;
     let digits = raw.strip_prefix('#').unwrap_or(raw);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits
@@ -232,7 +230,7 @@ pub fn option_of(args: &[String], name: &str, from: usize) -> Result<Option<Stri
     Ok(None)
 }
 
-pub use crate::text::scrub;
+use crate::text::scrub;
 
 pub fn clean(text: &str) -> String {
     text.split('\n').map(scrub).collect::<Vec<_>>().join("\n")
@@ -351,11 +349,7 @@ pub fn ago(at_ms: i64, now_ms: i64) -> String {
         format!("{}d", age / DAY)
     } else {
         let tm = local_tm(at_ms);
-        format!(
-            "{} {}",
-            MONTHS.get(tm.tm_mon as usize).copied().unwrap_or("Jan"),
-            tm.tm_mday
-        )
+        format!("{} {}", MONTHS[tm.tm_mon as usize], tm.tm_mday)
     }
 }
 
@@ -515,16 +509,47 @@ impl LatestItem {
 
 pub const SERVER_OLDER_MESSAGE: &str = "the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal";
 
+/// Matches ECMAScript `String.prototype.trim()` (strips U+FEFF, preserves U+0085).
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\t' | '\n'
+                | '\u{000b}'
+                | '\u{000c}'
+                | '\r'
+                | ' '
+                | '\u{00a0}'
+                | '\u{1680}'
+                | '\u{2000}'
+                ..='\u{200a}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202f}'
+                    | '\u{205f}'
+                    | '\u{3000}'
+                    | '\u{feff}'
+        )
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MappedUpdate {
+    pub note: Option<NoteItem>,
+    pub log: Option<LogItem>,
+    pub latest: LatestItem,
+}
+
 /// Maps one server `TicketUpdate` into note/log/latest entries using the server-stored `kind`,
 /// matching `mapTicketUpdate` in `core/store/server-map.ts`.
 pub fn map_ticket_update(
     u: &ServerTicketUpdate,
     fallback_closed_as: Option<CloseReason>,
-) -> Result<(Option<NoteItem>, Option<LogItem>, LatestItem), AirportError> {
+) -> Result<MappedUpdate, AirportError> {
     let kind = u
         .kind
         .ok_or_else(|| AirportError::new(SERVER_OLDER_MESSAGE))?;
-    let has_text = !u.text.trim().is_empty();
+    let has_text = !js_trim(&u.text).is_empty();
     let note = has_text.then(|| NoteItem {
         author: u.author.clone(),
         body: u.text.clone(),
@@ -536,7 +561,7 @@ pub fn map_ticket_update(
         text,
         at: u.at,
     };
-    Ok(match kind {
+    let (note, log, latest) = match kind {
         TicketUpdateKind::Filed => (
             None,
             Some(log(LogKind::Filed, u.text.clone())),
@@ -622,12 +647,13 @@ pub fn map_ticket_update(
                 LatestItem::Log(log(LogKind::Closed, reason.into())),
             )
         }
-    })
+    };
+    Ok(MappedUpdate { note, log, latest })
 }
 
 pub fn latest_of(item: &ServerListedTicket) -> Result<LatestItem, AirportError> {
     if let Some(u) = &item.latest_update {
-        Ok(map_ticket_update(u, item.ticket.closed_as)?.2)
+        Ok(map_ticket_update(u, item.ticket.closed_as)?.latest)
     } else {
         Ok(LatestItem::Log(LogItem {
             kind: LogKind::Filed,
@@ -655,8 +681,12 @@ mod tests {
         for (raw, want) in [
             (Some("1"), Some(1)),
             (Some("#42"), Some(42)),
+            (Some("9007199254740991"), Some(9_007_199_254_740_991)),
+            (Some("9007199254740992"), None),
             (Some("0"), None),
             (Some("-1"), None),
+            (Some("+1"), None),
+            (Some("#+1"), None),
             (Some("##1"), None),
             (Some("1x"), None),
             (None, None),
@@ -666,8 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn scrub_links_names_waits_and_time_format_match_contract() {
-        assert_eq!(scrub("a\tb\x1bc\u{202e}d"), "a b\u{fffd}c\u{fffd}d");
+    fn links_names_waits_badges_and_time_format_match_contract() {
         assert_eq!(clean("x\ty\nz\x07"), "x y\nz\u{fffd}");
         for sep in [
             "\r\n", "\n", "\r", "\u{000b}", "\u{000c}", "\u{0085}", "\u{2028}", "\u{2029}",
@@ -711,48 +740,78 @@ mod tests {
         }];
         assert_eq!(who("controller:sp1", Some("sp1")), "controller");
         assert_eq!(who("sp1/a@t1", Some("sp1")), "a");
+        assert_eq!(who("sp10/a@t1", Some("sp1")), "sp10/a@t1");
         assert_eq!(who("sp1/a@t1", None), "sp1/a@t1");
         assert_eq!(holder_text("sp1/a@t1", Some("sp1"), &flights), "a · Fix");
         assert_eq!(holder_text("sp1/a@t2", Some("sp1"), &flights), "a");
+        assert_eq!(holder_text("sp10/a@t1", Some("sp1"), &flights), "sp10/a@t1");
+        assert_eq!(waits_for_text(&[1, 2, 3]), "waits for #1, #2, #3");
         assert_eq!(
             waits_for_text(&[1, 2, 3, 4]),
             "waits for #1, #2, #3 +1 more"
         );
         assert_eq!(ago(1_000, 30_000), "now");
-        assert_eq!(ago(0, 300_000), "5m");
-        assert_eq!(ago(0, 10_800_000), "3h");
+        assert_eq!(ago(0, 60_000), "1m");
+        assert_eq!(ago(0, 3_600_000), "1h");
+        assert_eq!(ago(0, 86_400_000), "1d");
         assert_eq!(ago(0, 30 * 86_400_000), "30d");
-        // Pin to non-UTC TZ (UTC+05:30) so gmtime_r fails both stamp and ago >30d.
-        unsafe extern "C" {
-            fn tzset();
-        }
-        let prev_tz = std::env::var_os("TZ");
-        // SAFETY: only this test in the suite mutates TZ; restored before returning.
-        unsafe {
-            std::env::set_var("TZ", "Asia/Kolkata");
-            tzset();
-        }
-        let cross_day_ms = 1_730_673_000_000_i64; // 2024-11-03 22:30 UTC -> 2024-11-04 04:00 IST
-        let (got_stamp, got_ago) = (
-            stamp(cross_day_ms),
-            ago(cross_day_ms, cross_day_ms + 31 * 86_400_000),
-        );
-        unsafe {
-            match prev_tz {
-                Some(v) => std::env::set_var("TZ", v),
-                None => std::env::remove_var("TZ"),
-            }
-            tzset();
-        }
+
+        let mut tw = ServerTower {
+            id: "sp1".into(),
+            place_key: "/a/b".into(),
+            place_path: "/a/b".into(),
+            repo_label: Some("repo".into()),
+            label: Some("explicit".into()),
+        };
+        assert_eq!(tower_label(&tw), "explicit");
+        tw.label = None;
+        assert_eq!(tower_label(&tw), "repo");
+        tw.repo_label = None;
+        assert_eq!(tower_label(&tw), "b");
         assert_eq!(
-            (got_stamp.as_str(), got_ago.as_str()),
-            ("2024-11-04 04:00", "Nov 4")
+            state_badge(TicketState::Closed, None),
+            closed_badge(CloseReason::Dropped)
+        );
+        assert_eq!(
+            state_badge(TicketState::Closed, Some(CloseReason::Merged)).text,
+            "merged"
+        );
+        assert_eq!(
+            chips_of(&[TicketLabel {
+                name: "a\x07b".into(),
+                colour: LabelColour::Cyan
+            }]),
+            vec![Chip {
+                text: "a\u{fffd}b".into(),
+                tone: "ansi6"
+            }]
         );
     }
 
     #[test]
+    fn stamp_and_ago_respect_non_utc_tz() {
+        if std::env::var_os("AIRPORT_TEST_TZ_CHILD").is_some() {
+            let cross_day_ms = 1_730_673_000_000_i64; // 2024-11-03 22:30 UTC -> 2024-11-04 04:00 IST-5:30
+            assert_eq!(stamp(cross_day_ms), "2024-11-04 04:00");
+            assert_eq!(ago(cross_day_ms, cross_day_ms + 31 * 86_400_000), "Nov 4");
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ticket_format::tests::stamp_and_ago_respect_non_utc_tz",
+                "--nocapture",
+            ])
+            .env("TZ", "IST-5:30")
+            .env("AIRPORT_TEST_TZ_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "TZ child test failed");
+    }
+
+    #[test]
     fn map_ticket_update_and_latest_of_read_server_kind() {
-        use CloseReason::{Completed, Merged};
+        use CloseReason::{Completed, Dropped, Merged};
         use TicketState::*;
         use TicketUpdateKind as K;
         let render = |item: &LatestItem| match item {
@@ -769,17 +828,23 @@ mod tests {
                 closed_as: ca,
                 at: 100,
             };
-            let (n, l, lat) = map_ticket_update(&u, fb).unwrap();
-            assert_eq!(n.as_ref().map(|x| x.body.as_str()), wn, "{kind:?}");
+            let m = map_ticket_update(&u, fb).unwrap();
             assert_eq!(
-                l.as_ref()
+                m.note.as_ref().map(|x| x.body.as_str()),
+                wn,
+                "{kind:?}/{state:?}"
+            );
+            assert_eq!(
+                m.log
+                    .as_ref()
                     .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
                     .as_deref(),
                 wl
             );
-            assert_eq!(render(&lat), wl.unwrap_or(wlat));
-            if kind == K::Close && !text.trim().is_empty() {
-                assert!(l.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
+            assert_eq!(render(&m.latest), wl.unwrap_or(wlat));
+            assert_eq!(m.latest.at(), 100);
+            if kind == K::Close && !js_trim(text).is_empty() {
+                assert!(m.log.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
             }
         };
         let pr = "promoted into the queue by controller";
@@ -793,6 +858,18 @@ mod tests {
         let ok = Some("hi");
         check(K::Filed, New, c, "hi", None, None, None, Some(fl), "");
         check(K::Note, Claimed, a, "hi", None, None, ok, None, "note by a");
+        check(K::Note, Claimed, a, "\u{feff}", None, None, None, None, cl);
+        check(
+            K::Note,
+            Claimed,
+            a,
+            "\u{0085}",
+            None,
+            None,
+            Some("\u{0085}"),
+            None,
+            "note by a",
+        );
         check(
             K::Note,
             Blocked,
@@ -804,6 +881,9 @@ mod tests {
             None,
             "blocked by a",
         );
+        check(K::Note, Ready, c, "", None, None, None, None, pr);
+        check(K::Note, New, c, "", None, None, None, None, fl);
+        check(K::Note, Done, a, "", None, None, None, None, dn);
         check(K::Promote, Ready, c, "hi", None, None, ok, Some(pr), "");
         check(K::Rerank, Ready, c, "", None, None, None, None, pr);
         check(
@@ -844,7 +924,17 @@ mod tests {
             Some(rl),
             "",
         );
-        check(K::Return, Ready, a, "hi", None, None, None, Some(rl), "");
+        check(
+            K::Return,
+            Ready,
+            a,
+            "",
+            None,
+            None,
+            None,
+            Some("released by a"),
+            "",
+        );
         check(
             K::Close,
             Closed,
@@ -854,6 +944,17 @@ mod tests {
             None,
             None,
             Some(cm),
+            "",
+        );
+        check(
+            K::Close,
+            Closed,
+            c,
+            "",
+            Some(Dropped),
+            Some(Merged),
+            None,
+            Some(cd),
             "",
         );
         check(
@@ -883,14 +984,13 @@ mod tests {
         );
 
         let mut item: ServerListedTicket = serde_json::from_str(
-            r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"claimed","filed_by":"controller:sp1","holder":"sp1/a@t1","claimed_at":200,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":100},"latest_update":{"state":"claimed","kind":"takeover","author":"sp1/a@t1","text":"mine","closed_as":null,"at":200},"under":null,"open_waits_for":[],"labels":[]}"#,
+            r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"closed","filed_by":"controller:sp1","holder":null,"branch":null,"pull":null,"closed_as":"merged","parent":null,"created_at":100},"latest_update":{"state":"closed","kind":"close","author":"controller:sp1","text":"","closed_as":null,"at":200},"under":null,"open_waits_for":[],"labels":[]}"#,
         )
         .unwrap();
         let got = latest_of(&item).unwrap();
-        assert_eq!((render(&got), got.at()), (cl.into(), 200));
+        assert_eq!((render(&got), got.at()), (cm.into(), 200));
         item.latest_update = None;
         let fallback = latest_of(&item).unwrap();
         assert_eq!((render(&fallback), fallback.at()), (fl.into(), 100));
-        assert_eq!(state_badge(Blocked, None).tone, "ansi3");
     }
 }
