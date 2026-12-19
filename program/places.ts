@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { type Context, folderPlaceKey, repoPath } from "../core/host/run.ts";
 import { AirportError } from "../core/store/store.ts";
 import { refuseAsAgent } from "./flights/guards.ts";
+import { serverPlaceKey } from "./server-store.ts";
 import { openProgramStore, type PlaceSettings } from "./store.ts";
 
 const PLACE_USAGE = "place needs set | list | show | remove";
@@ -109,7 +110,15 @@ export async function runPlace(ctx: Context, cwd: string, rest: string[]): Promi
 
 		if (sub === "show") {
 			if (args.length > 1) throw new AirportError("place show takes at most one folder");
-			const folder = folderPlaceKey(repoPath(args[0] ?? ".", cwd, ctx.userHome));
+			let folder: string;
+			if (args[0] !== undefined) {
+				folder = folderPlaceKey(repoPath(args[0], cwd, ctx.userHome));
+			} else if (ctx.env.AIRPORT_ROLE === "controller" && ctx.env.AIRPORT_SPACE) {
+				const tower = await store.loadTower(ctx.env.AIRPORT_SPACE);
+				folder = tower ? serverPlaceKey(tower) : folderPlaceKey(repoPath(".", cwd, ctx.userHome));
+			} else {
+				folder = folderPlaceKey(repoPath(".", cwd, ctx.userHome));
+			}
 			const matched = await store.resolvePlace(folder, ctx.env.AIRPORT_SPACE);
 			if (!matched) return `No place settings apply to ${folder}.`;
 			const header =

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { SERVER_OLDER_MESSAGE } from "../../../core/format/text.ts";
 import { cleanTempDirs, harness } from "../../../testing/cli.ts";
 import { main } from "../../cli/cli.ts";
-import { ADMIN_TOKEN_FILE_ENV, type PlaceSettings, SERVER_URL_ENV } from "../../store.ts";
+import { ADMIN_TOKEN_FILE_ENV, type PlaceSettings, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../store.ts";
 
 const servers: { stop(close?: boolean): void }[] = [];
 const dirs: string[] = [];
@@ -16,20 +16,44 @@ afterEach(() => {
 });
 afterAll(cleanTempDirs);
 
-function startPlaceStandIn(older = false) {
+function startPlaceStandIn(older = false, controllerTower?: { id: string; placeKey: string }) {
 	const places = new Map<string, PlaceSettings>();
 	const srv = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
 		async fetch(req) {
 			const url = new URL(req.url);
+			const auth = req.headers.get("authorization");
 			if (older) return new Response("not found", { status: 404 });
+			if (controllerTower && url.pathname === `/api/v1/towers/${controllerTower.id}` && req.method === "GET") {
+				return Response.json({
+					id: controllerTower.id,
+					place_key: controllerTower.placeKey,
+					place_path: controllerTower.placeKey,
+					label: "team-a",
+					folder: controllerTower.placeKey,
+					space_folder: controllerTower.placeKey,
+					repo: null,
+					controller: null,
+					created_at: 1000,
+					updated_at: 1000,
+				});
+			}
+			if (controllerTower && url.pathname === `/api/v1/towers/${controllerTower.id}/flights` && req.method === "GET") {
+				return Response.json({ flights: [] });
+			}
 			if (url.pathname === "/api/v1/places" && req.method === "GET") {
 				const list = [...places.values()].sort((a, b) => a.folder.localeCompare(b.folder));
 				return Response.json({ places: list });
 			}
 			if (url.pathname === "/api/v1/places/resolve" && req.method === "GET") {
 				const target = url.searchParams.get("folder") ?? "";
+				if (controllerTower && auth === "Bearer tok-ctrl" && target !== controllerTower.placeKey) {
+					return Response.json(
+						{ error: "forbidden", message: "controllers can only resolve place settings for their own tower's folder" },
+						{ status: 403 },
+					);
+				}
 				const match = [...places.values()]
 					.filter(p => target === p.folder || p.folder === "/" || target.startsWith(`${p.folder}/`))
 					.sort((a, b) => b.folder.length - a.folder.length)[0] ?? null;
@@ -62,9 +86,14 @@ function startPlaceStandIn(older = false) {
 	dirs.push(tmp);
 	const tokenFile = path.join(tmp, "human-token");
 	fs.writeFileSync(tokenFile, "tok-human\n", { mode: 0o600 });
+	const ctrlTokenFile = path.join(tmp, "ctrl-token");
+	fs.writeFileSync(ctrlTokenFile, "tok-ctrl\n", { mode: 0o600 });
+	const urlFile = path.join(tmp, "server.url");
+	fs.writeFileSync(urlFile, `http://127.0.0.1:${srv.port}\n`);
 	return {
 		tmp: fs.realpathSync(tmp),
 		env: { [SERVER_URL_ENV]: `http://127.0.0.1:${srv.port}`, [ADMIN_TOKEN_FILE_ENV]: tokenFile },
+		ctrlEnv: { [SERVER_URL_FILE_ENV]: urlFile, [TOKEN_FILE_ENV]: ctrlTokenFile },
 	};
 }
 
@@ -166,5 +195,29 @@ describe("airport place CLI", () => {
 		hOlder.io.env = { ...hOlder.io.env, ...older.env };
 		expect(await main(["place", "list"], hOlder.io)).toBe(1);
 		expect(hOlder.err).toEqual([SERVER_OLDER_MESSAGE]);
+	});
+
+	test("place show with no folder in a controller session defaults to the tower's own folder", async () => {
+		const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-place-ctrl-")));
+		dirs.push(tmp);
+		const repo = path.join(tmp, "repo");
+		const sub = path.join(repo, "areas", "team-a");
+		fs.mkdirSync(sub, { recursive: true });
+		const { env, ctrlEnv } = startPlaceStandIn(false, { id: "sp-nested", placeKey: sub });
+
+		const hSet = harness(() => ({}));
+		hSet.io.cwd = repo;
+		hSet.io.env = { ...hSet.io.env, ...env };
+		expect(await main(["place", "set", repo, "--setup-command", "bin/setup"], hSet.io)).toBe(0);
+
+		// Controller cwd is the main checkout, while its tower was opened in the nested subfolder.
+		const hShow = harness(() => ({}));
+		hShow.io.cwd = repo;
+		hShow.io.env = { ...hShow.io.env, ...ctrlEnv, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-nested" };
+		const code = await main(["place", "show"], hShow.io);
+		expect(hShow.err).toEqual([]);
+		expect(code).toBe(0);
+		expect(hShow.out.join("\n")).toContain(`Place settings for ${sub} (from ${repo}):`);
+		expect(hShow.out.join("\n")).toContain("setup command: bin/setup");
 	});
 });
