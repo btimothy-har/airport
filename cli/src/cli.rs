@@ -15,7 +15,6 @@ pub struct CliOutput {
 pub struct CliIo<'a> {
     pub cwd: Option<&'a Path>,
     pub user_home: Option<&'a Path>,
-    pub columns: Option<usize>,
 }
 
 pub fn run_cli(

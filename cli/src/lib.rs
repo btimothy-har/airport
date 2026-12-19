@@ -88,7 +88,6 @@ pub fn run_process() -> ExitCode {
         cli::CliIo {
             cwd: cwd.as_deref(),
             user_home: user_home.as_deref(),
-            columns: None,
         },
     );
     let mut stdout = io::stdout().lock();
