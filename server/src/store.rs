@@ -101,13 +101,14 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         migrate: None,
     },
     SchemaStep {
+        name: "unique_session_omp_id",
+        ddl: &[crate::agents::SESSIONS_UNIQUE_OMP_ID_DDL],
+        migrate: None,
+    },
+    SchemaStep {
         name: "ticket_update_kind",
         ddl: &[crate::tickets::TICKET_UPDATE_KIND_DDL],
         migrate: Some(crate::tickets::backfill_ticket_update_kinds),
-    },
-    SchemaStep {
-        name: "unique_session_omp_id",
-        ddl: &[crate::agents::SESSIONS_UNIQUE_OMP_ID_DDL],
     },
 ];
 
