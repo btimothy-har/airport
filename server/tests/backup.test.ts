@@ -29,13 +29,13 @@ afterEach(async () => {
 	}
 });
 
-function mkTempDir(prefix = "airport-backup-"): string {
+function mkTempDir(prefix: string): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	temps.push(dir);
 	return dir;
 }
 
-function cleanEnv(extra: Record<string, string | undefined>): Record<string, string> {
+function cleanEnv(extra: Record<string, string>): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const [k, v] of Object.entries(process.env)) {
 		if (v === undefined) continue;
@@ -50,15 +50,13 @@ function cleanEnv(extra: Record<string, string | undefined>): Record<string, str
 		}
 		env[k] = v;
 	}
-	for (const [k, v] of Object.entries(extra)) {
-		if (v !== undefined) env[k] = v;
-	}
-	return env;
+	return { ...env, ...extra };
 }
 
-async function runCli(args: string[], extraEnv: Record<string, string | undefined> = {}) {
+async function runCli(args: string[], extraEnv: Record<string, string> = {}, cwd?: string) {
 	const proc = Bun.spawn([BIN, ...args], {
 		env: cleanEnv(extraEnv),
+		cwd,
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -70,7 +68,7 @@ async function runCli(args: string[], extraEnv: Record<string, string | undefine
 	};
 }
 
-async function startServer(home: string, extraEnv: Record<string, string | undefined> = {}) {
+async function startServer(home: string, extraEnv: Record<string, string> = {}) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
@@ -307,6 +305,55 @@ describe("airport-server backup command", () => {
 		expect(res.exitCode).toBe(1);
 		expect(res.stderr.trim()).toBe("usage: airport-server backup <destination>");
 	});
+
+	test("backs up to a bare filename in the current working directory and leaves no staging dir", async () => {
+		const home = mkTempDir("airport-backup-rel-home-");
+		const workDir = mkTempDir("airport-backup-rel-cwd-");
+		const srv = await startServer(home, { AIRPORT_BACKUP_INTERVAL_SECS: "0" });
+		expect(await srv.stop()).toBe(0);
+
+		const res = await runCli(["backup", "copy.db"], { AIRPORT_SERVER_HOME: home }, workDir);
+		expect(res.exitCode).toBe(0);
+		const dest = path.join(workDir, "copy.db");
+		expect(fileMode(dest)).toBe(0o600);
+		expect(checkIntegrity(dest)).toBe("ok");
+		expect(fs.readdirSync(workDir)).toEqual(["copy.db"]);
+	});
+
+	test("recovers and backs up an uncheckpointed WAL database left after SIGKILL", async () => {
+		const homeA = mkTempDir("airport-backup-kill-src-");
+		const outDir = mkTempDir("airport-backup-kill-out-");
+		const dest = path.join(outDir, "after-kill.db");
+
+		const srvA = await startServer(homeA, { AIRPORT_BACKUP_INTERVAL_SECS: "0" });
+		await mkTower(srvA.url, srvA.token, "t1");
+		const created = await mkTicket(srvA.url, srvA.token, { title: "WAL ticket" });
+		srvA.proc.kill("SIGKILL");
+		await srvA.proc.exited;
+		expect(fs.existsSync(path.join(homeA, "airport.db-wal"))).toBe(true);
+
+		const res = await runCli(["backup", dest], { AIRPORT_SERVER_HOME: homeA });
+		expect(res.exitCode).toBe(0);
+		expect(fileMode(dest)).toBe(0o600);
+		const restored = await restoreAndFetchTicket(dest, created.id, srvA.token);
+		expect(restored.title).toBe("WAL ticket");
+	});
+
+	test("refuses a destination that has a stale SQLite sidecar beside it", async () => {
+		const home = mkTempDir("airport-backup-sidecar-home-");
+		const outDir = mkTempDir("airport-backup-sidecar-out-");
+		const srv = await startServer(home, { AIRPORT_BACKUP_INTERVAL_SECS: "0" });
+		expect(await srv.stop()).toBe(0);
+
+		const dest = path.join(outDir, "copy.db");
+		fs.writeFileSync(`${dest}-wal`, "stale-wal");
+
+		const res = await runCli(["backup", dest], { AIRPORT_SERVER_HOME: home });
+		expect(res.exitCode).toBe(1);
+		expect(res.stderr).toContain("airport-server backup:");
+		expect(res.stderr).toContain("sidecar");
+		expect(fs.existsSync(dest)).toBe(false);
+	});
 });
 
 describe("airport-server serve daily backups", () => {
@@ -346,7 +393,8 @@ describe("airport-server serve daily backups", () => {
 	test("keeps the newest 7 dated backups by default, prunes older ones, and preserves other files", async () => {
 		const home = mkTempDir("airport-daily-prune7-");
 		const backupsDir = path.join(home, "backups");
-		fs.mkdirSync(backupsDir, { mode: 0o700 });
+		fs.mkdirSync(backupsDir, { mode: 0o755 });
+		fs.chmodSync(backupsDir, 0o755);
 		for (let day = 11; day <= 18; day++) {
 			fs.writeFileSync(path.join(backupsDir, `2026-12-${day}.db`), `old-${day}`);
 		}
@@ -370,6 +418,7 @@ describe("airport-server serve daily backups", () => {
 			"2026-12-19.db",
 			"notes.txt",
 		]);
+		expect(fileMode(backupsDir)).toBe(0o700);
 		expect(fs.readFileSync(path.join(backupsDir, "notes.txt"), "utf8")).toBe("keep-unrelated");
 	});
 
@@ -410,17 +459,40 @@ describe("airport-server serve daily backups", () => {
 		expect(srv.stderr()).toBe("");
 	});
 
-	test("logs a single-line error and keeps serving when backup directory cannot be created", async () => {
+	test("writes today's UTC backup using the real clock when AIRPORT_BACKUP_NOW_SECS is unset", async () => {
+		const home = mkTempDir("airport-daily-realclock-");
+		const backupsDir = path.join(home, "backups");
+		const beforeDate = new Date().toISOString().slice(0, 10);
+
+		await startServer(home);
+		await waitFor(
+			() =>
+				fs.existsSync(backupsDir) &&
+				fs.readdirSync(backupsDir).some((name) => /^\d{4}-\d{2}-\d{2}\.db$/.test(name)),
+			4000,
+			"real-clock daily backup",
+		);
+
+		const afterDate = new Date().toISOString().slice(0, 10);
+		const files = fs.readdirSync(backupsDir).filter((name) => name.endsWith(".db"));
+		expect(files.length).toBe(1);
+		expect([`${beforeDate}.db`, `${afterDate}.db`]).toContain(files[0]);
+	});
+
+	test("logs a single-line error, keeps serving, and recovers on the next interval", async () => {
 		const home = mkTempDir("airport-daily-fail-");
 		// Place a regular file where <home>/backups/ must be a directory.
-		fs.writeFileSync(path.join(home, "backups"), "blocking-file");
+		const backupsPath = path.join(home, "backups");
+		fs.writeFileSync(backupsPath, "blocking-file");
 
-		const srv = await startServer(home, { AIRPORT_BACKUP_NOW_SECS: FIXED_NOW_2026_12_19 });
+		const srv = await startServer(home, {
+			AIRPORT_BACKUP_NOW_SECS: FIXED_NOW_2026_12_19,
+			AIRPORT_BACKUP_INTERVAL_SECS: "1",
+		});
 		await waitFor(() => srv.stderr().includes("airport-server backup:"), 4000, "backup error log");
 
-		const lines = srv.stderr().trim().split("\n");
-		expect(lines.length).toBe(1);
-		expect(lines[0]).toStartWith("airport-server backup: ");
+		const firstLines = srv.stderr().trim().split("\n");
+		expect(firstLines[0]).toStartWith("airport-server backup: ");
 
 		// Server continues serving normally.
 		const health = await fetch(`${srv.url}/api/v1/health`);
@@ -428,5 +500,12 @@ describe("airport-server serve daily backups", () => {
 		await mkTower(srv.url, srv.token, "t1");
 		const ticket = await mkTicket(srv.url, srv.token, { title: "Still serving" });
 		expect(ticket.title).toBe("Still serving");
+
+		// Unblock backups/ and confirm the loop retries on the next 1s interval and succeeds.
+		fs.unlinkSync(backupsPath);
+		const recovered = path.join(backupsPath, "2026-12-19.db");
+		await waitFor(() => fs.existsSync(recovered), 4000, "recovered daily backup");
+		expect(fileMode(recovered)).toBe(0o600);
+		expect(checkIntegrity(recovered)).toBe("ok");
 	});
 });

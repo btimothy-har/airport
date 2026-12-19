@@ -1,30 +1,24 @@
 use crate::auth::store::random_hex;
-use crate::store::set_mode;
+use crate::store::{now_ms, set_mode};
 use rusqlite::{Connection, OpenFlags, params};
-use std::fs::{self, DirBuilder};
+use std::ffi::OsString;
+use std::fs::{self, DirBuilder, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::watch;
 
 pub const DEFAULT_BACKUP_INTERVAL_SECS: u64 = 86_400;
 pub const DEFAULT_BACKUP_KEEP: usize = 7;
+const MAX_CHECK_SLEEP_SECS: u64 = 3_600;
+const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct BackupConfig {
     pub interval_secs: u64,
     pub keep: usize,
+    /// Optional fixed UTC Unix epoch timestamp for deterministic tests only.
     pub now_secs: Option<i64>,
-}
-
-impl Default for BackupConfig {
-    fn default() -> Self {
-        Self {
-            interval_secs: DEFAULT_BACKUP_INTERVAL_SECS,
-            keep: DEFAULT_BACKUP_KEEP,
-            now_secs: None,
-        }
-    }
 }
 
 impl BackupConfig {
@@ -60,13 +54,6 @@ impl Drop for StagingDirGuard {
     }
 }
 
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
-
 /// Converts Unix epoch seconds to a UTC `YYYY-MM-DD` date string (Howard Hinnant's civil-from-days).
 fn utc_date_string(unix_secs: i64) -> String {
     let days = unix_secs.div_euclid(86_400);
@@ -95,29 +82,43 @@ fn is_daily_backup_name(name: &str) -> bool {
 }
 
 fn create_staging_dir(parent: &Path) -> Result<StagingDirGuard, String> {
-    let pid = std::process::id();
-    for _ in 0..8 {
-        let suffix = random_hex(8).map_err(|e| format!("generate staging name: {e:?}"))?;
-        let candidate = parent.join(format!(".airport-backup-{pid}-{suffix}"));
-        let mut builder = DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        match builder.create(&candidate) {
-            Ok(()) => {
-                set_mode(&candidate, 0o700)?;
-                return Ok(StagingDirGuard(candidate));
+    let suffix = random_hex(8).map_err(|e| format!("generate staging name: {e:?}"))?;
+    let candidate = parent.join(format!(".airport-backup-{suffix}"));
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&candidate)
+        .map_err(|e| format!("create staging dir in {}: {e}", parent.display()))?;
+    set_mode(&candidate, 0o700)?;
+    Ok(StagingDirGuard(candidate))
+}
+
+fn require_no_sidecars(destination: &Path) -> Result<(), String> {
+    for suffix in SIDECARS {
+        let mut sidecar = OsString::from(destination.as_os_str());
+        sidecar.push(suffix);
+        let sidecar_path = PathBuf::from(sidecar);
+        match fs::symlink_metadata(&sidecar_path) {
+            Ok(_) => {
+                return Err(format!(
+                    "destination sidecar already exists: {}",
+                    sidecar_path.display()
+                ));
             }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("create staging dir in {}: {e}", parent.display())),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "inspect destination sidecar {}: {e}",
+                    sidecar_path.display()
+                ));
+            }
         }
     }
-    Err(format!(
-        "create staging dir in {}: too many collisions",
-        parent.display()
-    ))
+    Ok(())
 }
 
 /// Writes a consistent, standalone, mode-0600 SQLite backup of `source_db` to `destination`.
@@ -154,6 +155,7 @@ pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), Strin
             ));
         }
     }
+    require_no_sidecars(destination)?;
 
     // Open READ_WRITE without CREATE so a missing database is refused instead of created,
     // while an existing database with an uncheckpointed WAL after a crash can still be recovered.
@@ -176,6 +178,9 @@ pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), Strin
     drop(conn);
 
     set_mode(&staged_file, 0o600)?;
+    File::open(&staged_file)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| format!("sync staged backup {}: {e}", destination.display()))?;
 
     // Publish with hard_link so a concurrently created destination fails atomically with EEXIST.
     fs::hard_link(&staged_file, destination).map_err(|e| {
@@ -185,6 +190,9 @@ pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), Strin
             format!("publish backup to {}: {e}", destination.display())
         }
     })?;
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
 
     Ok(())
 }
@@ -243,6 +251,7 @@ pub fn run_daily_backup_once(
         let entry = entry.map_err(|e| format!("read entry in {}: {e}", backups_dir.display()))?;
         if let Some(name) = entry.file_name().to_str()
             && is_daily_backup_name(name)
+            && name <= today_name.as_str()
         {
             dated.push(name.to_string());
         }
@@ -273,14 +282,17 @@ pub fn spawn_backup_loop(
         return None;
     }
     let now_secs = cfg.now_secs;
-    spawn_backup_loop_with_clock(
+    // Cap the sleep step to an hour so macOS system sleep cannot skip a UTC date
+    // and transient backup errors are retried promptly, while honouring shorter intervals.
+    let sleep_interval = Duration::from_secs(cfg.interval_secs.min(MAX_CHECK_SLEEP_SECS));
+    Some(spawn_backup_loop_with_clock(
         source_db,
         home_dir,
-        Duration::from_secs(cfg.interval_secs),
+        sleep_interval,
         cfg.keep,
-        move || now_secs.unwrap_or_else(current_unix_secs),
+        move || now_secs.unwrap_or_else(|| now_ms() / 1000),
         shutdown_rx,
-    )
+    ))
 }
 
 fn spawn_backup_loop_with_clock(
@@ -290,11 +302,8 @@ fn spawn_backup_loop_with_clock(
     keep: usize,
     clock: impl Fn() -> i64 + Send + Sync + 'static,
     mut shutdown_rx: watch::Receiver<bool>,
-) -> Option<tokio::task::JoinHandle<()>> {
-    if interval.is_zero() || keep == 0 {
-        return None;
-    }
-    Some(tokio::spawn(async move {
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
         loop {
             if *shutdown_rx.borrow() {
                 break;
@@ -322,7 +331,7 @@ fn spawn_backup_loop_with_clock(
                 _ = shutdown_rx.changed() => break,
             }
         }
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -360,22 +369,27 @@ mod tests {
     }
 
     #[test]
-    fn backup_config_disables_when_interval_or_keep_is_zero() {
-        assert!(BackupConfig::default().is_enabled());
-        assert!(
-            !(BackupConfig {
-                interval_secs: 0,
-                ..Default::default()
-            })
-            .is_enabled()
-        );
-        assert!(
-            !(BackupConfig {
-                keep: 0,
-                ..Default::default()
-            })
-            .is_enabled()
-        );
+    fn format_single_line_error_collapses_line_breaks() {
+        let formatted = format_single_line_error("first\nsecond\r\nthird");
+        assert!(!formatted.contains('\n'));
+        assert!(!formatted.contains('\r'));
+        assert_eq!(formatted, "first second  third");
+    }
+
+    #[test]
+    fn future_dated_files_do_not_cause_todays_backup_to_be_pruned() {
+        let home = mk_temp_dir("future-dated");
+        let db_path = home.join("airport.db");
+        let _store = Store::open(&db_path, &home, StoreConfig::default()).expect("open store");
+        let backups_dir = home.join("backups");
+        fs::create_dir_all(&backups_dir).expect("create backups dir");
+        fs::write(backups_dir.join("2030-01-01.db"), "future").expect("write future file");
+
+        run_daily_backup_once(&db_path, &home, 1, 1_797_638_400).expect("daily backup");
+        assert!(backups_dir.join("2026-12-19.db").exists());
+        assert!(backups_dir.join("2030-01-01.db").exists());
+
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -444,8 +458,7 @@ mod tests {
             7,
             move || day_clone.fetch_add(86_400, Ordering::SeqCst),
             shutdown_rx,
-        )
-        .expect("loop spawned");
+        );
 
         let backups_dir = home.join("backups");
         let second_file = backups_dir.join("2026-12-19.db");
@@ -456,7 +469,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let _ = shutdown_tx.send(true);
-        handle.await.expect("loop exited cleanly");
+        tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("backup loop stopped within 2s")
+            .expect("loop exited cleanly");
 
         assert!(backups_dir.join("2026-12-18.db").exists());
         assert!(second_file.exists());

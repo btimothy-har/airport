@@ -173,12 +173,7 @@ async fn serve() -> Result<(), String> {
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
     let backup_cfg = BackupConfig::from_env();
-    let backup_task = spawn_backup_loop(
-        db_path.clone(),
-        home.clone(),
-        backup_cfg,
-        shutdown_tx.subscribe(),
-    );
+    let backup_task = spawn_backup_loop(db_path, home.clone(), backup_cfg, shutdown_tx.subscribe());
     let app = build_router(AppState {
         store,
         events_tx,
