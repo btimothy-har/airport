@@ -24,7 +24,8 @@ describeCli("airport tower release CLI specs", target => {
 			});
 		}
 
-		for (const env of [{ AIRPORT_ROLE: "controller" }, { AIRPORT_ROLE: "flight" }, { OMPCODE: "1" }]) {
+		const agentEnvs: Record<string, string>[] = [{ AIRPORT_ROLE: "controller" }, { AIRPORT_ROLE: "flight" }, { OMPCODE: "1" }];
+		for (const env of agentEnvs) {
 			const refused = await f.run(target, ["tower", "release", f.repo], { env });
 			expect(refused).toEqual({
 				code: 1,

@@ -7,7 +7,7 @@ use crate::herdr::{self, TerminalInfo};
 use crate::http::{
     ClientError, HttpClient, ServerConfig, Transport, encode_segment, parse_error_response,
 };
-use crate::places::folder_place_key;
+use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key};
 use crate::run::CommandRunner;
 use crate::tower::types::AppSpace;
 use crate::{AirportError, Clock, Env};
@@ -18,9 +18,6 @@ use std::{fs, io};
 
 /// How long an unrecorded-controller claim counts as in-flight before it may be freed as stale.
 pub const CLAIM_IN_FLIGHT_MS: i64 = 30_000;
-
-/// Shown when the running server is older than the installed airport and lacks a required capability.
-pub const SERVER_OLDER_MESSAGE: &str = "the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {
@@ -273,12 +270,13 @@ pub fn release_folder_by_hand(
         env,
         "airport tower release runs in a plain terminal, not in a controller's or flight's session",
     )?;
-    if ServerConfig::from_env(env).is_none() {
-        return Err(AirportError::new(
-            "folder claims are only used in server mode",
-        ));
-    }
-    let cfg = ServerConfig::require_from_env(env)?;
+    let cfg = ServerConfig::require_from_env(env).map_err(|err| {
+        if err.message == "server URL is not configured" {
+            AirportError::new("folder claims are only used in server mode")
+        } else {
+            err
+        }
+    })?;
     let admin = cfg.admin_client(env)?;
     let home = airport_home(env)?;
     let place_key = folder_place_key(&resolve_folder_arg(cwd, folder_arg)?);

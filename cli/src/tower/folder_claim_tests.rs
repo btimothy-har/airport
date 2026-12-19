@@ -1,5 +1,5 @@
 use super::folder_claim::{
-    CLAIM_IN_FLIGHT_MS, FolderClaimErrorKind, KnownTowerEntry, SERVER_OLDER_MESSAGE, claim_folder,
+    CLAIM_IN_FLIGHT_MS, FolderClaimErrorKind, KnownTowerEntry, claim_folder,
     ensure_folder_available, folder_held_message, is_claim_stale, list_folder_claims,
     read_live_terminals, revoke_controller_token, run_tower,
 };
@@ -7,6 +7,7 @@ use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::SystemClock;
 use crate::herdr::TerminalInfo;
 use crate::http::{BaseUrl, HttpClient, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::places::SERVER_OLDER_MESSAGE;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_env::env_of;
 use airport_protocol::{ControllerRecord, FolderClaim, Tower};
