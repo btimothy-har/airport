@@ -193,7 +193,7 @@ export async function ensureController(
 		const index = controller ? space.tabs.findIndex(tab => tab.terminals.some(entry => entry.terminal === controller.terminal)) : -1;
 		if (!tower || !controller || index < 0) {
 			const found = await findControllerTab(ctx, p, space);
-			if (tower?.controller && !restore && !found) return "kept";
+			if (tower && !restore && !found) return "kept";
 			const placeKey = tower ? serverPlaceKey(tower) : folderPlaceKey(space.folder);
 			await checkFolderAvailable(ctx, store, placeKey, space.id, claimCtx, earlier);
 			const base: Tower = tower ?? { version: 2, space: space.id, ...(await controllerFolder(ctx, space, found?.terminal)), spaceFolder: space.folder, flights: [] };

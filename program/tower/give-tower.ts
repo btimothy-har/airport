@@ -47,7 +47,7 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 					return;
 				}
 			}
-			const outcome = await ensureController(ctx, space, restore, listed, earlier, store, { spaces, known, live: getLive });
+			const outcome = await ensureController(ctx, space, restore || !existingTower?.controller, listed, earlier, store, { spaces, known, live: getLive });
 			const tower = await store.loadTower(space.id);
 			const controller = tower?.controller;
 			if (!tower || !controller) return;
