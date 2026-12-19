@@ -244,6 +244,9 @@ mod paths {
     #[utoipa::path(put, path = "/api/v1/places", request_body = PutPlaceSettingsRequest, responses((status = 200, body = PlaceSettings), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
     pub async fn put_place() {}
 
+    #[utoipa::path(patch, path = "/api/v1/places", request_body = PatchPlaceSettingsRequest, responses((status = 200, body = PlaceSettings), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
+    pub async fn patch_place() {}
+
     #[utoipa::path(delete, path = "/api/v1/places", params(("folder" = String, Query)), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn delete_place() {}
 }
@@ -289,7 +292,7 @@ impl Modify for SecurityAddon {
         paths::mark_controller_read, paths::take_up_controller, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
-        paths::list_places, paths::resolve_place, paths::put_place, paths::delete_place,
+        paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
     ),
     components(schemas(
         ErrorResponse, HealthResponse, Tower, CreateTowerRequest, TowerListResponse,
@@ -308,8 +311,9 @@ impl Modify for SecurityAddon {
         UpdateWorkspaceChannelRequest, ArchiveWorkspaceChannelResponse, MoveWorkspaceMessageRequest,
         MoveWorkspaceMessageResponse, MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
         WorkspaceUnreadResponse,
-        TicketState, CloseReason, LabelColour, LabelName, TicketLabel, LabelInUse, LabelListResponse,
-        UpdateLabelColourRequest, Ticket, TicketUpdate, TicketRef, TicketWaitRef, TicketUnderCount,
+        TicketState, TicketUpdateKind, CloseReason, LabelColour, LabelName, TicketLabel,
+        LabelInUse, LabelListResponse, UpdateLabelColourRequest, Ticket, TicketUpdate, TicketRef,
+        TicketWaitRef, TicketUnderCount,
         ListedTicket, TicketListResponse, TicketView, TicketPlace, TicketPlaceListResponse,
         CreateTicketRequest, PostTicketUpdateRequest, PostTicketUpdateResponse,
         TicketMetadataUpdateRequest, AssignTicketRequest, AssignTicketResponse,
@@ -330,7 +334,7 @@ impl Modify for SecurityAddon {
         PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
-        PlaceSettings, PutPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
+        PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
     ))
 )]
 pub struct ApiDoc;
@@ -368,7 +372,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 72);
+        assert_eq!(op_count, 73);
     }
 
     #[tokio::test]
@@ -479,6 +483,7 @@ mod tests {
             ("get", "/api/v1/places"),
             ("get", "/api/v1/places/resolve"),
             ("put", "/api/v1/places"),
+            ("patch", "/api/v1/places"),
             ("delete", "/api/v1/places"),
         ];
         let mut tested = 0;

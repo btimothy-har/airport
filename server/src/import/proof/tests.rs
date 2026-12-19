@@ -47,8 +47,8 @@ fn proof_failures_never_publish_or_leave_staging_behind() {
                 insert_ticket(tx, 1);
                 for i in 1..=6 {
                     tx.execute(
-                        "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
-                             VALUES (1, 'new', 'human', ?1, ?2)",
+                        "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
+                             VALUES (1, 'new', 'note', 'human', ?1, ?2)",
                         (format!("note {i}"), i),
                     )
                     .unwrap();
@@ -98,8 +98,8 @@ fn proof_failures_never_publish_or_leave_staging_behind() {
             |tx| {
                 tx.execute_batch("PRAGMA defer_foreign_keys = ON;").unwrap();
                 tx.execute(
-                    "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
-                         VALUES (999, 'new', 'human', 'orphan', 1)",
+                    "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
+                         VALUES (999, 'new', 'note', 'human', 'orphan', 1)",
                     [],
                 )
                 .unwrap();
@@ -132,8 +132,8 @@ fn staging_enforces_foreign_keys_immediately_and_cleans_up_on_violation() {
     let (root, target) = temp_root();
     let err = publish_verified(&target, false, |tx| {
         tx.execute(
-            "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
-                 VALUES (999, 'new', 'human', 'orphan', 1)",
+            "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
+                 VALUES (999, 'new', 'note', 'human', 'orphan', 1)",
             [],
         )
         .map(|_| String::new())
@@ -286,10 +286,10 @@ fn matching_totals_with_differing_per_ticket_details_fail_prepublication_without
             |tx| {
                 seed_staged_base(tx, &[1, 2]);
                 tx.execute_batch(
-                    "INSERT INTO ticket_updates (ticket_id, state, author, text, at) VALUES
-                           (1, 'new', 'human', 'secret-update-a', 1),
-                           (2, 'new', 'human', 'secret-update-b', 1),
-                           (2, 'new', 'human', 'secret-update-c', 2);",
+                    "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at) VALUES
+                           (1, 'new', 'filed', 'human', 'secret-update-a', 1),
+                           (2, 'new', 'filed', 'human', 'secret-update-b', 1),
+                           (2, 'new', 'note', 'human', 'secret-update-c', 2);",
                 )
                 .unwrap();
             },
@@ -427,10 +427,10 @@ fn matching_per_ticket_counts_and_pairs_publish_with_unchanged_report_output() {
         tx.execute_batch(
             "UPDATE tickets SET parent = 3 WHERE id = 4;
                  UPDATE tickets SET parent = 1 WHERE id = 2;
-                 INSERT INTO ticket_updates (ticket_id, state, author, text, at) VALUES
-                   (1, 'new', 'human', 'u1', 1),
-                   (1, 'new', 'human', 'u2', 2),
-                   (2, 'new', 'human', 'u3', 1);
+                 INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at) VALUES
+                   (1, 'new', 'filed', 'human', 'u1', 1),
+                   (1, 'new', 'note', 'human', 'u2', 2),
+                   (2, 'new', 'filed', 'human', 'u3', 1);
                  INSERT INTO labels (name, colour) VALUES ('alpha', 'red'), ('beta', 'blue');
                  INSERT INTO ticket_labels (ticket_id, label) VALUES
                    (1, 'beta'), (2, 'beta'), (1, 'alpha');
@@ -543,8 +543,8 @@ fn expected_and_verify_list_open_tickets_with_pending_handover_by_legacy_write_o
         for (ticket_id, count) in [(1, 2), (2, 2), (3, 2), (4, 1), (5, 1), (6, 2)] {
             for i in 1..=count {
                 tx.execute(
-                    "INSERT INTO ticket_updates (ticket_id, state, author, text, at)
-                         VALUES (?1, 'new', 'human', 'u', ?2)",
+                    "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
+                         VALUES (?1, 'new', 'note', 'human', 'u', ?2)",
                     (ticket_id, i),
                 )
                 .unwrap();

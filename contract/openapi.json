@@ -995,6 +995,54 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "patch_place",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPlaceSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/places/resolve": {
@@ -4337,12 +4385,6 @@
               "null"
             ]
           },
-          "sent_back": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "terminal_key": {
             "type": "string"
           },
@@ -4359,6 +4401,7 @@
         "type": "object",
         "required": [
           "recorded",
+          "sent_back",
           "ticket"
         ],
         "properties": {
@@ -4380,6 +4423,9 @@
             ]
           },
           "recorded": {
+            "type": "boolean"
+          },
+          "sent_back": {
             "type": "boolean"
           },
           "ticket": {
@@ -5203,9 +5249,16 @@
         "type": "object",
         "required": [
           "status",
-          "commit"
+          "commit",
+          "api_version"
         ],
         "properties": {
+          "api_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonic HTTP API version, incremented when callers need a new server capability.",
+            "minimum": 0
+          },
           "commit": {
             "type": "string",
             "description": "The commit the server was compiled from, or `unknown` when the build did not say."
@@ -5302,16 +5355,6 @@
               "type": "integer",
               "format": "int64"
             }
-          },
-          "previous_state": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TicketState"
-              }
-            ]
           },
           "ticket": {
             "$ref": "#/components/schemas/Ticket"
@@ -5676,6 +5719,50 @@
           },
           "kind": {
             "$ref": "#/components/schemas/PlanStepKind"
+          }
+        }
+      },
+      "PatchPlaceSettingsRequest": {
+        "type": "object",
+        "required": [
+          "folder"
+        ],
+        "properties": {
+          "clear_setup_command": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clear_worktree_folder": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "extra_paths": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "folder": {
+            "type": "string"
+          },
+          "setup_command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -7447,6 +7534,7 @@
           "id",
           "ticket_id",
           "state",
+          "kind",
           "author",
           "text",
           "at"
@@ -7479,6 +7567,9 @@
             "type": "integer",
             "format": "int64"
           },
+          "kind": {
+            "$ref": "#/components/schemas/TicketUpdateKind"
+          },
           "pull": {
             "type": [
               "string",
@@ -7498,6 +7589,25 @@
             "format": "int64"
           }
         }
+      },
+      "TicketUpdateKind": {
+        "type": "string",
+        "description": "Explicit lifecycle event kind recorded on each `ticket_updates` row:\n`filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),\n`rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),\n`takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),\n`release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`\n(automatic `release-all` when a session ends or an earlier tower's workspace is gone),\n`return` (`done -> ready`), and `close` (`-> closed`).",
+        "enum": [
+          "filed",
+          "note",
+          "promote",
+          "rerank",
+          "claim",
+          "takeover",
+          "block",
+          "done",
+          "release",
+          "release_session_end",
+          "release_workspace_gone",
+          "return",
+          "close"
+        ]
       },
       "TicketUpdatedEventData": {
         "type": "object",
