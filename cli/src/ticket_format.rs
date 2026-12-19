@@ -241,53 +241,10 @@ pub fn first_line(text: &str) -> &str {
     .map_or(text, |i| &text[..i])
 }
 
-/// Normalizes an `https:` URL to WHATWG `href` form (lowercased scheme/ASCII host, default `:443`
-/// stripped, empty path normalized to `/`), returning `None` for non-`https:` or malformed values.
+/// Normalizes an `https:` URL to WHATWG `URL.href` form, or `None` for non-`https:` / invalid values.
 pub fn https_url(value: Option<&str>) -> Option<String> {
-    let trimmed = value?.trim_matches(|c: char| c <= ' ');
-    let (scheme, after) = trimmed.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("https") {
-        return None;
-    }
-    let (authority, tail) = after.split_at(after.find(['/', '?', '#']).unwrap_or(after.len()));
-    let (userinfo, hostport) = match authority.rfind('@') {
-        Some(at) => (&authority[..=at], &authority[at + 1..]),
-        None => ("", authority),
-    };
-    let (host, port) = if hostport.starts_with('[') {
-        let close = hostport.find(']')?;
-        let rest = &hostport[close + 1..];
-        let p = if rest.is_empty() {
-            None
-        } else {
-            Some(rest.strip_prefix(':')?)
-        };
-        (&hostport[..=close], p)
-    } else if let Some(c) = hostport.rfind(':') {
-        (&hostport[..c], Some(&hostport[c + 1..]))
-    } else {
-        (hostport, None)
-    };
-    let bad = |b: u8| b <= b' ' || matches!(b, b'<' | b'>' | b'"' | b'\\' | b'^' | b'`' | b'{');
-    if host.is_empty() || host.bytes().any(bad) {
-        return None;
-    }
-    let port_str = match port {
-        None | Some("") => String::new(),
-        Some(p) => match p.parse::<u16>().ok()? {
-            443 => String::new(),
-            n => format!(":{n}"),
-        },
-    };
-    let slash = if tail.is_empty() || tail.starts_with(['?', '#']) {
-        "/"
-    } else {
-        ""
-    };
-    Some(format!(
-        "https://{userinfo}{}{port_str}{slash}{tail}",
-        host.to_ascii_lowercase()
-    ))
+    let parsed = url::Url::parse(value?).ok()?;
+    (parsed.scheme() == "https").then(|| parsed.into())
 }
 
 pub fn pull_text(pull: &str) -> String {
@@ -699,27 +656,37 @@ mod tests {
     fn scrub_links_names_waits_and_time_format_match_contract() {
         assert_eq!(scrub("a\tb\x1bc\u{202e}d"), "a b\u{fffd}c\u{fffd}d");
         assert_eq!(clean("x\ty\nz\x07"), "x y\nz\u{fffd}");
-        assert_eq!(first_line("one\u{2028}two"), "one");
-        let pr = "HTTPS://GITHUB.COM/o/r/pull/40";
-        assert_eq!(
-            https_url(Some(pr)).as_deref(),
-            Some("https://github.com/o/r/pull/40")
-        );
-        let root = "https://example.com:443";
-        assert_eq!(
-            https_url(Some(root)).as_deref(),
-            Some("https://example.com/")
-        );
-        for bad in [
-            "http://x/pull/1",
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "https:",
-            "text",
+        for sep in [
+            "\r\n", "\n", "\r", "\u{000b}", "\u{000c}", "\u{0085}", "\u{2028}", "\u{2029}",
         ] {
-            assert_eq!(https_url(Some(bad)), None, "bad={bad}");
+            assert_eq!(first_line(&format!("one{sep}two")), "one", "sep={sep:?}");
+        }
+        for (raw, want) in [
+            (
+                "HTTPS://GITHUB.COM/o/r/pull/40",
+                Some("https://github.com/o/r/pull/40"),
+            ),
+            ("https://example.com:443", Some("https://example.com/")),
+            (
+                "https:example.com/pull/1",
+                Some("https://example.com/pull/1"),
+            ),
+            ("https://ex.com/a b", Some("https://ex.com/a%20b")),
+            ("https://ex.com/a\\b", Some("https://ex.com/a/b")),
+            (
+                "https://bücher.de/pull/1",
+                Some("https://xn--bcher-kva.de/pull/1"),
+            ),
+            ("http://x/pull/1", None),
+            ("javascript:alert(1)", None),
+            ("file:///etc/passwd", None),
+            ("https:", None),
+            ("text", None),
+        ] {
+            assert_eq!(https_url(Some(raw)).as_deref(), want, "raw={raw}");
         }
         assert_eq!(pull_text("https://github.com/o/r/pull/40"), "#40");
+        assert_eq!(pull_text("https:example.com/pull/1"), "#1");
         assert_eq!(
             pull_text("https://github.com/o/r/pull/40/files"),
             "pull request"
@@ -742,7 +709,18 @@ mod tests {
         assert_eq!(ago(0, 300_000), "5m");
         assert_eq!(ago(0, 10_800_000), "3h");
         assert_eq!(ago(0, 30 * 86_400_000), "30d");
-        assert_eq!(stamp(0).len(), 16);
+        let old_ms = 1_730_635_200_000_i64; // 2024-11-03 12:00 UTC (Nov 3 in UTC-11..UTC+11)
+        assert_eq!(ago(old_ms, old_ms + 31 * 86_400_000), "Nov 3");
+        let tm = local_tm(old_ms);
+        let want_stamp = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min
+        );
+        assert_eq!(stamp(old_ms), want_stamp);
     }
 
     #[test]
