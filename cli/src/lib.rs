@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod guards;
 pub mod http;
+pub mod ticket_format;
 pub mod version;
 
 use std::io::{self, Write};
