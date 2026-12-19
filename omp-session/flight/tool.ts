@@ -1,6 +1,6 @@
 /** The pilot's `flightplan` tool: each op checks the pilot's input, asks the outside world what it must, makes one change through the store and words the reply from the plan it returns. */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { type Act, current, declinedFindings, duration, holdText, nextText, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
+import { type Act, current, declinedSection, duration, holdText, nextText, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
 import { CHECKER, dispatchCall, listsAgent } from "./checker.ts";
 import { planBase, resolveCommits } from "./commits.ts";
 import type { AsyncPlans } from "./index.ts";
@@ -164,9 +164,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 							const step = stepIn(plan, id);
 							if (step.state === "checking") return checkingReply(step);
 							if (plan.state === "complete") {
-								const declined = declinedFindings(plan);
-								const declinedSection = declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
-								return textOut(`${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.${declinedSection}`);
+								return textOut(`${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.${declinedSection(plan)}`);
 							}
 							return textOut(`${stepLabel(step)} completed. Next: ${nextText(plan)}`);
 						});

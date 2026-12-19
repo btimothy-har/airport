@@ -225,7 +225,9 @@ test("a later review yielding fail with only P2/P3 findings completes the step a
 	await w.dispatch("Check build#2");
 	await w.yieldVerdict({ step: "build#2", verdict: "fail", findings: [{ priority: "P3", title: "minor nit", evidence: "parser.ts:2" }] });
 	expect(w.current().steps[0].state).toBe("completed");
-	expect(w.prompts).toEqual(["The checker passed build. Next: start review."]);
+	expect(w.prompts).toEqual([
+		"The checker passed build.\nNon-blocking findings recorded (not blocking a later review):\nF1 P3 minor nit — parser.ts:2\nNext: start review.",
+	]);
 });
 
 test("a verdict that comes after the plan was ended is dropped with a notice and changes nothing", async () => {

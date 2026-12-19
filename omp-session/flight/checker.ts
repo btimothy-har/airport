@@ -7,7 +7,7 @@
  */
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 import { scrub } from "../../core/format/text.ts";
-import { type Check, declinedFindings, type Finding, holdText, isOpen, type LogWhat, nextText, type Plan, PRIORITIES, type Priority, type Step, stepName } from "../../core/store/plans.ts";
+import { type Check, declinedSection, type Finding, holdText, isOpen, type LogWhat, nextText, type Plan, PRIORITIES, type Priority, type Step, stepName } from "../../core/store/plans.ts";
 import { changedLines, commitLines, missingCommits } from "./commits.ts";
 import type { AsyncPlans } from "./index.ts";
 import { type KindDef, kindDef, type KindName, renderBrief, renderPrompt } from "./kinds.ts";
@@ -207,12 +207,14 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const name = stepName(step.kind, id);
 		if (step.state === "completed") {
 			const passed = `The checker passed ${name}.${corrections.length === 0 ? "" : ` Its corrections are recorded with the step: ${corrections.join("; ")}.`}`;
+			const nonBlocking =
+				verdict === "fail" && findings.length > 0
+					? `\nNon-blocking findings recorded (not blocking a later review):\n${findings.map((f, i) => `F${i + 1} ${f.priority} ${f.title} — ${f.evidence}`).join("\n")}\n`
+					: " ";
 			if (after.state === "complete") {
-				const declined = declinedFindings(after);
-				const declinedSection = declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
-				return deps.prompt(`${passed} Flight plan ${after.id} is complete. Report it as your assignment says.${declinedSection}`);
+				return deps.prompt(`${passed}${nonBlocking}Flight plan ${after.id} is complete. Report it as your assignment says.${declinedSection(after)}`);
 			}
-			return deps.prompt(`${passed} Next: ${nextText(after)}.`);
+			return deps.prompt(`${passed}${nonBlocking}Next: ${nextText(after)}.`);
 		}
 		const failures = findings.map((f, i) => `F${i + 1} ${f.priority} ${f.title} — ${f.evidence}`).join("\n");
 		const countLabel = step.fails > 0 ? `failed check ${step.fails}` : `check ${n}; does not count toward hold`;

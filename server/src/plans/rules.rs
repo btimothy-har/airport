@@ -578,7 +578,7 @@ pub fn apply_act(
                     let expected = fail_check.findings.len();
                     if answers.len() != expected {
                         return Err(StoreError::BadRequest(format!(
-                            "end needs {expected} answers for the findings of check {} (got {})",
+                            "end needs {expected} answers for the findings of check {} (got {}); pass answers: [{{disposition: \"fixed\" | \"declined\", reason?}}] in order (declined needs a reason)",
                             fail_check.n,
                             answers.len()
                         )));

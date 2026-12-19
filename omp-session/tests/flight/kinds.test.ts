@@ -56,7 +56,7 @@ test("renderPrompt fills each placeholder, the agents and the skill from their o
 });
 
 const LATER_RULE =
-	"This is a later review of this step. This rule overrides any test, fix-guard, or smallest-change bullets in the check text above: look only at behaviour and whether the earlier findings marked fixed really are fixed. Raise no new point on tests or tidiness, and do not re-raise any finding the pilot declined. Report any fault in behaviour or any earlier finding marked fixed that was not actually fixed as P0 or P1; fail only on those.";
+	"This is a later review of this step. This rule overrides any test, fix-guard, or smallest-change bullets in the check text above: look only at new faults in behaviour and whether earlier findings marked fixed (or tagged no answer) really are fixed. Raise no new point on tests or tidiness, and do not re-raise any finding the pilot declined, even when it concerns behaviour (its decline goes to the controller in the done report). Report any new behaviour fault, any earlier finding marked fixed (or tagged no answer) that was not actually fixed, or any check that could not be run as P0 or P1; fail only on those.";
 
 function facts(over: Partial<BriefFacts> = {}): BriefFacts {
 	return {
@@ -91,7 +91,10 @@ describe("renderBrief", () => {
 					},
 					{
 						n: 2,
-						findings: [{ priority: "P1", title: "edge", evidence: "b:3", answer: { disposition: "fixed", reason: "added guard" } }],
+						findings: [
+							{ priority: "P1", title: "edge", evidence: "b:3", answer: { disposition: "fixed", reason: "added guard" } },
+							{ priority: "P2", title: "legacy", evidence: "c:4" },
+						],
 					},
 				],
 			}),
@@ -113,6 +116,7 @@ describe("renderBrief", () => {
 				"F2 P2 style — a:2 [declined: out of scope next line]",
 				"Check #2:",
 				"F1 P1 edge — b:3 [fixed: added guard]",
+				"F2 P2 legacy — c:4 [no answer]",
 				"Done.",
 			]),
 		);

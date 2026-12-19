@@ -1109,7 +1109,7 @@ describe("flight plans HTTP API", () => {
 					act: { op: "end", id: "build", result: "r2", commits: ["c2"], answers: bad as never },
 				});
 				expect(res.status).toBe(400);
-				expect(((await res.json()) as ErrorResponse).message).toBe(`end needs 2 answers for the findings of check 1 (got ${bad.length})`);
+				expect(((await res.json()) as ErrorResponse).message).toBe(`end needs 2 answers for the findings of check 1 (got ${bad.length}); pass answers: [{disposition: "fixed" | "declined", reason?}] in order (declined needs a reason)`);
 			}
 
 			// Declined without non-blank reason -> 400; over-length reason -> 400.
@@ -1231,6 +1231,34 @@ describe("flight plans HTTP API", () => {
 			expect(firstVerdict.steps[0]!.state).toBe("open");
 			expect(firstVerdict.steps[0]!.fails).toBe(0);
 			expect(firstVerdict.steps[0]!.checks[1]!.verdict).toBe("fail");
+		});
+
+		test("answers on a first open check while checking are refused with 400", async () => {
+			const { url, pilot1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "start", id: "design" } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "r1" } });
+			const res = await postAct(url, pilot1, plan.id, {
+				by: "pilot",
+				act: { op: "end", id: "design", result: "r1b", answers: [{ disposition: "fixed" }] },
+			});
+			expect(res.status).toBe(400);
+			expect(((await res.json()) as ErrorResponse).message).toBe("answers are only given after a failed check with findings");
+		});
+
+		test("after a continue, a later P2/P3-only fail completes the step as pass", async () => {
+			const { url, pilot1, ctrl1 } = await setupWorld();
+			const plan = await filePlan(url, pilot1);
+			await driveToFailedHold(url, pilot1, plan.id);
+			await actOk(url, ctrl1, plan.id, { by: "controller", act: { op: "answer", action: "continue", words: "one more", holds: 1 } });
+			await actOk(url, pilot1, plan.id, { by: "pilot", act: { op: "end", id: "design", result: "try 3", answers: [{ disposition: "fixed" }] } });
+			const after = await actOk(url, pilot1, plan.id, {
+				by: "checker",
+				act: { op: "verdict", id: "design", n: 3, verdict: "fail", explanation: "style nit", findings: [{ priority: "P2", title: "nit", evidence: "a:1" }], checker: "c3" },
+			});
+			expect(after.state).toBe("active");
+			expect(after.steps[0]!.state).toBe("completed");
+			expect(after.steps[0]!.checks[2]!.verdict).toBe("pass");
 		});
 	});
 

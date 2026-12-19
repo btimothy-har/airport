@@ -322,7 +322,7 @@ describe("finding answers and later-review rules", () => {
 		expect(p1.steps[0].fails).toBe(0);
 		expect(p1.steps[0].checks[0].findings[0].answer).toBeUndefined();
 
-		expect(apply(p1, end("build", "r2", ["c2"]), "pilot", AT)).toEqual({ why: "end needs 2 answers for the findings of check 1 (got 0)" });
+		expect(apply(p1, end("build", "r2", ["c2"]), "pilot", AT)).toEqual({ why: 'end needs 2 answers for the findings of check 1 (got 0); pass answers: [{disposition: "fixed" | "declined", reason?}] in order (declined needs a reason)' });
 		expect(apply(p1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "declined", reason: "   " }, { disposition: "fixed" }] }, "pilot", AT)).toEqual({ why: "declined finding 1 needs a reason" });
 		expect(apply(p1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "x".repeat(4001) }] }, "pilot", AT)).toEqual({ why: "reason is 4001 characters; keep it to 4000 or fewer" });
 
@@ -404,5 +404,17 @@ describe("finding answers and later-review rules", () => {
 			),
 		);
 		expect(declinedFindings(p2)).toEqual(["- build#1 P1 edge crash — handled upstream", "- build#1 P3 nit — out of scope"]);
+	});
+
+	test("answers on a first open check while checking are refused, and a later fail with no findings holds", () => {
+		expect(apply(buildChecking(), { do: "end", id: "build", result: "r1b", commits: ["c1b"], answers: [{ disposition: "fixed" }] }, "pilot", AT)).toEqual({
+			why: "answers are only given after a failed check with findings",
+		});
+		const f1 = ok(apply(buildChecking(), verdict("build", 1, "fail", { explanation: "bug", findings: [FINDING] }), "checker", AT));
+		const e2 = ok(apply(f1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "fixed" }] }, "pilot", AT));
+		const held = ok(apply(e2, verdict("build", 2, "fail", { explanation: "no findings", findings: [] }), "checker", AT));
+		expect(held.state).toBe("held");
+		expect(held.steps[0].fails).toBe(2);
+		expect(held.hold).toEqual({ reason: "failed", step: "build", text: "failed checks included a failing command, a P0/P1 finding, or no findings", since: AT });
 	});
 });

@@ -214,7 +214,7 @@ function transition(plan: Plan, act: Act, by: Who, at: number): string | undefin
 			} else {
 				const alreadyAnswered = failed.findings.every(f => f.answer !== undefined);
 				if (!(wasChecking && alreadyAnswered && answers.length === 0)) {
-					if (answers.length !== failed.findings.length) return `end needs ${failed.findings.length} answers for the findings of check ${failed.n} (got ${answers.length})`;
+					if (answers.length !== failed.findings.length) return `end needs ${failed.findings.length} answers for the findings of check ${failed.n} (got ${answers.length}); pass answers: [{disposition: "fixed" | "declined", reason?}] in order (declined needs a reason)`;
 					for (let i = 0; i < answers.length; i++) {
 						const ans = answers[i];
 						const trimmed = ans.reason?.trim() ?? "";
@@ -443,4 +443,10 @@ export function declinedFindings(plan: Plan): string[] {
 				.map(f => `- ${step.id}#${check.n} ${f.priority} ${f.title} — ${f.answer!.reason ?? ""}`),
 		),
 	);
+}
+
+/** The `\nDeclined findings ...` block appended to completion notices when the plan has declined findings, else `""`. */
+export function declinedSection(plan: Plan): string {
+	const declined = declinedFindings(plan);
+	return declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
 }
