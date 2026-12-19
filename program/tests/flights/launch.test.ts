@@ -626,6 +626,11 @@ describe("nested-folder launch cwd and worktree-root alignment", () => {
 				const recorded = addFlight(f, "rec", { copy: { path: f.linked, branch: "wt/rec", base: "refs/heads/main", subfolder: "areas/team-b" } });
 				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, recorded, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
 				expect(f.world.runs().at(-1)!.cwd).toBe(linkedB);
+				const notADir = path.join(f.linked, "areas", "not-a-dir");
+				fs.writeFileSync(notADir, "file\n");
+				const fileSub = addFlight(f, "filesub", { copy: { kind: "full", path: f.linked, branch: "wt/filesub", base: "refs/heads/main", subfolder: "areas/not-a-dir" } });
+				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, fileSub, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
+				expect(f.world.runs().at(-1)!.cwd).toBe(f.linked);
 			} finally {
 				local.dispose();
 			}

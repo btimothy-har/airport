@@ -109,10 +109,11 @@ export async function launchFlight(
 	const serverArgs = serverEnv ? [serverEnv[urlVar], serverEnv[TOKEN_FILE_ENV]] : [];
 	// `$$` is omp's pid only because this shell `exec`s omp: a launch that keeps the shell, or a launcher that spawns the real omp, makes every session of it do nothing (AIRPORT_PID in docs/refs/how-the-halves-meet.md).
 	const line = `${choose}${serverPrefix}AIRPORT_ROLE=flight AIRPORT_PID=$$ AIRPORT_HOME="$4" AIRPORT_SPACE="$5" AIRPORT_FLIGHT="$2" AIRPORT_REPO="$7" AIRPORT_REPO_LABEL="$8" AIRPORT_MAIN="$9" AIRPORT_FLIGHT_TITLE="\${11}" exec omp${launch.restart === "continued" ? " --continue" : ""}${pick ? ' "$effort_flag"' : ""} --config "$3" --system-prompt-template "\${10}" --extension "$6" --extension "\${6%/*/*}/flight/index.ts" --plugin-dir "\${6%/*/*/*}/prompts" "$1"`;
+	const recordedSub = launch.worktree && flight.copy.subfolder ? path.join(launch.worktree, flight.copy.subfolder) : undefined;
 	const cwd = store.mode === "server" && launch.worktree
-		? flight.copy.subfolder
-			? fs.existsSync(path.join(launch.worktree, flight.copy.subfolder))
-				? path.join(launch.worktree, flight.copy.subfolder)
+		? recordedSub
+			? fs.existsSync(recordedSub) && fs.statSync(recordedSub).isDirectory()
+				? recordedSub
 				: launch.worktree
 			: flight.copy.kind !== undefined || launch.restart === "continued"
 				? launch.worktree
