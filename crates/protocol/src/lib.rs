@@ -262,6 +262,29 @@ pub struct TicketPlaceListResponse {
     pub places: Vec<TicketPlace>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScratchpadEntry {
+    pub id: i64,
+    pub tower_id: String,
+    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 1000))]
+    pub text: String,
+    pub at: i64,
+    pub standing_rule: bool,
+    pub struck_at: Option<i64>,
+    #[cfg_attr(feature = "openapi", schema(max_length = 200))]
+    pub reason: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(max_length = 3000))]
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScratchpadListResponse {
+    pub entries: Vec<ScratchpadEntry>,
+    pub more: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
