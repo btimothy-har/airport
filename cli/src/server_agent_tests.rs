@@ -295,3 +295,129 @@ fn status_health_probe_down_off_and_restart_check_exact_args() {
         "Server agent off: custom.label."
     );
 }
+
+#[test]
+fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
+    let b = Box_::new("on-ok");
+    let srv = b.root.join("srv&<home>");
+    let plist = b.root.join("agents/com.ex.a.plist");
+    let mut env = b.env(
+        "com.ex.a",
+        &[
+            ("AIRPORT_BIND", "127.0.0.1:7421"),
+            (SERVER_RESTART_INTERVAL_ENV, " 3600 "),
+        ],
+    );
+    env.insert(SERVER_HOME_ENV.into(), srv.display().to_string());
+
+    let (res, calls) = b.run(Act::On, &env, |_, a| match a[0] {
+        "print" => out(113, "", ""),
+        "status" => out(1, "", "not running\n"),
+        _ => out(0, "", ""),
+    });
+    assert_eq!(
+        res.unwrap(),
+        format!("Server agent on: com.ex.a ({}).", plist.display())
+    );
+    assert_eq!(calls[0].1, vec!["print", "gui/501/com.ex.a"]);
+    assert_eq!(
+        calls[1].2,
+        vec![(SERVER_HOME_ENV.into(), srv.display().to_string())]
+    );
+    assert_eq!(
+        calls[2].1,
+        vec!["bootstrap", "gui/501", &plist.display().to_string()]
+    );
+    let xml = fs::read_to_string(&plist).unwrap();
+    let escaped = format!("{}/srv&amp;&lt;home&gt;", b.root.display());
+    let bin = b
+        .root
+        .join("airport/bin/airport-server")
+        .display()
+        .to_string();
+    assert_eq!(
+        xml,
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n<dict>\n\
+             \t<key>Label</key>\n\t<string>com.ex.a</string>\n\
+             \t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{bin}</string>\n\t\t<string>serve</string>\n\t</array>\n\
+             \t<key>EnvironmentVariables</key>\n\t<dict>\n\
+             \t\t<key>AIRPORT_BIND</key>\n\t\t<string>127.0.0.1:7421</string>\n\
+             \t\t<key>AIRPORT_RESTART_INTERVAL_SECS</key>\n\t\t<string>3600</string>\n\
+             \t\t<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>{escaped}</string>\n\
+             \t\t<key>AIRPORT_SERVER_MANAGED</key>\n\t\t<string>1</string>\n\t</dict>\n\
+             \t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n\
+             \t<key>StandardOutPath</key>\n\t<string>{escaped}/server.log</string>\n\
+             \t<key>StandardErrorPath</key>\n\t<string>{escaped}/server.log</string>\n\
+             </dict>\n</plist>\n"
+        )
+    );
+
+    for (raw, want) in [
+        (" 0 ", Some("0")),
+        ("18446744073709551615", Some("18446744073709551615")),
+        ("   ", None),
+    ] {
+        let seq = std::sync::Mutex::new(vec![0, 0, 113].into_iter());
+        let e = b.env("com.ex.a", &[(SERVER_RESTART_INTERVAL_ENV, raw)]);
+        let (_, reload_calls) = b.run(Act::On, &e, move |_, a| {
+            if a[0] == "print" {
+                out(seq.lock().unwrap().next().unwrap_or(113), "", "")
+            } else {
+                out(0, "", "")
+            }
+        });
+        assert_eq!(reload_calls[1].1, vec!["bootout", "gui/501/com.ex.a"]);
+        let text = fs::read_to_string(&plist).unwrap();
+        match want {
+            Some(v) => assert!(text.contains(&format!(
+                "<key>{SERVER_RESTART_INTERVAL_ENV}</key>\n\t\t<string>{v}</string>"
+            ))),
+            None => assert!(!text.contains(SERVER_RESTART_INTERVAL_ENV)),
+        }
+    }
+}
+
+#[test]
+fn on_refuses_bad_intervals_external_server_bootout_timeout_and_bootstrap_failure() {
+    let b = Box_::new("on-err");
+    for bad in ["-1", "abc", "1.5", "+5", "18446744073709551616"] {
+        let env = b.env("com.ex.a", &[(SERVER_RESTART_INTERVAL_ENV, bad)]);
+        assert!(
+            b.err(Act::On, &env, |_, _| panic!("ran"))
+                .contains(&format!("invalid {SERVER_RESTART_INTERVAL_ENV} {bad}"))
+        );
+    }
+    let env = b.env("com.ex.a", &[]);
+    let agents = b.root.join("agents");
+    let plist = agents.join("com.ex.a.plist");
+    let ext = b.err(Act::On, &env, |_, a| {
+        if a[0] == "print" {
+            out(113, "", "")
+        } else {
+            out(0, "http://127.0.0.1:7420\n", "")
+        }
+    });
+    assert!(ext.contains("outside launchd: stop it first") && !agents.exists());
+
+    let stuck = b.err(Act::On, &env, |_, a| {
+        if a[0] == "bootout" {
+            out(1, "", "busy")
+        } else {
+            out(0, "", "")
+        }
+    });
+    assert!(
+        stuck.contains("did not unload after bootout (busy)")
+            && *b.clock.0.borrow() == BOOTOUT_WAIT_ATTEMPTS
+    );
+
+    let fail = b.err(Act::On, &env, |_, a| match a[0] {
+        "print" | "status" => out(1, "", ""),
+        "bootstrap" => out(5, "", "bootstrap refused"),
+        _ => out(0, "", ""),
+    });
+    assert!(fail.contains("launchctl bootstrap failed (bootstrap refused)") && plist.exists());
+}
