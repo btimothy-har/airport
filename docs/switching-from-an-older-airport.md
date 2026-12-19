@@ -76,7 +76,7 @@ bin/airport-migration-copy "$LEGACY_HOME" "$COPY"
 
 Import **before** starting `airport-server` (keep both the server and `airport server-agent` off until `migrate` exits): with no `--to`, `airport-server migrate --from "$COPY"` writes directly to `<server home>/airport.db`, where `<server home>` is resolved the same way `serve` resolves it (`AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `~/.local/state/airport-server`).
 
-Make sure `AIRPORT_SERVER_DB_PATH` is unset before importing and starting the server: `migrate` without `--to` ignores it, and leaving it set would point a later `serve` at a different file. If you use a non-default server home, export `AIRPORT_SERVER_HOME` now (and keep it set for `make airport SERVER=1`, `serve`, `status`, and `airport server-agent`). Then build the release server binary and run `migrate`:
+Make sure `AIRPORT_SERVER_DB_PATH` is unset before importing and starting the server: `migrate` without `--to` ignores it, and leaving it set would point a later `serve` at a different file. If you use a non-default server home, export `AIRPORT_SERVER_HOME` now (and keep it set for `make airport SERVER=1`, `serve`, `status`, `backup`, and `airport server-agent`). Then build the release server binary and run `migrate`:
 
 ```sh
 unset AIRPORT_SERVER_DB_PATH
@@ -314,6 +314,40 @@ grep '^export ' ~/.config/herdr-app/airport/airport
 Because step 3 gave the new airport a separate `AIRPORT_HOME`, every record in `$LEGACY_HOME` is unchanged from before the switch (only SQLite's rebuildable `-shm` index files may have been touched by the read-only steps 1 and 2).
 
 7. End every running controller's `omp`, open each workspace's tower again in the older program (never `/restart` across a mode change), and close and reopen any open ticket board tab.
+
+## Restoring from a backup
+
+The server checks hourly while awake and keeps automatic daily UTC-dated copies of `airport.db` (`YYYY-MM-DD.db`, mode 0600) in `<server home>/backups/` (mode 0700), retaining the newest seven daily copies by default. For a hand-started `airport-server serve`, set `AIRPORT_BACKUP_KEEP` (default `7`) to change how many copies are kept, or `0` to turn automatic backups off (the macOS login agent always uses the default). A failed daily backup logs one `airport-server backup: <reason>` line to stderr (`<server home>/server.log` under the login agent) without stopping the server. For an on-demand copy, whether or not the server is running (the destination must be a new path on a filesystem that supports hard links; if the source database has an unmerged WAL left after a crash, `backup` merges that WAL into the source with no data lost):
+
+```sh
+~/.config/herdr-app/airport/bin/airport-server backup /path/to/new-copy.db
+```
+
+Restoring returns every ticket, flight, and token to the backup's state: end and restart any sessions started after the backup, and revoke again (`DELETE /api/v1/tokens/{id}`) any token revoked or one-time link used after the backup was taken. If you run with `AIRPORT_SERVER_DB_PATH` set, replace that file and its `-wal`/`-shm` sidecars instead of `<server home>/airport.db` (and keep `AIRPORT_SERVER_DB_PATH` set when running `backup`).
+
+1. Stop the server (`~/.config/herdr-app/airport/airport server-agent off` if managed by launchd, or `Ctrl-C`/`SIGTERM` if started by hand), then confirm no server is running:
+
+```sh
+~/.config/herdr-app/airport/bin/airport-server status
+```
+
+**Expected:** Prints `airport-server status: not running` and exits `1`.
+
+2. Move `<server home>/airport.db` and any `airport.db-wal` and `airport.db-shm` sidecars aside:
+
+```sh
+mv ~/.local/state/airport-server/airport.db ~/.local/state/airport-server/airport.db.old
+rm -f ~/.local/state/airport-server/airport.db-wal ~/.local/state/airport-server/airport.db-shm
+```
+
+3. Copy the chosen backup into place with mode 0600:
+
+```sh
+cp ~/.local/state/airport-server/backups/YYYY-MM-DD.db ~/.local/state/airport-server/airport.db
+chmod 600 ~/.local/state/airport-server/airport.db
+```
+
+4. Start the server again (`~/.config/herdr-app/airport/airport server-agent on` or `~/.config/herdr-app/airport/bin/airport-server serve`).
 
 ## Known limits and do-not list
 
