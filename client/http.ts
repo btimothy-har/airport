@@ -14,7 +14,7 @@ export type TokenRole = components["schemas"]["TokenRole"];
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export interface ClientOptions {
-	/** Server base URL (e.g. "http://127.0.0.1:7420") or a resolver called per request/reconnect. */
+	/** Server base URL (e.g. "http://127.0.0.1:7420") or a resolver called on every attempt (each retry and each event-stream reconnect). */
 	baseUrl: string | (() => string);
 	/** Explicit bearer token; takes precedence over `tokenFile` when both are supplied. */
 	token?: string;
@@ -22,6 +22,43 @@ export interface ClientOptions {
 	tokenFile?: string;
 	/** Optional fetch override (defaults to `globalThis.fetch`). */
 	fetch?: FetchLike;
+}
+
+/** Retry budget for pre-connect failures across a 1–2 s server restart; fits under the 5 s delivery TTL (each attempt keeps its own fetch timeout). */
+export const CONNECT_RETRY_WINDOW_MS = 3_000;
+
+const INITIAL_RETRY_DELAY_MS = 50;
+const MAX_RETRY_DELAY_MS = 250;
+
+/** Pre-connect codes only (`ENOENT` comes from `readUrlFile`); post-connect errors must not retry non-idempotent POSTs. */
+const RETRYABLE_CONNECT_CODES = new Set(["ECONNREFUSED", "ConnectionRefused", "ENOENT"]);
+
+function isPreConnectFailure(error: unknown): boolean {
+	if (!(error instanceof ClientError) || error.code !== "network_error") return false;
+	const seen = new Set<unknown>();
+	let cur: unknown = error.cause;
+	while (cur && typeof cur === "object" && !seen.has(cur)) {
+		seen.add(cur);
+		if ("code" in cur && typeof cur.code === "string" && RETRYABLE_CONNECT_CODES.has(cur.code)) {
+			return true;
+		}
+		cur = "cause" in cur ? cur.cause : undefined;
+	}
+	return false;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	const { promise, resolve, reject } = Promise.withResolvers<void>();
+	const onAbort = () => {
+		clearTimeout(timer);
+		reject(signal!.reason);
+	};
+	const timer = setTimeout(() => {
+		signal?.removeEventListener("abort", onAbort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", onAbort, { once: true });
+	return promise;
 }
 
 export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
@@ -137,7 +174,7 @@ export class HttpClient {
 		}
 	}
 
-	/** Sends an authenticated HTTP request and returns the raw Response, wrapping transport failures as `ClientError("network_error")`. */
+	/** Sends a single authenticated HTTP attempt with no retry (used directly by `openEventStream`, which owns its reconnect loop). */
 	async send(opts: RequestOptions): Promise<Response> {
 		const url = `${this.resolveBaseUrl()}${opts.path}${buildQuery(opts.query)}`;
 		const headers: Record<string, string> = { ...opts.headers };
@@ -163,8 +200,27 @@ export class HttpClient {
 		}
 	}
 
+	private async sendWithRetry(opts: RequestOptions): Promise<Response> {
+		const deadline = performance.now() + CONNECT_RETRY_WINDOW_MS;
+		let delayMs = INITIAL_RETRY_DELAY_MS;
+		while (true) {
+			if (opts.signal?.aborted) throw opts.signal.reason;
+			try {
+				return await this.send(opts);
+			} catch (error) {
+				if (opts.signal?.aborted) throw opts.signal.reason;
+				if (!isPreConnectFailure(error)) throw error;
+				const remaining = deadline - performance.now();
+				if (remaining <= 0) throw error;
+				await sleepWithSignal(Math.min(delayMs, remaining), opts.signal);
+				delayMs = Math.min(delayMs * 2, MAX_RETRY_DELAY_MS);
+			}
+		}
+	}
+
+	/** Retries pre-connect failures up to `CONNECT_RETRY_WINDOW_MS`, re-resolving `baseUrl` and token each attempt; never retries post-connect or HTTP errors. */
 	async request<T>(opts: RequestOptions): Promise<T> {
-		const res = await this.send(opts);
+		const res = await this.sendWithRetry(opts);
 		if (!res.ok) {
 			throw await parseErrorResponse(res, opts.method, opts.path, opts.errorClass);
 		}

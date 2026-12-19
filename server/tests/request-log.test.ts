@@ -442,4 +442,23 @@ describe("airport-server request log", () => {
 		const freshRotated = fs.readdirSync(home).filter((n) => n.startsWith("requests.log."));
 		expect(freshRotated.length).toBeGreaterThan(0);
 	});
+
+	test("logs scheduled restart lifecycle line alongside stderr before graceful stop", async () => {
+		const home = mkHome();
+		const { proc } = await startServer(home, {
+			AIRPORT_SERVER_MANAGED: "1",
+			AIRPORT_RESTART_INTERVAL_SECS: "1",
+		});
+
+		const exitCode = await proc.exited;
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(exitCode).toBe(0);
+		expect(stderr).toContain("airport-server serve: restarting on schedule");
+
+		const lines = readLogLines(home);
+		const restartIdx = lines.findIndex((l) => / scheduled_restart detail="restarting on schedule"$/.test(l));
+		const stopIdx = lines.findIndex((l) => / stop reason=graceful$/.test(l));
+		expect(restartIdx).toBeGreaterThan(0);
+		expect(stopIdx).toBeGreaterThan(restartIdx);
+	});
 });

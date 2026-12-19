@@ -745,6 +745,7 @@ mod tests {
             shutdown_tx,
             on_delivery_acked: None,
             request_log: log.clone(),
+            in_flight: crate::restart::InFlightTracker::new(),
         });
 
         let req = Request::builder()

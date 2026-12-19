@@ -7,6 +7,7 @@ use crate::deliveries::{self, AckHook};
 use crate::log::{CallerSlot, RequestLog, ServerErrorReason, SseLogged};
 use crate::message_board;
 use crate::plans;
+use crate::restart::InFlightTracker;
 use crate::scratchpad;
 use crate::store::{Store, StoreError, now_ms};
 use crate::tickets;
@@ -38,6 +39,7 @@ pub struct AppState {
     pub shutdown_tx: watch::Sender<bool>,
     pub on_delivery_acked: Option<AckHook>,
     pub request_log: RequestLog,
+    pub in_flight: InFlightTracker,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -88,6 +90,17 @@ async fn log_requests(State(state): State<AppState>, mut req: Request, next: Nex
     resp
 }
 
+// Guard drops when the handler returns its response head; accurate because /api/v1/events is the
+// only long-lived streamed body and is registered outside this layer in build_router.
+async fn track_in_flight(
+    State(tracker): State<InFlightTracker>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let _guard = tracker.track();
+    next.run(req).await
+}
+
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
@@ -119,7 +132,6 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/deliveries/{delivery_id}/withdraw",
             post(deliveries::withdraw_delivery),
         )
-        .route("/api/v1/events", get(stream_events))
         .merge(agents::towers::routes::routes())
         .merge(agents::flights::routes::routes())
         .merge(agents::sessions::routes::routes())
@@ -128,6 +140,11 @@ pub fn build_router(state: AppState) -> Router {
         .merge(scratchpad::routes::routes())
         .merge(plans::routes::routes())
         .merge(workspace::routes::router())
+        .layer(middleware::from_fn_with_state(
+            state.in_flight.clone(),
+            track_in_flight,
+        ))
+        .route("/api/v1/events", get(stream_events))
         .layer(middleware::from_fn(check_host))
         .layer(middleware::from_fn_with_state(state.clone(), log_requests))
         .with_state(state)
@@ -148,6 +165,7 @@ pub(crate) fn map_err(err: StoreError) -> Response {
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".into(),
+        commit: env!("AIRPORT_SERVER_COMMIT").into(),
     })
 }
 
@@ -420,6 +438,13 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn health_returns_compile_time_commit() {
+        let Json(body) = health().await;
+        assert_eq!(body.status, "ok");
+        assert_eq!(body.commit, env!("AIRPORT_SERVER_COMMIT"));
+    }
+
+    #[tokio::test]
     async fn lagged_sse_subscriber_receives_resync_with_reason_lagged() {
         let dir = std::env::temp_dir().join(format!("airport-lag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -438,6 +463,7 @@ mod tests {
             shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
             request_log: RequestLog::noop(),
+            in_flight: InFlightTracker::new(),
         });
 
         let req = Request::builder()

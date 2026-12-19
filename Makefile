@@ -17,7 +17,7 @@ RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 # The development install: runs this checkout's sources on bun and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 # A release is installed with program/install/scripts/install.sh and upgraded with `airport upgrade`.
 airport: template
-	$(if $(filter-out 0,$(SERVER)),cd server && cargo build --release --target-dir "$(CURDIR)/server/target")
+	$(if $(filter-out 0,$(SERVER)),cd server && AIRPORT_SERVER_COMMIT="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" cargo build --release --target-dir "$(CURDIR)/server/target")
 	bun program/cli/cli.ts install "$(HERDR_HOME)" $(if $(filter 0,$(SERVER)),--local,$(if $(SERVER),--server "$(CURDIR)/server/target/release/airport-server"))
 
 # Builds prompts/templates/FLIGHT_TEMPLATE.md (git-ignored) in the test image against the pinned omp: the install refuses a checkout without it. The controller's template, CONTROLLER_TEMPLATE.md, is a tracked file beside it and is not built.

@@ -367,6 +367,7 @@ mod tests {
             shutdown_tx,
             on_delivery_acked: None,
             request_log: crate::log::RequestLog::noop(),
+            in_flight: crate::restart::InFlightTracker::new(),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
