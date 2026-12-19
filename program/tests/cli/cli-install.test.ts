@@ -317,11 +317,14 @@ describe("airport install, upgrade and version", () => {
 		await runAndCheck(s.state);
 
 		const nextState = path.join(path.dirname(s.home), "state-2");
-		await runAndCheck(nextState, { changedFrom: s.state });
+		const nextStateLink = path.join(path.dirname(s.home), "state-2-link");
+		fs.mkdirSync(nextState, { recursive: true });
+		fs.symlinkSync(nextState, nextStateLink);
+		await runAndCheck(nextStateLink, { changedFrom: s.state });
 
 		fs.rmSync(nextState, { recursive: true, force: true });
 		const thirdState = path.join(path.dirname(s.home), "state-3");
-		await runAndCheck(thirdState, { changedFrom: nextState });
+		await runAndCheck(thirdState, { changedFrom: nextStateLink });
 		expect(s.err).toEqual([]);
 	});
 	test("install --server without a path refuses", async () => {

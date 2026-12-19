@@ -116,7 +116,7 @@ export async function main(
 			);
 			io.out(`Installed the airport ${buildText(build)} into ${path.join(home, "airport")} (${written.length} files).`);
 			io.out(keptServer ? "Mode: server (kept; the server binary was not rebuilt)." : serverUrlFile ? `Mode: server (${serverUrlFile}).` : "Mode: local.");
-			if (stateFolderChanged && previousStateFolder !== undefined) {
+			if (stateFolderChanged) {
 				io.out(`State folder changed: was ${previousStateFolder}, now ${stateFolder}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${previousStateFolder} to keep it.`);
 			}
 			io.out(`State folder: ${stateFolder}.`);
