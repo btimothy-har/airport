@@ -1,7 +1,8 @@
 //! Flight session liveness classifier and terminal helpers, matching `program/flights/flight-state.ts`.
 
 use crate::Clock;
-use crate::herdr::{Runner, TerminalInfo, hc_json};
+use crate::herdr::{TerminalInfo, hc_json};
+use crate::run::CommandRunner;
 use std::collections::HashMap;
 
 /// How long a terminal may run without an agent showing before its session counts as ended.
@@ -23,16 +24,12 @@ pub fn session_state_of(
     live: &HashMap<String, TerminalInfo>,
     clock: &dyn Clock,
 ) -> SessionState {
-    let Some(info) = live.get(terminal) else {
+    let Some(info) = live.get(terminal).filter(|i| i.state == "live") else {
         return SessionState::Ended;
     };
-    if info.state != "live" {
-        return SessionState::Ended;
-    }
     if info.status.is_some() {
-        return SessionState::Live;
-    }
-    if clock.epoch_ms() - launched_ms < STARTING_MS {
+        SessionState::Live
+    } else if clock.epoch_ms() - launched_ms < STARTING_MS {
         SessionState::Starting
     } else {
         SessionState::Ended
@@ -41,7 +38,7 @@ pub fn session_state_of(
 
 /// Ends a flight's terminal. Every step runs regardless of earlier failures; returns the first
 /// error other than `not_found`.
-pub fn end_terminal(runner: &dyn Runner, terminal: &str) -> Option<String> {
+pub fn end_terminal(runner: &dyn CommandRunner, terminal: &str) -> Option<String> {
     let steps: [&[&str]; 3] = [
         &["kill", "--json", terminal],
         &["wait", terminal, "--timeout", "5", "--json"],
@@ -79,12 +76,12 @@ pub fn assigned_line(ids: &[i64], closed: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::herdr::CmdOutput;
-    use std::cell::RefCell;
+    use crate::run::{CommandOutput, RunOptions};
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    struct FixedClock(i64);
-    impl Clock for FixedClock {
+    struct Fixed(i64);
+    impl Clock for Fixed {
         fn now(&self) -> Instant {
             Instant::now()
         }
@@ -97,63 +94,46 @@ mod tests {
     fn info(state: &str, status: Option<&str>) -> TerminalInfo {
         TerminalInfo {
             state: state.into(),
-            status: status.map(ToString::to_string),
+            status: status.map(String::from),
         }
     }
 
     #[test]
-    fn classifies_live_starting_and_ended_using_injected_clock() {
+    fn classifies_state_and_ends_terminal_and_formats_assigned_line() {
         let live = HashMap::from([
             ("t1".into(), info("live", Some("idle"))),
             ("t2".into(), info("live", None)),
             ("t3".into(), info("exited", Some("idle"))),
         ]);
-        assert_eq!(
-            session_state_of("t1", 1000, &live, &FixedClock(999_999)),
-            SessionState::Live
-        );
-        assert_eq!(
-            session_state_of("t2", 1000, &live, &FixedClock(120_999)),
-            SessionState::Starting
-        );
-        assert_eq!(
-            session_state_of("t2", 1000, &live, &FixedClock(121_000)),
-            SessionState::Ended
-        );
-        assert_eq!(
-            session_state_of("t3", 1000, &live, &FixedClock(1001)),
-            SessionState::Ended
-        );
-        assert_eq!(
-            session_state_of("t4", 1000, &live, &FixedClock(1001)),
-            SessionState::Ended
-        );
-    }
+        let st = |t, ms| session_state_of(t, 1000, &live, &Fixed(ms));
+        assert_eq!(st("t1", 999_999), SessionState::Live);
+        assert_eq!(st("t2", 120_999), SessionState::Starting);
+        assert_eq!(st("t2", 121_000), SessionState::Ended);
+        assert_eq!(st("t3", 1001), SessionState::Ended);
+        assert_eq!(st("t4", 1001), SessionState::Ended);
 
-    #[test]
-    fn end_terminal_runs_all_three_steps_ignores_not_found_and_keeps_first_other_error() {
-        struct RecRunner(RefCell<Vec<String>>);
-        impl Runner for RecRunner {
-            fn run(&self, cmd: &[&str]) -> CmdOutput {
-                self.0.borrow_mut().push(cmd[1].into());
-                let body = match cmd[1] {
+        struct Rec(Mutex<Vec<String>>);
+        impl CommandRunner for Rec {
+            fn run(&self, _: &str, a: &[&str], _: RunOptions<'_>) -> CommandOutput {
+                self.0.lock().unwrap().push(a[0].into());
+                let body = match a[0] {
                     "kill" => r#"{"error":{"kind":"not_found","message":"gone"}}"#,
                     "wait" => r#"{"error":{"kind":"timeout","message":"still alive"}}"#,
                     _ => r#"{"error":{"kind":"busy","message":"locked"}}"#,
                 };
-                CmdOutput {
+                CommandOutput {
                     code: 1,
                     stdout: body.into(),
                     stderr: String::new(),
                 }
             }
         }
-        let rec = RecRunner(RefCell::new(Vec::new()));
+        let rec = Rec(Mutex::new(Vec::new()));
         assert_eq!(
             end_terminal(&rec, "t9").as_deref(),
             Some("hc wait failed: still alive")
         );
-        assert_eq!(*rec.0.borrow(), vec!["kill", "wait", "rm"]);
+        assert_eq!(*rec.0.lock().unwrap(), vec!["kill", "wait", "rm"]);
         assert_eq!(assigned_line(&[], true), None);
         assert_eq!(
             assigned_line(&[3, 7], false).as_deref(),

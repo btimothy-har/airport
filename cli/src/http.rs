@@ -1,10 +1,10 @@
-use crate::{AirportError, Clock, Env, SystemClock};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use crate::{Clock, Env, SystemClock};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
 pub const SERVER_URL_ENV: &str = "AIRPORT_SERVER_URL";
 pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
 pub const TOKEN_FILE_ENV: &str = "AIRPORT_TOKEN_FILE";
@@ -52,7 +52,7 @@ pub struct ServerConfig {
 
 impl ServerConfig {
     /// Reads explicit server-mode environment variables; returns `None` when not configured.
-    /// Never reads `AIRPORT_HOME` (`controller_client` reads `airport_home` separately).
+    /// Never reads `AIRPORT_HOME` (`auth::airport_home` reads it separately for controller tokens).
     pub fn from_env(env: &dyn Env) -> Option<Self> {
         let url = trimmed_env(env, SERVER_URL_ENV);
         let url_file = trimmed_env(env, SERVER_URL_FILE_ENV).map(PathBuf::from);
@@ -66,156 +66,7 @@ impl ServerConfig {
             admin_token_file: trimmed_env(env, ADMIN_TOKEN_FILE_ENV).map(PathBuf::from),
         })
     }
-
-    pub fn require_from_env(env: &dyn Env) -> Result<Self, AirportError> {
-        let cfg =
-            Self::from_env(env).ok_or_else(|| AirportError::new("server URL is not configured"))?;
-        if cfg.url_file.is_none()
-            && cfg.admin_token_file.is_none()
-            && trimmed_env(env, SERVER_HOME_ENV).is_none()
-            && env.get("AIRPORT_FLIGHT").is_none_or(|v| v.is_empty())
-        {
-            return Err(AirportError::new(format!(
-                "{SERVER_URL_ENV} requires {SERVER_URL_FILE_ENV} or {SERVER_HOME_ENV} so the host token can be found"
-            )));
-        }
-        Ok(cfg)
-    }
-
-    pub fn base_url(&self) -> BaseUrl {
-        if let Some(url) = &self.url {
-            BaseUrl::Static(url.clone())
-        } else {
-            BaseUrl::File(
-                self.url_file
-                    .clone()
-                    .expect("from_env requires url or url_file"),
-            )
-        }
-    }
-
-    pub fn resolve_host_token_file(&self, env: &dyn Env) -> Option<PathBuf> {
-        if let Some(file) = &self.admin_token_file {
-            return Some(file.clone());
-        }
-        let from_url = self
-            .url_file
-            .as_deref()
-            .and_then(Path::parent)
-            .map(|p| p.join("human-token"));
-        if let Some(p) = from_url.filter(|p| p.exists()) {
-            return Some(p);
-        }
-        trimmed_env(env, SERVER_HOME_ENV)
-            .map(|h| PathBuf::from(h).join("human-token"))
-            .filter(|p| p.exists())
-    }
-
-    pub fn admin_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
-        let file = self.resolve_host_token_file(env).ok_or_else(|| {
-            AirportError::new(format!(
-                "{ADMIN_TOKEN_FILE_ENV} or human-token under the server home is required for host operations"
-            ))
-        })?;
-        Ok(HttpClient::new(self.base_url(), Some(file)))
-    }
-
-    pub fn caller_client(&self, env: &dyn Env, space: &str) -> Result<HttpClient, AirportError> {
-        if env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty()) {
-            let tok = self.token_file.clone().ok_or_else(|| {
-                AirportError::new(format!(
-                    "{TOKEN_FILE_ENV} is required for flight commands in server mode"
-                ))
-            })?;
-            return Ok(HttpClient::new(self.base_url(), Some(tok)));
-        }
-        if let Some(tok) = &self.token_file
-            && env.get("AIRPORT_SPACE").as_deref() == Some(space)
-        {
-            return Ok(HttpClient::new(self.base_url(), Some(tok.clone())));
-        }
-        if self.resolve_host_token_file(env).is_some() {
-            return self.admin_client(env);
-        }
-        self.token_file
-            .clone()
-            .map(|tok| HttpClient::new(self.base_url(), Some(tok)))
-            .ok_or_else(|| {
-                AirportError::new(format!(
-                    "{TOKEN_FILE_ENV} or {ADMIN_TOKEN_FILE_ENV} is required in server mode"
-                ))
-            })
-    }
-
-    pub fn controller_client(
-        &self,
-        env: &dyn Env,
-        space: &str,
-    ) -> Result<HttpClient, AirportError> {
-        if let Some(tok) = &self.token_file
-            && env.get("AIRPORT_FLIGHT").is_none_or(|v| v.is_empty())
-            && env.get("AIRPORT_SPACE").as_deref() == Some(space)
-        {
-            return Ok(HttpClient::new(self.base_url(), Some(tok.clone())));
-        }
-        let link = airport_home(env)
-            .join("spaces")
-            .join(space)
-            .join("controller.token");
-        if link.exists() {
-            return Ok(HttpClient::new(self.base_url(), Some(link)));
-        }
-        #[derive(Deserialize)]
-        struct MintRes {
-            token_file: String,
-        }
-        let minted: MintRes = self
-            .admin_client(env)?
-            .post_json(
-                "/api/v1/tokens",
-                &serde_json::json!({
-                    "role": "controller",
-                    "tower_id": space,
-                    "flight_id": null,
-                    "terminal_key": format!("controller:{space}"),
-                }),
-                true,
-            )
-            .map_err(|e| AirportError::new(e.message))?;
-        atomic_symlink(Path::new(&minted.token_file), &link)
-            .map_err(|e| AirportError::new(e.to_string()))?;
-        Ok(HttpClient::new(self.base_url(), Some(link)))
-    }
 }
-
-pub fn airport_home(env: &dyn Env) -> PathBuf {
-    if let Some(explicit) = env.get("AIRPORT_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(explicit);
-    }
-    if let Some(xdg) = env.get("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(xdg).join("airport");
-    }
-    let home = env
-        .get("HOME")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_default();
-    PathBuf::from(home)
-        .join(".local")
-        .join("state")
-        .join("airport")
-}
-
-fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
-    if let Some(parent) = link_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = link_path.with_extension(format!("token.tmp.{}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, &tmp)?;
-    fs::rename(&tmp, link_path)
-}
-
 pub fn encode_segment(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
@@ -382,6 +233,10 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
+    pub fn token_file(&self) -> Option<&Path> {
+        self.token_file.as_deref()
+    }
+
     fn resolve_base_url(&self) -> Result<String, TransportError> {
         match &self.base_url {
             BaseUrl::Static(url) => Ok(url.trim().trim_end_matches('/').to_string()),
@@ -476,25 +331,15 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         self.request_with_body(method, path, None, auth)
     }
 
-    pub fn send_json<B: Serialize, R: DeserializeOwned>(
-        &self,
-        method: &str,
-        path: &str,
-        body: &B,
-        auth: bool,
-    ) -> Result<R, ClientError> {
-        let json = serde_json::to_string(body)
-            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
-        self.request_with_body(method, path, Some(&json), auth)
-    }
-
     pub fn post_json<B: Serialize, R: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
         auth: bool,
     ) -> Result<R, ClientError> {
-        self.send_json("POST", path, body, auth)
+        let json = serde_json::to_string(body)
+            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
+        self.request_with_body("POST", path, Some(&json), auth)
     }
 
     fn request_with_body<R: DeserializeOwned>(
@@ -904,20 +749,19 @@ mod tests {
     }
 
     #[test]
-    fn encode_segment_post_json_and_server_auth_helpers_match_contract() {
+    fn encode_segment_and_post_json_match_contract() {
         assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
         assert_eq!(encode_segment("a-b_c.d~1"), "a-b_c.d~1");
-
-        let clock = FakeClock::new();
-        let transport = FakeTransport::new(vec![Ok(RawResponse {
+        let reply = RawResponse {
             status: 200,
             reason: "OK".into(),
             body: r#"{"ok":true}"#.into(),
-        })]);
+        };
+        let url = BaseUrl::Static("http://127.0.0.1:9999".into());
         let client = HttpClient::with_parts(
-            transport,
-            clock,
-            BaseUrl::Static("http://127.0.0.1:9999".into()),
+            FakeTransport::new(vec![Ok(reply)]),
+            FakeClock::new(),
+            url,
             None,
             RetryPolicy::default(),
         );
@@ -925,42 +769,5 @@ mod tests {
             .post_json("/api/v1/test", &serde_json::json!({"a": 1}), false)
             .unwrap();
         assert_eq!(res["ok"], true);
-
-        assert_eq!(
-            ServerConfig::require_from_env(&env_of(&[]))
-                .unwrap_err()
-                .message,
-            "server URL is not configured"
-        );
-        assert!(
-            ServerConfig::require_from_env(&env_of(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]))
-                .unwrap_err()
-                .message
-                .contains(SERVER_URL_FILE_ENV)
-        );
-
-        let dir = temp_dir("auth");
-        let url_file = dir.join("server-url");
-        let human_tok = dir.join("human-token");
-        let flight_tok = dir.join("flight-token");
-        fs::write(&url_file, "http://127.0.0.1:9").unwrap();
-        fs::write(&human_tok, "h-secret").unwrap();
-        fs::write(&flight_tok, "f-secret").unwrap();
-
-        let env = env_of(&[(SERVER_URL_FILE_ENV, url_file.to_str().unwrap())]);
-        let cfg = ServerConfig::require_from_env(&env).unwrap();
-        assert_eq!(cfg.resolve_host_token_file(&env), Some(human_tok.clone()));
-        assert!(cfg.admin_client(&env).is_ok());
-        assert!(cfg.caller_client(&env, "sp1").is_ok());
-
-        let flight_env = env_of(&[
-            (SERVER_URL_FILE_ENV, url_file.to_str().unwrap()),
-            ("AIRPORT_FLIGHT", "owl-1"),
-            (TOKEN_FILE_ENV, flight_tok.to_str().unwrap()),
-        ]);
-        let flight_cfg = ServerConfig::require_from_env(&flight_env).unwrap();
-        assert!(flight_cfg.caller_client(&flight_env, "sp1").is_ok());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

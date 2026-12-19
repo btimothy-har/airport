@@ -1,4 +1,4 @@
-use crate::herdr::Runner;
+use crate::run::CommandRunner;
 use crate::{AirportError, Env, guards, park, version};
 use std::path::Path;
 
@@ -15,7 +15,7 @@ pub fn run_cli(
     args: &[String],
     env: &dyn Env,
     install_dir: Option<&Path>,
-    runner: &dyn Runner,
+    runner: &dyn CommandRunner,
 ) -> CliOutput {
     let Some((_, rest)) = args.split_first() else {
         return usage_error();
@@ -52,7 +52,7 @@ fn dispatch(
     args: &[String],
     env: &dyn Env,
     install_dir: Option<&Path>,
-    runner: &dyn Runner,
+    runner: &dyn CommandRunner,
 ) -> Option<Result<Vec<String>, AirportError>> {
     Some(match cmd {
         "version" => Ok(vec![version::build_text(
@@ -221,7 +221,7 @@ mod tests {
             ),
         ];
 
-        let runner = crate::herdr::ProcessRunner;
+        let runner = crate::run::SystemRunner;
         for (args, env_pairs, expected_err) in cases {
             let env = env_of(env_pairs);
             let out = run_cli(&argv(args), &env, None, &runner);

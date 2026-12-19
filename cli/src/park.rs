@@ -1,6 +1,7 @@
 //! `airport park`, matching `program/tower/park.ts`.
 
-use crate::herdr::{Runner, app_json, hc_json};
+use crate::herdr::{app_json, hc_json};
+use crate::run::CommandRunner;
 use crate::{AirportError, Env};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ struct TerminalLabels {
     labels: Option<HashMap<String, String>>,
 }
 
-pub fn run_park(runner: &dyn Runner, env: &dyn Env) -> Result<String, AirportError> {
+pub fn run_park(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
     let role = env.get("AIRPORT_ROLE");
     if role.as_deref() == Some("controller") {
         return Err(AirportError::new(

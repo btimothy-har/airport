@@ -1,9 +1,9 @@
+pub mod auth;
 pub mod cli;
 pub mod flight_state;
 pub mod guards;
 pub mod herdr;
 pub mod http;
-pub mod ops;
 pub mod park;
 pub mod run;
 pub mod text;
@@ -65,7 +65,7 @@ impl Clock for SystemClock {
 }
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
-    let runner = herdr::ProcessRunner;
+    let runner = run::SystemRunner;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
     let args: Vec<String> = std::env::args_os()
