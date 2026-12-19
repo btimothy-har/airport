@@ -38,10 +38,10 @@ impl ScriptFetcher for FakeNet {
 
 struct FakeSh(u8, RefCell<Vec<(Vec<String>, PathBuf)>>);
 impl InteractiveRunner for FakeSh {
-    fn run(&self, cmd: &[&str], cwd: &Path) -> Result<u8, AirportError> {
-        self.1
-            .borrow_mut()
-            .push((cmd.iter().map(|s| (*s).into()).collect(), cwd.into()));
+    fn run(&self, prog: &str, args: &[&str], cwd: &Path) -> Result<u8, AirportError> {
+        let mut cmd = vec![prog.to_string()];
+        cmd.extend(args.iter().map(|s| (*s).into()));
+        self.1.borrow_mut().push((cmd, cwd.into()));
         Ok(self.0)
     }
 }
@@ -281,4 +281,12 @@ fn curl_fetcher_parses_status_and_reports_missing_or_failed_curl() {
         CurlFetcher::new(&net).fetch(LATEST).unwrap_err().message,
         "airport upgrade: could not reach github.com: curl: (28) Operation timed out"
     );
+}
+
+#[test]
+fn system_interactive_maps_signal_termination_to_128_plus_signal() {
+    let code = SystemInteractive
+        .run("sh", &["-c", "kill -TERM $$"], &std::env::temp_dir())
+        .unwrap();
+    assert_eq!(code, 143);
 }

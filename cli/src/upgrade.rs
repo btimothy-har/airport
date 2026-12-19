@@ -5,7 +5,7 @@
 //! requires) through `CommandRunner`, behind `ScriptFetcher` so unit tests never
 //! touch the network.
 
-use crate::run::{CommandRunner, RunOptions, SystemRunner};
+use crate::run::{CommandRunner, RunOptions, SystemRunner, exit_code};
 use crate::version::{build_text, read_build};
 use crate::{AirportError, Env};
 use std::cmp::Ordering;
@@ -32,7 +32,7 @@ pub trait ScriptFetcher {
 
 /// Interactive subprocess seam so unit tests record `sh -c <script> sh <home>` without running it.
 pub trait InteractiveRunner {
-    fn run(&self, cmd: &[&str], cwd: &Path) -> Result<u8, AirportError>;
+    fn run(&self, program: &str, args: &[&str], cwd: &Path) -> Result<u8, AirportError>;
 }
 
 pub struct CurlFetcher<'a, R: CommandRunner> {
@@ -100,17 +100,11 @@ impl<R: CommandRunner> ScriptFetcher for CurlFetcher<'_, R> {
 pub struct SystemInteractive;
 
 impl InteractiveRunner for SystemInteractive {
-    fn run(&self, cmd: &[&str], cwd: &Path) -> Result<u8, AirportError> {
-        let Some((prog, args)) = cmd.split_first() else {
-            return Ok(127);
-        };
-        match Command::new(prog).args(args).current_dir(cwd).status() {
-            Ok(status) => Ok(status
-                .code()
-                .and_then(|c| u8::try_from(c).ok())
-                .unwrap_or(1)),
+    fn run(&self, program: &str, args: &[&str], cwd: &Path) -> Result<u8, AirportError> {
+        match Command::new(program).args(args).current_dir(cwd).status() {
+            Ok(status) => Ok(u8::try_from(exit_code(status)).unwrap_or(1)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(127),
-            Err(err) => Err(fail(format!("could not run {prog}: {err}"))),
+            Err(err) => Err(fail(format!("could not run {program}: {err}"))),
         }
     }
 }
@@ -365,7 +359,7 @@ pub fn upgrade<F: ScriptFetcher, I: InteractiveRunner>(
     out(line);
     let home = resolve_target_home(install, env);
     let cwd = install.parent().unwrap_or_else(|| Path::new("/"));
-    interactive.run(&["sh", "-c", &script, "sh", &home], cwd)
+    interactive.run("sh", &["-c", &script, "sh", &home], cwd)
 }
 
 #[cfg(test)]
