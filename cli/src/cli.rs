@@ -1,4 +1,5 @@
 use crate::run::CommandRunner;
+use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
     AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, version,
 };
@@ -125,16 +126,16 @@ fn dispatch(
             Err(AirportError::new("upgrade is not implemented yet"))
         }
         "server-agent" => {
-            let action = args.first().map(String::as_str).unwrap_or("");
-            if !matches!(action, "on" | "off" | "restart" | "status") || args.len() != 1 {
+            let action_str = args.first().map(String::as_str).unwrap_or("");
+            let (Some(action), 1) = (ServerAgentAction::parse(action_str), args.len()) else {
                 return Some(Err(AirportError::new(
                     "server-agent needs on | off | restart | status",
                 )));
-            }
-            if let Err(err) = guards::refuse_server_agent_in_session(action, env) {
+            };
+            if let Err(err) = guards::refuse_server_agent_in_session(action_str, env) {
                 return Some(Err(err));
             }
-            Err(AirportError::new("server-agent is not implemented yet"))
+            run_server_agent_process(action, env, install_dir).map(|line| vec![line])
         }
         "flightplan" if matches!(args.first().map(String::as_str), Some("resume" | "stop")) => {
             if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
