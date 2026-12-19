@@ -47,7 +47,7 @@ const NAMED: Record<string, string[]> = {
 	sessions: ["get"],
 };
 
-/** Runs a flight command as `runOp` does. Every test of a flight command runs it through here, so each fails when the command ran a program other than git and the `hc` commands listed for it in `NAMED`: no `herdr-app`, no other `hc`. */
+/** Runs a flight command as `runOp` does. Every test of a flight command runs it through here, so each fails when the command ran a program other than git and the `hc` commands listed for it in `NAMED`: no `herdr-app`, no other `hc`, except a controller's `status` which may also run `herdr-app ls` and `hc kill`/`wait`/`rm` via `closeEarlierFlights`. */
 export const runOp = async (op: string, args: OpArgs, ctx: Context): Promise<string> => {
 	const ran: string[][] = [];
 	try {
@@ -60,7 +60,16 @@ export const runOp = async (op: string, args: OpArgs, ctx: Context): Promise<str
 		});
 	} finally {
 		// The user's own create and clean commands run through the shell.
-		expect(ran.filter(cmd => cmd[0] !== "git" && cmd[0] !== ctx.shell && !(cmd[0] === "hc" && NAMED[op]?.includes(cmd[1])))).toEqual([]);
+		const controllerStatus = op === "status" && !ctx.env.AIRPORT_FLIGHT;
+		expect(
+			ran.filter(
+				cmd =>
+					cmd[0] !== "git" &&
+					cmd[0] !== ctx.shell &&
+					!(cmd[0] === "hc" && (NAMED[op]?.includes(cmd[1]) || (controllerStatus && ["kill", "wait", "rm"].includes(cmd[1])))) &&
+					!(controllerStatus && cmd[0] === "herdr-app" && cmd[1] === "ls"),
+			),
+		).toEqual([]);
 	}
 };
 
@@ -616,7 +625,7 @@ export const three = (f: Fixture): void => {
 	f.world.shown = { space: "sp3", tab: last.tabs[0].id };
 };
 
-/** Gives every local workspace of `ls` its tower through `ensureController`, for a test that needs workspaces with towers; `restore` is a boot tick's. */
+/** Gives every local workspace of `ls` its tower through `ensureController`, for a test that needs workspaces with towers; `restore` is `open tower`'s. */
 export async function giveTowers(ctx: Context, restore = false): Promise<string[]> {
 	const { spaces } = await appJson<{ spaces: AppSpace[] }>(ctx.run, ["ls"]);
 	const listed = new Set(spaces.map(space => space.id));

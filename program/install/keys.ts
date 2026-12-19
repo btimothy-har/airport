@@ -6,6 +6,7 @@ import { replace } from "./extras.ts";
 const AIRPORT_KEYS: Record<string, string> = {
 	"cmd-shift-n": "airport.yazi",
 	"cmd-alt-n": "airport.lazygit",
+	"cmd-alt-t": "airport.tower",
 	"cmd-shift-t": "airport.tickets",
 };
 

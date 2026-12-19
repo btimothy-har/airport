@@ -20,8 +20,8 @@ export function shellLine(argv: string[]): string {
 
 /**
  * Where the workspace's controller starts: the main checkout of the repository `terminal` is in (the workspace's first terminal unless
- * named, as adoption does), else that folder. Throws when git cannot read that folder, before anything is made: a tick reports it for
- * a workspace it reaches and tries again, `open tower` and `choose` fail with it. The tower's folder and repository are fixed when its store is first written.
+ * named, as adoption does), else that folder. Throws when git cannot read that folder, before anything is made: `open tower` and `choose` fail with it.
+ * The tower's folder and repository are fixed when its store is first written.
  */
 export async function controllerFolder(ctx: Context, space: AppSpace, terminal = space.tabs[0]?.terminals[0]?.terminal, ignorePlacesFile = false): Promise<{ folder: string; label: string; repo?: Repo }> {
 	let start = space.folder;

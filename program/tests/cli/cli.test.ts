@@ -4,85 +4,21 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { main } from "../../cli/cli.ts";
 import { airportHome, paths } from "../../../core/store/store.ts";
 import { addFlight, deliveryRows, gitSandbox, register, ticketsOf } from "../../../testing/world.ts";
-import { cleanTempDirs, type Harness, harness, json, towersOf, emptyWindow, USAGE, FLIGHT_STDIN, inController, placed, fileReady, storedFlights } from "../../../testing/cli.ts";
+import { cleanTempDirs, harness, json, USAGE, FLIGHT_STDIN, inController, placed, fileReady, storedFlights } from "../../../testing/cli.ts";
 
 gitSandbox();
 
 afterAll(cleanTempDirs);
 
 describe("airport command line", () => {
-	test("no command, an unknown one, the removed plan and land, and a command not spelled exactly print the usage line and exit 1", async () => {
-		for (const argv of [[], ["nope"], ["plan"], ["land", "a"], ["Status"], ["STATUS"], ["statusx"], ["starting"], ["new-flight"], ["constructor"], ["toString"], ["__proto__"], ["--json"], [""]]) {
+	test("no command, an unknown one, the removed plan, land and tick, and a command not spelled exactly print the usage line and exit 1", async () => {
+		for (const argv of [[], ["nope"], ["plan"], ["land", "a"], ["tick"], ["tick", "--boot"], ["Status"], ["STATUS"], ["statusx"], ["starting"], ["new-flight"], ["constructor"], ["toString"], ["__proto__"], ["--json"], [""]]) {
 			const h = harness(() => ({}), FLIGHT_STDIN);
 			expect(await main(argv, h.io)).toBe(1);
 			expect(h.err).toEqual([USAGE]);
 			expect(h.out).toEqual([]);
 			expect(h.calls).toEqual([]);
 		}
-	});
-
-	test("tick prints its result as one line of JSON and exits 0, also when Herdr cannot be read", async () => {
-		const h = harness(cmd => (cmd[0] === "herdr-app" ? { code: 1, stderr: "herdr-app: no Herdr window at /x\n" } : json({ terminals: [] })));
-		expect(await main(["tick"], h.io)).toBe(0);
-		expect(h.out).toHaveLength(1);
-		expect(h.out[0]).not.toContain("\n");
-		expect(JSON.parse(h.out[0])).toEqual({ failed: true, created: [], errors: ["herdr-app ls failed: herdr-app: no Herdr window at /x"], active: true });
-		expect(h.err).toEqual([]);
-	});
-
-	test("tick prints a skipped tick as one line of JSON and exits 0", async () => {
-		const h = harness(() => ({}));
-		fs.mkdirSync(path.join(h.io.env.AIRPORT_HOME as string, "tick.lock"), { recursive: true });
-		expect(await main(["tick"], h.io)).toBe(0);
-		expect(h.out).toHaveLength(1);
-		expect(JSON.parse(h.out[0])).toEqual({ skipped: true, created: [], errors: [], active: true });
-		expect(h.err).toEqual([]);
-		expect(h.calls).toEqual([]);
-	});
-
-	test("tick --boot on a window with no workspace stays empty; the tower of a workspace a person opened at the home folder is made in it, no workspace is made, and a boot tick then keeps it", async () => {
-		const none = harness(cmd => emptyWindow(() => none.userHome)(cmd));
-		expect(await main(["tick", "--boot"], none.io)).toBe(0);
-		expect(JSON.parse(none.out[0])).toEqual({ created: [], errors: [], active: false });
-		expect(none.calls.filter(call => call[2] === "space.new")).toEqual([]);
-
-		const window = emptyWindow(() => boot.userHome, undefined, true);
-		const boot: Harness = harness(cmd => window(cmd));
-		expect(await towersOf(boot, true)).toEqual(["sp1"]);
-		expect(await main(["tick", "--boot"], boot.io)).toBe(0);
-		expect(JSON.parse(boot.out[0])).toEqual({ created: [], errors: [], active: false });
-		expect(boot.calls.filter(call => call[2] === "space.new")).toEqual([]);
-	});
-
-	test("tick is a boot tick when --boot is among its arguments, wherever", async () => {
-		for (const argv of [["tick", "x", "--boot"], ["tick", "--boot", "x"]]) {
-			const window = emptyWindow(() => boot.userHome, null, true);
-			const boot: Harness = harness(cmd => window(cmd));
-			expect(await towersOf(boot, true)).toEqual(["sp1"]);
-			expect(await main(argv, boot.io)).toBe(0);
-			expect(JSON.parse(boot.out[0])).toEqual({ created: [], errors: [], active: false, pending: true });
-		}
-	});
-
-	test("tick is a boot tick only for --boot spelled exactly", async () => {
-		for (const arg of ["--Boot", "--BOOT", "--bootx", "--boot=1", "-boot", "boot", "-b", " --boot", "--boot "]) {
-			const window = emptyWindow(() => plain.userHome, null, true);
-			const plain: Harness = harness(cmd => window(cmd));
-			expect(await towersOf(plain)).toEqual(["sp1"]);
-			expect(await main(["tick"], plain.io)).toBe(0);
-			expect(await main(["tick", arg], plain.io)).toBe(0);
-			expect(JSON.parse(plain.out[1])).toEqual({ created: [], errors: [], active: false });
-		}
-	});
-
-	test("tick --boot prints pending while the controller is not back at omp yet", async () => {
-		const window = emptyWindow(() => boot.userHome, null, true);
-		const boot: Harness = harness(cmd => window(cmd));
-		expect(await towersOf(boot, true)).toEqual(["sp1"]);
-		expect(await main(["tick", "--boot"], boot.io)).toBe(0);
-		expect(JSON.parse(boot.out[0])).toEqual({ created: [], errors: [], active: false, pending: true });
-		expect(await main(["tick", "--boot"], boot.io)).toBe(0);
-		expect(JSON.parse(boot.out[1])).toEqual({ created: [], errors: [], active: false, pending: true });
 	});
 
 	test("install without a folder fails with its message and exits 1", async () => {
@@ -96,7 +32,8 @@ describe("airport command line", () => {
 		const h = harness(() => {
 			throw new Error("boom");
 		});
-		expect(await main(["tick"], h.io)).toBe(2);
+		h.io.env.HC_TERMINAL_ID = "t5";
+		expect(await main(["status"], h.io)).toBe(2);
 		expect(h.err.join("\n")).toContain("boom");
 		expect(h.out).toEqual([]);
 	});
@@ -213,13 +150,7 @@ describe("airport run from a flight", () => {
 		}
 	});
 
-	test("tick, open, choose and install are no flight commands: run from a flight they work as usual", async () => {
-		const ticked: Harness = harness(cmd => emptyWindow(() => ticked.userHome)(cmd));
-		ticked.io.env.AIRPORT_FLIGHT = "a";
-		expect(await main(["tick"], ticked.io)).toBe(0);
-		expect(JSON.parse(ticked.out[0])).toEqual({ created: [], errors: [], active: false });
-		expect(ticked.err).toEqual([]);
-
+	test("open, choose and install are no flight commands: run from a flight they work as usual", async () => {
 		const others = harness(() => ({}));
 		others.io.env.AIRPORT_FLIGHT = "a";
 		others.io.interactive = async () => 127;
