@@ -19,7 +19,7 @@ interface ScratchpadEvent {
 	data: { tower_id: string; entry_id: number };
 }
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 

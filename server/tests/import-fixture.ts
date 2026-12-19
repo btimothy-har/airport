@@ -10,7 +10,7 @@ import { openTickets } from "../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../core/store/tickets/types.ts";
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const roots: string[] = [];
 const cleanups: (() => void | Promise<void>)[] = [];
 

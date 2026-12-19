@@ -9,7 +9,7 @@ import { api, bearer, mkTicket, mkTower } from "./tickets-fixture.ts";
 type Ticket = components["schemas"]["Ticket"];
 type TicketView = components["schemas"]["TicketView"];
 
-const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const FIXED_NOW = "1797638400"; // 2026-12-19T00:00:00Z
 const STRIPPED_ENV: Record<string, true> = {
 	AIRPORT_SERVER_HOME: true, AIRPORT_SERVER_DB_PATH: true, AIRPORT_BACKUP_KEEP: true, AIRPORT_BACKUP_NOW_SECS: true,
