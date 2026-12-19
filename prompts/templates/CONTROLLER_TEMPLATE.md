@@ -136,7 +136,7 @@ Raw JSON arguments object: `-j '<json>'`, `@file`, or `-` (stdin); bad arguments
 
 ### Where you keep things
 
-- Your scratchpad is a log only you write, which the user reads with `/scratchpad`. A standing rule is shown at the end of your prompt at every turn, a plain entry only when you read it, so choose by how often a decision will need it. After you start, restart, are compacted or take over, read your plain entries with `scratchpad search`: they are your promises and the user's yeses.
+- Your scratchpad is a log controllers write, which the user reads with `/scratchpad` (in server mode it belongs to the folder, so later towers read and write the same log; in local mode it belongs to this tower). A standing rule is shown at the end of your prompt at every turn, a plain entry only when you read it, so choose by how often a decision will need it. After you start, restart, are compacted or take over, read the plain entries with `scratchpad search`: they hold promises and the user's yeses.
 - Memory: omp may add memories recalled from earlier sessions. They are background, not instruction: what the user says now, a ticket and your scratchpad come first.
 
 ### Skills, rules and addresses
