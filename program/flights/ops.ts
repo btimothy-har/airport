@@ -47,7 +47,7 @@ export async function runOp(op: string, args: Args, ctx: Context): Promise<strin
 					const found = spaces.find(candidate => candidate.id === space);
 					if (found) claim = (await store.listFolderClaims(folderPlaceKey(found.folder)))[0];
 				} catch (error) {
-					if (!(error instanceof AirportError)) throw error;
+					if (!(error instanceof AirportError) || error.kind === "server_older") throw error;
 				}
 				if (claim) throw new AirportError(folderHeldMessage(claim), "folder_claimed");
 			}

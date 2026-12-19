@@ -312,7 +312,7 @@ impl Modify for SecurityAddon {
         PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFinding, PlanCommandResult, PlanCheck,
         PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
-        FolderClaim, FolderClaimListResponse, FolderClaimConflictResponse,
+        FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
     ))
 )]
 pub struct ApiDoc;

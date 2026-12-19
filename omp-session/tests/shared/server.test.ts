@@ -1445,9 +1445,12 @@ describe("omp-session server mode", () => {
 		expect(plainTicket.ticket.place_label).toBe("plain-notes");
 	});
 
-	test("controller session_shutdown releases its folder claim for the main agent only, and session_start re-claims it", async () => {
+	test("controller session_start claims the folder for the main agent only, and session_shutdown keeps the claim held", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const admin = controller.server!.admin;
+
+		await controller.fire("session_start", {}, controller.ctx({ agent: { kind: "sub" } }));
+		expect(await admin.agents.listFolderClaims(ALPHA.main)).toEqual([]);
 
 		await controller.fire("session_start");
 		const claimed = await admin.agents.listFolderClaims(ALPHA.main);
@@ -1455,20 +1458,17 @@ describe("omp-session server mode", () => {
 		expect(claimed[0].tower_id).toBe(SPACE);
 		expect(claimed[0].place_key).toBe(ALPHA.main);
 
+		// Shutdown (including /restart) must never release the folder claim while the terminal remains open.
 		await controller.fire("session_shutdown", {}, controller.ctx({ agent: { kind: "sub" } }));
+		await controller.fire("session_shutdown");
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 
-		await controller.fire("session_shutdown");
-		expect(await admin.agents.listFolderClaims(ALPHA.main)).toEqual([]);
-
-		await controller.fire("session_start", {}, controller.ctx({ agent: { kind: "sub" } }));
-		expect(await admin.agents.listFolderClaims(ALPHA.main)).toEqual([]);
-
+		// Re-starting the same controller is idempotent.
 		await controller.fire("session_start");
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 	});
 
-	test("controller session_start sets a status warning without throwing when another tower holds the folder", async () => {
+	test("controller session_start sets a status warning with both recovery paths without throwing when another tower holds the folder", async () => {
 		const first = await boot(CONTROLLER_ENV, { server: true });
 		const admin = first.server!.admin;
 		await first.fire("session_start");
@@ -1493,7 +1493,10 @@ describe("omp-session server mode", () => {
 		);
 
 		await second.fire("session_start");
-		expect(second.statuses).toContainEqual(["airport-folder-claim", `this folder's tower is already open in workspace ${SPACE}`]);
+		expect(second.statuses).toContainEqual([
+			"airport-folder-claim",
+			`this folder's tower is already open in workspace ${SPACE} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
+		]);
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 		const listed = await second.run("ticket", { op: "list" });
 		expect(listed.isError).toBeUndefined();

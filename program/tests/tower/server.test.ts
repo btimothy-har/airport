@@ -9,9 +9,9 @@ import { cleanupTestServers, mkHome, type RunningServer, startServer } from "../
 import { fixture, gitSandbox } from "../../../testing/world.ts";
 import { main } from "../../cli/cli.ts";
 import { runOp } from "../../flights/ops.ts";
-import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
+import { ADMIN_TOKEN_FILE_ENV, openProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, serverConfigOf, TOKEN_FILE_ENV } from "../../store.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
-import { ensureFolderAvailable, reconcileFolderClaims } from "../../tower/folder-claim.ts";
+import { ensureFolderAvailable, reconcileFolderClaims, releaseFolderByHand } from "../../tower/folder-claim.ts";
 import { giveTower } from "../../tower/give-tower.ts";
 import { sessionsOnOldFiles } from "../../tower/old-files.ts";
 import { choose } from "../../tower/open.ts";
@@ -115,8 +115,10 @@ describe("program/tower server mode", () => {
 		};
 		await expect(giveTower(failingCtx, false)).rejects.toThrow("simulated tab.new failure");
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		await expect(admin.agents.getTower("sp2")).rejects.toThrow();
-
+		const afterFailure = await admin.agents.getTower("sp2");
+		expect(afterFailure.controller).toBeNull();
+		expect(afterFailure.taken_from).toBeNull();
+		expect(await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).toEqual([]);
 		// Now let giveTower succeed: sp2 takes up sp1's scratchpad and records taken_from.
 		await giveTower(ctx, false);
 		const sp2Tower = await admin.agents.getTower("sp2");
@@ -595,6 +597,8 @@ describe("program/tower server mode", () => {
 
 		const sp1 = f.world.space("sp1", f.repo);
 		const sp2 = f.world.space("sp2", f.repo);
+		f.world.setState(sp1.tabs[0].terminals[0], "live", "idle");
+		f.world.setState(sp2.tabs[0].terminals[0], "live", "idle");
 		const store = openProgramStore(ctx);
 		try {
 			await store.saveController(
@@ -719,34 +723,44 @@ describe("program/tower server mode", () => {
 		}
 	});
 
-	test("openController closes the opened tab and removes controller.token if a concurrent claim wins the race", async () => {
+	test("claimBeforeOpen claims before tab.new and saveController: a lost race leaves no tab, no controller, no taken conversation, and revokes a token minted over a dangling symlink", async () => {
 		const srv = await startServer(mkHome());
 		const f = fixture();
 		const ctx = serverCtx(f.ctx, srv);
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const placeKey = folderPlaceKey(f.repo);
 
-		// Pre-create sp1 and its token, but do not claim yet so sp2 passes preflight.
+		// sp1 exists on server without claiming yet; put a conversation in sp1 to prove takeUpEarlier does not run on refusal.
 		await admin.agents.createTower({
 			id: "sp1",
 			place_key: placeKey,
 			place_path: f.repo,
 			repo_label: "alpha",
-			controller_terminal_key: "controller:sp1",
 		});
-		const sp1Mint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
+		const sp1Mint = await admin.http.mintToken({
+			role: "controller",
+			tower_id: "sp1",
+			flight_id: null,
+			terminal_key: "controller:sp1",
+		});
 		const sp1Client = createClient({ baseUrl: srv.url, tokenFile: sp1Mint.token_file });
+		fs.mkdirSync(paths(f.state, "sp1").ompSessions, { recursive: true });
+		fs.writeFileSync(path.join(paths(f.state, "sp1").ompSessions, "conv.jsonl"), "keep-in-sp1\n");
+
+		// Seed a dangling controller.token symlink for sp2 so rollback must compare link targets rather than lstat existence.
+		const sp2Dir = paths(f.state, "sp2").dir;
+		fs.mkdirSync(sp2Dir, { recursive: true });
+		const sp2Link = path.join(sp2Dir, "controller.token");
+		fs.symlinkSync(path.join(sp2Dir, "missing-old.tok"), sp2Link);
 
 		showSpace(f, "sp2", f.repo);
-		let raced = false;
-		let sp2MintedToken = "";
+		let hcGets = 0;
 		const racingCtx: Context = {
 			...ctx,
 			run: async (cmd, opts) => {
 				const res = await ctx.run(cmd, opts);
-				if (!raced && cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "tab.new") {
-					raced = true;
-					sp2MintedToken = fs.readFileSync(path.join(paths(f.state, "sp2").dir, "controller.token"), "utf8").trim();
+				// Trigger sp1's claim on the 2nd hc get (ensureController's controllerFolder, after checkFolderAvailable and before claimBeforeOpen).
+				if (cmd[0] === "hc" && cmd[1] === "get" && ++hcGets === 2) {
 					await sp1Client.agents.claimFolder("sp1");
 				}
 				return res;
@@ -754,10 +768,13 @@ describe("program/tower server mode", () => {
 		};
 
 		await expectFolderClaimed(() => giveTower(racingCtx, false), "sp1", placeKey);
-		expect(f.world.did("tab.close")).toHaveLength(1);
-		expect(f.world.did("tab.close")[0]).toMatchObject({ confirmed: true });
-		expect(fs.lstatSync(path.join(paths(f.state, "sp2").dir, "controller.token"), { throwIfNoEntry: false })).toBeUndefined();
-		await expect(createClient({ baseUrl: srv.url, token: sp2MintedToken }).agents.claimFolder("sp2")).rejects.toMatchObject({ status: 401 });
+		expect(f.world.did("tab.new")).toHaveLength(0);
+		expect(fs.lstatSync(sp2Link, { throwIfNoEntry: false })).toBeUndefined();
+		const sp2Tower = await admin.agents.getTower("sp2");
+		expect(sp2Tower.controller).toBeNull();
+		expect(sp2Tower.taken_from).toBeNull();
+		expect(fs.existsSync(path.join(paths(f.state, "sp1").ompSessions, "conv.jsonl"))).toBe(true);
+		expect(fs.existsSync(paths(f.state, "sp2").ompSessions)).toBe(false);
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
 
@@ -882,5 +899,95 @@ describe("program/tower server mode", () => {
 		expect(res.created).toEqual(["sp1"]);
 		expect(f.world.did("tab.new")).toHaveLength(1);
 		expect((await admin.agents.listFolderClaims(placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+	});
+
+	test("migration skips a controller terminal sitting at a plain shell (status null) and claims only live omp controllers", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const placeKey = folderPlaceKey(f.repo);
+
+		await giveTower(ctx, false);
+		// Remove the claim as if sp1 was created before folder claims, and put sp1's controller terminal back at its shell (status: null).
+		await admin.agents.releaseFolderClaim("sp1");
+		const t1 = f.world.spaces[0].tabs[0].terminals[0];
+		f.world.setState(t1, "live", null);
+		const res = await tick(ctx, false);
+		expect(res.errors).toEqual([]);
+		expect(await admin.agents.listFolderClaims(placeKey)).toEqual([]);
+	});
+
+	test("server older than program (404 on folder-claims routes): tick records one restart error, still restores existing towers, creates no new tower, and open/choose/status report the same sentence", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		const ctx = serverCtx(f.ctx, srv);
+
+		// Create sp1 on the real server, then close its tower tab so a boot tick must restore it.
+		showSpace(f, "sp1", f.repo);
+		await giveTower(ctx, false);
+		for (const tab of [...f.world.spaces[0].tabs]) {
+			if (tab.name === "tower") f.world.closeTab(tab.id);
+		}
+		// Open a plain second workspace sp2 on the same git repo with no tower.
+		showSpace(f, "sp2", f.repo);
+
+		// Stand-in HTTP proxy forwarding to the real server but returning 404 on folder-claims routes.
+		const proxy = Bun.serve({
+			port: 0,
+			async fetch(req) {
+				const url = new URL(req.url);
+				if (url.pathname === "/api/v1/folder-claims" || /^\/api\/v1\/towers\/[^/]+\/claim$/.test(url.pathname)) {
+					return new Response("", { status: 404 });
+				}
+				return fetch(`${srv.url}${url.pathname}${url.search}`, {
+					method: req.method,
+					headers: req.headers,
+					body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+				});
+			},
+		});
+		try {
+			const olderCtx: Context = {
+				...f.ctx,
+				env: {
+					...f.ctx.env,
+					[SERVER_URL_ENV]: `http://127.0.0.1:${proxy.port}`,
+					[ADMIN_TOKEN_FILE_ENV]: srv.humanTokenFile,
+				},
+			};
+
+			const res = await tick(olderCtx, true);
+			expect(res.errors).toEqual(["the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal"]);
+			expect(res.created).toEqual(["sp1"]);
+
+			// open tower, choose, and status (plain workspace) all report the exact same sentence.
+			await expect(giveTower(olderCtx, false)).rejects.toThrow("airport server-agent restart");
+			const pickRepo: Interactive = async cmd => {
+				const picked = cmd[cmd.indexOf("--chooser-file") + 1];
+				fs.writeFileSync(picked, `${f.repo}\n`);
+				return 0;
+			};
+			await expect(choose(olderCtx, "yazi", f.repo, pickRepo)).rejects.toThrow("airport server-agent restart");
+			const statusCtx: Context = { ...olderCtx, env: { ...olderCtx.env, HC_TERMINAL_ID: f.world.spaces[1].tabs[0].terminals[0] } };
+			await expect(runOp("status", {}, statusCtx)).rejects.toThrow("airport server-agent restart");
+		} finally {
+			proxy.stop(true);
+		}
+	});
+
+	test("releaseFolderByHand lists held folders when the requested folder has no claim", async () => {
+		const srv = await startServer(mkHome());
+		const f = fixture();
+		showSpace(f, "sp1", f.repo);
+		const ctx = serverCtx(f.ctx, srv);
+		await giveTower(ctx, false);
+
+		const other = path.join(path.dirname(f.repo), "unclaimed");
+		fs.mkdirSync(other, { recursive: true });
+		const msg = await releaseFolderByHand(ctx, other);
+		expect(msg).toContain(`no tower holds ${folderPlaceKey(other)}`);
+		expect(msg).toContain(`- ${folderPlaceKey(f.repo)} (workspace sp1)`);
 	});
 });

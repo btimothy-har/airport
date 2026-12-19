@@ -25,13 +25,14 @@ export type SessionListResponse = components["schemas"]["SessionListResponse"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
 export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
 export type FolderClaim = components["schemas"]["FolderClaim"];
+export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
 export type FolderClaimListResponse = components["schemas"]["FolderClaimListResponse"];
 export type FolderClaimConflictResponse = components["schemas"]["FolderClaimConflictResponse"];
 
 export class FolderClaimConflictError extends AirportError {
 	constructor(
 		message: string,
-		readonly claim: FolderClaim,
+		readonly claim: FolderClaimHolder,
 	) {
 		super(message, 409, "folder_claimed");
 	}

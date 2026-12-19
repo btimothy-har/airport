@@ -4971,12 +4971,27 @@
         ],
         "properties": {
           "claim": {
-            "$ref": "#/components/schemas/FolderClaim"
+            "$ref": "#/components/schemas/FolderClaimHolder"
           },
           "error": {
             "type": "string"
           },
           "message": {
+            "type": "string"
+          }
+        }
+      },
+      "FolderClaimHolder": {
+        "type": "object",
+        "required": [
+          "place_key",
+          "tower_id"
+        ],
+        "properties": {
+          "place_key": {
+            "type": "string"
+          },
+          "tower_id": {
             "type": "string"
           }
         }

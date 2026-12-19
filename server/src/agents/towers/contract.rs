@@ -127,9 +127,15 @@ pub struct FolderClaimListResponse {
     pub claims: Vec<FolderClaim>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FolderClaimHolder {
+    pub place_key: String,
+    pub tower_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FolderClaimConflictResponse {
     pub error: String,
     pub message: String,
-    pub claim: FolderClaim,
+    pub claim: FolderClaimHolder,
 }

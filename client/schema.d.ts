@@ -1047,9 +1047,13 @@ export interface components {
             tower_id: string;
         };
         FolderClaimConflictResponse: {
-            claim: components["schemas"]["FolderClaim"];
+            claim: components["schemas"]["FolderClaimHolder"];
             error: string;
             message: string;
+        };
+        FolderClaimHolder: {
+            place_key: string;
+            tower_id: string;
         };
         FolderClaimListResponse: {
             claims: components["schemas"]["FolderClaim"][];

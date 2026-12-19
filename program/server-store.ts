@@ -20,7 +20,7 @@ import { controllerName, sessionName } from "../core/store/tickets/names.ts";
 import { OPEN_STATES, type SessionRow } from "../core/store/tickets/types.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { type ProgramStore, STOPPED_SEND } from "./store.ts";
-import { folderHeldMessage } from "./tower/folder-claim.ts";
+import { SERVER_OLDER_MESSAGE, folderHeldMessage } from "../core/format/text.ts";
 function atomicSymlink(target: string, linkPath: string): void {
 	fs.mkdirSync(path.dirname(linkPath), { recursive: true, mode: 0o700 });
 	const tmp = `${linkPath}.tmp.${process.pid}.${Date.now()}`;
@@ -209,6 +209,13 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 				asAirportError(error);
 			}
 		},
+		async ensureTowerExists(base) {
+			try {
+				await ensureTowerExists(base);
+			} catch (error) {
+				asAirportError(error);
+			}
+		},
 
 		async saveController(space, base, controller) {
 			try {
@@ -313,6 +320,9 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			try {
 				return await adminClient().agents.listFolderClaims(placeKey);
 			} catch (error) {
+				if (error instanceof ClientError && error.status === 404) {
+					throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
+				}
 				asAirportError(error);
 			}
 		},
@@ -327,6 +337,9 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 					if (error instanceof FolderClaimConflictError) {
 						throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
 					}
+					if (error instanceof ClientError && error.status === 404 && error.code !== "not_found") {
+						throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
+					}
 					if (error instanceof ClientError && error.status === 401) return undefined;
 					asAirportError(error);
 				}
@@ -337,6 +350,9 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			} catch (error) {
 				if (error instanceof FolderClaimConflictError) {
 					throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
+				}
+				if (error instanceof ClientError && error.status === 404 && error.code !== "not_found") {
+					throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
 				}
 				asAirportError(error);
 			}

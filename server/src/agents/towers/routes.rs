@@ -1,7 +1,7 @@
 use crate::agents::require_tower_access;
 use crate::agents::towers::store::{self, ClaimOutcome};
 use crate::agents::towers::{
-    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimListResponse,
+    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimHolder, FolderClaimListResponse,
     MarkControllerReadRequest, TowerListResponse, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::auth::{AuthUser, TokenRole};
@@ -260,7 +260,10 @@ pub async fn claim_folder(
                     "folder '{}' is already held by tower '{}' (workspace {})",
                     claim.place_key, claim.tower_id, claim.tower_id
                 ),
-                claim,
+                claim: FolderClaimHolder {
+                    place_key: claim.place_key,
+                    tower_id: claim.tower_id,
+                },
             }),
         )
             .into_response(),

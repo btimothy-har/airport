@@ -65,16 +65,9 @@ export function registerController(s: AirportSession): void {
 		if (sendable.includes(event.agent)) return undefined;
 		return { block: true, reason: `A controller sends only agents that change nothing (${sendable.join(", ") || "none are installed"}). Work that changes anything goes to a flight.` };
 	});
-	pi.on("session_shutdown", async (_event, ctx) => {
+	pi.on("session_shutdown", (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
-		if (store.mode === "server") {
-			try {
-				await store.releaseFolderClaim(space);
-			} catch {
-				// Best-effort: shutdown must still close the store even if the server is unreachable.
-			}
-		}
 		closeStore();
 	});
 	if (store.mode === "server") {

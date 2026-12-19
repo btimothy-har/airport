@@ -131,8 +131,8 @@ describe("agents client", () => {
 			conflict = error;
 		}
 		expect(conflict).toBeInstanceOf(FolderClaimConflictError);
-		expect(conflict).toMatchObject({ status: 409, code: "folder_claimed", claim: claimed });
-
+		expect(conflict).toMatchObject({ status: 409, code: "folder_claimed", claim: { place_key: claimed.place_key, tower_id: claimed.tower_id } });
+		expect("token_id" in (conflict as FolderClaimConflictError).claim).toBe(false);
 		await admin.agents.releaseFolderClaim("t1", { expectedTokenId: "tok-wrong" });
 		expect(await admin.agents.listFolderClaims("/tmp/shared")).toEqual([claimed]);
 

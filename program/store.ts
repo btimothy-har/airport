@@ -25,6 +25,7 @@ export interface ProgramStore {
 	// Towers & flights
 	loadTower(space: string): Promise<Tower | undefined>;
 	listTowers(): Promise<{ paths: Paths; tower?: Tower; error?: string }[]>;
+	ensureTowerExists(base: Tower): Promise<void>;
 	saveController(space: string, base: Tower, controller: Controller): Promise<void>;
 	addFlight(space: string, flight: Flight): Promise<void>;
 	replaceFlight(space: string, flight: Flight, expectedTerminal: string): Promise<void>;
@@ -110,6 +111,7 @@ function localStore(home: string): ProgramStore {
 		async listTowers() {
 			return stores(home);
 		},
+		async ensureTowerExists() {},
 
 		async saveController(space, base, controller) {
 			update(paths(home, space), current => ({ ...(current ?? base), controller }));

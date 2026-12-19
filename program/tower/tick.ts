@@ -66,18 +66,28 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 		// One `hc ls` for the loop: a failed one is not run again, and every later reader of the loop gets its error. The closing of earlier flights (below) reads its own, fresh.
 		let reading: Promise<Live> | undefined;
 		let liveForClaims: Live | undefined;
+		let serverOlder = false;
 		if (store.mode === "server") {
-			const existingClaims = await store.listFolderClaims();
-			if (known.size > 0 || existingClaims.length > 0) {
-				reading ??= liveTerminals(ctx.run);
-				liveForClaims = await reading.catch(error => {
-					if (error instanceof AirportError) return undefined;
+			try {
+				const existingClaims = await store.listFolderClaims();
+				if (known.size > 0 || existingClaims.length > 0) {
+					reading ??= liveTerminals(ctx.run);
+					liveForClaims = await reading.catch(error => {
+						if (error instanceof AirportError) return undefined;
+						throw error;
+					});
+				}
+				errors.push(...(await reconcileFolderClaims(store, spaces, known, liveForClaims, existingClaims)));
+			} catch (error) {
+				if (error instanceof AirportError && error.kind === "server_older") {
+					serverOlder = true;
+					errors.push(error.message);
+				} else {
 					throw error;
-				});
+				}
 			}
-			errors.push(...(await reconcileFolderClaims(store, spaces, known, liveForClaims, existingClaims)));
 		}
-		const claimCtx = { spaces, known, live: liveForClaims, freshlyClaimed: new Set<string>() };
+		const claimCtx = { spaces, known, live: liveForClaims, freshlyClaimed: new Set<string>(), serverOlder };
 		for (const space of spaces.filter(candidate => candidate.machine === null)) {
 			const entry = known.get(space.id);
 			if (entry?.error) {
@@ -85,6 +95,7 @@ async function tickLocked(base: Context, boot: boolean): Promise<TickResult> {
 				continue;
 			}
 			const tower = entry?.tower;
+			if (serverOlder && !tower) continue;
 			try {
 				// A workspace with no store has a tower only when it was asked for (`choose`, `open tower`), when a take-up of an earlier tower began for it, or when Herdr gave it
 				// back with an earlier controller's terminal.

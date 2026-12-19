@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import type { FolderClaim } from "../../client/index.ts";
+import { folderHeldMessage } from "../../core/format/text.ts";
 import { type Context, type Live, folderPlaceKey, liveTerminals } from "../../core/host/run.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import { refuseAsAgent } from "../flights/guards.ts";
@@ -17,11 +18,10 @@ export interface FolderClaimContext {
 	known: ReadonlyMap<string, KnownTowerEntry>;
 	live: Live | undefined | (() => Promise<Live | undefined>);
 	freshlyClaimed?: Set<string>;
+	serverOlder?: boolean;
 }
 
-export function folderHeldMessage(claim: Pick<FolderClaim, "tower_id" | "place_key">): string {
-	return `this folder's tower is already open in workspace ${claim.tower_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${claim.place_key}\` in a plain terminal)`;
-}
+export { folderHeldMessage };
 
 /** Reads `hc ls --all` for stale-claim checks; returns `undefined` on any `AirportError` so cleanup fails closed. */
 export async function readLiveTerminals(ctx: Pick<Context, "run">): Promise<Live | undefined> {
@@ -111,7 +111,8 @@ export async function reconcileFolderClaims(
 		if (!tower?.controller) continue;
 		const terminal = tower.controller.terminal;
 		const inTab = space.tabs.some(tab => tab.terminals.some(entry => entry.terminal === terminal));
-		if (!inTab || live.get(terminal)?.state !== "live") continue;
+		const info = live.get(terminal);
+		if (!inTab || info?.state !== "live" || info.status === null) continue;
 		const key = serverPlaceKey(tower);
 		const list = groups.get(key) ?? [];
 		list.push({ space, tower });
@@ -166,7 +167,11 @@ export async function releaseFolderByHand(ctx: Context, cwd: string, folderArg?:
 		const placeKey = folderPlaceKey(path.resolve(cwd, folderArg ?? "."));
 		const claims = await store.listFolderClaims(placeKey);
 		const claim = claims[0];
-		if (!claim) return `no tower holds ${placeKey}`;
+		if (!claim) {
+			const all = await store.listFolderClaims();
+			if (all.length === 0) return `no tower holds ${placeKey}`;
+			return `no tower holds ${placeKey}\nHeld folders:\n${all.map(entry => `- ${entry.place_key} (workspace ${entry.tower_id})`).join("\n")}`;
+		}
 		await store.revokeControllerToken(claim.tower_id, claim.token_id);
 		return `Released folder ${placeKey} (was held by tower ${claim.tower_id}) and revoked its controller token.`;
 	} finally {

@@ -14,7 +14,7 @@ interface ClaimBody {
 interface ConflictBody {
 	error: string;
 	message: string;
-	claim: ClaimBody;
+	claim: { place_key: string; tower_id: string };
 }
 
 const bearer = (tok: string) => ({ authorization: `Bearer ${tok}` });
@@ -73,7 +73,6 @@ describe("server folder claims", () => {
 		]);
 		const statuses = [r1.status, r2.status].sort((a, b) => a - b);
 		expect(statuses).toEqual([200, 409]);
-
 		const winnerRes = r1.status === 200 ? r1 : r2;
 		const loserRes = r1.status === 409 ? r1 : r2;
 		const winner = (await winnerRes.json()) as ClaimBody;
@@ -83,8 +82,8 @@ describe("server folder claims", () => {
 		expect(["sp1", "sp2"]).toContain(winner.tower_id);
 		expect(loser.error).toBe("folder_claimed");
 		expect(loser.message).toContain(winner.tower_id);
-		expect(loser.claim).toEqual(winner);
-
+		expect(loser.claim).toEqual({ place_key: winner.place_key, tower_id: winner.tower_id });
+		expect("token_id" in loser.claim).toBe(false);
 		expect(await listClaims(srv.url, srv.humanToken, "/work/repo")).toEqual([winner]);
 	});
 
