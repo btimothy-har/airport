@@ -244,7 +244,7 @@ test("a saved patch ignores external diff, textconv, forced colour, and diff.nop
 	git(w.place, "config", "diff.fake.textconv", textconv);
 	fs.writeFileSync(path.join(copy.path, ".gitattributes"), "*.bin diff=fake\n");
 	const binary = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x00, 0x01]);
-	fs.writeFileSync(path.join(copy.path, "untracked.txt"), "hello world\n");
+	fs.writeFileSync(path.join(copy.path, "untracked.txt"), "kept text\n");
 	fs.writeFileSync(path.join(copy.path, "data.bin"), binary);
 
 	const { kept } = await removeCopy(w.ctx, w.repo, copy);
@@ -253,7 +253,7 @@ test("a saved patch ignores external diff, textconv, forced colour, and diff.nop
 	const fresh = path.join(w.root, "fresh");
 	git(w.root, "clone", "-q", path.join(w.root, "origin.git"), fresh);
 	git(fresh, "apply", `${copy.path}.patch`);
-	expect(fs.readFileSync(path.join(fresh, "untracked.txt"), "utf8")).toBe("hello world\n");
+	expect(fs.readFileSync(path.join(fresh, "untracked.txt"), "utf8")).toBe("kept text\n");
 	expect(fs.readFileSync(path.join(fresh, "data.bin")).equals(binary)).toBe(true);
 });
 
