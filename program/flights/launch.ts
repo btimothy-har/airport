@@ -8,6 +8,7 @@ import { type Launch, flightCharter, flightRole } from "../../core/format/text.t
 import { serverPlaceKey } from "../server-store.ts";
 import { ADMIN_TOKEN_FILE_ENV, type ProgramStore, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../store.ts";
 import { endTerminal, isMain, othersInWorktree } from "./flight-state.ts";
+import { subfolderOf } from "./copies.ts";
 
 // What a flight's effort starts omp with: its model role when omp's settings name it, else its thinking level; `med` starts omp as it starts on its own.
 const EFFORT_ROLES: Partial<Record<Effort, { role: string; thinking: string }>> = { lo: { role: "smol", thinking: "low" }, hi: { role: "slow", thinking: "high" } };
@@ -18,6 +19,14 @@ const LAUNCH_GAP_MS = 5_000;
 const LAUNCH_LOCK_STALE_MS = 30_000;
 const LAUNCH_LOCK_WAIT_MS = 60_000;
 const LAUNCH_LOCK_POLL_MS = 50;
+
+/** The subfolder of `worktree` matching a server-mode nested-folder tower (`towerDir` strictly inside `repoMain`), or `worktree` when at the repo root or when that subfolder does not exist in `worktree`. */
+export function nestedLaunchCwd(towerDir: string, repoMain: string, worktree: string): string {
+	const rel = subfolderOf(repoMain, towerDir);
+	if (!rel) return worktree;
+	const sub = path.join(worktree, rel);
+	return fs.existsSync(sub) && fs.statSync(sub).isDirectory() ? sub : worktree;
+}
 
 /**
  * Runs `launch` (one `hc run`) under the launch lock every state folder of the user shares, at least LAUNCH_GAP_MS after the launch before
@@ -100,11 +109,21 @@ export async function launchFlight(
 	const serverArgs = serverEnv ? [serverEnv[urlVar], serverEnv[TOKEN_FILE_ENV]] : [];
 	// `$$` is omp's pid only because this shell `exec`s omp: a launch that keeps the shell, or a launcher that spawns the real omp, makes every session of it do nothing (AIRPORT_PID in docs/refs/how-the-halves-meet.md).
 	const line = `${choose}${serverPrefix}AIRPORT_ROLE=flight AIRPORT_PID=$$ AIRPORT_HOME="$4" AIRPORT_SPACE="$5" AIRPORT_FLIGHT="$2" AIRPORT_REPO="$7" AIRPORT_REPO_LABEL="$8" AIRPORT_MAIN="$9" AIRPORT_FLIGHT_TITLE="\${11}" exec omp${launch.restart === "continued" ? " --continue" : ""}${pick ? ' "$effort_flag"' : ""} --config "$3" --system-prompt-template "\${10}" --extension "$6" --extension "\${6%/*/*}/flight/index.ts" --plugin-dir "\${6%/*/*/*}/prompts" "$1"`;
+	const recordedSub = launch.worktree && flight.copy.subfolder ? path.join(launch.worktree, flight.copy.subfolder) : undefined;
+	const cwd = store.mode === "server" && launch.worktree
+		? recordedSub
+			? fs.existsSync(recordedSub) && fs.statSync(recordedSub).isDirectory()
+				? recordedSub
+				: launch.worktree
+			: flight.copy.kind !== undefined || launch.restart === "continued"
+				? launch.worktree
+				: nestedLaunchCwd(serverPlaceKey(tower), flight.repo.main, launch.worktree)
+		: (launch.worktree ?? launch.main);
 	const { address } = await spaced(ctx, flight.id, () =>
 		hcJson<{ address: string }>(ctx.run, [
 			"run", "--bg", "--json", "--outlive-parent", "--no-notify",
 			...(nested ? ["--parent", controller.terminal] : []),
-			"--name", name, "--cwd", launch.worktree ?? launch.main, "--label", `flight=${flight.id}`,
+			"--name", name, "--cwd", cwd, "--label", `flight=${flight.id}`,
 			"--", ctx.shell, "-lic", line, "flight", flightCharter(flight, launch), flight.id, path.join(ctx.install, "omp-session", "flight", "flight.yml"),
 			ctx.home, tower.space, path.join(ctx.install, "omp-session", "shared", "extension.ts"), store.mode === "server" ? serverPlaceKey(tower) : flight.repo.key, store.mode === "server" ? tower.label : flight.repo.label, flight.repo.main, rolePath, flight.title,
 			...serverArgs,

@@ -10,6 +10,7 @@ pub mod import;
 pub mod log;
 pub mod message_board;
 pub mod openapi;
+pub mod places;
 pub mod plans;
 pub mod restart;
 pub mod routes;

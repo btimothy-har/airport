@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { FolderClaim } from "../client/index.ts";
+import type { FolderClaim, PlaceSettings, PutPlaceSettingsRequest } from "../client/index.ts";
 import type { Context } from "../core/host/run.ts";
 import { DELIVERY_FILE, DELIVERY_MS, type DeliveryState, GRACE_MS, openDeliveries, touchWake } from "../core/store/deliveries.ts";
 import type { Plan } from "../core/store/plans.ts";
@@ -14,7 +14,7 @@ import { OPEN_STATES, type ListedTicket, type SessionRow, type Ticket, type Tick
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { serverStore } from "./server-store.ts";
 
-export { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type FolderClaim, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV };
+export { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, type FolderClaim, type PlaceSettings, type PutPlaceSettingsRequest, type ServerConfig, serverConfigOf, TOKEN_FILE_ENV };
 export const STOPPED_SEND = "the send was stopped: nothing was delivered";
 export const DELIVERY_POLL_MS = 25;
 export interface ProgramStore {
@@ -40,6 +40,11 @@ export interface ProgramStore {
 	claimFolder(space: string, opts?: { mintIfMissing?: boolean }): Promise<FolderClaim | undefined>;
 	releaseFolderClaim(space: string, opts?: { expectedTokenId?: string }): Promise<void>;
 	revokeControllerToken(space: string, tokenId: string): Promise<void>;
+	// Place settings (server mode; refused in local mode)
+	listPlaces(): Promise<PlaceSettings[]>;
+	resolvePlace(folder: string, space?: string): Promise<PlaceSettings | null>;
+	setPlace(req: PutPlaceSettingsRequest): Promise<PlaceSettings>;
+	removePlace(folder: string): Promise<void>;
 
 	// Tower take-up & controller state
 	hasTicketStore(): boolean;
@@ -372,6 +377,19 @@ function localStore(home: string): ProgramStore {
 
 		serverCommit() {
 			return Promise.resolve(undefined);
+		},
+
+		async listPlaces() {
+			throw new AirportError("place settings are only available in server mode");
+		},
+		async resolvePlace() {
+			throw new AirportError("place settings are only available in server mode");
+		},
+		async setPlace() {
+			throw new AirportError("place settings are only available in server mode");
+		},
+		async removePlace() {
+			throw new AirportError("place settings are only available in server mode");
 		},
 
 		dispose() {

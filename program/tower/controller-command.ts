@@ -23,7 +23,7 @@ export function shellLine(argv: string[]): string {
  * named, as adoption does), else that folder. Throws when git cannot read that folder, before anything is made: a tick reports it for
  * a workspace it reaches and tries again, `open tower` and `choose` fail with it. The tower's folder and repository are fixed when its store is first written.
  */
-export async function controllerFolder(ctx: Context, space: AppSpace, terminal = space.tabs[0]?.terminals[0]?.terminal): Promise<{ folder: string; label: string; repo?: Repo }> {
+export async function controllerFolder(ctx: Context, space: AppSpace, terminal = space.tabs[0]?.terminals[0]?.terminal, ignorePlacesFile = false): Promise<{ folder: string; label: string; repo?: Repo }> {
 	let start = space.folder;
 	if (terminal) {
 		try {
@@ -33,7 +33,7 @@ export async function controllerFolder(ctx: Context, space: AppSpace, terminal =
 			if (!(error instanceof AirportError)) throw error;
 		}
 	}
-	const repo = await repoFor(start, ctx.run, ctx.userHome);
+	const repo = await repoFor(start, ctx.run, ctx.userHome, { ignorePlacesFile });
 	// A tower stores only a repository (`placeOf` gives a folder's place): `repo` marks it as in a repository, for its scope line and for flights started without `repo`.
 	if (repo) return repo.folder ? { folder: repo.main, label: repo.label } : { folder: repo.main, label: repo.label, repo };
 	const folder = real(start);

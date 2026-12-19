@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { flightOfSession, sessionPrefix } from "../../core/store/tickets/names.ts";
 import { type Context, folderPlaceKey, real, repoFor, repoPath } from "../../core/host/run.ts";
-import { plainPlaceText } from "../../core/host/places.ts";
+import { plainPlaceText, serverPlainPlaceText } from "../../core/host/places.ts";
 import { couldNotMake, dropFresh, makeCopy } from "./copies.ts";
 import { type Tower, AirportError, EFFORTS, FLIGHT_ID, type Flight, type NewFlight, PRODUCT_WORDS, type Paths, birdOf, pickCallsign, placeOf } from "../../core/store/store.ts";
 import { serverPlaceKey } from "../server-store.ts";
@@ -44,15 +44,16 @@ export async function create(ctx: Context, p: Paths, tower: Tower, store: Progra
 		);
 	if (id === undefined) throw new AirportError("every callsign is taken: give the flight a name");
 	let repo = placeOf(tower);
+	const plainText = (dir: string): string => (store.mode === "server" ? serverPlainPlaceText(dir) : plainPlaceText(ctx.userHome, dir));
 	const ask = (dir: string) =>
-		repoFor(dir, ctx.run, ctx.userHome).catch((error: unknown) => {
+		repoFor(dir, ctx.run, ctx.userHome, { ignorePlacesFile: store.mode === "server" }).catch((error: unknown) => {
 			throw error instanceof AirportError ? new AirportError(`flight ${id}: ${error.message}`) : error;
 		});
 	if (given) {
 		const dir = repoPath(given, store.mode === "server" ? serverPlaceKey(tower) : tower.folder, ctx.userHome);
 		const found = await ask(dir);
 		// A checkout that is a worktree of a bare store is plain omp, as a folder in no git is; a bare repository itself is not a place.
-		if (!found && fs.existsSync(dir) && fs.statSync(dir).isDirectory() && (await gitIn(ctx, dir)(["rev-parse", "--is-inside-work-tree"])).stdout.trim() === "true") throw new AirportError(`flight ${id}: ${plainPlaceText(ctx.userHome, real(dir))}`);
+		if (!found && fs.existsSync(dir) && fs.statSync(dir).isDirectory() && (await gitIn(ctx, dir)(["rev-parse", "--is-inside-work-tree"])).stdout.trim() === "true") throw new AirportError(`flight ${id}: ${plainText(real(dir))}`);
 		if (!found) throw new AirportError(`flight ${id}: ${given} names no folder, or a bare repository`);
 		if (store.mode === "server" && folderPlaceKey(dir) !== serverPlaceKey(tower)) {
 			throw new AirportError(`flight ${id}: a tower works in its own folder (${repo.label}) only, not ${found.label}`);
@@ -66,7 +67,7 @@ export async function create(ctx: Context, p: Paths, tower: Tower, store: Progra
 		if (!found.folder && !found.key.startsWith("place:")) throw new AirportError(`flight ${id}: ${repo.main} is in a git repository now: name it with repo`);
 		repo = found;
 	}
-	if (repo.folder) throw new AirportError(`flight ${id}: ${plainPlaceText(ctx.userHome, repo.main)}`);
+	if (repo.folder) throw new AirportError(`flight ${id}: ${plainText(repo.main)}`);
 	// A place with commands of its own (key `place:`) needs no commit: its create command makes the copy.
 	if (!repo.key.startsWith("place:")) {
 		const head = await gitIn(ctx, repo.main)(["rev-parse", "HEAD"]);
@@ -75,7 +76,8 @@ export async function create(ctx: Context, p: Paths, tower: Tower, store: Progra
 		if (fs.realpathSync(repo.main) === fs.realpathSync(ctx.userHome)) throw new AirportError(`flight ${id}: ${repo.main} is the home folder, where omp makes no session worktree: a flight cannot work in this repository`);
 	}
 	// The copy is made first: a repository that cannot give one stops the flight before anything of it exists.
-	const copy = await makeCopy(ctx, repo, id).catch(couldNotMake(id));
+	const serverCopy = store.mode === "server" ? { towerDir: serverPlaceKey(tower), place: await store.resolvePlace(serverPlaceKey(tower), tower.space) } : undefined;
+	const copy = await makeCopy(ctx, repo, id, serverCopy).catch(couldNotMake(id));
 	// A closed flight's id may be taken again: its session rows must not be resumed by the new flight.
 	await store.forgetSessions(tower.space, sessionPrefix(tower.space, id));
 	// The charter reads neither the terminal nor the launch time, which a new flight has not got yet.

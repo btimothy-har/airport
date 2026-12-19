@@ -5,6 +5,7 @@ import { type Context, liveTerminals } from "../../core/host/run.ts";
 import { couldNotMake, dropFresh, makeCopy } from "./copies.ts";
 import { type Tower, AirportError, type Paths } from "../../core/store/store.ts";
 import type { ProgramStore } from "../store.ts";
+import { serverPlaceKey } from "../server-store.ts";
 import { assignedLine, endTerminal, flightOf, isMain, othersInWorktree, sessionStateOf } from "./flight-state.ts";
 import { launchFlight } from "./launch.ts";
 
@@ -23,7 +24,8 @@ export async function start(ctx: Context, p: Paths, tower: Tower, store: Program
 	const others = worktree ? await othersInWorktree(ctx, store, tower, flight, worktree, live) : [];
 	if (others.length > 0) throw new AirportError(`flight ${id}: its worktree ${worktree} is the worktree of ${others.join(", ")}: bring it to the user`);
 	// Made before anything is ended: a repository that cannot give a copy leaves the flight as it was. Whatever fails after it, the copy goes with it.
-	const copy = worktree ? undefined : await makeCopy(ctx, flight.repo, id).catch(couldNotMake(id));
+	const serverCopy = !worktree && store.mode === "server" ? { towerDir: serverPlaceKey(tower), place: await store.resolvePlace(serverPlaceKey(tower), tower.space) } : undefined;
+	const copy = worktree ? undefined : await makeCopy(ctx, flight.repo, id, serverCopy).catch(couldNotMake(id));
 	// The old session's tickets go back before the launch: a start that fails after that still says which, as one that succeeds does.
 	let back: string[] = [];
 	try {
