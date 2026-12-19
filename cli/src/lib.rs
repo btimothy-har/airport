@@ -1,12 +1,15 @@
 pub mod cli;
+pub mod flight_state;
 pub mod guards;
+pub mod herdr;
 pub mod http;
+pub mod ops;
+pub mod park;
 pub mod version;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
-
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirportError {
     pub message: String,
@@ -32,10 +35,11 @@ impl Env for ProcessEnv {
     }
 }
 
-/// Minimal clock seam so HTTP retries can be unit-tested deterministically.
+/// Minimal clock seam so HTTP retries, flight liveness, and plan formatting can be unit-tested deterministically.
 pub trait Clock {
     fn now(&self) -> Instant;
     fn sleep(&self, duration: Duration);
+    fn epoch_ms(&self) -> i64;
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -49,16 +53,23 @@ impl Clock for SystemClock {
     fn sleep(&self, duration: Duration) {
         std::thread::sleep(duration);
     }
-}
 
+    fn epoch_ms(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
+    let runner = herdr::ProcessRunner;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let out = cli::run_cli(&args, &env, install_dir.as_deref());
+    let out = cli::run_cli(&args, &env, install_dir.as_deref(), &runner);
     let mut stdout = io::stdout().lock();
     for line in out.stdout {
         if writeln!(stdout, "{line}").is_err() {
