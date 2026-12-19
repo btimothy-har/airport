@@ -124,11 +124,29 @@ pub fn make_copy(
             ctx,
             dir: server.tower_dir,
         }
-        .run(&["config", "--bool", "--get", "extensions.worktreeConfig"]);
-        if cfg.code != 0 || cfg.stdout.trim() != "true" {
+        .run(&[
+            "config",
+            "--local",
+            "--bool",
+            "--get",
+            "extensions.worktreeConfig",
+        ]);
+        if cfg.code == 1 || (cfg.code == 0 && cfg.stdout.trim() == "false") {
             return Err(AirportError::new(format!(
                 "this repository's sparse checkout does not have extensions.worktreeConfig enabled; run `git -C \"{}\" config extensions.worktreeConfig true` once so partial copies do not modify shared git config",
                 place.main.display()
+            )));
+        }
+        if cfg.code != 0 || cfg.stdout.trim() != "true" {
+            let raw = if !cfg.stderr.is_empty() {
+                &cfg.stderr
+            } else {
+                &cfg.stdout
+            };
+            return Err(AirportError::new(format!(
+                "git cannot read extensions.worktreeConfig in {}: {}",
+                server.tower_dir.display(),
+                prompt_line(&first_line(raw))
             )));
         }
     }

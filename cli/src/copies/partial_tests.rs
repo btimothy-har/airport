@@ -288,7 +288,7 @@ fn configured_full_copy_resolves_symlink_and_creates_branch_last_without_hooks()
 fn partial_copy_limits_cone_passes_six_env_vars_and_saves_outside_cone_files_on_close() {
     let s = SparseScratch::new("partial", true);
     let team_a = s.main_dir.join("areas/team-a");
-    let cmd = r#"printf "%s|%s|%s|%s|%s" "$PWD" "$AIRPORT_WORK_DIR" "$AIRPORT_SUBFOLDER" "$AIRPORT_BRANCH" "$AIRPORT_PLACE" > .setup-env"#;
+    let cmd = r#"printf "%s|%s|%s|%s|%s|%s" "$AIRPORT_COPY" "$AIRPORT_WORK_DIR" "$AIRPORT_SUBFOLDER" "$AIRPORT_FLIGHT" "$AIRPORT_BRANCH" "$AIRPORT_PLACE" > .setup-env"#;
     let place = s.place(Some(&s.wt_root), &["tools/meta"], Some(cmd));
     let runner = Intercept::new(|_, _, _| None);
     let copy = s.make(&runner, "heron-11", &team_a, Some(&place)).unwrap();
@@ -311,7 +311,7 @@ fn partial_copy_limits_cone_passes_six_env_vars_and_saves_outside_cone_files_on_
         vec!["areas/team-a", "areas/team-b", "tools/meta"]
     );
     let expected_env = format!(
-        "{}|{}|areas/team-a|{}|{}",
+        "{}|{}|areas/team-a|heron-11|{}|{}",
         copy.path.display(),
         copy.path.join("areas/team-a").display(),
         copy.branch,
@@ -345,12 +345,6 @@ fn partial_copy_limits_cone_passes_six_env_vars_and_saves_outside_cone_files_on_
         fs::read_to_string(&patch)
             .unwrap()
             .contains("areas/team-b/outside.txt")
-    );
-    assert!(
-        runner
-            .git_calls()
-            .iter()
-            .any(|a| a.contains(&"fsmonitor--daemon".into()) && a.contains(&"stop".into()))
     );
     assert!(run_git(&s.main_dir, &["branch", "--list", &copy.branch]).contains(&copy.branch));
 }
@@ -490,16 +484,20 @@ fn mid_flight_failures_roll_back_without_deleting_branches_and_preserve_errors()
             );
         }
         if kind == "setup_timeout" {
-            assert_eq!(*seen_timeout.lock().unwrap(), Some(TREE_TIMEOUT));
-        }
-        if kind == "worktree_add" {
-            assert!(
-                !runner
-                    .git_calls()
-                    .iter()
-                    .any(|a| a.contains(&"fsmonitor--daemon".into()))
+            assert_eq!(
+                *seen_timeout.lock().unwrap(),
+                Some(Duration::from_secs(600))
             );
         }
+        let saw_fsmon = runner
+            .git_calls()
+            .iter()
+            .any(|a| a.contains(&"fsmonitor--daemon".into()) && a.contains(&"stop".into()));
+        assert_eq!(
+            saw_fsmon,
+            kind != "worktree_add",
+            "{kind} fsmonitor stop mismatch"
+        );
         assert!(
             !runner
                 .git_calls()
@@ -509,7 +507,16 @@ fn mid_flight_failures_roll_back_without_deleting_branches_and_preserve_errors()
                         || a.contains(&"-d".into())
                         || a.contains(&"--delete".into())))
         );
-        assert_eq!(fs::read_dir(&s.wt_root).unwrap().count(), 0);
+        let used_dir = if use_wt_root {
+            s.wt_root.clone()
+        } else {
+            s.home.join(".airport/wt/repo")
+        };
+        assert_eq!(
+            fs::read_dir(&used_dir).unwrap().count(),
+            0,
+            "{kind} left folder"
+        );
         assert_eq!(
             run_git(&s.main_dir, &["worktree", "list", "--porcelain"])
                 .lines()
@@ -542,4 +549,23 @@ fn mid_flight_failures_roll_back_without_deleting_branches_and_preserve_errors()
         .message,
         "git sparse-checkout set failed: fatal: sparse boom (clean-up left worktree registration)"
     );
+
+    // Create-only branch creation fails if the branch already exists and rollback never deletes it.
+    let s = SparseScratch::new("branch-kept", true);
+    let place = s.place(
+        Some(&s.wt_root),
+        &[],
+        Some(r#"git update-ref "refs/heads/$AIRPORT_BRANCH" HEAD"#),
+    );
+    let err = s
+        .make(
+            &Sandbox,
+            "f-keep",
+            &s.main_dir.join("areas/team-a"),
+            Some(&place),
+        )
+        .unwrap_err();
+    assert!(err.message.contains("git update-ref wt/"));
+    assert_eq!(fs::read_dir(&s.wt_root).unwrap().count(), 0);
+    assert!(!run_git(&s.main_dir, &["branch", "--list", "wt/*"]).is_empty());
 }
