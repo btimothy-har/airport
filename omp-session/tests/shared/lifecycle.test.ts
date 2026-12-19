@@ -139,9 +139,9 @@ describe("the footer notice", () => {
 
 			// A new commit of the same version, and a new version of the same commit, are each another build.
 			writeVersion(rig, "0.2.0 abcdef1234567890\n");
-			expect(await check(rig)).toEqual([["airport", "airport 0.2.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty"]]);
+			expect(await check(rig)).toEqual([["airport", NOTICE]]);
 			writeVersion(rig, "0.3.0 0123456789abcdef\n");
-			expect(await check(rig)).toEqual([["airport", "airport 0.3.0 (0123456) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty"]]);
+			expect(await check(rig)).toEqual([["airport", NOTICE]]);
 
 			// An install in the middle of its rewrite leaves no file, or an empty one: the notice stays as it is.
 			fs.rmSync(path.join(rig.dir, "version"));
@@ -167,7 +167,7 @@ describe("the footer notice", () => {
 			REL_OLD,
 			REL_NEW.commit,
 			REL_NEW,
-			"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty",
+			"Update: /restart (empty input)",
 		],
 		[
 			"server only differs with a matching installed server binary",
@@ -175,7 +175,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			DEV_NEW,
-			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+			"Update: terminal: airport server-agent restart",
 		],
 		[
 			"server only differs with a stale installed server binary",
@@ -183,7 +183,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			DEV_OLD,
-			"airport dev (abcdef1) is installed; the server runs 0123456: run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal",
+			"Update: terminal: make airport SERVER=1 then airport server-agent restart",
 		],
 		[
 			"server only differs when no server-version file was recorded",
@@ -191,7 +191,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			undefined,
-			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+			"Update: terminal: airport server-agent restart",
 		],
 		[
 			"server only differs when server-version commit is unknown",
@@ -199,7 +199,7 @@ describe("the footer notice", () => {
 			DEV_NEW,
 			DEV_OLD.commit,
 			DEV_UNKNOWN,
-			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+			"Update: terminal: airport server-agent restart",
 		],
 		[
 			"both session and server differ with a fresh installed server binary",
@@ -207,7 +207,7 @@ describe("the footer notice", () => {
 			REL_OLD,
 			REL_OLD.commit,
 			REL_NEW,
-			"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+			"Update: /restart (empty input); terminal: airport server-agent restart",
 		],
 		[
 			"both session and server differ with a stale installed server binary",
@@ -215,13 +215,15 @@ describe("the footer notice", () => {
 			DEV_OLD,
 			DEV_OLD.commit,
 			DEV_OLD,
-			"airport dev (abcdef1) is installed; this session runs dev (0123456): /restart when the input box is empty; the server runs 0123456: run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal",
+			"Update: /restart (empty input); terminal: make airport SERVER=1 then airport server-agent restart",
 		],
 		["unreachable server commit is undefined", DEV_NEW, DEV_NEW, undefined, DEV_NEW, undefined],
 		["empty server commit produces no notice", DEV_NEW, DEV_NEW, "", DEV_NEW, undefined],
 		["unknown server commit produces no notice", DEV_NEW, DEV_NEW, "unknown", DEV_NEW, undefined],
 		["unknown installed commit suppresses server mismatch", DEV_UNKNOWN, DEV_UNKNOWN, DEV_OLD.commit, DEV_OLD, undefined],
 	])("footerNotice: %s", (_label, installed, started, serverCommit, installedServer, expected) => {
-		expect(footerNotice(installed, started, serverCommit, installedServer)).toBe(expected);
+		const notice = footerNotice(installed, started, serverCommit, installedServer);
+		if (expected !== undefined) expect(notice?.length).toBeLessThanOrEqual(100);
+		expect(notice).toBe(expected);
 	});
 });

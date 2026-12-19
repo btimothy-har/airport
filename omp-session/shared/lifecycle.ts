@@ -2,7 +2,7 @@
  * A session's name, the footer notice for a newer airport install or server build, and the `/park` command: what every session does from its start, whatever its role.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { type Build, buildText, readBuild, readServerBuild, shortCommit } from "../../core/host/build.ts";
+import { type Build, readBuild, readServerBuild } from "../../core/host/build.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { type AirportSession } from "./session.ts";
 import { runAirport } from "./airport-process.ts";
@@ -35,20 +35,19 @@ export function footerNotice(
 		serverCommit !== installed.commit;
 	const parts: string[] = [];
 	if (sessionDiffers) {
-		parts.push(`this session runs ${buildText(started)}: /restart when the input box is empty`);
+		parts.push("/restart (empty input)");
 	}
 	if (serverDiffers) {
 		const needsRebuild =
 			installedServer !== undefined &&
 			installedServer.commit !== "unknown" &&
 			installedServer.commit !== installed.commit;
-		const action = needsRebuild
-			? "run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal"
-			: "run `airport server-agent restart` in a plain terminal";
-		parts.push(`the server runs ${shortCommit(serverCommit)}: ${action}`);
+		parts.push(needsRebuild
+			? "terminal: make airport SERVER=1 then airport server-agent restart"
+			: "terminal: airport server-agent restart");
 	}
 	if (parts.length === 0) return undefined;
-	return `airport ${buildText(installed)} is installed; ${parts.join("; ")}`;
+	return `Update: ${parts.join("; ")}`;
 }
 
 export function registerLifecycle(s: AirportSession): void {
