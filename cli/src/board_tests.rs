@@ -1,4 +1,31 @@
 use super::*;
+use crate::http::{BaseUrl, RawResponse, RetryPolicy, TransportError};
+
+type Handler = Box<dyn Fn(&str) -> Result<RawResponse, TransportError>>;
+struct StubTransport(Handler);
+impl Transport for StubTransport {
+    fn send(
+        &self,
+        _m: &str,
+        url: &str,
+        _bearer: Option<&str>,
+        _b: Option<&str>,
+    ) -> Result<RawResponse, TransportError> {
+        (self.0)(url)
+    }
+}
+
+fn http_with(
+    f: impl Fn(&str) -> Result<RawResponse, TransportError> + 'static,
+) -> HttpClient<StubTransport> {
+    HttpClient::with_parts(
+        StubTransport(Box::new(f)),
+        SystemClock,
+        BaseUrl::Static("http://127.0.0.1:1".into()),
+        None,
+        RetryPolicy::default(),
+    )
+}
 
 #[test]
 fn resolve_scope_disambiguates_duplicate_labels_and_rejects_unknown_scope() {
@@ -143,4 +170,56 @@ fn format_board_orders_done_and_closed_desc_scrubs_all_fields_and_uses_js_trim()
         },
     );
     assert_eq!(nel.queues.iter().find(|q| q.id == "done").unwrap().count, 0);
+}
+
+#[test]
+fn run_board_surfaces_transport_faults_and_500_and_maps_flights_404_to_no_tower() {
+    let fatal = http_with(|_| {
+        Err(TransportError::Fatal(ClientError::new(
+            0,
+            "network_error",
+            "connection reset",
+        )))
+    });
+    assert_eq!(
+        run_board_with(&fatal, "sp1", &BoardQuery::default())
+            .unwrap_err()
+            .message,
+        "connection reset"
+    );
+    let err_500 = http_with(|_| {
+        Ok(RawResponse {
+            status: 500,
+            reason: "Internal Server Error".into(),
+            body: r#"{"error":"internal","message":"store broken"}"#.into(),
+        })
+    });
+    assert_eq!(
+        run_board_with(&err_500, "sp1", &BoardQuery::default())
+            .unwrap_err()
+            .message,
+        "store broken"
+    );
+    let flights_404 = http_with(|url| {
+        if url.ends_with("/flights") {
+            Ok(RawResponse {
+                status: 404,
+                reason: "Not Found".into(),
+                body: r#"{"error":"not_found","message":"tower 'sp1' not found"}"#.into(),
+            })
+        } else {
+            Ok(RawResponse {
+                status: 200,
+                reason: "OK".into(),
+                body: r#"{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha"}"#
+                    .into(),
+            })
+        }
+    });
+    assert_eq!(
+        run_board_with(&flights_404, "sp1", &BoardQuery::default())
+            .unwrap_err()
+            .message,
+        "this workspace has no tower yet"
+    );
 }
