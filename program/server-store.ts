@@ -307,34 +307,9 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 		},
 		checkTicketStore() {},
 
-		async hasScratchpadEntries(space) {
-			const existing = controllerTokenLink(space);
-			if (fs.existsSync(existing) || (config.tokenFile && !env.AIRPORT_FLIGHT && env.AIRPORT_SPACE === space)) {
-				try {
-					const ctrl = await controllerClient(space);
-					const res = await ctrl.scratchpad.list(space, { all: true, limit: 1 });
-					return res.entries.length > 0;
-				} catch (error) {
-					asAirportError(error);
-				}
-			}
-			// Mint an ephemeral controller token only for this check and revoke it immediately so dead earlier towers leave no tokens behind.
-			try {
-				const minted = await adminClient().http.mintToken({
-					role: "controller",
-					tower_id: space,
-					flight_id: null,
-					terminal_key: controllerName(space),
-				});
-				try {
-					const res = await clientFor(minted.token_file).scratchpad.list(space, { all: true, limit: 1 });
-					return res.entries.length > 0;
-				} finally {
-					await adminClient().http.revokeToken(minted.token_id).catch(() => undefined);
-				}
-			} catch (error) {
-				asAirportError(error);
-			}
+		async hasScratchpadEntries() {
+			// In server mode the scratchpad belongs to the folder (place_key), so a new tower sees earlier entries automatically and take-up selects candidates by conversation alone.
+			return false;
 		},
 		async takeUpTower(toSpace, fromSpace) {
 			try {
