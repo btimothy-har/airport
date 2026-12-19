@@ -4,9 +4,9 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::scrub;
 use crate::ticket_format::{
-    Badge, Chip, FlightListResponse, NOTE_BADGE, NoteItem, ServerTower, TitledFlight, ago,
-    chips_of, clean, close_reason_str, closed_badge, holder_text, https_url, log_line,
-    map_ticket_update, option_of, parse_ticket_id, pull_text, stamp, state_badge, who,
+    Badge, Chip, FlightListResponse, NOTE_BADGE, ServerTower, TimelineItem, TitledFlight, ago,
+    build_timeline, chips_of, clean, close_reason_str, closed_badge, holder_text, https_url,
+    log_line, option_of, parse_ticket_id, pull_text, stamp, state_badge, who,
 };
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::TicketView;
@@ -89,53 +89,36 @@ pub fn format_page(
     now_ms: i64,
     flights: &[TitledFlight],
 ) -> Page {
-    let mut notes = Vec::new();
-    let mut logs = Vec::new();
-    for u in &view.updates {
-        let mapped = map_ticket_update(u, view.ticket.closed_as);
-        if let Some(n) = mapped.note {
-            notes.push(n);
-        }
-        if let Some(l) = mapped.log {
-            logs.push(l);
-        }
-    }
-    notes.sort_by_key(|n| n.at);
-
-    let mut timeline = Vec::with_capacity(notes.len() + logs.len());
+    let items = build_timeline(&view.updates, view.ticket.closed_as);
+    let mut timeline = Vec::with_capacity(items.len());
     let mut last_at = view.ticket.created_at;
-    let mut next_note = 0;
-    let push_note = |n: &NoteItem, out: &mut Vec<Entry>, last: &mut i64| {
-        *last = n.at;
-        out.push(Entry::Comment {
-            kind: "note",
-            author: scrub(who(&n.author, space)),
-            when: stamp(n.at),
-            ago: ago(n.at, now_ms),
-            style: "comment",
-            badge: NOTE_BADGE,
-            body: clean(&n.body),
-        });
-    };
-    for l in &logs {
-        while next_note < notes.len() && notes[next_note].at <= l.at {
-            push_note(&notes[next_note], &mut timeline, &mut last_at);
-            next_note += 1;
+    for item in items {
+        match item {
+            TimelineItem::Note(n) => {
+                last_at = n.at;
+                timeline.push(Entry::Comment {
+                    kind: "note",
+                    author: scrub(who(&n.author, space)),
+                    when: stamp(n.at),
+                    ago: ago(n.at, now_ms),
+                    style: "comment",
+                    badge: NOTE_BADGE,
+                    body: clean(&n.body),
+                });
+            }
+            TimelineItem::Log(l) => {
+                last_at = l.at;
+                timeline.push(Entry::Event {
+                    kind: l.kind.as_str(),
+                    author: scrub(who(&l.author, space)),
+                    when: stamp(l.at),
+                    ago: ago(l.at, now_ms),
+                    style: "event",
+                    tone: l.kind.tone(),
+                    text: scrub(&log_line(l.kind, &l.author, &l.text, space)),
+                });
+            }
         }
-        last_at = l.at;
-        timeline.push(Entry::Event {
-            kind: l.kind.as_str(),
-            author: scrub(who(&l.author, space)),
-            when: stamp(l.at),
-            ago: ago(l.at, now_ms),
-            style: "event",
-            tone: l.kind.tone(),
-            text: scrub(&log_line(l.kind, &l.author, &l.text, space)),
-        });
-    }
-    while next_note < notes.len() {
-        push_note(&notes[next_note], &mut timeline, &mut last_at);
-        next_note += 1;
     }
 
     let t = &view.ticket;

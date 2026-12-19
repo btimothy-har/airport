@@ -137,6 +137,11 @@ describeCli("airport CLI behaviour specs", target => {
 		const shown = await f.run(target, ["place", "show", sub]);
 		expect(shown.code).toBe(0);
 		expect(shown.stdout).toContain(`Place settings for ${sub} (from ${f.placeKey}):\n`);
+		expect(await f.run(target, ["place", "show", f.repo])).toEqual({
+			code: 0,
+			stdout: `Place settings for ${f.placeKey}:\n  worktree folder: ${missingWt}\n  extra paths: tools/meta\n  setup command: bin/new-setup\n`,
+			stderr: "",
+		});
 
 		// Controller `place show` with no folder defaults to its tower's own folder.
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
@@ -182,15 +187,40 @@ describeCli("airport CLI behaviour specs", target => {
 		expect(onMissing.stdout).toContain(`Warning: place folder ${missingPlace} does not exist yet.\n`);
 		expect((await f.run(target, ["place", "remove", missingPlace])).code).toBe(0);
 
-		const ctrlNoTower = await f.run(target, ["place", "show"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-missing", AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
+		// Controller `place show` with missing tower falls back to cwd: refused for a controller token of another folder, succeeds with a host token.
+		expect(
+			await f.run(target, ["place", "show"], {
+				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-missing", AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
+			}),
+		).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "controllers can only resolve place settings for their own tower's folder\n",
 		});
-		expect(ctrlNoTower.code).toBe(1);
+		expect(
+			await f.run(target, ["place", "show"], {
+				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-missing", AIRPORT_TOKEN_FILE: f.server!.humanTokenFile, AIRPORT_ADMIN_TOKEN_FILE: "" },
+			}),
+		).toEqual({
+			code: 0,
+			stdout: `No place settings apply to ${f.placeKey}.\n`,
+			stderr: "",
+		});
 
 		expect(await f.run(target, ["place", "set", "--setup-command", "x"], { env: { AIRPORT_ROLE: "controller" } })).toEqual({
 			code: 1,
 			stdout: "",
 			stderr: "airport place set runs in a terminal of yours, not in a controller's or flight's session\n",
+		});
+		expect(await f.run(target, ["place", "remove"], { env: { AIRPORT_ROLE: "controller" } })).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "airport place remove runs in a terminal of yours, not in a controller's or flight's session\n",
+		});
+		expect(await f.run(target, ["place", "list"], { env: { OMPCODE: "1" } })).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "airport place list runs in a terminal of yours, not in a controller's or flight's session\n",
 		});
 		expect(await f.run(target, ["place", "show"], { env: { AIRPORT_ROLE: "flight" } })).toEqual({
 			code: 1,
