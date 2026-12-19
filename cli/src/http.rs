@@ -375,6 +375,17 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         self.request_with_body("PATCH", path, Some(&json), auth)
     }
 
+    pub fn put_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        auth: bool,
+    ) -> Result<R, ClientError> {
+        let json = serde_json::to_string(body)
+            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
+        self.request_with_body("PUT", path, Some(&json), auth)
+    }
+
     fn request_with_body<R: DeserializeOwned>(
         &self,
         method: &str,
@@ -788,21 +799,30 @@ mod tests {
     fn encode_segment_and_post_json_match_contract() {
         assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
         assert_eq!(encode_segment("a-b_c.d~1!*'()"), "a-b_c.d~1!*'()");
-        let r = RawResponse {
+        let r1 = RawResponse {
             status: 200,
             reason: "OK".into(),
             body: r#"{"ok":true}"#.into(),
         };
+        let r2 = r1.clone();
         let u = BaseUrl::Static("http://127.0.0.1:9999".into());
-        let t = FakeTransport::new(vec![Ok(r)]);
+        let t = FakeTransport::new(vec![Ok(r1), Ok(r2)]);
         let c = HttpClient::with_parts(t, FakeClock::new(), u, None, RetryPolicy::default());
         let res: serde_json::Value = c
             .post_json("/t", &serde_json::json!({"a": 1}), false)
             .unwrap();
         assert_eq!(res["ok"], true);
+        let put_res: serde_json::Value = c
+            .put_json("/t/1", &serde_json::json!({"b": 2}), false)
+            .unwrap();
+        assert_eq!(put_res["ok"], true);
         assert_eq!(
             c.transport.bodies.borrow()[0].as_deref(),
             Some(r#"{"a":1}"#)
+        );
+        assert_eq!(
+            c.transport.bodies.borrow()[1].as_deref(),
+            Some(r#"{"b":2}"#)
         );
     }
 }

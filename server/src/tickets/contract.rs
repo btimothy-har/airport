@@ -1,7 +1,8 @@
 use crate::deliveries::WaitOutcome;
 pub use airport_protocol::{
-    CloseReason, LabelColour, LabelName, ListedTicket, Ticket, TicketLabel, TicketListResponse,
-    TicketPlace, TicketPlaceListResponse, TicketRef, TicketState, TicketUnderCount, TicketUpdate,
+    CloseReason, LabelColour, LabelName, ListedTicket, ReleaseAllTicketsRequest,
+    ReleaseAllTicketsResponse, Ticket, TicketLabel, TicketListResponse, TicketPlace,
+    TicketPlaceListResponse, TicketRef, TicketState, TicketUnderCount, TicketUpdate,
     TicketUpdateKind, TicketView, TicketWaitRef,
 };
 use serde::{Deserialize, Serialize};
@@ -99,18 +100,6 @@ pub struct AssignTicketResponse {
     pub ticket: Ticket,
     pub delivery_id: Option<i64>,
     pub delivery_outcome: Option<WaitOutcome>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ReleaseAllTicketsRequest {
-    pub holder: String,
-    #[schema(min_length = 1, max_length = 8000)]
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ReleaseAllTicketsResponse {
-    pub tickets: Vec<Ticket>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

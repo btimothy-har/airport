@@ -1,12 +1,19 @@
 //! Flight session liveness classifier and terminal helpers, matching `program/flights/flight-state.ts`.
 
-use crate::Clock;
-use crate::herdr::{TerminalInfo, hc_json};
+use crate::herdr::{TerminalInfo, hc_json, live_terminals};
+use crate::http::{HttpClient, encode_segment};
 use crate::run::CommandRunner;
+use crate::{AirportError, Clock};
+use airport_protocol::{FlightRecord, SessionListResponse, Tower, TowerListResponse};
 use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// How long a terminal may run without an agent showing before its session counts as ended.
 pub const STARTING_MS: i64 = 120_000;
+
+/// Why a session's claims go back to the queue, whichever command finds it ended.
+pub const SESSION_ENDED: &str = "the flight's session ended";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
     Starting,
@@ -113,5 +120,29 @@ mod tests {
         let err = end_terminal(&rec, "t9");
         assert_eq!(err.as_deref(), Some("hc wait failed: still alive"));
         assert_eq!(*rec.0.lock().unwrap(), vec!["kill", "wait", "rm"]);
+    }
+    fn sample_flight(main: &Path, custom: Option<&str>, folder: Option<bool>) -> FlightRecord {
+        FlightRecord {
+            id: "owl-10".into(),
+            title: "Fix".into(),
+            charter: "Do it".into(),
+            repo: airport_protocol::PlaceRef {
+                key: main.display().to_string(),
+                label: "alpha".into(),
+                main: main.display().to_string(),
+                folder,
+            },
+            effort: None,
+            terminal: "t1".into(),
+            launched: 1000,
+            copy: airport_protocol::WorkingCopyRecord {
+                kind: airport_protocol::WorkingCopyKind::Full,
+                path: main.display().to_string(),
+                branch: "wt/1".into(),
+                base: "refs/heads/main".into(),
+                subfolder: None,
+                custom: custom.map(String::from),
+            },
+        }
     }
 }
