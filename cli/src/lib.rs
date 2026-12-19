@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod cli;
+pub mod copies;
 pub mod extras;
 pub mod flight_state;
 pub mod flightplan;
@@ -49,6 +50,14 @@ pub trait Clock {
     fn now(&self) -> Instant;
     fn sleep(&self, duration: Duration);
     fn epoch_ms(&self) -> i64;
+    fn now_system(&self) -> SystemTime {
+        let ms = self.epoch_ms();
+        if ms >= 0 {
+            UNIX_EPOCH + Duration::from_millis(ms as u64)
+        } else {
+            UNIX_EPOCH - Duration::from_millis(ms.unsigned_abs())
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
