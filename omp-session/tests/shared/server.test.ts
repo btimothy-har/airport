@@ -1485,7 +1485,7 @@ describe("omp-session server mode", () => {
 			expect(await checkFooter(rig)).toEqual([
 				[
 					"airport",
-					"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+					"airport was updated: /restart (empty input); terminal: `airport server-agent restart`",
 				],
 			]);
 
@@ -1496,7 +1496,7 @@ describe("omp-session server mode", () => {
 			expect(await checkFooter(rig)).toEqual([
 				[
 					"airport",
-					"airport 0.2.0 (0123456) is installed; the server runs fedcba9: run `airport server-agent restart` in a plain terminal",
+					"airport was updated: run `airport server-agent restart` in a plain terminal",
 				],
 			]);
 
@@ -1505,7 +1505,7 @@ describe("omp-session server mode", () => {
 			expect(await checkFooter(rig)).toEqual([
 				[
 					"airport",
-					"airport 0.2.0 (0123456) is installed; the server runs fedcba9: run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal",
+					"airport was updated: in a terminal, run `make airport SERVER=1` then `airport server-agent restart`",
 				],
 			]);
 
@@ -1523,7 +1523,7 @@ describe("omp-session server mode", () => {
 			expect(await checkFooter(rig)).toEqual([
 				[
 					"airport",
-					"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty",
+					"airport was updated: /restart this session when the input box is empty",
 				],
 			]);
 
@@ -1535,7 +1535,7 @@ describe("omp-session server mode", () => {
 			expect(await checkFooter(rig)).toEqual([
 				[
 					"airport",
-					"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty",
+					"airport was updated: /restart this session when the input box is empty",
 				],
 			]);
 		} finally {

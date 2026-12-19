@@ -80,7 +80,7 @@ const FOOTER_MS = 60_000;
 export const STARTED = "0.2.0 0123456789abcdef\n";
 export const INSTALLED = "0.3.0 abcdef1234567890\n";
 export const AIRPORT_FACT = "- Airport: 0.2.0 (0123456)";
-export const NOTICE = "airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty";
+export const NOTICE = "airport was updated: /restart this session when the input box is empty";
 
 // Records each call (arguments one per NUL-terminated record, input, and the variables a test looks at), then prints what the test scripted; with `hang` it then
 // starts a child in the background, which keeps the pipes open, records the child's pid in `child`, and never ends.
