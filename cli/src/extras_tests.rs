@@ -162,6 +162,9 @@ impl Clock for FakeClock {
     fn now(&self) -> Instant {
         self.now.get()
     }
+    fn epoch_ms(&self) -> i64 {
+        0
+    }
     fn sleep(&self, d: Duration) {
         self.now.set(self.now.get() + d);
         self.slept.set(self.slept.get() + d);
