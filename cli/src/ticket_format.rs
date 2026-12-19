@@ -532,6 +532,41 @@ pub fn latest_of(item: &ListedTicket) -> LatestItem {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimelineItem {
+    Note(NoteItem),
+    Log(LogItem),
+}
+
+/// Merges server `TicketUpdate` rows into one chronological timeline (notes sorted by timestamp
+/// and emitted before log events at the same timestamp, matching `timeline` in `core/store/tickets/entries.ts`).
+pub fn build_timeline(
+    updates: &[TicketUpdate],
+    fallback_closed_as: Option<CloseReason>,
+) -> Vec<TimelineItem> {
+    let (mut notes, mut logs) = (Vec::new(), Vec::new());
+    for u in updates {
+        let m = map_ticket_update(u, fallback_closed_as);
+        if let Some(n) = m.note {
+            notes.push(n);
+        }
+        if let Some(l) = m.log {
+            logs.push(l);
+        }
+    }
+    notes.sort_by_key(|n| n.at);
+    let mut merged = Vec::with_capacity(notes.len() + logs.len());
+    let mut waiting = notes.into_iter().peekable();
+    for l in logs {
+        while let Some(n) = waiting.next_if(|n| n.at <= l.at) {
+            merged.push(TimelineItem::Note(n));
+        }
+        merged.push(TimelineItem::Log(l));
+    }
+    merged.extend(waiting.map(TimelineItem::Note));
+    merged
+}
+
 #[cfg(test)]
 #[path = "ticket_format_tests.rs"]
 mod tests;
