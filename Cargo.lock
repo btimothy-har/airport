@@ -29,6 +29,7 @@ name = "airport"
 version = "0.1.0"
 dependencies = [
  "airport-protocol",
+ "getrandom 0.2.17",
  "libc",
  "regex",
  "serde",

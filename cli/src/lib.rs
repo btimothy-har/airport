@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod copies;
 pub mod guards;
 pub mod http;
 pub mod run;
@@ -7,7 +8,7 @@ pub mod version;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirportError {
@@ -34,10 +35,13 @@ impl Env for ProcessEnv {
     }
 }
 
-/// Minimal clock seam so HTTP retries can be unit-tested deterministically.
+/// Minimal clock seam so retries and working-copy timestamps can be unit-tested deterministically.
 pub trait Clock {
     fn now(&self) -> Instant;
     fn sleep(&self, duration: Duration);
+    fn now_system(&self) -> SystemTime {
+        SystemTime::now()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
