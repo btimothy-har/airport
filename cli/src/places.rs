@@ -433,6 +433,10 @@ mod tests {
         let cwd = Some(Path::new("/repos/alpha/sub"));
         let home = Some(Path::new("/users/demo"));
         assert_eq!(
+            repo_path("~", cwd, home).unwrap(),
+            PathBuf::from("/users/demo")
+        );
+        assert_eq!(
             repo_path("~/work/../wt", cwd, home).unwrap(),
             PathBuf::from("/users/demo/wt")
         );
