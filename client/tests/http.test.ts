@@ -338,10 +338,10 @@ describe("http client", () => {
 						cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
 					});
 				}
-				return Response.json({ status: "ok" });
+				return Response.json({ status: "ok", commit: "unknown" });
 			},
 		});
-		expect(await nestedRefusedClient.http.health()).toEqual({ status: "ok" });
+		expect(await nestedRefusedClient.http.health()).toEqual({ status: "ok", commit: "unknown" });
 		expect(nestedCalls).toBe(2);
 	});
 
