@@ -41,7 +41,14 @@ export function renderStatus(plan: Plan, now: number): string {
 		if (step !== working) continue;
 		lines.push("  criteria:", ...step.criteria.map(criterion => `  - ${criterion}`));
 		for (const check of step.checks) {
-			lines.push(`  check ${check.n}: ${check.verdict ?? "running"}`, ...check.findings.map(finding => `    ${finding.priority} ${finding.title}`));
+			lines.push(
+				`  check ${check.n}: ${check.verdict ?? "running"}`,
+				...check.findings.map(finding => {
+					const ans = finding.answer;
+					const tag = ans === undefined ? "" : ans.reason === undefined ? ` [${ans.disposition}]` : ` [${ans.disposition}: ${ans.reason}]`;
+					return `    ${finding.priority} ${finding.title}${tag}`;
+				}),
+			);
 		}
 	}
 	if (plan.hold !== undefined) lines.push(`Held: ${holdText(plan)} (held for ${duration(now - plan.hold.since)})`);
@@ -71,6 +78,10 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 		spec: z.string().optional().describe("start: the spec sheet a build is held to"),
 		result: z.string().optional().describe("end: the step's result in your own words; the step's instructions say what to cover"),
 		commits: strings.optional().describe("end: the commits you made for the step, by name; a build names them, a review may"),
+		answers: z
+			.array(z.object({ disposition: z.enum(["fixed", "declined"]), reason: z.string().optional() }))
+			.optional()
+			.describe("end: after a failed check with findings, one answer per finding in order (F1, F2, …): fixed, or declined with a reason"),
 		step: z.string().optional().describe("add: the new step, a `kind` or `kind:id`"),
 		goal: z.string().optional().describe("add: the new step's goal"),
 		criteria: strings.optional().describe("add: the new step's criteria; criteria: the step's new criteria in full"),
@@ -143,7 +154,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						const open = await plans.current(session);
 						const resolved = open?.state === "active" ? resolveCommits(ctx.cwd, open.base, params.commits ?? []) : { hashes: [] };
 						if ("why" in resolved) return fail(resolved.why);
-						const ended = await act({ do: "end", id, result: params.result!, commits: resolved.hashes });
+						const ended = await act({ do: "end", id, result: params.result!, commits: resolved.hashes, ...(params.answers === undefined ? {} : { answers: params.answers }) });
 						if ("why" in ended && ended.why.includes("being checked")) {
 							const latest = await plans.current(session);
 							const step = latest?.steps.find(found => found.id === id);
@@ -152,7 +163,18 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						return replyFrom(ended, plan => {
 							const step = stepIn(plan, id);
 							if (step.state === "checking") return checkingReply(step);
-							return textOut(plan.state === "complete" ? `${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.` : `${stepLabel(step)} completed. Next: ${nextText(plan)}`);
+							if (plan.state === "complete") {
+								const declined = plan.steps.flatMap(s =>
+									s.checks.flatMap(c =>
+										c.findings
+											.filter(f => f.answer?.disposition === "declined")
+											.map(f => `- ${s.id}#${c.n} ${f.title} — ${f.answer!.reason ?? ""}`),
+									),
+								);
+								const declinedSection = declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
+								return textOut(`${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.${declinedSection}`);
+							}
+							return textOut(`${stepLabel(step)} completed. Next: ${nextText(plan)}`);
 						});
 					}
 

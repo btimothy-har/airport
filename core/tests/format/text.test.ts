@@ -7,7 +7,7 @@ import { TICKET_FILE } from "../../store/tickets/schema.ts";
 import { type Label, LABEL_COLOURS, type ListedTicket, type LogEntry, type Note, type Tickets } from "../../store/tickets/types.ts";
 import type { Flight, Repo } from "../../store/store.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
-import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, listingText, promptLine, scrub, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
+import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, listingText, planShowText, promptLine, scrub, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
 
 const repo: Repo = { key: "/r/.git", label: "r", main: "/r" };
 const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
@@ -734,5 +734,52 @@ describe("ticketText", () => {
 			store.dispose();
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("planShowText", () => {
+	test("renders fixed and declined finding answers with reasons", () => {
+		const shown = planShowText(
+			{
+				id: 1,
+				session: "s1",
+				state: "active",
+				base: "main",
+				filed: 1000,
+				holds: 0,
+				objectives: ["Ship it"],
+				tickets: [1],
+				steps: [
+					{
+						id: "build",
+						kind: "build",
+						state: "checking",
+						goal: "Build it",
+						criteria: ["works"],
+						fails: 1,
+						holdsAt: 2,
+						checks: [
+							{
+								n: 1,
+								started: 1000,
+								commits: ["abc"],
+								verdict: "fail",
+								explanation: "issues",
+								findings: [
+									{ priority: "P1", title: "bug", evidence: "a:1", answer: { disposition: "fixed" } },
+									{ priority: "P2", title: "style", evidence: "a:2", answer: { disposition: "declined", reason: "out of scope" } },
+								],
+								corrections: [],
+							},
+						],
+					},
+					{ id: "review", kind: "review", state: "planned", goal: "Review", criteria: [], fails: 0, holdsAt: 2, checks: [] },
+				],
+				log: [],
+			},
+			2000,
+		);
+		expect(shown).toContain('  - P1 "bug": "a:1" [fixed]');
+		expect(shown).toContain('  - P2 "style": "a:2" [declined: "out of scope"]');
 	});
 });

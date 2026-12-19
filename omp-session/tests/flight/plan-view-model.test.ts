@@ -35,13 +35,14 @@ const verdict = (id: string, n: number, result: "pass" | "fail", extra: Partial<
 	...extra,
 });
 const start = (id: string): Act => ({ do: "start", id });
-const end = (id: string): Act => ({ do: "end", id, result: "built it", commits: ["abc123"] });
+const end = (id: string, answers?: Extract<Act, { do: "end" }>["answers"]): Act => ({ do: "end", id, result: "built it", commits: ["abc123"], ...(answers === undefined ? {} : { answers }) });
+const FIXED_ALL = FINDINGS.map(() => ({ disposition: "fixed" as const }));
 
 const BUILD = [step("parser", "build"), step("review", "review")];
 /** The parser failed one check and passed the second; the review is planned. */
-const PASSED = play(filed(BUILD), [1, start("parser")], [2, end("parser")], [3, verdict("parser", 1, "fail")], [4, end("parser")], [5, verdict("parser", 2, "pass", { explanation: "all good" })]);
+const PASSED = play(filed(BUILD), [1, start("parser")], [2, end("parser")], [3, verdict("parser", 1, "fail")], [4, end("parser", FIXED_ALL)], [5, verdict("parser", 2, "pass", { explanation: "all good" })]);
 /** The parser's second failed check holds the plan. */
-const HELD = play(filed(BUILD), [1, start("parser")], [2, end("parser")], [3, verdict("parser", 1, "fail")], [4, end("parser")], [5, verdict("parser", 2, "fail")]);
+const HELD = play(filed(BUILD), [1, start("parser")], [2, end("parser")], [3, verdict("parser", 1, "fail")], [4, end("parser", FIXED_ALL)], [5, verdict("parser", 2, "fail")]);
 
 describe("treeRows", () => {
 	test("a plan row, then each step with its mark, name, meter and what is now", () => {
@@ -116,7 +117,7 @@ describe("timeline", () => {
 
 describe("holdLines", () => {
 	test.each([
-		["failed checks", HELD, ["the step failed its checks: parser · waiting 5m"]],
+		["failed checks", HELD, ["the step failed its checks: parser · waiting 5m", "failed checks included a failing command or P0/P1 finding"]],
 		["a request", play(PASSED, [6, { do: "objective", objectives: ["support hours"], reason: "scope grew" }]), ["the pilot asks to change the objective · waiting 4m", "scope grew", "proposed:", "- support hours"]],
 		["no hold", PASSED, []],
 	])("%s", (_name, plan, lines) => {

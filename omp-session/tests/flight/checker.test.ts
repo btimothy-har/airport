@@ -84,7 +84,8 @@ function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};
-	const end = (id = "build", commits = [built]): Plan => act({ do: "end", id, result: "parseMinutes added", commits });
+	const end = (id = "build", commits = [built], answers?: Extract<Act, { do: "end" }>["answers"]): Plan =>
+		act({ do: "end", id, result: "parseMinutes added", commits, ...(answers === undefined ? {} : { answers }) });
 
 	const notices: string[] = [];
 	const prompts: string[] = [];
@@ -197,7 +198,7 @@ test("a failed check reopens the step, and the pilot is told its findings and th
 	await w.yieldVerdict({ step: "build#1", verdict: "fail", findings: [{ priority: "P1", title: "0m is accepted", evidence: "parseMinutes('0m') returns 0" }] });
 	expect(w.current().steps[0]).toMatchObject({ state: "open", fails: 1 });
 	expect(w.prompts).toEqual([
-		"The checker failed build (failed check 1):\nF1 P1 0m is accepted — parseMinutes('0m') returns 0\nTo go on: fix only what these name, then end build again. One try is left before the plan holds. Checks that keep failing are a sign of a change that is too complicated: look for a simpler path rather than patching findings.",
+		"The checker failed build (failed check 1):\nF1 P1 0m is accepted — parseMinutes('0m') returns 0\nTo go on: answer each finding in order on flightplan end (fixed, or declined with a reason), then end build again. One try is left before the plan holds. Checks that keep failing are a sign of a change that is too complicated: look for a simpler path rather than patching findings.",
 	]);
 });
 
@@ -210,6 +211,18 @@ test("a second failed check holds the plan, and the pilot is told to stop", asyn
 	expect(w.current()).toMatchObject({ state: "held", holds: 1 });
 	expect(w.prompts).toHaveLength(1);
 	expect(w.prompts[0]).toStartWith("The checker failed build (failed check 2):\n\nThe plan is held: step build failed 2 checks; stop all work");
+});
+
+test("a later review yielding fail with only P2/P3 findings completes the step and notifies the pilot it passed", async () => {
+	const w = checking();
+	await w.dispatch("Check build#1");
+	await w.yieldVerdict({ step: "build#1", verdict: "fail", findings: [{ priority: "P2", title: "style", evidence: "parser.ts:1" }] });
+	w.prompts.length = 0;
+	w.end("build", [w.built], [{ disposition: "declined", reason: "out of scope" }]);
+	await w.dispatch("Check build#2");
+	await w.yieldVerdict({ step: "build#2", verdict: "fail", findings: [{ priority: "P3", title: "minor nit", evidence: "parser.ts:2" }] });
+	expect(w.current().steps[0].state).toBe("completed");
+	expect(w.prompts).toEqual(["The checker passed build. Next: start review."]);
 });
 
 test("a verdict that comes after the plan was ended is dropped with a notice and changes nothing", async () => {
@@ -306,19 +319,19 @@ describe("the brief", () => {
 		expect(await checking().briefOf("Check build#1")).not.toMatch(/ticket/i);
 	});
 
-	test("after failed checks carries the findings of the last failed one and the controller's answer", async () => {
+	test("after failed checks carries all earlier failed checks with pilot answers, the later-review rule, and the controller's answer", async () => {
 		const w = checking();
 		await w.dispatch("Check build#1");
 		await w.yieldVerdict({ step: "build#1", verdict: "fail", findings: [{ priority: "P1", title: "wrong sign", evidence: "5m gives -300" }] });
-		w.end();
+		w.end("build", [w.built], [{ disposition: "fixed" }]);
 		await w.dispatch("Check build#2");
-		await w.yieldVerdict({ step: "build#2", verdict: "fail", findings: [{ priority: "P2", title: "off by one", evidence: "0m is accepted" }] });
+		await w.yieldVerdict({ step: "build#2", verdict: "fail", findings: [{ priority: "P1", title: "off by one", evidence: "0m is accepted" }] });
 		w.act({ do: "answer", action: "continue", words: "Try once more; keep the parser small", holds: 1 }, "controller");
-		w.end();
+		w.end("build", [w.built], [{ disposition: "declined", reason: "by spec" }]);
 		const brief = await w.briefOf("Check build#3");
+		expect(brief).toContain("This is a later review of this step.");
 		expect(brief).toContain("Answers to holds of this plan:\n- build: continued, decided by the controller: Try once more; keep the parser small");
-		expect(brief).toContain("Findings of the step's last failed check (judge whether each is fixed and the fix stays within it):\nF1 P2 off by one — 0m is accepted");
-		expect(brief).not.toContain("wrong sign");
+		expect(brief).toContain("Earlier failed checks of this step and the pilot's answers:\nCheck #1:\nF1 P1 wrong sign — 5m gives -300 [fixed]\nCheck #2:\nF1 P1 off by one — 0m is accepted [declined: by spec]");
 	});
 
 	test.each<[string, Act, "approve" | "refuse", string]>([
@@ -373,4 +386,14 @@ test("checker notices scrub control characters before reaching ui.notify", async
 	const w = checking();
 	await w.yieldVerdict({ step: "bad\x1b[31mlabel" });
 	expect(w.notices.some(text => text.includes("bad") && !text.includes("\x1b"))).toBe(true);
+});
+
+test("validator agent and flightplan skill prompts document later-review scope and finding answers", () => {
+	const validator = fs.readFileSync(path.resolve(import.meta.dir, "../../../prompts/agents/flight-validator.md"), "utf8");
+	const skill = fs.readFileSync(path.resolve(import.meta.dir, "../../../prompts/skills/flightplan/SKILL.md"), "utf8");
+	expect(validator).toContain("later review");
+	expect(validator).toContain("`P0` or `P1`");
+	expect(skill).toContain("answers");
+	expect(skill).toContain("declined");
+	expect(skill).toContain("done report");
 });

@@ -116,7 +116,8 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 			commits: commitLines(cwd, check.commits),
 			changed: step.kind === "build" || step.kind === "review" ? changedLines(cwd, check.commits) : undefined,
 			earlier: plan.steps.flatMap(other => other.checks.filter(found => found.verdict === "pass").map(found => `${stepName(other.kind, other.id)}#${found.n} passed: ${oneLine(found.explanation ?? "", 300)}`)),
-			previous: step.checks.findLast(found => found.verdict === "fail")?.findings ?? [],
+			laterReview: step.checks.some(found => found.verdict !== undefined),
+			previous: step.checks.filter(found => found.verdict === "fail" && found.findings.length > 0).map(found => ({ n: found.n, findings: found.findings })),
 			answers: plan.log.filter(row => ANSWERS.includes(row.what)),
 			following:
 				step.kind === "design"
@@ -204,7 +205,7 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const after = stored.plan;
 		const step = after.steps.find(found => found.id === id)!;
 		const name = stepName(step.kind, id);
-		if (verdict === "pass") {
+		if (step.state === "completed") {
 			const passed = `The checker passed ${name}.${corrections.length === 0 ? "" : ` Its corrections are recorded with the step: ${corrections.join("; ")}.`}`;
 			return deps.prompt(after.state === "complete" ? `${passed} Flight plan ${after.id} is complete. Report it as your assignment says.` : `${passed} Next: ${nextText(after)}.`);
 		}
@@ -216,7 +217,8 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		}
 		// The next failed check holds the plan.
 		const warning = step.fails + 1 === step.holdsAt ? " One try is left before the plan holds. Checks that keep failing are a sign of a change that is too complicated: look for a simpler path rather than patching findings." : "";
-		deps.prompt(`${verdictLine}\nTo go on: fix only what these name, then end ${id} again.${warning}`);
+		const nextStep = findings.length > 0 ? `To go on: answer each finding in order on flightplan end (fixed, or declined with a reason), then end ${id} again.` : `To go on: fix only what these name, then end ${id} again.`;
+		deps.prompt(`${verdictLine}\n${nextStep}${warning}`);
 	});
 	pi.on("tool_result", (event, ctx) => ((ctx.agent.kind === "sub" ? routeSlot[ROUTE_KEY] : undefined) ?? recordYield)(event, ctx));
 

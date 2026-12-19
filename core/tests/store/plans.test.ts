@@ -55,7 +55,7 @@ const flows: Flow[] = [
 	["a passing verdict completes the step and keeps the checker's words on its check", buildChecking(), verdict("build", 1, "pass", { corrections: ["fix the doc"] }), "checker", { state: "active", steps: [{ id: "build", state: "completed", finished: AT, checks: [{ n: 1, verdict: "pass", at: AT, explanation: "all met", corrections: ["fix the doc"], checker: "agent-7" }] }, { id: "review", state: "planned" }] }, [["passed", "build", "all met"]]],
 	["a passing verdict on the last step completes the plan", aPlan([aStep("build", "completed"), aStep("review", "checking", { checks: [aCheck(1)] })]), verdict("review", 1, "pass"), "checker", { state: "complete", closed: AT, steps: [{ id: "build", state: "completed" }, { id: "review", state: "completed", finished: AT }] }, [["passed", "review", "all met"], ["completed", undefined, ""]]],
 	["a failing verdict below the threshold reopens the step and holds nothing", buildChecking(), verdict("build", 1, "fail", { explanation: "gaps", findings: [FINDING] }), "checker", { state: "active", holds: 0, steps: [{ id: "build", state: "open", fails: 1, checks: [{ n: 1, verdict: "fail", findings: [FINDING] }] }, { id: "review", state: "planned" }] }, [["failed", "build", "gaps"]]],
-	["a failing verdict at the threshold reopens the step and holds the plan", aPlan([aStep("build", "checking", { fails: 1, checks: [aCheck(1, { verdict: "fail", at: 1500 }), aCheck(2)] }), aStep("review", "planned")]), verdict("build", 2, "fail", { explanation: "gaps again" }), "checker", { state: "held", holds: 1, steps: [{ id: "build", state: "open", fails: 2, checks: [{ n: 1 }, { n: 2, verdict: "fail", at: AT, explanation: "gaps again" }] }, { id: "review", state: "planned" }] }, [["held", "build", "gaps again"]], { reason: "failed", step: "build", text: "", since: AT }],
+	["a failing verdict at the threshold reopens the step and holds the plan", aPlan([aStep("build", "checking", { fails: 1, checks: [aCheck(1, { verdict: "fail", at: 1500 }), aCheck(2)] }), aStep("review", "planned")]), verdict("build", 2, "fail", { explanation: "gaps again" }), "checker", { state: "held", holds: 1, steps: [{ id: "build", state: "open", fails: 2, checks: [{ n: 1 }, { n: 2, verdict: "fail", at: AT, explanation: "gaps again" }] }, { id: "review", state: "planned" }] }, [["held", "build", "gaps again"]], { reason: "failed", step: "build", text: "failed checks included a failing command or P0/P1 finding", since: AT }],
 	["drop of a planned step drops it at once", aPlan([aStep("build", "open"), aStep("research", "planned"), aStep("review", "planned")]), { do: "drop", id: "research", reason: "not needed" }, "pilot", { state: "active", holds: 0, steps: [{ id: "build", state: "open" }, { id: "research", state: "dropped", dropped: "not needed", finished: AT }, { id: "review", state: "planned" }] }, [["dropped", "research", "not needed"]]],
 	["drop of the last unfinished step completes the plan", aPlan([aStep("review", "completed"), aStep("research", "planned")]), { do: "drop", id: "research", reason: "not needed" }, "pilot", { state: "complete", closed: AT, steps: [{ id: "review", state: "completed" }, { id: "research", state: "dropped" }] }, [["dropped", "research", "not needed"], ["completed", undefined, ""]]],
 	["drop of an open step asks and holds the plan", buildOpen(), { do: "drop", id: "build", reason: "wrong approach" }, "pilot", { state: "held", holds: 1, steps: [{ id: "build", state: "open" }, { id: "review", state: "planned" }] }, [["asked", "build", "wrong approach"]], { reason: "drop", step: "build", text: "wrong approach", since: AT }],
@@ -311,5 +311,53 @@ describe("texts", () => {
 		["an ended plan says who ended it", aPlan([aStep("build", "open"), aStep("review", "planned")], { state: "ended", ended: { by: "person", reason: "enough" } }), 'the plan was ended by person: "enough"'],
 	])("nextText: %s", (_name, plan, text) => {
 		expect(nextText(plan)).toBe(text);
+	});
+});
+
+describe("finding answers and later-review rules", () => {
+	test("first review P2/P3-only fail reopens without consuming a try, answers attach on end, and later review P2/P3-only fail completes as pass", () => {
+		const p1 = ok(apply(buildChecking(), verdict("build", 1, "fail", { explanation: "nits", findings: [{ priority: "P2", title: "tidy", evidence: "a:1", answer: { disposition: "fixed" } }, { priority: "P3", title: "style", evidence: "a:2" }] }), "checker", AT));
+		expect(p1.state).toBe("active");
+		expect(p1.steps[0].state).toBe("open");
+		expect(p1.steps[0].fails).toBe(0);
+		expect(p1.steps[0].checks[0].findings[0].answer).toBeUndefined();
+
+		expect(apply(p1, end("build", "r2", ["c2"]), "pilot", AT)).toEqual({ why: "end needs 2 answers for the findings of check 1 (got 0)" });
+		expect(apply(p1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "declined", reason: "   " }, { disposition: "fixed" }] }, "pilot", AT)).toEqual({ why: "declined finding 1 needs a reason" });
+		expect(apply(p1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "x".repeat(4001) }] }, "pilot", AT)).toEqual({ why: "reason is 4001 characters; keep it to 4000 or fewer" });
+
+		const p2 = ok(apply(p1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "fixed", reason: "  " }, { disposition: "declined", reason: "  out of scope  " }] }, "pilot", AT));
+		expect(p2.steps[0].checks[0].findings[0].answer).toEqual({ disposition: "fixed" });
+		expect(p2.steps[0].checks[0].findings[1].answer).toEqual({ disposition: "declined", reason: "out of scope" });
+
+		// Re-end while checking preserves existing answers when omitted and replaces when given.
+		const p2b = ok(apply(p2, end("build", "r2b", ["c2b"]), "pilot", AT));
+		expect(p2b.steps[0].checks[0].findings[1].answer).toEqual({ disposition: "declined", reason: "out of scope" });
+		const p2c = ok(apply(p2b, { do: "end", id: "build", result: "r2c", commits: ["c2c"], answers: [{ disposition: "fixed", reason: "renamed" }, { disposition: "declined", reason: "later" }] }, "pilot", AT));
+		expect(p2c.steps[0].checks[0].findings[0].answer).toEqual({ disposition: "fixed", reason: "renamed" });
+		expect(p2c.steps[0].checks[0].findings[1].answer).toEqual({ disposition: "declined", reason: "later" });
+
+		// Later review with P2/P3-only fail completes as pass.
+		const p3 = ok(apply(p2c, verdict("build", 4, "fail", { explanation: "minor nit", findings: [{ priority: "P3", title: "nit", evidence: "a:9" }] }), "checker", AT));
+		expect(p3.steps[0].state).toBe("completed");
+		expect(p3.steps[0].fails).toBe(0);
+		expect(p3.steps[0].checks[3].verdict).toBe("pass");
+		expect(p3.log.at(-1)?.what).toBe("passed");
+	});
+
+	test("unexpected answers before any failed check with findings are refused, and later review P1 fails then holds", () => {
+		expect(apply(buildOpen(), { do: "end", id: "build", result: "r1", commits: ["c1"], answers: [{ disposition: "fixed" }] }, "pilot", AT)).toEqual({
+			why: "answers are only given after a failed check with findings",
+		});
+		const f1 = ok(apply(buildChecking(), verdict("build", 1, "fail", { explanation: "nit", findings: [{ priority: "P2", title: "n", evidence: "e" }] }), "checker", AT));
+		const e2 = ok(apply(f1, { do: "end", id: "build", result: "r2", commits: ["c2"], answers: [{ disposition: "fixed" }] }, "pilot", AT));
+		const f2 = ok(apply(e2, verdict("build", 2, "fail", { explanation: "bug", findings: [FINDING] }), "checker", AT));
+		expect(f2.state).toBe("active");
+		expect(f2.steps[0].fails).toBe(1);
+		const e3 = ok(apply(f2, { do: "end", id: "build", result: "r3", commits: ["c3"], answers: [{ disposition: "fixed" }] }, "pilot", AT));
+		const held = ok(apply(e3, verdict("build", 3, "fail", { explanation: "still broken", findings: [FINDING] }), "checker", AT));
+		expect(held.state).toBe("held");
+		expect(held.steps[0].fails).toBe(2);
+		expect(held.hold).toEqual({ reason: "failed", step: "build", text: "failed checks included a failing command or P0/P1 finding", since: AT });
 	});
 });

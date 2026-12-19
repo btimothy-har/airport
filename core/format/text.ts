@@ -413,7 +413,13 @@ export function planShowText(plan: Plan, now: number): string {
 		if (working.checks.length > 0) lines.push(`checks of ${name}:`);
 		for (const check of working.checks) {
 			lines.push(`- check ${check.n}: ${check.verdict === undefined ? "running" : `${check.verdict} ${quoted(check.explanation ?? "")}`}`);
-			lines.push(...check.findings.map(finding => `  - ${finding.priority} ${quoted(finding.title)}: ${quoted(finding.evidence)}`));
+			lines.push(
+				...check.findings.map(finding => {
+					const ans = finding.answer;
+					const tag = ans === undefined ? "" : ans.reason === undefined ? ` [${ans.disposition}]` : ` [${ans.disposition}: ${quoted(ans.reason)}]`;
+					return `  - ${finding.priority} ${quoted(finding.title)}: ${quoted(finding.evidence)}${tag}`;
+				}),
+			);
 		}
 	}
 	const { hold } = plan;
