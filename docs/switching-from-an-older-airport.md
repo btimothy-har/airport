@@ -225,6 +225,8 @@ In a second terminal (export the same `AIRPORT_SERVER_HOME` there first if you u
   - `agent: loaded`
   - `server: up (http://127.0.0.1:7420)`
 
+The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: by default the server shuts down gracefully after 4 hours, when no request is in progress, and launchd starts it again. Set `AIRPORT_RESTART_INTERVAL_SECS` when running `server-agent on` to change the interval in seconds (`0` disables scheduled restarts). The hand-started `serve` above does not restart on a schedule.
+
 **If `server-agent on` refuses:**
 - `a server is already running for <server home> (<url>) outside launchd: stop it first` — stop the hand-started `serve` process and run `server-agent on` again.
 - `airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session` — run it in an ordinary terminal outside any airport session.

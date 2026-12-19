@@ -366,6 +366,7 @@ mod tests {
             events_tx,
             shutdown_tx,
             on_delivery_acked: None,
+            in_flight: crate::restart::InFlightTracker::new(),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),

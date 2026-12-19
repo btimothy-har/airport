@@ -6,6 +6,7 @@ use crate::contract::{
 use crate::deliveries::{self, AckHook};
 use crate::message_board;
 use crate::plans;
+use crate::restart::InFlightTracker;
 use crate::scratchpad;
 use crate::store::{Store, StoreError, now_ms};
 use crate::tickets;
@@ -35,6 +36,7 @@ pub struct AppState {
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub shutdown_tx: watch::Sender<bool>,
     pub on_delivery_acked: Option<AckHook>,
+    pub in_flight: InFlightTracker,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -59,6 +61,18 @@ async fn check_host(req: Request, next: Next) -> Response {
             );
         }
     }
+    next.run(req).await
+}
+
+async fn track_in_flight(
+    State(tracker): State<InFlightTracker>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.uri().path() == "/api/v1/events" {
+        return next.run(req).await;
+    }
+    let _guard = tracker.track();
     next.run(req).await
 }
 
@@ -102,6 +116,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(scratchpad::routes::routes())
         .merge(plans::routes::routes())
         .merge(workspace::routes::router())
+        .layer(middleware::from_fn_with_state(
+            state.in_flight.clone(),
+            track_in_flight,
+        ))
         .layer(middleware::from_fn(check_host))
         .with_state(state)
 }
@@ -368,6 +386,7 @@ mod tests {
             events_tx: events_tx.clone(),
             shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
+            in_flight: InFlightTracker::new(),
         });
 
         let req = Request::builder()

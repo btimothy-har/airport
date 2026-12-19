@@ -9,6 +9,8 @@ export const DEFAULT_AGENT_LABEL = "com.btimothy-har.airport.server";
 export const AGENT_LABEL_ENV = "AIRPORT_SERVER_AGENT_LABEL";
 export const AGENT_DIR_ENV = "AIRPORT_SERVER_AGENT_DIR";
 export const AGENT_LAUNCHCTL_ENV = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
+export const SERVER_MANAGED_ENV = "AIRPORT_SERVER_MANAGED";
+export const SERVER_RESTART_INTERVAL_ENV = "AIRPORT_RESTART_INTERVAL_SECS";
 
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const BOOTOUT_WAIT_ATTEMPTS = 20;
@@ -94,6 +96,10 @@ export async function serverAgent(
 	const resolvedServerHome = path.resolve(urlFile ? path.dirname(urlFile) : serverHome(opts.env));
 
 	if (action === "on") {
+		const restartInterval = opts.env[SERVER_RESTART_INTERVAL_ENV]?.trim();
+		if (restartInterval && !/^\d+$/.test(restartInterval)) {
+			throw new AirportError(`airport server-agent: invalid ${SERVER_RESTART_INTERVAL_ENV} ${restartInterval}: use a non-negative integer number of seconds`);
+		}
 		if (!fs.statSync(serverBin, { throwIfNoEntry: false })?.isFile()) {
 			throw new AirportError(`airport server-agent: server binary not installed at ${serverBin}: install with SERVER=1 first`);
 		}
@@ -106,9 +112,10 @@ export async function serverAgent(
 		}
 		fs.mkdirSync(agentDir, { recursive: true });
 		fs.mkdirSync(resolvedServerHome, { recursive: true, mode: 0o700 });
-		const plistEnv: Record<string, string> = { [SERVER_HOME_ENV]: resolvedServerHome };
+		const plistEnv: Record<string, string> = { [SERVER_HOME_ENV]: resolvedServerHome, [SERVER_MANAGED_ENV]: "1" };
 		const bind = opts.env.AIRPORT_BIND?.trim();
 		if (bind) plistEnv.AIRPORT_BIND = bind;
+		if (restartInterval) plistEnv[SERVER_RESTART_INTERVAL_ENV] = restartInterval;
 		const plist = renderAgentPlist({ label, binary: serverBin, serverHome: resolvedServerHome, env: plistEnv });
 		replace(plistPath, plist);
 		fs.chmodSync(plistPath, 0o644);

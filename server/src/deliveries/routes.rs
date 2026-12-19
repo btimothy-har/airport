@@ -418,6 +418,7 @@ mod tests {
             on_delivery_acked: Some(Arc::new(move |_store, d| {
                 calls_ref.lock().unwrap().push((d.id, d.ack_mode));
             })),
+            in_flight: crate::restart::InFlightTracker::new(),
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),
