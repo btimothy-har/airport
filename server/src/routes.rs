@@ -67,7 +67,7 @@ async fn check_host(req: Request, next: Next) -> Response {
 async fn log_requests(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
-    let caller_slot = CallerSlot::new();
+    let caller_slot = CallerSlot::default();
     req.extensions_mut().insert(caller_slot.clone());
     let started = Instant::now();
 
@@ -75,14 +75,10 @@ async fn log_requests(State(state): State<AppState>, mut req: Request, next: Nex
 
     if resp.extensions().get::<SseLogged>().is_none() {
         let status = resp.status();
-        let reason = if status.is_server_error() {
-            resp.extensions()
-                .get::<ServerErrorReason>()
-                .map(|r| r.0.as_str())
-                .or_else(|| status.canonical_reason())
-        } else {
-            None
-        };
+        let reason = resp
+            .extensions()
+            .get::<ServerErrorReason>()
+            .map(|r| r.0.as_str());
         state.request_log.log_request(
             &method,
             &path,
@@ -246,6 +242,7 @@ impl Drop for SseCloseGuard {
 async fn stream_events(
     State(state): State<AppState>,
     auth: AuthUser,
+    method: axum::http::Method,
     Query(query): Query<EventsQuery>,
     headers: HeaderMap,
 ) -> Response {
@@ -309,7 +306,7 @@ async fn stream_events(
     }
 
     state.request_log.log_sse_open(
-        "GET",
+        method.as_str(),
         "/api/v1/events",
         StatusCode::OK.as_u16(),
         started.elapsed().as_millis(),
@@ -376,7 +373,15 @@ async fn stream_events(
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let latest = store.latest_event_id().unwrap_or(last_sent_id);
+                        let latest = match store.latest_event_id() {
+                            Ok(id) => id,
+                            Err(e) => {
+                                _close_guard
+                                    .log
+                                    .log_job_error("sse_fanout", &format!("{e:?}"));
+                                last_sent_id
+                            }
+                        };
                         last_sent_id = latest;
                         if !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&resync_event(ResyncReason::Lagged, latest))).await {
                             break;

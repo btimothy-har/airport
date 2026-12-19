@@ -108,9 +108,7 @@ describe("airport-server request log", () => {
 
 		const logPath = path.join(home, "requests.log");
 		expect(fs.existsSync(logPath)).toBe(true);
-		if (process.platform !== "win32") {
-			expect(fs.statSync(logPath).mode & 0o777).toBe(0o600);
-		}
+		expect(fs.statSync(logPath).mode & 0o777).toBe(0o600);
 
 		const lines1 = readLogLines(home);
 		expect(lines1.every((l) => UTC_TS.test(l))).toBe(true);
@@ -275,6 +273,15 @@ describe("airport-server request log", () => {
 			// Best-effort cancel: AbortController already terminated the stream.
 		});
 
+		// Wait for sse_close to be written on client disconnect, before sending SIGTERM.
+		const closeDeadline = Date.now() + 2000;
+		while (Date.now() < closeDeadline) {
+			if (readLogLines(home).some((l) => / sse_close path=\/api\/v1\/events ms=\d+ role=human$/.test(l))) {
+				break;
+			}
+			await Bun.sleep(20); // Poll log file for async writer flush after client abort.
+		}
+
 		await stopServer(proc);
 		const lines = readLogLines(home);
 		const sseOpens = lines.filter((l) => / sse_open method=GET path=\/api\/v1\/events status=200 ms=\d+ role=human$/.test(l));
@@ -351,19 +358,23 @@ describe("airport-server request log", () => {
 			AIRPORT_LOG_MAX_BYTES: "220",
 			AIRPORT_LOG_MAX_FILES: "2",
 		});
+		// Plant server.log and a hand-made copy to prove rotation/pruning never touches them.
+		const serverLogPath = path.join(home, "server.log");
+		const manualBackupPath = path.join(home, "requests.log.bak");
+		fs.writeFileSync(serverLogPath, "launchd start line\n");
+		fs.writeFileSync(manualBackupPath, "manual backup\n");
 		for (let i = 1; i <= 16; i++) {
 			const r = await fetch(`${url}/api/v1/r-${String(i).padStart(2, "0")}`);
 			expect(r.status).toBe(404);
 		}
 		await stopServer(proc);
 
-		const rotated = fs.readdirSync(home).filter((n) => n.startsWith("requests.log."));
+		expect(fs.readFileSync(serverLogPath, "utf8")).toBe("launchd start line\n");
+		expect(fs.readFileSync(manualBackupPath, "utf8")).toBe("manual backup\n");
+		const rotated = fs.readdirSync(home).filter((n) => /^requests\.log\.\d{8}T\d{9}Z-\d+$/.test(n));
 		expect(rotated).toHaveLength(2);
 		for (const name of rotated) {
-			expect(name).toMatch(/^requests\.log\.\d{8}T\d{9}Z-\d+$/);
-			if (process.platform !== "win32") {
-				expect(fs.statSync(path.join(home, name)).mode & 0o777).toBe(0o600);
-			}
+			expect(fs.statSync(path.join(home, name)).mode & 0o777).toBe(0o600);
 		}
 		expect(fs.existsSync(path.join(home, "requests.log"))).toBe(true);
 		expect(readLogLines(home).at(-1)).toMatch(/ stop reason=graceful$/);
@@ -395,13 +406,16 @@ describe("airport-server request log", () => {
 
 		const { url, proc } = await startServer(home, {
 			AIRPORT_LOG_MAX_BYTES: "250",
-			AIRPORT_LOG_MAX_FILES: "5",
+			AIRPORT_LOG_MAX_FILES: "50",
 			AIRPORT_LOG_MAX_AGE_SECS: "60",
 		});
 
-		// Startup pruning removed the stale file.
+		// Startup pruning runs asynchronously on the writer thread; poll briefly until removed.
+		const startupDeadline = Date.now() + 2000;
+		while (Date.now() < startupDeadline && fs.existsSync(staleOnStartup)) {
+			await Bun.sleep(20); // Poll until startup prune completes on background writer thread.
+		}
 		expect(fs.existsSync(staleOnStartup)).toBe(false);
-
 		// Plant another stale rotated file while running and trigger a rotation to prove rotation-time age pruning.
 		const staleOnRotate = path.join(home, "requests.log.20200102T000000000Z-0");
 		fs.writeFileSync(staleOnRotate, "old rotate line\n");

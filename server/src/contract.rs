@@ -22,6 +22,8 @@ pub struct ErrorResponse {
     pub message: String,
 }
 
+/// Builds a JSON error response. For 5xx statuses, `msg` is also written to `<home>/requests.log`
+/// as `reason="..."` and must never include tokens, secrets, request bodies, or user/agent free text.
 pub fn api_error(
     status: StatusCode,
     code: &str,

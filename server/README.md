@@ -13,15 +13,15 @@ Server home (`<home>`) resolves from `AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOM
 
 ## Request log
 
-`serve` appends one single-line UTC record per answered HTTP request (including `2xx`, `4xx`, and `5xx` with reason), SSE open/close, server start/stop, and failed background jobs to `<home>/requests.log` (mode `0600`). Query strings, tokens, cookies, headers, request/response bodies, and user/agent free text are never logged. `<home>/server.log` remains separate for launchd's stdout/stderr (including `serve`'s one-line startup notice) so launchd's open file descriptor is never disrupted by rotation.
+`serve` appends one single-line UTC record per answered HTTP request (`request method= path= status= ms= role= [tower=] [flight=] [reason="..."]`), SSE stream (`sse_open` and `sse_close`, where `sse_close`'s `ms=` is total connection duration), server start/stop (`start`, `stop`), and background job errors (`job_error`) to `<home>/requests.log` (mode `0600`). Query strings, tokens, cookies, headers, request bodies, non-5xx response bodies, and user/agent free text are never logged; on `5xx` responses, `reason` records the internal error message. `<home>/server.log` remains separate for launchd's stdout/stderr (including `serve`'s one-line startup notice) so launchd's open file descriptor is never disrupted by rotation.
 
-`requests.log` rotates and prunes itself automatically (on startup and after each rotation):
+`requests.log` rotates and prunes itself automatically (on startup and after each rotation; these settings govern `requests.log` only, not `server.log`, and apply to `airport-server serve`—`airport server-agent on` does not forward them, matching `AIRPORT_EVENT_*`):
 
 - `AIRPORT_LOG_MAX_BYTES`: rotate `requests.log` to `requests.log.<YYYYMMDDTHHMMSSmmmZ>-<seq>` when appending a line would exceed this size in bytes (default `10485760`, 10 MiB; `0` or invalid uses default).
 - `AIRPORT_LOG_MAX_FILES`: maximum number of rotated `requests.log.*` files kept (default `5`; `0` keeps none; invalid uses default).
 - `AIRPORT_LOG_MAX_AGE_SECS`: remove rotated `requests.log.*` files older than this many seconds (default `1209600`, 14 days; `0` or invalid uses default).
 
-Log writes run asynchronously and drop I/O errors so logging never fails or slows requests.
+Log writes run asynchronously on a bounded 1024-line queue and drop lines on I/O errors or queue saturation so logging never fails or slows requests.
 
 ## Authentication and threat model
 

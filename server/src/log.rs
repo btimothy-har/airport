@@ -59,20 +59,8 @@ impl LogConfig {
 }
 
 /// Request extension populated by `AuthUser` so outer logging middleware observes caller identity.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct CallerSlot(pub Arc<OnceLock<AuthIdentity>>);
-
-impl CallerSlot {
-    pub fn new() -> Self {
-        Self(Arc::new(OnceLock::new()))
-    }
-}
-
-impl Default for CallerSlot {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 /// Response extension attached by `api_error` for 5xx responses so the middleware logs the reason.
 #[derive(Clone, Debug)]
@@ -117,22 +105,32 @@ impl RequestLog {
     }
 
     fn emit(&self, line: String) {
+        // Never block the request path: drop the line if the writer queue is full.
         if let Some(tx) = &self.tx {
             let _ = tx.try_send(LogMsg::Line(line));
         }
     }
 
-    pub fn flush(&self) {
-        let _ = self.flush_confirmed();
-    }
-
-    pub(crate) fn flush_confirmed(&self) -> bool {
+    pub fn flush(&self) -> bool {
         let Some(tx) = &self.tx else {
             return true;
         };
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        tx.send(LogMsg::Flush(ack_tx)).is_ok()
-            && ack_rx.recv_timeout(Duration::from_secs(2)).is_ok()
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match tx.try_send(LogMsg::Flush(ack_tx.clone())) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Full(_)) => {
+                    if std::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => return false,
+            }
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        ack_rx.recv_timeout(remaining).is_ok()
     }
 
     pub fn log_request(
@@ -308,6 +306,24 @@ fn open_and_measure(path: &Path) -> (Option<File>, u64) {
     }
 }
 
+fn is_rotated_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("requests.log.") else {
+        return false;
+    };
+    let Some((stamp, seq)) = rest.split_once('-') else {
+        return false;
+    };
+    if seq.is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let b = stamp.as_bytes();
+    b.len() == 19
+        && b[..8].iter().all(u8::is_ascii_digit)
+        && b[8] == b'T'
+        && b[9..18].iter().all(u8::is_ascii_digit)
+        && b[18] == b'Z'
+}
+
 fn rotated_sort_key(name: &str) -> (&str, u64) {
     match name.rsplit_once('-') {
         Some((prefix, tail)) => (prefix, tail.parse::<u64>().unwrap_or(0)),
@@ -319,7 +335,6 @@ fn prune_rotated(home: &Path, cfg: LogConfig) {
     let Ok(entries) = std::fs::read_dir(home) else {
         return;
     };
-    let prefix = format!("{LOG_FILE_NAME}.");
     let now = SystemTime::now();
     let max_age = Duration::from_secs(cfg.max_age_secs);
     let mut kept: Vec<(Option<SystemTime>, String, PathBuf)> = Vec::new();
@@ -329,7 +344,7 @@ fn prune_rotated(home: &Path, cfg: LogConfig) {
         let Some(name) = name_os.to_str() else {
             continue;
         };
-        if !name.starts_with(&prefix) {
+        if !is_rotated_name(name) {
             continue;
         }
         let path = entry.path();
@@ -594,12 +609,23 @@ mod tests {
         log.log_lifecycle("single_long_event", Some("longer than twenty bytes"));
         log.flush();
 
-        let rotated: Vec<_> = std::fs::read_dir(&dir)
+        let mut rotated: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("requests.log."))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("requests.log."))
             .collect();
-        assert_eq!(rotated.len(), 2);
+        rotated.sort();
+        assert_eq!(
+            rotated,
+            vec![
+                "requests.log.20261219T000000002Z-0",
+                "requests.log.20261219T000000003Z-0",
+            ]
+        );
+        for name in &rotated {
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "old\n");
+        }
         let active = std::fs::read_to_string(dir.join(LOG_FILE_NAME)).unwrap();
         assert_eq!(active.lines().count(), 1);
 
@@ -647,10 +673,9 @@ mod tests {
 
         log.log_job_error("backup", "failed");
         assert!(
-            log.flush_confirmed(),
+            log.flush(),
             "writer thread must stay alive and drop I/O errors instead of panicking"
         );
-
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -662,7 +687,7 @@ mod tests {
             log.log_request("GET", &format!("/api/v1/item-{i}"), 200, 1, None, None);
         }
         log.log_stop(None);
-        assert!(log.flush_confirmed());
+        assert!(log.flush());
 
         let text = std::fs::read_to_string(dir.join(LOG_FILE_NAME)).unwrap();
         let lines: Vec<&str> = text.lines().collect();
@@ -670,5 +695,19 @@ mod tests {
         assert!(lines[200].ends_with(" stop reason=graceful"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_queue_drops_lines_without_blocking_request_thread() {
+        let (tx, _rx) = mpsc::sync_channel::<LogMsg>(4);
+        let log = RequestLog { tx: Some(tx) };
+        let started = std::time::Instant::now();
+        for i in 0..500 {
+            log.log_request("GET", &format!("/api/v1/flood-{i}"), 200, 0, None, None);
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "emit must drop excess lines instead of blocking"
+        );
     }
 }
