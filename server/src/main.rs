@@ -1,4 +1,6 @@
-use airport_server::backup::{BackupConfig, backup_database, spawn_backup_loop};
+use airport_server::backup::{
+    BackupConfig, backup_database, cleanup_stale_staging_dirs, spawn_backup_loop,
+};
 use airport_server::routes::{AppState, build_router};
 use airport_server::store::{HomeLock, Store, StoreConfig, server_home, set_mode};
 use std::fs::{File, TryLockError};
@@ -187,6 +189,7 @@ async fn serve() -> Result<(), String> {
 
     let (events_tx, _) = broadcast::channel(256);
     let (shutdown_tx, _) = watch::channel(false);
+    cleanup_stale_staging_dirs(&home);
     let backup_cfg = BackupConfig::from_env();
     let backup_task = spawn_backup_loop(db_path, home.clone(), backup_cfg, shutdown_tx.subscribe());
     let app = build_router(AppState {

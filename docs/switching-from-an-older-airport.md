@@ -314,7 +314,7 @@ Because step 3 gave the new airport a separate `AIRPORT_HOME`, every record in `
 
 ## Restoring from a backup
 
-The server keeps automatic daily copies of `airport.db` (`YYYY-MM-DD.db`, mode 0600) in `<server home>/backups/` (mode 0700), retaining the newest seven daily copies by default. For a hand-started `airport-server serve`, set `AIRPORT_BACKUP_INTERVAL_SECS` (default `86400`, checked at least hourly while awake) or `AIRPORT_BACKUP_KEEP` (default `7`) to tune automatic backups, or set either to `0` to turn them off (the macOS login agent always uses the defaults). A failed daily backup logs one `airport-server backup: <reason>` line to stderr (`<server home>/server.log` under the login agent) without stopping the server. For an on-demand copy, whether or not the server is running:
+The server checks hourly while awake and keeps automatic daily UTC-dated copies of `airport.db` (`YYYY-MM-DD.db`, mode 0600) in `<server home>/backups/` (mode 0700), retaining the newest seven daily copies by default. For a hand-started `airport-server serve`, set `AIRPORT_BACKUP_KEEP` (default `7`) to change how many copies are kept, or `0` to turn automatic backups off (the macOS login agent always uses the default). A failed daily backup logs one `airport-server backup: <reason>` line to stderr (`<server home>/server.log` under the login agent) without stopping the server. For an on-demand copy, whether or not the server is running (the destination must be a new path on a filesystem that supports hard links; if the source database has an unmerged WAL left after a crash, `backup` merges that WAL into the source with no data lost):
 
 ```sh
 ~/.config/herdr-app/airport/bin/airport-server backup /path/to/new-copy.db

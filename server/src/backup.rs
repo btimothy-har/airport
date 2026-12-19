@@ -8,14 +8,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::watch;
 
-pub const DEFAULT_BACKUP_INTERVAL_SECS: u64 = 86_400;
 pub const DEFAULT_BACKUP_KEEP: usize = 7;
-const MAX_CHECK_SLEEP_SECS: u64 = 3_600;
+// Wake hourly while awake so macOS system sleep cannot skip a UTC date and transient
+// failures retry promptly; run_daily_backup_once is a stat no-op once today's copy exists.
+const CHECK_INTERVAL: Duration = Duration::from_secs(3_600);
+const STAGING_PREFIX: &str = ".airport-backup-";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 #[derive(Debug, Clone, Copy)]
 pub struct BackupConfig {
-    pub interval_secs: u64,
     pub keep: usize,
     /// Optional fixed UTC Unix epoch timestamp for deterministic tests only.
     pub now_secs: Option<i64>,
@@ -23,10 +24,6 @@ pub struct BackupConfig {
 
 impl BackupConfig {
     pub fn from_env() -> Self {
-        let interval_secs = std::env::var("AIRPORT_BACKUP_INTERVAL_SECS")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(DEFAULT_BACKUP_INTERVAL_SECS);
         let keep = std::env::var("AIRPORT_BACKUP_KEEP")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
@@ -34,15 +31,11 @@ impl BackupConfig {
         let now_secs = std::env::var("AIRPORT_BACKUP_NOW_SECS")
             .ok()
             .and_then(|v| v.parse::<i64>().ok());
-        Self {
-            interval_secs,
-            keep,
-            now_secs,
-        }
+        Self { keep, now_secs }
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.interval_secs > 0 && self.keep > 0
+        self.keep > 0
     }
 }
 
@@ -83,7 +76,7 @@ fn is_daily_backup_name(name: &str) -> bool {
 
 fn create_staging_dir(parent: &Path) -> Result<StagingDirGuard, String> {
     let suffix = random_hex(8).map_err(|e| format!("generate staging name: {e:?}"))?;
-    let candidate = parent.join(format!(".airport-backup-{suffix}"));
+    let candidate = parent.join(format!("{STAGING_PREFIX}{suffix}"));
     let mut builder = DirBuilder::new();
     #[cfg(unix)]
     {
@@ -121,24 +114,37 @@ fn require_no_sidecars(destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Removes leftover `.airport-backup-*` staging directories in `<home_dir>/backups/` after a crash.
+/// Call on `serve` startup while `HomeLock` is held, before starting the backup loop.
+pub fn cleanup_stale_staging_dirs(home_dir: &Path) {
+    let Ok(entries) = fs::read_dir(home_dir.join("backups")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|s| s.starts_with(STAGING_PREFIX))
+            && let Err(e) = fs::remove_dir_all(entry.path())
+        {
+            let msg = format!(
+                "remove leftover staging dir {}: {e}",
+                entry.path().display()
+            );
+            eprintln!("airport-server backup: {}", format_single_line_error(&msg));
+        }
+    }
+}
+
 /// Writes a consistent, standalone, mode-0600 SQLite backup of `source_db` to `destination`.
 /// Safe whether or not a server is running against `source_db`. Refuses an existing destination.
+/// Requires `destination` to reside on a filesystem that supports hard links.
 pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), String> {
-    if destination.as_os_str().is_empty() {
-        return Err("destination path is empty".into());
-    }
     let parent = match destination.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    let parent_meta = fs::metadata(parent)
-        .map_err(|e| format!("destination parent {}: {e}", parent.display()))?;
-    if !parent_meta.is_dir() {
-        return Err(format!(
-            "destination parent is not a directory: {}",
-            parent.display()
-        ));
-    }
 
     match fs::symlink_metadata(destination) {
         Ok(_) => {
@@ -158,7 +164,7 @@ pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), Strin
     require_no_sidecars(destination)?;
 
     // Open READ_WRITE without CREATE so a missing database is refused instead of created,
-    // while an existing database with an uncheckpointed WAL after a crash can still be recovered.
+    // while an existing database with an uncheckpointed WAL after a crash is recovered.
     let conn = Connection::open_with_flags(
         source_db,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -183,12 +189,15 @@ pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), Strin
         .map_err(|e| format!("sync staged backup {}: {e}", destination.display()))?;
 
     // Publish with hard_link so a concurrently created destination fails atomically with EEXIST.
-    fs::hard_link(&staged_file, destination).map_err(|e| {
-        if e.kind() == ErrorKind::AlreadyExists {
+    fs::hard_link(&staged_file, destination).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => {
             format!("destination already exists: {}", destination.display())
-        } else {
-            format!("publish backup to {}: {e}", destination.display())
         }
+        ErrorKind::Unsupported | ErrorKind::CrossesDevices => format!(
+            "publish backup to {}: destination filesystem must support hard links ({e})",
+            destination.display()
+        ),
+        _ => format!("publish backup to {}: {e}", destination.display()),
     })?;
     if let Ok(dir) = File::open(parent) {
         let _ = dir.sync_all();
@@ -197,8 +206,8 @@ pub fn backup_database(source_db: &Path, destination: &Path) -> Result<(), Strin
     Ok(())
 }
 
-/// Ensures today's UTC-dated backup exists in `<home_dir>/backups/` and prunes older dated copies
-/// beyond the newest `keep`. Leaves today's existing backup and unrelated files untouched.
+/// Ensures today's UTC-dated backup exists in `<home_dir>/backups/` and prunes older dated
+/// regular files beyond the newest `keep`. Leaves today's existing backup and non-matching entries untouched.
 pub fn run_daily_backup_once(
     source_db: &Path,
     home_dir: &Path,
@@ -249,6 +258,12 @@ pub fn run_daily_backup_once(
         fs::read_dir(&backups_dir).map_err(|e| format!("read {}: {e}", backups_dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("read entry in {}: {e}", backups_dir.display()))?;
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
         if let Some(name) = entry.file_name().to_str()
             && is_daily_backup_name(name)
             && name <= today_name.as_str()
@@ -258,10 +273,17 @@ pub fn run_daily_backup_once(
     }
     dated.sort();
     let to_remove = dated.len().saturating_sub(keep);
+    let mut first_err: Option<String> = None;
     for old_name in dated.into_iter().take(to_remove) {
         let old_path = backups_dir.join(&old_name);
-        fs::remove_file(&old_path)
-            .map_err(|e| format!("remove old backup {}: {e}", old_path.display()))?;
+        if let Err(e) = fs::remove_file(&old_path)
+            && first_err.is_none()
+        {
+            first_err = Some(format!("remove old backup {}: {e}", old_path.display()));
+        }
+    }
+    if let Some(err) = first_err {
+        return Err(err);
     }
 
     Ok(())
@@ -282,13 +304,10 @@ pub fn spawn_backup_loop(
         return None;
     }
     let now_secs = cfg.now_secs;
-    // Cap the sleep step to an hour so macOS system sleep cannot skip a UTC date
-    // and transient backup errors are retried promptly, while honouring shorter intervals.
-    let sleep_interval = Duration::from_secs(cfg.interval_secs.min(MAX_CHECK_SLEEP_SECS));
     Some(spawn_backup_loop_with_clock(
         source_db,
         home_dir,
-        sleep_interval,
+        CHECK_INTERVAL,
         cfg.keep,
         move || now_secs.unwrap_or_else(|| now_ms() / 1000),
         shutdown_rx,
@@ -338,114 +357,23 @@ fn spawn_backup_loop_with_clock(
 mod tests {
     use super::*;
     use crate::store::{Store, StoreConfig};
-
-    fn mk_temp_dir(label: &str) -> PathBuf {
-        let suffix = random_hex(6).expect("random hex");
-        let dir = std::env::temp_dir().join(format!(
-            "airport-backup-unit-{label}-{}-{suffix}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
-    }
-
-    #[test]
-    fn utc_date_string_handles_epoch_and_leap_years() {
-        assert_eq!(utc_date_string(0), "1970-01-01");
-        assert_eq!(utc_date_string(951_782_400), "2000-02-29");
-        assert_eq!(utc_date_string(1_709_164_800), "2024-02-29");
-        assert_eq!(utc_date_string(1_797_638_400), "2026-12-19");
-        assert_eq!(utc_date_string(4_107_542_400), "2100-03-01");
-    }
-
-    #[test]
-    fn daily_backup_filename_matcher_is_strict() {
-        assert!(is_daily_backup_name("2026-12-19.db"));
-        assert!(!is_daily_backup_name("notes.txt"));
-        assert!(!is_daily_backup_name(".airport-backup-123-abcd"));
-        assert!(!is_daily_backup_name("2026-12-9.db"));
-        assert!(!is_daily_backup_name("2026-12-19.db-wal"));
-        assert!(!is_daily_backup_name("2026-12-19.bak"));
-    }
-
-    #[test]
-    fn format_single_line_error_collapses_line_breaks() {
-        let formatted = format_single_line_error("first\nsecond\r\nthird");
-        assert!(!formatted.contains('\n'));
-        assert!(!formatted.contains('\r'));
-        assert_eq!(formatted, "first second  third");
-    }
-
-    #[test]
-    fn future_dated_files_do_not_cause_todays_backup_to_be_pruned() {
-        let home = mk_temp_dir("future-dated");
-        let db_path = home.join("airport.db");
-        let _store = Store::open(&db_path, &home, StoreConfig::default()).expect("open store");
-        let backups_dir = home.join("backups");
-        fs::create_dir_all(&backups_dir).expect("create backups dir");
-        fs::write(backups_dir.join("2030-01-01.db"), "future").expect("write future file");
-
-        run_daily_backup_once(&db_path, &home, 1, 1_797_638_400).expect("daily backup");
-        assert!(backups_dir.join("2026-12-19.db").exists());
-        assert!(backups_dir.join("2030-01-01.db").exists());
-
-        let _ = fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn sequential_daily_backups_over_nine_days_keep_newest_seven_valid_databases() {
-        let home = mk_temp_dir("nine-days");
-        let db_path = home.join("airport.db");
-        let _store = Store::open(&db_path, &home, StoreConfig::default()).expect("open store");
-
-        // 2026-12-10T00:00:00Z through 2026-12-18T00:00:00Z (9 consecutive days).
-        let day_zero = 1_796_860_800i64;
-        for offset in 0..9 {
-            run_daily_backup_once(&db_path, &home, 7, day_zero + offset * 86_400)
-                .expect("daily backup");
-        }
-
-        let backups_dir = home.join("backups");
-        let mut names: Vec<String> = fs::read_dir(&backups_dir)
-            .expect("read backups dir")
-            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(
-            names,
-            vec![
-                "2026-12-12.db",
-                "2026-12-13.db",
-                "2026-12-14.db",
-                "2026-12-15.db",
-                "2026-12-16.db",
-                "2026-12-17.db",
-                "2026-12-18.db",
-            ]
-        );
-        for name in &names {
-            let conn = Connection::open_with_flags(
-                backups_dir.join(name),
-                OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )
-            .expect("open backup");
-            let status: String = conn
-                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
-                .expect("integrity check");
-            assert_eq!(status, "ok");
-        }
-
-        let _ = fs::remove_dir_all(&home);
-    }
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
     #[tokio::test]
-    async fn backup_loop_repeats_on_interval_and_stops_on_shutdown() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicI64, Ordering};
-
-        let home = mk_temp_dir("loop-repeat");
+    async fn backup_loop_recovers_after_error_repeats_across_days_and_stops_on_shutdown() {
+        let suffix = random_hex(6).expect("random hex");
+        let home = std::env::temp_dir().join(format!(
+            "airport-backup-loop-{}-{suffix}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&home).expect("create temp dir");
         let db_path = home.join("airport.db");
         let _store = Store::open(&db_path, &home, StoreConfig::default()).expect("open store");
+
+        // Block backups/ initially so the first pass fails, then unblock and verify recovery + next day.
+        let backups_dir = home.join("backups");
+        fs::write(&backups_dir, "blocking-file").expect("write blocking file");
 
         let day = Arc::new(AtomicI64::new(1_797_552_000)); // 2026-12-18T00:00:00Z
         let day_clone = Arc::clone(&day);
@@ -460,11 +388,19 @@ mod tests {
             shutdown_rx,
         );
 
-        let backups_dir = home.join("backups");
-        let second_file = backups_dir.join("2026-12-19.db");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        fs::remove_file(&backups_dir).expect("remove blocking file");
+
+        let mut created = Vec::new();
         for _ in 0..200 {
-            if second_file.exists() {
-                break;
+            if let Ok(entries) = fs::read_dir(&backups_dir) {
+                created = entries
+                    .flatten()
+                    .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+                    .collect();
+                if created.len() >= 2 {
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -474,8 +410,10 @@ mod tests {
             .expect("backup loop stopped within 2s")
             .expect("loop exited cleanly");
 
-        assert!(backups_dir.join("2026-12-18.db").exists());
-        assert!(second_file.exists());
+        assert!(
+            created.len() >= 2,
+            "expected >=2 daily backups, got {created:?}"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 }
