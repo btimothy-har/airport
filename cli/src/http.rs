@@ -328,7 +328,25 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
-    pub fn health(&self) -> Result<HealthResponse, AirportError> {
+    pub fn request_json<R: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        auth: bool,
+    ) -> Result<R, ClientError> {
+        let resp = self.send_with_retry(method, path, auth)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(parse_error_response(resp.status, &resp.reason, &resp.body));
+        }
+        let body = if resp.body.is_empty() {
+            "null"
+        } else {
+            &resp.body
+        };
+        serde_json::from_str(body).map_err(|e| ClientError::new(0, "network_error", e.to_string()))
+    }
+
+    pub fn health(&self) -> Result<HealthResponse, ClientError> {
         self.request_json("GET", "/api/v1/health", false)
     }
 }
@@ -532,6 +550,18 @@ mod tests {
                 .message,
             "AIRPORT_SERVER_URL requires AIRPORT_SERVER_URL_FILE or AIRPORT_SERVER_HOME so the host token can be found"
         );
+        let flight_env = env_of(&[
+            ("AIRPORT_SERVER_URL", "http://127.0.0.1:7420"),
+            ("AIRPORT_FLIGHT", "owl-1"),
+        ]);
+        let flight_cfg = ServerConfig::from_env(&flight_env).unwrap();
+        assert_eq!(
+            flight_cfg
+                .resolve_host_token_file(&flight_env)
+                .unwrap_err()
+                .message,
+            "AIRPORT_ADMIN_TOKEN_FILE or human-token under the server home is required for host operations"
+        );
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&home_dir);
@@ -592,6 +622,37 @@ mod tests {
                 Duration::from_millis(200),
             ]
         );
+
+        // Rotate token file and prove empty 204 body decodes to () with the new bearer.
+        fs::write(&token_file, "tok-2\n").unwrap();
+        let _: () = client
+            .request_json("POST", "/api/v1/auth/logout", true)
+            .unwrap();
+        let seen = client.transport.seen.borrow();
+        assert_eq!(seen[0].1, "http://127.0.0.1:7420/api/v1/health");
+        assert_eq!(seen[0].2.as_deref(), Some("tok-1"));
+        assert_eq!(seen[4].2.as_deref(), Some("tok-2"));
+
+        // Empty URL file and missing token file fail immediately without retrying.
+        let empty_url = dir.join("empty.url");
+        fs::write(&empty_url, "  \n").unwrap();
+        let empty_client = HttpClient::with_parts(
+            FakeTransport::new(vec![]),
+            FakeClock::new(),
+            BaseUrl::File(empty_url),
+            None,
+            retry,
+        );
+        assert_eq!(empty_client.health().unwrap_err().code, "url_unavailable");
+        assert!(empty_client.clock.sleeps.borrow().is_empty());
+
+        let missing_tok = HttpClient::with_parts(
+            FakeTransport::new(vec![]),
+            FakeClock::new(),
+            BaseUrl::Static("http://127.0.0.1:7420".into()),
+            Some(dir.join("missing.tok")),
+            retry,
+        );
         assert_eq!(
             missing_tok
                 .request_json::<HealthResponse>("GET", "/api/v1/health", true)
@@ -603,8 +664,9 @@ mod tests {
     }
 
     #[test]
-    fn retries_missing_url_file_and_connection_refused_until_server_ready() {
-        let dir = temp_dir("retry-url");
+    fn ureq_transport_retries_missing_url_file_and_connection_refused_and_never_retries_post_connect()
+     {
+        let dir = temp_dir("ureq");
         let url_file = dir.join("server.url");
         let token_file = dir.join("token");
         fs::write(&token_file, "live-tok\n").unwrap();

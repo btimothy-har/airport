@@ -133,11 +133,8 @@ fn dispatch(
             guards::refuse_server_agent_in_session(action, env)?;
             Err(AirportError::new("server-agent is not implemented yet"))
         }
-        Command::Flightplan(rest)
-            if matches!(
-                rest.args.first().map(String::as_str),
-                Some("resume" | "stop")
-            ) =>
+        Command::Flightplan
+            if matches!(args.first().map(String::as_str), Some("resume" | "stop")) =>
         {
             guards::refuse_change_in_agent_shell("flightplan", env)?;
             Err(AirportError::new("flightplan is not implemented yet"))
