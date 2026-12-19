@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
 import { api, bearer, mkTicket, mkTower } from "./tickets-fixture.ts";
 type Ticket = components["schemas"]["Ticket"];
-type TicketDetail = components["schemas"]["TicketDetail"];
+type TicketView = components["schemas"]["TicketView"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 const FIXED_NOW_2026_12_19 = "1797638400"; // 2026-12-19T00:00:00Z
@@ -165,7 +165,7 @@ async function restoreAndFetchTicket(backupPath: string, ticketId: number, token
 	fs.copyFileSync(backupPath, target);
 	fs.chmodSync(target, 0o600);
 	const srvB = await startServer(homeB, { AIRPORT_BACKUP_INTERVAL_SECS: "0" });
-	const fetched = await api<TicketDetail>(srvB.url, `/api/v1/tickets/${ticketId}`, "GET", bearer(token));
+	const fetched = await api<TicketView>(srvB.url, `/api/v1/tickets/${ticketId}`, "GET", bearer(token));
 	expect(fetched.status).toBe(200);
 	return fetched.body.ticket;
 }
