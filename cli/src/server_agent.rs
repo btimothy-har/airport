@@ -1,4 +1,6 @@
-use crate::http::{BaseUrl, HttpClient, RetryPolicy, Transport, UreqTransport};
+use crate::http::{
+    BaseUrl, HttpClient, RetryPolicy, SERVER_URL_FILE_ENV, Transport, UreqTransport,
+};
 use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
 use crate::{AirportError, Clock, Env, SystemClock};
@@ -16,7 +18,6 @@ pub const AGENT_LABEL_ENV: &str = "AIRPORT_SERVER_AGENT_LABEL";
 pub const AGENT_DIR_ENV: &str = "AIRPORT_SERVER_AGENT_DIR";
 pub const AGENT_LAUNCHCTL_ENV: &str = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
 pub const SERVER_HOME_ENV: &str = "AIRPORT_SERVER_HOME";
-pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
 pub const SERVER_MANAGED_ENV: &str = "AIRPORT_SERVER_MANAGED";
 pub const SERVER_RESTART_INTERVAL_ENV: &str = "AIRPORT_RESTART_INTERVAL_SECS";
 
