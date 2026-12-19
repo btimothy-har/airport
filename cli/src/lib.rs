@@ -14,6 +14,7 @@ pub mod park;
 pub mod places;
 pub mod plan_format;
 pub mod run;
+pub mod scratchpad;
 pub mod server_agent;
 pub mod text;
 pub mod ticket_format;
