@@ -1,6 +1,9 @@
 use airport_server::backup::{
     BackupConfig, backup_database, cleanup_stale_staging_dirs, spawn_backup_loop,
 };
+use airport_server::restart::{
+    InFlightTracker, RestartConfig, TokioClock, wait_for_scheduled_restart,
+};
 use airport_server::routes::{AppState, build_router};
 use airport_server::store::{HomeLock, Store, StoreConfig, server_home, set_mode};
 use std::fs::{File, TryLockError};
@@ -97,7 +100,11 @@ async fn status() -> Result<String, String> {
         Err("not running".into())
     }
 }
-async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
+async fn shutdown_signal(
+    shutdown_tx: watch::Sender<bool>,
+    restart_cfg: Option<RestartConfig>,
+    in_flight: InFlightTracker,
+) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -112,9 +119,19 @@ async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
 
+    let scheduled = async {
+        match restart_cfg {
+            Some(cfg) => wait_for_scheduled_restart(&cfg, &in_flight, &TokioClock).await,
+            None => std::future::pending().await,
+        }
+    };
+
     tokio::select! {
         _ = ctrl_c => {}
         _ = terminate => {}
+        _ = scheduled => {
+            eprintln!("airport-server serve: restarting on schedule");
+        }
     }
     let _ = shutdown_tx.send_replace(true);
 }
@@ -192,15 +209,18 @@ async fn serve() -> Result<(), String> {
     cleanup_stale_staging_dirs(&home);
     let backup_cfg = BackupConfig::from_env();
     let backup_task = spawn_backup_loop(db_path, home.clone(), backup_cfg, shutdown_tx.subscribe());
+    let in_flight = InFlightTracker::new();
+    let restart_cfg = RestartConfig::from_env();
     let app = build_router(AppState {
         store,
         events_tx,
         shutdown_tx: shutdown_tx.clone(),
         on_delivery_acked: None,
+        in_flight: in_flight.clone(),
     });
 
     let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(shutdown_tx))
+        .with_graceful_shutdown(shutdown_signal(shutdown_tx, restart_cfg, in_flight))
         .await
         .map_err(|e| format!("serve: {e}"));
     if let Some(handle) = backup_task {

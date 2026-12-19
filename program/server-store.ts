@@ -575,6 +575,15 @@ export function serverStore(config: ServerConfig, home: string, env: NodeJS.Proc
 			}
 		},
 
+		async serverCommit() {
+			try {
+				const res = await createClient({ baseUrl }).http.health();
+				return res.commit.trim() || undefined;
+			} catch {
+				return undefined;
+			}
+		},
+
 		dispose() {},
 	};
 }

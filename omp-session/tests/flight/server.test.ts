@@ -553,7 +553,7 @@ describe("server-mode flight mailbox", () => {
 		fs.writeFileSync(urlFile, `${running.url}\n`);
 		await until("pending delivery to drain once server is reachable", () => rig.sent.length === 1);
 		expect(rig.sent[0][0]).toBe(MESSAGE(created.delivery.nonce, "after server returns"));
-	});
+	}, 15_000);
 
 	test("raw server error text never escapes serverDeliveries HTTP calls or SSE onError", async () => {
 		const rawServer = Bun.serve({

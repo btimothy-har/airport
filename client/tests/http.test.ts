@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as path from "node:path";
 import {
 	type AirportClient,
 	AirportError,
 	ClientError,
+	CONNECT_RETRY_WINDOW_MS,
 	createClient,
 	DeliveryError,
 	MessageBoardError,
@@ -14,7 +16,7 @@ import {
 	ScratchpadError,
 	TicketError,
 } from "../index.ts";
-import { cleanupTestServers, mkHome, startServer } from "./helpers.ts";
+import { cleanupTestServers, mkHome, recordFetch, startServer } from "./helpers.ts";
 
 afterEach(cleanupTestServers);
 
@@ -27,7 +29,7 @@ describe("http client", () => {
 			baseUrl: readUrlFile(srv.urlFile),
 			tokenFile: srv.humanTokenFile,
 		});
-		expect(await human.http.health()).toEqual({ status: "ok" });
+		expect(await human.http.health()).toEqual({ status: "ok", commit: "unknown" });
 
 		const me = await human.http.authMe();
 		expect(me.role).toBe("human");
@@ -89,34 +91,74 @@ describe("http client", () => {
 		expect((await client.http.authMe()).role).toBe("pilot");
 	});
 
-	test("missing or empty tokenFile fails with token_unavailable", async () => {
+	test("missing or empty tokenFile fails with token_unavailable without retrying", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 
-		const missing = createClient({ baseUrl: srv.url, tokenFile: path.join(home, "does-not-exist") });
+		let missingReads = 0;
+		const missing = createClient({
+			baseUrl: () => {
+				missingReads++;
+				return srv.url;
+			},
+			tokenFile: path.join(home, "does-not-exist"),
+		});
 		await expect(missing.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+		expect(missingReads).toBe(1);
 
 		const emptyFile = path.join(home, "empty-token");
 		fs.writeFileSync(emptyFile, "   \n");
-		const empty = createClient({ baseUrl: srv.url, tokenFile: emptyFile });
+		let emptyReads = 0;
+		const empty = createClient({
+			baseUrl: () => {
+				emptyReads++;
+				return srv.url;
+			},
+			tokenFile: emptyFile,
+		});
 		await expect(empty.http.authMe()).rejects.toMatchObject({ status: 0, code: "token_unavailable" });
+		expect(emptyReads).toBe(1);
 	});
 
-	test("readUrlFile maps missing file to network_error and empty or unreadable file to url_unavailable", async () => {
+	test("readUrlFile maps missing file to network_error (retried) and empty or unreadable file to url_unavailable without retrying", async () => {
 		const home = mkHome();
-		const missing = createClient({ baseUrl: readUrlFile(path.join(home, "server.url")) });
+		const readMissing = readUrlFile(path.join(home, "server.url"));
+		let missingReads = 0;
+		const missing = createClient({
+			baseUrl: () => {
+				missingReads++;
+				return readMissing();
+			},
+		});
 		await expect(missing.http.health()).rejects.toMatchObject({ status: 0, code: "network_error" });
+		expect(missingReads).toBeGreaterThan(1);
 
 		const emptyFile = path.join(home, "empty.url");
 		fs.writeFileSync(emptyFile, "  \n");
-		const empty = createClient({ baseUrl: readUrlFile(emptyFile) });
+		const readEmpty = readUrlFile(emptyFile);
+		let emptyReads = 0;
+		const empty = createClient({
+			baseUrl: () => {
+				emptyReads++;
+				return readEmpty();
+			},
+		});
 		await expect(empty.http.health()).rejects.toMatchObject({ status: 0, code: "url_unavailable" });
+		expect(emptyReads).toBe(1);
 
 		const dirPath = path.join(home, "url-dir");
 		fs.mkdirSync(dirPath);
-		const unreadable = createClient({ baseUrl: readUrlFile(dirPath) });
+		const readDir = readUrlFile(dirPath);
+		let dirReads = 0;
+		const unreadable = createClient({
+			baseUrl: () => {
+				dirReads++;
+				return readDir();
+			},
+		});
 		await expect(unreadable.http.health()).rejects.toMatchObject({ status: 0, code: "url_unavailable" });
-	});
+		expect(dirReads).toBe(1);
+	}, 10_000);
 
 	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
 		const client = createClient({
@@ -181,5 +223,194 @@ describe("http client", () => {
 		});
 		await expect(call(client)).rejects.toThrow(ExpectedError);
 		await expect(call(client)).rejects.toMatchObject({ status: 409, code: "conflict", message: "boom" });
+	});
+
+	test.each([
+		["graceful stop (SIGTERM, missing server.url)", "SIGTERM"],
+		["crash (SIGKILL, stale server.url)", "SIGKILL"],
+	] as const)("retries across a quick server restart (%s) and re-reads server.url", async (_label, signal) => {
+		const home = mkHome();
+		const srv1 = await startServer(home);
+		const readUrl = readUrlFile(srv1.urlFile);
+		let urlReads = 0;
+		const firstAttemptSeen = Promise.withResolvers<void>();
+		const client = createClient({
+			baseUrl: () => {
+				urlReads++;
+				if (urlReads === 1) firstAttemptSeen.resolve();
+				return readUrl();
+			},
+			tokenFile: srv1.humanTokenFile,
+		});
+
+		await srv1.stop(signal);
+		const pending = client.http.health();
+		await firstAttemptSeen.promise;
+		await startServer(home);
+
+		expect(await pending).toEqual({ status: "ok", commit: "unknown" });
+		expect(urlReads).toBeGreaterThan(1);
+	});
+
+	test("fails with network_error after about the retry window when the server stays down", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		await srv.stop("SIGKILL");
+		const attemptTimes: number[] = [];
+		const client = createClient({
+			baseUrl: readUrlFile(srv.urlFile),
+			fetch: (input, init) => {
+				attemptTimes.push(Date.now());
+				return globalThis.fetch(input, init);
+			},
+		});
+
+		const started = Date.now();
+		let caught: unknown;
+		try {
+			await client.http.health();
+		} catch (error) {
+			caught = error;
+		}
+		const elapsed = Date.now() - started;
+
+		expect(caught).toBeInstanceOf(ClientError);
+		expect(caught).toMatchObject({ status: 0, code: "network_error" });
+		expect(attemptTimes.length).toBeGreaterThanOrEqual(10);
+		expect(attemptTimes.length).toBeLessThanOrEqual(20);
+		const firstGap = attemptTimes[1] - attemptTimes[0];
+		const steadyGap = attemptTimes[4] - attemptTimes[3];
+		expect(firstGap).toBeGreaterThanOrEqual(30);
+		expect(firstGap).toBeLessThan(150);
+		expect(steadyGap).toBeGreaterThanOrEqual(200);
+		expect(steadyGap).toBeLessThan(400);
+		expect(steadyGap).toBeGreaterThan(firstGap * 2);
+		expect(elapsed).toBeGreaterThanOrEqual(CONNECT_RETRY_WINDOW_MS - 500);
+		expect(elapsed).toBeLessThan(CONNECT_RETRY_WINDOW_MS + 1500);
+	}, 10_000);
+
+	test("does not retry an HTTP error response from the server", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const recorded = recordFetch();
+		const client = createClient({
+			baseUrl: srv.url,
+			token: "not-a-valid-token",
+			fetch: recorded.fetch,
+		});
+
+		await expect(client.http.authMe()).rejects.toMatchObject({ status: 401, code: "unauthorized" });
+		expect(recorded.calls).toHaveLength(1);
+
+		let serverErrorCalls = 0;
+		const serverErrorClient = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => {
+				serverErrorCalls++;
+				return Response.json({ error: "unavailable", message: "restarting" }, { status: 503 });
+			},
+		});
+		await expect(serverErrorClient.http.health()).rejects.toMatchObject({ status: 503, code: "unavailable" });
+		expect(serverErrorCalls).toBe(1);
+	});
+
+	test("does not retry a timed-out request and retries nested ECONNREFUSED causes", async () => {
+		let timeoutCalls = 0;
+		const timedOutClient = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => {
+				timeoutCalls++;
+				throw new ClientError("server request timed out", 0, "network_error", {
+					cause: new DOMException("The operation timed out.", "TimeoutError"),
+				});
+			},
+		});
+		await expect(timedOutClient.http.health()).rejects.toMatchObject({ status: 0, code: "network_error" });
+		expect(timeoutCalls).toBe(1);
+
+		let nestedCalls = 0;
+		const nestedRefusedClient = createClient({
+			baseUrl: "http://127.0.0.1:1",
+			fetch: async () => {
+				nestedCalls++;
+				if (nestedCalls === 1) {
+					throw new TypeError("fetch failed", {
+						cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+					});
+				}
+				return Response.json({ status: "ok", commit: "unknown" });
+			},
+		});
+		expect(await nestedRefusedClient.http.health()).toEqual({ status: "ok", commit: "unknown" });
+		expect(nestedCalls).toBe(2);
+	});
+
+	test("does not retry when the server drops the connection after accepting it", async () => {
+		const sockets = new Set<net.Socket>();
+		const server = net.createServer(socket => {
+			sockets.add(socket);
+			socket.on("close", () => sockets.delete(socket));
+			socket.once("data", () => socket.destroy());
+		});
+		const listening = Promise.withResolvers<void>();
+		server.listen(0, "127.0.0.1", listening.resolve);
+		await listening.promise;
+		const port = (server.address() as net.AddressInfo).port;
+
+		try {
+			const recorded = recordFetch();
+			const client = createClient({
+				baseUrl: `http://127.0.0.1:${port}`,
+				fetch: recorded.fetch,
+			});
+			await expect(client.http.health()).rejects.toMatchObject({ status: 0, code: "network_error" });
+			expect(recorded.calls).toHaveLength(1);
+		} finally {
+			for (const socket of sockets) socket.destroy();
+			server.close();
+		}
+	});
+
+	test("stops retrying promptly with signal.reason when aborted during backoff", async () => {
+		const home = mkHome();
+		const readUrl = readUrlFile(path.join(home, "server.url"));
+		let urlReads = 0;
+		const cappedSleepReached = Promise.withResolvers<void>();
+		const client = createClient({
+			baseUrl: () => {
+				urlReads++;
+				if (urlReads === 4) cappedSleepReached.resolve();
+				return readUrl();
+			},
+		});
+		const ac = new AbortController();
+		const reason = new Error("caller cancelled");
+
+		const pending = client.http.request({ method: "GET", path: "/api/v1/health", auth: false, signal: ac.signal });
+		await cappedSleepReached.promise;
+		const abortedAt = Date.now();
+		ac.abort(reason);
+
+		let caught: unknown;
+		try {
+			await pending;
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBe(reason);
+		expect(Date.now() - abortedAt).toBeLessThan(100);
+		expect(urlReads).toBe(4);
+
+		const preAborted = new AbortController();
+		const preReason = new Error("already cancelled");
+		preAborted.abort(preReason);
+		let preCaught: unknown;
+		try {
+			await client.http.request({ method: "GET", path: "/api/v1/health", auth: false, signal: preAborted.signal });
+		} catch (error) {
+			preCaught = error;
+		}
+		expect(preCaught).toBe(preReason);
+		expect(urlReads).toBe(4);
 	});
 });
