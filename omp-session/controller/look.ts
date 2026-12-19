@@ -8,7 +8,7 @@ import type { AirportSession } from "../shared/session.ts";
 import { AFTER_TURN_MS, endsTurn } from "../shared/turns.ts";
 import { unreadLine, readStatus, unreadIn } from "./updates.ts";
 
-/** How long a look's `airport status` may run before it and the commands it started are ended and it counts as failed: the limit the tick gives its commands. A test shortens it. */
+/** How long a look's `airport status` may run before it and the commands it started are ended and it counts as failed. A test shortens it. */
 export const LOOK_STATUS_LIMIT = { ms: DEFAULT_TIMEOUT_MS };
 
 /** What the controller's other hooks take from the look: the poll's restart (`flight watch`), and its end at shutdown. */
