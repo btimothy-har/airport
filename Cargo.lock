@@ -29,8 +29,11 @@ name = "airport"
 version = "0.1.0"
 dependencies = [
  "airport-protocol",
+ "libc",
+ "regex",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "ureq",
 ]
 
