@@ -2,7 +2,7 @@ import { flightOfSession, controllerName, terminalOfSession, sessionName, sessio
 import { OPEN_STATES } from "../../core/store/tickets/types.ts";
 import { PlanError } from "../../core/store/plan-store.ts";
 import { type Plan, planLine } from "../../core/store/plans.ts";
-import { buildText, readBuild } from "../../core/host/build.ts";
+import { buildText, readBuild, shortCommit } from "../../core/host/build.ts";
 import { type Context, hcJson, liveTerminals } from "../../core/host/run.ts";
 import { type Tower, AirportError, type Condition, type Flight, type StatusJson, reposOf } from "../../core/store/store.ts";
 import { serverPlaceOf } from "../server-store.ts";
@@ -126,6 +126,7 @@ export async function status(ctx: Context, tower: Tower, store: ProgramStore, js
 			done: mine.filter(ticket => ticket.state === "done").map(({ id, doneBy }) => ({ id, flight: doneBy ? flightOfSession(doneBy) : "" })),
 		};
 	});
-	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), flights, queues, unreadable: !live });
+	const commit = await store.serverCommit();
+	const text = statusText({ label: tower.label, version: buildText(readBuild(ctx.install)), server: commit ? shortCommit(commit) : undefined, flights, queues, unreadable: !live });
 	return json ? JSON.stringify({ ...listed, text } satisfies StatusJson) : text;
 }

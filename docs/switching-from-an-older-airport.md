@@ -223,11 +223,11 @@ In a second terminal (export the same `AIRPORT_SERVER_HOME` there first if you u
   - `label: com.btimothy-har.airport.server`
   - `plist: installed (~/Library/LaunchAgents/com.btimothy-har.airport.server.plist)`
   - `agent: loaded`
-  - `server: up (http://127.0.0.1:7420)`
+  - `server: up (http://127.0.0.1:7420, build <short commit>)`
 
 **If `server-agent on` refuses:**
 - `a server is already running for <server home> (<url>) outside launchd: stop it first` — stop the hand-started `serve` process and run `server-agent on` again.
-- `airport server-agent on|off runs in a terminal of yours, not in a controller's or flight's session` — run it in an ordinary terminal outside any airport session.
+- `airport server-agent on|off|restart runs in a terminal of yours, not in a controller's or flight's session` — run it in an ordinary terminal outside any airport session.
 - `airport server-agent: server binary not installed at <path>: install with SERVER=1 first` — re-run step 3's `make airport SERVER=1`.
 - `airport server-agent: launchctl bootstrap failed (…)` — check the printed `launchctl` detail, run `server-agent off`, and retry `server-agent on`.
 
@@ -329,4 +329,4 @@ Because step 3 gave the new airport a separate `AIRPORT_HOME`, every record in `
 - **Folder renames and moves:** A tower keeps the canonical folder path it was created with. Renaming or moving that folder, or retargeting a symlink to it, gives a new tower opened there a new, empty queue while the old tickets remain under the old path.
 - **Nested-folder towers:** A tower opened at a subfolder inside a repository has its own queue (separate from the repository root) and refuses a new flight naming another folder, but its flights still start at the top of their working copy.
 - **POSIX paths only:** Canonical place paths are POSIX paths only.
-- **Login agent is macOS only:** `airport server-agent on|off|status` uses macOS `launchd` (`~/Library/LaunchAgents/com.btimothy-har.airport.server.plist`).
+- **Login agent is macOS only:** `airport server-agent on|off|restart|status` uses macOS `launchd` (`~/Library/LaunchAgents/com.btimothy-har.airport.server.plist`).

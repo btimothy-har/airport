@@ -121,6 +121,7 @@ pub(crate) fn map_err(err: StoreError) -> Response {
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".into(),
+        commit: env!("AIRPORT_SERVER_COMMIT").into(),
     })
 }
 
@@ -349,6 +350,13 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn health_returns_compile_time_commit() {
+        let Json(body) = health().await;
+        assert_eq!(body.status, "ok");
+        assert_eq!(body.commit, env!("AIRPORT_SERVER_COMMIT"));
+    }
 
     #[tokio::test]
     async fn lagged_sse_subscriber_receives_resync_with_reason_lagged() {

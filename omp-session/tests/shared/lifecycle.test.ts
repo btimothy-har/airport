@@ -5,6 +5,8 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { paths } from "../../../core/store/store.ts";
+import type { Build } from "../../../core/host/build.ts";
+import { footerNotice } from "../../shared/lifecycle.ts";
 import { gitSandbox, flight } from "../../../testing/world.ts";
 import { SPACE, CONTROLLER_ENV, FLIGHT_ENV, TOWER_NAME, OLD_NAME, STARTED, INSTALLED, NOTICE, type Timer, type Ctx, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
 
@@ -149,5 +151,77 @@ describe("the footer notice", () => {
 			writeVersion(rig, INSTALLED);
 			expect(await check(rig)).toEqual([["airport", NOTICE]]);
 		}
+	});
+
+	const DEV_NEW: Build = { version: "dev", commit: "abcdef1234567890" };
+	const DEV_OLD: Build = { version: "dev", commit: "0123456789abcdef" };
+	const REL_NEW: Build = { version: "0.3.0", commit: "abcdef1234567890" };
+	const REL_OLD: Build = { version: "0.2.0", commit: "0123456789abcdef" };
+	const DEV_UNKNOWN: Build = { version: "dev", commit: "unknown" };
+
+	test.each<[string, Build, Build | undefined, string | undefined, Build | undefined, string | undefined]>([
+		["matching builds produce no notice", DEV_NEW, DEV_NEW, DEV_NEW.commit, DEV_NEW, undefined],
+		[
+			"session only differs",
+			REL_NEW,
+			REL_OLD,
+			REL_NEW.commit,
+			REL_NEW,
+			"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty",
+		],
+		[
+			"server only differs with a matching installed server binary",
+			DEV_NEW,
+			DEV_NEW,
+			DEV_OLD.commit,
+			DEV_NEW,
+			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+		],
+		[
+			"server only differs with a stale installed server binary",
+			DEV_NEW,
+			DEV_NEW,
+			DEV_OLD.commit,
+			DEV_OLD,
+			"airport dev (abcdef1) is installed; the server runs 0123456: run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal",
+		],
+		[
+			"server only differs when no server-version file was recorded",
+			DEV_NEW,
+			DEV_NEW,
+			DEV_OLD.commit,
+			undefined,
+			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+		],
+		[
+			"server only differs when server-version commit is unknown",
+			DEV_NEW,
+			DEV_NEW,
+			DEV_OLD.commit,
+			DEV_UNKNOWN,
+			"airport dev (abcdef1) is installed; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+		],
+		[
+			"both session and server differ with a fresh installed server binary",
+			REL_NEW,
+			REL_OLD,
+			REL_OLD.commit,
+			REL_NEW,
+			"airport 0.3.0 (abcdef1) is installed; this session runs 0.2.0 (0123456): /restart when the input box is empty; the server runs 0123456: run `airport server-agent restart` in a plain terminal",
+		],
+		[
+			"both session and server differ with a stale installed server binary",
+			DEV_NEW,
+			DEV_OLD,
+			DEV_OLD.commit,
+			DEV_OLD,
+			"airport dev (abcdef1) is installed; this session runs dev (0123456): /restart when the input box is empty; the server runs 0123456: run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal",
+		],
+		["unreachable server commit is undefined", DEV_NEW, DEV_NEW, undefined, DEV_NEW, undefined],
+		["empty server commit produces no notice", DEV_NEW, DEV_NEW, "", DEV_NEW, undefined],
+		["unknown server commit produces no notice", DEV_NEW, DEV_NEW, "unknown", DEV_NEW, undefined],
+		["unknown installed commit suppresses server mismatch", DEV_UNKNOWN, DEV_UNKNOWN, DEV_OLD.commit, DEV_OLD, undefined],
+	])("footerNotice: %s", (_label, installed, started, serverCommit, installedServer, expected) => {
+		expect(footerNotice(installed, started, serverCommit, installedServer)).toBe(expected);
 	});
 });
