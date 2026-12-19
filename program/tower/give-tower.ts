@@ -18,7 +18,7 @@ const PLAIN_TAB = "omp";
  * `restore`: a closed tab is made again, a controller at its shell restarted at once and a tower of fewer panes given the rest. A tower tab made now has all its panes already.
  */
 export async function giveTower(ctx: Context, restore: boolean, made?: () => Promise<string>, chosenFolder?: string): Promise<string | undefined> {
-	return withTowerLock(ctx, async () => {
+	const result = await withTowerLock(ctx, async (): Promise<{ said?: string; sweep: boolean }> => {
 		const store = openProgramStore(ctx);
 		try {
 			let livePromise: Promise<Live | undefined> | undefined;
@@ -42,23 +42,25 @@ export async function giveTower(ctx: Context, restore: boolean, made?: () => Pro
 				const place = await controllerFolder(ctx, space, undefined, store.mode === "server");
 				if (!place.repo) {
 					if (!space.tabs.some(tab => tab.name === PLAIN_TAB)) await appJson(ctx.run, ["do", "tab.new", JSON.stringify({ space: space.id, name: PLAIN_TAB, folder: place.folder, argv: ["omp", ...(place.folder === real(ctx.userHome) ? ["--allow-home"] : [])], focus: true })]);
-					return `${store.mode === "server" ? serverPlainPlaceText(place.folder) : plainPlaceText(ctx.userHome, place.folder)} A plain omp session is open there.`;
+					return { said: `${store.mode === "server" ? serverPlainPlaceText(place.folder) : plainPlaceText(ctx.userHome, place.folder)} A plain omp session is open there.`, sweep: false };
 				}
 			}
 			const outcome = await ensureController(ctx, space, restore || !existingTower?.controller, listed, earlier, store, { spaces, known, live: getLive });
 			const tower = await store.loadTower(space.id);
 			const controller = tower?.controller;
-			if (!tower || !controller) return;
+			if (!tower || !controller) return { sweep: false };
 			// The tower tab is made without showing it, so the workspace shown is as it was. The tower was asked for: show it.
 			if (outcome !== "created" && restore) await ensureTowerPanes(ctx, controller, space);
 			const shown = outcome === "created" ? await freshSpace(ctx, space.id) : space;
 			const { pane } = towerTab(shown, controller);
 			await appJson(ctx.run, ["do", "pane.focus", JSON.stringify({ pane })]);
-			const closingErrors = await closeEarlierFlights(ctx, store);
-			const lines = [...(outcome === "starting" ? ["the controller is still starting: try again in a few seconds"] : []), ...closingErrors];
-			return lines.length > 0 ? lines.join("\n") : undefined;
+			return { said: outcome === "starting" ? "the controller is still starting: try again in a few seconds" : undefined, sweep: true };
 		} finally {
 			store.dispose();
 		}
 	});
+	if (!result.sweep) return result.said;
+	const closingErrors = await closeEarlierFlights(ctx);
+	const lines = [...(result.said ? [result.said] : []), ...closingErrors];
+	return lines.length > 0 ? lines.join("\n") : undefined;
 }
