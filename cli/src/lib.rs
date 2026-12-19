@@ -14,6 +14,7 @@ pub mod park;
 pub mod places;
 pub mod plan_format;
 pub mod run;
+pub mod server_agent;
 pub mod text;
 pub mod ticket_format;
 pub mod ticket_views;
@@ -59,6 +60,20 @@ pub trait Clock {
         } else {
             UNIX_EPOCH - Duration::from_millis(ms.unsigned_abs())
         }
+    }
+}
+
+impl<C: Clock + ?Sized> Clock for &C {
+    fn now(&self) -> Instant {
+        (*self).now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        (*self).sleep(duration);
+    }
+
+    fn epoch_ms(&self) -> i64 {
+        (*self).epoch_ms()
     }
 }
 
