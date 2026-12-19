@@ -283,47 +283,45 @@ describe("airport install, upgrade and version", () => {
 		]);
 	});
 
-	test("install prints the state folder on first install, omits the change line on same-folder reinstall, and prints the change line before it when AIRPORT_HOME changes", async () => {
+	test("install prints the state folder, omits the change line for the same real folder, and prints it when the real folder changes", async () => {
 		const s = installing(cmd => (cmd[0] === "herdr-app" && cmd[1] === "do" && cmd[2] === "layout.switch" ? json({ ok: true }) : undefined));
 		const bin = path.join(path.dirname(s.home), "bin");
 		s.io.env.XDG_BIN_HOME = bin;
 		s.io.env.PATH = `/usr/bin:${bin}`;
 		const program = path.join(s.home, "airport");
+		const runAndCheck = async (state: string, extra: { changedFrom?: string; first?: boolean } = {}) => {
+			s.io.env.AIRPORT_HOME = state;
+			s.out.length = 0;
+			expect(await main(["install", s.home], s.io)).toBe(0);
+			const expected = [
+				`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
+				"Mode: local.",
+				...(extra.changedFrom
+					? [`State folder changed: was ${extra.changedFrom}, now ${state}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${extra.changedFrom} to keep it.`]
+					: []),
+				`State folder: ${state}.`,
+				...(extra.first ? [`Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`] : []),
+				NO_EXTRAS,
+				NO_KEYS(s.home),
+				...(extra.first ? [] : [REOPEN]),
+			];
+			expect(s.out).toEqual(expected);
+		};
 
-		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out).toEqual([
-			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
-			"Mode: local.",
-			`State folder: ${s.state}.`,
-			`Linked ${path.join(bin, "airport")} to ${path.join(program, "airport")}.`,
-			NO_EXTRAS,
-			NO_KEYS(s.home),
-		]);
+		await runAndCheck(s.state, { first: true });
+		await runAndCheck(s.state);
 
-		s.out.length = 0;
-		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out).toEqual([
-			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
-			"Mode: local.",
-			`State folder: ${s.state}.`,
-			NO_EXTRAS,
-			NO_KEYS(s.home),
-			REOPEN,
-		]);
+		const stateLink = path.join(path.dirname(s.home), "state-link");
+		fs.symlinkSync(s.state, stateLink);
+		await runAndCheck(stateLink);
+		await runAndCheck(s.state);
 
 		const nextState = path.join(path.dirname(s.home), "state-2");
-		s.io.env.AIRPORT_HOME = nextState;
-		s.out.length = 0;
-		expect(await main(["install", s.home], s.io)).toBe(0);
-		expect(s.out).toEqual([
-			`Installed the airport 0.2.0 (0123456) into ${program} (${installedFiles(s.home)} files).`,
-			"Mode: local.",
-			`State folder changed: was ${s.state}, now ${nextState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${s.state} to keep it.`,
-			`State folder: ${nextState}.`,
-			NO_EXTRAS,
-			NO_KEYS(s.home),
-			REOPEN,
-		]);
+		await runAndCheck(nextState, { changedFrom: s.state });
+
+		fs.rmSync(nextState, { recursive: true, force: true });
+		const thirdState = path.join(path.dirname(s.home), "state-3");
+		await runAndCheck(thirdState, { changedFrom: nextState });
 		expect(s.err).toEqual([]);
 	});
 	test("install --server without a path refuses", async () => {
