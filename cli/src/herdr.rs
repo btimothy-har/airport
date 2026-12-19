@@ -6,6 +6,7 @@ use crate::{AirportError, Env};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HerdrError {
@@ -35,8 +36,20 @@ fn is_js_truthy(v: &Value) -> bool {
     }
 }
 
-fn run_json(runner: &dyn CommandRunner, prog: &str, args: &[&str]) -> (i32, Option<Value>, String) {
-    let out = runner.run(prog, args, RunOptions::default());
+fn run_json(
+    runner: &dyn CommandRunner,
+    prog: &str,
+    args: &[&str],
+    timeout: Option<Duration>,
+) -> (i32, Option<Value>, String) {
+    let out = runner.run(
+        prog,
+        args,
+        RunOptions {
+            timeout,
+            ..RunOptions::default()
+        },
+    );
     let text = if !out.stdout.trim().is_empty() {
         out.stdout.trim()
     } else {
@@ -56,7 +69,23 @@ pub fn hc_json<T: DeserializeOwned>(
     runner: &dyn CommandRunner,
     args: &[&str],
 ) -> Result<T, HerdrError> {
-    let (code, body, text) = run_json(runner, "hc", args);
+    hc_json_opt(runner, args, None)
+}
+
+pub fn hc_json_with_timeout<T: DeserializeOwned>(
+    runner: &dyn CommandRunner,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<T, HerdrError> {
+    hc_json_opt(runner, args, Some(timeout))
+}
+
+fn hc_json_opt<T: DeserializeOwned>(
+    runner: &dyn CommandRunner,
+    args: &[&str],
+    timeout: Option<Duration>,
+) -> Result<T, HerdrError> {
+    let (code, body, text) = run_json(runner, "hc", args, timeout);
     let label = format!("hc {}", args.first().copied().unwrap_or(""));
     let err = body
         .as_ref()
@@ -83,7 +112,7 @@ pub fn app_json<T: DeserializeOwned>(
     runner: &dyn CommandRunner,
     args: &[&str],
 ) -> Result<T, HerdrError> {
-    let (code, body, text) = run_json(runner, "herdr-app", args);
+    let (code, body, text) = run_json(runner, "herdr-app", args, None);
     let name = if args.first() == Some(&"do") {
         args.get(1)
     } else {
