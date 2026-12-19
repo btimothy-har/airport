@@ -75,7 +75,7 @@ export interface ProgramStore {
 		flight: Flight,
 		id: number,
 		input: { session: string; back: boolean; text: string; holder: string | null; state: TicketState; ownFlight: string },
-	): Promise<{ recorded: boolean; delivered: boolean; ticket: Ticket; queued: string }>;
+	): Promise<{ recorded: boolean; delivered: boolean; sentBack: boolean; ticket: Ticket; queued: string }>;
 	// Deliveries & message board
 	deliver(ctx: Context, tower: Tower, flight: Flight, sender: string, text: string, kind?: "direct" | "plan_hold"): Promise<void>;
 	sendToController(tower: Tower, fromFlight: string, terminal: string, text: string, now: number): Promise<void>;
@@ -282,7 +282,7 @@ function localStore(home: string): ProgramStore {
 				}
 			}
 			const given = tickets().give(id, input.session, input.back, input.text, ctx.now(), holder, input.state === "done" ? "done" : undefined);
-			return { ...given, delivered: true, queued };
+			return { ...given, delivered: true, sentBack: input.back, queued };
 		},
 
 		async deliver(ctx, tower, flight, sender, text) {
