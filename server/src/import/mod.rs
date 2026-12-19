@@ -118,6 +118,7 @@ fn migrate_copy(
 
 fn publish_verified(
     target: &Path,
+    target_is_server_home_db: bool,
     fill_and_verify: impl FnOnce(&Connection) -> Result<String, String>,
 ) -> Result<(String, Vec<String>), String> {
     let staging = files::Staging::new(target)?;
@@ -132,7 +133,7 @@ fn publish_verified(
     tx.commit().map_err(|e| format!("commit import: {e}"))?;
     conn.close()
         .map_err(|(_, e)| format!("close staged database: {e}"))?;
-    let warnings = staging.publish(target)?;
+    let warnings = staging.publish(target, target_is_server_home_db)?;
     Ok((report, warnings))
 }
 

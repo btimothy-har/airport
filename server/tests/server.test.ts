@@ -186,6 +186,8 @@ describe("airport HTTP server", () => {
 		expect(await proc.exited).not.toBe(0);
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stderr).toContain("refusing non-loopback");
+		const stdout = await new Response(proc.stdout as ReadableStream).text();
+		expect(stdout).toBe("");
 		expect(fs.existsSync(path.join(home, "server.url"))).toBe(false);
 	});
 
@@ -205,13 +207,101 @@ describe("airport HTTP server", () => {
 			stderr: "pipe",
 		});
 		procs.push(proc);
-		expect(await proc.exited).not.toBe(0);
+		expect(await proc.exited).toBe(1);
+		const stdout = await new Response(proc.stdout as ReadableStream).text();
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stdout).toBe("");
 		expect(stderr).toContain("unsupported database user_version 99");
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
 		expect(fs.readFileSync(dbPath).equals(beforeBytes)).toBe(true);
 		expect(fs.readdirSync(home)).toEqual(["airport.db"]);
+	});
+
+	async function openLineReader(stream: ReadableStream<Uint8Array>, timeoutMs = 3000) {
+		const reader = stream.getReader();
+		const dec = new TextDecoder();
+		let buf = "";
+		const deadline = Date.now() + timeoutMs;
+		let firstLine: string | undefined;
+		while (Date.now() < deadline) {
+			const nl = buf.indexOf("\n");
+			if (nl !== -1) {
+				firstLine = buf.slice(0, nl + 1);
+				buf = buf.slice(nl + 1);
+				break;
+			}
+			const remaining = Math.max(1, deadline - Date.now());
+			const result = await Promise.race([
+				reader.read(),
+				// Real-time subprocess pipe read timeout guard so a silent server fails instead of hanging.
+				Bun.sleep(remaining).then(() => ({ value: undefined, done: true as const, timedOut: true })),
+			]);
+			if ("timedOut" in result) {
+				reader.releaseLock();
+				throw new Error(`timed out waiting for line; buffered=${JSON.stringify(buf)}`);
+			}
+			if (result.done) {
+				firstLine = buf;
+				buf = "";
+				break;
+			}
+			buf += dec.decode(result.value, { stream: true });
+		}
+		if (firstLine === undefined) {
+			reader.releaseLock();
+			throw new Error(`timed out waiting for line; buffered=${JSON.stringify(buf)}`);
+		}
+		return {
+			firstLine,
+			drain: async () => {
+				try {
+					while (true) {
+						const { value, done } = await reader.read();
+						if (done) break;
+						buf += dec.decode(value, { stream: true });
+					}
+					return buf + dec.decode();
+				} finally {
+					reader.releaseLock();
+				}
+			},
+		};
+	}
+
+	test.each([
+		[
+			"default database in server home",
+			(home: string) => ({
+				extraEnv: {} as Record<string, string>,
+				createdLine: `airport-server serve: created new empty database in ${home}\n`,
+				openedLine: `airport-server serve: opened existing database in ${home}\n`,
+			}),
+		],
+		[
+			"AIRPORT_SERVER_DB_PATH outside server home",
+			(home: string) => {
+				const dbPath = path.join(mkHome(), "custom.db");
+				return {
+					extraEnv: { AIRPORT_SERVER_DB_PATH: dbPath },
+					createdLine: `airport-server serve: created new empty database at ${dbPath} (server home: ${home})\n`,
+					openedLine: `airport-server serve: opened existing database at ${dbPath} (server home: ${home})\n`,
+				};
+			},
+		],
+	])("serve prints one start line for a new empty database and for an existing one (%s)", async (_label, setup) => {
+		const home = mkHome();
+		const { extraEnv, createdLine, openedLine } = setup(home);
+
+		for (const expectedLine of [createdLine, openedLine]) {
+			const started = await startServer(home, extraEnv);
+			const stdout = await openLineReader(started.proc.stdout as ReadableStream<Uint8Array>);
+			expect(stdout.firstLine).toBe(expectedLine);
+			started.proc.kill("SIGTERM");
+			expect(await started.proc.exited).toBe(0);
+			expect(await stdout.drain()).toBe("");
+			expect(await new Response(started.proc.stderr as ReadableStream).text()).toBe("");
+		}
 	});
 
 	test("server ignores AIRPORT_HOME and leaves its folder and database untouched", async () => {
