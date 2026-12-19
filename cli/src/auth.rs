@@ -162,6 +162,15 @@ fn user_home_dir() -> Option<PathBuf> {
     None
 }
 
+/// Looks up the user's home directory from `HOME` or the system passwd database.
+pub(crate) fn user_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
+    env.get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(user_home_dir)
+        .ok_or_else(|| AirportError::new("cannot locate user home directory"))
+}
+
 /// Mirrors `airportHome` in `core/store/store.ts`: untrimmed non-empty checks for
 /// `AIRPORT_HOME`, `XDG_STATE_HOME`, and `HOME`, falling back to the user's home directory.
 pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
@@ -171,13 +180,7 @@ pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
     if let Some(p) = env.get("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p).join("airport"));
     }
-    let home = env
-        .get("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(user_home_dir)
-        .ok_or_else(|| AirportError::new("cannot locate user home directory"))?;
-    Ok(home.join(".local/state/airport"))
+    Ok(user_home(env)?.join(".local/state/airport"))
 }
 
 fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
