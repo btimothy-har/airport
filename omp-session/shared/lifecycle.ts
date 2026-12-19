@@ -2,7 +2,7 @@
  * A session's name, the footer notice for a newer airport install or server build, and the `/park` command: what every session does from its start, whatever its role.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { type Build, buildText, readBuild, readServerBuild, shortCommit } from "../../core/host/build.ts";
+import { type Build, readBuild, readServerBuild } from "../../core/host/build.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { type AirportSession } from "./session.ts";
 import { runAirport } from "./airport-process.ts";
@@ -33,22 +33,21 @@ export function footerNotice(
 		serverCommit !== "unknown" &&
 		installed.commit !== "unknown" &&
 		serverCommit !== installed.commit;
-	const parts: string[] = [];
-	if (sessionDiffers) {
-		parts.push(`this session runs ${buildText(started)}: /restart when the input box is empty`);
-	}
 	if (serverDiffers) {
 		const needsRebuild =
 			installedServer !== undefined &&
 			installedServer.commit !== "unknown" &&
 			installedServer.commit !== installed.commit;
-		const action = needsRebuild
-			? "run `make airport SERVER=1` then `airport server-agent restart` in a plain terminal"
-			: "run `airport server-agent restart` in a plain terminal";
-		parts.push(`the server runs ${shortCommit(serverCommit)}: ${action}`);
+		if (sessionDiffers) {
+			return needsRebuild
+				? "airport updated: /restart (no draft); shell: make airport SERVER=1 then airport server-agent restart"
+				: "airport was updated: /restart (empty input); terminal: `airport server-agent restart`";
+		}
+		return needsRebuild
+			? "airport was updated: in a terminal, run `make airport SERVER=1` then `airport server-agent restart`"
+			: "airport was updated: run `airport server-agent restart` in a plain terminal";
 	}
-	if (parts.length === 0) return undefined;
-	return `airport ${buildText(installed)} is installed; ${parts.join("; ")}`;
+	return sessionDiffers ? "airport was updated: /restart this session when the input box is empty" : undefined;
 }
 
 export function registerLifecycle(s: AirportSession): void {
