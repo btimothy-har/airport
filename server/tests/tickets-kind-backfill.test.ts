@@ -54,8 +54,19 @@ async function startAt(home: string) {
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
 }
 
-/** Seeds a pre-upgrade database (PRAGMA user_version = 12, no `kind` column on `ticket_updates`) by starting and stopping the server once, then downgrading `ticket_updates` to the pre-kind schema and inserting fixture rows. */
-async function seedPreKindDatabase(): Promise<string> {
+/** Reads `SCHEMA_STEPS` names from `server/src/store.rs`, asserting `ticket_update_kind` is the last step, and returns `{ preKindVersion, kindVersion }`. */
+function schemaVersionsFromSteps(): { preKindVersion: number; kindVersion: number } {
+	const src = fs.readFileSync(path.resolve(import.meta.dir, "../src/store.rs"), "utf8");
+	const block = src.match(/const SCHEMA_STEPS: &\[SchemaStep\] = &\[([\s\S]*?)\];/);
+	expect(block).not.toBeNull();
+	const names = [...block![1]!.matchAll(/name:\s*"([^"]+)"/g)].map(m => m[1]!);
+	expect(names.length).toBeGreaterThan(1);
+	expect(names[names.length - 1]).toBe("ticket_update_kind");
+	return { preKindVersion: names.length - 1, kindVersion: names.length };
+}
+
+/** Seeds a pre-upgrade database (no `kind` column on `ticket_updates`) by starting and stopping the server once, then downgrading `ticket_updates` to the pre-kind schema and inserting fixture rows. */
+async function seedPreKindDatabase(preKindVersion: number, seedExtra?: (db: Database) => void): Promise<string> {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "airport-backfill-"));
 	temps.push(home);
 	const initial = await startAt(home);
@@ -88,7 +99,9 @@ async function seedPreKindDatabase(): Promise<string> {
 				(2, '/work/repo-t1', 'Repo T1', 'Same-ms takeover', 'Body', 'claimed', 'human', NULL, 1000, 1000),
 				(3, '/work/repo-t1', 'Repo T1', 'Release variants', 'Body', 'ready', 'human', NULL, 1000, 1000),
 				(4, '/work/repo-t1', 'Repo T1', 'Done with note', 'Body', 'done', 'human', NULL, 1000, 1000),
-				(5, '/work/repo-t1', 'Repo T1', 'Imported same-ms note before filed', 'Body', 'new', 'controller:t1', NULL, 1000, 1000);
+				(5, '/work/repo-t1', 'Repo T1', 'Imported same-ms note before filed', 'Body', 'new', 'controller:t1', NULL, 1000, 1000),
+				(6, '/work/repo-t1', 'Repo T1', 'No updates at all', 'Body', 'new', 'human', NULL, 1000, 1000),
+				(7, '/work/repo-t1', 'Repo T1', 'First update not new', 'Body', 'claimed', 'human', NULL, 1000, 1000);
 		`);
 		db.query(`
 			INSERT INTO ticket_updates (id, ticket_id, state, author, text, closed_as, at) VALUES
@@ -139,11 +152,15 @@ async function seedPreKindDatabase(): Promise<string> {
 				(55, 4, 'done',    'controller:t1', 'review note', NULL, 1004),
 
 				(60, 5, 'new',     't1/f1@term1',   'same-ms note', NULL, 1000),
-				(61, 5, 'new',     'controller:t1', '', NULL, 1000)
+				(61, 5, 'new',     'controller:t1', '', NULL, 1000),
+
+				(70, 7, 'ready',   'controller:t1', 'promoted first', NULL, 1000),
+				(71, 7, 'claimed', 't1/f1@term1',   '', NULL, 1001)
 		`).run(`${WORKSPACE_GONE}: flight f1 was closed`, `released: ${WORKSPACE_GONE}: flight f1 was closed`);
 		db.exec("UPDATE tickets SET holder = 't1/f2@term2', holder_flight = 't1/f2', claimed_at = 1000 WHERE id = 2;");
 		db.exec("INSERT INTO controller_state (tower_id, log_cursor) VALUES ('t1', 35);");
-		db.exec("PRAGMA user_version = 12;");
+		seedExtra?.(db);
+		db.exec(`PRAGMA user_version = ${preKindVersion};`);
 		db.exec("PRAGMA foreign_keys = ON;");
 	} finally {
 		db.close();
@@ -152,15 +169,16 @@ async function seedPreKindDatabase(): Promise<string> {
 }
 
 describe("ticket_updates.kind backfill migration", () => {
-	test("upgrading a user_version 12 database backfills all 13 kinds, resolves same-ms takeover+note, and preserves done_by and controller news", async () => {
-		const home = await seedPreKindDatabase();
+	test("upgrading a pre-kind database backfills all 13 kinds, edge-case tickets, and preserves done_by and controller news", async () => {
+		const { preKindVersion, kindVersion } = schemaVersionsFromSteps();
+		const home = await seedPreKindDatabase(preKindVersion);
 		const s = await startAt(home);
 		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1b" });
 
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		try {
 			const row = db.query("PRAGMA user_version").get() as { user_version: number };
-			expect(row.user_version).toBe(13);
+			expect(row.user_version).toBe(kindVersion);
 		} finally {
 			db.close();
 		}
@@ -208,7 +226,7 @@ describe("ticket_updates.kind backfill migration", () => {
 			[32, "claim"],
 			[33, "release"],
 			[34, "claim"],
-			[35, "release"],
+			[35, "release_session_end"],
 			[36, "claim"],
 			[37, "release_session_end"],
 			[38, "claim"],
@@ -230,6 +248,11 @@ describe("ticket_updates.kind backfill migration", () => {
 			[60, "note"],
 			[61, "filed"],
 		]);
+		expect(await kindsOf(6)).toEqual([]);
+		expect(await kindsOf(7)).toEqual([
+			[70, "promote"],
+			[71, "claim"],
+		]);
 
 		const listed = await api<{
 			tickets: Array<{ ticket: { id: number }; latest_update: { kind: string } | null; done_by: string | null }>;
@@ -237,6 +260,7 @@ describe("ticket_updates.kind backfill migration", () => {
 		expect(listed.status).toBe(200);
 		expect(listed.body.tickets.find(t => t.ticket.id === 2)?.latest_update?.kind).toBe("note");
 		expect(listed.body.tickets.find(t => t.ticket.id === 4)?.done_by).toBe("t1/f1@term1");
+		expect(listed.body.tickets.find(t => t.ticket.id === 6)?.latest_update).toBeNull();
 
 		const news = await api<{ updates: Array<{ id: number; kind: string }> }>(
 			s.url,
@@ -253,5 +277,33 @@ describe("ticket_updates.kind backfill migration", () => {
 			[53, "done"],
 			[54, "done"],
 		]);
+	});
+
+	test("a failed backfill rolls back and leaves user_version and ticket_updates schema unchanged", async () => {
+		const { preKindVersion } = schemaVersionsFromSteps();
+		const home = await seedPreKindDatabase(preKindVersion, db => {
+			db.exec("PRAGMA ignore_check_constraints = ON;");
+			db.exec("INSERT INTO ticket_updates (id, ticket_id, state, author, text, at) VALUES (99, 6, 'bogus', 'human', 'corrupt', 1000);");
+			db.exec("PRAGMA ignore_check_constraints = OFF;");
+		});
+
+		const proc = Bun.spawn([BIN, "serve"], {
+			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		procs.push(proc);
+		const exitCode = await proc.exited;
+		expect(exitCode).not.toBe(0);
+
+		const db = new Database(path.join(home, "airport.db"));
+		try {
+			const ver = db.query("PRAGMA user_version").get() as { user_version: number };
+			expect(ver.user_version).toBe(preKindVersion);
+			const cols = (db.query("PRAGMA table_info(ticket_updates)").all() as Array<{ name: string }>).map(c => c.name);
+			expect(cols).not.toContain("kind");
+		} finally {
+			db.close();
+		}
 	});
 });

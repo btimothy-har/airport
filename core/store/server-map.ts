@@ -108,7 +108,7 @@ type MappedUpdate = {
 	latest: ListedTicket["latest"];
 };
 
-function requireUpdateKind(u: ServerTicketUpdate): ServerTicketUpdateKind {
+export function requireUpdateKind(u: ServerTicketUpdate): ServerTicketUpdateKind {
 	if (!u.kind) throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
 	return u.kind;
 }

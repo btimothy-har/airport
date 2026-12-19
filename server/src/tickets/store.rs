@@ -96,10 +96,11 @@ ALTER TABLE ticket_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'
 /// - Leading `new` run: marks the row matching `(tickets.filed_by, tickets.created_at)` with empty
 ///   or `"filed"` text as `filed` (falling back to the first row) so pre-upgrade imported same-ms
 ///   notes before `filed` stay `note`.
-/// - `ready -> ready`: empty text -> `rerank`, non-empty -> `note` (rank changes were not stored).
-/// - `claimed|blocked -> ready`: pilot or self-holding admin -> `release`; other admin ->
-///   `release_kind_for` (stripping legacy importer's `"released: "` caption prefix).
-/// - `claimed|blocked -> claimed`: non-admin different from tracked `holder` -> `takeover`;
+/// - `ready -> ready`: historical reranks with non-empty text cannot be told from notes because
+///   rank changes were not stored; backfill maps empty text to `rerank` and non-empty text to `note`.
+/// - `claimed|blocked -> ready`: pilot -> `release`; admin (`controller:*` or `human`, even if the
+///   tracked holder) -> `release_kind_for` (matching `release_all_tickets`, stripping legacy
+///   importer's `"released: "` caption prefix).
 ///   same holder on `blocked` -> `claim`; same holder or admin on `claimed` -> `note`.
 /// - `done -> done`: empty text -> `done` (legacy repeated-done log); non-empty -> `note`.
 pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
@@ -183,6 +184,7 @@ pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<()
                 TicketState::Ready => match prev_state {
                     None | Some(TicketState::New) => TicketUpdateKind::Promote,
                     Some(TicketState::Ready) => {
+                        // Historical reranks with non-empty text cannot be told from notes because rank changes were not stored.
                         if row.text.trim().is_empty() {
                             TicketUpdateKind::Rerank
                         } else {
@@ -191,7 +193,7 @@ pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<()
                     }
                     Some(TicketState::Done) => TicketUpdateKind::Return,
                     Some(TicketState::Claimed | TicketState::Blocked) => {
-                        let kind = if !is_admin || holder == Some(row.author.as_str()) {
+                        let kind = if !is_admin {
                             TicketUpdateKind::Release
                         } else {
                             // Strip the `"released: "` prefix that `import/tickets.rs` prepends to legacy captions.

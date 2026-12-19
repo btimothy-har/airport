@@ -125,5 +125,5 @@ export async function assign(ctx: Context, tower: Tower, store: ProgramStore, id
 		if (!given.delivered) throw new AirportError(`#${ticket} was not assigned to ${id} and nothing was sent: ${why}`);
 		throw new AirportError(`told ${id} of #${ticket}, but ${why}${unrecorded}${given.queued}`);
 	}
-	return `${back ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${given.queued}`;
+	return `${given.sentBack ? `sent #${ticket} back to ${id}` : `assigned #${ticket} to ${id}`}${also}${given.queued}`;
 }

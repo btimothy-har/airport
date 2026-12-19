@@ -4353,6 +4353,7 @@
         "type": "object",
         "required": [
           "recorded",
+          "sent_back",
           "ticket"
         ],
         "properties": {
@@ -4374,6 +4375,9 @@
             ]
           },
           "recorded": {
+            "type": "boolean"
+          },
+          "sent_back": {
             "type": "boolean"
           },
           "ticket": {

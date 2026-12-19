@@ -267,6 +267,7 @@ pub struct AssignTicketRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AssignTicketResponse {
     pub recorded: bool,
+    pub sent_back: bool,
     pub ticket: Ticket,
     pub delivery_id: Option<i64>,
     pub delivery_outcome: Option<WaitOutcome>,

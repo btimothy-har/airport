@@ -892,6 +892,7 @@ export interface components {
             delivery_id?: number | null;
             delivery_outcome?: null | components["schemas"]["WaitOutcome"];
             recorded: boolean;
+            sent_back: boolean;
             ticket: components["schemas"]["Ticket"];
         };
         AuthIdentity: {

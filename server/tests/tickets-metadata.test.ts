@@ -685,7 +685,9 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(res.body.recorded).toBe(true);
 			const deliv = await api<Delivery>(w.url, `/api/v1/deliveries/${res.body.delivery_id}`, "GET", bearer(tok));
 			expect(deliv.status).toBe(200);
-			return (deliv.body.payload as { sent_back: boolean }).sent_back;
+			const payloadSentBack = (deliv.body.payload as { sent_back: boolean }).sent_back;
+			expect(res.body.sent_back).toBe(payloadSentBack);
+			return payloadSentBack;
 		};
 
 		// 2. Non-done states (ready, claimed, blocked) always deliver sent_back: false even when raw JSON passes sent_back: true.
