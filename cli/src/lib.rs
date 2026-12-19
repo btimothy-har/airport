@@ -7,6 +7,7 @@ pub mod guards;
 pub mod herdr;
 pub mod http;
 pub mod ops;
+pub mod page;
 pub mod park;
 pub mod places;
 pub mod plan_format;
