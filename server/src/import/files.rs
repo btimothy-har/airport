@@ -15,11 +15,20 @@ fn quote_path(path: &Path) -> String {
     format!("{path:?}")
 }
 
+fn destination_exists_error(in_server_home_db: bool) -> String {
+    if in_server_home_db {
+        "destination already exists: the server home already has a database; if it is an empty one a server created, move it aside".into()
+    } else {
+        "destination already exists: the destination already has a database; if it is an empty one a server created, move it aside".into()
+    }
+}
+
 pub(super) struct Inputs {
     pub legacy: Connection,
     pub scratch: Connection,
     pub copy_root: PathBuf,
     pub target: PathBuf,
+    pub target_is_server_home_db: bool,
     // Held until Inputs drops after publication.
     _home_lock: Option<HomeLock>,
 }
@@ -84,6 +93,7 @@ pub(super) fn admit(
     }
 
     let mut home_lock = None;
+    let mut target_is_server_home_db = false;
     if let Some(home) = server_home {
         let live_home = canonical_location(home).map_err(|e| {
             format!(
@@ -105,9 +115,11 @@ pub(super) fn admit(
             home_lock = Some(HomeLock::acquire(home)?);
             // Check after taking server.lock so a starting serve cannot create airport.db in between.
             let home_db = live_home.join("airport.db");
-            if home_db != dest_parent.join(name) {
+            if home_db == dest_parent.join(name) {
+                target_is_server_home_db = true;
+            } else {
                 if exists(&home_db, "server home database")? {
-                    return Err("unsafe destination: server home already has airport.db".into());
+                    return Err("unsafe destination: the server home already has airport.db; if it is an empty one a server created, move it aside".into());
                 }
                 require_no_sidecars(&home_db, "unsafe destination", "server home database")?;
             }
@@ -117,7 +129,7 @@ pub(super) fn admit(
     let destination = canonical_directory(parent_or_dot(to), "destination parent")?;
     let target = destination.join(name);
     if exists(&target, "destination")? {
-        return Err("destination already exists".into());
+        return Err(destination_exists_error(target_is_server_home_db));
     }
     require_no_sidecars(&target, "unsafe destination", "destination database")?;
     let marker = copy.join(".airport-import-copy");
@@ -155,6 +167,7 @@ pub(super) fn admit(
         scratch: open_backup(&copy, "scratchpad.db", 1)?,
         copy_root: copy,
         target,
+        target_is_server_home_db,
         _home_lock: home_lock,
     })
 }
@@ -359,7 +372,11 @@ impl Staging {
         Ok(conn)
     }
 
-    pub(super) fn publish(mut self, target: &Path) -> Result<Vec<String>, String> {
+    pub(super) fn publish(
+        mut self,
+        target: &Path,
+        target_is_server_home_db: bool,
+    ) -> Result<Vec<String>, String> {
         require_no_sidecars(&self.database, "unsafe staged database", "staged database")?;
         OpenOptions::new()
             .write(true)
@@ -370,14 +387,14 @@ impl Staging {
             require_no_sidecars(target, "unsafe destination", "destination database")
         {
             if exists(target, "destination")? {
-                return Err("destination already exists".into());
+                return Err(destination_exists_error(target_is_server_home_db));
             }
             return Err(sidecar);
         }
         // The link itself arbitrates a concurrent creator and is the commit point.
         fs::hard_link(&self.database, target).map_err(|e| {
             if e.kind() == io::ErrorKind::AlreadyExists {
-                "destination already exists".into()
+                destination_exists_error(target_is_server_home_db)
             } else {
                 format!("I/O failure publishing destination by hard link: {e}")
             }

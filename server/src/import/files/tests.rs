@@ -346,15 +346,26 @@ fn destination_entries_are_never_replaced() {
 
 #[test]
 fn a_target_created_after_staging_wins_publication() {
-    let f = Fixture::new();
-    let (stage, staging_dir) = f.stage();
-    fs::write(stage.database(), b"our verified file").unwrap();
-    fs::write(&f.target, b"keep").unwrap();
+    for (in_server_home_db, expected) in [
+        (
+            false,
+            "destination already exists: the destination already has a database; if it is an empty one a server created, move it aside",
+        ),
+        (
+            true,
+            "destination already exists: the server home already has a database; if it is an empty one a server created, move it aside",
+        ),
+    ] {
+        let f = Fixture::new();
+        let (stage, staging_dir) = f.stage();
+        fs::write(stage.database(), b"our verified file").unwrap();
+        fs::write(&f.target, b"keep").unwrap();
 
-    let err = stage.publish(&f.target).unwrap_err();
-    assert!(err.contains("destination already exists"), "{err}");
-    assert_eq!(fs::read(&f.target).unwrap(), b"keep");
-    assert!(!staging_dir.exists());
+        let err = stage.publish(&f.target, in_server_home_db).unwrap_err();
+        assert_eq!(err, expected);
+        assert_eq!(fs::read(&f.target).unwrap(), b"keep");
+        assert!(!staging_dir.exists());
+    }
 }
 
 #[test]
@@ -364,7 +375,7 @@ fn a_late_target_sidecar_prevents_publication() {
     let sidecar = f.target.with_file_name("server.db-wal");
     fs::write(&sidecar, b"keep").unwrap();
 
-    let err = stage.publish(&f.target).unwrap_err();
+    let err = stage.publish(&f.target, false).unwrap_err();
     assert!(err.contains("destination") && err.contains("-wal"), "{err}");
     assert_eq!(fs::read(sidecar).unwrap(), b"keep");
     assert!(!f.target.exists());
@@ -385,7 +396,7 @@ fn a_staged_sidecar_prevents_publication_and_cleans_up() {
         sidecar.push(suffix);
         fs::write(&sidecar, b"unmerged").unwrap();
 
-        let err = stage.publish(&f.target).unwrap_err();
+        let err = stage.publish(&f.target, false).unwrap_err();
         assert!(
             err.contains("staged database") && err.contains(suffix),
             "{case}: {err}"
@@ -403,7 +414,7 @@ fn staging_is_private_until_publication_then_only_the_target_remains() {
     assert!(!f.target.exists());
     fs::write(stage.database(), b"verified output").unwrap();
 
-    assert!(stage.publish(&f.target).unwrap().is_empty());
+    assert!(stage.publish(&f.target, false).unwrap().is_empty());
     assert_eq!(fs::read(&f.target).unwrap(), b"verified output");
     assert_eq!(fs::metadata(&f.target).unwrap().mode() & 0o777, 0o600);
     assert!(!staging_dir.exists());
@@ -447,7 +458,7 @@ fn post_link_cleanup_failure_warns_without_discarding_published_target() {
     fs::write(stage.database(), b"verified output").unwrap();
     fs::set_permissions(&staging_dir, fs::Permissions::from_mode(0o500)).unwrap();
 
-    let result = stage.publish(&f.target);
+    let result = stage.publish(&f.target, false);
     fs::set_permissions(&staging_dir, fs::Permissions::from_mode(0o700)).unwrap();
 
     let warnings = result.unwrap();
@@ -497,7 +508,7 @@ fn publish_warns_about_leftover_staging_directories_beside_target_without_openin
 
     let (stage, staging_dir) = f.stage();
     fs::write(stage.database(), b"verified output").unwrap();
-    let warnings = stage.publish(&f.target).unwrap();
+    let warnings = stage.publish(&f.target, false).unwrap();
 
     assert_eq!(
         warnings,
