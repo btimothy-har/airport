@@ -24,6 +24,50 @@ export interface ClientOptions {
 	fetch?: FetchLike;
 }
 
+/**
+ * Total time budget for retrying pre-connect failures (`ECONNREFUSED` or missing `server.url`)
+ * so a 1–2 s server restart is invisible to callers while staying inside their existing
+ * deadlines (5 s delivery wait, 10 s session request timeout).
+ */
+export const CONNECT_RETRY_WINDOW_MS = 3_000;
+
+const INITIAL_RETRY_DELAY_MS = 50;
+const MAX_RETRY_DELAY_MS = 250;
+const RETRYABLE_CONNECT_CODES: Record<string, true> = {
+	ECONNREFUSED: true,
+	ConnectionRefused: true,
+	ENOENT: true,
+};
+
+function isPreConnectFailure(error: unknown): boolean {
+	if (!(error instanceof ClientError) || error.code !== "network_error") return false;
+	const seen = new Set<unknown>();
+	let cur: unknown = error.cause;
+	while (cur && typeof cur === "object" && !seen.has(cur)) {
+		seen.add(cur);
+		if ("code" in cur && typeof cur.code === "string" && Object.hasOwn(RETRYABLE_CONNECT_CODES, cur.code)) {
+			return true;
+		}
+		cur = "cause" in cur ? cur.cause : undefined;
+	}
+	return false;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(signal.reason);
+	const { promise, resolve, reject } = Promise.withResolvers<void>();
+	const onAbort = () => {
+		clearTimeout(timer);
+		reject(signal!.reason);
+	};
+	const timer = setTimeout(() => {
+		signal?.removeEventListener("abort", onAbort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", onAbort, { once: true });
+	return promise;
+}
+
 export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
 
 export interface RequestOptions {
@@ -163,8 +207,26 @@ export class HttpClient {
 		}
 	}
 
+	private async sendWithRetry(opts: RequestOptions): Promise<Response> {
+		const deadline = Date.now() + CONNECT_RETRY_WINDOW_MS;
+		let delayMs = INITIAL_RETRY_DELAY_MS;
+		while (true) {
+			if (opts.signal?.aborted) throw opts.signal.reason;
+			try {
+				return await this.send(opts);
+			} catch (error) {
+				if (opts.signal?.aborted) throw opts.signal.reason;
+				if (!isPreConnectFailure(error)) throw error;
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) throw error;
+				await sleepWithSignal(Math.min(delayMs, remaining), opts.signal);
+				delayMs = Math.min(delayMs * 2, MAX_RETRY_DELAY_MS);
+			}
+		}
+	}
+
 	async request<T>(opts: RequestOptions): Promise<T> {
-		const res = await this.send(opts);
+		const res = await this.sendWithRetry(opts);
 		if (!res.ok) {
 			throw await parseErrorResponse(res, opts.method, opts.path, opts.errorClass);
 		}
