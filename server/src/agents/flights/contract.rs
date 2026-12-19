@@ -31,11 +31,23 @@ pub struct PlaceRef {
     pub folder: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkingCopyKind {
+    #[default]
+    Full,
+    Partial,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WorkingCopyRecord {
+    #[serde(default)]
+    pub kind: WorkingCopyKind,
     pub path: String,
     pub branch: String,
     pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
     #[serde(default)]
     pub custom: Option<String>,
 }

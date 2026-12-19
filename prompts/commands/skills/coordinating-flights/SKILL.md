@@ -82,6 +82,8 @@ The answer is `started heron-21 · Review of the nightly export's pull request a
 
 **Flights and `repo`.** A flight made without `repo` works in the tower's place, its repository. `repo`, a path (`~` is the user's home, any other path starts from the tower's folder), may name any folder: a path inside a repository makes a repository flight with a worktree and branch of its own; a folder that has an entry in the user's `~/.airport/places.yml` (or one above it) makes a flight in a working copy that the entry's commands make and remove, with the rules of the copy it works in; any other folder is plain omp, and `flight new` refuses it with a line that says how to make it an airport. Give a flight only work that is in its place. Example: in a workspace at `~`, `flight new {title: "Shop API", charter: "…", repo: "~/code/api"}` and `flight new {title: "Shop web", charter: "…", repo: "~/code/web"}` give `plover-31` and `wren-58`; different repositories, so they run at once.
 
+In server mode, only folders in a git repository with a main checkout can host flights. Manage per-folder working-copy settings with `airport place`.
+
 ## Steer
 
 Give a working pilot one message with everything you have for it, and one mid-task only when its current work would otherwise be wrong. A change of scope is such a case and goes by message as well as by note: the note on the ticket is the record, the message is what reaches the pilot, who changes its plan before its code. A note alone reaches nobody. You never take a ticket from a live flight: its pilot lets it go with `ticket release` when you ask.

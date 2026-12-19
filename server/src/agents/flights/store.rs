@@ -177,6 +177,19 @@ pub fn upsert_flight(
             "flight terminal, repo, and copy fields must be non-empty".into(),
         ));
     }
+    if let Some(sub) = req.copy.subfolder.as_deref()
+        && (sub.trim().is_empty()
+            || sub.starts_with('/')
+            || sub.contains('\\')
+            || sub.chars().any(|c| c.is_control())
+            || sub
+                .split('/')
+                .any(|s| s.is_empty() || s == "." || s == ".."))
+    {
+        return Err(StoreError::BadRequest(
+            "flight copy.subfolder must be a normalized relative POSIX path".into(),
+        ));
+    }
     let repo_json = serde_json::to_string(&req.repo).map_err(internal)?;
     let copy_json = serde_json::to_string(&req.copy).map_err(internal)?;
     let effort_str = req.effort.map(effort_to_str);

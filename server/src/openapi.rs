@@ -5,6 +5,7 @@ use crate::auth::*;
 use crate::contract::*;
 use crate::deliveries::*;
 use crate::message_board::*;
+use crate::places::*;
 use crate::plans::*;
 use crate::scratchpad::*;
 use crate::tickets::*;
@@ -231,6 +232,20 @@ mod paths {
 
     #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/act", params(("plan_id" = i64, Path)), request_body = PlanActRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn act_on_plan() {}
+
+    // --- Place Settings ---
+
+    #[utoipa::path(get, path = "/api/v1/places", responses((status = 200, body = PlaceSettingsListResponse), (status = 403, body = ErrorResponse)))]
+    pub async fn list_places() {}
+
+    #[utoipa::path(get, path = "/api/v1/places/resolve", params(("folder" = String, Query)), responses((status = 200, body = ResolvePlaceSettingsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
+    pub async fn resolve_place() {}
+
+    #[utoipa::path(put, path = "/api/v1/places", request_body = PutPlaceSettingsRequest, responses((status = 200, body = PlaceSettings), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
+    pub async fn put_place() {}
+
+    #[utoipa::path(delete, path = "/api/v1/places", params(("folder" = String, Query)), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn delete_place() {}
 }
 
 struct SecurityAddon;
@@ -274,6 +289,7 @@ impl Modify for SecurityAddon {
         paths::mark_controller_read, paths::take_up_controller, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
+        paths::list_places, paths::resolve_place, paths::put_place, paths::delete_place,
     ),
     components(schemas(
         ErrorResponse, HealthResponse, Tower, CreateTowerRequest, TowerListResponse,
@@ -303,7 +319,7 @@ impl Modify for SecurityAddon {
         CreateMessageBoardTopicRequest, PostMessageBoardMessageRequest,
         ScratchpadEntry, ScratchpadListResponse, CreateScratchpadEntryRequest,
         StrikeScratchpadEntryRequest, TakeUpScratchpadRequest, TakeUpScratchpadResponse,
-        FlightEffort, FlightCondition, PlaceRef, WorkingCopyRecord, FlightRecord,
+        FlightEffort, FlightCondition, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
         FlightListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
         SessionListResponse, RegisterSessionRequest, UpdateSessionRequest, ConditionEntry,
         ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
@@ -314,6 +330,7 @@ impl Modify for SecurityAddon {
         PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
+        PlaceSettings, PutPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
     ))
 )]
 pub struct ApiDoc;
@@ -351,7 +368,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 68);
+        assert_eq!(op_count, 72);
     }
 
     #[tokio::test]
@@ -459,6 +476,10 @@ mod tests {
             ("delete", "/api/v1/tickets/{ticket_id}/assignment"),
             ("get", "/api/v1/labels"),
             ("patch", "/api/v1/labels/{name}"),
+            ("get", "/api/v1/places"),
+            ("get", "/api/v1/places/resolve"),
+            ("put", "/api/v1/places"),
+            ("delete", "/api/v1/places"),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {

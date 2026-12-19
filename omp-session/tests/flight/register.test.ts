@@ -177,6 +177,47 @@ describe("the flight's session", () => {
 		expect(verdicts).toEqual(expectedVerdicts);
 	});
 
+	test("a flight in a subfolder of a Git worktree records the worktree root and is allowed, including when that worktree sits inside the main checkout, while a subfolder of the main checkout is blocked", async () => {
+		const probe = await boot(FLIGHT_ENV);
+		const main = path.join(probe.dir, "repo");
+		const mainSub = path.join(main, "areas", "team-a");
+		const extWt = path.join(probe.dir, "wt-ext");
+		const extSub = path.join(extWt, "areas", "team-a");
+		const nestedWt = path.join(main, "worktrees", "wt-1");
+		const nestedSub = path.join(nestedWt, "areas", "team-a");
+		for (const dir of [path.join(main, ".git"), mainSub, extSub, nestedSub]) fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(extWt, ".git"), "gitdir: ../repo/.git/worktrees/wt-ext\n");
+		fs.writeFileSync(path.join(nestedWt, ".git"), "gitdir: ../../.git/worktrees/wt-1\n");
+		const reason = "this session is not in its flight's working copy: change nothing; the controller will start it again";
+
+		for (const [cwd, expectedRoot] of [[extSub, extWt], [nestedSub, nestedWt]] as const) {
+			const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+			await flight.fire("session_start", {}, flight.ctx({ cwd }));
+			expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(fs.realpathSync(expectedRoot));
+			expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd }))).toBeUndefined();
+		}
+
+		const inMainSub = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+		await inMainSub.fire("session_start", {}, inMainSub.ctx({ cwd: mainSub }));
+		expect(inMainSub.tickets.sessionRow(SESSION_NAME)?.worktree).toBeNull();
+		expect(await inMainSub.fire("tool_call", { toolName: "bash", input: {} }, inMainSub.ctx({ cwd: mainSub }))).toEqual({ block: true, reason });
+		await inMainSub.fire("before_agent_start", { systemPrompt: [] }, inMainSub.ctx({ cwd: mainSub }));
+		expect(inMainSub.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(fs.realpathSync(main));
+	});
+
+	test("a custom-command copy (place:) or folder flight (folder:) does not walk up to an ancestor .git entry", async () => {
+		const probe = await boot(FLIGHT_ENV);
+		const ancestor = path.join(probe.dir, "ancestor");
+		const sub = path.join(ancestor, "nested", "work");
+		for (const dir of [path.join(ancestor, ".git"), sub]) fs.mkdirSync(dir, { recursive: true });
+		for (const repo of [`place:${sub}`, `folder:${sub}`]) {
+			const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: repo, AIRPORT_MAIN: ancestor });
+			await flight.fire("session_start", {}, flight.ctx({ cwd: sub }));
+			expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(fs.realpathSync(sub));
+			expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd: sub }))).toBeUndefined();
+		}
+	});
+
 	test("a flight's folder is judged at each call, not once", async () => {
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: os.tmpdir() });
 		const call = (cwd: string) => flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd }));

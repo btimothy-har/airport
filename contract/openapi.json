@@ -868,6 +868,185 @@
         }
       }
     },
+    "/api/v1/places": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "list_places",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceSettingsListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "put_place",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutPlaceSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "delete_place",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places/resolve": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "resolve_place",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvePlaceSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/plans": {
       "post": {
         "tags": [
@@ -5515,6 +5694,55 @@
           }
         }
       },
+      "PlaceSettings": {
+        "type": "object",
+        "required": [
+          "folder",
+          "extra_paths",
+          "updated_at"
+        ],
+        "properties": {
+          "extra_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "folder": {
+            "type": "string"
+          },
+          "setup_command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "worktree_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PlaceSettingsListResponse": {
+        "type": "object",
+        "required": [
+          "places"
+        ],
+        "properties": {
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaceSettings"
+            }
+          }
+        }
+      },
       "Plan": {
         "type": "object",
         "required": [
@@ -6489,6 +6717,35 @@
           }
         }
       },
+      "PutPlaceSettingsRequest": {
+        "type": "object",
+        "required": [
+          "folder"
+        ],
+        "properties": {
+          "extra_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "folder": {
+            "type": "string"
+          },
+          "setup_command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RegisterSessionRequest": {
         "type": "object",
         "required": [
@@ -6532,6 +6789,21 @@
             "items": {
               "$ref": "#/components/schemas/Ticket"
             }
+          }
+        }
+      },
+      "ResolvePlaceSettingsResponse": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceSettings"
+              }
+            ]
           }
         }
       },
@@ -7615,6 +7887,13 @@
           "failed"
         ]
       },
+      "WorkingCopyKind": {
+        "type": "string",
+        "enum": [
+          "full",
+          "partial"
+        ]
+      },
       "WorkingCopyRecord": {
         "type": "object",
         "required": [
@@ -7635,8 +7914,17 @@
               "null"
             ]
           },
+          "kind": {
+            "$ref": "#/components/schemas/WorkingCopyKind"
+          },
           "path": {
             "type": "string"
+          },
+          "subfolder": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
