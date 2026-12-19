@@ -1,4 +1,4 @@
-use crate::{AirportError, Env, guards, version};
+use crate::{AirportError, Env, guards, upgrade, version};
 use std::path::Path;
 
 pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
@@ -17,6 +17,28 @@ pub fn run_cli(args: &[String], env: &dyn Env, install_dir: Option<&Path>) -> Cl
     let Some((cmd, tail)) = rest.split_first() else {
         return usage_error();
     };
+    if cmd == "upgrade" {
+        // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.
+        if let Err(err) = guards::refuse_upgrade_in_session(env) {
+            return CliOutput {
+                code: 1,
+                stdout: Vec::new(),
+                stderr: vec![err.message],
+            };
+        }
+        return match upgrade::run_upgrade_process(tail, env, install_dir) {
+            Ok(code) => CliOutput {
+                code,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            },
+            Err(err) => CliOutput {
+                code: 1,
+                stdout: Vec::new(),
+                stderr: vec![err.message],
+            },
+        };
+    }
 
     match dispatch(cmd.as_str(), tail, env, install_dir) {
         Some(Ok(stdout)) => CliOutput {
@@ -85,13 +107,6 @@ fn dispatch(
                 return Some(Err(err));
             }
             Err(AirportError::new("scratchpad is not implemented yet"))
-        }
-        "upgrade" => {
-            // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.
-            if let Err(err) = guards::refuse_upgrade_in_session(env) {
-                return Some(Err(err));
-            }
-            Err(AirportError::new("upgrade is not implemented yet"))
         }
         "server-agent" => {
             let action = args.first().map(String::as_str).unwrap_or("");
