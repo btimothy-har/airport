@@ -463,6 +463,7 @@ mod tests {
         ("extras/b/rules/notes.txt", "n"),
         ("extras/b/rules/sub/deep.md", "m"),
         ("extras/b/rules/.hidden.md", "h"),
+        ("extras/a/skills/s/.hidden/nested.md", "hd"),
         ("extras/b/agents/g.md", "G1"),
         ("extras/b/commands/c.md", "C1"),
         ("extras/w/WATCHDOG.yml", "W1"),
@@ -615,7 +616,12 @@ mod tests {
 
     #[test]
     fn first_install_and_idempotent_reinstall() {
-        let (_s, src, agent) = world("first", FIXTURE);
+        let (s, src, agent) = world("first", FIXTURE);
+        let outside = s.0.join("src-outside");
+        put(&outside, &[("ext.md", "EXT"), ("SKILL.md", "SYM")]);
+        symlink(outside.join("ext.md"), src.join("extras/b/rules/sym.md")).unwrap();
+        symlink(&outside, src.join("extras/a/skills/sym-skill")).unwrap();
+        symlink(&outside, src.join("extras/sym-unit")).unwrap();
         assert_eq!(lay_extras(&src, &agent), vec![laid_line(&agent, 6, 0, 0)]);
         let snap = snapshot(&agent);
         let actual: Vec<&str> = snap
@@ -934,17 +940,12 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert!(notes[0].starts_with("extras: could not lay rules/r.md: "));
         assert_eq!(read(&agent, "rules/r.md"), "R1");
-        assert_eq!(
-            manifest_of(&agent)["files"]["rules/r.md"],
-            json!([sha("R1"), sha("R2")])
-        );
+        let mf = || manifest_of(&agent)["files"]["rules/r.md"].clone();
+        assert_eq!(mf(), json!([sha("R1"), sha("R2")]));
         fs::remove_dir(&obstacle).unwrap();
         assert_eq!(lay_extras(&src, &agent), vec![laid_line(&agent, 0, 1, 0)]);
         assert_eq!(read(&agent, "rules/r.md"), "R2");
-        assert_eq!(
-            manifest_of(&agent)["files"]["rules/r.md"],
-            json!([sha("R2")])
-        );
+        assert_eq!(mf(), json!([sha("R2")]));
 
         let s = Scratch::new("replace-fail");
         let dir = s.0.join("target-is-dir");
@@ -953,5 +954,44 @@ mod tests {
         let staged =
             s.0.join(format!("target-is-dir.new-{}", std::process::id()));
         assert!(!staged.exists());
+    }
+
+    #[test]
+    fn manifest_is_written_before_lay_and_refresh_work_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let pairs = [
+            ("extras/w/WATCHDOG.yml", "W1"),
+            ("extras/b/rules/r.md", "R1"),
+        ];
+        let (_s, src, agent) = world("r2-order", &pairs);
+        let rules_dir = agent.join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let chmod = |m| fs::set_permissions(&rules_dir, fs::Permissions::from_mode(m)).unwrap();
+
+        // Abort run on the second target (rules/r.md) before the final write_manifest runs.
+        chmod(0o000);
+        let notes = lay_extras(&src, &agent);
+        chmod(0o755);
+        assert!(notes.iter().any(|n| n.contains("could not use")));
+        assert_eq!(read(&agent, "WATCHDOG.yml"), "W1");
+        assert_eq!(
+            manifest_of(&agent)["files"]["WATCHDOG.yml"],
+            json!([sha("W1")])
+        );
+
+        // Refresh: block WATCHDOG.yml's staged write AND abort on rules/r.md before final write.
+        put(&src, &[("extras/w/WATCHDOG.yml", "W2")]);
+        let obstacle = agent.join(format!("WATCHDOG.yml.new-{}", std::process::id()));
+        fs::create_dir(&obstacle).unwrap();
+        chmod(0o000);
+        let notes = lay_extras(&src, &agent);
+        chmod(0o755);
+        fs::remove_dir(&obstacle).unwrap();
+        let lay_err = "extras: could not lay WATCHDOG.yml: ";
+        assert!(notes.iter().any(|n| n.starts_with(lay_err)));
+        assert!(notes.iter().any(|n| n.contains("could not use")));
+        assert_eq!(read(&agent, "WATCHDOG.yml"), "W1");
+        let want = json!([sha("W1"), sha("W2")]);
+        assert_eq!(manifest_of(&agent)["files"]["WATCHDOG.yml"], want);
     }
 }
