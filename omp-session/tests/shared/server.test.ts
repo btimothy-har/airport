@@ -305,7 +305,7 @@ describe("omp-session server mode", () => {
 			systemPrompt: string[];
 		};
 		const afterText = afterStrike.systemPrompt.join("\n");
-		expect(afterText).toContain("No standing rule stands in this tower.");
+		expect(afterText).toContain("No standing rule stands.");
 		expect(afterText).toContain("1 other entry stands");
 		expect(afterText).not.toContain("Merge docs on green.");
 		// 400, 404, and 409 scratchpad refusals preserve the server's scrubbed rule cause.

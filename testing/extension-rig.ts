@@ -656,7 +656,7 @@ export const sorted = (names: string[]): string[] => [...names].sort();
 /** What a handler left alone: nothing returned, or nothing in it. */
 export const unchanged = (returned: unknown): void => expect(returned ?? {}).toEqual({});
 /** The last part of a controller's prompt while its scratchpad holds no standing rule. */
-export const NO_RULES = "# Standing rules of this tower\nNo standing rule stands in this tower.";
+export const NO_RULES = "# Standing rules\nNo standing rule stands.";
 
 export const filed = (store: Tickets, over: Partial<{ repo: string; repoLabel: string; title: string; body: string; by: string; parent: number }> = {}): number =>
 	store.file({ repo: ALPHA.key, repoLabel: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs.", by: CONTROLLER_NAME, ...over }, NOW).id;
