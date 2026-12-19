@@ -964,34 +964,34 @@ mod tests {
             ("extras/b/rules/r.md", "R1"),
         ];
         let (_s, src, agent) = world("r2-order", &pairs);
+        let mf_block = agent.join(format!("{EXTRAS_MANIFEST}.new-{}", std::process::id()));
+        let mf = || manifest_of(&agent)["files"]["WATCHDOG.yml"].clone();
+
+        // Block manifest write before first lay: WATCHDOG.yml must not be created.
+        fs::create_dir_all(&mf_block).unwrap();
+        let notes = lay_extras(&src, &agent);
+        fs::remove_dir(&mf_block).unwrap();
+        assert!(notes.iter().any(|n| n.contains("could not use")));
+        assert!(!agent.join("WATCHDOG.yml").exists());
+
+        // Abort run on the second target before final write_manifest: WATCHDOG.yml is recorded.
         let rules_dir = agent.join("rules");
         fs::create_dir_all(&rules_dir).unwrap();
         let chmod = |m| fs::set_permissions(&rules_dir, fs::Permissions::from_mode(m)).unwrap();
-
-        // Abort run on the second target (rules/r.md) before the final write_manifest runs.
         chmod(0o000);
         let notes = lay_extras(&src, &agent);
         chmod(0o755);
         assert!(notes.iter().any(|n| n.contains("could not use")));
         assert_eq!(read(&agent, "WATCHDOG.yml"), "W1");
-        assert_eq!(
-            manifest_of(&agent)["files"]["WATCHDOG.yml"],
-            json!([sha("W1")])
-        );
+        assert_eq!(mf(), json!([sha("W1")]));
 
-        // Refresh: block WATCHDOG.yml's staged write AND abort on rules/r.md before final write.
+        // Block manifest write before refresh: WATCHDOG.yml must keep W1 (not overwritten with W2).
         put(&src, &[("extras/w/WATCHDOG.yml", "W2")]);
-        let obstacle = agent.join(format!("WATCHDOG.yml.new-{}", std::process::id()));
-        fs::create_dir(&obstacle).unwrap();
-        chmod(0o000);
+        fs::create_dir(&mf_block).unwrap();
         let notes = lay_extras(&src, &agent);
-        chmod(0o755);
-        fs::remove_dir(&obstacle).unwrap();
-        let lay_err = "extras: could not lay WATCHDOG.yml: ";
-        assert!(notes.iter().any(|n| n.starts_with(lay_err)));
+        fs::remove_dir(&mf_block).unwrap();
         assert!(notes.iter().any(|n| n.contains("could not use")));
         assert_eq!(read(&agent, "WATCHDOG.yml"), "W1");
-        let want = json!([sha("W1"), sha("W2")]);
-        assert_eq!(manifest_of(&agent)["files"]["WATCHDOG.yml"], want);
+        assert_eq!(mf(), json!([sha("W1")]));
     }
 }
