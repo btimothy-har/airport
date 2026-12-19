@@ -68,6 +68,20 @@ describe("server place settings", () => {
 			expect([body.place?.folder ?? null, body.place?.worktree_folder ?? null]).toEqual([expectedFolder, expectedWt]);
 		}
 
+		// A place stored on "/" matches every path as a fallback while longer prefixes still win.
+		expect((await api(srv.url, srv.humanToken, "PUT", "/api/v1/places", { folder: "/", setup_command: "root-setup" })).status).toBe(200);
+		for (const [query, expectedFolder] of [
+			["/repos/alpha-other/sub", "/"],
+			["/", "/"],
+			["/repos/alpha/areas/team-b", "/repos/alpha"],
+		] as const) {
+			const res = await api(srv.url, srv.humanToken, "GET", `/api/v1/places/resolve?folder=${encodeURIComponent(query)}`);
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as { place: PlaceSettingsBody | null };
+			expect(body.place?.folder ?? null).toBe(expectedFolder);
+		}
+		expect((await api(srv.url, srv.humanToken, "DELETE", `/api/v1/places?folder=${encodeURIComponent("/")}`)).status).toBe(204);
+
 		await srv.stop();
 		const srv2 = await startServer(home);
 		const afterRestart = await api(srv2.url, srv2.humanToken, "GET", "/api/v1/places");
@@ -88,12 +102,23 @@ describe("server place settings", () => {
 		expect((await api(srv.url, null, "GET", "/api/v1/places")).status).toBe(401);
 
 		const ownUrl = `/api/v1/places/resolve?folder=${encodeURIComponent("/repos/alpha/areas/team-a")}`;
-		const ctrlOwn = await api(srv.url, ctrl, "GET", ownUrl);
-		expect(ctrlOwn.status).toBe(200);
-		expect(((await ctrlOwn.json()) as { place: PlaceSettingsBody | null }).place?.folder).toBe("/repos/alpha");
+		for (const [query, expectedStatus] of [
+			["/repos/alpha/areas/team-a", 200],
+			["/repos/alpha/areas/team-a/", 200],
+			["/repos/alpha", 403],
+			["/repos/alpha/areas/team-a/sub", 403],
+			["/repos/alpha/areas/team-b", 403],
+			["/repos/alpha/areas/../areas/team-a", 400],
+		] as const) {
+			const res = await api(srv.url, ctrl, "GET", `/api/v1/places/resolve?folder=${encodeURIComponent(query)}`);
+			expect(res.status).toBe(expectedStatus);
+			if (expectedStatus === 200) {
+				const body = (await res.json()) as { place: PlaceSettingsBody | null };
+				expect(body.place?.folder).toBe("/repos/alpha");
+			}
+		}
 
 		for (const [token, method, route, body] of [
-			[ctrl, "GET", `/api/v1/places/resolve?folder=${encodeURIComponent("/repos/alpha")}`, undefined],
 			[ctrl, "GET", "/api/v1/places", undefined],
 			[ctrl, "PUT", "/api/v1/places", { folder: "/repos/alpha", setup_command: "evil" }],
 			[ctrl, "DELETE", `/api/v1/places?folder=${encodeURIComponent("/repos/alpha")}`, undefined],
