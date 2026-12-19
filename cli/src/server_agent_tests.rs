@@ -15,6 +15,9 @@ impl Clock for FakeClock {
     fn sleep(&self, _: Duration) {
         *self.0.borrow_mut() += 1;
     }
+    fn epoch_ms(&self) -> i64 {
+        0
+    }
 }
 
 struct FakeRunner<F>(RefCell<Vec<Call>>, F);
@@ -36,7 +39,13 @@ impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Fake
 
 struct FakeNet(Option<&'static str>, RefCell<Vec<(String, String)>>);
 impl Transport for FakeNet {
-    fn send(&self, m: &str, u: &str, _: Option<&str>) -> Result<RawResponse, TransportError> {
+    fn send(
+        &self,
+        m: &str,
+        u: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<RawResponse, TransportError> {
         self.1.borrow_mut().push((m.into(), u.into()));
         match self.0 {
             Some(body) => Ok(RawResponse {

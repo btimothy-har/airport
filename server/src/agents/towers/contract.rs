@@ -4,27 +4,7 @@ use crate::tickets::TicketUpdate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Tower {
-    pub id: String,
-    pub place_key: String,
-    pub place_path: String,
-    pub repo_label: Option<String>,
-    pub controller_terminal_key: Option<String>,
-    pub taken_from: Option<String>,
-    pub reports_enabled: bool,
-    pub created_at: i64,
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub folder: Option<String>,
-    #[serde(default)]
-    pub space_folder: Option<String>,
-    #[serde(default)]
-    pub repo: Option<PlaceRef>,
-    #[serde(default)]
-    pub controller: Option<ControllerRecord>,
-}
+pub use airport_protocol::{ControllerRecord, Tower};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateTowerRequest {
@@ -40,14 +20,6 @@ pub struct CreateTowerRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TowerListResponse {
     pub towers: Vec<Tower>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ControllerRecord {
-    pub terminal: String,
-    pub tab: String,
-    pub since: i64,
-    pub launched: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

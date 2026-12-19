@@ -37,7 +37,7 @@ export interface ProgramStore {
 	revokeFlightToken(space: string, flightId: string): Promise<void>;
 	// Folder claims (server mode; no-op in local mode)
 	listFolderClaims(placeKey?: string): Promise<FolderClaim[]>;
-	claimFolder(space: string, opts?: { mintIfMissing?: boolean }): Promise<FolderClaim | undefined>;
+	claimFolder(space: string): Promise<void>;
 	releaseFolderClaim(space: string, opts?: { expectedTokenId?: string }): Promise<void>;
 	revokeControllerToken(space: string, tokenId: string): Promise<void>;
 	// Place settings (server mode; refused in local mode)
@@ -163,9 +163,7 @@ function localStore(home: string): ProgramStore {
 		async listFolderClaims() {
 			return [];
 		},
-		async claimFolder() {
-			return undefined;
-		},
+		async claimFolder() {},
 		async releaseFolderClaim() {},
 		async revokeControllerToken() {},
 
