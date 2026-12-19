@@ -748,14 +748,34 @@ describe("status: the session, the activity and the condition", () => {
 			expect((await statusJson(f)).flights.map(shown => shown.condition)).toEqual(["unplaced", "unplaced"]);
 		}));
 
-	test("a session row that names a folder inside the main checkout is not unplaced", () =>
+	test("a session row that names a subfolder of the main checkout is unplaced, while a linked worktree nested inside the main checkout is not", () =>
 		tower(async (f) => {
 			const inside = path.join(f.repo, "sub");
-			fs.mkdirSync(inside);
+			const nestedWt = path.join(f.repo, "worktrees", "wt-1");
+			const nestedSub = path.join(nestedWt, "sub");
+			for (const dir of [inside, nestedSub]) fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(nestedWt, ".git"), "gitdir: ../../.git/worktrees/wt-1\n");
 			register(f, addFlight(f, "a"), inside);
-			const [shown] = (await statusJson(f)).flights;
-			expect(shown.worktree).toBe(inside);
-			expect(shown).not.toHaveProperty("condition");
+			register(f, addFlight(f, "b"), nestedSub);
+			const [inMain, inNested] = (await statusJson(f)).flights;
+			expect([inMain.worktree, inMain.condition]).toEqual([f.repo, "unplaced"]);
+			expect(inNested.worktree).toBe(nestedWt);
+			expect(inNested).not.toHaveProperty("condition");
+		}));
+
+	test("a custom-command copy or folder flight under an ancestor .git entry keeps its recorded folder without walking up", () =>
+		tower(async (f) => {
+			const customSub = path.join(f.linked, "sub");
+			const folderSub = path.join(f.repo, "plain-sub");
+			for (const dir of [customSub, folderSub]) fs.mkdirSync(dir, { recursive: true });
+			const custom = addFlight(f, "a", { copy: { path: customSub, branch: "", base: "", custom: "20260101-000000" } });
+			const plain = addFlight(f, "b", { repo: { key: `folder:${folderSub}`, label: "plain-sub", main: folderSub, folder: true }, copy: { path: folderSub, branch: "", base: "" } });
+			register(f, custom, customSub);
+			register(f, plain, folderSub);
+			const [shownCustom, shownPlain] = (await statusJson(f)).flights;
+			expect(shownCustom.worktree).toBe(customSub);
+			expect(shownCustom).not.toHaveProperty("condition");
+			expect(shownPlain.worktree).toBe(folderSub);
 		}));
 
 	test("a session row that names a folder that differs from the main checkout only in the case of a letter is not unplaced", () =>

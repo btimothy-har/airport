@@ -82,6 +82,10 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "folder_claims",
         ddl: &[crate::agents::FOLDER_CLAIMS_DDL],
     },
+    SchemaStep {
+        name: "place_settings",
+        ddl: &[crate::places::PLACES_DDL],
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
