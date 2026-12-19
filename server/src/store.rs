@@ -115,6 +115,7 @@ pub struct Store {
     conn: Mutex<Connection>,
     cfg: StoreConfig,
     home_dir: PathBuf,
+    created: bool,
 }
 
 pub fn now_ms() -> i64 {
@@ -278,7 +279,12 @@ impl Store {
             conn: Mutex::new(conn),
             cfg,
             home_dir: home_dir.to_path_buf(),
+            created: version == 0,
         })
+    }
+
+    pub fn database_created(&self) -> bool {
+        self.created
     }
 
     pub(crate) fn home_dir(&self) -> &Path {
@@ -664,6 +670,7 @@ mod tests {
         }
 
         let store = Store::open(&db_path, &home, StoreConfig::default()).expect("upgrade v1 -> v2");
+        assert!(!store.database_created());
         let towers = store.list_towers().expect("list towers");
         assert_eq!(towers.len(), 1);
         assert_eq!(towers[0].id, "t1");
@@ -703,6 +710,19 @@ mod tests {
         assert!(err.contains("unsupported database user_version"), "{err}");
         let after = fs::read(&db_path).expect("read after");
         assert_eq!(before, after);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn open_reports_created_on_fresh_database_and_existing_on_reopen() {
+        let home = temp_dir("created-flag");
+        let db_path = home.join("airport.db");
+        let first = Store::open(&db_path, &home, StoreConfig::default()).expect("open fresh db");
+        assert!(first.database_created());
+        drop(first);
+
+        let second = Store::open(&db_path, &home, StoreConfig::default()).expect("reopen db");
+        assert!(!second.database_created());
         let _ = fs::remove_dir_all(&home);
     }
 }

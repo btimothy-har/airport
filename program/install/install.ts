@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { agentFolder, layExtras } from "./extras.ts";
 import { setUpKeys } from "./keys.ts";
 import type { Build } from "../../core/host/build.ts";
-import { type Run, appJson } from "../../core/host/run.ts";
+import { type Run, appJson, real } from "../../core/host/run.ts";
 import { defaultServerHome, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, serverHome } from "../../core/host/server-env.ts";
 import { agentPlistPath } from "./server-agent.ts";
 import { CONTROLLER_TEMPLATE, FLIGHT_TEMPLATE } from "../../core/host/templates.ts";
@@ -66,6 +66,7 @@ export interface InstallResult {
 	replacedServer: boolean;
 	stateFolder: string;
 	previousStateFolder?: string;
+	stateFolderChanged: boolean;
 }
 
 function readWrapperVar(text: string, name: string): string | undefined {
@@ -318,5 +319,6 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 		replacedServer,
 		stateFolder: state,
 		previousStateFolder: previous?.stateFolder,
+		stateFolderChanged: previous?.stateFolder !== undefined && real(previous.stateFolder) !== real(state),
 	};
 }

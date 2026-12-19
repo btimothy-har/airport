@@ -99,17 +99,18 @@ fn migrate_copy(
     let place_map = places::PlaceMap::build(&scan.towers, &input.legacy)?;
     let tower_ids: Vec<&str> = scan.towers.iter().map(archive::LegacyTower::id).collect();
     let expected = proof::expected(&input.legacy, &input.scratch, &tower_ids, &place_map)?;
-    let (report, warnings) = publish_verified(&input.target, |tx| {
-        let summary = archive::copy(tx, &input.legacy, &input.scratch, scan, &place_map)?;
-        tickets::copy(tx, &input.legacy, &place_map)?;
-        tx.execute_batch(
-            "INSERT INTO controller_state (tower_id, log_cursor)
+    let (report, warnings) =
+        publish_verified(&input.target, input.target_is_server_home_db, |tx| {
+            let summary = archive::copy(tx, &input.legacy, &input.scratch, scan, &place_map)?;
+            tickets::copy(tx, &input.legacy, &place_map)?;
+            tx.execute_batch(
+                "INSERT INTO controller_state (tower_id, log_cursor)
              SELECT id, (SELECT COALESCE(MAX(id), 0) FROM ticket_updates) FROM towers WHERE true
              ON CONFLICT(tower_id) DO UPDATE SET log_cursor = excluded.log_cursor;",
-        )
-        .map_err(|e| format!("seed controller news cursors: {e}"))?;
-        proof::verify(tx, &expected, &summary)
-    })?;
+            )
+            .map_err(|e| format!("seed controller news cursors: {e}"))?;
+            proof::verify(tx, &expected, &summary)
+        })?;
     Ok(ImportReport {
         proof: report,
         warnings,
@@ -118,6 +119,7 @@ fn migrate_copy(
 
 fn publish_verified(
     target: &Path,
+    target_is_server_home_db: bool,
     fill_and_verify: impl FnOnce(&Connection) -> Result<String, String>,
 ) -> Result<(String, Vec<String>), String> {
     let staging = files::Staging::new(target)?;
@@ -132,7 +134,7 @@ fn publish_verified(
     tx.commit().map_err(|e| format!("commit import: {e}"))?;
     conn.close()
         .map_err(|(_, e)| format!("close staged database: {e}"))?;
-    let warnings = staging.publish(target)?;
+    let warnings = staging.publish(target, target_is_server_home_db)?;
     Ok((report, warnings))
 }
 
