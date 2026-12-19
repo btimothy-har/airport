@@ -574,9 +574,9 @@ describe("program/tower server mode", () => {
 		await expect(giveTower(ctx, true)).rejects.toThrow("already open in workspace sp2");
 		expect(f.world.sent()).toEqual([]);
 
-		// Once sp2 closes and its claim is free, relaunching sp1's ownShell re-claims the folder for sp1.
+		// Once sp2 closes and its claim is free, relaunching sp1's ownShell via open tower re-claims the folder for sp1.
 		for (const tab of [...f.world.spaces[1].tabs]) f.world.closeTab(tab.id);
-		await tick(ctx, true);
+		await giveTower(ctx, true);
 		expect(f.world.sent()).toHaveLength(1);
 		expect((await admin.agents.listFolderClaims(folderPlaceKey(f.repo))).map(c => c.tower_id)).toEqual(["sp1"]);
 	});
