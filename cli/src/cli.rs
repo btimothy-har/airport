@@ -1,8 +1,8 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, scratchpad,
-    ticket_views, upgrade, version,
+    AirportError, Clock, Env, board, flightplan, guards, messages, ops, page, park, places,
+    scratchpad, ticket_views, upgrade, version,
 };
 use std::path::Path;
 
@@ -20,6 +20,7 @@ pub struct CliIo<'a> {
     pub cwd: Option<&'a Path>,
     pub user_home: Option<&'a Path>,
     pub columns: Option<usize>,
+    pub stdin: Option<&'a str>,
 }
 pub fn run_cli(
     args: &[String],
@@ -173,6 +174,27 @@ fn dispatch(
                 return Some(Err(err));
             }
             match op {
+                "send" => {
+                    let guard = messages::StopGuard::install();
+                    messages::parse_send_args(args, io.stdin)
+                        .and_then(|(flight, text)| {
+                            ops::run_flight_op(runner, env, |cfg, ctx| {
+                                messages::run_send(
+                                    cfg,
+                                    ctx,
+                                    &flight,
+                                    text,
+                                    &messages::Runtime {
+                                        runner,
+                                        env,
+                                        clock,
+                                        stop: guard.flag(),
+                                    },
+                                )
+                            })
+                        })
+                        .map(|s| vec![s])
+                }
                 "flightplan" => flightplan::parse_plan(args)
                     .and_then(|(flight, ask)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {

@@ -8,6 +8,7 @@ pub mod flightplan;
 pub mod guards;
 pub mod herdr;
 pub mod http;
+pub mod messages;
 pub mod ops;
 pub mod page;
 pub mod park;
@@ -143,6 +144,7 @@ pub fn run_process() -> ExitCode {
             cwd: cwd.as_deref(),
             user_home: user_home.as_deref(),
             columns: stdout_columns(),
+            stdin: None,
         },
     );
     let mut stdout = io::stdout().lock();
