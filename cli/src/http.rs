@@ -1,14 +1,15 @@
 use crate::{Clock, Env, SystemClock};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
-
 pub const SERVER_URL_ENV: &str = "AIRPORT_SERVER_URL";
 pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
 pub const TOKEN_FILE_ENV: &str = "AIRPORT_TOKEN_FILE";
-
+pub const ADMIN_TOKEN_FILE_ENV: &str = "AIRPORT_ADMIN_TOKEN_FILE";
+pub const SERVER_HOME_ENV: &str = "AIRPORT_SERVER_HOME";
 /// Retry budget for pre-connect failures across a 1–2 s server restart; fits under the 5 s
 /// delivery TTL (each attempt carries its own connect/receive timeout).
 pub const CONNECT_RETRY_WINDOW: Duration = Duration::from_millis(3_000);
@@ -17,13 +18,11 @@ pub const MAX_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RECV_TIMEOUT: Duration = Duration::from_secs(30);
-
 pub(crate) fn trimmed_env(env: &dyn Env, key: &str) -> Option<String> {
     env.get(key)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientError {
     pub status: u16,
@@ -46,11 +45,12 @@ pub struct ServerConfig {
     pub url: Option<String>,
     pub url_file: Option<PathBuf>,
     pub token_file: Option<PathBuf>,
+    pub admin_token_file: Option<PathBuf>,
 }
 
 impl ServerConfig {
     /// Reads explicit server-mode environment variables; returns `None` when not configured.
-    /// Never reads `AIRPORT_HOME`.
+    /// Never reads `AIRPORT_HOME` (`auth::airport_home` reads it separately for controller tokens).
     pub fn from_env(env: &dyn Env) -> Option<Self> {
         let url = trimmed_env(env, SERVER_URL_ENV);
         let url_file = trimmed_env(env, SERVER_URL_FILE_ENV).map(PathBuf::from);
@@ -61,8 +61,25 @@ impl ServerConfig {
             url,
             url_file,
             token_file: trimmed_env(env, TOKEN_FILE_ENV).map(PathBuf::from),
+            admin_token_file: trimmed_env(env, ADMIN_TOKEN_FILE_ENV).map(PathBuf::from),
         })
     }
+}
+pub fn encode_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            )
+        {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +127,7 @@ pub trait Transport {
         method: &str,
         url: &str,
         bearer: Option<&str>,
+        body: Option<&str>,
     ) -> Result<RawResponse, TransportError>;
 }
 
@@ -119,8 +137,9 @@ impl<T: Transport + ?Sized> Transport for &T {
         method: &str,
         url: &str,
         bearer: Option<&str>,
+        body: Option<&str>,
     ) -> Result<RawResponse, TransportError> {
-        (*self).send(method, url, bearer)
+        (*self).send(method, url, bearer, body)
     }
 }
 
@@ -154,15 +173,27 @@ impl Transport for UreqTransport {
         method: &str,
         url: &str,
         bearer: Option<&str>,
+        body: Option<&str>,
     ) -> Result<RawResponse, TransportError> {
         let mut req = ureq::http::Request::builder().method(method).uri(url);
         if let Some(tok) = bearer {
             req = req.header("authorization", format!("Bearer {tok}"));
         }
-        let built = req.body(()).map_err(|e| {
-            TransportError::Fatal(ClientError::new(0, "network_error", e.to_string()))
-        })?;
-        let mut resp = self.agent.run(built).map_err(classify_transport_error)?;
+        let result = if let Some(json) = body {
+            let built = req
+                .header("content-type", "application/json")
+                .body(json)
+                .map_err(|e| {
+                    TransportError::Fatal(ClientError::new(0, "network_error", e.to_string()))
+                })?;
+            self.agent.run(built)
+        } else {
+            let built = req.body(()).map_err(|e| {
+                TransportError::Fatal(ClientError::new(0, "network_error", e.to_string()))
+            })?;
+            self.agent.run(built)
+        };
+        let mut resp = result.map_err(classify_transport_error)?;
         let status = resp.status().as_u16();
         let reason = resp.status().canonical_reason().unwrap_or("").to_string();
         let read_body = resp
@@ -221,6 +252,11 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
             token_file,
             retry,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token_file(&self) -> Option<&std::path::Path> {
+        self.token_file.as_deref()
     }
 
     fn resolve_base_url(&self) -> Result<String, TransportError> {
@@ -282,6 +318,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         &self,
         method: &str,
         path: &str,
+        body: Option<&str>,
         auth: bool,
     ) -> Result<RawResponse, ClientError> {
         let deadline = self.clock.now() + self.retry.window;
@@ -290,7 +327,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
             let attempt = (|| {
                 let url = format!("{}{}", self.resolve_base_url()?, path);
                 let token = if auth { self.resolve_token()? } else { None };
-                self.transport.send(method, &url, token.as_deref())
+                self.transport.send(method, &url, token.as_deref(), body)
             })();
             match attempt {
                 Ok(resp) => return Ok(resp),
@@ -313,16 +350,37 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         path: &str,
         auth: bool,
     ) -> Result<R, ClientError> {
-        let resp = self.send_with_retry(method, path, auth)?;
+        self.request_with_body(method, path, None, auth)
+    }
+
+    pub fn post_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        auth: bool,
+    ) -> Result<R, ClientError> {
+        let json = serde_json::to_string(body)
+            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
+        self.request_with_body("POST", path, Some(&json), auth)
+    }
+
+    fn request_with_body<R: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+        auth: bool,
+    ) -> Result<R, ClientError> {
+        let resp = self.send_with_retry(method, path, body, auth)?;
         if !(200..300).contains(&resp.status) {
             return Err(parse_error_response(resp.status, &resp.reason, &resp.body));
         }
-        let body = if resp.body.is_empty() {
+        let text = if resp.body.is_empty() {
             "null"
         } else {
             &resp.body
         };
-        serde_json::from_str(body).map_err(|e| ClientError::new(0, "network_error", e.to_string()))
+        serde_json::from_str(text).map_err(|e| ClientError::new(0, "network_error", e.to_string()))
     }
 }
 
@@ -418,11 +476,16 @@ mod tests {
             self.sleeps.borrow_mut().push(duration);
             self.now.set(self.now.get() + duration);
         }
+
+        fn epoch_ms(&self) -> i64 {
+            0
+        }
     }
 
     struct FakeTransport {
         replies: RefCell<VecDeque<Result<RawResponse, TransportError>>>,
         seen: RefCell<Vec<(String, String, Option<String>)>>,
+        bodies: RefCell<Vec<Option<String>>>,
     }
 
     impl FakeTransport {
@@ -430,6 +493,7 @@ mod tests {
             Self {
                 replies: RefCell::new(replies.into()),
                 seen: RefCell::new(Vec::new()),
+                bodies: RefCell::new(Vec::new()),
             }
         }
     }
@@ -440,12 +504,14 @@ mod tests {
             method: &str,
             url: &str,
             bearer: Option<&str>,
+            body: Option<&str>,
         ) -> Result<RawResponse, TransportError> {
             self.seen.borrow_mut().push((
                 method.to_string(),
                 url.to_string(),
                 bearer.map(ToString::to_string),
             ));
+            self.bodies.borrow_mut().push(body.map(ToString::to_string));
             self.replies
                 .borrow_mut()
                 .pop_front()
@@ -604,7 +670,12 @@ mod tests {
         let closed_addr = closed.local_addr().unwrap();
         drop(closed);
         let err = UreqTransport::default()
-            .send("GET", &format!("http://{closed_addr}/api/v1/health"), None)
+            .send(
+                "GET",
+                &format!("http://{closed_addr}/api/v1/health"),
+                None,
+                None,
+            )
             .unwrap_err();
         assert!(matches!(err, TransportError::PreConnect(_)));
 
@@ -700,5 +771,27 @@ mod tests {
         let eblankjson = parse_error_response(409, "Conflict", r#"{"error":"","message":""}"#);
         assert_eq!(eblankjson.code, "http_error");
         assert_eq!(eblankjson.message, "Conflict");
+    }
+
+    #[test]
+    fn encode_segment_and_post_json_match_contract() {
+        assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
+        assert_eq!(encode_segment("a-b_c.d~1!*'()"), "a-b_c.d~1!*'()");
+        let r = RawResponse {
+            status: 200,
+            reason: "OK".into(),
+            body: r#"{"ok":true}"#.into(),
+        };
+        let u = BaseUrl::Static("http://127.0.0.1:9999".into());
+        let t = FakeTransport::new(vec![Ok(r)]);
+        let c = HttpClient::with_parts(t, FakeClock::new(), u, None, RetryPolicy::default());
+        let res: serde_json::Value = c
+            .post_json("/t", &serde_json::json!({"a": 1}), false)
+            .unwrap();
+        assert_eq!(res["ok"], true);
+        assert_eq!(
+            c.transport.bodies.borrow()[0].as_deref(),
+            Some(r#"{"a":1}"#)
+        );
     }
 }

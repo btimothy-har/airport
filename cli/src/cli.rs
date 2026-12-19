@@ -1,8 +1,9 @@
+use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
-use crate::{AirportError, Env, guards, version};
+use crate::{AirportError, Env, guards, park, version};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | tick [--boot] | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -11,7 +12,12 @@ pub struct CliOutput {
     pub stderr: Vec<String>,
 }
 
-pub fn run_cli(args: &[String], env: &dyn Env, install_dir: Option<&Path>) -> CliOutput {
+pub fn run_cli(
+    args: &[String],
+    env: &dyn Env,
+    install_dir: Option<&Path>,
+    runner: &dyn CommandRunner,
+) -> CliOutput {
     let Some((_, rest)) = args.split_first() else {
         return usage_error();
     };
@@ -19,7 +25,7 @@ pub fn run_cli(args: &[String], env: &dyn Env, install_dir: Option<&Path>) -> Cl
         return usage_error();
     };
 
-    match dispatch(cmd.as_str(), tail, env, install_dir) {
+    match dispatch(cmd.as_str(), tail, env, install_dir, runner) {
         Some(Ok(stdout)) => CliOutput {
             code: 0,
             stdout,
@@ -47,6 +53,7 @@ fn dispatch(
     args: &[String],
     env: &dyn Env,
     install_dir: Option<&Path>,
+    runner: &dyn CommandRunner,
 ) -> Option<Result<Vec<String>, AirportError>> {
     Some(match cmd {
         "version" => Ok(vec![version::build_text(
@@ -127,7 +134,8 @@ fn dispatch(
             }
             Err(AirportError::new(format!("{op} is not implemented yet")))
         }
-        "open" | "choose" | "tick" | "install" | "park" | "tower" | "place" => {
+        "park" => park::run_park(runner, env).map(|s| vec![s]),
+        "open" | "choose" | "install" | "tower" | "place" => {
             Err(AirportError::new(format!("{cmd} is not implemented yet")))
         }
         _ => return None,
@@ -214,15 +222,21 @@ mod tests {
             ),
         ];
 
+        let runner = crate::run::SystemRunner;
         for (args, env_pairs, expected_err) in cases {
             let env = env_of(env_pairs);
-            let out = run_cli(&argv(args), &env, None);
+            let out = run_cli(&argv(args), &env, None, &runner);
             assert_eq!(out.code, 1, "args={args:?}");
             assert!(out.stdout.is_empty(), "args={args:?}");
             assert_eq!(out.stderr, vec![*expected_err], "args={args:?}");
         }
 
-        let ver = run_cli(&argv(&["airport", "version", "--x"]), &env_of(&[]), None);
+        let ver = run_cli(
+            &argv(&["airport", "version", "--x"]),
+            &env_of(&[]),
+            None,
+            &runner,
+        );
         assert_eq!(ver.code, 0);
         assert_eq!(ver.stdout, vec!["none (no version file)"]);
         assert!(ver.stderr.is_empty());
