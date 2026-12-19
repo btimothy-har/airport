@@ -619,18 +619,19 @@ describe("nested-folder launch cwd and worktree-root alignment", () => {
 			};
 			try {
 				const loaded = { ...(await local.loadTower("sp1"))!, placeKey: teamA };
-				const legacy = addFlight(f, "legacy", { copy: { path: f.linked, branch: "wt/legacy", base: "refs/heads/main" } });
-				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, legacy, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
-				expect(f.world.runs().at(-1)!.cwd).toBe(f.linked);
-
-				const recorded = addFlight(f, "rec", { copy: { path: f.linked, branch: "wt/rec", base: "refs/heads/main", subfolder: "areas/team-b" } });
-				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, recorded, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
-				expect(f.world.runs().at(-1)!.cwd).toBe(linkedB);
-				const notADir = path.join(f.linked, "areas", "not-a-dir");
-				fs.writeFileSync(notADir, "file\n");
-				const fileSub = addFlight(f, "filesub", { copy: { kind: "full", path: f.linked, branch: "wt/filesub", base: "refs/heads/main", subfolder: "areas/not-a-dir" } });
-				await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, fileSub, { tower: loaded.label, main: f.repo, worktree: f.linked, restart: "continued" }, serverStoreStub, async () => {});
-				expect(f.world.runs().at(-1)!.cwd).toBe(f.linked);
+				fs.writeFileSync(path.join(f.linked, "areas", "not-a-dir"), "file\n");
+				for (const [id, extra, restart, expectedCwd] of [
+					["legacy-full", { kind: "full" as const }, "continued" as const, f.linked],
+					["legacy-none", {}, "continued" as const, f.linked],
+					["recorded", { subfolder: "areas/team-b" }, "continued" as const, linkedB],
+					["file-sub", { kind: "full" as const, subfolder: "areas/not-a-dir" }, "continued" as const, f.linked],
+					["missing-sub", { kind: "full" as const, subfolder: "areas/gone" }, "continued" as const, f.linked],
+					["fresh-none", {}, undefined, linkedA],
+				] as const) {
+					const fl = addFlight(f, id, { copy: { path: f.linked, branch: `wt/${id}`, base: "refs/heads/main", ...extra } });
+					await launchFlight(f.ctx, paths(f.state, "sp1"), loaded, fl, { tower: loaded.label, main: f.repo, worktree: f.linked, ...(restart ? { restart } : {}) }, serverStoreStub, async () => {});
+					expect(f.world.runs().at(-1)!.cwd).toBe(expectedCwd);
+				}
 			} finally {
 				local.dispose();
 			}

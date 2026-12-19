@@ -16,7 +16,7 @@ afterEach(() => {
 });
 afterAll(cleanTempDirs);
 
-function startPlaceStandIn(older = false, controllerTower?: { id: string; placeKey: string }) {
+function startPlaceStandIn(older = false, controllerTower?: { id: string; placeKey: string; folder: string }) {
 	const places = new Map<string, PlaceSettings>();
 	const srv = Bun.serve({
 		hostname: "127.0.0.1",
@@ -29,10 +29,10 @@ function startPlaceStandIn(older = false, controllerTower?: { id: string; placeK
 				return Response.json({
 					id: controllerTower.id,
 					place_key: controllerTower.placeKey,
-					place_path: controllerTower.placeKey,
+					place_path: controllerTower.folder,
 					label: "team-a",
-					folder: controllerTower.placeKey,
-					space_folder: controllerTower.placeKey,
+					folder: controllerTower.folder,
+					space_folder: controllerTower.folder,
 					repo: null,
 					controller: null,
 					created_at: 1000,
@@ -153,11 +153,22 @@ describe("airport place CLI", () => {
 		expect(cleared.out).not.toContain("extra paths:");
 		expect(cleared.out).not.toContain("setup command:");
 
-		// Clearing the last remaining setting refuses in the CLI and points to `airport place remove`.
+		// Human `place show` with no folder defaults to cwd.
+		const shownCwd = await run(["place", "show"]);
+		expect(shownCwd.code).toBe(0);
+		expect(shownCwd.out).toContain(`Place settings for ${repo}:`);
+		expect(shownCwd.out).toContain(`worktree folder: ${missingWt}`);
+
+		// Clearing the last remaining setting refuses in the CLI before hitting the server and points to `airport place remove`.
 		const clearedAll = await run(["place", "set", repo, "--clear-worktree-folder"]);
 		expect(clearedAll.code).toBe(1);
 		expect(clearedAll.err).toContain("airport place remove");
+		expect((await run(["place", "show", repo])).out).toContain(`worktree folder: ${missingWt}`);
 
+		// Clearing on a folder with no stored settings refuses without pointing to `airport place remove`.
+		const clearedUnconfigured = await run(["place", "set", path.join(tmp, "unconfigured"), "--clear-setup-command"]);
+		expect(clearedUnconfigured.code).toBe(1);
+		expect(clearedUnconfigured.err).not.toContain("airport place remove");
 		// Setting place settings on a non-existent place folder warns, matching the missing worktree folder warning.
 		const missingPlace = path.join(tmp, "repo-missing");
 		const onMissing = await run(["place", "set", missingPlace, "--setup-command", "bin/setup"]);
@@ -214,7 +225,7 @@ describe("airport place CLI", () => {
 		const repo = path.join(tmp, "repo");
 		const sub = path.join(repo, "areas", "team-a");
 		fs.mkdirSync(sub, { recursive: true });
-		const { env, ctrlEnv } = startPlaceStandIn(false, { id: "sp-nested", placeKey: sub });
+		const { env, ctrlEnv } = startPlaceStandIn(false, { id: "sp-nested", placeKey: sub, folder: repo });
 
 		const hSet = harness(() => ({}));
 		hSet.io.cwd = repo;

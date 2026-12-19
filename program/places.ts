@@ -110,15 +110,8 @@ export async function runPlace(ctx: Context, cwd: string, rest: string[]): Promi
 
 		if (sub === "show") {
 			if (args.length > 1) throw new AirportError("place show takes at most one folder");
-			let folder: string;
-			if (args[0] !== undefined) {
-				folder = folderPlaceKey(repoPath(args[0], cwd, ctx.userHome));
-			} else if (ctx.env.AIRPORT_ROLE === "controller" && ctx.env.AIRPORT_SPACE) {
-				const tower = await store.loadTower(ctx.env.AIRPORT_SPACE);
-				folder = tower ? serverPlaceKey(tower) : folderPlaceKey(repoPath(".", cwd, ctx.userHome));
-			} else {
-				folder = folderPlaceKey(repoPath(".", cwd, ctx.userHome));
-			}
+			const tower = args[0] === undefined && ctx.env.AIRPORT_ROLE === "controller" && ctx.env.AIRPORT_SPACE ? await store.loadTower(ctx.env.AIRPORT_SPACE) : undefined;
+			const folder = tower ? serverPlaceKey(tower) : folderPlaceKey(repoPath(args[0] ?? ".", cwd, ctx.userHome));
 			const matched = await store.resolvePlace(folder, ctx.env.AIRPORT_SPACE);
 			if (!matched) return `No place settings apply to ${folder}.`;
 			const header =
@@ -146,8 +139,12 @@ export async function runPlace(ctx: Context, cwd: string, rest: string[]): Promi
 					: folderPlaceKey(repoPath(parsed.worktreeFolder, cwd, ctx.userHome));
 		const extraPaths = parsed.extraPaths === undefined ? (existing?.extra_paths ?? []) : parsed.extraPaths;
 		const setupCommand = parsed.setupCommand === undefined ? (existing?.setup_command ?? null) : parsed.setupCommand;
-		if (!worktreeFolder && extraPaths.length === 0 && !setupCommand) {
-			throw new AirportError(`no place settings would remain for ${folder}; use \`airport place remove ${folder}\` to remove them`);
+		if (worktreeFolder === null && extraPaths.length === 0 && setupCommand === null) {
+			throw new AirportError(
+				existing
+					? `no place settings would remain for ${folder}; use \`airport place remove ${folder}\` to remove them`
+					: `no place settings exist for ${folder}; give at least one setting to save`,
+			);
 		}
 		const saved = await store.setPlace({
 			folder,
