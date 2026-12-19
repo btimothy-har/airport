@@ -3,7 +3,7 @@ use crate::agents::sessions::contract::{
 };
 use crate::agents::towers::store::require_tower;
 use crate::store::{Store, StoreError, internal};
-use rusqlite::{ErrorCode, TransactionBehavior, params};
+use rusqlite::{ErrorCode, params};
 
 const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id";
 
@@ -100,9 +100,7 @@ pub fn update_session(
         ));
     }
     store.with_conn(|conn| {
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(internal)?;
+        let tx = conn.transaction().map_err(internal)?;
         let changed = match tx.execute(
             "UPDATE sessions
              SET worktree = COALESCE(?4, worktree),
