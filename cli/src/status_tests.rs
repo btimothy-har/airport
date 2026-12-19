@@ -1,24 +1,10 @@
 use super::*;
 use crate::herdr::hc_json_with_timeout;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
-use crate::test_env::env_of;
 use crate::ticket_format::terminal_of_session;
 use airport_protocol::{PlaceRef, WorkingCopyRecord};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "airport-cli-status-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use std::time::Duration;
 
 fn sample_flight(id: &str, title: &str, terminal: &str) -> FlightRecord {
     FlightRecord {
@@ -303,51 +289,6 @@ fn serializes_status_json_omitting_absent_optionals_and_keeping_null_activity() 
     let f1 = val["flights"][1].as_object().unwrap();
     assert_eq!(f1["planHolds"], 3);
     assert_eq!(f1["condition"], "held");
-}
-
-#[test]
-fn resolves_omp_sessions_folder_and_finds_matching_session_files() {
-    let dir = temp_dir("sessions");
-    let (home, xdg, pi) = (dir.join("home"), dir.join("xdg"), dir.join("pi"));
-    fs::create_dir_all(&home).unwrap();
-    fs::create_dir_all(&xdg).unwrap();
-
-    let env_xdg = env_of(&[("XDG_DATA_HOME", xdg.to_str().unwrap())]);
-    assert_eq!(
-        omp_sessions_folder(&env_xdg, &home),
-        home.join(".omp/agent/sessions")
-    );
-    fs::create_dir_all(xdg.join("omp")).unwrap();
-    assert_eq!(
-        omp_sessions_folder(&env_xdg, &home),
-        xdg.join("omp/sessions")
-    );
-    let env_pi = env_of(&[
-        ("PI_CODING_AGENT_DIR", pi.to_str().unwrap()),
-        ("XDG_DATA_HOME", xdg.to_str().unwrap()),
-    ]);
-    assert_eq!(omp_sessions_folder(&env_pi, &home), pi.join("sessions"));
-
-    let root = dir.join("root");
-    let (good, bad) = (root.join("proj-a"), root.join("bad\x07dir"));
-    fs::create_dir_all(&good).unwrap();
-    fs::create_dir_all(&bad).unwrap();
-    let expected_file = good.join("2026-12-20T07-30-00-000Z_omp-1.jsonl");
-    fs::write(&expected_file, "{}\n").unwrap();
-    fs::write(good.join("not-a-timestamp_omp-2.jsonl"), "{}\n").unwrap();
-    fs::write(bad.join("2026-12-20T07-30-00-000Z_omp-3.jsonl"), "{}\n").unwrap();
-
-    let found = session_files(&root, &["omp-1".into(), "omp-2".into(), "omp-3".into()]);
-    assert_eq!(
-        found.get("omp-1").map(String::as_str),
-        Some(expected_file.to_str().unwrap())
-    );
-    assert!(!found.contains_key("omp-2"));
-    assert!(!found.contains_key("omp-3"));
-    assert!(session_files(&root, &[]).is_empty());
-    assert!(session_files(&dir.join("missing"), &["omp-1".into()]).is_empty());
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
