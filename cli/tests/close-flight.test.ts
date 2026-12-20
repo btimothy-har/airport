@@ -99,7 +99,7 @@ describeCli("airport close", target => {
 		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-10", terminal_key: flightTerm });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
 		const sessKey = `sp1/kestrel-10@${flightTerm}`;
-		await pilot.agents.registerSession("sp1", { key: sessKey, terminal: flightTerm, worktree: wtPath });
+		await pilot.agents.registerSession("sp1", { key: sessKey, terminal: flightTerm });
 		await pilot.agents.updateSession("sp1", sessKey, { terminal: flightTerm, worktree: wtPath, omp_session_id: "omp-sess-1" });
 
 		// Claimed ticket (must be released), done ticket (must stay done), assigned-only ticket (reported).
@@ -128,7 +128,9 @@ describeCli("airport close", target => {
 		// Worktree removed, patch saved, branch kept, claimed released, done untouched, flight removed.
 		expect(fs.existsSync(wtPath)).toBe(false);
 		expect(git(f.repo, "branch", "--list", "wt/kestrel-10").trim()).toContain("wt/kestrel-10");
-		expect((await admin.tickets.get(claimed.id)).ticket.state).toBe("ready");
+		const claimedAfter = await admin.tickets.get(claimed.id);
+		expect(claimedAfter.ticket.state).toBe("ready");
+		expect(claimedAfter.updates.at(-1)?.text).toBe("the flight was closed");
 		expect((await admin.tickets.get(doneT.id)).ticket.state).toBe("done");
 		expect((await admin.agents.listFlights("sp1")).some(fl => fl.id === "kestrel-10")).toBe(false);
 	}, 30_000);

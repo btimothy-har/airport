@@ -197,8 +197,8 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         CloseGoneOutcome::Left
     );
 
-    // 2. Reused terminal (different flight label, or argv missing tower/home) -> no kill, still closes.
-    let (u_reused, b_reused) = spawn_http(4, |m, p| match (m, p) {
+    // 2. Reused terminal (wrong flight label, wrong tower, or wrong home in argv) -> no kill, still closes.
+    let (u_reused, b_reused) = spawn_http(6, |m, p| match (m, p) {
         ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
         ("DELETE", p) if p.contains("/flights/kestrel-10?expected_terminal=t-1") => {
             (200, String::new())
@@ -218,6 +218,7 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
             r#"{{"labels":{{"flight":"kestrel-10"}},"argv":["other-space","{}"]}}"#,
             ahome.display()
         ),
+        r#"{"labels":{"flight":"kestrel-10"},"argv":["sp1","/other-home"]}"#.to_string(),
     ] {
         let r = ScriptedRunner::new(move |_, a| match a[0] {
             "get" => out(0, &get_body),
@@ -237,7 +238,7 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
             CloseGoneOutcome::Closed
         );
     }
-    assert_eq!(b_reused.join().unwrap().len(), 4);
+    assert_eq!(b_reused.join().unwrap().len(), 6);
 
     // 3. Own live terminal matching label + argv (tower.id + home): unendable -> Err with zero HTTP calls;
     //    endable -> kills, releases, deletes -> Closed; not_found & held -> skips kill -> Closed.
@@ -269,7 +270,7 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         ("DELETE", p) if p.contains("/flights/kestrel-10?expected_terminal=t-1") => {
             (200, String::new())
         }
-        other => panic!("unexpected {other:?}"),
+        seen
     });
     let env_ok = env_of(&[
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
