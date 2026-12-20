@@ -2,7 +2,7 @@ use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, spawn_http};
+use crate::test_support::{FakeClock, RecordingHttp, spawn_http};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -87,17 +87,17 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
         ])
     };
     let run_refusal = |tower: Tower, input: NewFlightInput, home_override: &Path| {
-        let (url, http) = spawn_http(1, |m, p| match (m, p) {
-            ("GET", p) if p.starts_with("/api/v1/tickets?") => (200, r#"{"tickets":[]}"#.into()),
-            other => panic!("unexpected HTTP {other:?}"),
-        });
-        let env = env_for(&url);
+        let rec = RecordingHttp::with_responses(vec![(200, r#"{"tickets":[]}"#.into())]);
+        let env = env_for(&rec.url);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let ctx = TowerContext {
             space: "sp1".into(),
             tower,
             flights: vec![],
-            caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(url), None),
+            caller: crate::http::HttpClient::new(
+                crate::http::BaseUrl::Static(rec.url.clone()),
+                None,
+            ),
         };
         let err = create(
             &cfg,
@@ -110,7 +110,10 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
             Some(home_override),
         )
         .unwrap_err();
-        assert_eq!(http.join().unwrap().len(), 1);
+        let calls = rec.finish();
+        assert_eq!(calls.len(), 1, "unexpected extra HTTP calls: {calls:?}");
+        assert_eq!(calls[0].0, "GET");
+        assert!(calls[0].1.starts_with("/api/v1/tickets?"), "{calls:?}");
         err.message
     };
 
@@ -350,17 +353,17 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
     ];
 
     for (label, input, expected) in bad_cases {
-        let (url, http) = spawn_http(1, move |m, p| match (m, p) {
-            ("GET", p) if p.starts_with("/api/v1/tickets?") => (200, r#"{"tickets":[]}"#.into()),
-            other => panic!("must not pick callsign or touch server for {label}, got {other:?}"),
-        });
-        let env = env_for(&url);
+        let rec = RecordingHttp::with_responses(vec![(200, r#"{"tickets":[]}"#.into())]);
+        let env = env_for(&rec.url);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let ctx = TowerContext {
             space: "sp1".into(),
             tower: tower.clone(),
             flights: vec![],
-            caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(url), None),
+            caller: crate::http::HttpClient::new(
+                crate::http::BaseUrl::Static(rec.url.clone()),
+                None,
+            ),
         };
         let err = create(
             &cfg,
@@ -383,18 +386,20 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
     }
 
     // Picked callsign is named in subsequent repo refusal.
-    let (u_pick, h_pick) = spawn_http(2, |m, p| match (m, p) {
-        ("GET", p) if p.starts_with("/api/v1/tickets?") => (200, r#"{"tickets":[]}"#.into()),
-        ("GET", "/api/v1/towers") => (200, r#"{"towers":[]}"#.into()),
-        other => panic!("unexpected HTTP {other:?}"),
-    });
-    let env_pick = env_for(&u_pick);
+    let rec_pick = RecordingHttp::with_responses(vec![
+        (200, r#"{"tickets":[]}"#.into()),
+        (200, r#"{"towers":[]}"#.into()),
+    ]);
+    let env_pick = env_for(&rec_pick.url);
     let cfg_pick = ServerConfig::require_from_env(&env_pick).unwrap();
     let ctx_pick = TowerContext {
         space: "sp1".into(),
         tower: tower.clone(),
         flights: vec![],
-        caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(u_pick), None),
+        caller: crate::http::HttpClient::new(
+            crate::http::BaseUrl::Static(rec_pick.url.clone()),
+            None,
+        ),
     };
     let err_pick = create(
         &cfg_pick,

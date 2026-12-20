@@ -3,7 +3,7 @@ use crate::guards::refuse_from_flight;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use crate::test_support::spawn_http;
+use crate::test_support::{RecordingHttp, spawn_http};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -66,13 +66,10 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     fs::write(&tok, "admin").unwrap();
 
     // 1. 404 on GET /api/v1/towers/Sp2 -> "this workspace has no tower yet".
-    let (u404, h404) = spawn_http(1, |m, p| match (m, p) {
-        ("GET", "/api/v1/towers/Sp2") => (404, r#"{"error":"not found"}"#.into()),
-        other => panic!("unexpected HTTP {other:?}"),
-    });
+    let rec404 = RecordingHttp::with_responses(vec![(404, r#"{"error":"not found"}"#.into())]);
     let env404 = env_of(&[
         ("HC_TERMINAL_ID", "t-ctrl"),
-        (SERVER_URL_ENV, &u404),
+        (SERVER_URL_ENV, &rec404.url),
         (TOKEN_FILE_ENV, tok.to_str().unwrap()),
         (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
     ]);
