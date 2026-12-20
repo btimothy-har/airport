@@ -1,11 +1,9 @@
 //! Server `api_version` preflight, install-folder check, and seams for `airport open tower`.
 
-use crate::auth::{airport_home, user_home as resolve_user_home};
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, app_json};
-use crate::http::{HttpClient, ServerConfig, Transport};
+use crate::http::{HttpClient, Transport};
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, server_plain_place_text};
-use crate::run::CommandRunner;
 use crate::tower::controller_command::{CONTROLLER_TEMPLATE, controller_folder};
 use crate::tower::folder_claim::{
     FolderClaimError, KnownTowerEntry, ensure_folder_available, read_live_terminals,
@@ -18,7 +16,7 @@ use crate::tower::tower_tab::{
     fresh_space, tower_tab,
 };
 use crate::tower::types::AppSpace;
-use crate::{AirportError, Clock, Env};
+use crate::{AirportError, Clock};
 use airport_protocol::{API_VERSION, HealthResponse};
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
@@ -251,85 +249,4 @@ where
     let said = (outcome == EnsureOutcome::Starting)
         .then(|| "the controller is still starting: try again in a few seconds".to_string());
     Ok((said, true))
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_open_tower_with<T, C, L, S>(
-    install_dir: Option<&Path>,
-    home: &Path,
-    user_home: &Path,
-    make_store: impl FnOnce() -> Result<TowerClient<T, C>, AirportError>,
-    runner: &dyn CommandRunner,
-    clock: &dyn Clock,
-    layout_sync: L,
-    sweep: S,
-) -> Result<Vec<String>, AirportError>
-where
-    T: Transport + Clone,
-    C: Clock + Clone,
-    L: FnOnce(&Path) -> Result<(), AirportError>,
-    S: FnOnce() -> Vec<String>,
-{
-    let install = require_install_dir(install_dir)?;
-    let layout_error = install
-        .parent()
-        .and_then(|herdr_home| layout_sync(herdr_home).err())
-        .map(|err| format!("layout: {}", err.message));
-
-    let store = make_store()?;
-    check_server_api_version(store.admin_client())?;
-    let ctx = TowerTabContext {
-        install,
-        home,
-        user_home,
-        runner,
-        clock,
-    };
-    let said = give_tower(
-        &ctx,
-        &store,
-        true,
-        None::<fn() -> Result<String, FolderClaimError>>,
-        None,
-        sweep,
-    )?;
-    let mut lines = Vec::new();
-    if let Some(msg) = said {
-        lines.push(msg);
-    }
-    if let Some(err) = layout_error {
-        lines.push(err);
-    }
-    Ok(if lines.is_empty() {
-        Vec::new()
-    } else {
-        vec![lines.join("\n")]
-    })
-}
-
-pub fn run_open_tower(
-    env: &dyn Env,
-    install_dir: Option<&Path>,
-    user_home_override: Option<&Path>,
-    runner: &dyn CommandRunner,
-    clock: &dyn Clock,
-) -> Result<Vec<String>, AirportError> {
-    let home = airport_home(env)?;
-    let user_home = match user_home_override {
-        Some(dir) => dir.to_path_buf(),
-        None => resolve_user_home(env)?,
-    };
-    run_open_tower_with(
-        install_dir,
-        &home,
-        &user_home,
-        || {
-            let cfg = ServerConfig::require_from_env(env)?;
-            TowerClient::from_config(&cfg, env)
-        },
-        runner,
-        clock,
-        sync_layout_seam,
-        crate::status::close_earlier_flights_seam,
-    )
 }

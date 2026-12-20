@@ -20,4 +20,3 @@ mod take_up_tests;
 mod tower_tab_tests;
 
 pub use folder_claim::run_tower;
-pub use give_tower::run_open_tower;
