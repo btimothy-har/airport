@@ -237,7 +237,7 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
         "no patch written on 409"
     );
 
-    // 3. Imported legacy custom-command copy is left untouched with explicit server-mode message.
+    // 3. A record with a custom-copy mark is left untouched with explicit server-mode message.
     let mut custom_flight = flight;
     custom_flight.copy.custom = Some("20260101-custom".into());
     let (u3, b3) = spawn_http(5, |m, p| match (m, p) {
