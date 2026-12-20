@@ -139,6 +139,9 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     }
 
     pub fn ensure_controller_token(&self, space: &str) -> Result<PathBuf, FolderClaimError> {
+        if let Some(tok) = &self.caller_token {
+            return Ok(tok.clone());
+        }
         if !is_local_space_id(space) {
             return Err(FolderClaimError::other(format!(
                 "not a local workspace id: {space}"
@@ -269,5 +272,73 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         let _: serde_json::Value =
             ctrl.patch_json(&path, &serde_json::json!({ "start_news": true }), true)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV};
+    use crate::test_env::env_of;
+    use std::{fs, io};
+
+    #[test]
+    fn session_token_locks_start_news_ensure_controller_token_and_omits_server_home_from_launch_env()
+     {
+        let dir = std::env::temp_dir().join(format!("airport-tower-store-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let other_dir = home.join("spaces/other");
+        fs::create_dir_all(&other_dir).unwrap();
+        let other_tok = other_dir.join("controller.token");
+        fs::write(&other_tok, "other-ctrl-secret").unwrap();
+        let session_tok = dir.join("session.token");
+        fs::write(&session_tok, "session-secret").unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut br = io::BufReader::new(s.try_clone().unwrap());
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if io::BufRead::read_line(&mut br, &mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let body = "{}";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = io::Write::write_all(&mut s, resp.as_bytes());
+            head
+        });
+
+        let env = env_of(&[
+            (SERVER_URL_ENV, &url),
+            (SERVER_HOME_ENV, dir.to_str().unwrap()),
+            ("AIRPORT_HOME", home.to_str().unwrap()),
+            ("AIRPORT_SPACE", "sp1"),
+            (TOKEN_FILE_ENV, session_tok.to_str().unwrap()),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let store = TowerClient::from_config_or_caller(&cfg, &env).unwrap();
+
+        let launch_env = store.server_env_for_launch(&session_tok);
+        assert!(
+            !launch_env.iter().any(|(k, _)| k == SERVER_HOME_ENV),
+            "launch_env must not forward {SERVER_HOME_ENV}: {launch_env:?}"
+        );
+        assert_eq!(store.ensure_controller_token("other").unwrap(), session_tok);
+        store.start_news("other").unwrap();
+        let head = srv.join().unwrap().to_ascii_lowercase();
+        assert!(
+            head.contains("\r\nauthorization: bearer session-secret\r\n"),
+            "expected session-secret bearer header, got: {head:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

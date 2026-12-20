@@ -391,3 +391,57 @@ fn status_text_scrubs_session_worktree_and_activity() {
         "scrubbed worktree missing: {rendered:?}"
     );
 }
+
+#[test]
+fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
+    use crate::http::{SERVER_URL_ENV, TOKEN_FILE_ENV};
+    use crate::run::CommandOutput;
+    use crate::test_env::env_of;
+    use crate::test_support::{FakeClock, ScriptedRunner, spawn_http};
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!("airport-status-skip-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let tok = dir.join("ctrl.token");
+    fs::write(&tok, "ctrl-secret").unwrap();
+    let (url, bg) = spawn_http(3, |m, p| {
+        match (m, p) {
+        ("GET", "/api/v1/towers/sp1") => (
+            200,
+            r#"{"id":"sp1","place_key":"/work/alpha","place_path":"/work/alpha","repo_label":"alpha","reports_enabled":false,"created_at":1}"#
+                .into(),
+        ),
+        ("GET", "/api/v1/towers/sp1/flights") => (200, r#"{"flights":[]}"#.into()),
+        ("GET", p) if p.starts_with("/api/v1/tickets?") => (200, r#"{"tickets":[]}"#.into()),
+        ("GET", "/api/v1/towers") => panic!("status must not run close_earlier_flights in a session"),
+        other => panic!("unexpected {other:?}"),
+    }
+    });
+    let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
+        ("hc", ["get", "t1", "--json"]) => CommandOutput {
+            code: 0,
+            stdout: r#"{"labels":{"herdr.space":"sp1"}}"#.into(),
+            stderr: String::new(),
+        },
+        ("hc", ["ls", "--all", "--json"]) => CommandOutput {
+            code: 0,
+            stdout: r#"{"terminals":[]}"#.into(),
+            stderr: String::new(),
+        },
+        other => panic!("unexpected command {other:?}"),
+    });
+    let env = env_of(&[
+        (SERVER_URL_ENV, &url),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        ("HC_TERMINAL_ID", "t1"),
+        ("AIRPORT_SPACE", "sp1"),
+        ("AIRPORT_HOME", dir.to_str().unwrap()),
+    ]);
+    let clock = FakeClock::new(10_000);
+    let out = run_status(&["--json".into()], &env, None, &runner, &clock, None).unwrap();
+    assert!(out.contains(r#""space":"sp1""#));
+    let seen = bg.join().unwrap();
+    assert!(!seen.iter().any(|(_, p)| p == "/api/v1/towers"));
+    let _ = fs::remove_dir_all(&dir);
+}
