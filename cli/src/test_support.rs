@@ -152,8 +152,11 @@ impl RecordingHttp {
                             it.next().unwrap_or("").to_string(),
                             String::from_utf8_lossy(&req_body).into_owned(),
                         ));
-                        let _ = s.write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}",
+                        let (status, body) =
+                            queue.pop_front().unwrap_or_else(|| (200, "{}".to_string()));
+                        let resp = format!(
+                            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
                         );
                         let _ = s.write_all(resp.as_bytes());
                     }
