@@ -207,6 +207,41 @@ describeCli("airport send", target => {
 			}
 		}
 
+		// Claimed-before-stop and flight-sender-stop both report "may have arrived", never "nothing was delivered".
+		for (const [label, senderEnv, toId, watchClient, watchTerm, claimFirst] of [
+			["claimed-before-stop", ctrlEnv, "owl-1", clientA, tA, true],
+			["flight-sender-stop", flightEnv, "owl-2", clientB, tB, false],
+		] as const) {
+			const pidFile = path.join(f.repo, `.pid-${label}`);
+			const payload = `stop-${label}`;
+			const watcher = watchClient.events({
+				towerId: "sp1",
+				scope: ["delivery_created"],
+				onEvent: async () => {
+					const pending = (await watchClient.deliveries.list(watchTerm)).find(d => d.payload === payload && d.state === "pending");
+					if (!pending || !fs.existsSync(pidFile)) return;
+					if (claimFirst) await watchClient.deliveries.claim(pending.id);
+					const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
+					if (pid > 0) process.kill(pid, "SIGTERM");
+				},
+			});
+			await watcher.ready;
+			try {
+				const res = await f.run(
+					{ name: `${target.name}-${label}`, cmd: ["/bin/sh", "-c", `echo $$ > ${cmdString({ name: "", cmd: [pidFile] }, [])}; exec ${cmdString(target, ["send", toId, payload])}`] },
+					[],
+					{ env: senderEnv },
+				);
+				expect(res.code, label).toBe(1);
+				expect(res.stderr, label).toBe(
+					`flight ${toId} took the message but did not confirm it: it may have arrived; check its status before you send it again\n`,
+				);
+			} finally {
+				watcher.close();
+				fs.rmSync(pidFile, { force: true });
+			}
+		}
+
 		// 4. Shared worktree refuses with both controller and flight tails.
 		const sharedWt = `${f.repo}-shared`;
 		await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
@@ -222,8 +257,8 @@ describeCli("airport send", target => {
 
 		// 5. Flight to ended flight refuses and releases nothing; controller to ended flight releases ticket.
 		const created = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "held", body: "work" });
-		await admin.tickets.postUpdate(created.id, { state: "ready", kind: "promote", text: "" });
-		await clientB.tickets.postUpdate(created.id, { state: "claimed", kind: "claim", text: "starting" });
+		await admin.tickets.postUpdate(created.id, { state: "ready", text: "" });
+		await clientB.tickets.postUpdate(created.id, { state: "claimed", text: "starting" });
 		f.world.terminal(tB).state = "finished";
 
 		const flightEnded = await f.run(target, ["send", "owl-2", "ping"], { env: flightEnv });

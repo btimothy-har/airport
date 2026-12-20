@@ -15,7 +15,7 @@ use crate::ops::{TowerContext, flight_of};
 use crate::plan_format::trim_js;
 use crate::run::CommandRunner;
 use crate::text::{CONTROLLER_SENDER, check_text, unfit_sender};
-use crate::ticket_format::{flight_of_session, parse_ticket_id};
+use crate::ticket_format::{flight_of_session, parse_ticket_id, terminal_of_session};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     AssignTicketRequest, AssignTicketResponse, CreateDeliveryRequest, CreateDeliveryResponse,
@@ -285,10 +285,6 @@ pub fn parse_assign_args(args: &[String]) -> Result<(String, i64, String), Airpo
     };
     let text = args.get(2..).unwrap_or(&[]).join(" ");
     Ok((flight.to_string(), ticket, text))
-}
-
-pub fn terminal_of_session(name: &str) -> Option<&str> {
-    name.rfind('@').map(|at| &name[at + 1..])
 }
 
 pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {

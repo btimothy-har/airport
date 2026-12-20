@@ -144,6 +144,7 @@ impl<T: Transport + ?Sized> Transport for &T {
     }
 }
 
+#[derive(Clone)]
 pub struct UreqTransport {
     agent: ureq::Agent,
 }
@@ -255,6 +256,20 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
+    pub fn with_token_file(&self, token_file: PathBuf) -> Self
+    where
+        T: Clone,
+        C: Clone,
+    {
+        Self {
+            transport: self.transport.clone(),
+            clock: self.clock.clone(),
+            base_url: self.base_url.clone(),
+            token_file: Some(token_file),
+            retry: self.retry,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn token_file(&self) -> Option<&std::path::Path> {
         self.token_file.as_deref()
@@ -339,6 +354,9 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
                 Ok(resp) => return Ok(resp),
                 Err(TransportError::Fatal(err)) => return Err(err),
                 Err(TransportError::PreConnect(err)) => {
+                    if stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
+                        return Err(stopped_err());
+                    }
                     let now = self.clock.now();
                     if now >= deadline {
                         return Err(err);
