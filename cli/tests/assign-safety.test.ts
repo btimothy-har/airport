@@ -4,7 +4,6 @@ import { type CliFixture, cleanupCliFixtures, createCliFixture, describeCli, sta
 
 afterEach(cleanupCliFixtures);
 
-
 async function setupAssignFixture(f: CliFixture) {
 	const sp = f.world.space("sp1", f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
@@ -70,8 +69,8 @@ describeCli("airport assign safety and edge cases", target => {
 		expect(mixedTag.code).toBe(1);
 		expect(mixedTag.stderr).toBe("assign needs a text with no <hc> or <system-…> tag\n");
 
-		const ackA = startAckStream(clientA, tA, "sp1");
-		const ackAB = startAckStream(clientAB, tAB, "sp1");
+		const ackA = startAckStream(clientA, tA);
+		const ackAB = startAckStream(clientAB, tAB);
 		await Promise.all([ackA.ready, ackAB.ready]);
 		try {
 			// Exact id match: assigning to "a" delivers only to "a", never prefix-colliding "ab".
@@ -98,8 +97,7 @@ describeCli("airport assign safety and edge cases", target => {
 		const f = await createCliFixture({ server: true });
 		const { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady } = await setupAssignFixture(f);
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
-
-		const ackA = startAckStream(clientA, tA, "sp1");
+		const ackA = startAckStream(clientA, tA);
 		await ackA.ready;
 		try {
 			// 1. Still-starting holder is NOT put back and nothing is delivered.
@@ -181,6 +179,7 @@ describeCli("airport assign safety and edge cases", target => {
 			const rOtherFreed = await f.run(target, ["assign", "a", String(tOtherHeld.id)], { env: ctrlEnv });
 			expect(rOtherFreed.code).toBe(1);
 			expect(rOtherFreed.stderr).toBe(`ticket #${tOtherHeld.id} is held by another tower's flight\n`);
+			expect((await admin.tickets.get(tOtherHeld.id)).ticket.holder).toBe(`sp2/lark@${tOther}`);
 
 			const rBlocked = await f.run(target, ["assign", "a", String(tBlocked.id), "take over"], { env: ctrlEnv });
 			expect(rBlocked.code).toBe(0);

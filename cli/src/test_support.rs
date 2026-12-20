@@ -37,12 +37,13 @@ pub(crate) fn spawn_http(
 
 fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
     s.set_nonblocking(false).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let mut r = BufReader::new(s.try_clone().unwrap());
     let (mut first, mut len) = (String::new(), 0usize);
-    let _ = r.read_line(&mut first);
+    r.read_line(&mut first).expect("read HTTP request line");
     loop {
         let mut line = String::new();
-        if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+        if r.read_line(&mut line).expect("read HTTP header") == 0 || line == "\r\n" {
             break;
         }
         if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
@@ -51,7 +52,7 @@ fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
     }
     let mut req_body = vec![0u8; len];
     if len > 0 {
-        let _ = r.read_exact(&mut req_body);
+        r.read_exact(&mut req_body).expect("read HTTP body");
     }
     let mut it = first.split_whitespace();
     (
@@ -105,9 +106,10 @@ pub(crate) fn spawn_http_with_body(
 }
 
 /// Recording loopback HTTP server that accepts requests until `finish()` is called
-/// (with a 5 s safety deadline), recording `(method, path, body)` and replying with scripted
-/// `(status, body)` responses in order (defaulting to `200 {}`). Useful for proving zero-request
-/// guards even when a regressed path ignores HTTP errors.
+/// (with a 5 s safety deadline), then drains any late or queued connections for a 200 ms
+/// quiet window before closing. Records `(method, path, body)` and replies with scripted
+/// `(status, body)` responses in order (defaulting to `200 {}`). Proves a guard sent no
+/// forbidden request even when a regressed path ignores HTTP errors or fires asynchronously.
 pub(crate) struct RecordingHttp {
     pub(crate) url: String,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -129,13 +131,16 @@ impl RecordingHttp {
             let mut seen = Vec::new();
             let mut queue = std::collections::VecDeque::from(responses);
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !stop_c.load(Ordering::SeqCst) {
+            let quiet_window = Duration::from_millis(200);
+            let mut quiet_since: Option<Instant> = None;
+            loop {
                 assert!(
                     Instant::now() < deadline,
                     "RecordingHttp timed out waiting for finish()"
                 );
                 match listener.accept() {
                     Ok((mut s, _)) => {
+                        quiet_since = None;
                         let (m, p, req_body) = read_http_request(&mut s);
                         seen.push((m, p, String::from_utf8_lossy(&req_body).into_owned()));
                         let (status, body) =
@@ -143,9 +148,15 @@ impl RecordingHttp {
                         write_http_response(&mut s, status, &body);
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        if stop_c.load(Ordering::SeqCst) {
+                            let start = *quiet_since.get_or_insert_with(Instant::now);
+                            if start.elapsed() >= quiet_window {
+                                break;
+                            }
+                        }
                         std::thread::sleep(Duration::from_millis(5));
                     }
-                    Err(_) => break,
+                    Err(e) => panic!("RecordingHttp accept failed: {e}"),
                 }
             }
             seen

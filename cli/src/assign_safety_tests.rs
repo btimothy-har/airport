@@ -7,20 +7,30 @@ use airport_protocol::{FlightRecord, Ticket, TicketState, Tower};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type RunnerFn = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
 
-struct ScriptedRunner(RunnerFn);
+struct ScriptedRunner(Mutex<Vec<Vec<String>>>, RunnerFn);
 impl ScriptedRunner {
     fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
-        Self(Box::new(f))
+        Self(Mutex::new(Vec::new()), Box::new(f))
+    }
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.0.lock().unwrap().clone()
     }
 }
 impl CommandRunner for ScriptedRunner {
     fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
-        (self.0)(prog, args)
+        self.0.lock().unwrap().push(
+            std::iter::once(prog)
+                .chain(args.iter().copied())
+                .map(String::from)
+                .collect(),
+        );
+        (self.1)(prog, args)
     }
 }
 
@@ -273,14 +283,15 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
     static STOP_OFF: AtomicBool = AtomicBool::new(false);
 
     // 1. Invalid text, 2. prefix flight-id, 3. unreadable hc ls: each sends zero HTTP requests.
-    for (label, fl, target, text, allow_hc, expected) in [
+    for (label, fl, target, text, allow_hc, exact, expected) in [
         (
             "bad text",
             vec![],
             "nope",
             "bad\x1btext",
             false,
-            "no control character",
+            true,
+            "assign needs a text of at most 2000 characters, with no control character or line separator but newline and tab",
         ),
         (
             "prefix id",
@@ -288,6 +299,7 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
             "owl-1",
             "",
             false,
+            true,
             "no flight owl-1",
         ),
         (
@@ -296,6 +308,7 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
             "owl-1",
             "",
             true,
+            false,
             "hc ls",
         ),
     ] {
@@ -308,11 +321,16 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
             "assign", &rec.url, &tok_s, &repo_s, fl, target, text, 200_000, &r, &STOP_OFF,
         )
         .unwrap_err();
-        assert!(
-            err.message.contains(expected),
-            "{label}: got {}",
-            err.message
-        );
+        if exact {
+            assert_eq!(err.message, expected, "{label}");
+        } else {
+            assert!(
+                err.message.contains(expected),
+                "{label}: got {}",
+                err.message
+            );
+        }
+        assert!(allow_hc || r.calls().is_empty(), "{label}");
         assert!(rec.finish().is_empty(), "{label}: expected zero HTTP");
     }
 
@@ -599,6 +617,11 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
             )
             .unwrap_err();
             assert_eq!(err.message, expected, "{op}");
+            assert_eq!(
+                r.calls(),
+                vec![vec!["hc", "ls", "--all", "--json"]],
+                "{op}: unexpected hc calls"
+            );
             let reqs = rec.finish();
             if ended {
                 assert_eq!(
@@ -654,9 +677,32 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
             "sent to owl-1"
         );
         let reqs = rec.finish();
-        let post = reqs.last().unwrap();
-        assert_eq!(post.0, "POST");
-        assert!(post.2.contains("\"terminal_key\":\"t-old\"") && !post.2.contains("t-new"));
+        let pairs: Vec<(&str, &str)> = reqs
+            .iter()
+            .map(|(m, p, _)| (m.as_str(), p.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    "GET",
+                    "/api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-old"
+                ),
+                ("GET", "/api/v1/towers"),
+                ("GET", "/api/v1/towers/sp1/sessions"),
+                ("POST", "/api/v1/deliveries?wait=true"),
+            ]
+        );
+        let with_body: Vec<&str> = reqs
+            .iter()
+            .filter(|(_, _, b)| !b.is_empty())
+            .map(|(_, _, b)| b.as_str())
+            .collect();
+        assert_eq!(with_body.len(), 1);
+        assert!(
+            with_body[0].contains("\"terminal_key\":\"t-old\"") && !with_body[0].contains("t-new")
+        );
+        assert_eq!(r.calls(), vec![vec!["hc", "ls", "--all", "--json"]]);
     }
     let _ = fs::remove_dir_all(&base);
 }
