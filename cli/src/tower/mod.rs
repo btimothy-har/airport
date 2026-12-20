@@ -30,6 +30,8 @@ mod take_up_tests;
 #[cfg(test)]
 mod tower_tab_rollback_tests;
 #[cfg(test)]
+mod tower_tab_safety_tests;
+#[cfg(test)]
 mod tower_tab_tests;
 
 pub use folder_claim::run_tower;
