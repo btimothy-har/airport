@@ -2,11 +2,14 @@
 //! Local mode and mode-switching are intentionally unported: the Rust command runs only in
 //! server mode.
 
+pub mod command;
 pub mod layout;
 pub mod support;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+pub use command::run_install;
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
