@@ -44,6 +44,12 @@ async function seedTower(f: CliFixture, space = "sp1") {
 	return { sp, ctrlTerm, admin };
 }
 
+function herdrMutations(f: CliFixture): string[][] {
+	return f.world.calls.filter(
+		c => (c[0] === "hc" && ["kill", "rm", "send"].includes(c[1])) || (c[0] === "herdr-app" && c[1] === "do"),
+	);
+}
+
 describeCli("airport status safety, settling, privacy, and rendering gaps", target => {
 	test("status text and JSON carry no ticket title, body, or note, and version line reflects version file", async () => {
 		const f = await createCliFixture({ server: true });
@@ -132,10 +138,16 @@ describeCli("airport status safety, settling, privacy, and rendering gaps", targ
 		await end1Client.agents.registerSession("sp1", { key: `sp1/end-1@${tEnded1}`, terminal: tEnded1 });
 		await end1Client.agents.updateSession("sp1", `sp1/end-1@${tEnded1}`, { terminal: tEnded1, worktree: `${f.repo}-end-1-alt` });
 
-		const mkClaimed = async (flightId: string, term: string, markDone = false) => {
+		const tEarlierLive = f.world.shell(f.repo);
+		const tOtherTowerLive = f.world.shell(f.repo);
+		f.world.setState(tEarlierLive, "live", "idle");
+		f.world.setState(tOtherTowerLive, "live", "idle");
+		await admin.agents.createTower({ id: "sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+
+		const mkClaimed = async (flightId: string, term: string, markDone = false, towerId = "sp1") => {
 			const tk = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: flightId, body: "b" });
 			await admin.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
-			const tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: flightId, terminal_key: term });
+			const tok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: flightId, terminal_key: term });
 			const cl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
 			await cl.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
 			if (markDone) await cl.tickets.postUpdate(tk.id, { state: "done", text: "d" });
@@ -147,7 +159,8 @@ describeCli("airport status safety, settling, privacy, and rendering gaps", targ
 		const end1Tk = await mkClaimed("end-1", tEnded1);
 		const end1DoneTk = await mkClaimed("end-1", tEnded1, true);
 		const end2NoRowTk = await mkClaimed("end-2", tEnded2);
-
+		const earlierTk = await mkClaimed("end-1", tEarlierLive);
+		const otherTowerTk = await mkClaimed("end-1", tOtherTowerLive, false, "sp2");
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const first = await f.run(target, ["status"], { env });
 		expect(first.code).toBe(0);
@@ -157,11 +170,13 @@ describeCli("airport status safety, settling, privacy, and rendering gaps", targ
 		// Ended row's worktree is shown.
 		expect(first.stdout).toContain(`worktree ${f.repo}-end-1-alt`);
 
-		// Live holder (even with "Blocked" status), starting holder, and done ticket are spared.
+		// Live holder (even with "Blocked" status), starting holder, done ticket, earlier live session of end-1,
+		// and same-id live flight of another tower are all spared.
 		expect((await admin.tickets.get(liveTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/live-1@${tLive}` });
 		expect((await admin.tickets.get(startTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/start-1@${tStarting}` });
 		expect((await admin.tickets.get(end1DoneTk)).ticket).toMatchObject({ state: "done", holder: null });
-
+		expect((await admin.tickets.get(earlierTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-1@${tEarlierLive}` });
+		expect((await admin.tickets.get(otherTowerTk)).ticket).toMatchObject({ state: "claimed", holder: `sp2/end-1@${tOtherTowerLive}` });
 		// Both ended sessions' tickets released by controller:sp1 with SESSION_ENDED.
 		const end1After = await admin.tickets.get(end1Tk);
 		expect(end1After.ticket).toMatchObject({ state: "ready", holder: null });
@@ -176,6 +191,7 @@ describeCli("airport status safety, settling, privacy, and rendering gaps", targ
 		const second = await f.run(target, ["status"], { env });
 		expect(second.code).toBe(0);
 		expect((await admin.tickets.get(end1Tk)).updates.length).toBe(updatesCountBefore);
+		expect(herdrMutations(f)).toEqual([]);
 	}, 30_000);
 
 	test("status orders ticket numbers numerically (#9 before #10), isolates other workspaces, handles empty worktree and empty activity", async () => {
@@ -202,14 +218,15 @@ describeCli("airport status safety, settling, privacy, and rendering gaps", targ
 			await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: `t${i + 1}`, body: "b" });
 		}
 
-		// Same flight id "a" in another workspace sp2 holds a ticket -> must NOT appear under sp1's flight a.
+		// Same flight id "a" in another workspace sp2 holds a ticket on a LIVE terminal -> must stay claimed and NOT appear under sp1's flight a.
+		const tSp2 = f.world.shell(f.repo);
+		f.world.setState(tSp2, "live", "idle");
 		await admin.agents.createTower({ id: "sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		const sp2Tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp2", flight_id: "a", terminal_key: "t9" });
+		const sp2Tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp2", flight_id: "a", terminal_key: tSp2 });
 		const sp2Pilot = createClient({ baseUrl: f.server!.url, tokenFile: sp2Tok.token_file });
 		const otherWsTk = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "other ws", body: "b" });
 		await admin.tickets.postUpdate(otherWsTk.id, { state: "ready", text: "r" });
 		await sp2Pilot.tickets.postUpdate(otherWsTk.id, { state: "claimed", text: "c" });
-
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const res = await f.run(target, ["status", "--json"], { env });
 		expect(res.code).toBe(0);
@@ -224,5 +241,7 @@ describeCli("airport status safety, settling, privacy, and rendering gaps", targ
 		expect(textRes.code).toBe(0);
 		expect(textRes.stdout).toContain("new: #1, #2, #3, #4, #5, #6, #7, #8, #9, #10");
 		expect(textRes.stdout).not.toContain("holds:");
+		expect((await admin.tickets.get(otherWsTk.id)).ticket).toMatchObject({ state: "claimed", holder: `sp2/a@${tSp2}` });
+		expect(herdrMutations(f)).toEqual([]);
 	}, 30_000);
 });
