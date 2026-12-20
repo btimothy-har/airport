@@ -155,4 +155,28 @@ describe("agents client", () => {
 		await admin.agents.releaseFolderClaim("t1", { expectedTokenId: m1.token_id });
 		expect(await admin.agents.listFolderClaims("/tmp/shared")).toEqual([]);
 	});
+
+	test("getControllerInbox returns unread items with optional status and markInboxRead advances cursors", async () => {
+		const srv = await startServer(mkHome());
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "a", terminal_key: "t7" });
+		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
+		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
+		const plain = await admin.agents.getControllerInbox("t1");
+		expect(plain.status).toBeUndefined();
+		expect(plain.counts.total).toBe(1);
+		expect(plain.updates).toHaveLength(1);
+		expect(plain.updates[0].ticket_id).toBe(ticket.id);
+
+		const withStatus = await admin.agents.getControllerInbox("t1", { includeStatus: true });
+		expect(withStatus.status).toMatchObject({ tower_id: "t1", flights: [] });
+
+		const remaining = await admin.agents.markInboxRead("t1", {
+			cursor: plain.cursor,
+			post_cursor: plain.post_cursor,
+			conditions: plain.conditions,
+		});
+		expect(remaining).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });
+	});
 });

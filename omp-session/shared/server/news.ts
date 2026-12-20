@@ -1,50 +1,33 @@
-/** Server implementation of the `news` and controller-watch domain over `client.agents`. */
+/** Server implementation of the `inbox` and controller-watch domain over `client.agents`. */
 import type { AirportClient } from "../../../client/index.ts";
 import { toNewsEntry } from "../../../core/store/server-map.ts";
 import type { SessionStore } from "../store.ts";
 import { sessionAirportError } from "./index.ts";
 
-type NewsDomain = Pick<
-	SessionStore,
-	"news" | "readConditions" | "markRead" | "forgetConditions" | "watch" | "setWatch"
->;
+type NewsDomain = Pick<SessionStore, "inbox" | "markInboxRead" | "watch" | "setWatch">;
 
 export function serverNews(client: AirportClient): NewsDomain {
 	return {
-		async news(space) {
+		async inbox(space, opts) {
 			try {
-				const res = await client.agents.getControllerNews(space);
+				const res = await client.agents.getControllerInbox(space, opts);
 				return {
+					counts: res.counts,
 					entries: res.updates.map(toNewsEntry),
-					posts: res.posts,
+					posts: res.messages,
+					conditions: res.conditions,
 					cursor: res.cursor,
 					post_cursor: res.post_cursor,
-					conditions: res.conditions,
+					status: res.status ?? undefined,
 				};
 			} catch (error) {
 				sessionAirportError(error);
 			}
 		},
 
-		async readConditions(space) {
+		async markInboxRead(space, input) {
 			try {
-				return (await client.agents.getControllerState(space)).conditions;
-			} catch (error) {
-				sessionAirportError(error);
-			}
-		},
-
-		async markRead(space, input) {
-			try {
-				await client.agents.markControllerRead(space, input);
-			} catch (error) {
-				sessionAirportError(error);
-			}
-		},
-
-		async forgetConditions(space, cleared) {
-			try {
-				await client.agents.markControllerRead(space, { cursor: 0, cleared_conditions: cleared });
+				return await client.agents.markInboxRead(space, input);
 			} catch (error) {
 				sessionAirportError(error);
 			}

@@ -126,7 +126,7 @@ describe("flight", () => {
 		}
 	});
 
-	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, replaces the timer by one at the new interval, and runs no program", async () => {
+	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, starts no polling timer, and runs no program", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin.agents;
 		await admin.createTower({ id: "sp2", place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label });
@@ -134,36 +134,24 @@ describe("flight", () => {
 		await controller.fire("session_start");
 		const live = (): number[] => controller.timers.filter(timer => !timer.cleared).map(timer => timer.ms);
 		const watchOf = async (space: string): Promise<number> => (await admin.getControllerState(space)).watch_seconds;
-		expect(live()).toEqual([30_000]);
+		expect(live()).toEqual([]);
 
 		expect(await controller.run("flight", { op: "watch", seconds: 7 })).toEqual({ text: "watching every 7 s" });
-		expect(live()).toEqual([7_000]);
-		expect(controller.timers[0].cleared).toBe(true);
+		expect(live()).toEqual([]);
 		expect(await watchOf(SPACE)).toBe(7);
 		for (const seconds of [4, 3, 1, -1, -5, 0.5, 4.99, 5.5, 7.5, 100.1, 86_401, 100_000]) {
 			expect(await controller.run("flight", { op: "watch", seconds })).toEqual(refused("watch needs 0 or 5 to 86400 seconds"));
 		}
-		expect(live()).toEqual([7_000]);
-		expect(controller.timers).toHaveLength(2);
+		expect(live()).toEqual([]);
 		expect(await watchOf(SPACE)).toBe(7);
 
 		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "the watch is off" });
 		expect(live()).toEqual([]);
 		expect(await watchOf(SPACE)).toBe(0);
 		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "watching every 5 s" });
-		expect(live()).toEqual([5_000]);
+		expect(live()).toEqual([]);
 		expect(await controller.run("flight", { op: "watch", seconds: 86_400 })).toEqual({ text: "watching every 86400 s" });
-		expect(live()).toEqual([86_400_000]);
 		expect(await watchOf(SPACE)).toBe(86_400);
-		expect(await controller.run("flight", { op: "watch", seconds: 120 })).toEqual({ text: "watching every 120 s" });
-		expect(live()).toEqual([120_000]);
-		expect(await watchOf(SPACE)).toBe(120);
-		// The same interval again still replaces the timer.
-		const started = controller.timers.length;
-		expect(await controller.run("flight", { op: "watch", seconds: 120 })).toEqual({ text: "watching every 120 s" });
-		expect(controller.timers).toHaveLength(started + 1);
-		expect(controller.timers[started - 1].cleared).toBe(true);
-		expect(live()).toEqual([120_000]);
 		expect(await watchOf("sp2")).toBe(33);
 		expect(controller.calls()).toEqual([]);
 	});

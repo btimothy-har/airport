@@ -3,7 +3,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { EventStream } from "../../client/index.ts";
+import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { EventStream, InboxUnreadEventData } from "../../client/index.ts";
 import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
 import { MAX_STANDING } from "../../core/store/scratchpad.ts";
 import { AirportError } from "../../core/store/store.ts";
@@ -46,6 +47,7 @@ export function registerController(s: AirportSession): void {
 	let stoppedByConflict = false;
 	let identified: string | undefined;
 	let tuiOpen = false;
+	let lastCtx: ExtensionContext | undefined;
 	let stream: EventStream | undefined;
 	let generation = 0;
 	const tryRecord = async (ctx: { sessionManager: { getSessionId(): string } }): Promise<void> => {
@@ -68,10 +70,16 @@ export function registerController(s: AirportSession): void {
 		stream?.close();
 		stream = undefined;
 		void store
-			.subscribeTowerEvents(space, ["tower_created"], {
+			.subscribeTowerEvents(space, ["inbox_unread_updated"], {
 				lastEventId,
 				runId: s.runId,
-				onEvent: () => {},
+				onEvent: event => {
+					if (gen !== generation) return;
+					if (event.type === "inbox_unread_updated") {
+						const data = event.data as InboxUnreadEventData;
+						if (data.tower_id === space) look.onUnreadCount(lastCtx, data.total);
+					}
+				},
 				onError: error => {
 					if (gen !== generation) return;
 					if (error instanceof AirportError && error.kind === "conflict") {
@@ -98,7 +106,7 @@ export function registerController(s: AirportSession): void {
 		connectStream(stream?.lastEventId);
 	};
 	const look = registerLook(s);
-	registerFlightTool(s, look.startPoll);
+	registerFlightTool(s, look);
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {
@@ -137,12 +145,14 @@ export function registerController(s: AirportSession): void {
 	});
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
+		lastCtx = ctx;
 		await tryRecord(ctx);
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
 		tuiOpen = false;
+		lastCtx = undefined;
 		generation++;
 		stream?.close();
 		stream = undefined;
@@ -155,6 +165,7 @@ export function registerController(s: AirportSession): void {
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
+		lastCtx = ctx;
 		if (ended) {
 			s.runId = newRunId();
 			registered = false;
