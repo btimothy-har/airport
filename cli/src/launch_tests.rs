@@ -63,7 +63,7 @@ impl Harness {
     pub(super) fn p(&self, rel: &str) -> PathBuf {
         self.0.join(rel)
     }
-    fn tower(&self, ctrl: Option<&str>) -> Tower {
+    pub(super) fn tower(&self, ctrl: Option<&str>) -> Tower {
         let p = self.p("repo").display().to_string();
         serde_json::from_value(serde_json::json!({
             "id": "sp1", "place_key": p, "place_path": p, "repo_label": "alpha",

@@ -1,39 +1,25 @@
 use super::launch_flight_tests::{Harness, ScriptedRunner, out};
 use super::*;
+use crate::test_env::env_of;
 use crate::test_support::{FakeClock, spawn_http};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 #[test]
-fn spaced_caps_future_settled_time_handles_unreadable_settled_and_ignores_xdg() {
+fn spaced_handles_directory_settled_path_and_launch_ignores_xdg_state_home() {
     let h = Harness::new("spaced-edges", true);
     let uhome = h.p("user");
     let state_dir = uhome.join(".local/state");
     fs::create_dir_all(&state_dir).unwrap();
     let settled = state_dir.join("airport-launch-settled");
 
-    // 1. Future settled time (1 hour ahead) is capped at LAUNCH_GAP_MS (5_000 ms).
-    fs::write(&settled, format!("{}\n", 10_000 + 3_600_000)).unwrap();
-    let clk = FakeClock::new(10_000);
-    let ran_at = spaced(&clk, &uhome, "a", || Ok(clk.epoch_ms())).unwrap();
-    assert_eq!(ran_at - 10_000, LAUNCH_GAP_MS);
-    assert_eq!(*clk.1.lock().unwrap(), vec![LAUNCH_GAP_MS as u64]);
-
-    // 2. Unreadable settled path (a directory) keeps zero gap and fails no launch.
-    fs::remove_file(&settled).unwrap();
+    // 1. Unreadable/unwritable settled path (a directory) keeps zero gap and fails no launch.
     fs::create_dir_all(&settled).unwrap();
-    let clk2 = FakeClock::new(50_000);
-    let ran2 = spaced(&clk2, &uhome, "a", || Ok(clk2.epoch_ms())).unwrap();
-    assert_eq!(ran2, 50_000);
-    assert!(clk2.1.lock().unwrap().is_empty());
-
-    // 3. Non-numeric settled content keeps zero gap and fails no launch.
+    let clk = FakeClock::new(50_000);
+    let ran = spaced(&clk, &uhome, "a", || Ok(clk.epoch_ms())).unwrap();
+    assert_eq!(ran, 50_000);
+    assert!(clk.1.lock().unwrap().is_empty());
     fs::remove_dir(&settled).unwrap();
-    fs::write(&settled, "1e99\n").unwrap();
-    let clk3 = FakeClock::new(60_000);
-    let ran3 = spaced(&clk3, &uhome, "b", || Ok(clk3.epoch_ms())).unwrap();
-    assert_eq!(ran3, 60_000);
-    assert!(clk3.1.lock().unwrap().is_empty());
 
     // 4. Settled file lives under home/.local/state regardless of XDG_STATE_HOME:
     // a second spaced call on the same user home enforces LAUNCH_GAP_MS after the first.

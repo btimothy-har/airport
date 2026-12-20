@@ -305,10 +305,14 @@ fn start_detects_main_checkout_via_symlink_and_trailing_slash_and_refuses_case_d
         assert_eq!(http.join().unwrap().len(), expected);
     }
 
-    // 2. A non-existent path differing in letter case from main is NOT main -> live flight is refused as already running.
-    let diff_case = base.join("REPO-OTHER").display().to_string();
+    // 2. A path differing from main ONLY in letter case (absent/repo vs absent/REPO) is NOT main ->
+    // live flight is refused as already running (catches case-folding is_main on both macOS and Linux).
+    let absent_main = base.join("absent/repo");
+    let case_twin = base.join("absent/REPO").display().to_string();
+    let case_tower = tower_of(&absent_main);
+    let case_flight = flight_of_spec("a", "t1", 1_000, &absent_main, &wt, None);
     let sess_other = serde_json::json!({
-        "sessions": [{"key": "sp1/a@t1", "terminal": "t1", "worktree": diff_case, "omp_session_id": null}]
+        "sessions": [{"key": "sp1/a@t1", "terminal": "t1", "worktree": case_twin, "omp_session_id": null}]
     })
     .to_string();
     let (u_ref, h_ref) = spawn_http(1, move |m, p| match (m, p) {
@@ -325,8 +329,8 @@ fn start_detects_main_checkout_via_symlink_and_trailing_slash_and_refuses_case_d
     let cfg_ref = ServerConfig::require_from_env(&env_ref).unwrap();
     let ctx_ref = TowerContext {
         space: "sp1".into(),
-        tower,
-        flights: vec![flight],
+        tower: case_tower,
+        flights: vec![case_flight],
         caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(u_ref), None),
     };
     let r_ref = ScriptedRunner::new(|_, args| match args[0] {
