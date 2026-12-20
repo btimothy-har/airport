@@ -58,7 +58,7 @@ impl Sandbox {
             "program/cli/cli.ts",
             "program/cli/binary.ts",
             "program/install/payload.ts",
-            "program/tower/controller.sh",
+            "omp-session/controller/controller.sh",
             "omp-session/flight/index.ts",
             "omp-session/flight/flight.yml",
             "omp-session/tests/flight/index.test.ts",
@@ -377,10 +377,10 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
             "airport/bin/airport-server",
             "airport/client/index.ts",
             "airport/core/store/store.ts",
+            "airport/omp-session/controller/controller.sh",
             "airport/omp-session/flight/flight.yml",
             "airport/omp-session/flight/index.ts",
             "airport/program/cli/cli.ts",
-            "airport/program/tower/controller.sh",
             "airport/prompts/agents/flight-reviewer.md",
             "airport/prompts/commands/commands/away.md",
             "airport/prompts/skills/piloting/SKILL.md",
@@ -403,7 +403,7 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         "// herdr-views/keeper/main.js\n"
     );
     assert_eq!(
-        fs::metadata(program.join("program/tower/controller.sh"))
+        fs::metadata(program.join("omp-session/controller/controller.sh"))
             .unwrap()
             .permissions()
             .mode()
