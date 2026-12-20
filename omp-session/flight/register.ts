@@ -8,6 +8,7 @@ import { DELIVERY_MS } from "../../core/store/deliveries.ts";
 import { AirportError, FLIGHT_ID, type StatusJson } from "../../core/store/store.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import { newRunId, type AirportSession } from "../shared/session.ts";
+import { endsTurn, turnEndActivity } from "../shared/turns.ts";
 import { runAirport } from "../shared/airport-process.ts";
 import { reply, needs } from "../shared/tool-reply.ts";
 import { FLIGHT_NEEDS } from "../shared/flight-params.ts";
@@ -163,6 +164,12 @@ export function registerFlight(s: AirportSession): void {
 		},
 	});
 
+	const report = async (activity: "working" | "idle" | "error"): Promise<void> => {
+		if (!registered || ended) return;
+		await store.reportActivity(space, self, activity, s.runId).catch(() => {
+			// Best-effort activity reporting must never block or fail a turn.
+		});
+	};
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
 		const wasRefused = refusedReason !== undefined;
@@ -179,7 +186,12 @@ export function registerFlight(s: AirportSession): void {
 			return { systemPrompt: [...event.systemPrompt, refusedPromptBlock(refusedReason)] };
 		}
 		if ((wasRefused || wasRunEnded) && ctx.mode === "tui") mailbox.open(ctx);
+		await report("working");
 		return undefined;
+	});
+	pi.on("agent_end", async (event, ctx) => {
+		if (ctx.agent.kind !== "main" || !endsTurn(event)) return;
+		await report(turnEndActivity(event));
 	});
 	// The airport makes the flight's working copy and starts omp in it; a session still in the main checkout would change the controller's own files.
 	pi.on("tool_call", (_event, ctx) => {

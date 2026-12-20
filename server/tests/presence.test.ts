@@ -537,6 +537,7 @@ describe("server session presence", () => {
 		expect(r4.body.ended_reason).toBeNull();
 		const sse4 = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${r4.body.run_id}`);
 		expect(sse4.res.status).toBe(200);
+		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
 		expect(
 			(await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, { method: "DELETE", headers: bearer(ctrl.raw) }))
 				.status,
@@ -564,7 +565,12 @@ describe("server session presence", () => {
 
 		const copyHome = mkHome("airport-v13-copy-");
 		const copyDb = path.join(copyHome, "airport.db");
-		fs.copyFileSync(dbPath, copyDb);
+		const srcDb = new Database(dbPath);
+		try {
+			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
+		} finally {
+			srcDb.close();
+		}
 		fs.copyFileSync(path.join(home, "human-token"), path.join(copyHome, "human-token"));
 
 		const db = new Database(copyDb);
