@@ -10,25 +10,32 @@ pub(crate) mod tests;
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::copies::mkdir_0700;
-use crate::extras::{agent_folder, lay_extras, replace as staged_replace};
+use crate::extras::{agent_folder, lay_extras, replace as staged_replace, try_lock_at};
+use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV};
 use crate::keys::set_up_keys;
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::server_agent::resolve_path;
 use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
-use crate::{AirportError, Env, auth, herdr};
+use crate::{AirportError, Clock, Env, auth, herdr};
 use support::{
-    check_no_symlink_dir, check_tree_dirs_no_symlinks, copy_file, copy_tree, io_err_at, is_inside,
-    server_home, stage_executable, sweep_stray_files,
+    check_no_symlink_dir, check_tree_dirs_no_symlinks, copy_file, copy_tree, default_server_home,
+    io_err_at, is_inside, link_into_bin, quote_shell, server_home, stage_executable,
+    sweep_stray_files,
 };
+
+// Longer than an install takes; a lock a killed install left is taken over after it.
+const INSTALL_LOCK_STALE: Duration = Duration::from_secs(10 * 60);
+
 pub struct InstallTools<'a> {
     pub bun: PathBuf,
     pub which: &'a dyn Fn(&str) -> Option<PathBuf>,
@@ -76,6 +83,7 @@ pub fn install(
     tools: &InstallTools<'_>,
     runner: &dyn CommandRunner,
     env: &dyn Env,
+    clock: &dyn Clock,
     cwd: &Path,
 ) -> Result<InstallResult, AirportError> {
     if !fs::metadata(herdr_home).is_ok_and(|m| m.is_dir()) {
@@ -94,6 +102,17 @@ pub fn install(
         }
     }
     let state = resolve_path(cwd, &auth::airport_home(env)?);
+    let lock = herdr_home.join("airport-install.lock");
+    let guard = try_lock_at(&lock, INSTALL_LOCK_STALE, clock.now_system())
+        .map_err(|e| io_err_at("mkdir", &lock, e))?;
+    let Some(_guard) = guard else {
+        return Err(AirportError::new(format!(
+            "airport install: another install is running for {} ({}): run it again when that one ends, or remove {} if none is running",
+            herdr_home.display(),
+            lock.display(),
+            lock.display()
+        )));
+    };
     laydown(herdr_home, source, tools, runner, env, &state, cwd)
 }
 
@@ -193,6 +212,14 @@ fn laydown(
         writeln!(f, "{}", real_herdr_home.display()).map_err(|e| io_err_at("write", &marker, e))?;
     }
 
+    // Gone before the first file changes: a stop from here on leaves no version.
+    let version_path = program.join("version");
+    match fs::remove_file(&version_path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(io_err_at("unlink", &version_path, err)),
+    }
+
     let mut written = Vec::new();
     for file in ["main.js", "mod.json"] {
         copy_file(
@@ -232,11 +259,80 @@ fn laydown(
     .map_err(|e| io_err_at("write", &server_version, e))?;
     written.push(server_version);
 
+    let start = format!(
+        "{} {}",
+        quote_shell(&tools.bun.to_string_lossy()),
+        quote_shell(&program.join("program/cli/cli.ts").to_string_lossy())
+    );
+    let mut dirs: Vec<String> = Vec::new();
+    let mut push_dir = |file: Option<PathBuf>| {
+        if let Some(dir) = file.and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+            && !dirs.contains(&dir)
+        {
+            dirs.push(dir);
+        }
+    };
+    push_dir(Some(tools.bun.clone()));
+    for name in ["hc", "herdr-app", "git", "omp", "gh", "yazi", "lazygit"] {
+        push_dir((tools.which)(name));
+    }
+
+    let mut variables = vec![
+        format!(
+            "HERDR_APP_HOME={}",
+            quote_shell(&herdr_home.to_string_lossy())
+        ),
+        format!("AIRPORT_HOME={}", quote_shell(&state.to_string_lossy())),
+    ];
+    for name in ["HC_SESSION", "HC_SOCKET"] {
+        if let Some(val) = env.get(name).filter(|v| !v.is_empty()) {
+            variables.push(format!("{name}={}", quote_shell(&val)));
+        }
+    }
     let server_url_file = resolved_server_home.join("server.url");
+    variables.push(format!(
+        "{SERVER_URL_FILE_ENV}={}",
+        quote_shell(&server_url_file.to_string_lossy())
+    ));
+    let default_srv = default_server_home(env, tools.user_home.as_deref(), cwd)?;
+    if resolved_server_home != default_srv {
+        variables.push(format!(
+            "{SERVER_HOME_ENV}={}",
+            quote_shell(&resolved_server_home.to_string_lossy())
+        ));
+    }
+    let wrapper = program.join("airport");
+    let wrapper_text = format!(
+        "#!/bin/sh\nunset {SERVER_URL_ENV}\nexport {}\nPATH={}:\"$PATH\" exec {start} \"$@\"\n",
+        variables.join(" "),
+        quote_shell(&dirs.join(":"))
+    );
+    let mut staged_os = wrapper.as_os_str().to_os_string();
+    staged_os.push(format!(".new-{}", std::process::id()));
+    let staged_wrapper = PathBuf::from(staged_os);
+    let wrap_res = fs::write(&staged_wrapper, wrapper_text)
+        .map_err(|e| io_err_at("write", &staged_wrapper, e))
+        .and_then(|()| {
+            fs::set_permissions(&staged_wrapper, fs::Permissions::from_mode(0o755))
+                .map_err(|e| io_err_at("chmod", &staged_wrapper, e))
+        })
+        .and_then(|()| {
+            fs::rename(&staged_wrapper, &wrapper).map_err(|e| io_err_at("rename", &wrapper, e))
+        });
+    if wrap_res.is_err() {
+        let _ = fs::remove_file(&staged_wrapper);
+    }
+    wrap_res?;
+    written.push(wrapper.clone());
+
     let mut notes = Vec::new();
+    if let Some(bin_dir) = &tools.bin {
+        link_into_bin(bin_dir, &wrapper, env, cwd, &mut notes);
+    }
 
     let kept: HashSet<PathBuf> = written.iter().cloned().collect();
     sweep_stray_files(&program, &kept)?;
+
     if herdr_home.join("layouts/airport.json").exists() {
         herdr::app_json::<Value>(&app, &["do", "layout.switch", r#"{"name":"airport"}"#])?;
     } else {
@@ -254,6 +350,14 @@ fn laydown(
                 .into(),
         ),
     }
+
+    // Last: an install that stops short leaves no version.
+    staged_replace(
+        &version_path,
+        format!("{} {}\n", tools.build.version, tools.build.commit).as_bytes(),
+    )
+    .map_err(|e| io_err_at("write", &version_path, e))?;
+    written.push(version_path);
 
     Ok(InstallResult {
         written,
