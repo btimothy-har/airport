@@ -1,16 +1,18 @@
+use crate::flight_state::tower_label;
 use crate::herdr::space_of;
-use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::http::{ServerConfig, encode_segment, get_json};
 use crate::run::CommandRunner;
-use crate::text::scrub;
+use crate::text::{char_width, display_width, fit, scrub};
 use crate::ticket_format::{
-    FlightListResponse, SHOWN, ServerTower, TimelineItem, TitledFlight, build_timeline,
-    close_reason_str, holder_text, log_line, parse_ticket_id, stamp, tower_label, waits_for_text,
-    who,
+    SHOWN, TimelineItem, build_timeline, close_reason_str, holder_text, log_line, parse_ticket_id,
+    stamp, waits_for_text, who,
 };
 use crate::{AirportError, Env};
-use airport_protocol::{ListedTicket, TicketLabel, TicketListResponse, TicketState, TicketView};
+use airport_protocol::{
+    FlightListResponse, FlightRecord, ListedTicket, TicketLabel, TicketListResponse, TicketState,
+    TicketView, Tower,
+};
 use regex::Regex;
-use serde::de::DeserializeOwned;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -38,40 +40,6 @@ fn state_str(s: TicketState) -> &'static str {
         TicketState::Done => "done",
         TicketState::Closed => "closed",
     }
-}
-
-#[rustfmt::skip]
-fn char_width(c: char) -> usize {
-    match c as u32 {
-        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
-        | 0xFE20..=0xFE2F | 0x200B..=0x200D | 0xFE00..=0xFE0F => 0,
-        0x1100..=0x115F | 0x23E9..=0x23FA | 0x2600..=0x27BF | 0x2B50..=0x2B55
-        | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE10..=0xFE19
-        | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF
-        | 0x20000..=0x3FFFD => 2,
-        _ => 1,
-    }
-}
-
-fn display_width(s: &str) -> usize {
-    s.chars().map(char_width).sum()
-}
-
-pub fn fit(line: &str, width: usize) -> String {
-    if display_width(line) <= width {
-        return line.to_string();
-    }
-    let (mut kept, mut used, limit) = (String::new(), 0usize, width.saturating_sub(1));
-    for c in line.chars() {
-        let size = char_width(c);
-        if used + size > limit {
-            break;
-        }
-        kept.push(c);
-        used += size;
-    }
-    kept.push('…');
-    kept
 }
 
 pub fn wrap(line: &str, width: usize) -> Vec<String> {
@@ -153,7 +121,7 @@ fn listing_line(
     indent: usize,
     show_parent: bool,
     space: &str,
-    flights: &[TitledFlight],
+    flights: &[FlightRecord],
 ) -> String {
     let t = &item.ticket;
     let word = match t.state {
@@ -197,7 +165,7 @@ pub fn listing_text(
     label: &str,
     space: &str,
     tickets: &[ListedTicket],
-    flights: &[TitledFlight],
+    flights: &[FlightRecord],
     width: Option<usize>,
 ) -> String {
     const SECTIONS: &[(&str, &[TicketState])] = &[
@@ -264,7 +232,7 @@ pub fn ticket_text(
     view: &TicketView,
     space: Option<&str>,
     width: Option<usize>,
-    flights: &[TitledFlight],
+    flights: &[FlightRecord],
 ) -> String {
     let t = &view.ticket;
     let mut lines = Vec::new();
@@ -348,15 +316,6 @@ pub fn ticket_text(
     lines.join("\n")
 }
 
-pub(crate) fn get_json<T: DeserializeOwned>(
-    client: &HttpClient,
-    path: &str,
-) -> Result<T, AirportError> {
-    client
-        .request_json("GET", path, true)
-        .map_err(|e| AirportError::new(e.message))
-}
-
 pub fn run_tickets(
     args: &[String],
     env: &dyn Env,
@@ -367,14 +326,13 @@ pub fn run_tickets(
     let space = space_of(runner, env)?;
     let client = ServerConfig::require_from_env(env)?.caller_client(env, &space)?;
     let seg = encode_segment(&space);
-    let tower: ServerTower =
-        match client.request_json("GET", &format!("/api/v1/towers/{seg}"), true) {
-            Ok(t) => t,
-            Err(e) if e.status == 404 => {
-                return Err(AirportError::new("this workspace has no tower yet"));
-            }
-            Err(e) => return Err(AirportError::new(e.message)),
-        };
+    let tower: Tower = match client.request_json("GET", &format!("/api/v1/towers/{seg}"), true) {
+        Ok(t) => t,
+        Err(e) if e.status == 404 => {
+            return Err(AirportError::new("this workspace has no tower yet"));
+        }
+        Err(e) => return Err(AirportError::new(e.message)),
+    };
     let flights: FlightListResponse = get_json(&client, &format!("/api/v1/towers/{seg}/flights"))?;
     let mut query = format!("/api/v1/tickets?place={}", encode_segment(&tower.place_key));
     if !closed {
@@ -384,7 +342,7 @@ pub fn run_tickets(
     }
     let listed: TicketListResponse = get_json(&client, &query)?;
     let text = listing_text(
-        &tower_label(&tower),
+        tower_label(&tower).unwrap_or(&tower.place_path),
         &space,
         &listed.tickets,
         &flights.flights,

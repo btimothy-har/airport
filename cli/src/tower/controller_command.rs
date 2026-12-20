@@ -62,27 +62,16 @@ impl SpacePaths {
 /// Any `{{`, `{%`, or `{#` inside a value is pulled apart so omp does not read it as a tag.
 pub fn controller_role(template: &str, label: &str, in_repo: bool) -> String {
     let scope = if in_repo { IN_REPO } else { NO_REPO };
-    let escape = |s: &str| {
-        let mut out = String::with_capacity(s.len());
-        let mut chars = s.chars().peekable();
-        while let Some(ch) = chars.next() {
-            out.push(ch);
-            if ch == '{' && matches!(chars.peek(), Some('{' | '%' | '#')) {
-                out.push(' ');
-            }
-        }
-        out
-    };
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(idx) = rest.find("{{") {
         out.push_str(&rest[..idx]);
         let after = &rest[idx..];
         if let Some(tail) = after.strip_prefix("{{label}}") {
-            out.push_str(&escape(label));
+            out.push_str(&crate::text::escape_braces(label));
             rest = tail;
         } else if let Some(tail) = after.strip_prefix("{{scope}}") {
-            out.push_str(&escape(scope));
+            out.push_str(&crate::text::escape_braces(scope));
             rest = tail;
         } else {
             out.push('{');
