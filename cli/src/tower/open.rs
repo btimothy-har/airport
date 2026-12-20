@@ -5,6 +5,7 @@ use crate::herdr::{app_json, hc_json};
 use crate::run::CommandRunner;
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
 use crate::{AirportError, Clock, Env};
+use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -68,10 +69,25 @@ fn open_view(runner: &dyn CommandRunner, as_tab: bool) -> Result<(), AirportErro
         let payload = serde_json::json!({ "id": id }).to_string();
         let _: Value = app_json(runner, &["do", "tab.select", &payload])?;
     } else {
-        let payload = serde_json::json!({
-            "space": space_id, "name": TICKETS_TAB, "mod": TICKETS_MOD, "props": { "space": space_id }
+        #[derive(Serialize)]
+        struct ModProps<'a> {
+            space: &'a str,
+        }
+        #[derive(Serialize)]
+        struct ModTabNewPayload<'a> {
+            space: &'a str,
+            name: &'a str,
+            #[serde(rename = "mod")]
+            mod_name: &'a str,
+            props: ModProps<'a>,
+        }
+        let payload = serde_json::to_string(&ModTabNewPayload {
+            space: space_id,
+            name: TICKETS_TAB,
+            mod_name: TICKETS_MOD,
+            props: ModProps { space: space_id },
         })
-        .to_string();
+        .expect("serialize tab.new payload");
         let _: Value = app_json(runner, &["do", "tab.new", &payload])?;
     }
     let _: Value = app_json(runner, &["do", "airport-tickets.focus"])?;

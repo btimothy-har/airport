@@ -2,7 +2,6 @@ use super::open::*;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_env::env_of;
 use crate::{Clock, Env};
-use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -165,10 +164,14 @@ fn open_tickets_and_tickets_tab_handle_popup_existing_tab_new_tab_and_missing_wo
         ok_kill,
     );
     open(&ctx(&r3, &clock, &env), Some("tickets-tab")).unwrap();
-    assert_eq!(r3.calls()[2][2], "tab.new");
     assert_eq!(
-        serde_json::from_str::<Value>(&r3.calls()[2][3]).unwrap(),
-        serde_json::json!({"space":"s2","name":"Tickets","mod":"airport-tickets","props":{"space":"s2"}})
+        r3.calls()[2],
+        vec![
+            "herdr-app",
+            "do",
+            "tab.new",
+            r#"{"space":"s2","name":"Tickets","mod":"airport-tickets","props":{"space":"s2"}}"#,
+        ]
     );
     assert_eq!(
         r3.calls()[3],
