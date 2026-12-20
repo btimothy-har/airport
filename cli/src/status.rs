@@ -342,6 +342,473 @@ pub fn close_earlier_flights_seam() -> Vec<String> {
     Vec::new()
 }
 
+#[derive(Deserialize)]
+struct SpacesResponse {
+    #[serde(default)]
+    spaces: Vec<AppSpace>,
+}
+
+#[derive(Deserialize)]
+struct StatusMsResponse {
+    status_ms: Option<f64>,
+}
+
+fn tower_label(tower: &Tower) -> String {
+    tower
+        .label
+        .clone()
+        .or_else(|| tower.repo_label.clone())
+        .unwrap_or_else(|| {
+            Path::new(&tower.place_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&tower.place_path)
+                .into()
+        })
+}
+
+fn held_folder_hint(
+    runner: &dyn CommandRunner,
+    cfg: &ServerConfig,
+    env: &dyn Env,
+    space: &str,
+) -> Result<(), AirportError> {
+    let Ok(resp) = app_json::<SpacesResponse>(runner, &["ls"]) else {
+        return Ok(());
+    };
+    let Some(found) = resp.spaces.into_iter().find(|s| s.id == space) else {
+        return Ok(());
+    };
+    let Ok(admin) = cfg.admin_client(env) else {
+        return Ok(());
+    };
+    let key = folder_place_key(Path::new(&found.folder));
+    match list_folder_claims(&admin, Some(&key)) {
+        Ok(claims) => {
+            if let Some(claim) = claims.first() {
+                return Err(AirportError::new(folder_held_message(
+                    &claim.tower_id,
+                    &claim.place_key,
+                )));
+            }
+        }
+        Err(err) if err.kind == FolderClaimErrorKind::ServerOlder => return Err(err.into()),
+        Err(_) => {}
+    }
+    Ok(())
+}
+
+fn session_row(
+    caller: &HttpClient,
+    space: &str,
+    key: &str,
+) -> Result<Option<SessionRecord>, AirportError> {
+    let path = format!(
+        "/api/v1/towers/{}/sessions?prefix={}",
+        encode_segment(space),
+        encode_segment(key)
+    );
+    let listed: SessionListResponse = caller
+        .request_json("GET", &path, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(listed.sessions.into_iter().find(|r| r.key == key))
+}
+
+fn list_tickets(
+    caller: &HttpClient,
+    place_key: &str,
+    states: &[&str],
+) -> Result<Vec<ListedTicket>, AirportError> {
+    let mut path = format!("/api/v1/tickets?place={}", encode_segment(place_key));
+    for st in states {
+        let _ = write!(path, "&state={st}");
+    }
+    let listed: TicketListResponse = caller
+        .request_json("GET", &path, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(listed.tickets)
+}
+
+fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, AirportError> {
+    let path = format!(
+        "/api/v1/tickets?assigned_to={}&open=true",
+        encode_segment(terminal)
+    );
+    let listed: TicketListResponse = caller
+        .request_json("GET", &path, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(listed.tickets.into_iter().map(|t| t.ticket.id).collect())
+}
+
+fn release_all_for_holder(
+    cfg: &ServerConfig,
+    env: &dyn Env,
+    space: &str,
+    holder: &str,
+    reason: &str,
+) -> Result<(), AirportError> {
+    let own = holder.starts_with(&format!("{space}/"));
+    let client = if own || cfg.resolve_host_token_file(env).is_none() {
+        cfg.controller_client(env, space)?
+    } else {
+        cfg.admin_client(env)?
+    };
+    let req = ReleaseAllTicketsRequest {
+        holder: holder.into(),
+        reason: reason.into(),
+    };
+    let _: ReleaseAllTicketsResponse = client
+        .post_json("/api/v1/tickets/release-all", &req, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(())
+}
+
+fn plan_of(caller: &HttpClient, omp: Option<&str>) -> Result<Option<Plan>, AirportError> {
+    let Some(id) = omp.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let path = format!("/api/v1/plans/by-session/{}", encode_segment(id));
+    match caller.request_json::<Plan>("GET", &path, true) {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if (e.status == 404 && e.code == "not_found") || e.code == "unreadable" => Ok(None),
+        Err(e) => Err(AirportError::new(e.message)),
+    }
+}
+
+fn idle_long(
+    runner: &dyn CommandRunner,
+    caller: &HttpClient,
+    place_key: &str,
+    terminal: &str,
+    name: &str,
+    claimed_cache: &mut Option<HashSet<String>>,
+    now: i64,
+) -> Result<bool, AirportError> {
+    let holders = match claimed_cache {
+        Some(set) => set,
+        None => {
+            let set = list_tickets(caller, place_key, &["claimed", "blocked"])?
+                .into_iter()
+                .filter_map(|t| t.ticket.holder)
+                .collect();
+            claimed_cache.insert(set)
+        }
+    };
+    if !holders.contains(name) && assigned_tickets(caller, terminal)?.is_empty() {
+        return Ok(false);
+    }
+    let Ok(resp) = hc_json_with_timeout::<StatusMsResponse>(
+        runner,
+        &["get", terminal, "--json"],
+        Duration::from_millis(PROBE_MS),
+    ) else {
+        return Ok(false);
+    };
+    Ok(resp
+        .status_ms
+        .is_some_and(|ms| ms.is_finite() && (now as f64) - ms >= IDLE_MS as f64))
+}
+
+fn list_towers_client(cfg: &ServerConfig, env: &dyn Env) -> Result<HttpClient, AirportError> {
+    if cfg.resolve_host_token_file(env).is_some() {
+        cfg.admin_client(env)
+    } else if let Some(token_file) = &cfg.token_file {
+        Ok(HttpClient::new(cfg.base_url(), Some(token_file.clone())))
+    } else {
+        cfg.admin_client(env)
+    }
+}
+
+/// Runs `airport status [--json [--with-text]]`, matching `program/flights/status.ts`.
+pub fn run_status(
+    args: &[String],
+    env: &dyn Env,
+    install_dir: Option<&Path>,
+    runner: &dyn CommandRunner,
+    clock: &dyn Clock,
+    override_home: Option<&Path>,
+) -> Result<String, AirportError> {
+    let parsed = parse_status_args(args);
+    let space = space_of(runner, env)?;
+    let cfg = ServerConfig::require_from_env(env)?;
+    let caller = cfg.caller_client(env, &space)?;
+    let tower_path = format!("/api/v1/towers/{}", encode_segment(&space));
+    let tower: Tower = match caller.request_json("GET", &tower_path, true) {
+        Ok(t) => t,
+        Err(err) if err.status == 404 => {
+            held_folder_hint(runner, &cfg, env, &space)?;
+            return Err(AirportError::new("this workspace has no tower yet"));
+        }
+        Err(err) => return Err(AirportError::new(err.message)),
+    };
+    let listed_flights: FlightListResponse = caller
+        .request_json("GET", &format!("{tower_path}/flights"), true)
+        .map_err(|e| AirportError::new(e.message))?;
+    let label = tower_label(&tower);
+    let live = live_terminals(runner).ok();
+    let now = clock.epoch_ms();
+    let reading = is_flight_env(env);
+    let mut claimed_cache: Option<HashSet<String>> = None;
+    let mut views: Vec<FlightView> = Vec::with_capacity(listed_flights.flights.len());
+
+    for flight in listed_flights.flights {
+        let name = format!("{space}/{}@{}", flight.id, flight.terminal);
+        let row = session_row(&caller, &space, &name)?;
+        let raw_wt = row
+            .as_ref()
+            .and_then(|r| r.worktree.as_deref())
+            .filter(|w| !w.is_empty());
+        let activity = live
+            .as_ref()
+            .and_then(|m| m.get(&flight.terminal))
+            .and_then(|i| i.status.clone());
+        let worktree = raw_wt.map(|w| {
+            normalize_worktree(&flight, Path::new(w))
+                .to_string_lossy()
+                .into_owned()
+        });
+        let omp = row
+            .as_ref()
+            .and_then(|r| r.omp_session_id.clone())
+            .filter(|s| !s.is_empty());
+
+        let (session, condition, plan, plan_holds) = match live.as_ref() {
+            None => (StatusSession::Unknown, None, None, None),
+            Some(live_map) => {
+                let state = session_state_of(&flight.terminal, flight.launched, live_map, clock);
+                let sess = match state {
+                    SessionState::Starting => StatusSession::Starting,
+                    SessionState::Live => StatusSession::Live,
+                    SessionState::Ended => StatusSession::Ended,
+                };
+                let (mut cond, mut pl, mut holds) = (None, None, None);
+                if state == SessionState::Ended {
+                    if !reading {
+                        release_all_for_holder(&cfg, env, &space, &name, SESSION_ENDED)?;
+                    }
+                    cond = Some(StatusCondition::Ended);
+                } else if state == SessionState::Live {
+                    let current = plan_of(&caller, omp.as_deref())?;
+                    pl = current.as_ref().map(|p| plan_line(p, now));
+                    cond = if raw_wt.is_some_and(|w| is_main(&flight, Path::new(w))) {
+                        Some(StatusCondition::Unplaced)
+                    } else if let Some(w) = raw_wt
+                        && !others_in_worktree(
+                            runner,
+                            &list_towers_client(&cfg, env)?,
+                            &tower,
+                            &flight,
+                            Path::new(w),
+                            Some(live_map),
+                        )?
+                        .is_empty()
+                    {
+                        Some(StatusCondition::Shared)
+                    } else if row.is_none() && now - flight.launched >= STARTING_MS {
+                        Some(StatusCondition::Unregistered)
+                    } else if activity.as_deref() == Some("blocked") {
+                        Some(StatusCondition::Blocked)
+                    } else if activity.as_deref() == Some("error") {
+                        Some(StatusCondition::Error)
+                    } else if current.as_ref().is_some_and(|p| p.state == PlanState::Held) {
+                        Some(StatusCondition::Held)
+                    } else if activity.as_deref().is_some_and(|a| a != "working")
+                        && idle_long(
+                            runner,
+                            &caller,
+                            &tower.place_key,
+                            &flight.terminal,
+                            &name,
+                            &mut claimed_cache,
+                            now,
+                        )?
+                    {
+                        Some(StatusCondition::Idle)
+                    } else {
+                        None
+                    };
+                    if cond == Some(StatusCondition::Held) {
+                        holds = current.as_ref().map(|p| p.holds);
+                    }
+                }
+                (sess, cond, pl, holds)
+            }
+        };
+        views.push(FlightView {
+            flight,
+            session,
+            activity,
+            worktree,
+            omp,
+            session_file: None,
+            condition,
+            plan,
+            plan_holds,
+            holds: vec![],
+            given: vec![],
+        });
+    }
+
+    let mut closing_errors = Vec::new();
+    if let Some(live_map) = &live
+        && !reading
+    {
+        let claimed = list_tickets(&caller, &tower.place_key, &["claimed", "blocked"])?;
+        let mut seen = HashSet::new();
+        for t in claimed {
+            if let Some(holder) = t.ticket.holder
+                && let Some(term) = terminal_of_session(&holder)
+                && live_map.get(term).is_none_or(|i| i.state != "live")
+                && seen.insert(holder.clone())
+            {
+                release_all_for_holder(&cfg, env, &space, &holder, SESSION_ENDED)?;
+            }
+        }
+        closing_errors = close_earlier_flights_seam();
+    }
+
+    let mut payload = StatusJson {
+        space: space.clone(),
+        label: label.clone(),
+        repos: vec![StatusRepoJson {
+            key: tower.place_key.clone(),
+            label: label.clone(),
+        }],
+        flights: views
+            .iter()
+            .map(|v| StatusFlightJson {
+                id: v.flight.id.clone(),
+                title: v.flight.title.clone(),
+                repo: v.flight.repo.key.clone(),
+                terminal: v.flight.terminal.clone(),
+                session: v.session,
+                activity: v.activity.clone(),
+                worktree: v.worktree.clone(),
+                omp: v.omp.clone(),
+                condition: v.condition,
+                plan_holds: v.plan_holds,
+            })
+            .collect(),
+        text: None,
+    };
+    if parsed.json && !parsed.with_text {
+        return serde_json::to_string(&payload).map_err(|e| AirportError::new(e.to_string()));
+    }
+
+    let held = list_tickets(
+        &caller,
+        &tower.place_key,
+        &["new", "ready", "claimed", "blocked", "done"],
+    )?;
+    let mut omps = Vec::with_capacity(views.len());
+    for v in &views {
+        omps.push(flight_omp(&caller, &space, &v.flight.id, v.omp.as_deref())?);
+    }
+    let omp_refs: Vec<&str> = omps.iter().filter_map(|o| o.as_deref()).collect();
+    let files = if omp_refs.is_empty() {
+        HashMap::new()
+    } else {
+        match omp_sessions_folder(env, override_home) {
+            Ok(root) => session_files(&root, &omp_refs),
+            Err(_) => HashMap::new(),
+        }
+    };
+
+    for (v, omp) in views.iter_mut().zip(omps) {
+        let prefix = format!("{space}/{}@", v.flight.id);
+        v.session_file = omp
+            .as_deref()
+            .and_then(|id| files.get(id))
+            .map(|p| p.to_string_lossy().into_owned());
+        v.holds = held
+            .iter()
+            .filter_map(|t| {
+                let holder = t.ticket.holder.as_deref()?;
+                if !holder.starts_with(&prefix) {
+                    return None;
+                }
+                let state = match t.ticket.state {
+                    TicketState::Claimed => "claimed",
+                    TicketState::Blocked => "blocked",
+                    _ => return None,
+                };
+                Some(FlightHold {
+                    id: t.ticket.id,
+                    state,
+                })
+            })
+            .collect();
+        v.given = assigned_tickets(&caller, &v.flight.terminal)?;
+    }
+
+    let (mut ready, mut fresh, mut done) = (Vec::new(), Vec::new(), Vec::new());
+    for t in held
+        .iter()
+        .filter(|t| t.ticket.place_key == tower.place_key)
+    {
+        match t.ticket.state {
+            TicketState::Ready => ready.push(t.ticket.id),
+            TicketState::New => fresh.push(t.ticket.id),
+            TicketState::Done => done.push(DoneTicket {
+                id: t.ticket.id,
+                flight: t
+                    .done_by
+                    .as_deref()
+                    .map(flight_of_session)
+                    .unwrap_or("")
+                    .into(),
+            }),
+            _ => {}
+        }
+    }
+    let queues = vec![QueueView {
+        label: label.clone(),
+        ready,
+        fresh,
+        done,
+    }];
+
+    let server = HttpClient::new(cfg.base_url(), None)
+        .request_json::<HealthResponse>("GET", "/api/v1/health", false)
+        .ok()
+        .and_then(|h| {
+            let trimmed = h.commit.trim();
+            (!trimmed.is_empty()).then(|| short_commit(trimmed).to_string())
+        });
+
+    let place = if !reading {
+        let client = resolve_show_client(&cfg, env, Some(&space))?;
+        let path = format!(
+            "/api/v1/places/resolve?folder={}",
+            encode_segment(&tower.place_key)
+        );
+        match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
+            Ok(res) => res.place,
+            Err(e) if (e.status == 404 && e.code != "not_found") || e.status == 405 => None,
+            Err(e) => return Err(AirportError::new(e.message)),
+        }
+    } else {
+        None
+    };
+
+    let base_text = status_text(&StatusView {
+        label,
+        version: build_text(install_dir.and_then(read_build).as_ref()),
+        server,
+        place,
+        flights: views,
+        queues,
+        unreadable: live.is_none(),
+    });
+    let text = append_closing_errors(base_text, &closing_errors);
+    if parsed.json {
+        payload.text = Some(text);
+        serde_json::to_string(&payload).map_err(|e| AirportError::new(e.to_string()))
+    } else {
+        Ok(text)
+    }
+}
+
 #[cfg(test)]
 #[path = "status_tests.rs"]
 mod tests;
