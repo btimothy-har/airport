@@ -333,6 +333,11 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
     let stray = program.join("old/stray.ts");
     fs::write(&stray, "old").unwrap();
     fs::write(sb.home.join("keys.json"), STOCK_KEYS).unwrap();
+    fs::set_permissions(
+        sb.source.join("client/index.ts"),
+        fs::Permissions::from_mode(0o640),
+    )
+    .unwrap();
 
     let herdr = FakeHerdr::new(&sb.home);
     let mut env = sb.base_env();
@@ -343,6 +348,24 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
 
     let res = sb.run_default(&herdr, &env).unwrap();
     assert!(!stray.exists() && program.join("old").is_dir());
+    assert_eq!(
+        fs::metadata(program.join("client/index.ts"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
+    // Reinstall preserves the copied source file's mode.
+    sb.run_default(&herdr, &env).unwrap();
+    assert_eq!(
+        fs::metadata(program.join("client/index.ts"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
     let mut laid = Vec::new();
     collect_files(&program, &sb.home, &mut laid);
     collect_files(&sb.home.join("mods"), &sb.home, &mut laid);
@@ -408,7 +431,9 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         herdr.cmds(),
         vec![
             "herdr-app status",
-            "herdr-app do layout.clone {\"name\":\"main\",\"as\":\"airport\"}"
+            "herdr-app do layout.clone {\"name\":\"main\",\"as\":\"airport\"}",
+            "herdr-app status",
+            "herdr-app do layout.switch {\"name\":\"airport\"}"
         ]
     );
     assert_eq!(res.keys.len(), 1);
@@ -584,9 +609,10 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
         "keep"
     );
 
-    // Symlinked destination folder (program subfolder AND mod folder) is refused with nothing written.
+    // Symlinked destination folder (top-level, nested two levels down, AND mod folder) is refused with nothing written.
     for (link_at, sentinel) in [
         (program.join("client"), "index.ts"),
+        (program.join("core/store"), "store.ts"),
         (sb.home.join("mods/airport"), "main.js"),
     ] {
         let sb_link = Sandbox::new("herdr");
@@ -616,6 +642,31 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
         );
         assert_eq!(snapshot_tree(&sb_link.root), before);
     }
+
+    // Installing through a symlinked Herdr home, then real path, then link again all pass and record the real path.
+    let sb_hlink = Sandbox::new("real-herdr");
+    let home_link = sb_hlink.root.join("herdr-link");
+    std::os::unix::fs::symlink(&sb_hlink.home, &home_link).unwrap();
+    let w = stub_which(None);
+    for target_home in [&home_link, &sb_hlink.home, &home_link] {
+        let h = FakeHerdr::new(target_home);
+        sb_hlink
+            .run_at(
+                target_home,
+                &w,
+                Some(sb_hlink.server_bin.clone()),
+                &h,
+                &sb_hlink.base_env(),
+                &SystemClock,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(sb_hlink.state.join("herdr-home"))
+            .unwrap()
+            .trim(),
+        sb_hlink.home.to_string_lossy()
+    );
     // AIRPORT_HOME equal to <home>/airport and via '..' are refused without deleting version.
     for bad in [program.clone(), program.join("../airport/program")] {
         let bad_env = env_of(&[
@@ -640,6 +691,24 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
         err.message.contains("copyfile") && err.message.contains(&src_file.display().to_string())
     );
     assert!(!program.join("version").exists());
+
+    // Rename failure (copy succeeds, non-empty dir at destination) names the path, removes version, and leaves no staged file.
+    sb.run_default(&herdr, &rel_env).unwrap();
+    assert!(program.join("version").exists());
+    let dst_file = program.join("client/index.ts");
+    fs::remove_file(&dst_file).unwrap();
+    fs::create_dir_all(&dst_file).unwrap();
+    fs::write(dst_file.join("nested"), "x").unwrap();
+    let err = sb.run_default(&herdr, &rel_env).unwrap_err();
+    assert!(
+        err.message.contains("rename") && err.message.contains(&dst_file.display().to_string())
+    );
+    assert!(!program.join("version").exists());
+    let client_entries: Vec<_> = fs::read_dir(program.join("client"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(client_entries, vec!["index.ts"]);
 }
 
 #[test]
