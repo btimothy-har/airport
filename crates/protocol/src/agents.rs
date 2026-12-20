@@ -222,3 +222,96 @@ pub enum SessionEndedReason {
     Goodbye,
     ProcessGone,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionActivity {
+    Working,
+    Idle,
+    Blocked,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InboxCondition {
+    Ended,
+    OutOfContact,
+    Blocked,
+    Error,
+    Unregistered,
+    Held,
+    Idle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TowerStatusTicketRef {
+    pub id: i64,
+    pub title: String,
+    pub state: crate::TicketState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TowerStatusPlanSummary {
+    pub id: i64,
+    pub state: crate::plans::PlanState,
+    pub holds: i64,
+    pub active_step: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TowerStatusFlight {
+    pub id: String,
+    pub title: String,
+    pub terminal: String,
+    pub effort: Option<FlightEffort>,
+    pub launched: i64,
+    pub repo: PlaceRef,
+    pub copy: WorkingCopyRecord,
+    pub presence: Option<SessionPresence>,
+    pub run_id: Option<String>,
+    pub worktree: Option<String>,
+    pub omp_session_id: Option<String>,
+    pub presence_changed_at: Option<i64>,
+    pub grace_until: Option<i64>,
+    pub activity: Option<SessionActivity>,
+    pub activity_changed_at: Option<i64>,
+    pub condition: Option<InboxCondition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_number: Option<i64>,
+    pub plan: Option<TowerStatusPlanSummary>,
+    pub holds: Vec<TowerStatusTicketRef>,
+    pub assigned: Vec<TowerStatusTicketRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TowerStatusQueue {
+    pub ready: Vec<TowerStatusTicketRef>,
+    pub fresh: Vec<TowerStatusTicketRef>,
+    pub done: Vec<TowerStatusTicketRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TowerStatusResponse {
+    pub tower_id: String,
+    pub label: Option<String>,
+    pub place_key: String,
+    pub place_path: String,
+    pub server_commit: String,
+    pub controller_presence: Option<SessionPresence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::PlaceSettings>,
+    pub flights: Vec<TowerStatusFlight>,
+    pub queue: TowerStatusQueue,
+}
