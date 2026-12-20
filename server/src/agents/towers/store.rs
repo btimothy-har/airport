@@ -443,6 +443,7 @@ pub fn take_up_controller(
     store: &Store,
     tower_id: &str,
     from_tower_id: &str,
+    inherit_reports: bool,
 ) -> Result<(), StoreError> {
     if from_tower_id.trim().is_empty() {
         return Err(StoreError::BadRequest(
@@ -505,11 +506,19 @@ pub fn take_up_controller(
                 "source tower was already taken up by another tower".into(),
             ));
         }
-        tx.execute(
-            "UPDATE towers SET taken_from = ?2, reports_enabled = ?3 WHERE id = ?1",
-            params![tower_id, from_tower_id, src_reports],
-        )
-        .map_err(internal)?;
+        if inherit_reports {
+            tx.execute(
+                "UPDATE towers SET taken_from = ?2, reports_enabled = ?3 WHERE id = ?1",
+                params![tower_id, from_tower_id, src_reports],
+            )
+            .map_err(internal)?;
+        } else {
+            tx.execute(
+                "UPDATE towers SET taken_from = ?2 WHERE id = ?1",
+                params![tower_id, from_tower_id],
+            )
+            .map_err(internal)?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO controller_state (tower_id, watch_seconds, log_cursor, post_cursor)
              SELECT ?1, watch_seconds, log_cursor, post_cursor FROM controller_state WHERE tower_id = ?2",
@@ -784,7 +793,13 @@ mod tests {
             },
         )
         .unwrap();
-        revoke_token(&store, &minted.token_id).unwrap();
+        let human = crate::auth::AuthIdentity {
+            role: TokenRole::Human,
+            tower_id: None,
+            flight_id: None,
+            terminal_key: None,
+        };
+        revoke_token(&store, &minted.token_id, &human).unwrap();
         let outcome = claim_folder(&store, "sp1", &minted.token_id).unwrap();
         assert!(matches!(outcome, ClaimOutcome::TokenRevoked));
         assert!(list_folder_claims(&store, None).unwrap().is_empty());

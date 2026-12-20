@@ -34,8 +34,8 @@ pub enum RevokeOutcome {
     Revoked,
     NotFound,
     BootstrapProtected,
+    Forbidden,
 }
-
 pub fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -174,7 +174,10 @@ pub fn token_is_active(store: &Store, token_id: &str) -> Result<bool, StoreError
     })
 }
 
-pub fn exchange_one_time_link(store: &Store, raw: &str) -> Result<Option<String>, StoreError> {
+pub fn exchange_one_time_link(
+    store: &Store,
+    raw: &str,
+) -> Result<Option<(String, Option<String>)>, StoreError> {
     let now = now_ms();
     let session_id = format!("tok_{}", random_hex(8).map_err(internal)?);
     let session_raw = random_hex(32).map_err(internal)?;
@@ -183,18 +186,18 @@ pub fn exchange_one_time_link(store: &Store, raw: &str) -> Result<Option<String>
 
     let consumed = store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        let row: Option<(i64, Option<String>)> = tx
+        let row: Option<(String, i64, Option<String>)> = tx
             .query_row(
                 "UPDATE tokens
                  SET link_used_at = ?1, revoked_at = CASE WHEN is_bootstrap = 0 THEN ?1 ELSE revoked_at END
                  WHERE token_hash = ?2 AND role = 'human' AND revoked_at IS NULL AND link_used_at IS NULL
-                 RETURNING is_bootstrap, token_file",
+                 RETURNING token_id, is_bootstrap, token_file",
                 params![now, hash],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(internal)?;
-        let Some((is_bootstrap, consumed_file)) = row else {
+        let Some((consumed_id, is_bootstrap, consumed_file)) = row else {
             return Ok(None);
         };
         tx.execute(
@@ -204,29 +207,39 @@ pub fn exchange_one_time_link(store: &Store, raw: &str) -> Result<Option<String>
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        Ok(Some((is_bootstrap, consumed_file)))
+        Ok(Some((consumed_id, is_bootstrap, consumed_file)))
     })?;
 
-    let Some((is_bootstrap, consumed_file)) = consumed else {
+    let Some((consumed_id, is_bootstrap, consumed_file)) = consumed else {
         return Ok(None);
     };
-    if is_bootstrap == 0
-        && let Some(path) = consumed_file
-    {
-        let _ = std::fs::remove_file(path);
-    }
-    Ok(Some(session_raw))
+    let revoked_link_id = if is_bootstrap == 0 {
+        if let Some(path) = consumed_file {
+            let _ = std::fs::remove_file(path);
+        }
+        Some(consumed_id)
+    } else {
+        None
+    };
+    Ok(Some((session_raw, revoked_link_id)))
 }
 
-pub fn revoke_cookie_session(store: &Store, raw: &str) {
+pub fn revoke_cookie_session(store: &Store, raw: &str) -> Option<String> {
     let hash = sha256_hex(raw);
-    let _ = store.with_conn(|conn| {
-        conn.execute(
-            "UPDATE tokens SET revoked_at = ?1 WHERE token_hash = ?2 AND is_session = 1 AND revoked_at IS NULL",
-            params![now_ms(), hash],
-        )
-        .map_err(internal)
-    });
+    store
+        .with_conn(|conn| {
+            conn.query_row(
+                "UPDATE tokens SET revoked_at = ?1
+                 WHERE token_hash = ?2 AND is_session = 1 AND revoked_at IS NULL
+                 RETURNING token_id",
+                params![now_ms(), hash],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(internal)
+        })
+        .ok()
+        .flatten()
 }
 
 pub fn list_tokens(store: &Store) -> Result<Vec<TokenRecord>, StoreError> {
@@ -330,22 +343,31 @@ pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenRespo
     })
 }
 
-pub fn revoke_token(store: &Store, token_id: &str) -> Result<RevokeOutcome, StoreError> {
+pub fn revoke_token(
+    store: &Store,
+    token_id: &str,
+    caller: &AuthIdentity,
+) -> Result<RevokeOutcome, StoreError> {
     let removed_file = store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        let row: Option<(i64, Option<String>)> = tx
+        let row: Option<(i64, String, Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT is_bootstrap, token_file FROM tokens WHERE token_id = ?1 AND revoked_at IS NULL",
+                "SELECT is_bootstrap, role, tower_id, token_file FROM tokens WHERE token_id = ?1 AND revoked_at IS NULL",
                 params![token_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
             .map_err(internal)?;
-        let Some((is_bootstrap, token_file)) = row else {
+        let Some((is_bootstrap, role, target_tower, token_file)) = row else {
             return Ok(Err(RevokeOutcome::NotFound));
         };
         if is_bootstrap != 0 {
             return Ok(Err(RevokeOutcome::BootstrapProtected));
+        }
+        if caller.role == TokenRole::Controller
+            && (role != "pilot" || target_tower.as_deref() != caller.tower_id.as_deref())
+        {
+            return Ok(Err(RevokeOutcome::Forbidden));
         }
         tx.execute(
             "UPDATE tokens SET revoked_at = ?1 WHERE token_id = ?2",

@@ -130,7 +130,13 @@ pub async fn take_up_controller(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    match towers_store::take_up_controller(&state.store, &tower_id, &req.from_tower_id) {
+    let inherit_reports = auth.identity.role == crate::auth::TokenRole::Human;
+    match towers_store::take_up_controller(
+        &state.store,
+        &tower_id,
+        &req.from_tower_id,
+        inherit_reports,
+    ) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => map_err(e),
     }

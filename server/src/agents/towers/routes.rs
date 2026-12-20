@@ -51,9 +51,15 @@ pub struct ControllerNewsQuery {
     place: Option<String>,
 }
 
-pub async fn list_towers(State(state): State<AppState>, _auth: AuthUser) -> Response {
+pub async fn list_towers(State(state): State<AppState>, auth: AuthUser) -> Response {
     match state.store.list_towers() {
-        Ok(towers) => (StatusCode::OK, Json(TowerListResponse { towers })).into_response(),
+        Ok(mut towers) => {
+            if auth.identity.role != TokenRole::Human {
+                let own = auth.identity.tower_id.as_deref();
+                towers.retain(|t| Some(t.id.as_str()) == own);
+            }
+            (StatusCode::OK, Json(TowerListResponse { towers })).into_response()
+        }
         Err(e) => map_err(e),
     }
 }
@@ -82,11 +88,16 @@ pub async fn create_tower(
 
 pub async fn get_tower(
     State(state): State<AppState>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(tower_id): Path<String>,
 ) -> Response {
     match state.store.get_tower(&tower_id) {
-        Ok(Some(tower)) => (StatusCode::OK, Json(tower)).into_response(),
+        Ok(Some(tower)) => {
+            if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
+                return resp;
+            }
+            (StatusCode::OK, Json(tower)).into_response()
+        }
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
             "not_found",

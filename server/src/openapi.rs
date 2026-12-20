@@ -515,9 +515,25 @@ mod tests {
                 }
                 let method =
                     Method::from_bytes(method_name.to_uppercase().as_bytes()).expect("method");
+                let human_token = std::fs::read_to_string(home.join("human-token"))
+                    .expect("read human-token")
+                    .trim()
+                    .to_string();
+                let unauth = Request::builder()
+                    .method(method.clone())
+                    .uri(&concrete)
+                    .body(Body::empty())
+                    .unwrap();
+                let unauth_resp = router.clone().oneshot(unauth).await.unwrap();
+                assert_eq!(
+                    unauth_resp.status(),
+                    StatusCode::UNAUTHORIZED,
+                    "unauth {method_name} {concrete}"
+                );
                 let req = Request::builder()
                     .method(method)
                     .uri(&concrete)
+                    .header("authorization", format!("Bearer {human_token}"))
                     .body(Body::empty())
                     .unwrap();
                 let resp = router.clone().oneshot(req).await.unwrap();
