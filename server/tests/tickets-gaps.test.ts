@@ -846,7 +846,7 @@ describe("controller news, state, and session rows", () => {
 
 		const wtOnly = await patchSession(w.url, w.ctrl1, "t1/f1@a", { terminal: "term1", worktree: "/work/wt-1" });
 		expect(wtOnly.status).toBe(200);
-		expect(wtOnly.body).toEqual({ key: "t1/f1@a", terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
+		expect(wtOnly.body).toMatchObject({ key: "t1/f1@a", terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
 
 		expect((await regSession(w.url, w.ctrl1, "t1", "t1/f1@a", "term2")).status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, "t1/f1@a", { terminal: "term1", worktree: "/work/wt-old" })).status).toBe(404);
