@@ -2,8 +2,9 @@ use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::folder_claim::FolderClaimErrorKind;
 use super::tower_store::TowerClient;
 use super::tower_tab::{
-    FolderClaimContext, TowerTabContext, check_folder_available, claim_before_open,
-    ensure_tower_panes, find_controller_tab, open_controller, tower_tab,
+    CONTROLLER_STARTING_MS, EnsureOutcome, FolderClaimContext, TowerTabContext,
+    check_folder_available, claim_before_open, ensure_controller, ensure_tower_panes,
+    find_controller_tab, open_controller, tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
@@ -11,7 +12,7 @@ use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::{Clock, SystemClock};
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -429,5 +430,326 @@ fn find_controller_tab_matches_exact_name_and_role_option_and_propagates_unreada
             .unwrap_err()
             .message,
         "hc get failed: no terminal t9"
+    );
+}
+
+#[test]
+fn own_shell_guards_refuse_nested_shell_editor_missing_pids_missing_status_and_running_omp() {
+    let tmp = TempDir::new("ownshell");
+    let install = setup_install(&tmp.0);
+    let home = tmp.0.join("state");
+    let folder = tmp.0.join("alpha");
+    fs::create_dir_all(&folder).unwrap();
+    let folder_s = folder.display().to_string();
+    let tok = tmp.0.join("tok_1.tok");
+    fs::write(&tok, "secret").unwrap();
+    let mint = format!(
+        r#"{{"token_id":"tok_1","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
+        tok.display()
+    );
+    let mut t = mk_tower("sp1", &folder_s);
+    t.controller = Some(ControllerRecord {
+        terminal: "t1".into(),
+        tab: "tb1".into(),
+        since: 1_000,
+        launched: 1_000,
+    });
+    let t_json = serde_json::to_string(&t).unwrap();
+    let claim_ok = format!(
+        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":1000}}"#
+    );
+
+    let cases: &[(&str, &str, i64, EnsureOutcome, bool)] = &[
+        (
+            "nested shell",
+            r#"{"status":null,"pid":100,"foreground":{"name":"zsh","pid":200}}"#,
+            20_000,
+            EnsureOutcome::Kept,
+            false,
+        ),
+        (
+            "editor",
+            r#"{"status":null,"pid":100,"foreground":{"name":"vim","pid":100}}"#,
+            20_000,
+            EnsureOutcome::Kept,
+            false,
+        ),
+        (
+            "no pids",
+            r#"{"status":null,"foreground":{"name":"zsh"}}"#,
+            20_000,
+            EnsureOutcome::Kept,
+            false,
+        ),
+        (
+            "running omp",
+            r#"{"status":"idle","pid":100,"foreground":{"name":"zsh","pid":100}}"#,
+            20_000,
+            EnsureOutcome::Kept,
+            false,
+        ),
+        (
+            "missing status",
+            r#"{"pid":100,"foreground":{"name":"zsh","pid":100}}"#,
+            20_000,
+            EnsureOutcome::Kept,
+            false,
+        ),
+        (
+            "within 10s",
+            r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#,
+            1_000 + CONTROLLER_STARTING_MS - 1,
+            EnsureOutcome::Starting,
+            false,
+        ),
+        (
+            "own login shell",
+            r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#,
+            1_000 + CONTROLLER_STARTING_MS,
+            EnsureOutcome::Kept,
+            true,
+        ),
+    ];
+    let listed = HashSet::from(["sp1".to_string()]);
+    let empty_known = HashMap::new();
+    let cc = FolderClaimContext {
+        spaces: &[],
+        known: &empty_known,
+        live: None,
+    };
+    let sp = mk_space("sp1", &folder_s, vec![("tb1", "tower", vec!["t1", "t2"])]);
+    for (label, hc_body, now_ms, exp_out, exp_send) in cases {
+        let mut resps = vec![raw(200, &t_json)];
+        if *exp_send {
+            resps.extend([
+                raw(200, r#"{"claims":[]}"#),
+                raw(201, &t_json),
+                raw(201, &mint),
+                raw(200, &claim_ok),
+                raw(201, &t_json),
+                raw(200, &t_json),
+            ]);
+        }
+        let http = FakeHttp::new(&resps);
+        let body = (*hc_body).to_string();
+        let runner = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+            ("hc", "get") => ok(&body),
+            ("hc", "send") => ok("{}"),
+            _ => fail("unexpected"),
+        });
+        let clock = FixedClock(Cell::new(*now_ms));
+        let ctx = TowerTabContext {
+            install: &install,
+            home: &home,
+            user_home: &tmp.0,
+            runner: &runner,
+            clock: &clock,
+        };
+        let out = ensure_controller(
+            &ctx,
+            &http.store(&home),
+            &sp,
+            true,
+            &listed,
+            None,
+            Some(&cc),
+        )
+        .unwrap();
+        assert_eq!(out, *exp_out, "case: {label}");
+        assert_eq!(
+            !runner.ran("hc", "send").is_empty(),
+            *exp_send,
+            "send: {label}"
+        );
+    }
+}
+
+#[test]
+fn ensure_controller_adopts_syncs_stale_tab_retries_marker_and_rolls_back_list_failure() {
+    let tmp = TempDir::new("ensure");
+    let install = setup_install(&tmp.0);
+    let home = tmp.0.join("state");
+    let folder = tmp.0.join("alpha");
+    fs::create_dir_all(&folder).unwrap();
+    let folder_s = folder.display().to_string();
+    let tok = tmp.0.join("tok_1.tok");
+    fs::write(&tok, "secret").unwrap();
+    let mint = format!(
+        r#"{{"token_id":"tok_1","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
+        tok.display()
+    );
+    let mut t = mk_tower("sp1", &folder_s);
+    t.controller = Some(ControllerRecord {
+        terminal: "t1".into(),
+        tab: "tb-old".into(),
+        since: 1_000,
+        launched: 1_000,
+    });
+    let t_json = serde_json::to_string(&t).unwrap();
+    let claim_ok = format!(
+        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":1000}}"#
+    );
+    let listed = HashSet::from(["sp1".to_string()]);
+    let empty_known = HashMap::new();
+    let cc = FolderClaimContext {
+        spaces: &[],
+        known: &empty_known,
+        live: None,
+    };
+    let clock = FixedClock(Cell::new(5_000));
+    let p = SpacePaths::new(&home, "sp1").unwrap();
+    let role = p.role.display().to_string();
+
+    // 1. Adoption: unrecorded tower tab is saved via PATCH without tab.new.
+    let http_ad = FakeHttp::new(&[
+        raw(404, "missing"),
+        raw(200, r#"{"claims":[]}"#),
+        raw(201, &t_json),
+        raw(201, &mint),
+        raw(200, &claim_ok),
+        raw(201, &t_json),
+        raw(200, &t_json),
+    ]);
+    let ad_folder = folder_s.clone();
+    let r_ad = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+        ("hc", "get") => ok(&format!(
+            r#"{{"cwd":"{ad_folder}","argv":["omp","--system-prompt-template={role}"]}}"#
+        )),
+        ("git", "rev-parse") => {
+            fail("fatal: not a git repository (or any of the parent directories): .git\n")
+        }
+        _ => fail("unexpected"),
+    });
+    let ctx_ad = TowerTabContext {
+        install: &install,
+        home: &home,
+        user_home: &tmp.0,
+        runner: &r_ad,
+        clock: &clock,
+    };
+    let sp_ad = mk_space(
+        "sp1",
+        &folder_s,
+        vec![("tb0", "1", vec!["t0"]), ("tb-ad", "tower", vec!["t-ad"])],
+    );
+    assert_eq!(
+        ensure_controller(
+            &ctx_ad,
+            &http_ad.store(&home),
+            &sp_ad,
+            false,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .unwrap(),
+        EnsureOutcome::Kept
+    );
+    assert!(r_ad.ran("herdr-app", "do").is_empty());
+    assert!(
+        http_ad
+            .calls()
+            .contains(&("PATCH".into(), "/api/v1/towers/sp1".into()))
+    );
+
+    // 2. Stale controller.tab sync + taken-from marker retry (success clears marker).
+    let marker = p.dir.join("taken-from");
+    fs::write(&marker, "sp0").unwrap();
+    let http_sync = FakeHttp::new(&[
+        raw(200, &t_json),
+        raw(204, ""),
+        raw(200, r#"{"moved":1}"#),
+        raw(201, &t_json),
+        raw(200, &t_json),
+    ]);
+    let r_sync = ScriptedRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
+        ("herdr-app", "do") if args[1] == "tab.move" => ok("{}"),
+        ("hc", "get") => ok(r#"{"status":"idle","pid":100,"foreground":{"name":"omp","pid":101}}"#),
+        _ => fail("unexpected"),
+    });
+    let ctx_sync = TowerTabContext {
+        install: &install,
+        home: &home,
+        user_home: &tmp.0,
+        runner: &r_sync,
+        clock: &clock,
+    };
+    let sp_sync = mk_space(
+        "sp1",
+        &folder_s,
+        vec![("tb0", "1", vec!["t0"]), ("tb-cur", "tower", vec!["t1"])],
+    );
+    assert_eq!(
+        ensure_controller(
+            &ctx_sync,
+            &http_sync.store(&home),
+            &sp_sync,
+            true,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .unwrap(),
+        EnsureOutcome::Kept
+    );
+    assert!(!marker.exists());
+    assert!(http_sync.calls().contains(&(
+        "POST".into(),
+        "/api/v1/towers/sp1/controller/take-up".into()
+    )));
+    assert!(
+        http_sync
+            .calls()
+            .contains(&("PATCH".into(), "/api/v1/towers/sp1".into()))
+    );
+    assert_eq!(r_sync.ran("herdr-app", "do").len(), 1);
+
+    // 3. Final 403 refusal on marker retry removes taken-from and returns Forbidden.
+    fs::write(&marker, "sp0").unwrap();
+    let http_403 = FakeHttp::new(&[
+        raw(200, &t_json),
+        raw(403, r#"{"error":"forbidden","message":"denied"}"#),
+    ]);
+    let err = ensure_controller(
+        &ctx_sync,
+        &http_403.store(&home),
+        &sp_sync,
+        true,
+        &listed,
+        None,
+        Some(&cc),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, FolderClaimErrorKind::Forbidden);
+    assert!(!marker.exists());
+
+    // 4. Failed GET /api/v1/towers after claim_before_open rolls back freshly minted token.
+    let _ = fs::remove_file(p.dir.join("controller.token"));
+    let plain_sp = mk_space("sp1", &folder_s, vec![("tb0", "1", vec!["t0"])]);
+    let http_rb = FakeHttp::new(&[
+        raw(404, "missing"),
+        raw(200, r#"{"claims":[]}"#),
+        raw(201, &t_json),
+        raw(201, &mint),
+        raw(200, &claim_ok),
+        raw(500, r#"{"error":"internal","message":"db down"}"#),
+        raw(204, ""),
+    ]);
+    assert!(
+        ensure_controller(
+            &ctx_ad,
+            &http_rb.store(&home),
+            &plain_sp,
+            true,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .is_err()
+    );
+    assert!(
+        http_rb
+            .calls()
+            .contains(&("DELETE".into(), "/api/v1/tokens/tok_1".into()))
     );
 }
