@@ -447,3 +447,32 @@ fn classifies_live_conditions_in_precedence_order_and_enforces_idle_boundary() {
         assert_eq!(got, expected);
     }
 }
+
+#[test]
+fn status_text_scrubs_session_worktree_and_activity() {
+    let flight = sample_flight("owl-1", "task", "t1");
+    let missing_worktree = "/no/such/worktree/\x1b[31m\u{202e}dir";
+    let raw_activity = "working\x1b[31m\u{202e}now";
+    let mut fv = flight_view(flight, StatusSession::Live);
+    fv.worktree = Some(missing_worktree.into());
+    fv.activity = Some(raw_activity.into());
+    let view = status_view(vec![fv], vec![empty_queue("alpha")]);
+
+    let rendered = status_text(&view);
+    assert!(
+        !rendered.contains('\x1b'),
+        "escape sequence leaked into status text: {rendered:?}"
+    );
+    assert!(
+        !rendered.contains('\u{202e}'),
+        "direction mark leaked into status text: {rendered:?}"
+    );
+    assert!(
+        rendered.contains("(working\u{fffd}[31m\u{fffd}now)"),
+        "scrubbed activity missing: {rendered:?}"
+    );
+    assert!(
+        rendered.contains(", worktree /no/such/worktree/\u{fffd}[31m\u{fffd}dir"),
+        "scrubbed worktree missing: {rendered:?}"
+    );
+}
