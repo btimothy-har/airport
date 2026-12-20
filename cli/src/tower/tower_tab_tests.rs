@@ -1,24 +1,22 @@
 use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_argv, shell_line};
 use super::folder_claim::{FolderClaimErrorKind, folder_held_message};
-use super::tower_store::TowerClient;
 use super::tower_tab::{
     CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
     check_folder_available, claim_before_open, ensure_controller, ensure_tower_panes,
     find_controller_tab, open_controller, rollback_claim, tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
-use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::Clock;
+use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
-use crate::{Clock, SystemClock};
+use crate::test_support::FakeHttp;
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-type RecordedCall = (String, String, Option<String>);
 
 struct TabFixture {
     root: PathBuf,
@@ -112,71 +110,6 @@ impl Clock for FixedClock {
     fn sleep(&self, _: Duration) {}
     fn epoch_ms(&self) -> i64 {
         self.0.get()
-    }
-}
-
-#[derive(Clone)]
-struct FakeHttp {
-    calls: Arc<Mutex<Vec<RecordedCall>>>,
-    resps: Arc<Mutex<Vec<RawResponse>>>,
-}
-impl FakeHttp {
-    fn new(resps: &[RawResponse]) -> Self {
-        Self {
-            calls: Arc::new(Mutex::new(Vec::new())),
-            resps: Arc::new(Mutex::new(resps.to_vec())),
-        }
-    }
-    fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        let z = RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        };
-        TowerClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            home.into(),
-            z,
-        )
-    }
-    fn calls(&self) -> Vec<RecordedCall> {
-        self.calls.lock().unwrap().clone()
-    }
-    fn has(&self, m: &str, path: &str) -> bool {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(cm, cp, _)| cm == m && cp == path)
-    }
-    fn body_of(&self, m: &str, path: &str) -> Option<serde_json::Value> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|(cm, cp, _)| cm == m && cp == path)
-            .and_then(|(_, _, b)| b.as_deref())
-            .and_then(|s| serde_json::from_str(s).ok())
-    }
-}
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        m: &str,
-        url: &str,
-        _: Option<&str>,
-        body: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        let path = url.strip_prefix("http://x").unwrap_or(url);
-        self.calls
-            .lock()
-            .unwrap()
-            .push((m.into(), path.into(), body.map(String::from)));
-        Ok(self.resps.lock().unwrap().remove(0))
     }
 }
 
