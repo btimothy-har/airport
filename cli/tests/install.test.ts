@@ -152,7 +152,7 @@ function expectedLaidPaths(checkout: string): string[] {
 		walkDir(folder);
 	};
 	for (const folder of ["client", "core", "program"]) {
-		walk(folder, rel => rel !== "program/cli/binary.ts" && rel !== "program/install/payload.ts" && (rel.endsWith(".ts") || rel === "program/tower/controller.sh"));
+		walk(folder, rel => rel !== "program/cli/binary.ts" && rel !== "program/install/payload.ts" && rel.endsWith(".ts"));
 	}
 	walk("omp-session", () => true);
 	for (const folder of ["prompts/commands", "prompts/agents", "prompts/skills"]) walk(folder, () => true);

@@ -210,7 +210,7 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         );
         assert_eq!(render(&m.latest), wl.unwrap_or(wlat));
         assert_eq!(m.latest.at(), 100);
-        if kind == K::Close && !js_trim(text).is_empty() {
+        if kind == K::Close && !trim_js(text).is_empty() {
             assert!(m.log.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
         }
     };

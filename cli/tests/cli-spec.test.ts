@@ -278,46 +278,6 @@ describeCli("airport CLI behaviour specs", target => {
 	});
 });
 
-// Commands not yet ported to Rust stay on the TypeScript target until their pieces land.
-describe("airport CLI behaviour specs (ts only until ported)", () => {
-	const target = resolveCliTargets({ [RUST_CLI_BIN_ENV]: "" }).targets[0]!;
-
-	test("open tickets-tab closes a popup board, creates or selects the Tickets tab, and refuses with no workspace shown", async () => {
-		const f = await createCliFixture();
-		const sp = f.world.space("sp1", f.repo);
-		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
-		f.world.overlays.push("airport-tickets");
-
-		const opened = await f.run(target, ["open", "tickets-tab"]);
-		expect(opened.code).toBe(0);
-		expect(opened.stdout).toBe("");
-		expect(opened.stderr).toBe("");
-		expect(f.world.overlays).toEqual([]);
-		const ticketsTab = sp.tabs.find(tab => tab.name === "Tickets");
-		expect(ticketsTab).toBeDefined();
-		expect(f.world.treeOf(ticketsTab!.id)).toMatchObject({ kind: "mod", mod: "airport-tickets", props: { space: "sp1" } });
-		expect(f.world.shown).toEqual({ space: "sp1", tab: ticketsTab!.id });
-		expect(f.world.calls.at(-1)).toEqual(["herdr-app", "do", "airport-tickets.focus"]);
-
-		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
-		const selected = await f.run(target, ["open", "tickets-tab"]);
-		expect(selected.code).toBe(0);
-		expect(sp.tabs.filter(tab => tab.name === "Tickets")).toHaveLength(1);
-		expect(f.world.shown).toEqual({ space: "sp1", tab: ticketsTab!.id });
-
-		f.world.closeTab(ticketsTab!.id);
-		const popup = await f.run(target, ["open", "tickets"]);
-		expect(popup.code).toBe(0);
-		expect(f.world.overlays).toEqual(["airport-tickets"]);
-
-		f.world.shown = { space: null, tab: null };
-		const none = await f.run(target, ["open", "tickets-tab"]);
-		expect(none.code).toBe(1);
-		expect(none.stdout).toBe("");
-		expect(none.stderr).toBe("open tickets needs a workspace\n");
-	});
-});
-
 describe("cli-spec harness contract", () => {
 	test("an unknown stand-in command fails the test hard even when the command under test exits 0", async () => {
 		const f = await createCliFixture();

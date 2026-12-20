@@ -79,7 +79,7 @@ fn controller_argv_builds_expected_words_with_allow_home_and_server_env() {
         "AIRPORT_ROLE=controller",
         "AIRPORT_HOME=/c",
         "AIRPORT_SPACE=sp1",
-        "/i/program/tower/controller.sh",
+        "/i/omp-session/controller/controller.sh",
         "--system-prompt-template=/c/spaces/sp1/controller.md",
         "--extension=/i/omp-session/shared/extension.ts",
         "--plugin-dir=/i/prompts/commands",

@@ -1,6 +1,6 @@
 //! `airport open` (boards and choosers) and `airport choose`, matching `program/tower/open.ts`.
 
-use crate::auth::user_home;
+use crate::auth::user_home_with_override;
 use crate::herdr::{app_json, hc_json};
 use crate::run::{CommandRunner, exit_code};
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
@@ -209,11 +209,6 @@ pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>,
     Ok(None)
 }
 
-fn resolve_home(env: &dyn Env, home: Option<&Path>) -> Result<PathBuf, AirportError> {
-    home.map(Path::to_path_buf)
-        .map_or_else(|| user_home(env), Ok)
-}
-
 pub fn run_open(
     args: &[String],
     env: &dyn Env,
@@ -222,7 +217,7 @@ pub fn run_open(
     clock: &dyn Clock,
     home: Option<&Path>,
 ) -> Result<Vec<String>, AirportError> {
-    let uhome = resolve_home(env, home)?;
+    let uhome = user_home_with_override(env, home)?;
     let ctx = OpenContext {
         runner,
         clock,
@@ -342,7 +337,7 @@ pub fn run_choose(
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Vec<String>, AirportError> {
-    let uhome = resolve_home(env, home)?;
+    let uhome = user_home_with_override(env, home)?;
     let current = match cwd {
         Some(p) => p.to_path_buf(),
         None => std::env::current_dir().map_err(|e| AirportError::new(e.to_string()))?,

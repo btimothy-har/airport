@@ -1,26 +1,25 @@
 use super::controller_command::SpacePaths;
 use super::earlier_flights::{GONE_CONFIRM_MS, close_earlier_flights_with};
-use super::tower_store::TowerClient;
-use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
-use crate::{AirportError, Clock, SystemClock};
+use crate::test_support::FakeHttp;
+use crate::{AirportError, Clock};
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
 };
 use std::cell::Cell;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-struct EfFixture {
-    root: PathBuf,
-    home: PathBuf,
-    tok: PathBuf,
-    clock: FixedClock,
+pub(super) struct EfFixture {
+    pub(super) root: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) tok: PathBuf,
+    pub(super) clock: FixedClock,
 }
 impl EfFixture {
-    fn new(tag: &str, now_ms: i64) -> Self {
+    pub(super) fn new(tag: &str, now_ms: i64) -> Self {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -39,18 +38,18 @@ impl EfFixture {
             clock: FixedClock(Cell::new(now_ms)),
         }
     }
-    fn marker(&self, id: &str) -> PathBuf {
+    pub(super) fn marker(&self, id: &str) -> PathBuf {
         SpacePaths::new(&self.home, id)
             .unwrap()
             .dir
             .join("gone-since")
     }
-    fn ensure_dir(&self, id: &str) -> PathBuf {
+    pub(super) fn ensure_dir(&self, id: &str) -> PathBuf {
         let d = SpacePaths::new(&self.home, id).unwrap().dir;
         fs::create_dir_all(&d).unwrap();
         d
     }
-    fn link_token(&self, id: &str) {
+    pub(super) fn link_token(&self, id: &str) {
         let dir = self.ensure_dir(id);
         #[cfg(unix)]
         std::os::unix::fs::symlink(&self.tok, dir.join("controller.token")).unwrap();
@@ -77,7 +76,7 @@ impl Drop for EfFixture {
     }
 }
 
-struct FixedClock(Cell<i64>);
+pub(super) struct FixedClock(Cell<i64>);
 impl Clock for FixedClock {
     fn now(&self) -> Instant {
         Instant::now()
@@ -88,50 +87,6 @@ impl Clock for FixedClock {
     }
 }
 
-#[derive(Clone)]
-struct FakeHttp {
-    calls: Arc<Mutex<Vec<(String, String)>>>,
-    resps: Arc<Mutex<Vec<RawResponse>>>,
-}
-impl FakeHttp {
-    fn new(resps: &[RawResponse]) -> Self {
-        Self {
-            calls: Arc::new(Mutex::new(Vec::new())),
-            resps: Arc::new(Mutex::new(resps.to_vec())),
-        }
-    }
-    fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        let z = RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        };
-        TowerClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            home.into(),
-            z,
-        )
-    }
-}
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        m: &str,
-        url: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((m.into(), url.strip_prefix("http://x").unwrap_or(url).into()));
-        Ok(self.resps.lock().unwrap().remove(0))
-    }
-}
-
 struct Runner<F>(F);
 impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Runner<F> {
     fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
@@ -139,14 +94,14 @@ impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Runn
     }
 }
 
-fn raw(status: u16, body: &str) -> RawResponse {
+pub(super) fn raw(status: u16, body: &str) -> RawResponse {
     RawResponse {
         status,
         reason: String::new(),
         body: body.into(),
     }
 }
-fn ok(s: &str) -> CommandOutput {
+pub(super) fn ok(s: &str) -> CommandOutput {
     CommandOutput {
         code: 0,
         stdout: s.into(),
@@ -161,7 +116,13 @@ fn fail(s: &str) -> CommandOutput {
     }
 }
 
-fn mk_tower(id: &str, folder: &str, space_folder: &str, term: &str, since: i64) -> Tower {
+pub(super) fn mk_tower(
+    id: &str,
+    folder: &str,
+    space_folder: &str,
+    term: &str,
+    since: i64,
+) -> Tower {
     Tower {
         id: id.into(),
         place_key: folder.into(),
@@ -184,7 +145,7 @@ fn mk_tower(id: &str, folder: &str, space_folder: &str, term: &str, since: i64) 
     }
 }
 
-fn mk_flight(id: &str, term: &str) -> FlightRecord {
+pub(super) fn mk_flight(id: &str, term: &str) -> FlightRecord {
     FlightRecord {
         id: id.into(),
         title: "T".into(),
@@ -209,10 +170,10 @@ fn mk_flight(id: &str, term: &str) -> FlightRecord {
     }
 }
 
-fn j_towers(ts: &[Tower]) -> String {
+pub(super) fn j_towers(ts: &[Tower]) -> String {
     serde_json::to_string(&serde_json::json!({ "towers": ts })).unwrap()
 }
-fn j_flights(fl: &[FlightRecord]) -> String {
+pub(super) fn j_flights(fl: &[FlightRecord]) -> String {
     serde_json::to_string(&serde_json::json!({ "flights": fl })).unwrap()
 }
 
@@ -449,9 +410,7 @@ fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
     );
     assert_eq!(errs, vec!["alpha: flight f1: hc kill failed"]);
     assert_eq!(
-        h3.calls
-            .lock()
-            .unwrap()
+        h3.call_pairs()
             .iter()
             .filter(|(m, p)| m == "PATCH" && p == "/api/v1/towers/sp-live/controller")
             .count(),
@@ -560,7 +519,7 @@ fn start_news_uses_caller_controller_token_without_minting_and_sweep_works_witho
         |_, _, _, _, _| Ok(()),
     );
     assert!(errs_no.len() == 1 && errs_no[0].contains("no controller token"));
-    assert!(!h_no.calls.lock().unwrap().iter().any(|(m, _)| m == "POST"));
+    assert!(!h_no.call_pairs().iter().any(|(m, _)| m == "POST"));
 
     // 2. Caller is successor's controller (no controller.token link) -> PATCH succeeds with zero POST.
     let h_own = FakeHttp::new(&[
@@ -581,13 +540,11 @@ fn start_news_uses_caller_controller_token_without_minting_and_sweep_works_witho
     );
     assert!(
         h_own
-            .calls
-            .lock()
-            .unwrap()
+            .call_pairs()
             .iter()
             .any(|(m, p)| m == "PATCH" && p == "/api/v1/towers/sp-succ/controller")
     );
-    assert!(!h_own.calls.lock().unwrap().iter().any(|(m, _)| m == "POST"));
+    assert!(!h_own.call_pairs().iter().any(|(m, _)| m == "POST"));
 
     // 3. close_earlier_flights without host admin token falls back to AIRPORT_TOKEN_FILE with zero errors.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

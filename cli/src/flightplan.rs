@@ -1,18 +1,24 @@
 //! `airport flightplan` (controller `show`/`continue`/`approve`/`refuse` and person
 //! `resume`/`stop`), matching `program/flights/flightplan.ts` and `program/cli/cli.ts`.
 
-use crate::delivery::DELIVERY_MS;
+use crate::delivery::{
+    DELIVERY_MS, delivery_matches_send, is_delivered, run_wait_interruptible, stop_flag,
+    throw_for_stopped_delivery, throw_for_wait_outcome,
+};
+use crate::flight_state::flight_session_key;
 use crate::herdr::space_of;
-use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::messages::finish_wait;
 use crate::ops::{TowerContext, flight_of};
-use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text, trim_js};
+use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
 use crate::run::CommandRunner;
-use crate::text::{check_text, scrub};
+use crate::text::{CONTROLLER_SENDER, check_text, scrub, trim_js};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, DeliveryKind, Plan, PlanAct, PlanActRequest,
-    PlanActor, PlanAnswerAction, PlanHoldReason, PlanState, SessionListResponse, WaitOutcome,
+    PlanActor, PlanAnswerAction, PlanHoldReason, PlanState, SessionListResponse,
 };
+use std::sync::atomic::AtomicBool;
 
 pub const PLAN_USAGE: &str = "flightplan needs show <flight> | continue <flight> <holds> <words...> | approve <flight> <holds> [words...] | refuse <flight> <holds> <reason...>";
 
@@ -105,7 +111,7 @@ pub fn run_flightplan(
     clock: &dyn Clock,
 ) -> Result<String, AirportError> {
     let flight = flight_of(&ctx.flights, flight_id)?;
-    let key = format!("{}/{flight_id}@{}", ctx.space, flight.terminal);
+    let key = flight_session_key(&ctx.space, flight_id, &flight.terminal);
     let sessions_path = format!(
         "/api/v1/towers/{}/sessions?prefix={}",
         encode_segment(&ctx.space),
@@ -189,18 +195,68 @@ pub fn run_flightplan(
         tower_id: ctx.space.clone(),
         terminal_key: flight.terminal.clone(),
         kind: DeliveryKind::PlanHold,
-        sender: "controller".to_string(),
+        sender: CONTROLLER_SENDER.to_string(),
         payload: serde_json::Value::String(payload),
         ttl_ms: Some(DELIVERY_MS),
         expect_report: None,
     };
-    let delivered =
-        ctrl.post_json::<_, CreateDeliveryResponse>("/api/v1/deliveries?wait=true", &req, true);
-    let ok = delivered
-        .ok()
-        .and_then(|d| d.outcome)
-        .is_some_and(|o| matches!(o, WaitOutcome::IdleStarted | WaitOutcome::QueuedAside));
-    let told = if ok {
+    let wait_client = cfg.controller_client(env, &ctx.space)?;
+    let ok = deliver_plan_hold(wait_client, &ctrl, req, flight_id, stop_flag());
+    let step = plan
+        .hold
+        .as_ref()
+        .and_then(|h| h.step.as_deref())
+        .unwrap_or("");
+    Ok(format_answer_output(action, &answered, step, flight_id, ok))
+}
+
+pub(crate) fn deliver_plan_hold<W, T, C>(
+    wait_client: HttpClient<W, C>,
+    cleanup_client: &HttpClient<T, C>,
+    req: CreateDeliveryRequest,
+    flight_id: &str,
+    stop: &'static AtomicBool,
+) -> bool
+where
+    W: Transport + Send + 'static,
+    T: Transport,
+    C: Clock + Send + 'static,
+{
+    let terminal_key = req.terminal_key.clone();
+    let payload_text = req.payload.as_str().unwrap_or("").to_string();
+    let call = run_wait_interruptible(stop, move || {
+        wait_client.post_json_stop::<_, CreateDeliveryResponse>(
+            "/api/v1/deliveries?wait=true",
+            &req,
+            true,
+            stop,
+        )
+    });
+    finish_wait(
+        call,
+        stop,
+        |res| !is_delivered(res.outcome),
+        || {
+            throw_for_stopped_delivery(cleanup_client, &terminal_key, flight_id, |d| {
+                delivery_matches_send(d, DeliveryKind::PlanHold, CONTROLLER_SENDER, &payload_text)
+            })
+        },
+        |res| {
+            throw_for_wait_outcome(res.outcome, flight_id, false)?;
+            Ok(String::new())
+        },
+    )
+    .is_ok()
+}
+
+pub(crate) fn format_answer_output(
+    action: PlanAnswerAction,
+    answered: &Plan,
+    step: &str,
+    flight_id: &str,
+    delivered: bool,
+) -> String {
+    let told = if delivered {
         "answered".to_string()
     } else {
         format!(
@@ -208,14 +264,9 @@ pub fn run_flightplan(
         )
     };
     if action == PlanAnswerAction::Continue {
-        let step = plan
-            .hold
-            .as_ref()
-            .and_then(|h| h.step.as_deref())
-            .unwrap_or("");
-        Ok(format!("{told}\n{}", continued_text(&answered, step)))
+        format!("{told}\n{}", continued_text(answered, step))
     } else {
-        Ok(told)
+        told
     }
 }
 

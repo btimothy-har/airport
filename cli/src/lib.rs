@@ -166,8 +166,11 @@ pub fn run_process() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let _stop_guard = matches!(args.get(1).map(String::as_str), Some("send" | "assign"))
-        .then(delivery::StopGuard::install);
+    let _stop_guard = matches!(
+        args.get(1).map(String::as_str),
+        Some("send" | "assign" | "flightplan")
+    )
+    .then(delivery::StopGuard::install);
     let out = cli::run_cli_with_io(
         &args,
         &env,
@@ -220,3 +223,9 @@ pub(crate) mod test_env {
 
 #[cfg(test)]
 mod guards_dispatch_tests;
+
+#[cfg(test)]
+mod flightplan_stop_tests;
+
+#[cfg(test)]
+pub(crate) mod test_support;
