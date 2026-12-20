@@ -20,7 +20,8 @@ use crate::tower::types::{AppSpace, AppTab};
 use crate::{AirportError, Clock};
 use airport_protocol::{ControllerRecord, Tower};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -50,7 +51,27 @@ pub struct TowerTabContext<'a> {
 pub struct FolderClaimContext<'a> {
     pub spaces: &'a [AppSpace],
     pub known: &'a HashMap<String, KnownTowerEntry>,
-    pub live: Option<&'a HashMap<String, TerminalInfo>>,
+    live_cache: OnceCell<Option<HashMap<String, TerminalInfo>>>,
+    read_live: &'a dyn Fn() -> Option<HashMap<String, TerminalInfo>>,
+}
+
+impl<'a> FolderClaimContext<'a> {
+    pub fn new(
+        spaces: &'a [AppSpace],
+        known: &'a HashMap<String, KnownTowerEntry>,
+        read_live: &'a dyn Fn() -> Option<HashMap<String, TerminalInfo>>,
+    ) -> Self {
+        Self {
+            spaces,
+            known,
+            live_cache: OnceCell::new(),
+            read_live,
+        }
+    }
+
+    pub fn live(&self) -> Option<HashMap<String, TerminalInfo>> {
+        self.live_cache.get_or_init(|| (self.read_live)()).clone()
+    }
 }
 
 #[derive(Debug)]
@@ -238,6 +259,15 @@ pub fn find_controller_tab<'a>(
     Ok(None)
 }
 
+#[derive(Serialize)]
+struct TabNewPayload<'a> {
+    space: &'a str,
+    name: &'static str,
+    folder: &'a str,
+    argv: &'a [String],
+    focus: bool,
+}
+
 #[derive(Deserialize)]
 struct TabNewResponse {
     tab: String,
@@ -265,14 +295,14 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
         at_home,
         Some(&server_env),
     );
-    let payload = serde_json::json!({
-        "space": base.id,
-        "name": "tower",
-        "folder": folder,
-        "argv": argv,
-        "focus": false,
+    let payload = serde_json::to_string(&TabNewPayload {
+        space: &base.id,
+        name: "tower",
+        folder,
+        argv: &argv,
+        focus: false,
     })
-    .to_string();
+    .map_err(|e| FolderClaimError::other(e.to_string()))?;
     let made: TabNewResponse = match app_json(ctx.runner, &["do", "tab.new", &payload]) {
         Ok(m) => m,
         Err(err) => {
@@ -315,7 +345,7 @@ pub fn check_folder_available<T: Transport + Clone, C: Clock + Clone>(
             Some(space_id),
             cc.spaces,
             cc.known,
-            || cc.live.cloned(),
+            || cc.live(),
             earlier,
             ctx.clock.epoch_ms(),
         );
@@ -368,6 +398,12 @@ struct ForegroundShell {
     name: Option<String>,
     #[serde(default)]
     pid: Option<u64>,
+}
+
+fn dir_non_empty(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
 }
 
 /// Gives a workspace its tower tab: adopts an unrecorded controller tab, restores a closed tab
@@ -468,16 +504,24 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             store.save_controller(&space.id, &base, &rec)?;
             return Ok(EnsureOutcome::Kept);
         }
+        // Skip listing towers when sessions already moved (resuming from taken-from), matching TS.
         let taken_from = if base.controller.is_none() {
-            let res = store.list_towers().and_then(|towers| {
-                take_up_earlier(ctx.runner, ctx.home, &p, &base, &towers, listed, earlier)
-                    .map_err(FolderClaimError::from)
-            });
-            match res {
-                Ok(tf) => tf,
-                Err(err) => {
-                    rollback_claim(store, &p, &base.id, &claimed, true);
-                    return Err(err);
+            if dir_non_empty(&p.omp_sessions) {
+                fs::read_to_string(&marker)
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            } else {
+                let res = store.list_towers().and_then(|towers| {
+                    take_up_earlier(ctx.runner, ctx.home, &p, &base, &towers, listed, earlier)
+                        .map_err(FolderClaimError::from)
+                });
+                match res {
+                    Ok(tf) => tf,
+                    Err(err) => {
+                        rollback_claim(store, &p, &base.id, &claimed, true);
+                        return Err(err);
+                    }
                 }
             }
         } else {
@@ -516,7 +560,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         return Ok(EnsureOutcome::Kept);
     }
     // Only the terminal's own shell is typed into: a nested shell (su, sudo -s), an editor,
-    // or a terminal reporting no pids is never typed into.
+    // or a terminal reporting no pids (absent or null) is never typed into.
     let fg_name = info
         .foreground
         .as_ref()
