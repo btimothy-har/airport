@@ -1,6 +1,5 @@
 use super::*;
 use crate::test_env::env_of;
-use crate::{Clock, SystemClock};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -97,7 +96,6 @@ impl Sandbox {
         server: Option<PathBuf>,
         herdr: &dyn CommandRunner,
         env: &dyn Env,
-        clock: &dyn Clock,
     ) -> Result<InstallResult, AirportError> {
         let tools = InstallTools {
             bun: PathBuf::from("/opt/bun/bin/bun"),
@@ -107,7 +105,7 @@ impl Sandbox {
             server,
             user_home: Some(self.user_home.clone()),
         };
-        install(home, &self.source, &tools, herdr, env, clock, &self.root)
+        install(home, &self.source, &tools, herdr, env, &self.root)
     }
 
     fn run_default(
@@ -116,14 +114,7 @@ impl Sandbox {
         env: &dyn Env,
     ) -> Result<InstallResult, AirportError> {
         let w = stub_which(None);
-        self.run_at(
-            &self.home,
-            &w,
-            Some(self.server_bin.clone()),
-            herdr,
-            env,
-            &SystemClock,
-        )
+        self.run_at(&self.home, &w, Some(self.server_bin.clone()), herdr, env)
     }
 }
 
@@ -244,14 +235,7 @@ fn refuses_missing_programs_templates_non_dir_home_and_stopped_herdr() {
     for name in ["hc", "herdr-app", "git"] {
         let (w, herdr) = (stub_which(Some(name)), FakeHerdr::new(&sb.home));
         let err = sb
-            .run_at(
-                &sb.home,
-                &w,
-                Some(sb.server_bin.clone()),
-                &herdr,
-                &env,
-                &SystemClock,
-            )
+            .run_at(&sb.home, &w, Some(sb.server_bin.clone()), &herdr, &env)
             .unwrap_err();
         assert_eq!(
             err.message,
@@ -290,14 +274,7 @@ fn refuses_missing_programs_templates_non_dir_home_and_stopped_herdr() {
         let before = snapshot_tree(&sb.root);
         let herdr = FakeHerdr::new(&bad);
         let err = sb
-            .run_at(
-                &bad,
-                &w,
-                Some(sb.server_bin.clone()),
-                &herdr,
-                &env,
-                &SystemClock,
-            )
+            .run_at(&bad, &w, Some(sb.server_bin.clone()), &herdr, &env)
             .unwrap_err();
         assert_eq!(
             err.message,
@@ -332,11 +309,34 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
     let stray = program.join("old/stray.ts");
     fs::write(&stray, "old").unwrap();
     fs::write(sb.home.join("keys.json"), STOCK_KEYS).unwrap();
+    fs::set_permissions(
+        sb.source.join("client/index.ts"),
+        fs::Permissions::from_mode(0o640),
+    )
+    .unwrap();
 
     let herdr = FakeHerdr::new(&sb.home);
     let env = sb.base_env();
     let res = sb.run_default(&herdr, &env).unwrap();
     assert!(!stray.exists() && program.join("old").is_dir());
+    assert_eq!(
+        fs::metadata(program.join("client/index.ts"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
+    // Reinstall preserves the copied source file's mode.
+    sb.run_default(&herdr, &env).unwrap();
+    assert_eq!(
+        fs::metadata(program.join("client/index.ts"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
     let mut laid = Vec::new();
     collect_files(&program, &sb.home, &mut laid);
     collect_files(&sb.home.join("mods"), &sb.home, &mut laid);
@@ -395,7 +395,9 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         herdr.cmds(),
         vec![
             "herdr-app status",
-            "herdr-app do layout.clone {\"name\":\"main\",\"as\":\"airport\"}"
+            "herdr-app do layout.clone {\"name\":\"main\",\"as\":\"airport\"}",
+            "herdr-app status",
+            "herdr-app do layout.switch {\"name\":\"airport\"}"
         ]
     );
     assert_eq!(res.keys.len(), 1);
@@ -486,9 +488,10 @@ fn guards_atomic_binary_symlink_safety_and_inside_checks() {
         "keep"
     );
 
-    // Symlinked destination folder (program subfolder AND mod folder) is refused with nothing written.
+    // Symlinked destination folder (top-level, nested two levels down, AND mod folder) is refused with nothing written.
     for (link_at, sentinel) in [
         (program.join("client"), "index.ts"),
+        (program.join("core/store"), "store.ts"),
         (sb.home.join("mods/airport"), "main.js"),
     ] {
         let sb_link = Sandbox::new("herdr");
@@ -518,6 +521,30 @@ fn guards_atomic_binary_symlink_safety_and_inside_checks() {
         );
         assert_eq!(snapshot_tree(&sb_link.root), before);
     }
+
+    // Installing through a symlinked Herdr home, then real path, then link again all pass and record the real path.
+    let sb_hlink = Sandbox::new("real-herdr");
+    let home_link = sb_hlink.root.join("herdr-link");
+    std::os::unix::fs::symlink(&sb_hlink.home, &home_link).unwrap();
+    let w = stub_which(None);
+    for target_home in [&home_link, &sb_hlink.home, &home_link] {
+        let h = FakeHerdr::new(target_home);
+        sb_hlink
+            .run_at(
+                target_home,
+                &w,
+                Some(sb_hlink.server_bin.clone()),
+                &h,
+                &sb_hlink.base_env(),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(sb_hlink.state.join("herdr-home"))
+            .unwrap()
+            .trim(),
+        sb_hlink.home.to_string_lossy()
+    );
     // AIRPORT_HOME equal to <home>/airport and via '..' are refused without deleting version.
     for bad in [program.clone(), program.join("../airport/program")] {
         let bad_env = env_of(&[
