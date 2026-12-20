@@ -7,7 +7,7 @@ use crate::flight_state::{
     others_in_worktree, session_state_of, tower_label,
 };
 use crate::herdr::{app_json, hc_json_with_timeout, live_terminals, space_of};
-use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::http::{HttpClient, ServerConfig, Transport, encode_segment, get_json};
 use crate::launch::release_all_tickets;
 use crate::places::{folder_place_key, is_server_older, resolve_show_client};
 use crate::plan_format::plan_line;
@@ -15,7 +15,7 @@ use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
 use crate::text::scrub;
 use crate::ticket_format::{flight_of_session, terminal_of_session};
-use crate::ticket_views::{OPEN_STATES, get_json};
+use crate::ticket_views::OPEN_STATES;
 use crate::tower::folder_claim::{FolderClaimErrorKind, folder_held_message, list_folder_claims};
 use crate::tower::types::AppSpace;
 use crate::version::{build_text, read_build, short_commit};

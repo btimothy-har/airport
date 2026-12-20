@@ -4,12 +4,12 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::scrub;
 use crate::ticket_format::{
-    Badge, Chip, FlightListResponse, NOTE_BADGE, ServerTower, TimelineItem, TitledFlight, ago,
-    build_timeline, chips_of, clean, close_reason_str, closed_badge, holder_text, https_url,
-    log_line, option_of, parse_ticket_id, pull_text, stamp, state_badge, who,
+    Badge, Chip, NOTE_BADGE, TimelineItem, ago, build_timeline, chips_of, clean, close_reason_str,
+    closed_badge, holder_text, https_url, log_line, option_of, parse_ticket_id, pull_text, stamp,
+    state_badge, who,
 };
 use crate::{AirportError, Clock, Env, SystemClock};
-use airport_protocol::TicketView;
+use airport_protocol::{FlightListResponse, FlightRecord, TicketView, Tower};
 use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fact {
@@ -87,7 +87,7 @@ pub fn format_page(
     children: &[TicketView],
     space: Option<&str>,
     now_ms: i64,
-    flights: &[TitledFlight],
+    flights: &[FlightRecord],
 ) -> Page {
     let items = build_timeline(&view.updates, view.ticket.closed_as);
     let mut timeline = Vec::with_capacity(items.len());
@@ -204,10 +204,10 @@ pub fn format_page(
 fn load_tower_flights<T: Transport, C: Clock>(
     http: &HttpClient<T, C>,
     space: &str,
-) -> Vec<TitledFlight> {
+) -> Vec<FlightRecord> {
     let enc = encode_segment(space);
     if http
-        .request_json::<ServerTower>("GET", &format!("/api/v1/towers/{enc}"), true)
+        .request_json::<Tower>("GET", &format!("/api/v1/towers/{enc}"), true)
         .is_err()
     {
         return Vec::new();
@@ -359,7 +359,7 @@ mod tests {
                 Ok(RawResponse {
                     status: 200,
                     reason: "OK".into(),
-                    body: r#"{"id":"sp1","place_key":"/p","repo_label":"alpha"}"#.into(),
+                    body: r#"{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha","reports_enabled":false,"created_at":0}"#.into(),
                 })
             }
         });

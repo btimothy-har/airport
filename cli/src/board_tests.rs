@@ -73,12 +73,20 @@ fn resolve_scope_disambiguates_duplicate_labels_and_rejects_unknown_scope() {
 
 #[test]
 fn format_board_orders_done_and_closed_desc_scrubs_all_fields_and_uses_js_trim() {
-    let tower = ServerTower {
+    let tower = Tower {
         id: "sp1".into(),
         place_key: "/p".into(),
         place_path: "/p".into(),
-        label: None,
         repo_label: Some("alpha\u{202e}".into()),
+        controller_terminal_key: None,
+        taken_from: None,
+        reports_enabled: false,
+        created_at: 0,
+        label: None,
+        folder: None,
+        space_folder: None,
+        repo: None,
+        controller: None,
     };
     let t0: i64 = 1_700_000_000_000;
     let listed: Vec<ListedTicket> = serde_json::from_str(&format!(
@@ -211,7 +219,7 @@ fn run_board_surfaces_transport_faults_and_500_and_maps_flights_404_to_no_tower(
             Ok(RawResponse {
                 status: 200,
                 reason: "OK".into(),
-                body: r#"{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha"}"#
+                body: r#"{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha","reports_enabled":false,"created_at":0}"#
                     .into(),
             })
         }

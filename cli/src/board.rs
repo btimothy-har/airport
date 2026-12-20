@@ -2,16 +2,17 @@
 //! matching `boardJson` and `formatBoard` in `program/board/board.ts` byte-for-byte in server mode,
 //! except that transport faults (status 0) print the shared HTTP client's message.
 
+use crate::flight_state::tower_label;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::scrub;
 use crate::ticket_format::{
-    Badge, Chip, FlightListResponse, LatestItem, SHOWN, ServerTower, TitledFlight, ago, chips_of,
-    holder_text, https_url, js_trim, latest_of, log_line, option_of, pull_text, state_badge,
-    tower_label, waits_for_text, who,
+    Badge, Chip, LatestItem, SHOWN, ago, chips_of, holder_text, https_url, js_trim, latest_of,
+    log_line, option_of, pull_text, state_badge, waits_for_text, who,
 };
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::{
-    ListedTicket, TicketListResponse, TicketPlace, TicketPlaceListResponse, TicketState,
+    FlightListResponse, FlightRecord, ListedTicket, TicketListResponse, TicketPlace,
+    TicketPlaceListResponse, TicketState, Tower,
 };
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -246,8 +247,8 @@ fn nested(list: &[(ListedTicket, LatestItem)]) -> Vec<(&(ListedTicket, LatestIte
 }
 
 pub fn format_board(
-    tower: &ServerTower,
-    flights: &[TitledFlight],
+    tower: &Tower,
+    flights: &[FlightRecord],
     resolved: &ResolvedScope,
     listed: Vec<ListedTicket>,
     now_ms: i64,
@@ -478,7 +479,7 @@ pub fn format_board(
         .map_or_else(|| scrub(&label_chosen), |c| c.text.clone());
 
     Board {
-        label: scrub(&tower_label(tower)),
+        label: scrub(tower_label(tower).unwrap_or(&tower.place_path)),
         watch: "",
         watch_file: "",
         filters: vec![
@@ -527,7 +528,7 @@ pub fn run_board_with<T: Transport>(
         }
     };
     let enc = encode_segment(space);
-    let tower: ServerTower = http
+    let tower: Tower = http
         .request_json("GET", &format!("/api/v1/towers/{enc}"), true)
         .map_err(map_tower_err)?;
     let flights: FlightListResponse = http
@@ -535,7 +536,7 @@ pub fn run_board_with<T: Transport>(
         .map_err(map_tower_err)?;
     let tower_repos = vec![TicketPlace {
         key: tower.place_key.clone(),
-        label: tower_label(&tower),
+        label: tower_label(&tower).unwrap_or(&tower.place_path).to_string(),
     }];
     let places: TicketPlaceListResponse = http
         .request_json("GET", "/api/v1/tickets/places", true)

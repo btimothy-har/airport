@@ -108,6 +108,40 @@ pub(crate) fn escape_braces(value: &str) -> String {
     out
 }
 
+#[rustfmt::skip]
+pub(crate) fn char_width(c: char) -> usize {
+    match c as u32 {
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
+        | 0xFE20..=0xFE2F | 0x200B..=0x200D | 0xFE00..=0xFE0F => 0,
+        0x1100..=0x115F | 0x23E9..=0x23FA | 0x2600..=0x27BF | 0x2B50..=0x2B55
+        | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE10..=0xFE19
+        | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+pub(crate) fn display_width(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
+
+pub fn fit(line: &str, width: usize) -> String {
+    if display_width(line) <= width {
+        return line.to_string();
+    }
+    let (mut kept, mut used, limit) = (String::new(), 0usize, width.saturating_sub(1));
+    for c in line.chars() {
+        let size = char_width(c);
+        if used + size > limit {
+            break;
+        }
+        kept.push(c);
+        used += size;
+    }
+    kept.push('…');
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
