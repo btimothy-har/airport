@@ -19,6 +19,17 @@ export type ConditionEntry = components["schemas"]["ConditionEntry"];
 export type UpdateControllerStateRequest = components["schemas"]["UpdateControllerStateRequest"];
 export type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
 export type MarkControllerReadRequest = components["schemas"]["MarkControllerReadRequest"];
+export type InboxCondition = components["schemas"]["InboxCondition"];
+export type InboxConditionEntry = components["schemas"]["InboxConditionEntry"];
+export type InboxUnreadCounts = components["schemas"]["InboxUnreadCounts"];
+export type InboxUnreadEventData = components["schemas"]["InboxUnreadEventData"];
+export type ControllerInboxResponse = components["schemas"]["ControllerInboxResponse"];
+export type MarkInboxReadRequest = components["schemas"]["MarkInboxReadRequest"];
+export type TowerStatusResponse = components["schemas"]["TowerStatusResponse"];
+export type TowerStatusFlight = components["schemas"]["TowerStatusFlight"];
+export type TowerStatusQueue = components["schemas"]["TowerStatusQueue"];
+export type TowerStatusTicketRef = components["schemas"]["TowerStatusTicketRef"];
+export type TowerStatusPlanSummary = components["schemas"]["TowerStatusPlanSummary"];
 export type TakeUpControllerRequest = components["schemas"]["TakeUpControllerRequest"];
 export type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 export type SessionRecord = components["schemas"]["SessionRecord"];
@@ -30,6 +41,8 @@ export type SessionEndedReason = components["schemas"]["SessionEndedReason"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
 export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
 export type EndSessionRequest = components["schemas"]["EndSessionRequest"];
+export type SessionActivity = components["schemas"]["SessionActivity"];
+export type ReportSessionActivityRequest = components["schemas"]["ReportSessionActivityRequest"];
 export type FolderClaim = components["schemas"]["FolderClaim"];
 export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
 export type FolderClaimListResponse = components["schemas"]["FolderClaimListResponse"];
@@ -63,12 +76,15 @@ export interface AgentsClient {
 	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionView>;
 	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionView>;
 	goodbyeSession(towerId: string, sessionKey: string, req?: EndSessionRequest): Promise<SessionView>;
+	reportSessionActivity(towerId: string, sessionKey: string, req: ReportSessionActivityRequest): Promise<SessionView>;
 	forgetSessions(towerId: string, prefix: string): Promise<void>;
 
 	getControllerState(towerId: string): Promise<ControllerState>;
 	updateControllerState(towerId: string, req: UpdateControllerStateRequest): Promise<ControllerState>;
 	getControllerNews(towerId: string, place?: string): Promise<ControllerNewsResponse>;
 	markControllerRead(towerId: string, req: MarkControllerReadRequest): Promise<void>;
+	getControllerInbox(towerId: string, opts?: { includeStatus?: boolean }): Promise<ControllerInboxResponse>;
+	markInboxRead(towerId: string, req: MarkInboxReadRequest): Promise<InboxUnreadCounts>;
 	takeUpController(towerId: string, fromTowerId: string): Promise<void>;
 
 	getScrubContext(towerId: string): Promise<ScrubContextResponse>;
@@ -179,6 +195,15 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			});
 		},
 
+		reportSessionActivity(towerId, sessionKey, req) {
+			return http.request<SessionView>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}/activity`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
 		forgetSessions(towerId, prefix) {
 			return http.request<void>({
 				method: "DELETE",
@@ -218,6 +243,24 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return http.request<void>({
 				method: "POST",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/read`,
+				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		getControllerInbox(towerId, opts) {
+			return http.request<ControllerInboxResponse>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/inbox`,
+				query: { include_status: opts?.includeStatus ? "true" : undefined },
+				errorClass: AirportError,
+			});
+		},
+
+		markInboxRead(towerId, req) {
+			return http.request<InboxUnreadCounts>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/inbox/read`,
 				body: req,
 				errorClass: AirportError,
 			});

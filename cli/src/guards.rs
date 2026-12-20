@@ -53,7 +53,10 @@ pub fn refuse_outside_session(op: &str, env: &dyn Env) -> Result<(), AirportErro
 /// `new`, `start`, `assign`, `send`, `close`, and `sessions` are the `flight` tool's in an
 /// agent's shell, `flightplan` the `flightplan` tool's. The extension runs without `OMPCODE`.
 pub fn refuse_change_in_agent_shell(op: &str, env: &dyn Env) -> Result<(), AirportError> {
-    if non_empty(env, "OMPCODE") && op != "status" {
+    if non_empty(env, "OMPCODE")
+        && op != "status"
+        && !(op == "check" && env.get("AIRPORT_ROLE").as_deref() == Some(CONTROLLER_ROLE))
+    {
         let tool = if op == "flightplan" {
             "flightplan"
         } else {

@@ -155,4 +155,51 @@ describe("agents client", () => {
 		await admin.agents.releaseFolderClaim("t1", { expectedTokenId: m1.token_id });
 		expect(await admin.agents.listFolderClaims("/tmp/shared")).toEqual([]);
 	});
+
+	test("getControllerInbox returns unread items with optional status and markInboxRead advances cursors", async () => {
+		const srv = await startServer(mkHome());
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "a", terminal_key: "t7" });
+		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
+		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
+		const plain = await admin.agents.getControllerInbox("t1");
+		expect(plain.status).toBeUndefined();
+		expect(plain.counts.total).toBe(1);
+		expect(plain.updates).toHaveLength(1);
+		expect(plain.updates[0].ticket_id).toBe(ticket.id);
+
+		const withStatus = await admin.agents.getControllerInbox("t1", { includeStatus: true });
+		expect(withStatus.status).toMatchObject({ tower_id: "t1", flights: [] });
+
+		const remaining = await admin.agents.markInboxRead("t1", {
+			cursor: plain.cursor,
+			post_cursor: plain.post_cursor,
+			conditions: plain.conditions,
+		});
+		expect(remaining).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });
+	});
+
+	test("reportSessionActivity updates all four activity states, ignores stale runs, and rejects ended runs with 409", async () => {
+		const agents = await agentsAtTower();
+		await agents.registerSession("t1", { key: "t1/a@t7", terminal: "t7", run_id: "run_1" });
+		for (const activity of ["working", "blocked", "error", "idle"] as const) {
+			const updated = await agents.reportSessionActivity("t1", "t1/a@t7", { activity, run_id: "run_1" });
+			expect(updated.activity).toBe(activity);
+			expect(updated.activity_changed_at).toBeNumber();
+		}
+		// Stale run_id is a 200 no-op leaving current activity unchanged.
+		const stale = await agents.reportSessionActivity("t1", "t1/a@t7", { activity: "working", run_id: "run_old" });
+		expect(stale.activity).toBe("idle");
+		// Ended run returns 409 conflict.
+		await agents.goodbyeSession("t1", "t1/a@t7", { run_id: "run_1" });
+		let conflict: unknown;
+		try {
+			await agents.reportSessionActivity("t1", "t1/a@t7", { activity: "working", run_id: "run_1" });
+		} catch (error) {
+			conflict = error;
+		}
+		expect(conflict).toBeInstanceOf(AirportError);
+		expect(conflict).toMatchObject({ status: 409, code: "conflict" });
+	});
 });

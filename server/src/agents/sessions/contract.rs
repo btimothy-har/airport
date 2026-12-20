@@ -2,18 +2,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub use airport_protocol::{
-    SessionEndedReason, SessionListResponse, SessionPresence, SessionRecord,
+    SessionActivity, SessionEndedReason, SessionListResponse, SessionPresence, SessionRecord,
     TakeUpControllerRequest,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionActivity {
-    Working,
-    Idle,
-    Blocked,
-    Error,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ReportSessionActivityRequest {

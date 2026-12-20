@@ -5,8 +5,8 @@ use crate::copies::{
     CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy,
 };
 use crate::flight_state::{
-    SessionState, assigned_line, end_terminal, flight_session_key, is_main, others_in_worktree,
-    session_row, session_state_of, tower_label,
+    SessionState, assigned_line, assigned_tickets, end_terminal, flight_session_key, is_main,
+    others_in_worktree, session_row, session_state_of, tower_label,
 };
 use crate::herdr::live_terminals;
 use crate::http::{ServerConfig, encode_segment};
@@ -14,9 +14,8 @@ use crate::launch::{
     LaunchContext, LaunchError, LaunchRestart, LaunchSpec, launch_flight, release_all_tickets,
 };
 use crate::ops::{TowerContext, flight_of};
-use crate::places::{OlderServer, resolve_place};
+use crate::places::resolve_place;
 use crate::run::CommandRunner;
-use crate::status::assigned_tickets;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::WorkingCopyRecord;
 use serde::de::IgnoredAny;
@@ -85,7 +84,7 @@ pub fn start(
     };
     let made_copy = if worktree.is_none() {
         let place_client = cfg.caller_client(env, &ctx.space)?;
-        let place = resolve_place(&place_client, &ctx.tower.place_key, OlderServer::Error)?;
+        let place = resolve_place(&place_client, &ctx.tower.place_key)?;
         Some(
             make_copy(
                 &copy_ctx,

@@ -1,13 +1,13 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, close_flight, delivery, flightplan, guards, messages,
+    AirportError, Clock, Env, board, check, close_flight, delivery, flightplan, guards, messages,
     new_flight, ops, page, park, places, scratchpad, sessions, start_flight, status, ticket_views,
     tower, upgrade, version,
 };
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | upgrade | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | check [--dry-run] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | upgrade | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -161,7 +161,7 @@ fn dispatch(
             }
             flightplan::run_flightplan_person(args, runner, env).map(|s| vec![s])
         }
-        op @ ("new" | "start" | "assign" | "send" | "close" | "status" | "sessions"
+        op @ ("new" | "start" | "assign" | "send" | "close" | "status" | "check" | "sessions"
         | "flightplan") => {
             // Accident guards, not barriers; run in this order before reading arguments or stdin,
             // so a flight's `assign` keeps "flights do not change the tower".
@@ -289,6 +289,7 @@ fn dispatch(
                     .map(|s| vec![s]),
                 "status" => status::run_status(args, env, install_dir, runner, clock, io.user_home)
                     .map(|s| vec![s]),
+                "check" => check::run_check(args, env, runner, clock).map(|s| vec![s]),
                 _ => Err(AirportError::new(format!("{op} is not implemented yet"))),
             }
         }

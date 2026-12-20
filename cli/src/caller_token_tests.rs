@@ -23,7 +23,6 @@ const S0: &str = r#"{"sessions":[]}"#;
 const TW0: &str = r#"{"towers":[]}"#;
 const PN: &str = r#"{"matched":null,"place":null}"#;
 const P0: &str = r#"{"places":[]}"#;
-const HL: &str = r#"{"commit":"abcdef123456"}"#;
 const OPEN: &str = "state=new&state=ready&state=claimed&state=blocked&state=done";
 const DELIV: &str = r#"{"delivery":{"id":1,"tower_id":"sp1","terminal_key":"t-1","kind":"direct","sender":"controller","nonce":"0123456789ab","payload":"hi","state":"delivered","ack_mode":"idle_started","expect_report":false,"created_at":1,"expires_at":5001},"outcome":"idle_started"}"#;
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -353,27 +352,29 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
         r#"{{"recorded":true,"sent_back":false,"ticket":{t},"delivery_id":1,"delivery_outcome":"idle_started"}}"#
     );
     let (pa, ph, tw1) = (plan(false), plan(true), format!(r#"{{"towers":[{tj}]}}"#));
-    let cl_q = format!("/api/v1/tickets?place={enc}&state=claimed&state=blocked");
     let rq = format!("/api/v1/places/resolve?folder={enc}");
+    let st_json = format!(
+        r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
+        pk = f.s("place_key"),
+        repo = f.s("repo"),
+    );
 
     let r_as = [&tj, &f1, &sw, TW0, &sw, &tv, &aj];
     let r_sn = [&tj, &f1, &s1, DELIV];
-    let r_st = [&tj, F0, T0, T0, HL, PN];
+    let r_st = [st_json.as_str()];
     let r_ss = [&tj, F0, &tw1, F0, S0];
     let r_fs = [tj.as_str(), &f1, &s1, &pa];
     let r_fc = [tj.as_str(), &f1, &s1, &ph, &ph, &pa, DELIV];
     let s_as = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/towers; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/tickets/99999; PUT /api/v1/tickets/99999/assignment?wait=true";
     let s_sn = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; POST /api/v1/deliveries?wait=true";
-    let s_st = format!(
-        "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET {cl_q}; GET {oq}; GET /api/v1/health NONE; GET {rq}"
-    );
+    let s_st = "GET /api/v1/towers/sp1/status";
     let s_ss = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2F";
     let s_fs = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/plans/by-session/omp-1";
     let s_fc = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/plans/by-session/omp-1; GET /api/v1/plans/by-session/omp-1; POST /api/v1/plans/1/act; POST /api/v1/deliveries?wait=true";
     let s_ps = format!("GET /api/v1/towers/sp1; GET {rq}");
     f.ok("ctrl", "assign owl-1 99999", &r_as, s_as);
     f.ok("ctrl", "send owl-1 hello", &r_sn, s_sn);
-    f.ok("ctrl", "status", &r_st, &s_st);
+    f.ok("ctrl", "status", &r_st, s_st);
     f.ok("ctrl", "sessions", &r_ss, s_ss);
     f.ok("ctrl", "flightplan show owl-1", &r_fs, s_fs);
     f.ok("ctrl", "flightplan continue owl-1 1 go", &r_fc, s_fc);
@@ -413,23 +414,26 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
     let (tj, repo, ah) = (f.tower(), f.p("repo"), f.p("ahome"));
     let f2 = f.flights(&[("owl-1", "t-pilot", &repo), ("owl-2", "t-2", &repo)]);
     let s2 = sess("sp1/owl-2@t-2", "t-2", None, "omp-2");
-    let (pa, ph, oq) = (plan(false), plan(true), f.open_q());
+    let (pa, ph) = (plan(false), plan(true));
+    let st_json = format!(
+        r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
+        pk = f.s("place_key"),
+        repo = f.s("repo"),
+    );
 
     let r_sc = [&tj, &f2, r#"201:{"id":1}"#];
     let r_so = [&tj, &f2, &s2, DELIV];
-    let r_st = [&tj, F0, T0, HL];
+    let r_st = [st_json.as_str()];
     let r_rs = [ph.as_str(), &ph, &pa];
     let r_sp = [ph.as_str(), &pa];
     let s_sc = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; POST /api/v1/towers/sp1/message-board/topics";
     let s_so = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-2%40t-2; POST /api/v1/deliveries?wait=true";
-    let s_st = format!(
-        "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET {oq}; GET /api/v1/health NONE"
-    );
+    let s_st = "GET /api/v1/towers/sp1/status";
     let s_rs = "GET /api/v1/plans/by-session/omp-1; GET /api/v1/plans/by-session/omp-1; POST /api/v1/plans/1/act HUMAN";
     let s_sp = "GET /api/v1/plans/by-session/omp-1; POST /api/v1/plans/1/act HUMAN";
     f.ok("pilot", "send controller hi", &r_sc, s_sc);
     f.ok("pilot", "send owl-2 hi", &r_so, s_so);
-    f.ok("pilot", "status", &r_st, &s_st);
+    f.ok("pilot", "status", &r_st, s_st);
     f.ok("pilot", "park", &[], "");
     f.ok("pilot", "flightplan resume omp-1 1 go", &r_rs, s_rs);
     f.ok("pilot", "flightplan stop omp-1 done", &r_sp, s_sp);
