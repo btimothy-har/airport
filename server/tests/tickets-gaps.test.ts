@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import { WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
 import { api, bearer, mintToken, mkTicket, postUpdate } from "./tickets-fixture.ts";
 
 type AssignResp = components["schemas"]["AssignTicketResponse"];
@@ -22,7 +23,6 @@ type TicketView = components["schemas"]["TicketView"];
 type TopicView = components["schemas"]["MessageBoardTopicView"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
-const WORKSPACE_GONE = "its tower's workspace is gone";
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 
@@ -343,13 +343,13 @@ describe("releasing, claiming, and closing", () => {
 		for (const rank of [1, 2, 3, 4]) await mustUpdate(w.url, w.ctrl1, rank, { state: "ready", text: "r", rank });
 		for (const id of [2, 3, 4]) await mustUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "c" });
 		const db = new Database(path.join(w.home, "airport.db"));
-		db.exec("UPDATE tickets SET rank = NULL WHERE id = 4");
+		db.exec("UPDATE tickets SET rank = 5 WHERE id = 1; UPDATE tickets SET rank = NULL WHERE id = 4;");
 		db.close(true);
 
 		expect((await mustUpdate(w.url, w.pilot1a, 2, { state: "ready", text: "keep middle" })).ticket.rank).toBe(2);
 		expect((await getTicket(w.url, w.ctrl1, 3)).body.ticket.state).toBe("claimed");
 		expect((await getTicket(w.url, w.ctrl1, 4)).body.ticket.state).toBe("claimed");
-		expect((await mustUpdate(w.url, w.pilot1a, 4, { state: "ready", text: "rankless" })).ticket.rank).toBe(3);
+		expect((await mustUpdate(w.url, w.pilot1a, 4, { state: "ready", text: "rankless" })).ticket.rank).toBe(6);
 
 		// Rankless release in a place with zero ready rows gets rank 1 despite ready rows in another place.
 		const solo = await mkTicket(w.url, w.humanToken, { place_key: "/work/solo", place_label: "Solo", title: "Solo" });
@@ -359,6 +359,49 @@ describe("releasing, claiming, and closing", () => {
 		db2.exec(`UPDATE tickets SET rank = NULL WHERE id = ${solo.id}`);
 		db2.close(true);
 		expect((await mustUpdate(w.url, w.humanToken, solo.id, { state: "ready", text: "first in place" })).ticket.rank).toBe(1);
+	});
+
+	test("rankless single release ranks within the exact folder, including case and underscores", async () => {
+		const { url, humanToken, home } = await startAt();
+		const targets = [];
+		const db = new Database(path.join(home, "airport.db"));
+		for (const [place_key, rank, expected] of [["/w/a_b", 2, 3], ["/w/A_B", 10, 11], ["/w/axb", 20, null]] as const) {
+			const ready = await mkTicket(url, humanToken, { place_key });
+			await mustUpdate(url, humanToken, ready.id, { state: "ready", text: "r" });
+			if (expected !== null) {
+				const held = await mkTicket(url, humanToken, { place_key });
+				await mustUpdate(url, humanToken, held.id, { state: "ready", rank: 2, text: "r" });
+				await mustUpdate(url, humanToken, held.id, { state: "claimed", text: "c" });
+				db.run("UPDATE tickets SET rank = NULL WHERE id = ?", [held.id]);
+				targets.push({ id: held.id, expected });
+			}
+			db.run("UPDATE tickets SET rank = ? WHERE id = ?", [rank, ready.id]);
+		}
+		db.close(true);
+		for (const { id, expected } of targets) {
+			expect((await mustUpdate(url, humanToken, id, { state: "ready", text: "release" })).ticket.rank).toBe(expected);
+		}
+	});
+
+	test("re-ranking leaves unchanged queue neighbors' updated_at alone, even on repeat", async () => {
+		const { url, ctrl1, home } = await setupWorld();
+		const [first, second, target] = await Promise.all([mkTicket(url, ctrl1), mkTicket(url, ctrl1), mkTicket(url, ctrl1)]);
+		for (const [i, t] of [first, second, target].entries()) await mustUpdate(url, ctrl1, t.id, { state: "ready", rank: i + 1, text: "r" });
+		const db = new Database(path.join(home, "airport.db"));
+		db.run("UPDATE tickets SET updated_at = id");
+		db.close(true);
+		const read = async (id: number) => (await getTicket(url, ctrl1, id)).body.ticket;
+		const rerank = { state: "ready", rank: 2, text: "rerank" };
+		const moved = await mustUpdate(url, ctrl1, target.id, rerank);
+		expect(moved.ticket.rank).toBe(2);
+		expect((await read(first.id)).updated_at).toBe(first.id);
+		const shifted = await read(second.id);
+		expect(shifted.rank).toBe(3);
+		expect(shifted.updated_at).toBeGreaterThan(second.id);
+		const repeated = await mustUpdate(url, ctrl1, target.id, rerank);
+		expect(repeated.ticket.updated_at).toBe(repeated.update.at);
+		expect((await read(first.id)).updated_at).toBe(first.id);
+		expect((await read(second.id)).updated_at).toBe(shifted.updated_at);
 	});
 
 	test("release-all ranks mixed ranked and rankless tickets per place across 9 and 10, preserves branch and pull, and is a no-op on repeat", async () => {
@@ -413,14 +456,51 @@ describe("releasing, claiming, and closing", () => {
 		expect(countUpdates()).toBe(before);
 	});
 
+	test("release-all treats the holder as literal, case-sensitive text", async () => {
+		const { url, humanToken } = await startAt();
+		await mkTower(url, humanToken, "t1", "/work/repo-t1");
+		await mkTower(url, humanToken, "T1", "/work/repo-t1");
+		const ids = [];
+		for (const [tower_id, flight_id] of [["t1", "fix_build"], ["t1", "fixXbuild"], ["T1", "FIX_BUILD"]]) {
+			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id, terminal_key: "p" });
+			const t = await mkTicket(url, humanToken);
+			await mustUpdate(url, humanToken, t.id, { state: "ready", text: "r" });
+			const claim = await mustUpdate(url, pilot, t.id, { state: "claimed", text: "c" });
+			expect(claim.ticket.holder).toBe(`${tower_id}/${flight_id}@p`);
+			ids.push(t.id);
+		}
+		const exact = await releaseAll(url, humanToken, { holder: "t1/fix_build@p", reason: "finished" });
+		expect(exact.status).toBe(200);
+		expect(exact.body.tickets.map(t => t.id)).toEqual(ids.slice(0, 1));
+		const wildcard = await releaseAll(url, humanToken, { holder: "t1/%", reason: "no such holder" });
+		expect(wildcard.status).toBe(200);
+		expect(wildcard.body.tickets).toEqual([]);
+	});
+
 	test("another terminal of the same flight can release a claimed ticket directly", async () => {
 		const w = await setupWorld();
 		const t = await mkTicket(w.url, w.ctrl1);
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
+		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term2", seen_holder: "t1/f1@term1" });
+		expect(assigned.body.ticket.assigned_to).toBe("term2");
 
 		const rel = await mustUpdate(w.url, w.pilot1a2, t.id, { state: "ready", text: "released from sibling terminal" });
-		expect(rel.ticket).toMatchObject({ state: "ready", holder: null });
+		expect(rel.ticket).toMatchObject({ state: "ready", holder: null, assigned_to: null });
+	});
+
+	test("a pilot from another flight in the same tower cannot report a held ticket done", async () => {
+		const w = await setupWorld();
+		const t = await mkTicket(w.url, w.ctrl1);
+		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
+		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
+		const before = (await getTicket(w.url, w.ctrl1, t.id)).body;
+
+		const refused = await postUpdate(w.url, w.pilot1b, t.id, { state: "done", text: "not mine" });
+		expect(refused.status).toBe(403);
+		const after = (await getTicket(w.url, w.ctrl1, t.id)).body;
+		expect(after.ticket).toMatchObject({ state: "claimed", holder: "t1/f1@term1" });
+		expect(after.updates).toEqual(before.updates);
 	});
 
 	test("closing preserves omitted branch, pull, and rank, leaves surviving ready ranks alone, rejects re-close, and returns 404 for unknown tickets", async () => {

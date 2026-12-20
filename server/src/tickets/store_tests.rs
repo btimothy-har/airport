@@ -1,6 +1,6 @@
 use crate::auth::TokenRole;
 use crate::contract::ServerEvent;
-use crate::store::{Store, StoreConfig, StoreError};
+use crate::store::{Store, StoreConfig, StoreError, internal};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, PostTicketUpdateRequest,
     PostTicketUpdateResponse, ReleaseAllTicketsRequest, Ticket, TicketMetadataUpdateRequest,
@@ -42,15 +42,14 @@ impl TestDb {
         let store = Store::open(&db_path, &home, StoreConfig::default()).expect("open test store");
         store
             .with_conn(|conn| {
-                conn.execute_batch("PRAGMA synchronous = OFF;")
-                    .map_err(|e| StoreError::Internal(e.to_string()))?;
+                conn.execute_batch("PRAGMA synchronous = OFF;").map_err(internal)?;
                 for (id, place) in [("t1", PLACE_A), ("t2", PLACE_B)] {
                     conn.execute(
                         "INSERT INTO towers (id, place_key, place_path, created_at)
                          VALUES (?1, ?2, ?2, 1000)",
                         params![id, place],
                     )
-                    .map_err(|e| StoreError::Internal(e.to_string()))?;
+                    .map_err(internal)?;
                 }
                 Ok(())
             })
@@ -95,10 +94,7 @@ impl TestDb {
 
     fn exec_sql(&self, sql: &str) {
         self.store
-            .with_conn(|conn| {
-                conn.execute_batch(sql)
-                    .map_err(|e| StoreError::Internal(e.to_string()))
-            })
+            .with_conn(|conn| conn.execute_batch(sql).map_err(internal))
             .expect("execute test sql");
     }
 
@@ -213,15 +209,13 @@ fn db_snapshot(store: &Store) -> DbSnapshot {
             QUERIES
                 .into_iter()
                 .map(|(name, sql)| {
-                    let mut stmt = conn
-                        .prepare(sql)
-                        .map_err(|e| StoreError::Internal(e.to_string()))?;
+                    let mut stmt = conn.prepare(sql).map_err(internal)?;
                     let cols = stmt.column_count();
                     let rows = stmt
                         .query_map([], |r| (0..cols).map(|i| r.get::<_, Value>(i)).collect())
-                        .map_err(|e| StoreError::Internal(e.to_string()))?
+                        .map_err(internal)?
                         .collect::<Result<Vec<Vec<Value>>, _>>()
-                        .map_err(|e| StoreError::Internal(e.to_string()))?;
+                        .map_err(internal)?;
                     Ok((name, rows))
                 })
                 .collect()
@@ -668,9 +662,6 @@ fn check_invariants(
 
     for item in &listed {
         let view = &views[&item.ticket.id];
-        assert_eq!(item.ticket.state, view.ticket.state, "{context}: state");
-        assert_eq!(item.ticket.holder, view.ticket.holder, "{context}: holder");
-        assert_eq!(item.ticket.parent, view.ticket.parent, "{context}: parent");
         assert_eq!(item.labels, view.labels, "{context}: labels");
         assert_eq!(item.ticket, view.ticket, "{context}: ticket");
 

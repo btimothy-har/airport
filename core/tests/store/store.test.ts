@@ -121,10 +121,10 @@ describe("helpers", () => {
 	});
 
 	test("repoPath expands home-relative paths and resolves other paths from the given folder", () => {
-		expect(repoPath("~", "/work/docs", "/home/agent")).toBe("/home/agent");
-		expect(repoPath("~/source", "/work/docs", "/home/agent")).toBe("/home/agent/source");
-		expect(repoPath("../source", "/work/docs", "/home/agent")).toBe("/work/source");
-		expect(repoPath("/source", "/work/docs", "/home/agent")).toBe("/source");
+		expect(repoPath("~", "/work/docs", "/work/home")).toBe("/work/home");
+		expect(repoPath("~/source", "/work/docs", "/work/home")).toBe("/work/home/source");
+		expect(repoPath("../source", "/work/docs", "/work/home")).toBe("/work/source");
+		expect(repoPath("/source", "/work/docs", "/work/home")).toBe("/source");
 	});
 
 	test("a folder key prefixes the folder's real path", () => {
