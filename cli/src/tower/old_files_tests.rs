@@ -1,47 +1,14 @@
 use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::old_files::sessions_on_old_files;
-use super::tower_store::TowerClient;
-use crate::SystemClock;
-use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
+use crate::test_support::FakeHttp;
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
 };
 use std::fs;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-#[derive(Clone)]
-struct FakeHttp(Arc<Mutex<Vec<RawResponse>>>);
-impl FakeHttp {
-    fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        let z = RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        };
-        TowerClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            home.into(),
-            z,
-        )
-    }
-}
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        _: &str,
-        _: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        Ok(self.0.lock().unwrap().remove(0))
-    }
-}
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 struct RecordingRunner<F> {
     calls: Mutex<Vec<Vec<String>>>,
@@ -197,13 +164,13 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             _ => fail("gone"),
         },
     };
-    let http = FakeHttp(Arc::new(Mutex::new(vec![
+    let http = FakeHttp::new(&[
         raw(200, &towers_j),
         raw(200, &flights1),
         raw(200, r#"{"flights":[]}"#),
         raw(200, r#"{"flights":[]}"#),
         raw(200, r#"{"flights":[]}"#),
-    ])));
+    ]);
     let named = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
     assert_eq!(
         named,

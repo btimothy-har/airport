@@ -1,21 +1,25 @@
 //! `airport new` command, matching `program/flights/new-flight.ts` and `program/cli/cli.ts`.
 
-use crate::auth::user_home;
+use crate::auth::{user_home_with_override, user_shell};
 use crate::copies::{
     CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy, real,
 };
+use crate::flight_state::{flight_session_prefix, tower_session_prefix};
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
-use crate::places::{folder_place_key, map_place_error, repo_path, server_plain_place_text};
+use crate::places::{
+    OlderServer, folder_place_key, repo_path, resolve_place, resolve_show_client,
+    server_plain_place_text,
+};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
 use crate::ticket_format::flight_of_session;
 use crate::tower::controller_command::repo_for;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
-    FlightEffort, FlightListResponse, FlightRecord, PlaceRef, PlaceSettings,
-    ResolvePlaceSettingsResponse, TicketListResponse, Tower, TowerListResponse,
+    FlightEffort, FlightListResponse, FlightRecord, PlaceRef, TicketListResponse, Tower,
+    TowerListResponse,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -152,26 +156,6 @@ fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     }
 }
 
-pub(crate) fn resolve_place(
-    cfg: &ServerConfig,
-    env: &dyn Env,
-    space: &str,
-    folder: &str,
-) -> Result<Option<PlaceSettings>, AirportError> {
-    let client = if env.get("AIRPORT_ROLE").as_deref() == Some("controller") {
-        cfg.controller_client(env, space)?
-    } else if cfg.resolve_host_token_file(env).is_some() {
-        cfg.admin_client(env)?
-    } else {
-        cfg.controller_client(env, space)?
-    };
-    let path = format!("/api/v1/places/resolve?folder={}", encode_segment(folder));
-    let res: ResolvePlaceSettingsResponse = client
-        .request_json("GET", &path, true)
-        .map_err(map_place_error)?;
-    Ok(res.place)
-}
-
 pub(crate) fn write_client(
     cfg: &ServerConfig,
     env: &dyn Env,
@@ -207,7 +191,7 @@ pub fn create(
             true,
         )
         .map_err(|e| AirportError::new(e.message))?;
-    let space_prefix = format!("{}/", ctx.space);
+    let space_prefix = tower_session_prefix(&ctx.space);
     let reserved: HashSet<String> = open
         .tickets
         .iter()
@@ -265,11 +249,7 @@ pub fn create(
     let id = match input.id {
         Some(id) => id,
         None => {
-            let list_client = if cfg.resolve_host_token_file(env).is_some() {
-                cfg.admin_client(env)?
-            } else {
-                cfg.caller_client(env, &ctx.space)?
-            };
+            let list_client = cfg.tower_list_client(env, Some(&ctx.space))?;
             let towers: TowerListResponse = list_client
                 .request_json("GET", "/api/v1/towers", true)
                 .map_err(|e| AirportError::new(e.message))?;
@@ -294,10 +274,7 @@ pub fn create(
         }
     };
 
-    let uhome = match uhome_opt {
-        Some(p) => p.to_path_buf(),
-        None => user_home(env)?,
-    };
+    let uhome = user_home_with_override(env, uhome_opt)?;
     let tlabel = crate::flight_state::tower_label(&ctx.tower)
         .unwrap_or(&ctx.tower.place_path)
         .to_string();
@@ -369,11 +346,9 @@ pub fn create(
         )));
     }
 
-    let place_settings = resolve_place(cfg, env, &ctx.space, &ctx.tower.place_key)?;
-    let shell = env
-        .get("SHELL")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/zsh".into());
+    let place_client = resolve_show_client(cfg, env, Some(&ctx.space))?;
+    let place_settings = resolve_place(&place_client, &ctx.tower.place_key, OlderServer::Error)?;
+    let shell = user_shell(env);
     let uuid = RandomUuid;
     let copy_ctx = CopyContext {
         runner,
@@ -399,7 +374,7 @@ pub fn create(
     )
     .map_err(|e| could_not_make(&id, e))?;
 
-    let prefix = format!("{}/{id}@", ctx.space);
+    let prefix = flight_session_prefix(&ctx.space, &id);
     writer
         .request_json::<IgnoredAny>(
             "DELETE",

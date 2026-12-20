@@ -1,20 +1,21 @@
 //! `airport start <flight>` command, matching `program/flights/start-flight.ts`.
 
-use crate::auth::user_home;
+use crate::auth::{user_home_with_override, user_shell};
 use crate::copies::{
     CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy,
 };
 use crate::flight_state::{
-    SessionState, assigned_line, end_terminal, is_main, others_in_worktree, session_row,
-    session_state_of, tower_label,
+    SessionState, assigned_line, end_terminal, flight_session_key, is_main, others_in_worktree,
+    session_row, session_state_of, tower_label,
 };
 use crate::herdr::live_terminals;
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{
     LaunchContext, LaunchError, LaunchRestart, LaunchSpec, launch_flight, release_all_tickets,
 };
-use crate::new_flight::{resolve_place, write_client};
+use crate::new_flight::write_client;
 use crate::ops::{TowerContext, flight_of};
+use crate::places::{OlderServer, resolve_place, resolve_show_client};
 use crate::run::CommandRunner;
 use crate::status::assigned_tickets;
 use crate::{AirportError, Clock, Env};
@@ -36,7 +37,7 @@ pub fn start(
     let flight = flight_of(&ctx.flights, id)?;
     let live = live_terminals(runner)?;
     let state = session_state_of(&flight.terminal, flight.launched, &live, clock);
-    let session = format!("{}/{id}@{}", ctx.space, flight.terminal);
+    let session = flight_session_key(&ctx.space, id, &flight.terminal);
     let row = session_row(&ctx.caller, &ctx.space, &session)?;
     let unplaced = state == SessionState::Live
         && row
@@ -59,11 +60,7 @@ pub fn start(
     let worktree = probe.exists().then(|| PathBuf::from(&flight.copy.path));
 
     if let Some(wt) = worktree.as_deref() {
-        let list_client = if cfg.resolve_host_token_file(env).is_some() {
-            cfg.admin_client(env)?
-        } else {
-            cfg.caller_client(env, &ctx.space)?
-        };
+        let list_client = cfg.tower_list_client(env, Some(&ctx.space))?;
         let others = others_in_worktree(runner, &list_client, &ctx.tower, flight, wt, Some(&live))?;
         if !others.is_empty() {
             return Err(AirportError::new(format!(
@@ -74,27 +71,22 @@ pub fn start(
         }
     }
 
-    let uhome = match override_user_home {
-        Some(p) => p.to_path_buf(),
-        None => user_home(env)?,
-    };
+    let uhome = user_home_with_override(env, override_user_home)?;
     let copy_ctx = CopyContext {
         runner,
         env,
         clock,
         uuid: &RandomUuid,
         user_home: uhome.clone(),
-        shell: env
-            .get("SHELL")
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "/bin/zsh".into()),
+        shell: user_shell(env),
     };
     let copy_repo = Repo {
         main: PathBuf::from(&flight.repo.main),
         label: flight.repo.label.clone(),
     };
     let made_copy = if worktree.is_none() {
-        let place = resolve_place(cfg, env, &ctx.space, &ctx.tower.place_key)?;
+        let place_client = resolve_show_client(cfg, env, Some(&ctx.space))?;
+        let place = resolve_place(&place_client, &ctx.tower.place_key, OlderServer::Error)?;
         Some(
             make_copy(
                 &copy_ctx,

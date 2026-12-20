@@ -7,10 +7,12 @@ use crate::delivery::{
     is_delivered, run_wait_interruptible, throw_for_stopped_delivery, throw_for_wait_outcome,
 };
 use crate::flight_state::{
-    SESSION_ENDED, STARTING_MS, SessionState, is_main, others_in_worktree, session_state_of,
+    SESSION_ENDED, STARTING_MS, SessionState, flight_session_key, flight_session_prefix, is_main,
+    others_in_worktree, session_state_of, tower_session_prefix,
 };
 use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{ServerConfig, encode_segment};
+use crate::launch::release_all_tickets;
 use crate::ops::{TowerContext, flight_of};
 use crate::run::CommandRunner;
 use crate::text::{CONTROLLER_SENDER, check_text, trim_js, unfit_sender};
@@ -18,8 +20,8 @@ use crate::ticket_format::{flight_of_session, parse_ticket_id, terminal_of_sessi
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     AssignTicketRequest, AssignTicketResponse, CreateDeliveryRequest, CreateDeliveryResponse,
-    CreateMessageBoardTopicRequest, DeliveryKind, FlightRecord, ReleaseAllTicketsRequest,
-    ReleaseAllTicketsResponse, SessionListResponse, TicketState, TicketView,
+    CreateMessageBoardTopicRequest, DeliveryKind, FlightRecord, SessionListResponse, TicketState,
+    TicketView,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -70,7 +72,7 @@ pub(crate) fn live_flight<'a>(
     let flight = flight_of(&ctx.flights, id)?;
     let live = live_terminals(rt.runner)?;
     let from_flight = is_flight_env(rt.env);
-    let key = format!("{}/{}@{}", ctx.space, flight.id, flight.terminal);
+    let key = flight_session_key(&ctx.space, &flight.id, &flight.terminal);
     match session_state_of(&flight.terminal, flight.launched, &live, rt.clock) {
         SessionState::Ended => {
             if from_flight {
@@ -78,17 +80,7 @@ pub(crate) fn live_flight<'a>(
                     "flight {id}'s session has ended: send it to the controller instead"
                 )));
             }
-            let ctrl = cfg.controller_client(rt.env, &ctx.space)?;
-            let req = ReleaseAllTicketsRequest {
-                holder: key,
-                reason: SESSION_ENDED.to_string(),
-            };
-            ctrl.post_json::<_, ReleaseAllTicketsResponse>(
-                "/api/v1/tickets/release-all",
-                &req,
-                true,
-            )
-            .map_err(|e| AirportError::new(e.message))?;
+            release_all_tickets(cfg, rt.env, &ctx.space, &key, SESSION_ENDED)?;
             return Err(AirportError::new(format!(
                 "flight {id}'s session has ended: start it again, on the user's yes"
             )));
@@ -122,11 +114,7 @@ pub(crate) fn live_flight<'a>(
         .filter(|w| !w.is_empty())
         && !is_main(flight, Path::new(&wt))
     {
-        let list_client = if cfg.resolve_host_token_file(rt.env).is_some() {
-            cfg.admin_client(rt.env)?
-        } else {
-            cfg.caller_client(rt.env, &ctx.space)?
-        };
+        let list_client = cfg.tower_list_client(rt.env, Some(&ctx.space))?;
         let others = others_in_worktree(
             rt.runner,
             &list_client,
@@ -312,9 +300,9 @@ pub fn check_ticket_holder(
     let Some(by) = holder.filter(|_| state != TicketState::Done) else {
         return Ok(());
     };
-    let name = format!("{}/{}@{}", ctx.space, flight.id, flight.terminal);
-    let own_space = format!("{}/", ctx.space);
-    let own_flight = format!("{}/{}@", ctx.space, flight.id);
+    let name = flight_session_key(&ctx.space, &flight.id, &flight.terminal);
+    let own_space = tower_session_prefix(&ctx.space);
+    let own_flight = flight_session_prefix(&ctx.space, &flight.id);
     let owner_of = |session: &str| -> Option<&FlightRecord> {
         if session.starts_with(&own_space) {
             ctx.flights
@@ -328,7 +316,7 @@ pub fn check_ticket_holder(
         .and_then(|t| live.get(t))
         .is_some_and(|info| info.state == "live");
     let ended_holder = owner_of(by).is_some_and(|owner| {
-        format!("{}/{}@{}", ctx.space, owner.id, owner.terminal) == by
+        flight_session_key(&ctx.space, &owner.id, &owner.terminal) == by
             && session_state_of(&owner.terminal, owner.launched, live, clock) == SessionState::Ended
     });
     let flight_ids: Vec<&str> = ctx.flights.iter().map(|f| f.id.as_str()).collect();
@@ -377,10 +365,10 @@ fn rival_warning_suffix(
         .flights
         .iter()
         .find(|f| f.terminal == assigned)
-        .map(|f| format!("{}/{}@{}", ctx.space, f.id, f.terminal))
+        .map(|f| flight_session_key(&ctx.space, &f.id, &f.terminal))
         .unwrap_or_else(|| assigned.to_string());
-    let own_space = format!("{}/", ctx.space);
-    let own_flight = format!("{}/{}@", ctx.space, flight.id);
+    let own_space = tower_session_prefix(&ctx.space);
+    let own_flight = flight_session_prefix(&ctx.space, &flight.id);
     if handed_to.starts_with(&own_flight) || !handed_to.starts_with(&own_space) {
         return String::new();
     }
@@ -390,7 +378,7 @@ fn rival_warning_suffix(
         .find(|other| other.id == flight_of_session(&handed_to));
     match rival {
         Some(r)
-            if format!("{}/{}@{}", ctx.space, r.id, r.terminal) == handed_to
+            if flight_session_key(&ctx.space, &r.id, &r.terminal) == handed_to
                 && session_state_of(&r.terminal, r.launched, live, clock)
                     != SessionState::Ended =>
         {
@@ -452,7 +440,7 @@ pub fn run_assign(
     if rt.stop.load(Ordering::SeqCst) {
         return Err(AirportError::new(STOPPED_SEND));
     }
-    let name = format!("{}/{}@{}", ctx.space, flight.id, flight.terminal);
+    let name = flight_session_key(&ctx.space, &flight.id, &flight.terminal);
     let sessions_path = format!(
         "/api/v1/towers/{}/sessions?prefix={}",
         encode_segment(&ctx.space),
