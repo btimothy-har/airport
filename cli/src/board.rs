@@ -4,10 +4,10 @@
 
 use crate::flight_state::tower_label;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
-use crate::text::scrub;
+use crate::text::{scrub, trim_js};
 use crate::ticket_format::{
-    Badge, Chip, LatestItem, SHOWN, ago, chips_of, holder_text, https_url, js_trim, latest_of,
-    log_line, option_of, pull_text, state_badge, waits_for_text, who,
+    Badge, Chip, LatestItem, SHOWN, ago, chips_of, holder_text, https_url, latest_of, log_line,
+    option_of, pull_text, state_badge, waits_for_text, who,
 };
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::{
@@ -295,12 +295,12 @@ pub fn format_board(
     let label = query
         .label
         .as_deref()
-        .map(|s| js_trim(s).to_lowercase())
+        .map(|s| trim_js(s).to_lowercase())
         .filter(|s| !s.is_empty());
     let needle = query
         .find
         .as_deref()
-        .map(js_trim)
+        .map(trim_js)
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
 

@@ -4,11 +4,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { controllerArgv } from "../../../program/tower/controller-command.ts";
 import { paths } from "../../../core/store/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { partsOf, standInProvider } from "../../../testing/provider.ts";
-import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, removeScratch } from "../../../testing/extension-rig.ts";
+import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
 gitSandbox();
@@ -26,7 +25,7 @@ describe("the controller's start script", () => {
 		const start = (): { model: string; trace: string } => {
 			fs.rmSync(out, { force: true });
 			// `sh -x` traces each command the script runs on stderr: that shows whether it named the role.
-			const proc = Bun.spawnSync(["sh", "-x", path.join(SOURCE_DIR, "..", "..", "program", "tower", "controller.sh"), "-p", "--no-session", "--no-title", "-e", capture, "hi"], { cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: agent, CAPTURE_OUT: out } });
+			const proc = Bun.spawnSync(["sh", "-x", path.join(SOURCE_DIR, "..", "controller", "controller.sh"), "-p", "--no-session", "--no-title", "-e", capture, "hi"], { cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: agent, CAPTURE_OUT: out } });
 			if (proc.exitCode !== 0) throw new Error(`controller.sh exited ${proc.exitCode}: ${proc.stderr.toString()}`);
 			const payload: Payload = JSON.parse(fs.readFileSync(out, "utf8"));
 			return { model: payload.model, trace: proc.stderr.toString() };
@@ -50,7 +49,7 @@ describe("the controller's start script", () => {
 		const out = path.join(dir, "mark.json");
 		fs.mkdirSync(agent);
 		fs.writeFileSync(dump, `import * as fs from "node:fs";\nexport default (pi) => pi.on("session_start", () => fs.writeFileSync(process.env.DUMP_OUT, JSON.stringify({ pid: process.pid, mark: process.env.AIRPORT_PID })));\n`);
-		Bun.spawnSync(["sh", path.join(SOURCE_DIR, "..", "..", "program", "tower", "controller.sh"), "-p", "--no-session", "--no-title", "-e", dump, "hi"], { cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: agent, DUMP_OUT: out } });
+		Bun.spawnSync(["sh", path.join(SOURCE_DIR, "..", "controller", "controller.sh"), "-p", "--no-session", "--no-title", "-e", dump, "hi"], { cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: agent, DUMP_OUT: out } });
 		const started: { pid: number; mark: string } = JSON.parse(fs.readFileSync(out, "utf8"));
 		expect(started.mark).toBe(String(started.pid));
 	}, 120_000);

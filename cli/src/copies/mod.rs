@@ -27,6 +27,19 @@ pub struct WorkingCopy {
     pub subfolder: Option<String>,
 }
 
+impl From<&WorkingCopy> for airport_protocol::WorkingCopyRecord {
+    fn from(copy: &WorkingCopy) -> Self {
+        Self {
+            kind: copy.kind,
+            path: copy.path.to_string_lossy().into_owned(),
+            branch: copy.branch.clone(),
+            base: copy.base.clone(),
+            subfolder: copy.subfolder.clone(),
+            custom: None,
+        }
+    }
+}
+
 pub trait UuidGen: Send + Sync {
     fn next_uuid_v4(&self) -> String;
 }

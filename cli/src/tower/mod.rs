@@ -14,6 +14,8 @@ pub mod types;
 #[cfg(test)]
 mod controller_command_tests;
 #[cfg(test)]
+mod earlier_flights_guards_tests;
+#[cfg(test)]
 mod earlier_flights_tests;
 #[cfg(test)]
 mod folder_claim_tests;
@@ -27,6 +29,8 @@ mod open_tests;
 mod take_up_tests;
 #[cfg(test)]
 mod tower_tab_rollback_tests;
+#[cfg(test)]
+mod tower_tab_safety_tests;
 #[cfg(test)]
 mod tower_tab_tests;
 

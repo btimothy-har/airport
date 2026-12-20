@@ -3,7 +3,7 @@
  * check against the installed omp: a headless run loading this package via
  * `--plugin-dir` must list the skill. The capture extension exits before the
  * first provider request, so no model runs. The command is run by omp from the
- * agent folder an install lays it into: `program/tests/install/extras-omp.test.ts`.
+ * agent folder an install lays it into: `extras/tests/extras-omp.test.ts`.
  */
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
