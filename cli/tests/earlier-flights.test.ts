@@ -97,7 +97,7 @@ async function seedEarlierTower(
 }
 
 describeCli("airport earlier-flights sweep CLI specs", target => {
-	test("flight status and unreadable hc ls leave gone earlier tower untouched; controller status and open tower close gone flights and spare listed ones", async () => {
+	test("flight and controller status leave gone earlier tower untouched; open tower closes gone flights and spares listed ones", async () => {
 		const f = await createCliFixture({ server: true });
 		const runTarget = withTempInstall(target);
 		const api = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
@@ -156,10 +156,19 @@ describeCli("airport earlier-flights sweep CLI specs", target => {
 		expect((await api.tickets.get(old.ticketId)).ticket.state).toBe("claimed");
 		expect(fs.readFileSync(old.marker, "utf8")).toBe("1000");
 
-		// 2a. Controller `status` closes `sp-old`'s flight (ticket back to ready with workspace-gone text,
-		// flight removed, marker cleared) and spares still-listed `sp-still`'s flight (clearing its stale marker).
+		// 2a. Controller `status` is strictly read-only and leaves `sp-old` and `sp-still` untouched.
 		const ctrlStatus = await f.run(runTarget, ["status"], { env: ctrlEnv });
 		expect(ctrlStatus.code).toBe(0);
+		expect((await api.agents.listFlights("sp-old")).map(fl => fl.id)).toEqual(["f-gone"]);
+		expect((await api.tickets.get(old.ticketId)).ticket.state).toBe("claimed");
+		expect(fs.readFileSync(old.marker, "utf8")).toBe("1000");
+		expect((await api.agents.listFlights("sp-still")).map(fl => fl.id)).toEqual(["f-keep"]);
+		expect(fs.existsSync(still.marker)).toBe(true);
+
+		// 2b. `open tower` runs the sweep outside the lock, closes gone `sp-old`, and spares listed `sp-still`.
+		expect(newTower.controller).toBeDefined();
+		const openRes = await f.run(runTarget, ["open", "tower"]);
+		expect(openRes.code).toBe(0);
 		expect(await api.agents.listFlights("sp-old")).toEqual([]);
 		const oldTicket = await api.tickets.get(old.ticketId);
 		expect(oldTicket.ticket.state).toBe("ready");
@@ -167,16 +176,5 @@ describeCli("airport earlier-flights sweep CLI specs", target => {
 		expect(fs.existsSync(old.marker)).toBe(false);
 		expect((await api.agents.listFlights("sp-still")).map(fl => fl.id)).toEqual(["f-keep"]);
 		expect(fs.existsSync(still.marker)).toBe(false);
-
-		// 2b. `open tower` also runs the sweep outside the lock and closes a gone earlier tower's flight.
-		expect(newTower.controller).toBeDefined();
-		const old2 = await seedEarlierTower(f, "sp-old2", "f-gone2", "tf-gone2");
-		const openRes = await f.run(runTarget, ["open", "tower"]);
-		expect(openRes.code).toBe(0);
-		expect(await api.agents.listFlights("sp-old2")).toEqual([]);
-		const old2Ticket = await api.tickets.get(old2.ticketId);
-		expect(old2Ticket.ticket.state).toBe("ready");
-		expect(old2Ticket.updates.some(e => e.text?.includes("its tower's workspace is gone"))).toBe(true);
-		expect(fs.existsSync(old2.marker)).toBe(false);
 	}, 20_000);
 });

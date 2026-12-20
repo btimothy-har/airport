@@ -9,8 +9,7 @@ use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
 use crate::places::{
-    OlderServer, folder_place_key, repo_path, resolve_place, resolve_show_client,
-    server_plain_place_text,
+    folder_place_key, repo_path, resolve_place, resolve_show_client, server_plain_place_text,
 };
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
@@ -347,7 +346,7 @@ pub fn create(
     }
 
     let place_client = resolve_show_client(cfg, env, Some(&ctx.space))?;
-    let place_settings = resolve_place(&place_client, &ctx.tower.place_key, OlderServer::Error)?;
+    let place_settings = resolve_place(&place_client, &ctx.tower.place_key)?;
     let shell = user_shell(env);
     let uuid = RandomUuid;
     let copy_ctx = CopyContext {
