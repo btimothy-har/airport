@@ -1,6 +1,6 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::launch::tests::{FakeClock, spawn_http};
+use crate::launch::tests::{FakeClock, spawn_http, spawn_http_with_body};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
 use std::fs;
@@ -225,7 +225,10 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
     ]);
     let cfg_reused = ServerConfig::require_from_env(&env_reused).unwrap();
     for get_body in [
-        r#"{"labels":{"flight":"hawk-99"},"argv":["sp1","x"]}"#.to_string(),
+        format!(
+            r#"{{"labels":{{"flight":"hawk-99"}},"argv":["sp1","{}"]}}"#,
+            ahome.display()
+        ),
         format!(
             r#"{{"labels":{{"flight":"kestrel-10"}},"argv":["other-space","{}"]}}"#,
             ahome.display()
@@ -286,54 +289,19 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         "{WORKSPACE_GONE}: flight kestrel-10 was closed; its working copy stays at {}",
         flight.copy.path
     );
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let u_ok = format!("http://{}", listener.local_addr().unwrap());
-    let b_ok = std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader, Read, Write};
-        let mut seen = Vec::new();
-        for _ in 0..7 {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            let (mut first, mut len) = (String::new(), 0usize);
-            r.read_line(&mut first).unwrap();
-            loop {
-                let mut line = String::new();
-                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
-                }
-                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0);
-                }
-            }
-            let mut req_body = vec![0u8; len];
-            if len > 0 {
-                r.read_exact(&mut req_body).unwrap();
-            }
-            let mut it = first.split_whitespace();
-            let (m, p) = (
-                it.next().unwrap_or("").to_string(),
-                it.next().unwrap_or("").to_string(),
-            );
-            if m == "POST" && p == "/api/v1/tickets/release-all" {
-                let v: serde_json::Value = serde_json::from_slice(&req_body).unwrap();
-                assert_eq!(v["reason"], expected_reason);
-            }
-            let body = match (m.as_str(), p.as_str()) {
-                ("DELETE", "/api/v1/tokens/tok-gone") => String::new(),
-                ("POST", "/api/v1/tickets/release-all") => r#"{"tickets":[]}"#.into(),
-                ("DELETE", p) if p.contains("/flights/kestrel-10?expected_terminal=t-1") => {
-                    String::new()
-                }
-                other => panic!("unexpected {other:?}"),
-            };
-            seen.push((m, p));
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(resp.as_bytes());
+    let (u_ok, b_ok) = spawn_http_with_body(7, move |m, p, req_body| {
+        if m == "POST" && p == "/api/v1/tickets/release-all" {
+            let v: serde_json::Value = serde_json::from_slice(req_body).unwrap();
+            assert_eq!(v["reason"], expected_reason);
         }
-        seen
+        match (m, p) {
+            ("DELETE", "/api/v1/tokens/tok-gone") => (200, String::new()),
+            ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+            ("DELETE", p) if p.contains("/flights/kestrel-10?expected_terminal=t-1") => {
+                (200, String::new())
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     });
     let env_ok = env_of(&[
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
