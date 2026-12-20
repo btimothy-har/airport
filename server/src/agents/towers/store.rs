@@ -681,22 +681,31 @@ pub fn mark_inbox_read(
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
         require_tower(&tx, tower_id)?;
-        let seed_cursor = match req.cursor {
-            Some(c) => c,
-            None => newest_update_id(&tx)?,
-        };
+        let newest_update = newest_update_id(&tx)?;
+        let clamped_cursor = req.cursor.map(|c| c.min(newest_update));
+        let newest_post: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(p.id), 0)
+                 FROM message_board_posts p
+                 JOIN message_board_topics t ON t.id = p.topic_id
+                 WHERE t.tower_id = ?1",
+                params![tower_id],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        let clamped_post_cursor = req.post_cursor.map(|pc| pc.min(newest_post));
         tx.execute(
             "INSERT INTO controller_state (tower_id, log_cursor, post_cursor) VALUES (?1, ?2, ?3)
              ON CONFLICT (tower_id) DO UPDATE SET
                  log_cursor = CASE
-                     WHEN ?4 IS NULL THEN COALESCE(log_cursor, excluded.log_cursor)
+                     WHEN excluded.log_cursor IS NULL THEN log_cursor
                      ELSE MAX(COALESCE(log_cursor, 0), excluded.log_cursor)
                  END,
                  post_cursor = CASE
                      WHEN excluded.post_cursor IS NULL THEN post_cursor
                      ELSE MAX(COALESCE(post_cursor, 0), excluded.post_cursor)
                  END",
-            params![tower_id, seed_cursor, req.post_cursor, req.cursor],
+            params![tower_id, clamped_cursor, clamped_post_cursor],
         )
         .map_err(internal)?;
         for entry in &req.conditions {

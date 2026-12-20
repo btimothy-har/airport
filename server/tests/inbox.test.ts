@@ -321,7 +321,7 @@ describe("controller inbox read and mark", () => {
 		expect(inbox.status).toBe(200);
 		expect(inbox.body.conditions).toEqual([]);
 
-		// Marking out_of_contact via /inbox/read must not break legacy /controller/news or GET /controller.
+		// Marking out_of_contact via /inbox/read must not break existing /controller/news or GET /controller.
 		const markOoc = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
@@ -470,5 +470,72 @@ describe("controller inbox read and mark", () => {
 		});
 		expect(reg2.status).toBe(201);
 		expect((await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+	});
+
+	test("marking only post_cursor without cursor leaves unread ticket updates unread", async () => {
+		const home = mkHome("airport-inbox-nolog-");
+		const { url, humanToken } = await startServer(home);
+		await createTower(url, humanToken, "t1", "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
+
+		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "keep unread", body: "b" }),
+		});
+		expect(tkt.status).toBe(201);
+		await req(`${url}/api/v1/towers/t1/message-board/topics`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ title: "msg", text: "mark me only" }),
+		});
+
+		const before = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+		expect(before.body.counts).toEqual({ total: 2, updates: 1, messages: 1, conditions: 0 });
+
+		// Mark only post_cursor (omit cursor) -> ticket update must stay unread.
+		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+			method: "POST",
+			body: JSON.stringify({ post_cursor: before.body.post_cursor }),
+		});
+		expect(marked.status).toBe(200);
+		expect(marked.body).toEqual({ total: 1, updates: 1, messages: 0, conditions: 0 });
+
+		const after = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+		expect(after.body.updates).toHaveLength(1);
+		expect(after.body.updates[0].ticket_id).toBe(tkt.body.id);
+		expect(after.body.messages).toEqual([]);
+	});
+
+	test("cursors beyond the newest existing id are clamped so later updates and messages stay unread", async () => {
+		const home = mkHome("airport-inbox-clamp-");
+		const { url, humanToken } = await startServer(home);
+		await createTower(url, humanToken, "t1", "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
+
+		// Mark read with huge future cursors.
+		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+			method: "POST",
+			body: JSON.stringify({ cursor: 999999, post_cursor: 999999 }),
+		});
+		expect(marked.status).toBe(200);
+		expect(marked.body).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });
+
+		// Subsequent ticket update and pilot message must still appear as unread.
+		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "after clamp", body: "b" }),
+		});
+		expect(tkt.status).toBe(201);
+		await req(`${url}/api/v1/towers/t1/message-board/topics`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ title: "after clamp", text: "still unread" }),
+		});
+
+		const after = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+		expect(after.status).toBe(200);
+		expect(after.body.counts).toEqual({ total: 2, updates: 1, messages: 1, conditions: 0 });
+		expect(after.body.updates[0].ticket_id).toBe(tkt.body.id);
+		expect(after.body.messages[0].text).toBe("still unread");
 	});
 });
