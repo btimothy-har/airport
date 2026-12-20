@@ -1,14 +1,17 @@
-//! `airport open` (boards and choosers), matching `program/tower/open.ts`.
+//! `airport open` (boards and choosers) and `airport choose`, matching `program/tower/open.ts`.
 
 use crate::auth::user_home;
 use crate::herdr::{app_json, hc_json};
-use crate::run::CommandRunner;
+use crate::run::{CommandRunner, exit_code};
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
+use crate::tower::folder_claim::{FolderClaimError, FolderClaimErrorKind};
 use crate::{AirportError, Clock, Env};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
 const TICKETS_TAB: &str = "Tickets";
 const TICKETS_MOD: &str = "airport-tickets";
@@ -27,6 +30,39 @@ pub struct OpenContext<'a> {
 /// Named seam for `airport open tower`, filled in by the `open tower` piece.
 pub fn open_tower_seam() -> Result<Option<String>, AirportError> {
     Err(AirportError::new("open tower is not implemented yet"))
+}
+
+pub type InteractiveFn<'a> =
+    &'a dyn Fn(&str, &[String], &Path, &[(String, String)]) -> Result<i32, AirportError>;
+pub type GiveTowerFn<'a> = &'a dyn Fn(
+    &str,
+    &mut dyn FnMut() -> Result<String, AirportError>,
+) -> Result<Option<String>, FolderClaimError>;
+
+/// Named seam for `choose`'s `giveTower` hand-off, filled in by the `open tower` piece.
+pub fn unimplemented_give_tower(
+    _folder: &str,
+    _make_space: &mut dyn FnMut() -> Result<String, AirportError>,
+) -> Result<Option<String>, FolderClaimError> {
+    Err(FolderClaimError::other("open tower is not implemented yet"))
+}
+
+fn system_interactive(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+) -> Result<i32, AirportError> {
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    match cmd.status() {
+        Ok(status) => Ok(exit_code(status)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(127),
+        Err(e) => Err(AirportError::new(e.to_string())),
+    }
 }
 
 fn has_overlay(runner: &dyn CommandRunner, name: &str) -> Result<bool, AirportError> {
@@ -201,4 +237,131 @@ pub fn run_open(
     Ok(open(&ctx, args.first().map(String::as_str))?
         .into_iter()
         .collect())
+}
+
+struct TempDirGuard(PathBuf);
+impl TempDirGuard {
+    fn new() -> Result<Self, AirportError> {
+        let ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for salt in 0..100u32 {
+            let dir = std::env::temp_dir()
+                .join(format!("airport-choose-{}-{ns}-{salt}", std::process::id()));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(AirportError::new(e.to_string())),
+            }
+        }
+        Err(AirportError::new(
+            "could not create temporary chooser folder",
+        ))
+    }
+}
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct ChooseContext<'a> {
+    pub runner: &'a dyn CommandRunner,
+    pub env: &'a dyn Env,
+    pub user_home: &'a Path,
+    pub cwd: &'a Path,
+}
+
+pub fn choose(
+    ctx: &ChooseContext<'_>,
+    name: Option<&str>,
+    interactive: InteractiveFn<'_>,
+    give_tower: GiveTowerFn<'_>,
+    load_controller: &dyn Fn(&str) -> bool,
+) -> Result<Option<String>, AirportError> {
+    let Some(chooser) = ChooserKind::parse(name) else {
+        return Err(AirportError::new("choose needs a chooser: yazi or lazygit"));
+    };
+    let folder = {
+        let dir = TempDirGuard::new()?;
+        let start = chooser.start(&dir.0, ctx.env, ctx.user_home)?;
+        let code = interactive(&start.program, &start.args, ctx.cwd, &start.env)?;
+        if code != 0 {
+            return Err(AirportError::new(if code == 127 {
+                format!("{} is not on PATH", chooser.name())
+            } else {
+                format!("{} exited {code}", chooser.name())
+            }));
+        }
+        chooser.chosen(&dir.0, ctx.cwd, ctx.runner)
+    };
+    if folder.is_empty() {
+        return Ok(None);
+    }
+    let mut made: Option<String> = None;
+    let mut make_space = || -> Result<String, AirportError> {
+        let payload = serde_json::json!({ "folder": folder }).to_string();
+        let res: Value = app_json(ctx.runner, &["do", "space.new", &payload])?;
+        let id = res["space"].as_str().unwrap_or_default().to_string();
+        made = Some(id.clone());
+        Ok(id)
+    };
+    match give_tower(&folder, &mut make_space) {
+        Ok(said) => Ok(said),
+        Err(e) => {
+            if let Some(space_id) = made
+                && !matches!(
+                    e.kind,
+                    FolderClaimErrorKind::FolderClaimed | FolderClaimErrorKind::ServerOlder
+                )
+            {
+                let layout = if load_controller(&space_id) {
+                    "made with an incomplete tower layout"
+                } else {
+                    "made without its tower"
+                };
+                return Err(AirportError::new(format!(
+                    "{}; the workspace {space_id} was {layout}: run airport open tower in it",
+                    e.message
+                )));
+            }
+            Err(e.into())
+        }
+    }
+}
+
+pub fn run_choose(
+    args: &[String],
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<Vec<String>, AirportError> {
+    let uhome = resolve_home(env, home)?;
+    let current = match cwd {
+        Some(p) => p.to_path_buf(),
+        None => std::env::current_dir().map_err(|e| AirportError::new(e.to_string()))?,
+    };
+    let ctx = ChooseContext {
+        runner,
+        env,
+        user_home: &uhome,
+        cwd: &current,
+    };
+    Ok(choose(
+        &ctx,
+        args.first().map(String::as_str),
+        &system_interactive,
+        &unimplemented_give_tower,
+        &|_| false,
+    )?
+    .into_iter()
+    .collect())
 }

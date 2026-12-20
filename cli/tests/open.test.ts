@@ -173,4 +173,112 @@ describeCli("airport open and choose CLI specs", target => {
 			"--name", "ctrl-r-picks-repo_q-opens-it", "--cwd", path.join(path.dirname(f.repo), "home"),
 		]);
 	});
+
+	test("choose validates choosers, handles exit codes with key prompt, patches yazi keymap, and filters lazygit start folder", async () => {
+		const f = await createCliFixture();
+		const dir = mkTemp("choose");
+		const bin = path.join(dir, "bin");
+		const userYazi = path.join(dir, "user-yazi");
+		const captured = path.join(dir, "captured-keymap.toml");
+		const linkCheck = path.join(dir, "captured-link.txt");
+		fs.mkdirSync(bin);
+		fs.mkdirSync(userYazi);
+		fs.writeFileSync(path.join(userYazi, "theme.toml"), "accent = \"blue\"\n");
+		const originalKeymap = '[mgr]\nprepend_keymap = [{ on = "<Enter>", run = "noop" }]\n\n[pick]\nkeymap = []\n';
+		fs.writeFileSync(path.join(userYazi, "keymap.toml"), originalKeymap);
+
+		// Unknown / missing chooser refuses with Press any key to close.
+		for (const bad of [["choose"], ["choose", "finder"]]) {
+			expect(await f.run(target, bad, { stdin: "\n" })).toEqual({
+				code: 1,
+				stdout: "",
+				stderr: "choose needs a chooser: yazi or lazygit\nPress any key to close.\n",
+			});
+		}
+
+		// Missing binary on PATH -> 127 message.
+		expect(
+			await f.run(target, ["choose", "yazi"], {
+				env: { PATH: bin },
+				stdin: "\n",
+			}),
+		).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "yazi is not on PATH\nPress any key to close.\n",
+		});
+
+		// Non-zero chooser exit -> `<name> exited <code>`.
+		writeExe(bin, "lazygit", "exit 2");
+		expect(
+			await f.run(target, ["choose", "lazygit"], {
+				env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` },
+				stdin: "\n",
+			}),
+		).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "lazygit exited 2\nPress any key to close.\n",
+		});
+
+		// Stub yazi captures generated keymap and symlink, writes nothing (cancel) -> exit 0, user config untouched.
+		writeExe(
+			bin,
+			"yazi",
+			`cp "$YAZI_CONFIG_HOME/keymap.toml" "${captured}"\nreadlink "$YAZI_CONFIG_HOME/theme.toml" > "${linkCheck}"\nexit 0`,
+		);
+		expect(
+			await f.run(target, ["choose", "yazi"], {
+				env: {
+					PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+					YAZI_CONFIG_HOME: userYazi,
+				},
+			}),
+		).toEqual({ code: 0, stdout: "", stderr: "" });
+		expect(fs.readFileSync(linkCheck, "utf8").trim()).toBe(path.join(userYazi, "theme.toml"));
+		expect(Bun.TOML.parse(fs.readFileSync(captured, "utf8"))).toEqual({
+			mgr: {
+				prepend_keymap: [
+					{ on: "<Enter>", run: "open" },
+					{ on: "q", run: "quit" },
+					{ on: "Q", run: "quit --no-cwd-file" },
+					{ on: "<Enter>", run: "noop" },
+				],
+			},
+			pick: { keymap: [] },
+		});
+		expect(fs.readFileSync(path.join(userYazi, "keymap.toml"), "utf8")).toBe(originalKeymap);
+
+		// Stub lazygit writes repo root ($PWD) to LAZYGIT_NEW_DIR_FILE -> no-op, exit 0, zero Herdr calls.
+		writeExe(bin, "lazygit", 'printf "%s\\n" "$PWD" > "$LAZYGIT_NEW_DIR_FILE"\nexit 0');
+		const beforeCalls = f.world.calls.length;
+		expect(
+			await f.run(target, ["choose", "lazygit"], {
+				env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` },
+			}),
+		).toEqual({ code: 0, stdout: "", stderr: "" });
+		expect(f.world.calls.length).toBe(beforeCalls);
+
+		// Failed choose waits for a byte on stdin before exiting (proves the key-wait runs).
+		const child = Bun.spawn([...target.cmd, "choose", "finder"], {
+			cwd: f.repo,
+			stdin: "pipe",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const reader = child.stderr.getReader();
+		let errText = "";
+		while (!errText.includes("Press any key to close.\n")) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			errText += new TextDecoder().decode(value);
+		}
+		reader.releaseLock();
+		// Real subprocess blocking on stdin cannot use a fake timer; 50 ms confirms it did not exit immediately.
+		await Bun.sleep(50);
+		expect(child.exitCode).toBeNull();
+		child.stdin.write("\n");
+		await child.stdin.end();
+		expect(await child.exited).toBe(1);
+	});
 });
