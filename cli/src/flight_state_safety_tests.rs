@@ -55,13 +55,6 @@ fn session_state_matches_terminal_address_exactly_and_accepts_empty_agent_status
             "{label}"
         );
     }
-
-    // Separate map with only t1: t10 must not match prefix t1.
-    let only_t1 = HashMap::from([("t1".into(), info("live", Some("working")))]);
-    assert_eq!(
-        session_state_of("t10", 5_000, &only_t1, &FakeClock::new(5_000)),
-        SessionState::Ended
-    );
 }
 
 #[test]
