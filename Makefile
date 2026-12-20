@@ -5,7 +5,7 @@ OMP_VERSION ?=
 # Set SERVER=1 with `make airport` to build the Rust server in release mode and lay bin/airport-server (required on a first install or when upgrading from local mode); omitted keeps the installed server binary.
 SERVER ?=
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
-TESTS ?= core/tests $(shell find program/tests omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' | sort) herdr-views/tests prompts/tests $(shell find extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort) imports.test.ts
+TESTS ?= core/tests $(shell find program/tests omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' ! -name 'flight-plan.test.ts' | sort) herdr-views/tests prompts/tests $(shell find extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort) imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share
 # one. It does not cover what the build pulls: the base image, apt and npm packages, or what `latest` names.
@@ -47,4 +47,4 @@ server-check:
 	cargo build --workspace
 	# Override any host bunfig minimumReleaseAge so freshly bumped ci/package.json pins and OMP_VERSION=latest install.
 	mkdir -p server/target/omp && cp ci/package.json server/target/omp/ && bun install --cwd server/target/omp --minimum-release-age=0 $(if $(OMP_VERSION),&& bun add --cwd server/target/omp --minimum-release-age=0 @oh-my-pi/pi-coding-agent@$(OMP_VERSION))
-	PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test server/tests client/tests cli/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts extras/tests/extras-omp.test.ts
+	PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test server/tests client/tests cli/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts omp-session/tests/flight/flight-plan.test.ts extras/tests/extras-omp.test.ts

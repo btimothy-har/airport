@@ -6,7 +6,8 @@ import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flight
 import { open } from "../../tower/open.ts";
 import { openProgramStore } from "../../store.ts";
 import { AirportError, type Flight, load, paths, update } from "../../../core/store/store.ts";
-import { addFlight, fixture, gitSandbox, giveTowers, flight, controllerOf, runOp } from "../../../testing/world.ts";
+import { addFlight, fixture, gitSandbox, flight, controllerOf } from "../../../testing/world.ts";
+import { giveTowers, runOp } from "../../../testing/program-ops.ts";
 import { key, withTickets, claim, seed, proves, strand, run, markerPath, marker, flightIds, ticket, observe, tree, notDb, heard, cursors, KILL, WAIT, RM, GONE_TEXT, endsNothing } from "../../../testing/earlier-flights.ts";
 
 gitSandbox();

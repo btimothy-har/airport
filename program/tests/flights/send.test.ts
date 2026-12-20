@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { addFlight, deliveryRows, disarm, register, runOp, sessionOf, gitSandbox } from "../../../testing/world.ts";
+import { addFlight, deliveryRows, disarm, register, sessionOf, gitSandbox } from "../../../testing/world.ts";
+import { runOp } from "../../../testing/program-ops.ts";
 import { envelope } from "../../../core/format/text.ts";
 import { ENDED, LOST, STARTING, asFlight, endedFlight, fails, flightsOf, held, refuses, sessionNameOf, storeText, tower } from "../../../testing/flight-ops.ts";
 
