@@ -298,11 +298,10 @@ fn run_flightplan_isolates_current_session_rejects_blank_words_and_passes_server
         };
         let err = run_flightplan(&cfg, &ctx, "owl-1", ask, &env, &clock).unwrap_err();
         assert_eq!(err.message, "hold count mismatch\u{FFFD}");
+        // Zero-delivery after 409 is proven against the real server in cli/tests/flightplan-delivery.test.ts.
         let seen = handle.join().unwrap();
-        assert!(
-            seen.iter().all(|(_, p)| !p.contains("/deliveries")),
-            "no delivery on 409: {seen:?}"
-        );
+        assert_eq!(seen[3].0, "POST");
+        assert!(seen[3].1.ends_with("/act"), "expected /act POST: {seen:?}");
     }
 
     let _ = fs::remove_dir_all(&base);
