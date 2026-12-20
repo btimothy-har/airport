@@ -938,7 +938,32 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         EnsureOutcome::Created
     );
     assert!(!http_resume.has("GET", "/api/v1/towers"));
-    assert!(http_resume.has("POST", "/api/v1/towers/sp1/controller/take-up"));
+    let res_calls = http_resume.calls();
+    let tail: Vec<(&str, &str)> = res_calls[res_calls.len() - 4..]
+        .iter()
+        .map(|(m, path, _)| (m.as_str(), path.as_str()))
+        .collect();
+    assert_eq!(
+        tail,
+        vec![
+            ("POST", "/api/v1/towers"),
+            ("PATCH", "/api/v1/towers/sp1"),
+            ("POST", "/api/v1/towers/sp1/controller/take-up"),
+            ("POST", "/api/v1/towers/sp1/scratchpad/take-up"),
+        ]
+    );
+    assert_eq!(
+        http_resume
+            .body_of("POST", "/api/v1/towers/sp1/controller/take-up")
+            .unwrap()["from_tower_id"],
+        "sp0"
+    );
+    assert_eq!(
+        http_resume
+            .body_of("POST", "/api/v1/towers/sp1/scratchpad/take-up")
+            .unwrap()["from_tower_id"],
+        "sp0"
+    );
     assert!(old_p.omp_sessions.join("s.jsonl").exists());
     assert_eq!(
         r_open
@@ -963,6 +988,33 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         &f.folder,
         vec![("tb0", "1", vec!["t0"]), ("tb-ad", "tower", vec!["t-ad"])],
     );
+    // Folder availability check refuses before POST /api/v1/towers on both adopting and no-tab paths.
+    let tok_link = f.p.dir.join("controller.token");
+    let link_before = fs::read_link(&tok_link).ok();
+    for (space_arg, restore_flag) in [(&sp_ad, false), (&plain_sp, true)] {
+        let http_pre =
+            FakeHttp::new(&[raw(404, "m"), raw(200, &f.claims_json("sp-other", "tok_o"))]);
+        let err = ensure_controller(
+            &f.ctx(&r_ad),
+            &http_pre.store(&f.home),
+            space_arg,
+            restore_flag,
+            &listed,
+            None,
+            Some(&cc),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (err.kind, err.message),
+            (
+                FolderClaimErrorKind::FolderClaimed,
+                folder_held_message("sp-other", &f.folder)
+            )
+        );
+        assert!(!http_pre.has("POST", "/api/v1/towers"));
+        assert!(!http_pre.has("PATCH", "/api/v1/towers/sp1"));
+        assert_eq!(fs::read_link(&tok_link).ok(), link_before);
+    }
     let http_ad_fail = FakeHttp::new(&[
         raw(404, "m"),
         raw(200, r#"{"claims":[]}"#),
@@ -1055,6 +1107,27 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         .unwrap_err()
         .kind,
         FolderClaimErrorKind::Conflict
+    );
+    assert!(!marker.exists());
+
+    fs::write(&marker, "sp0").unwrap();
+    let http_403 = FakeHttp::new(&[
+        raw(200, &t_json),
+        raw(403, r#"{"error":"forbidden","message":"wrong place"}"#),
+    ]);
+    assert_eq!(
+        ensure_controller(
+            &f.ctx(&r_sync),
+            &http_403.store(&f.home),
+            &sp_idx1,
+            true,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .unwrap_err()
+        .kind,
+        FolderClaimErrorKind::Forbidden
     );
     assert!(!marker.exists());
 
