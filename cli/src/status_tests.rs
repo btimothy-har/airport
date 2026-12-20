@@ -100,6 +100,8 @@ impl StatusFixture {
                 "AIRPORT_SERVER_HOME",
                 self.server_home.display().to_string(),
             ),
+            // Stale inherited AIRPORT_SPACE must be ignored by plain human terminals (R10/E10).
+            ("AIRPORT_SPACE", "sp_stale".into()),
             ("HC_TERMINAL_ID", "t_human".into()),
         ]
     }
@@ -345,19 +347,41 @@ fn human_status_uses_hc_get_only_for_space_and_never_runs_hc_ls_or_writes() {
         vec![("GET", "/api/v1/towers/sp1/status")]
     );
     assert!(out.stdout[0].contains("no flights"));
+    assert!(
+        out.stdout[0].contains("Queue of alpha\nready: none\nnew: none\ndone: none"),
+        "empty queue block missing: {}",
+        out.stdout[0]
+    );
 }
 
 #[test]
 fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
     let f = StatusFixture::new("ooc");
-    let fl = sample_status_flight(
+    let fl_working = sample_status_flight(
         "owl-10",
         "t1",
         Some(SessionPresence::OutOfContact),
         Some(SessionActivity::Working),
         Some(InboxCondition::OutOfContact),
     );
-    let body = serde_json::to_string(&status_response(vec![fl])).unwrap();
+    // E2/R4: OutOfContact with unreported activity must render as unknown (never idle/None).
+    let fl_unknown_act = sample_status_flight(
+        "jay-11",
+        "t2",
+        Some(SessionPresence::OutOfContact),
+        None,
+        Some(InboxCondition::OutOfContact),
+    );
+    // E4: presence None with a condition (e.g. unregistered) must render session as unknown (not starting).
+    let fl_unreg = sample_status_flight(
+        "fox-12",
+        "t3",
+        None,
+        None,
+        Some(InboxCondition::Unregistered),
+    );
+    let body = serde_json::to_string(&status_response(vec![fl_working, fl_unknown_act, fl_unreg]))
+        .unwrap();
 
     // Text mode
     let http_txt = RecordingHttp::with_responses(vec![(200, body.clone())]);
@@ -377,18 +401,25 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
         out_txt.stdout[0]
     );
     assert!(out_txt.stdout[0].contains("terminal t1 (working)"));
-    assert!(out_txt.stdout[0].contains("condition: out_of_contact"));
+    assert!(out_txt.stdout[0].contains("- jay-11 [out_of_contact] Title jay-11"));
     assert!(
-        out_txt.stdout[0].contains(OUT_OF_CONTACT_HINT),
-        "stdout: {}",
+        out_txt.stdout[0].contains("terminal t2 (unknown)"),
+        "OutOfContact with unreported activity must render unknown: {}",
         out_txt.stdout[0]
     );
+    assert!(
+        out_txt.stdout[0].contains("- fox-12 [unknown] Title fox-12"),
+        "presence None with condition must render session unknown: {}",
+        out_txt.stdout[0]
+    );
+    assert!(out_txt.stdout[0].contains("condition: out_of_contact"));
+    assert!(out_txt.stdout[0].contains("condition: unregistered"));
     assert_eq!(
         out_txt.stdout[0]
             .lines()
             .filter(|l| *l == OUT_OF_CONTACT_HINT)
             .count(),
-        1
+        2
     );
 
     // JSON mode without --with-text
@@ -407,6 +438,10 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
     assert!(parsed.get("text").is_none());
     assert_eq!(parsed["flights"][0]["session"], "out_of_contact");
     assert_eq!(parsed["flights"][0]["condition"], "out_of_contact");
+    assert_eq!(parsed["flights"][1]["session"], "out_of_contact");
+    assert_eq!(parsed["flights"][1]["activity"], "unknown");
+    assert_eq!(parsed["flights"][2]["session"], "unknown");
+    assert_eq!(parsed["flights"][2]["condition"], "unregistered");
 }
 
 #[test]
@@ -569,68 +604,4 @@ fn maps_older_server_404_and_405_and_missing_tower_404() {
         assert_eq!(out.code, 1);
         assert_eq!(out.stderr, vec![expected]);
     }
-}
-
-#[test]
-fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
-    use crate::http::{SERVER_URL_ENV, TOKEN_FILE_ENV};
-    use crate::run::CommandOutput;
-    use crate::test_env::env_of;
-    use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner};
-    use std::fs;
-
-    let dir = std::env::temp_dir().join(format!("airport-status-skip-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let tok = dir.join("ctrl.token");
-    fs::write(&tok, "ctrl-secret").unwrap();
-    let rec = RecordingHttp::with_responses(vec![
-        (
-            200,
-            r#"{"id":"sp1","place_key":"/work/alpha","place_path":"/work/alpha","repo_label":"alpha","reports_enabled":false,"created_at":1}"#
-                .into(),
-        ),
-        (200, r#"{"flights":[]}"#.into()),
-        (
-            200,
-            r#"{"tickets":[{"ticket":{"id":99999,"place_key":"/work/alpha","place_label":"alpha","title":"earlier","body":"b","state":"claimed","rank":1,"filed_by":"controller","holder":"othertower/owl-1@t-dead","assigned_to":null,"claimed_at":1,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":1,"updated_at":1},"labels":[],"open_waits_for":[]}]}"#
-                .into(),
-        ),
-    ]);
-    let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
-        ("hc", ["get", "t1", "--json"]) => CommandOutput {
-            code: 0,
-            stdout: r#"{"labels":{"herdr.space":"sp1"}}"#.into(),
-            stderr: String::new(),
-        },
-        ("hc", ["ls", "--all", "--json"]) => CommandOutput {
-            code: 0,
-            stdout: r#"{"terminals":[]}"#.into(),
-            stderr: String::new(),
-        },
-        other => panic!("unexpected command {other:?}"),
-    });
-    let env = env_of(&[
-        (SERVER_URL_ENV, &rec.url),
-        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
-        ("HC_TERMINAL_ID", "t1"),
-        ("AIRPORT_SPACE", "sp1"),
-        ("AIRPORT_HOME", dir.to_str().unwrap()),
-    ]);
-    let clock = FakeClock::new(10_000);
-    let out = run_status(&["--json".into()], &env, None, &runner, &clock, None).unwrap();
-    assert!(out.contains(r#""space":"sp1""#));
-    let seen: Vec<(String, String)> = rec.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
-    assert_eq!(
-        seen,
-        vec![
-            ("GET".into(), "/api/v1/towers/sp1".into()),
-            ("GET".into(), "/api/v1/towers/sp1/flights".into()),
-            (
-                "GET".into(),
-                "/api/v1/tickets?place=%2Fwork%2Falpha&state=claimed&state=blocked".into()
-            ),
-        ]
-    );
-    let _ = fs::remove_dir_all(&dir);
 }

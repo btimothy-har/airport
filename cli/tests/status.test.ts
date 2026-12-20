@@ -229,6 +229,7 @@ describeCli("airport status", target => {
 			expect(res.code).toBe(0);
 			const parsed = JSON.parse(res.stdout);
 			const byId = Object.fromEntries(parsed.flights.map((x: { id: string }) => [x.id, x]));
+			expect(byId["unreg-1"].session).toBe("unknown");
 			expect(byId["unreg-1"].condition).toBe("unregistered");
 			expect(byId["unreg-fresh"].condition).toBeUndefined();
 			expect(byId["blk-1"].condition).toBe("blocked");
