@@ -733,3 +733,50 @@ fn give_tower_earlier_tower_take_up_and_cli_exit_code_1_on_older_server() {
         assert!(noop.calls.lock().unwrap().is_empty());
     }
 }
+
+#[test]
+fn sync_layout_seam_prints_layout_error_line_when_main_layout_is_unusable() {
+    let f = GiveFixture::new("layout-err", 10_000);
+    let herdr_home = f.install.parent().unwrap();
+    let layouts = herdr_home.join("layouts");
+    fs::create_dir_all(&layouts).unwrap();
+    fs::write(layouts.join("airport.json"), "{}").unwrap();
+    fs::write(
+        layouts.join("main.json"),
+        r#"{"id":"root","type":"row","children":[]}"#,
+    )
+    .unwrap();
+    let http = FakeHttp::new(&[
+        raw(200, r#"{"status":"ok","version":"0.1.0","api_version":1}"#),
+        raw(200, r#"{"towers":[]}"#),
+    ]);
+    let ls_json = format!(
+        r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"active":true,"tabs":[{{"id":"tb1","name":"omp","terminals":[]}}]}}]}}"#,
+        f.root.display()
+    );
+    let runner = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args) {
+        ("herdr-app", ["ls"]) => ok(&ls_json),
+        ("herdr-app", ["do", "tab.focus", _]) => ok(r#"{"ok":true}"#),
+        ("git", _) => fail("fatal: not a git repository (or any of the parent directories): .git"),
+        _ => fail(&format!("unexpected {prog} {args:?}")),
+    });
+    let out = run_open_tower_with(
+        Some(&f.install),
+        &f.home,
+        &f.root,
+        || Ok(http.store(&f.home)),
+        &runner,
+        &f.clock,
+        super::give_tower::sync_layout_seam,
+        Vec::new,
+    )
+    .unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(
+        out[0].ends_with(
+            "\nlayout: layouts/main.json has no \"work\" column: Herdr's main layout changed"
+        ),
+        "got: {:?}",
+        out[0]
+    );
+}
