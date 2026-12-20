@@ -1,4 +1,5 @@
 use crate::agents::flights::FlightEventData;
+use crate::agents::sessions::SessionPresenceEventData;
 use crate::agents::towers::Tower;
 use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
 use crate::log::ServerErrorReason;
@@ -71,6 +72,7 @@ pub enum EventType {
     ScratchpadUpdated,
     FlightUpdated,
     PlanUpdated,
+    SessionPresenceUpdated,
     Resync,
 }
 
@@ -92,6 +94,7 @@ impl EventType {
             Self::ScratchpadUpdated => "scratchpad_updated",
             Self::FlightUpdated => "flight_updated",
             Self::PlanUpdated => "plan_updated",
+            Self::SessionPresenceUpdated => "session_presence_updated",
             Self::Resync => "resync",
         }
     }
@@ -130,6 +133,7 @@ pub enum ServerEventData {
     ScratchpadUpdated(ScratchpadEventData),
     FlightUpdated(FlightEventData),
     PlanUpdated(PlanEventData),
+    SessionPresenceUpdated(SessionPresenceEventData),
     Resync(ResyncData),
 }
 
@@ -201,6 +205,9 @@ pub fn parse_server_event(raw: &str) -> Result<ServerEvent, serde_json::Error> {
         }
         EventType::PlanUpdated => {
             ServerEventData::PlanUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::SessionPresenceUpdated => {
+            ServerEventData::SessionPresenceUpdated(serde_json::from_value(raw_ev.data)?)
         }
         EventType::Resync => ServerEventData::Resync(serde_json::from_value(raw_ev.data)?),
     };
@@ -357,6 +364,18 @@ mod tests {
                     omp_session_id: "omp-1".into(),
                     state: PlanState::Active,
                     holds: 0,
+                }),
+            ),
+            (
+                EventType::SessionPresenceUpdated,
+                ServerEventData::SessionPresenceUpdated(SessionPresenceEventData {
+                    tower_id: "t1".into(),
+                    session_key: "t1/f1@p1".into(),
+                    terminal: "p1".into(),
+                    run_id: "r1".into(),
+                    presence: airport_protocol::SessionPresence::Live,
+                    grace_until: None,
+                    ended_reason: None,
                 }),
             ),
             (

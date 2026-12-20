@@ -756,6 +756,38 @@ export interface paths {
         patch: operations["update_session"];
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/sessions/{session_key}/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ended_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/sessions/{session_key}/goodbye": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["goodbye_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/workspace/channels": {
         parameters: {
             query?: never;
@@ -1073,12 +1105,15 @@ export interface components {
             delivery_id: number;
             state: components["schemas"]["DeliveryState"];
         };
+        EndSessionRequest: {
+            run_id?: string | null;
+        };
         ErrorResponse: {
             error: string;
             message: string;
         };
         /** @enum {string} */
-        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "resync";
+        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "resync";
         /** @enum {string} */
         FlightCondition: "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
         /** @enum {string} */
@@ -1490,6 +1525,7 @@ export interface components {
         };
         RegisterSessionRequest: {
             key: string;
+            run_id?: string | null;
             terminal: string;
         };
         ReleaseAllTicketsRequest: {
@@ -1548,15 +1584,45 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["ResyncData"];
+        /** @enum {string} */
+        SessionEndedReason: "goodbye" | "process_gone";
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];
+        };
+        /** @enum {string} */
+        SessionPresence: "live" | "out_of_contact" | "ended";
+        SessionPresenceEventData: {
+            ended_reason?: null | components["schemas"]["SessionEndedReason"];
+            /** Format: int64 */
+            grace_until?: number | null;
+            presence: components["schemas"]["SessionPresence"];
+            run_id: string;
+            session_key: string;
+            terminal: string;
+            tower_id: string;
         };
         SessionRecord: {
             key: string;
             omp_session_id?: string | null;
             terminal: string;
             worktree?: string | null;
+        };
+        SessionView: {
+            ended_reason?: null | components["schemas"]["SessionEndedReason"];
+            /** Format: int64 */
+            grace_until?: number | null;
+            key: string;
+            omp_session_id?: string | null;
+            presence: components["schemas"]["SessionPresence"];
+            /** Format: int64 */
+            presence_changed_at?: number | null;
+            run_id: string;
+            terminal: string;
+            worktree?: string | null;
+        };
+        SessionViewListResponse: {
+            sessions: components["schemas"]["SessionView"][];
         };
         StrikeScratchpadEntryRequest: {
             reason: string;
@@ -2197,6 +2263,7 @@ export interface operations {
                 tower_id?: string;
                 scope?: string;
                 session_key?: string;
+                run_id?: string;
             };
             header?: never;
             path?: never;
@@ -2210,6 +2277,14 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["ServerEvent"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -4448,7 +4523,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionListResponse"];
+                    "application/json": components["schemas"]["SessionViewListResponse"];
                 };
             };
             501: {
@@ -4481,10 +4556,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionRecord"];
+                    "application/json": components["schemas"]["SessionView"];
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4560,7 +4643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionRecord"];
+                    "application/json": components["schemas"]["SessionView"];
                 };
             };
             400: {
@@ -4588,6 +4671,106 @@ export interface operations {
                 };
             };
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ended_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                session_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["EndSessionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    goodbye_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                session_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["EndSessionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
