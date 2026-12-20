@@ -93,6 +93,8 @@ export function nextText(plan: Plan): string {
 	return step.state === "planned" ? `start ${name}` : step.state === "open" ? `end ${name}` : `wait for the verdict on ${name}`;
 }
 
+const TRIES = 2;
+
 /** The tower's line for a plan: where it stands, held or not, and what it cost. */
 export function planLine(plan: Plan, now: number): string {
 	const { ended, hold } = plan;
@@ -101,7 +103,7 @@ export function planLine(plan: Plan, now: number): string {
 	const parts = [`plan ${plan.id} ${quote(headline(plan.objectives[0]))} (${plan.tickets.length === 0 ? "no tickets" : plan.tickets.join(", ")})`, where];
 	if (hold !== undefined) {
 		// The server raises the initial hold threshold of two after a continue.
-		const again = hold.reason === "failed" && (stepOf(plan, hold.step)?.holdsAt ?? 2) > 2 ? "; held again after a continue: it may be going in circles" : "";
+		const again = hold.reason === "failed" && (stepOf(plan, hold.step)?.holdsAt ?? TRIES) > TRIES ? "; held again after a continue: it may be going in circles" : "";
 		parts.push(`held: ${hold.reason} ${duration(now - hold.since)}${again}`);
 	}
 	parts.push(`failed checks ${plan.steps.reduce((sum, step) => sum + step.fails, 0)}`, `holds ${plan.holds}`);
