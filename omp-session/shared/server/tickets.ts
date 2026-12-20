@@ -85,7 +85,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async claimTicket(_space, id, _by, _now, text) {
+		async claimTicket(_space, id, text) {
 			try {
 				const res = await client.tickets.postUpdate(id, {
 					state: "claimed",
@@ -97,7 +97,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async blockTicket(_space, id, _by, text, branch) {
+		async blockTicket(_space, id, text, branch) {
 			try {
 				const res = await client.tickets.postUpdate(id, {
 					state: "blocked",
@@ -110,7 +110,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async noteTicket(_space, id, by, text, _now, branch, explicitBranch) {
+		async noteTicket(_space, id, by, text, branch, explicitBranch) {
 			if (!text.trim()) throw new TicketError("a note needs a text");
 			try {
 				const current = await client.tickets.get(id);
@@ -141,7 +141,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async doneTickets(_space, ids, _by, text, opts) {
+		async doneTickets(_space, ids, text, opts) {
 			const unique = [...new Set(ids)];
 			return runBatch(unique, async id => {
 				const res = await client.tickets.postUpdate(id, {
@@ -154,7 +154,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			});
 		},
 
-		async releaseTicket(_space, id, _by, text, branch, _now, explicitBranch) {
+		async releaseTicket(_space, id, text, branch, explicitBranch) {
 			try {
 				let sendBranch = branch;
 				if (!explicitBranch && branch !== undefined) {
@@ -172,7 +172,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async readyTickets(_space, _repo, ids, _by, _now, text) {
+		async readyTickets(_space, _repo, ids, text) {
 			const unique = [...new Set(ids)];
 			const body = text?.trim() ? text : "";
 			return runBatch(unique, async (id, idx) => {
@@ -221,7 +221,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async closeTicket(_space, id, _by, as, _now, text) {
+		async closeTicket(_space, id, as, text) {
 			try {
 				const res = await client.tickets.postUpdate(id, {
 					state: "closed",

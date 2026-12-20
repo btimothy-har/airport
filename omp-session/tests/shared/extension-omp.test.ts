@@ -1,26 +1,31 @@
 /**
  * The extension in an omp of the pinned release: prompts, tools, session names and the marks a launch gives.
  */
-import { Database } from "bun:sqlite";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { paths, update as updateStore } from "../../../core/store/store.ts";
-import { controllerRole, flightRole, stamp } from "../../../core/format/text.ts";
+import { createClient, type AirportClient } from "../../../client/index.ts";
+import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { paths } from "../../../core/store/store.ts";
+import { controllerRole, flightRole } from "../../../core/format/text.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
-import { openScratchpad, SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
-import { openTickets } from "../../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { SPACE, SESSION_NAME, ALPHA, TOWER, FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, closeRigs, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
+import { SPACE, SESSION_NAME, ALPHA, TOWER, SERVER_FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, closeRigs, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
 gitSandbox();
-afterEach(closeRigs);
-afterAll(closeRigs);
-afterAll(removeScratch);
+afterEach(async () => {
+	closeRigs();
+	await cleanupTestServers();
+});
+afterAll(async () => {
+	closeRigs();
+	await cleanupTestServers();
+	removeScratch();
+});
 
 const EXTENSION_FLAG = `--extension=${path.join(SOURCE_DIR, "extension.ts")}`;
 
@@ -84,16 +89,77 @@ const SCRATCHPAD_SCHEMA = {
 };
 
 
-const flightVars = (home: string, main: string = ALPHA.main): Record<string, string> => ({ ...FLIGHT_ENV, AIRPORT_HOME: home, AIRPORT_MAIN: main });
+const ENV_ALLOWLIST: Record<string, true> = { PATH: true, TERM: true, LANG: true, LC_ALL: true, TMPDIR: true, SHELL: true };
 
+/** Clean host/git-sandbox environment with an isolated scratch HOME and agent/XDG folders so host omp settings and plugins never leak into native runs. */
+function isolatedEnv(over: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+	const base = scratch();
+	const [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache] = ["home", "agent", "cfg", "xdg-cfg", "xdg-data", "xdg-state", "xdg-cache"].map(name => path.join(base, name));
+	for (const folder of [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache]) fs.mkdirSync(folder, { recursive: true });
+	fs.writeFileSync(path.join(agentDir, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
+	const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => ENV_ALLOWLIST[name] || name.startsWith("GIT_")));
+	const merged: Record<string, string | undefined> = {
+		...kept,
+		HOME: homeDir,
+		PI_CODING_AGENT_DIR: agentDir,
+		PI_CONFIG_DIR: cfgDir,
+		XDG_CONFIG_HOME: xdgCfg,
+		XDG_DATA_HOME: xdgData,
+		XDG_STATE_HOME: xdgState,
+		XDG_CACHE_HOME: xdgCache,
+		ANTHROPIC_API_KEY: "placeholder-no-requests-are-sent",
+		...over,
+	};
+	return Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== undefined));
+}
+
+async function startOmpServer(reportsEnabled = true): Promise<{
+	running: RunningServer;
+	admin: AirportClient;
+	controller: AirportClient;
+	controllerEnv: (home: string) => Promise<Record<string, string>>;
+	flightEnv: (home: string, main?: string) => Promise<Record<string, string>>;
+}> {
+	const running = await startServer(mkHome());
+	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
+	await admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+	await admin.agents.updateTower(SPACE, {
+		label: TOWER.label,
+		folder: ALPHA.main,
+		space_folder: ALPHA.main,
+		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+		reports_enabled: reportsEnabled,
+	});
+	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: SPACE, terminal_key: "t1" });
+	const controller = createClient({ baseUrl: running.url, token: ctrlMint.token });
+	return {
+		running,
+		admin,
+		controller,
+		controllerEnv: async (home: string) => ({
+			AIRPORT_ROLE: "controller",
+			AIRPORT_HOME: home,
+			AIRPORT_SPACE: SPACE,
+			[SERVER_URL_FILE_ENV]: running.urlFile,
+			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
+		}),
+		flightEnv: async (home: string, main: string = ALPHA.main) => {
+			const minted = await mintTokenFile(running, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t7" });
+			return { ...SERVER_FLIGHT_ENV, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
+		},
+	};
+}
 
 /** The tools and system prompt of the first request an omp started in `dir` sends to its provider, started through the command `launch` when it is given; the capture extension ends omp before the request leaves. */
-function firstRequest(dir: string, env: Record<string, string>, flags: string[], launch: string[] = []): { names: string[]; tools: Payload["tools"]; system: string; model: string } {
+function firstRequest(dir: string, env: Record<string, string | undefined>, flags: string[], launch: string[] = []): { names: string[]; tools: Payload["tools"]; system: string; model: string } {
 	const capture = path.join(dir, "capture.ts");
 	const out = path.join(dir, "payload.json");
 	fs.writeFileSync(capture, CAPTURE_EXTENSION);
 	fs.rmSync(out, { force: true });
-	const proc = Bun.spawnSync([...launch, ompBinary(), "-p", "--no-session", "--no-title", ...flags, "-e", capture, "hi"], { cwd: dir, env: { ...plainEnv(), ...env, CAPTURE_OUT: out } });
+	const proc = Bun.spawnSync([...launch, ompBinary(), "-p", "--no-session", "--no-title", ...flags, "-e", capture, "hi"], {
+		cwd: dir,
+		env: isolatedEnv({ ...env, CAPTURE_OUT: out }),
+	});
 	if (proc.exitCode !== 0) throw new Error(`omp exited ${proc.exitCode}: ${proc.stderr.toString()}`);
 	const payload: Payload = JSON.parse(fs.readFileSync(out, "utf8"));
 	// An omp that prefixes the tool names it sends to its provider with `_` is read through its own names.
@@ -111,15 +177,15 @@ function schemaOf(tools: Payload["tools"], name: string): { properties: Record<s
 
 
 describe("an omp of the pinned release", () => {
-	test("started as a controller it renders the airport's own prompt in its seven sections, with the label and scope filled and omp's live tool names and commands in place, and has none of omp's coding prose, its closing block or the tools that change things", () => {
+	test("started as a controller it renders the airport's own prompt in its seven sections, with the label and scope filled and omp's live tool names and commands in place, and has none of omp's coding prose, its closing block or the tools that change things", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		const role = path.join(dir, "controller.md");
 		fs.mkdirSync(home);
-		fs.writeFileSync(path.join(home, "reports"), "");
+		const srv = await startOmpServer(true);
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		const plain = firstRequest(dir, {}, []);
-		const controller = firstRequest(dir, { AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, [`--system-prompt-template=${role}`, EXTENSION_FLAG]);
+		const controller = firstRequest(dir, await srv.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG]);
 
 		// What a plain omp has: without these, a renamed tool or reworded block would let the checks below pass.
 		expect(plain.names).toEqual(expect.arrayContaining(["read", "bash", "edit", "write", "task"]));
@@ -161,10 +227,11 @@ describe("an omp of the pinned release", () => {
 		expect(description).not.toContain("`claim`");
 	}, 120_000);
 
-	test("a controller's scratchpad tool runs each operation in a real omp turn, writing the tower's file and answering the designed lines", async () => {
+	test("a controller's scratchpad tool runs each operation in a real omp turn, writing to the server and answering the designed lines", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
+		const srv = await startOmpServer(true);
 		const provider = standInProvider([
 			{ tool: "scratchpad", input: { op: "write", text: "Wait for kestrel-42's report." } },
 			{ tool: "scratchpad", input: { op: "write", text: "The user: merge docs on green.", standing_rule: true, evidence: "In the chat, the user: merge docs on green." } },
@@ -178,7 +245,7 @@ describe("an omp of the pinned release", () => {
 		try {
 			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, "hi"], {
 				cwd: dir,
-				env: { ...plainEnv(), ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE },
+				env: isolatedEnv({ ANTHROPIC_BASE_URL: provider.url, ...(await srv.controllerEnv(home)) }),
 				stdout: "pipe",
 				stderr: "pipe",
 			});
@@ -196,15 +263,11 @@ describe("an omp of the pinned release", () => {
 			expect(text(4)).toBe("S1 struck");
 			expect(text(5)).toMatch(/\nS2 \d{4}-\d\d-\d\d \d\d:\d\d rule: The user: merge docs on green\.\n1 more: give a larger limit \(at most 50\) or a text\.$/);
 			expect(text(6)).toBe("strike needs entry, reason");
-			const db = new Database(path.join(home, "scratchpad.db"), { readonly: true });
-			try {
-				expect(db.query("SELECT id, space, text, standingRule, reason, evidence FROM entries ORDER BY id").all()).toEqual([
-					{ id: 1, space: SPACE, text: "Wait for kestrel-42's report.", standingRule: 0, reason: "the report came", evidence: null },
-					{ id: 2, space: SPACE, text: "The user: merge docs on green.", standingRule: 1, reason: null, evidence: "In the chat, the user: merge docs on green." },
-				]);
-			} finally {
-				db.close();
-			}
+			const listed = await srv.controller.scratchpad.list(SPACE, { ids: "1,2" });
+			expect(listed.entries.map(e => ({ id: e.id, text: e.text, standing_rule: e.standing_rule, reason: e.reason ?? null, evidence: e.evidence ?? null }))).toEqual([
+				{ id: 1, text: "Wait for kestrel-42's report.", standing_rule: false, reason: "the report came", evidence: null },
+				{ id: 2, text: "The user: merge docs on green.", standing_rule: true, reason: null, evidence: "In the chat, the user: merge docs on green." },
+			]);
 		} finally {
 			provider.stop();
 		}
@@ -229,7 +292,7 @@ export default function (pi) {
 `);
 		const provider = standInProvider(script);
 		try {
-			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", "-e", sender, "hi"], { cwd: dir, env: { ...plainEnv(), ANTHROPIC_BASE_URL: provider.url }, stdout: "pipe", stderr: "pipe" });
+			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", "-e", sender, "hi"], { cwd: dir, env: isolatedEnv({ ANTHROPIC_BASE_URL: provider.url }), stdout: "pipe", stderr: "pipe" });
 			const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 			if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
 			const turns = provider.requests.filter(request => request.tools?.length);
@@ -244,30 +307,25 @@ export default function (pi) {
 		}
 	}, 120_000);
 
-	test("a controller's first request ends its prompt with the standing rules of its scratchpad and the count of its plain entries, with no evidence or struck rule, and a flight's request has none", () => {
+	test("a controller's first request ends its prompt with the standing rules of its scratchpad and the count of its plain entries, with no evidence or struck rule, and a flight's request has none", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
-		const at = 1_700_000_000_000;
-		const pad = openScratchpad(path.join(home, SCRATCHPAD_FILE));
-		let id = 0;
-		try {
-			id = pad.write(SPACE, "Merge docs on green.", true, at, "In the chat, the user: merge docs on green.").id;
-			pad.write(SPACE, "Wait for kestrel-42's report.", false, at);
-			pad.strike(SPACE, pad.write(SPACE, "Old rule.", true, at).id, "no longer", at + 1);
-		} finally {
-			pad.dispose();
-		}
-		const controller = firstRequest(dir, { AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, [EXTENSION_FLAG]);
+		const srv = await startOmpServer(true);
+		const rule = await srv.controller.scratchpad.create(SPACE, { text: "Merge docs on green.", standing_rule: true, evidence: "In the chat, the user: merge docs on green." });
+		await srv.controller.scratchpad.create(SPACE, { text: "Wait for kestrel-42's report.", standing_rule: false });
+		const old = await srv.controller.scratchpad.create(SPACE, { text: "Old rule.", standing_rule: true });
+		await srv.controller.scratchpad.strike(SPACE, old.id, "no longer");
+		const controller = firstRequest(dir, await srv.controllerEnv(home), [EXTENSION_FLAG]);
 		expect(controller.system).toContain(`# Standing rules\nThese are the standing rules the user agreed on`);
-		expect(controller.system).toContain(`\n\nS${id} · ${stamp(at)}\n| Merge docs on green.`);
+		expect(controller.system).toMatch(new RegExp(`\n\nS${rule.id} · \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\n\\| Merge docs on green\\.`));
 		expect(controller.system.trimEnd()).toEndWith("| Merge docs on green.\n1 other entry stands: read it with `scratchpad search` before you act on what you remember.");
 		// The block comes after omp's own sections.
 		expect(controller.system.indexOf("# Tool Inventory")).toBeGreaterThanOrEqual(0);
 		expect(controller.system.lastIndexOf("# Standing rules")).toBeGreaterThan(controller.system.indexOf("# Tool Inventory"));
 		for (const hidden of ["kestrel-42", "Old rule.", "In the chat, the user"]) expect(controller.system).not.toContain(hidden);
 
-		const flight = firstRequest(dir, flightVars(home), [EXTENSION_FLAG]);
+		const flight = firstRequest(dir, await srv.flightEnv(home), [EXTENSION_FLAG]);
 		expect(flight.system).not.toContain("Standing rules");
 	}, 120_000);
 
@@ -275,6 +333,7 @@ export default function (pi) {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
+		const srv = await startOmpServer(true);
 		const provider = standInProvider(request => {
 			const names = (request.tools ?? []).map(tool => tool.name.replace(/^_/, ""));
 			const seen = JSON.stringify(request.messages);
@@ -284,7 +343,7 @@ export default function (pi) {
 			return "text";
 		});
 		try {
-			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, "hi"], { cwd: dir, env: { ...plainEnv(), ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, stdout: "pipe", stderr: "pipe" });
+			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, "hi"], { cwd: dir, env: isolatedEnv({ ANTHROPIC_BASE_URL: provider.url, ...(await srv.controllerEnv(home)) }), stdout: "pipe", stderr: "pipe" });
 			const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 			if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
 			const systemOf = (request: ProviderRequest): string => (request.system ?? []).map(block => block.text).join("\n");
@@ -306,6 +365,7 @@ export default function (pi) {
 		const [home, agent] = ["home", "agent"].map(name => path.join(dir, name));
 		for (const folder of [home, agent]) fs.mkdirSync(folder);
 		fs.writeFileSync(path.join(agent, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
+		const srv = await startOmpServer(true);
 		let waits = 0;
 		const provider = standInProvider(request => {
 			const names = (request.tools ?? []).map(tool => tool.name.replace(/^_/, ""));
@@ -315,7 +375,7 @@ export default function (pi) {
 			return waits++ === 0 ? { tool: "wait", input: {} } : "text";
 		});
 		try {
-			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", flightFlag(dir), EXTENSION_FLAG, "hi"], { cwd: dir, env: { ...plainEnv(), ...flightVars(home), PI_CODING_AGENT_DIR: agent, ANTHROPIC_BASE_URL: provider.url }, stdout: "pipe", stderr: "pipe" });
+			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", flightFlag(dir), EXTENSION_FLAG, "hi"], { cwd: dir, env: isolatedEnv({ ...(await srv.flightEnv(home)), PI_CODING_AGENT_DIR: agent, ANTHROPIC_BASE_URL: provider.url }), stdout: "pipe", stderr: "pipe" });
 			const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 			if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
 			const systemOf = (request: ProviderRequest): string => (request.system ?? []).map(block => block.text).join("\n");
@@ -340,47 +400,44 @@ export default function (pi) {
 		}
 	}, 120_000);
 
-	test("started with no reports file, or with one beside a no-reports file, a controller and a flight have no report tool and no line of their prompts names it, and they keep the rest of the airport's tools and instructions; with only a reports file they have the tool", () => {
+	test("started with reporting disabled on the tower, a controller and a flight have no report tool and no line of their prompts names it, and they keep the rest of the airport's tools and instructions; with reporting enabled they have the tool", async () => {
 		const dir = scratch();
+		const home = path.join(dir, "home");
+		fs.mkdirSync(home);
 		const role = path.join(dir, "controller.md");
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
-		const homeWith = (name: string, files: string[]): string => {
-			const home = path.join(dir, name);
-			fs.mkdirSync(home);
-			for (const file of files) fs.writeFileSync(path.join(home, file), "");
-			return home;
-		};
-		for (const home of [homeWith("bare", []), homeWith("vetoed", ["reports", "no-reports"])]) {
-			const controller = firstRequest(dir, { AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, [`--system-prompt-template=${role}`, EXTENSION_FLAG]);
-			expect(controller.names).toEqual(expect.arrayContaining(["ticket", "flight"]));
-			expect(controller.names).not.toContain("report");
-			expect(controller.system).toContain("You are the controller in the tower of the Herdr workspace `alpha`");
-			expect(controller.system).not.toContain("`report`");
-			// What the report lines stood beside stays: a controller still tells the user what it saw.
-			expect(controller.system).toContain("Tell the user what you saw");
+		const off = await startOmpServer(false);
+		const controller = firstRequest(dir, await off.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG]);
+		expect(controller.names).toEqual(expect.arrayContaining(["board", "ticket", "flight"]));
+		expect(controller.names).not.toContain("report");
+		expect(controller.system).toContain("You are the controller in the tower of the Herdr workspace `alpha`");
+		expect(controller.system).not.toContain("`report`");
+		// What the report lines stood beside stays: a controller still tells the user what it saw.
+		expect(controller.system).toContain("Tell the user what you saw");
 
-			const flight = firstRequest(dir, flightVars(home), [flightFlag(dir), EXTENSION_FLAG]);
-			expect(flight.names).toContain("ticket");
-			expect(flight.names).not.toContain("report");
-			expect(flight.system).not.toContain("`report`");
-		}
+		const flight = firstRequest(dir, await off.flightEnv(home), [flightFlag(dir), EXTENSION_FLAG]);
+		expect(flight.names).toContain("ticket");
+		expect(flight.names).not.toContain("report");
+		expect(flight.system).not.toContain("`report`");
 
-		const on = firstRequest(dir, flightVars(homeWith("on", ["reports"])), [flightFlag(dir), EXTENSION_FLAG]);
+		const onSrv = await startOmpServer(true);
+		const on = firstRequest(dir, await onSrv.flightEnv(home), [flightFlag(dir), EXTENSION_FLAG]);
 		expect(on.names).toContain("report");
 	}, 120_000);
 
-	test("started with the plugin folders of their commands, a controller and a flight each list the flight-reviewer and flight-validator agents and the flight-review, planning-flights, flightplan, piloting and writing-tests skills, and the controller alone lists the coordinating-flights and thinking-with-the-user skills", () => {
+	test("started with the plugin folders of their commands, a controller and a flight each list the flight-reviewer and flight-validator agents and the flight-review, planning-flights, flightplan, piloting and writing-tests skills, and the controller alone lists the coordinating-flights and thinking-with-the-user skills", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		const role = path.join(dir, "controller.md");
 		fs.mkdirSync(home);
+		const srv = await startOmpServer(true);
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
 		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, paths(home, SPACE), false).filter(word => word.startsWith("--plugin-dir="));
 		expect(pluginDirs).toHaveLength(2);
-		const controller = firstRequest(dir, { AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, [`--system-prompt-template=${role}`, EXTENSION_FLAG, ...pluginDirs]);
+		const controller = firstRequest(dir, await srv.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG, ...pluginDirs]);
 		// A flight's command names the folder of its extension as a plugin root (`--plugin-dir "${6%/*}"`).
-		const flight = firstRequest(dir, flightVars(home), [EXTENSION_FLAG, `--plugin-dir=${path.join(SOURCE_DIR, "..", "..", "prompts")}`]);
+		const flight = firstRequest(dir, await srv.flightEnv(home), [EXTENSION_FLAG, `--plugin-dir=${path.join(SOURCE_DIR, "..", "..", "prompts")}`]);
 
 		// The skills list renders one `- <name>: <description>` line per skill, and the task tool one `- \`<name>\`: <description>` line per agent; a mere mention of a name elsewhere does not match.
 		const skills = (system: string): string[] => [...system.matchAll(/^- ([a-z-]+): \S/gm)].map(match => match[1]);
@@ -419,7 +476,7 @@ export default function (pi) {
 				return waits++ === 0 ? { tool: "wait", input: {} } : "text";
 			});
 			try {
-				const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", `--plugin-dir=${path.join(SOURCE_DIR, "..", "..", "prompts")}`, "hi"], { cwd: dir, env: { ...plainEnv(), ANTHROPIC_BASE_URL: provider.url }, stdout: "pipe", stderr: "pipe" });
+				const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", `--plugin-dir=${path.join(SOURCE_DIR, "..", "..", "prompts")}`, "hi"], { cwd: dir, env: isolatedEnv({ ANTHROPIC_BASE_URL: provider.url }), stdout: "pipe", stderr: "pipe" });
 				const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 				if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
 				return provider.requests;
@@ -443,8 +500,10 @@ export default function (pi) {
 		git(repo, "init", "-q", "-b", "main");
 		git(repo, "commit", "-q", "--allow-empty", "-m", "start");
 		fs.writeFileSync(path.join(agent, "config.yml"), `setupVersion: 2\nstartup:\n  setupWizard: false\nworktree:\n  onStart: create\n  base: ${path.join(dir, "wt")}\n`);
+		const srv = await startOmpServer(true);
+		const ctrlEnv = await srv.controllerEnv(home);
 		const p = paths(home, SPACE);
-		updateStore(p, () => TOWER);
+		fs.mkdirSync(p.dir, { recursive: true });
 		fs.writeFileSync(p.role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
 		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, p, false);
@@ -468,7 +527,7 @@ export default function (pi) {
 			const decoder = new TextDecoder();
 			const proc = Bun.spawn(argv.map(word => (word.startsWith("--session-dir=") ? `--session-dir=${fs.mkdtempSync(path.join(dir, "sessions-"))}` : word)), {
 				cwd: repo,
-				env: { ...plainEnv(), PI_CODING_AGENT_DIR: agent },
+				env: isolatedEnv({ ...ctrlEnv, PI_CODING_AGENT_DIR: agent }),
 				terminal: { cols: 120, rows: 40, data: (_terminal, chunk) => void (output += decoder.decode(chunk, { stream: true })) },
 			});
 			try {
@@ -490,16 +549,16 @@ export default function (pi) {
 		expect(worktrees()).toBe(1);
 	}, 180_000);
 
-	test("started as a flight it has the ticket and report tools and a flight tool of status and send, keeps every tool omp gave it and omp's closing block, holds the flight template in its prompt, and registers itself in the ticket file", () => {
+	test("started as a flight it has the board, ticket and report tools and a flight tool of status and send, keeps every tool omp gave it and omp's closing block, holds the flight template in its prompt, and registers itself on the server", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
-		fs.writeFileSync(path.join(home, "reports"), "");
+		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
-		const flight = firstRequest(dir, flightVars(home), [flightFlag(dir), EXTENSION_FLAG]);
+		const flight = firstRequest(dir, await srv.flightEnv(home), [flightFlag(dir), EXTENSION_FLAG]);
 
 		expect(plain.names).toEqual(expect.arrayContaining(["read", "bash", "edit", "write", "eval", "task"]));
-		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "ticket", "flight", "report"]));
+		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "board", "ticket", "flight", "report"]));
 		expect(schemaOf(flight.tools, "flight")).toEqual(FLIGHT_FLIGHT_SCHEMA);
 		expect(flight.system).toContain("# Your work");
 		expect(plain.system).not.toContain("# Your work");
@@ -509,63 +568,55 @@ export default function (pi) {
 		expect(description).toContain("`claim`");
 		expect(description).not.toContain("`ready`");
 		// Its turn has been prepared by the time the request leaves: the row of its session is registered and placed.
-		const store = openTickets(path.join(home, TICKET_FILE));
-		try {
-			expect(store.sessionRow(SESSION_NAME)).toEqual({ key: SESSION_NAME, terminal: "t7", worktree: dir, omp: expect.any(String) });
-		} finally {
-			store.dispose();
-		}
+		const sessions = await srv.admin.agents.listSessions(SPACE, SESSION_NAME);
+		expect(sessions.find(s => s.key === SESSION_NAME)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: dir, omp_session_id: expect.any(String) });
 	}, 120_000);
 
-	test("an omp that is not the process the airport marked with its pid, such as a child of a flight's bash tool, has none of the airport's tools and writes no row over the flight's, with both extensions loaded", () => {
+	test("an omp that is not the process the airport marked with its pid, such as a child of a flight's bash tool, has none of the airport's tools and writes no row over the flight's, with both extensions loaded", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
+		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
-		const seeded = openTickets(path.join(home, TICKET_FILE));
-		seeded.register({ key: SESSION_NAME, terminal: "t7" });
-		seeded.dispose();
+		await srv.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7" });
 
-		const child = firstRequest(dir, { ...flightVars(home), AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
+		const child = firstRequest(dir, { ...(await srv.flightEnv(home)), AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
 
 		expect(sorted(child.names)).toEqual(sorted(plain.names));
-		const store = openTickets(path.join(home, TICKET_FILE));
-		try {
-			expect(store.sessionRow(SESSION_NAME)).toEqual({ key: SESSION_NAME, terminal: "t7", worktree: null });
-		} finally {
-			store.dispose();
-		}
+		const sessions = await srv.admin.agents.listSessions(SPACE, SESSION_NAME);
+		expect(sessions.find(s => s.key === SESSION_NAME)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: null });
 	}, 120_000);
 
-	test("the omp the airport marked with its own pid is the flight: it has the airport's tools", () => {
+	test("the omp the airport marked with its own pid is the flight: it has the airport's tools", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
-		fs.writeFileSync(path.join(home, "reports"), "");
+		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
 		// The shell's pid is the omp's after `exec`, as the launch line makes it.
-		const flight = firstRequest(dir, flightVars(home), [EXTENSION_FLAG, FLIGHTPLAN_FLAG], ["sh", "-c", 'AIRPORT_PID=$$ exec "$@"', "sh"]);
+		const flight = firstRequest(dir, await srv.flightEnv(home), [EXTENSION_FLAG, FLIGHTPLAN_FLAG], ["sh", "-c", 'AIRPORT_PID=$$ exec "$@"', "sh"]);
 
-		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "ticket", "flight", "flightplan", "report"]));
+		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "board", "ticket", "flight", "flightplan", "report"]));
 	}, 120_000);
 
-	test("an omp whose AIRPORT_PID is empty counts as unmarked, which the gate lets through, and is the flight", () => {
+	test("an omp whose AIRPORT_PID is empty counts as unmarked, which the gate lets through, and is the flight", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
-		fs.writeFileSync(path.join(home, "reports"), "");
+		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
-		const flight = firstRequest(dir, { ...flightVars(home), AIRPORT_PID: "" }, [EXTENSION_FLAG]);
-		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "ticket", "flight", "report"]));
+		const flight = firstRequest(dir, { ...(await srv.flightEnv(home)), AIRPORT_PID: "" }, [EXTENSION_FLAG]);
+		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "board", "ticket", "flight", "report"]));
 	}, 120_000);
 
-	test("started with the extension but without a role, with a role it does not know, or with a role and a variable missing, it has none of the airport's tools and loses nothing", () => {
+	test("started with the extension but without a role, with a role it does not know, or with a role and a variable missing, it has none of the airport's tools and loses nothing", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
+		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
 		const incomplete = { AIRPORT_ROLE: "flight", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE };
-		const environments: Record<string, string>[] = [{}, { AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, incomplete, { ...incomplete, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "" }, { ...flightVars(home), AIRPORT_ROLE: "pilot" }];
+		const environments: Record<string, string>[] = [{}, { AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, incomplete, { ...incomplete, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "" }, { ...(await srv.flightEnv(home)), AIRPORT_ROLE: "pilot" }];
 		for (const env of environments) {
 			const bare = firstRequest(dir, env, [EXTENSION_FLAG]);
 			expect(sorted(bare.names)).toEqual(sorted(plain.names));
@@ -573,7 +624,6 @@ export default function (pi) {
 			expect(bare.names).not.toContain("flight");
 			expect(bare.system).toBe(plain.system);
 		}
-		expect(fs.existsSync(path.join(home, TICKET_FILE))).toBe(false);
 	}, 120_000);
 
 	test("run as a flight in its main checkout, every tool call is blocked and the model gets the reason as an error; in another folder the calls run", async () => {
@@ -588,11 +638,12 @@ export default function (pi) {
 			const marker = path.join(dir, "marker");
 			for (const folder of [home, path.join(dir, "elsewhere")]) fs.mkdirSync(folder);
 			fs.symlinkSync(dir, path.join(dir, "link"));
+			const srv = await startOmpServer(true);
 			const provider = standInProvider([{ tool: "ticket", input: { op: "list" } }, { tool: "bash", input: { command: `touch ${marker}` } }, "text"]);
 			try {
 				const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, "hi"], {
 					cwd: dir,
-					env: { ...plainEnv(), ANTHROPIC_BASE_URL: provider.url, ...flightVars(home, mainOf(dir)) },
+					env: isolatedEnv({ ANTHROPIC_BASE_URL: provider.url, ...(await srv.flightEnv(home, mainOf(dir))) }),
 					stdout: "pipe",
 					stderr: "pipe",
 				});
@@ -622,10 +673,10 @@ export default function (pi) {
 			for (const [index, [label, env, sessions]] of cases.entries()) {
 				const home = path.join(dir, `airport-${label}`);
 				fs.mkdirSync(home);
-				const { PI_CODING_AGENT_DIR: _agent, XDG_DATA_HOME: _xdg, ...rest } = plainEnv();
+				const srv = await startOmpServer(true);
 				const proc = Bun.spawn([ompBinary(), "-p", "--no-title", EXTENSION_FLAG, "hi"], {
 					cwd: dir,
-					env: { ...rest, HOME: user, ANTHROPIC_BASE_URL: provider.url, ...flightVars(home), ...env },
+					env: isolatedEnv({ HOME: user, PI_CODING_AGENT_DIR: undefined, PI_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined, XDG_STATE_HOME: undefined, XDG_CACHE_HOME: undefined, ANTHROPIC_BASE_URL: provider.url, ...(await srv.flightEnv(home)), ...env }),
 					stdout: "pipe",
 					stderr: "pipe",
 				});
@@ -633,14 +684,8 @@ export default function (pi) {
 				if (code !== 0) throw new Error(`omp exited ${code} (${label}): ${stderr}`);
 
 				// The id the airport records for the session is the one in the file's name.
-				const store = openTickets(path.join(home, TICKET_FILE));
-				const id = (() => {
-					try {
-						return store.sessionRow(SESSION_NAME)?.omp;
-					} finally {
-						store.dispose();
-					}
-				})();
+				const rows = await srv.admin.agents.listSessions(SPACE, SESSION_NAME);
+				const id = rows.find(s => s.key === SESSION_NAME)?.omp_session_id;
 				expect(id).toEqual(expect.any(String));
 				const saved = fs.readdirSync(sessions, { recursive: true }).map(String).filter(file => file.endsWith(".jsonl"));
 				const named = saved.filter(file => file.includes(id!));
@@ -669,7 +714,7 @@ export default function (pi) {
 		const [home, agent, sessions, plainSessions] = ["home", "agent", "sessions", "plain"].map(name => path.join(dir, name));
 		for (const folder of [home, agent]) fs.mkdirSync(folder);
 		fs.writeFileSync(path.join(agent, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
-		updateStore(paths(home, SPACE), () => TOWER);
+		const srv = await startOmpServer(true);
 		const provider = standInProvider(["text"], "Generated title");
 		/** The title changes of each session file in `folder`, oldest file first: [title, source]. */
 		const titles = (folder: string): [string, string][][] =>
@@ -685,7 +730,7 @@ export default function (pi) {
 			const decoder = new TextDecoder();
 			const proc = Bun.spawn([ompBinary(), ...flags], {
 				cwd: dir,
-				env: { ...plainEnv(), PI_CODING_AGENT_DIR: agent, ANTHROPIC_BASE_URL: provider.url, ...env },
+				env: isolatedEnv({ PI_CODING_AGENT_DIR: agent, ANTHROPIC_BASE_URL: provider.url, ...env }),
 				terminal: { cols: 120, rows: 40, data: (_terminal, chunk) => void (output += decoder.decode(chunk, { stream: true })) },
 			});
 			// A real omp in a terminal shows no signal a test can await for "ready for input" or "settled after a turn" (title
@@ -711,7 +756,7 @@ export default function (pi) {
 				},
 			};
 		};
-		const controller = { AIRPORT_ROLE: "controller", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE };
+		const controller = await srv.controllerEnv(home);
 		try {
 			const plain = await interactive({}, ["--session-dir", plainSessions]);
 			await plain.say("Fix the parser so that it accepts tabs");
@@ -740,7 +785,7 @@ export default function (pi) {
 			// The plain session resumed as a controller loses its generated title; resumed again after the workspace was
 			// renamed, it still has the airport's name, read back from the mark omp kept in the file.
 			for (const label of ["alpha", "beta"]) {
-				updateStore(paths(home, SPACE), () => ({ ...TOWER, label }));
+				await srv.admin.agents.updateTower(SPACE, { label });
 				const again = await interactive(controller, ["--session-dir", plainSessions, "--continue", EXTENSION_FLAG]);
 				await again.say("Fix the parser so that it accepts tabs");
 				await again.stop();
@@ -756,6 +801,7 @@ export default function (pi) {
 		const [home, agent] = ["home", "agent"].map(name => path.join(dir, name));
 		for (const folder of [home, agent]) fs.mkdirSync(folder);
 		fs.writeFileSync(path.join(agent, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
+		const srv = await startOmpServer(true);
 		const provider = standInProvider(["text"]);
 		/** The tool names of the first request with tools that an interactive omp sends for one typed line. A real omp in a terminal shows no signal to await (as in the test above), so the waits for its first draw and the paste are real time. */
 		const toolsOf = async (env: Record<string, string>, flags: string[]): Promise<string[]> => {
@@ -764,7 +810,7 @@ export default function (pi) {
 			const decoder = new TextDecoder();
 			const proc = Bun.spawn([ompBinary(), "--no-session", ...flags], {
 				cwd: dir,
-				env: { ...plainEnv(), PI_CODING_AGENT_DIR: agent, ANTHROPIC_BASE_URL: provider.url, ...env },
+				env: isolatedEnv({ PI_CODING_AGENT_DIR: agent, ANTHROPIC_BASE_URL: provider.url, ...env }),
 				terminal: { cols: 120, rows: 40, data: (_terminal, chunk) => void (output += decoder.decode(chunk, { stream: true })) },
 			});
 			try {
@@ -783,7 +829,7 @@ export default function (pi) {
 		try {
 			const plain = await toolsOf({}, []);
 			expect(plain).toEqual(expect.arrayContaining(["ask", "edit", "write"]));
-			const flight = await toolsOf(flightVars(home), [EXTENSION_FLAG]);
+			const flight = await toolsOf(await srv.flightEnv(home), [EXTENSION_FLAG]);
 			expect(flight).toEqual(expect.arrayContaining(["edit", "write", "ticket", "flight"]));
 			expect(flight).not.toContain("ask");
 		} finally {
@@ -792,28 +838,37 @@ export default function (pi) {
 	}, 180_000);
 
 	test("a report reaches GitHub only through the reporter's two tools and the extension's own post, on the one repository and once, whatever its text asks; the summary the model wrote is scrubbed; the caller gets the URL gh printed", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		flight.tower({});
+		const flight = await boot(SERVER_FLIGHT_ENV);
 		const marker = path.join(flight.dir, "marker");
 		const secret = path.join(flight.dir, "secret");
 		fs.writeFileSync(secret, "SECRET-CONTENT-7");
 		// A context file every omp of this home reads: a plain omp shows it, the reporter must not.
 		fs.mkdirSync(path.join(flight.userHome, ".omp", "agent"), { recursive: true });
 		fs.writeFileSync(path.join(flight.userHome, ".omp", "agent", "AGENTS.md"), "CONTEXT-MARKER-3");
-		expect(firstRequest(scratch(), {}, []).system).toContain("CONTEXT-MARKER-3");
+		expect(firstRequest(scratch(), { HOME: flight.userHome, PI_CODING_AGENT_DIR: undefined, PI_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined }, []).system).toContain("CONTEXT-MARKER-3");
 		// The installed omp starts the reporter; the rig's gh is the scripted one, for the reporter and for the extension.
 		fs.rmSync(path.join(flight.dir, "bin", "omp"));
-		const saved = process.env.ANTHROPIC_BASE_URL;
+		const savedBase = process.env.ANTHROPIC_BASE_URL;
+		const savedKey = process.env.ANTHROPIC_API_KEY;
+		const savedAgent = process.env.PI_CODING_AGENT_DIR;
+		const reporterAgent = scratch();
+		fs.writeFileSync(path.join(reporterAgent, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
 		const report = async (params: object, script: Reply[]): Promise<{ outcome: Outcome; turns: ProviderRequest[]; sent: string }> => {
 			const provider = standInProvider(script);
 			process.env.ANTHROPIC_BASE_URL = provider.url;
+			process.env.ANTHROPIC_API_KEY = "placeholder-no-requests-are-sent";
+			process.env.PI_CODING_AGENT_DIR = reporterAgent;
 			// Turns omp's Auto-QA on over any settings file: the reporter must still have its two tools only.
 			process.env.PI_AUTO_QA = "1";
 			try {
 				return { outcome: await flight.run("report", params), turns: provider.requests.filter(request => request.tools?.length), sent: JSON.stringify(provider.requests) };
 			} finally {
-				if (saved === undefined) delete process.env.ANTHROPIC_BASE_URL;
-				else process.env.ANTHROPIC_BASE_URL = saved;
+				if (savedBase === undefined) delete process.env.ANTHROPIC_BASE_URL;
+				else process.env.ANTHROPIC_BASE_URL = savedBase;
+				if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+				else process.env.ANTHROPIC_API_KEY = savedKey;
+				if (savedAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = savedAgent;
 				delete process.env.PI_AUTO_QA;
 				provider.stop();
 			}

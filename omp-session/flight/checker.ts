@@ -19,8 +19,6 @@ export interface CheckerDeps {
 	plans: () => AsyncPlans;
 	/** The kind texts, as `loadKinds` read them. */
 	kinds: ReadonlyMap<KindName, KindDef>;
-	/** The clock, in milliseconds. */
-	now: () => number;
 	/** Sends the pilot a message: delivered at its next step boundary, and it starts a turn when the pilot is idle. */
 	prompt: (text: string) => void;
 }
@@ -190,7 +188,7 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 		const explanation = typeof yielded.explanation === "string" ? yielded.explanation : "";
 		let stored: Awaited<ReturnType<AsyncPlans["act"]>>;
 		try {
-			stored = await plans.act(session, { do: "verdict", id, n, verdict, explanation, findings, corrections, checker: ctx.agent.id }, "checker", deps.now());
+			stored = await plans.act(session, { do: "verdict", id, n, verdict, explanation, findings, corrections, checker: ctx.agent.id }, "checker");
 		} catch (error) {
 			const why = scrub(message(error));
 			notify("error", `flightplan: ${why}`);

@@ -108,7 +108,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 
 			try {
 				const plans = deps.plans();
-				const act = (change: Act) => plans.act(session, change, "pilot", deps.now());
+				const act = (change: Act) => plans.act(session, change, "pilot");
 				// An op's `why` is the rules' refusal; `act` and `file` return it, and the reply is worded from the plan otherwise.
 				const replyFrom = (result: { plan: Plan } | { why: string }, reply: (plan: Plan) => ToolOut): ToolOut => ("why" in result ? fail(result.why) : reply(result.plan));
 				const stepIn = (plan: Plan, id: string): Step => plan.steps.find(step => step.id === id)!;
@@ -127,7 +127,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						if ("why" in base) return fail(base.why);
 						const described = pi.getAllTools().find(tool => tool.name === "task")?.description ?? "";
 						if (!listsAgent(described, CHECKER)) return fail(`this plan needs what this session lacks: the agent ${CHECKER}. Say so on your ticket: the person installs them.`);
-						return replyFrom(await plans.file(session, { objectives: params.objectives!, tickets, steps, base: base.base }, deps.now()), plan => textOut(`plan ${plan.id} filed.\n${renderStatus(plan, deps.now())}`));
+						return replyFrom(await plans.file(session, { objectives: params.objectives!, tickets, steps, base: base.base }), plan => textOut(`plan ${plan.id} filed.\n${renderStatus(plan, deps.now())}`));
 					}
 
 					case "start": {
