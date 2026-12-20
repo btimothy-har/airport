@@ -7,7 +7,8 @@ import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import type { Tickets } from "../../../core/store/tickets/types.ts";
 import { type Args, runOp } from "../../flights/ops.ts";
 import { AirportError, type Flight } from "../../../core/store/store.ts";
-import { type Fixture, addFlight, asController, deliveryRows, disarm, gitSandbox, register, staffed, ticketsOf } from "../../../testing/world.ts";
+import { type Fixture, addFlight, asController, deliveryRows, disarm, gitSandbox, register, ticketsOf } from "../../../testing/world.ts";
+import { staffed } from "../../../testing/program-ops.ts";
 
 gitSandbox();
 

@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { mayTake } from "../../../core/store/tickets/names.ts";
 import { type Flight, load, paths } from "../../../core/store/store.ts";
-import { type Fixture, addFlight, asController, deliveryRows, disarm, git, giveTowers, register, runOp, sessionOf, staffed, ticketsOf, gitSandbox } from "../../../testing/world.ts";
+import { type Fixture, addFlight, asController, deliveryRows, disarm, git, register, sessionOf, ticketsOf, gitSandbox } from "../../../testing/world.ts";
+import { giveTowers, runOp, staffed } from "../../../testing/program-ops.ts";
 import { assignText, envelope } from "../../../core/format/text.ts";
 import { COULD_NOT, ELSEWHERE, ENDED, LOST, NOT_ARMED, NOT_TAKEN, STARTING, capitalTwin, endedFlight, fails, file, held, key, queued, refuses, registerEmpty, repoAt, sessionNameOf, statusJson, terminalAt, tower } from "../../../testing/flight-ops.ts";
 

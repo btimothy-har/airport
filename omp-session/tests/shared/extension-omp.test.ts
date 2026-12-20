@@ -6,7 +6,6 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { controllerArgv } from "../../../program/tower/controller-command.ts";
 import { paths, update as updateStore } from "../../../core/store/store.ts";
 import { controllerRole, flightRole, stamp } from "../../../core/format/text.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -15,7 +14,7 @@ import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider 
 import { openScratchpad, SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
 import { openTickets } from "../../../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { SPACE, SESSION_NAME, ALPHA, TOWER, FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, closeRigs, removeScratch } from "../../../testing/extension-rig.ts";
+import { SPACE, SESSION_NAME, ALPHA, TOWER, FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, closeRigs, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
 gitSandbox();

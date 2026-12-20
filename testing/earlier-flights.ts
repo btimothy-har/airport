@@ -7,7 +7,8 @@ import type { Tickets } from "../core/store/tickets/types.ts";
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../program/tower/earlier-flights.ts";
 import { runOp } from "../program/flights/ops.ts";
 import { type Flight, load, paths } from "../core/store/store.ts";
-import { addFlight, type Fixture, giveTowers, register, staffed, controllerOf, ticketsOf } from "./world.ts";
+import { addFlight, type Fixture, register, controllerOf, ticketsOf } from "./world.ts";
+import { giveTowers, staffed } from "./program-ops.ts";
 
 export interface Stage {
 	f: Fixture;
