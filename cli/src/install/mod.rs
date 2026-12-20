@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::copies::mkdir_0700;
+use crate::copies::{mkdir_0700, real};
 use crate::extras::{agent_folder, lay_extras, replace as staged_replace, try_lock_at};
 use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV};
 use crate::keys::set_up_keys;
@@ -29,7 +29,7 @@ use crate::version::Build;
 use crate::{AirportError, Clock, Env, auth, herdr};
 use support::{
     check_no_symlink_dir, check_tree_dirs_no_symlinks, copy_file, copy_tree, default_server_home,
-    io_err_at, is_inside, link_into_bin, quote_shell, server_home, stage_executable,
+    io_err_at, is_inside, link_into_bin, quote_shell, read_wrapper, server_home, stage_executable,
     sweep_stray_files,
 };
 
@@ -50,8 +50,14 @@ pub struct InstallResult {
     pub written: Vec<PathBuf>,
     pub notes: Vec<String>,
     pub keys: Vec<String>,
+    pub previous_wrapper: bool,
+    pub previous_server_url_file: Option<PathBuf>,
+    pub kept_server: bool,
+    pub replaced_server: bool,
     pub server_url_file: PathBuf,
     pub state_folder: PathBuf,
+    pub previous_state_folder: Option<PathBuf>,
+    pub state_folder_changed: bool,
 }
 
 struct HerdrHomeRunner<'a> {
@@ -158,26 +164,56 @@ fn laydown(
         }
     }
 
-    // Refuse missing/invalid --server before creating <home>/airport or the state folder.
-    let Some(server_src) = &tools.server else {
-        return Err(AirportError::new(
-            "airport install: a server binary is needed: pass --server <path>",
-        ));
-    };
-    if !fs::metadata(server_src).is_ok_and(|m| m.is_file()) {
-        return Err(AirportError::new(format!(
-            "airport install: server binary not found: {}",
-            server_src.display()
-        )));
-    }
-    let resolved_server_home = server_home(env, tools.user_home.as_deref(), cwd)?;
-
     let program = herdr_home.join("airport");
+    let wrapper = program.join("airport");
+    let earlier_wrapper = read_wrapper(&wrapper)?;
+    let previous_wrapper = earlier_wrapper.is_some();
+    let previous_server_url_file = earlier_wrapper
+        .as_ref()
+        .and_then(|(u, _)| u.as_ref().map(PathBuf::from));
+    let previous_state_folder = earlier_wrapper
+        .as_ref()
+        .and_then(|(_, s)| s.as_ref().map(PathBuf::from));
+
+    // Decide server mode and validate all paths BEFORE creating <home>/airport or the state folder.
+    let kept_server = tools.server.is_none() && previous_server_url_file.is_some();
+    let server_src = match &tools.server {
+        Some(path) => {
+            if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
+                return Err(AirportError::new(format!(
+                    "airport install: server binary not found: {}",
+                    path.display()
+                )));
+            }
+            Some(path.as_path())
+        }
+        None if kept_server => None,
+        None => {
+            return Err(AirportError::new(
+                "airport install: a server binary is needed: pass --server <path>",
+            ));
+        }
+    };
+    let resolved_server_home = if kept_server {
+        previous_server_url_file
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .ok_or_else(|| AirportError::new("airport install: invalid prior server URL file"))?
+    } else {
+        server_home(env, tools.user_home.as_deref(), cwd)?
+    };
     let real_program =
         fs::canonicalize(&program).unwrap_or_else(|_| real_herdr_home.join("airport"));
     if is_inside(&real_program, state) {
         return Err(AirportError::new(format!(
             "airport install: AIRPORT_HOME is inside {}: its files would be deleted",
+            program.display()
+        )));
+    }
+    if !kept_server && is_inside(&real_program, &resolved_server_home) {
+        return Err(AirportError::new(format!(
+            "airport install: AIRPORT_SERVER_HOME is inside {}: its files would be deleted",
             program.display()
         )));
     }
@@ -250,14 +286,25 @@ fn laydown(
 
     let server_binary = program.join("bin").join("airport-server");
     let server_version = program.join("server-version");
-    stage_executable(server_src, &server_binary)?;
-    written.push(server_binary);
-    staged_replace(
-        &server_version,
-        format!("{} {}\n", tools.build.version, tools.build.commit).as_bytes(),
-    )
-    .map_err(|e| io_err_at("write", &server_version, e))?;
-    written.push(server_version);
+    let mut replaced_server = false;
+    if let Some(src) = server_src {
+        replaced_server = server_binary.exists();
+        stage_executable(src, &server_binary)?;
+        written.push(server_binary);
+        staged_replace(
+            &server_version,
+            format!("{} {}\n", tools.build.version, tools.build.commit).as_bytes(),
+        )
+        .map_err(|e| io_err_at("write", &server_version, e))?;
+        written.push(server_version);
+    } else {
+        if server_binary.exists() {
+            written.push(server_binary);
+        }
+        if server_version.exists() {
+            written.push(server_version);
+        }
+    }
 
     let start = format!(
         "{} {}",
@@ -289,7 +336,13 @@ fn laydown(
             variables.push(format!("{name}={}", quote_shell(&val)));
         }
     }
-    let server_url_file = resolved_server_home.join("server.url");
+    let server_url_file = if kept_server {
+        previous_server_url_file
+            .clone()
+            .unwrap_or_else(|| resolved_server_home.join("server.url"))
+    } else {
+        resolved_server_home.join("server.url")
+    };
     variables.push(format!(
         "{SERVER_URL_FILE_ENV}={}",
         quote_shell(&server_url_file.to_string_lossy())
@@ -301,7 +354,6 @@ fn laydown(
             quote_shell(&resolved_server_home.to_string_lossy())
         ));
     }
-    let wrapper = program.join("airport");
     let wrapper_text = format!(
         "#!/bin/sh\nunset {SERVER_URL_ENV}\nexport {}\nPATH={}:\"$PATH\" exec {start} \"$@\"\n",
         variables.join(" "),
@@ -359,11 +411,21 @@ fn laydown(
     .map_err(|e| io_err_at("write", &version_path, e))?;
     written.push(version_path);
 
+    let state_folder_changed = previous_state_folder
+        .as_deref()
+        .is_some_and(|prev| real(prev) != real(state));
+
     Ok(InstallResult {
         written,
         notes,
         keys,
+        previous_wrapper,
+        previous_server_url_file,
+        kept_server,
+        replaced_server,
         server_url_file,
         state_folder: state.to_path_buf(),
+        previous_state_folder,
+        state_folder_changed,
     })
 }
