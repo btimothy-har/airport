@@ -317,3 +317,134 @@ fn hc_json_with_timeout_forwards_timeout_to_runner() {
         Some(Duration::from_millis(PROBE_MS))
     );
 }
+
+#[test]
+fn place_resolve_and_plan_lookup_distinguish_error_codes() {
+    use crate::SystemClock;
+    use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+
+    struct StaticTransport(u16, &'static str);
+    impl Transport for StaticTransport {
+        fn send(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<RawResponse, TransportError> {
+            Ok(RawResponse {
+                status: self.0,
+                reason: String::new(),
+                body: self.1.into(),
+            })
+        }
+    }
+    let mk = |status, body| {
+        HttpClient::with_parts(
+            StaticTransport(status, body),
+            SystemClock,
+            BaseUrl::Static("http://127.0.0.1:1".into()),
+            None,
+            RetryPolicy::default(),
+        )
+    };
+    for (status, body, is_ok) in [
+        (404, r#"{"error":"http_error","message":"no route"}"#, true),
+        (
+            405,
+            r#"{"error":"method_not_allowed","message":"old"}"#,
+            true,
+        ),
+        (404, r#"{"error":"not_found","message":"missing"}"#, false),
+        (500, r#"{"error":"internal","message":"boom"}"#, false),
+    ] {
+        let res = resolve_place_for_status(&mk(status, body), "/p");
+        assert_eq!(res.is_ok(), is_ok);
+        if is_ok {
+            assert_eq!(res.unwrap(), None);
+        }
+    }
+    for (status, body, is_ok) in [
+        (404, r#"{"error":"not_found","message":"missing"}"#, true),
+        (400, r#"{"error":"unreadable","message":"bad doc"}"#, true),
+        (404, r#"{"error":"http_error","message":"old"}"#, false),
+        (500, r#"{"error":"internal","message":"boom"}"#, false),
+    ] {
+        let res = plan_of(&mk(status, body), Some("omp-1"));
+        assert_eq!(res.is_ok(), is_ok);
+        if is_ok {
+            assert!(res.unwrap().is_none());
+        }
+    }
+}
+
+#[test]
+fn classifies_live_conditions_in_precedence_order_and_enforces_idle_boundary() {
+    let t0 = 1_000_000;
+    assert!(!is_idle_elapsed(Some((t0 - 599_999) as f64), t0));
+    assert!(is_idle_elapsed(Some((t0 - 600_000) as f64), t0));
+    assert!(!is_idle_elapsed(None, t0));
+
+    let (no, yes) = (|| Ok(false), || Ok(true));
+    let cases = [
+        (
+            false,
+            false,
+            t0 + 119_999,
+            Some("working"),
+            None,
+            false,
+            (None, None),
+        ),
+        (
+            false,
+            false,
+            t0 + 120_000,
+            Some("blocked"),
+            None,
+            false,
+            (Some(StatusCondition::Unregistered), None),
+        ),
+        (
+            false,
+            true,
+            t0,
+            Some("error"),
+            Some(2),
+            true,
+            (Some(StatusCondition::Error), None),
+        ),
+        (
+            false,
+            true,
+            t0,
+            Some("idle"),
+            Some(2),
+            true,
+            (Some(StatusCondition::Held), Some(2)),
+        ),
+        (
+            true,
+            false,
+            t0 + 120_000,
+            Some("error"),
+            Some(2),
+            true,
+            (Some(StatusCondition::Unplaced), None),
+        ),
+    ];
+    for (unplaced, reg, now, act, held, idle, expected) in cases {
+        let got = classify_live_condition(
+            unplaced,
+            no,
+            reg,
+            t0,
+            now,
+            act,
+            held,
+            if idle { yes } else { no },
+        )
+        .unwrap();
+        assert_eq!(got, expected);
+    }
+}
