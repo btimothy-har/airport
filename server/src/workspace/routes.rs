@@ -64,6 +64,10 @@ impl FromRequestParts<AppState> for WorkspaceCaller {
     }
 }
 
+async fn workspace_not_implemented(_caller: WorkspaceCaller) -> Response {
+    not_implemented().await
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -72,7 +76,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
-            get(get_channel).patch(not_implemented),
+            get(get_channel).patch(workspace_not_implemented),
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
@@ -80,16 +84,15 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
-            post(not_implemented),
+            post(workspace_not_implemented),
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
-            post(not_implemented),
+            post(workspace_not_implemented),
         )
         .route("/api/v1/towers/{tower_id}/workspace/seen", post(mark_seen))
         .route("/api/v1/towers/{tower_id}/workspace/unread", get(unread))
 }
-
 #[derive(Deserialize)]
 struct ListQuery {
     show: Option<WorkspaceShowFilter>,

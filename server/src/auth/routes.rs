@@ -145,11 +145,14 @@ pub async fn auth_cookie(
     let Some(raw) = query.t.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return unauthorized("missing token");
     };
-    let session_raw = match store::exchange_one_time_link(&state.store, raw) {
-        Ok(Some(tok)) => tok,
+    let (session_raw, revoked_link_id) = match store::exchange_one_time_link(&state.store, raw) {
+        Ok(Some(res)) => res,
         Ok(None) => return unauthorized("invalid or used sign-in link"),
         Err(err) => return map_store_err(err),
     };
+    if let Some(revoked_id) = revoked_link_id {
+        state.connections.close_token(&revoked_id);
+    }
     let cookie = format!("airport_session={session_raw}; HttpOnly; SameSite=Strict; Path=/");
     let mut resp = StatusCode::FOUND.into_response();
     let h = resp.headers_mut();
@@ -174,7 +177,9 @@ pub async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> R
         if let Err(resp) = check_same_origin(&headers) {
             return resp;
         }
-        store::revoke_cookie_session(&state.store, &cookie_tok);
+        if let Some(token_id) = store::revoke_cookie_session(&state.store, &cookie_tok) {
+            state.connections.close_token(&token_id);
+        }
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
     resp.headers_mut().insert(
@@ -199,13 +204,39 @@ pub async fn mint_token(
     auth: AuthUser,
     payload: Result<Json<MintTokenRequest>, JsonRejection>,
 ) -> Response {
-    if auth.identity.role != TokenRole::Human {
-        return forbidden("human role required");
+    if auth.identity.role == TokenRole::Pilot {
+        return forbidden("pilots cannot mint tokens");
     }
     let Json(req) = match payload {
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
+    if auth.identity.role == TokenRole::Controller {
+        if req.role != TokenRole::Pilot {
+            return forbidden("controllers can only mint pilot tokens");
+        }
+        let target_tower = req
+            .tower_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if target_tower != auth.identity.tower_id.as_deref() {
+            return forbidden("controllers can only mint pilot tokens for their own tower");
+        }
+        if req
+            .flight_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "controller-minted pilot tokens require flight_id",
+            );
+        }
+    }
     match store::mint_token(&state.store, req) {
         Ok(resp) => (StatusCode::CREATED, Json(resp)).into_response(),
         Err(err) => map_store_err(err),
@@ -217,16 +248,22 @@ pub async fn revoke_token(
     auth: AuthUser,
     Path(token_id): Path<String>,
 ) -> Response {
-    if auth.identity.role != TokenRole::Human {
-        return forbidden("human role required");
+    if auth.identity.role == TokenRole::Pilot {
+        return forbidden("pilots cannot revoke tokens");
     }
-    match store::revoke_token(&state.store, &token_id) {
-        Ok(RevokeOutcome::Revoked) => StatusCode::NO_CONTENT.into_response(),
+    match store::revoke_token(&state.store, &token_id, &auth.identity) {
+        Ok(RevokeOutcome::Revoked) => {
+            state.connections.close_token(&token_id);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(RevokeOutcome::NotFound) => {
             api_error(StatusCode::NOT_FOUND, "not_found", "token not found")
         }
         Ok(RevokeOutcome::BootstrapProtected) => {
             forbidden("bootstrap human token cannot be revoked via API")
+        }
+        Ok(RevokeOutcome::Forbidden) => {
+            forbidden("controllers can only revoke pilot tokens for their own tower")
         }
         Err(err) => map_store_err(err),
     }

@@ -313,15 +313,15 @@ describe("server sign-in tokens and role auth", () => {
 					})
 				).status,
 			).toBe(403);
-			expect(
-				(
-					await fetch(`${url}/api/v1/tokens/${pilotMint.data.token_id}`, {
-						method: "DELETE",
-						headers: bearer(roleTok),
-					})
-				).status,
-			).toBe(403);
 		}
+		expect(
+			(
+				await fetch(`${url}/api/v1/tokens/${pilotMint.data.token_id}`, {
+					method: "DELETE",
+					headers: bearer(pilotTok),
+				})
+			).status,
+		).toBe(403);
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers`, {
@@ -361,5 +361,197 @@ describe("server sign-in tokens and role auth", () => {
 		]);
 		pilotAc.abort();
 		expect(pilotRead).toBe("timeout");
+	});
+
+	test("controller mints and revokes own-tower pilot tokens only, and revoke/logout close open SSE streams", async () => {
+		const home = mkHome();
+		const { url, token } = await startServer(home);
+		for (const id of ["t1", "t2"]) {
+			expect(
+				(
+					await fetch(`${url}/api/v1/towers`, {
+						method: "POST",
+						headers: { ...bearer(token), "content-type": "application/json" },
+						body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/work/p-${id}` }),
+					})
+				).status,
+			).toBe(201);
+		}
+		const ctrl1Mint = await mint(url, token, {
+			role: "controller",
+			tower_id: "t1",
+			flight_id: null,
+			terminal_key: "controller:t1",
+		});
+		const ctrl1Tok = fs.readFileSync(ctrl1Mint.data.token_file, "utf8").trim();
+		const pilot2Mint = await mint(url, token, {
+			role: "pilot",
+			tower_id: "t2",
+			flight_id: "f2",
+			terminal_key: "p2",
+		});
+
+		const minted = await mint(url, ctrl1Tok, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "p1",
+		});
+		expect(minted.res.status).toBe(201);
+		const pilot1Tok = fs.readFileSync(minted.data.token_file, "utf8").trim();
+
+		for (const [label, body, status] of [
+			["controller mints human", { role: "human", tower_id: null, flight_id: null, terminal_key: null }, 403],
+			["controller mints controller", { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "c1" }, 403],
+			["controller mints other tower pilot", { role: "pilot", tower_id: "t2", flight_id: "f1", terminal_key: "p1" }, 403],
+			["controller mints pilot without tower_id", { role: "pilot", tower_id: null, flight_id: "f1", terminal_key: "p1" }, 403],
+			["controller mints pilot without flight_id", { role: "pilot", tower_id: "t1", flight_id: null, terminal_key: "p1" }, 400],
+		] as const) {
+			const r = await mint(url, ctrl1Tok, body);
+			expect(r.res.status, label).toBe(status);
+		}
+		expect((await mint(url, pilot1Tok, { role: "pilot", tower_id: "t1", flight_id: "f9", terminal_key: "p9" })).res.status).toBe(403);
+
+		const listed = (await (await fetch(`${url}/api/v1/tokens`, { headers: bearer(token) })).json()) as TokenListResponse;
+		const bootstrapId = listed.tokens.find((t) => t.role === "human")!.token_id;
+		for (const [label, id] of [
+			["bootstrap human", bootstrapId],
+			["own controller", ctrl1Mint.data.token_id],
+			["other tower pilot", pilot2Mint.data.token_id],
+		]) {
+			expect(
+				(await fetch(`${url}/api/v1/tokens/${id}`, { method: "DELETE", headers: bearer(ctrl1Tok) })).status,
+				label,
+			).toBe(403);
+		}
+
+		// Open two SSE streams for pilot1, then revoke pilot1 as ctrl1 -> both streams hit EOF immediately.
+		const s1 = await fetch(`${url}/api/v1/events?tower_id=t1`, { headers: bearer(pilot1Tok) });
+		const s2 = await fetch(`${url}/api/v1/events?tower_id=t1`, { headers: bearer(pilot1Tok) });
+		expect(s1.status).toBe(200);
+		expect(s2.status).toBe(200);
+		const r1 = s1.body!.getReader();
+		const r2 = s2.body!.getReader();
+
+		const del = await fetch(`${url}/api/v1/tokens/${minted.data.token_id}`, {
+			method: "DELETE",
+			headers: bearer(ctrl1Tok),
+		});
+		expect(del.status).toBe(204);
+		expect(
+			(await fetch(`${url}/api/v1/tokens/${minted.data.token_id}`, { method: "DELETE", headers: bearer(ctrl1Tok) })).status,
+		).toBe(404);
+
+		const drain = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+			while (true) {
+				const next = await Promise.race([
+					reader.read(),
+					Bun.sleep(1000).then(() => ({ done: false, value: undefined, timedOut: true })), // Guard against hung SSE stream.
+				]);
+				if ("timedOut" in next) return "timeout";
+				if (next.done) return "eof";
+			}
+		};
+		expect(await drain(r1)).toBe("eof");
+		expect(await drain(r2)).toBe("eof");
+		expect((await fetch(`${url}/api/v1/events?tower_id=t1`, { headers: bearer(pilot1Tok) })).status).toBe(401);
+
+		// One-time link exchange revokes the link token and closes any bearer SSE stream opened with it;
+		// cookie logout also closes open SSE streams immediately.
+		const linkMint = await mint(url, token, { role: "human", tower_id: null, flight_id: null, terminal_key: null });
+		const linkTok = fs.readFileSync(linkMint.data.token_file, "utf8").trim();
+		const linkSse = await fetch(`${url}/api/v1/events`, { headers: bearer(linkTok) });
+		expect(linkSse.status).toBe(200);
+		const lr = linkSse.body!.getReader();
+		const login = await fetch(`${url}/auth?t=${linkTok}`, { redirect: "manual" });
+		expect(login.status).toBe(302);
+		expect(await drain(lr)).toBe("eof");
+		const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+		const cookieSse = await fetch(`${url}/api/v1/events`, { headers: { cookie } });
+		expect(cookieSse.status).toBe(200);
+		const cr = cookieSse.body!.getReader();
+		expect(
+			(await fetch(`${url}/api/v1/auth/logout`, { method: "POST", headers: { cookie, "sec-fetch-site": "same-origin" } })).status,
+		).toBe(204);
+		expect(await drain(cr)).toBe("eof");
+		expect((await fetch(`${url}/api/v1/events`, { headers: { cookie } })).status).toBe(401);
+	});
+
+	test("scopes tower reads for controller and pilot, protects workspace 501 stubs, and blocks controller take-up reports_enabled", async () => {
+		const home = mkHome();
+		const { url, token } = await startServer(home);
+		for (const [id, place_key] of [
+			["t1-old", "/work/r-same"],
+			["t1", "/work/r-same"],
+			["t2", "/work/r-other"],
+		]) {
+			expect(
+				(
+					await fetch(`${url}/api/v1/towers`, {
+						method: "POST",
+						headers: { ...bearer(token), "content-type": "application/json" },
+						body: JSON.stringify({ id, place_key, place_path: `/work/p-${id}` }),
+					})
+				).status,
+			).toBe(201);
+		}
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/t1-old`, {
+					method: "PATCH",
+					headers: { ...bearer(token), "content-type": "application/json" },
+					body: JSON.stringify({ reports_enabled: true }),
+				})
+			).status,
+		).toBe(200);
+
+		const ctrl1 = fs.readFileSync(
+			(await mint(url, token, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" })).data.token_file,
+			"utf8",
+		).trim();
+		const pilot1 = fs.readFileSync(
+			(await mint(url, token, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" })).data.token_file,
+			"utf8",
+		).trim();
+
+		const humanList = (await (await fetch(`${url}/api/v1/towers`, { headers: bearer(token) })).json()) as { towers: { id: string }[] };
+		const ctrlList = (await (await fetch(`${url}/api/v1/towers`, { headers: bearer(ctrl1) })).json()) as { towers: { id: string }[] };
+		const pilotList = (await (await fetch(`${url}/api/v1/towers`, { headers: bearer(pilot1) })).json()) as { towers: { id: string }[] };
+		expect(humanList.towers.map((t) => t.id).sort()).toEqual(["t1", "t1-old", "t2"]);
+		expect(ctrlList.towers.map((t) => t.id)).toEqual(["t1"]);
+		expect(pilotList.towers.map((t) => t.id)).toEqual(["t1"]);
+
+		expect((await fetch(`${url}/api/v1/towers/t2`, { headers: bearer(token) })).status).toBe(200);
+		expect((await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(ctrl1) })).status).toBe(200);
+		expect((await fetch(`${url}/api/v1/towers/t2`, { headers: bearer(ctrl1) })).status).toBe(403);
+		expect((await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(pilot1) })).status).toBe(200);
+		expect((await fetch(`${url}/api/v1/towers/t2`, { headers: bearer(pilot1) })).status).toBe(403);
+
+		for (const [method, p] of [
+			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
+			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
+			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
+		] as const) {
+			expect((await fetch(`${url}${p}`, { method })).status, `unauth ${method} ${p}`).toBe(401);
+			expect((await fetch(`${url}${p}`, { method, headers: bearer(pilot1) })).status, `pilot ${method} ${p}`).toBe(403);
+			expect((await fetch(`${url}${p}`, { method, headers: bearer(ctrl1) })).status, `ctrl ${method} ${p}`).toBe(501);
+			expect((await fetch(`${url}${p}`, { method, headers: bearer(token) })).status, `human ${method} ${p}`).toBe(501);
+		}
+
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/t1/controller/take-up`, {
+					method: "POST",
+					headers: { ...bearer(ctrl1), "content-type": "application/json" },
+					body: JSON.stringify({ from_tower_id: "t1-old" }),
+				})
+			).status,
+		).toBe(204);
+		const t1After = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(token) })).json()) as {
+			taken_from: string | null;
+			reports_enabled: boolean;
+		};
+		expect(t1After.taken_from).toBe("t1-old");
+		expect(t1After.reports_enabled).toBe(false);
 	});
 });
