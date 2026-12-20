@@ -161,6 +161,19 @@ pub fn lookup_token(store: &Store, raw: &str) -> Result<Option<StoredAuth>, Stor
     })
 }
 
+pub fn token_is_active(store: &Store, token_id: &str) -> Result<bool, StoreError> {
+    store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT 1 FROM tokens WHERE token_id = ?1 AND revoked_at IS NULL",
+            params![token_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|row| row.is_some())
+        .map_err(internal)
+    })
+}
+
 pub fn exchange_one_time_link(store: &Store, raw: &str) -> Result<Option<String>, StoreError> {
     let now = now_ms();
     let session_id = format!("tok_{}", random_hex(8).map_err(internal)?);

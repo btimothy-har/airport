@@ -532,6 +532,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/controller": {
         parameters: {
             query?: never;
@@ -908,6 +924,21 @@ export interface components {
             flight_terminal: string;
             /** Format: int64 */
             hold_number?: number | null;
+        };
+        ConnectionListResponse: {
+            connections: components["schemas"]["ConnectionRecord"][];
+        };
+        ConnectionRecord: {
+            /** Format: int64 */
+            connected_at: number;
+            /** Format: int64 */
+            connection_id: number;
+            flight_id?: string | null;
+            role: components["schemas"]["TokenRole"];
+            session_key?: string | null;
+            terminal_key?: string | null;
+            token_id: string;
+            tower_id?: string | null;
         };
         ControllerNewsResponse: {
             conditions: components["schemas"]["ConditionEntry"][];
@@ -2165,6 +2196,7 @@ export interface operations {
             query?: {
                 tower_id?: string;
                 scope?: string;
+                session_key?: string;
             };
             header?: never;
             path?: never;
@@ -3638,6 +3670,43 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionListResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

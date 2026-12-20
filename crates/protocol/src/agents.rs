@@ -186,3 +186,22 @@ pub struct TakeUpControllerRequest {
 pub struct TakeUpScratchpadRequest {
     pub from_tower_id: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionRecord {
+    pub connection_id: u64,
+    pub token_id: String,
+    pub role: crate::TokenRole,
+    pub tower_id: Option<String>,
+    pub flight_id: Option<String>,
+    pub terminal_key: Option<String>,
+    pub session_key: Option<String>,
+    pub connected_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionListResponse {
+    pub connections: Vec<ConnectionRecord>,
+}
