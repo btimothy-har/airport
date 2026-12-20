@@ -126,7 +126,7 @@ fn parse_set_args(args: &[String]) -> Result<ParsedSet, AirportError> {
     Ok(out)
 }
 
-fn lexical_abs(path: &Path) -> PathBuf {
+pub(crate) fn lexical_abs(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
