@@ -277,7 +277,8 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         let db_path = dir.join("airport.db");
-        let store = Arc::new(Store::open(&db_path, &dir, StoreConfig::default()).expect("open"));
+        let store =
+            Arc::new(Store::open_for_test(&db_path, &dir, StoreConfig::default()).expect("open"));
         let now = now_ms();
 
         // Seed 50 towers (45 historical towers with 0 flights, 5 active towers with 1 flight each)

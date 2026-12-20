@@ -685,7 +685,8 @@ mod tests {
             now_ms()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
+        let store =
+            Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
         let (tx, _) = broadcast::channel(32);
         store
             .create_tower(

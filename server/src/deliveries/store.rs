@@ -443,7 +443,7 @@ mod tests {
         }
 
         fn open_store(&self) -> Store {
-            Store::open(&self.0.join("airport.db"), &self.0, StoreConfig::default())
+            Store::open_for_test(&self.0.join("airport.db"), &self.0, StoreConfig::default())
                 .expect("open store")
         }
     }
