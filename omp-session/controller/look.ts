@@ -87,10 +87,10 @@ export function registerLook(s: AirportSession): Look {
 		let seconds = DEFAULT_WATCH_SECONDS;
 		try {
 			// A workspace with no log cursor gets one at the newest log entry; what its flights write during the controller's first turn is then news. The message cursor is never seeded: a message sent before is unread.
-			await store.news(space, []);
+			await store.news(space);
 			seconds = await store.watch(space);
 		} catch (error) {
-			// A store that cannot be read now (a locked or newer file) does not end the start: the looks run at the default and try it again. A fault of the code itself is not that.
+			// A server that cannot be read now does not end the start: the looks run at the default and try again. A fault of the code itself is not that.
 			if (error instanceof TypeError || error instanceof ReferenceError) throw error;
 		}
 		startPoll(ctx, seconds);

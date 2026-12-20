@@ -1,19 +1,28 @@
 /** The pilot's engine through its registrations on a fake `ExtensionAPI`: the tool, the checker hooks, the session hooks, the widget and `/flightplan`, over a real plan store and git repository. */
-import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import type { Act, NewStep, Plan, Who } from "../../../core/store/plans.ts";
-import { openTickets } from "../../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import type { Tickets } from "../../../core/store/tickets/types.ts";
+import { createClient } from "../../../client/index.ts";
+import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { type Act, type NewStep, nextText, type Plan, type Who } from "../../../core/store/plans.ts";
+import { AirportError } from "../../../core/store/store.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { CHECKER } from "../../flight/checker.ts";
-import flightplanEntry, { flightplanEngine, sessionPlans } from "../../flight/index.ts";
-import { localSessionStore } from "../../shared/store.ts";
+import type { Flight } from "../../flight/index.ts";
+import { openSessionStore } from "../../shared/store.ts";
 import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 import type { ToolOut } from "../../flight/util.ts";
+
+mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
+	KeybindingsManager: { inMemory: () => ({ matches: () => false }) },
+}));
+mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
+	decodeInput: () => [],
+}));
+// Dynamic import so mock.module stand-ins register before flight/index.ts loads TUI view modules.
+const { default: flightplanEntry, flightplanEngine, sessionPlans } = await import("../../flight/index.ts");
 
 type Hook = (event: unknown, ctx: ExtensionContext) => unknown;
 type RegisteredTool = { name: string; execute: (id: string, params: unknown, signal: unknown, onUpdate: unknown, ctx: ExtensionContext) => Promise<ToolOut> };
@@ -25,9 +34,8 @@ type Call = { block?: true; reason?: string; input?: { tasks?: { task: string }[
 /** The registration's schema builders are opaque: params go straight to `execute`. */
 const OPAQUE_ZOD = new Proxy({}, { get: function chain(): unknown { return new Proxy(() => {}, { get: chain, apply: () => new Proxy({}, { get: chain }) }); } });
 
+const SPACE = "sp";
 const SESSION = "omp-session";
-const FILED = 1_000_000;
-const NOW = FILED + 125_000;
 const STATUS = "airport.flightplan.status";
 const OBJECTIVE = "Parse minutes";
 const RESEARCH: NewStep = { id: "research", kind: "research", goal: "Find the parser", criteria: [] };
@@ -38,7 +46,6 @@ const FILE_TOOL = { op: "file", objectives: [OBJECTIVE], tickets: [1], steps: [{
 const USAGE = "usage: /flightplan | /flightplan resume [words] | /flightplan stop <reason> | /flightplan status";
 
 const dirs: string[] = [];
-const stores: Tickets[] = [];
 const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
 
 beforeAll(() => {
@@ -53,8 +60,8 @@ afterAll(() => {
 	}
 });
 
-afterEach(() => {
-	for (const store of stores.splice(0)) store.dispose();
+afterEach(async () => {
+	await cleanupTestServers();
 	for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -89,10 +96,10 @@ function fakePi() {
 }
 
 /**
- * A flight's main session on a repository with branch `main`, over a real plan store holding `steps` as the session's
- * plan (none when omitted), filed at FILED; the clock stands at NOW.
+ * A flight's main session on a repository with branch `main`, over a real server holding `steps` as the session's
+ * plan (none when omitted).
  */
-function world(steps?: NewStep[], objective = OBJECTIVE) {
+async function world(steps?: NewStep[], objective = OBJECTIVE) {
 	const dir = tempDir("fp-engine-");
 	const repo = path.join(dir, "repo");
 	fs.mkdirSync(repo);
@@ -105,24 +112,56 @@ function world(steps?: NewStep[], objective = OBJECTIVE) {
 	git("add", ".");
 	git("commit", "-qm", "base");
 
-	const tickets = openTickets(path.join(dir, TICKET_FILE));
-	stores.push(tickets);
-	const plans = tickets.plans;
-	if (steps !== undefined) plans.file(SESSION, { objectives: [objective], tickets: [1], base: "main", steps: [...steps, REVIEW] }, FILED);
-	const localStore = localSessionStore(dir);
-	stores.push(localStore as unknown as Tickets);
+	const server = await startServer(mkHome());
+	const admin = createClient({ baseUrl: server.url, token: server.humanToken });
+	await admin.agents.createTower({ id: SPACE, place_key: repo, place_path: repo, repo_label: "repo" });
+	const pilotToken = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t1" });
+	const controllerToken = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: "t0" });
+	const pilotStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: pilotToken.tokenFile });
+	const controllerStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: controllerToken.tokenFile });
+	const personStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: server.humanTokenFile });
+	const storeFor = (by: Who) => (by === "controller" ? controllerStore : by === "person" ? personStore : pilotStore);
+	await pilotStore.registerSession(SPACE, { key: `${SPACE}/a@t1`, terminal: "t1" });
+	await pilotStore.identifySession(SPACE, `${SPACE}/a@t1`, "t1", SESSION);
+	const plans = sessionPlans(pilotStore, SPACE);
+	if (steps !== undefined) {
+		const filed = await plans.file(SESSION, { objectives: [objective], tickets: [1], base: "main", steps: [...steps, REVIEW] });
+		if (!("plan" in filed)) throw new Error(`refused: ${filed.why}`);
+	}
+	let clock: number | undefined;
+	const now = () => clock ?? Date.now();
+	const personAct: Flight["personAct"] = async ask => {
+		if (ask.op === "stop") {
+			const done = await personStore.planAct(SPACE, ask.session, { do: "stop", reason: ask.reason }, "person");
+			return "plan" in done ? { next: nextText(done.plan) } : done;
+		}
+		const cur = await personStore.planCurrent(SPACE, ask.session);
+		const action = cur?.hold?.reason === "failed" ? "continue" : "refuse";
+		const done = await personStore.planAct(SPACE, ask.session, { do: "answer", action, words: ask.words, holds: ask.holds }, "person");
+		return "plan" in done ? { next: nextText(done.plan) } : done;
+	};
 	const pi = fakePi();
 	const shown: (Plan | undefined)[] = [];
-	flightplanEngine(pi.api, { plans: () => sessionPlans(localStore, "sp"), kinds: loadKinds(KINDS_DIR), now: () => NOW, show: async (_ctx, read) => void shown.push(await read()) });
-
+	flightplanEngine(pi.api, { plans: () => plans, kinds: loadKinds(KINDS_DIR), now, show: async (_ctx, read) => void shown.push(await read()), personAct });
 	const widgets: (string[] | undefined)[] = [];
+	const widgetWaiters: { match: (lines: string[] | undefined) => boolean; resolve: () => void }[] = [];
 	const notices: { text: string; level: string }[] = [];
 	const ctxOf = (session = SESSION): ExtensionContext =>
 		({
 			agent: { kind: "main", name: "main", id: "Main", depth: 0 },
 			cwd: repo,
 			hasUI: true,
-			ui: { notify: (text: string, level: string) => notices.push({ text, level }), setWidget: (_key: string, lines: string[] | undefined) => widgets.push(lines) },
+			ui: {
+				notify: (text: string, level: string) => notices.push({ text, level }),
+				setWidget: (_key: string, lines: string[] | undefined) => {
+					widgets.push(lines);
+					for (let i = widgetWaiters.length - 1; i >= 0; i--) {
+						if (widgetWaiters[i].match(lines)) {
+							widgetWaiters.splice(i, 1)[0].resolve();
+						}
+					}
+				},
+			},
 			sessionManager: { getSessionId: () => session },
 		}) as unknown as ExtensionContext;
 
@@ -146,35 +185,43 @@ function world(steps?: NewStep[], objective = OBJECTIVE) {
 		await pi.commands.get("flightplan")!.handler(args, ctxOf(session));
 	};
 	/** An act made straight on the store, to set a plan up. */
-	const act = (step: Act, by: Who = "pilot", at = FILED): Plan => {
-		const done = plans.act(SESSION, step, by, at);
+	const act = async (step: Act, by: Who = "pilot"): Promise<Plan> => {
+		const done = await storeFor(by).planAct(SPACE, SESSION, step, by);
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};
 	/** The design started and failed its first two checks: the plan is held. */
-	const holdDesign = (): void => {
-		act({ do: "start", id: "design" });
+	const holdDesign = async (): Promise<void> => {
+		await act({ do: "start", id: "design" });
 		for (const n of [1, 2]) {
-			act({ do: "end", id: "design", result: "designed", commits: [] });
-			act({ do: "verdict", id: "design", n, verdict: "fail", explanation: "too thin", findings: [], corrections: [], checker: "c" }, "checker");
+			await act({ do: "end", id: "design", result: "designed", commits: [] });
+			await act({ do: "verdict", id: "design", n, verdict: "fail", explanation: "too thin", findings: [], corrections: [], checker: "c" }, "checker");
 		}
 	};
-	const current = (): Plan => plans.current(SESSION)!;
+	const current = async (): Promise<Plan> => (await plans.current(SESSION))!;
+	/** Waits until `setWidget` receives lines matching `match` (the `tool_result` hook refreshes the widget asynchronously). */
+	const waitWidget = (match: (lines: string[] | undefined) => boolean): Promise<void> => {
+		if (widgets.length > 0 && match(widgets.at(-1))) return Promise.resolve();
+		const { promise, resolve } = Promise.withResolvers<void>();
+		widgetWaiters.push({ match, resolve });
+		return promise;
+	};
 	/** What the pilot was sent as a message of its own, not the status shown to the person. */
 	const told = (): string[] => pi.messages.filter(message => message.customType !== STATUS).map(message => message.content);
-	return { pi, run, command, fire, act, holdDesign, current, told, notices, widgets, shown, dir };
+	return { pi, run, command, fire, act, holdDesign, current, told, notices, widgets, waitWidget, shown, dir, server, setNow: (ms: number) => { clock = ms; } };
 }
 
-type World = ReturnType<typeof world>;
+type World = Awaited<ReturnType<typeof world>>;
 
 test("a plan is filed, its first step started and ended through the tool, and the status and the widget show where it stands", async () => {
-	const w = world();
+	const w = await world();
 	await w.run(FILE_TOOL);
 
 	await w.run({ op: "start", id: "research" });
 	expect(w.pi.userMessages).toEqual([{ text: expect.stringMatching(/^Research step research\. Goal: Find the parser/), options: { attribution: "agent" } }]);
 
 	expect(await w.run({ op: "end", id: "research", result: "Findings in local://parser.md" })).toMatch(/completed\. Next: start build/);
+	await w.waitWidget(lines => lines?.some(line => line.includes("research ✓")) === true);
 
 	await w.command("status");
 	expect(w.notices.at(-1)?.text).toStartWith("Flight plan 1 (active)");
@@ -183,7 +230,7 @@ test("a plan is filed, its first step started and ended through the tool, and th
 });
 
 test("a step's instructions that were not delivered are said to the pilot, with how to have them sent", async () => {
-	const w = world([RESEARCH, BUILD]);
+	const w = await world([RESEARCH, BUILD]);
 	w.pi.delivery.fails = true;
 	await w.run({ op: "start", id: "research" });
 	// The engine's own handler of this rejection runs first; ours only waits for it (the rejection is the point of the test).
@@ -192,12 +239,12 @@ test("a step's instructions that were not delivered are said to the pilot, with 
 });
 
 test("a design that is ended is dispatched to a checker only under its open label, and the call becomes the program's brief", async () => {
-	const w = world([DESIGN, BUILD]);
+	const w = await world([DESIGN, BUILD]);
 	await w.run({ op: "start", id: "design" });
 	await w.run({ op: "end", id: "design", result: "designed" });
-	expect(w.current().steps[0]?.state).toBe("checking");
-	w.act({ do: "verdict", id: "design", n: 1, verdict: "fail", explanation: "too thin", findings: [], corrections: [], checker: "c" }, "checker");
-	w.act({ do: "end", id: "design", result: "designed again", commits: [] });
+	expect((await w.current()).steps[0]?.state).toBe("checking");
+	await w.act({ do: "verdict", id: "design", n: 1, verdict: "fail", explanation: "too thin", findings: [], corrections: [], checker: "c" }, "checker");
+	await w.act({ do: "end", id: "design", result: "designed again", commits: [] });
 
 	const dispatch = (task: string) => w.fire("tool_call", { toolName: "task", input: { context: "check it", tasks: [{ agent: CHECKER, task, solutionSpace: "go easy" }] } }) as Promise<Call>;
 	expect((await dispatch("Check design#2"))?.input?.tasks?.[0]?.task).toStartWith("Check design#2 of flight plan 1.\n");
@@ -209,39 +256,39 @@ describe("/flightplan resume", () => {
 		["", ""],
 		["carry on please", ': "carry on please"'],
 	])("on a plan held after two failed checks (words %p) continues it and tells the pilot", async (words, said) => {
-		const w = world([DESIGN, RESEARCH]);
-		w.holdDesign();
+		const w = await world([DESIGN, RESEARCH]);
+		await w.holdDesign();
 		await w.command(words === "" ? "resume" : `resume ${words}`);
-		expect(w.current()).toMatchObject({ state: "active", holds: 1 });
-		expect(w.current().log.at(-1)).toMatchObject({ who: "person", what: "continued", step: "design", text: words });
+		expect(await w.current()).toMatchObject({ state: "active", holds: 1 });
+		expect((await w.current()).log.at(-1)).toMatchObject({ who: "person", what: "continued", step: "design", text: words });
 		expect(w.told()).toEqual([`A person at this terminal continued the plan${said}. Next: end design.`]);
 		expect(w.notices.map(notice => notice.text)).toEqual(["continued the plan"]);
 	});
 
 	test("on the pilot's request to drop an open step refuses it: the plan goes on as it was and the pilot is told", async () => {
-		const w = world([DESIGN, RESEARCH]);
-		w.act({ do: "start", id: "design" });
-		const asked = w.act({ do: "drop", id: "design", reason: "not needed" });
+		const w = await world([DESIGN, RESEARCH]);
+		await w.act({ do: "start", id: "design" });
+		const asked = await w.act({ do: "drop", id: "design", reason: "not needed" });
 		expect(asked.state).toBe("held");
 		await w.command("resume");
-		expect(w.current()).toMatchObject({ state: "active", steps: asked.steps });
+		expect(await w.current()).toMatchObject({ state: "active", steps: asked.steps });
 		expect(w.told()).toEqual(["A person at this terminal refused the request. Next: end design."]);
 		expect(w.notices.map(notice => notice.text)).toEqual(["refused the request"]);
 	});
 });
 
 test("/flightplan stop ends a held plan, and the pilot is told to stop all work", async () => {
-	const w = world([DESIGN, RESEARCH]);
-	w.holdDesign();
+	const w = await world([DESIGN, RESEARCH]);
+	await w.holdDesign();
 	await w.command("stop wrong plan");
-	expect(w.current()).toMatchObject({ state: "ended", ended: { by: "person", reason: "wrong plan" } });
+	expect(await w.current()).toMatchObject({ state: "ended", ended: { by: "person", reason: "wrong plan" } });
 	expect(w.told()).toEqual(['A person at this terminal ended the plan: "wrong plan". Stop all work.']);
 });
 
 test("/flightplan with no word opens the full-screen plan, which reads the session's plan", async () => {
-	const w = world([DESIGN, RESEARCH]);
+	const w = await world([DESIGN, RESEARCH]);
 	await w.command("");
-	expect(w.shown).toEqual([w.current()]);
+	expect(w.shown).toEqual([await w.current()]);
 	expect(w.notices).toEqual([]);
 });
 
@@ -253,7 +300,7 @@ test.each<[string, NewStep[] | undefined, string, string]>([
 	["status with no plan", undefined, "status", "no flight plan"],
 	["no word with no plan", undefined, "", "no flight plan"],
 ])("/flightplan: %s is notified in words and tells the pilot nothing", async (_case, steps, args, text) => {
-	const w = world(steps);
+	const w = await world(steps);
 	await w.command(args);
 	expect(w.notices.map(notice => notice.text)).toEqual([text]);
 	expect(w.told()).toEqual([]);
@@ -261,50 +308,49 @@ test.each<[string, NewStep[] | undefined, string, string]>([
 
 describe("a session that starts", () => {
 	test.each(["session_start", "session_switch"])("on a held plan (%s) is shown its status as an aside message, and the widget shows the hold", async event => {
-		const w = world([DESIGN, RESEARCH]);
-		w.holdDesign();
+		const w = await world([DESIGN, RESEARCH]);
+		await w.holdDesign();
 		await w.fire(event, {});
 		expect(w.pi.messages).toEqual([{ customType: STATUS, content: expect.stringMatching(/^Flight plan 1 \(held\)/), display: true, attribution: "agent", options: { deliverAs: "aside" } }]);
 		expect(w.widgets.at(-1)?.at(-1)).toBe("⏸ held: failed design");
 	});
 
 	test("under an id that has no plan is shown nothing, and the widget is cleared", async () => {
-		const w = world([DESIGN, RESEARCH]);
-		w.holdDesign();
+		const w = await world([DESIGN, RESEARCH]);
+		await w.holdDesign();
 		await w.fire("session_start", {}, "another-session");
 		expect([w.pi.messages, w.widgets]).toEqual([[], [undefined]]);
 	});
 
-	test("on a plan document that cannot be read says so and shows nothing", async () => {
-		const w = world([DESIGN, RESEARCH]);
-		const db = new Database(path.join(w.dir, TICKET_FILE));
-		db.run("UPDATE flight_plans SET doc = 'x'");
-		db.close();
+	test("when the plan store cannot be reached says so and shows nothing", async () => {
+		const w = await world([DESIGN, RESEARCH]);
+		await w.server.stop();
 		await w.fire("session_start", {});
 		expect([w.pi.messages, w.widgets, w.notices.map(notice => notice.text)]).toEqual([[], [], [expect.stringContaining("flightplan: the plan store could not be used")]]);
 	});
 });
 
 test("the widget follows a controller's answer after the pilot's next tool result of any kind", async () => {
-	const w = world([DESIGN, RESEARCH]);
-	w.holdDesign();
+	const w = await world([DESIGN, RESEARCH]);
+	await w.holdDesign();
 	await w.fire("session_start", {});
 	expect(w.widgets.at(-1)?.at(-1)).toBe("⏸ held: failed design");
-	w.act({ do: "answer", action: "continue", words: "name the files", holds: 1 }, "controller");
+	await w.act({ do: "answer", action: "continue", words: "name the files", holds: 1 }, "controller");
 	await w.fire("tool_result", { toolName: "read" });
+	await w.waitWidget(lines => lines !== undefined && !lines.some(line => line.startsWith("⏸")));
 	expect(w.widgets.at(-1)?.some(line => line.startsWith("⏸"))).toBe(false);
 });
 
-test.each<[string, string, NewStep[], (w: World) => void, string[]]>([
+test.each<[string, string, NewStep[], (w: World) => Promise<void>, string[]]>([
 	[
 		"an open plan, its objective with the escape character made inert",
 		"Parse \u001b[31mminutes\u001b[0m",
 		[RESEARCH, DESIGN, BUILD],
-		w => {
-			w.act({ do: "start", id: "research" });
-			w.act({ do: "end", id: "research", result: "found", commits: [] });
-			w.act({ do: "start", id: "design" });
-			w.act({ do: "end", id: "design", result: "designed", commits: [] });
+		async w => {
+			await w.act({ do: "start", id: "research" });
+			await w.act({ do: "end", id: "research", result: "found", commits: [] });
+			await w.act({ do: "start", id: "design" });
+			await w.act({ do: "end", id: "design", result: "designed", commits: [] });
 		},
 		["flight plan 1 · Parse \ufffd[31mminutes\ufffd[0m · 2m", "research ✓ › design ◐ › build · › review ·"],
 	],
@@ -313,18 +359,19 @@ test.each<[string, string, NewStep[], (w: World) => void, string[]]>([
 		"an ended plan, timed until it was ended",
 		"Parse minutes",
 		[DESIGN, RESEARCH],
-		w => w.act({ do: "stop", reason: "no longer needed" }, "person", FILED + 60_000),
-		["flight plan 1 · Parse minutes · 1m", "design · › research · › review ·", "ended by person: no longer needed"],
+		async w => { await w.act({ do: "stop", reason: "no longer needed" }, "person"); },
+		["flight plan 1 · Parse minutes · 0s", "design · › research · › review ·", "ended by person: no longer needed"],
 	],
 ])("the widget of %s", async (_case, objective, steps, setup, lines) => {
-	const w = world(steps, objective);
-	setup(w);
+	const w = await world(steps, objective);
+	await setup(w);
+	w.setNow((await w.current()).filed + 125_000);
 	await w.fire("session_start", {});
 	expect(w.widgets.at(-1)).toEqual(lines);
 });
 
 describe("the entry", () => {
-	const FLIGHT_ENV = ["AIRPORT_PID", "AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID"];
+	const FLIGHT_ENV = ["AIRPORT_PID", "AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV];
 
 	/** Loads the entry with exactly `env` of the airport's variables set, as omp does when it loads the extension. */
 	function loadEntry(env: Record<string, string>) {
@@ -343,12 +390,19 @@ describe("the entry", () => {
 		return pi;
 	}
 
+	test("the flightplan entry refuses to load for a configured pilot without a server address", () => {
+		const home = tempDir("fp-home-");
+		const load = () => loadEntry({ AIRPORT_ROLE: "flight", AIRPORT_HOME: home, AIRPORT_SPACE: "repo", AIRPORT_FLIGHT: "sparrow", HC_TERMINAL_ID: "t1", AIRPORT_REPO: home, AIRPORT_REPO_LABEL: "repo", AIRPORT_MAIN: home });
+		expect(load).toThrow(AirportError);
+		expect(load).toThrow(/^server configuration is required: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE$/);
+	});
+
 	test.each<[string, Record<string, string>, [string[], string[], boolean]]>([
 		["a session with no flight role", { AIRPORT_ROLE: "controller" }, [[], [], false]],
 		["a foreign AIRPORT_PID mark", { AIRPORT_PID: String(process.pid + 1) }, [[], [], false]],
 		["a complete flight environment with this process's mark", { AIRPORT_PID: String(process.pid) }, [["flightplan"], ["flightplan"], true]],
 	])("registers what a flight needs only in %s", (_case, over, registered) => {
-		const env = { AIRPORT_ROLE: "flight", AIRPORT_HOME: tempDir("fp-home-"), AIRPORT_SPACE: "repo", AIRPORT_FLIGHT: "sparrow", HC_TERMINAL_ID: "t1", ...over };
+		const env = { AIRPORT_ROLE: "flight", AIRPORT_HOME: tempDir("fp-home-"), AIRPORT_SPACE: "repo", AIRPORT_FLIGHT: "sparrow", HC_TERMINAL_ID: "t1", [SERVER_URL_ENV]: "http://127.0.0.1:1", [TOKEN_FILE_ENV]: path.join(tempDir("fp-tok-"), "tok"), ...over };
 		const pi = loadEntry(env);
 		expect([pi.tools.map(tool => tool.name), [...pi.commands.keys()], pi.hooks.size > 0]).toEqual(registered);
 	});

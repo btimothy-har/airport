@@ -8,7 +8,7 @@ import { DEFAULT_LIMIT, type Entry as PadEntry, MAX_ENTRY_LENGTH, MAX_EVIDENCE_L
 import type { AirportSession } from "../shared/session.ts";
 import { reply, needs } from "../shared/tool-reply.ts";
 
-const SCRATCHPAD_TOOL = `Scratchpad: an append-only log for what controllers need to remember, which the user can read with /scratchpad. In server mode it belongs to the folder (the tower working there writes it, and later towers read and write the same log); in local mode it belongs to this tower. An entry is free text, kept with the time it was written, and is never edited. Your role's text says what belongs in it and when to read it.
+const SCRATCHPAD_TOOL = `Scratchpad: an append-only log for what controllers need to remember, which the user can read with /scratchpad. It belongs to the folder: the tower working there writes it, and later towers read and write the same log. An entry is free text, kept with the time it was written, and is never edited. Your role's text says what belongs in it and when to read it.
 
 - \`write\` {text, standing_rule?, evidence?}: adds an entry of 1 to ${MAX_ENTRY_LENGTH} characters and answers its number, \`S<n>\`. \`standing_rule\` true marks it as a standing rule. \`evidence\` is what was said and by whom, 1 to ${MAX_EVIDENCE_LENGTH} characters: it supports the entry, is never searched, and only \`get\` shows it. Refused while ${MAX_STANDING} entries stand: strike the ones that are done first.
 - \`search\` {text?, standing_rule?, struck?, limit?}: one line for each entry found: its number, its time, \`rule\` for a standing rule, \`struck\` for a struck one, and the start of its text. With \`text\`, the entries that match it, closest first; matching is fuzzy, so a word that is close enough counts. Without it, the newest first. \`standing_rule\` true: standing rules only. \`struck\` true: struck entries too. \`limit\` is how many lines, ${DEFAULT_LIMIT} unless given, at most ${MAX_LIMIT}; with \`limit\` ${MAX_STANDING} and no text, everything that stands.
@@ -52,7 +52,7 @@ export function registerScratchpadTool(s: AirportSession): void {
 		needs(op, params, SCRATCHPAD_NEEDS[op]);
 		switch (op) {
 			case "write": {
-				const written = await store.writeScratchpad(space, text, standing_rule === true, Date.now(), evidence);
+				const written = await store.writeScratchpad(space, text, standing_rule === true, evidence);
 				return `S${written.id} written${written.standingRule ? " as a standing rule" : ""}`;
 			}
 			case "search": {
@@ -68,7 +68,7 @@ export function registerScratchpadTool(s: AirportSession): void {
 				return [SCRATCHPAD_MARK, ...found.flatMap(entryLines), ...(missing.length > 0 ? [`Not found: ${missing.map(id => `S${id}`).join(", ")}.`] : [])].join("\n");
 			}
 			case "strike":
-				await store.strikeScratchpad(space, entry, reason, Date.now());
+				await store.strikeScratchpad(space, entry, reason);
 				return `S${entry} struck`;
 		}
 	};

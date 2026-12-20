@@ -1,5 +1,5 @@
 /**
- * Server-mode flight mailbox: wakes on the server's SSE stream for this terminal, lists pending deliveries,
+ * Flight mailbox: wakes on the server's SSE stream for this terminal, lists pending deliveries,
  * claims one (skipping 409 conflicts), validates and renders by kind, hands to omp at a turn's edge, and acks.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";

@@ -1,39 +1,61 @@
 /**
  * The controller's `/scratchpad` command.
  */
-import { Database } from "bun:sqlite";
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 import * as path from "node:path";
-import { paths } from "../../../core/store/store.ts";
+import { createClient } from "../../../client/index.ts";
 import { entryHead, scratchpadSummary } from "../../../core/format/text.ts";
+import { type Entry } from "../../../core/store/scratchpad.ts";
+import { toScratchpadEntry } from "../../../core/store/server-map.ts";
+import { mintTokenFile } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { type Entry, SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
-import { SPACE, TOWER, CONTROLLER_ENV, FLIGHT_ENV, type Command, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
+import { SPACE, TOWER, CONTROLLER_ENV, FLIGHT_ENV, OMP_NODE_MODULES, type Command, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
+beforeAll(async () => {
+	// Sibling server tests mock the bare decoder specifier globally in the same bun test process; restore the real decoder from pinned omp.
+	if (!OMP_NODE_MODULES) return;
+	const realDecoder = await import(path.join(OMP_NODE_MODULES, "@oh-my-pi", "pi-tui", "src", "driver", "input", "decoder.ts"));
+	mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => realDecoder);
+});
 afterEach(closeRigs);
 afterAll(closeRigs);
 
 describe("the /scratchpad command", () => {
-	const START = 1_700_000_000_000;
 	const ONLY_INTERACTIVE: [string, string] = ["scratchpad: only in the interactive session", "warning"];
 	const command = (rig: Rig): Command => rig.commands.get("scratchpad")!;
 	/** The rows of the `at`th view mounted, wide enough for no wrapping, as one text. */
 	const shown = (rig: Rig, at = 0): string => rig.overlays[at].component.render(200).join("\n");
-	const openView = async (rig: Rig, args = "", ctx = rig.ctx()): Promise<{ closed: Promise<void> }> => {
-		const before = rig.overlays.length;
+	const padFor = async (rig: Rig) => {
+		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: SPACE, terminal_key: "t1" });
+		return createClient({ baseUrl: rig.server!.running.url, token }).scratchpad;
+	};
+	const openView = async (rig: Rig, args = "", baseCtx = rig.ctx()): Promise<{ closed: Promise<void> }> => {
+		const mounted = Promise.withResolvers<void>();
+		const ctx = {
+			...baseCtx,
+			ui: {
+				...baseCtx.ui,
+				custom: (...customArgs: Parameters<typeof baseCtx.ui.custom>) => {
+					const promise = baseCtx.ui.custom(...customArgs);
+					mounted.resolve();
+					return promise;
+				},
+			},
+		};
 		const closed = command(rig).handler(args, ctx);
-		for (let i = 0; i < 10 && rig.overlays.length === before; i++) await Promise.resolve();
+		await mounted.promise;
 		return { closed };
 	};
+	const allEntries = async (rig: Rig): Promise<Entry[]> => (await (await padFor(rig)).list(SPACE, { all: true })).entries.map(toScratchpadEntry);
 	/** A standing rule, a plain entry and a struck entry; the entries as the store has them. */
-	const seed = (rig: Rig): { rule: Entry; plain: Entry; struck: Entry } => {
-		rig.scratchpad.write(SPACE, "Merge docs on green.", true, START);
-		rig.scratchpad.write(SPACE, "Wait for kestrel-42's report.", false, START + 1);
-		const old = rig.scratchpad.write(SPACE, "An old yes for the parser.", false, START + 2);
-		rig.scratchpad.strike(SPACE, old.id, "done", START + 3);
-		const [rule, plain, struck] = rig.scratchpad.all(SPACE);
+	const seed = async (rig: Rig): Promise<{ rule: Entry; plain: Entry; struck: Entry }> => {
+		const pad = await padFor(rig);
+		await pad.create(SPACE, { text: "Merge docs on green.", standing_rule: true });
+		await pad.create(SPACE, { text: "Wait for kestrel-42's report.", standing_rule: false });
+		const old = await pad.create(SPACE, { text: "An old yes for the parser.", standing_rule: false });
+		await pad.strike(SPACE, old.id, "done");
+		const [rule, plain, struck] = await allEntries(rig);
 		return { rule, plain, struck };
 	};
 
@@ -47,8 +69,8 @@ describe("the /scratchpad command", () => {
 
 	test("it opens a full-screen view that shows the count line, the rule and the plain entry, shows the struck entry on `s`, closes on `q` and opens again", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		const { rule, plain, struck } = seed(rig);
-		const summary = scratchpadSummary(SPACE, TOWER.label, rig.scratchpad.all(SPACE));
+		const { rule, plain, struck } = await seed(rig);
+		const summary = scratchpadSummary(SPACE, TOWER.label, await allEntries(rig));
 		expect(summary).toStartWith(`Scratchpad of alpha (workspace ${SPACE}): `);
 
 		const { closed } = await openView(rig);
@@ -86,10 +108,23 @@ describe("the /scratchpad command", () => {
 
 	test("two calls with no await between them mount one view and notify that it is open already", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		const first = command(rig).handler("", rig.ctx());
+		const mounted = Promise.withResolvers<void>();
+		const baseCtx = rig.ctx();
+		const ctx = {
+			...baseCtx,
+			ui: {
+				...baseCtx.ui,
+				custom: (...customArgs: Parameters<typeof baseCtx.ui.custom>) => {
+					const promise = baseCtx.ui.custom(...customArgs);
+					mounted.resolve();
+					return promise;
+				},
+			},
+		};
+		const first = command(rig).handler("", ctx);
 		const second = command(rig).handler("", rig.ctx());
 		await second;
-		for (let i = 0; i < 10 && rig.overlays.length === 0; i++) await Promise.resolve();
+		await mounted.promise;
 		expect(rig.overlays).toHaveLength(1);
 		expect(rig.notifications).toEqual([["scratchpad: it is open already", "warning"]]);
 		rig.overlays[0].component.handleInput("q");
@@ -98,7 +133,7 @@ describe("the /scratchpad command", () => {
 
 	test("outside the interactive main session it notifies one line and opens nothing, and its arguments change nothing", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		seed(rig);
+		const { struck } = await seed(rig);
 		for (const over of [{ mode: "print" }, { mode: "rpc" }, { agent: { kind: "sub" as const } }, { mode: "print", agent: { kind: "sub" as const } }]) {
 			await command(rig).handler("struck", rig.ctx(over));
 			await command(rig).handler("", rig.ctx(over));
@@ -108,18 +143,31 @@ describe("the /scratchpad command", () => {
 
 		const { closed } = await openView(rig, "struck");
 		expect(rig.overlays).toHaveLength(1);
-		expect(shown(rig)).not.toContain(entryHead(rig.scratchpad.all(SPACE)[2]));
+		expect(shown(rig)).not.toContain(entryHead(struck));
 		rig.overlays[0].component.handleInput("q");
 		await closed;
 	});
 
-	test("a scratchpad file that cannot be read notifies one plain line and opens nothing, and the call after it is repaired opens the view", async () => {
-		const rig = await boot(CONTROLLER_ENV, { before: home => fs.writeFileSync(path.join(home, SCRATCHPAD_FILE), "this is not a database, only text") });
-		await command(rig).handler("", rig.ctx());
-		expect(rig.notifications).toEqual([["scratchpad: the scratchpad could not be read", "warning"]]);
+	test("when the scratchpad cannot be read from the server it notifies one warning line and opens nothing, and a later call opens the view once it recovers", async () => {
+		const rig = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/scratchpad")) {
+				return new Response(JSON.stringify({ code: "internal", message: "scratchpad unavailable" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await command(rig).handler("", rig.ctx());
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+		expect(rig.notifications).toHaveLength(1);
+		expect(rig.notifications[0][0]).toStartWith("scratchpad: ");
+		expect(rig.notifications[0][1]).toBe("warning");
 		expect(rig.overlays).toHaveLength(0);
 
-		fs.rmSync(path.join(rig.home, SCRATCHPAD_FILE));
 		const { closed } = await openView(rig);
 		expect(rig.overlays).toHaveLength(1);
 		expect(rig.notifications).toHaveLength(1);
@@ -127,37 +175,21 @@ describe("the /scratchpad command", () => {
 		await closed;
 	});
 
-	test("a scratchpad file of a newer version notifies the refusal's own line and opens nothing", async () => {
-		const rig = await boot(CONTROLLER_ENV, {
-			before: home => {
-				const db = new Database(path.join(home, SCRATCHPAD_FILE));
-				db.exec("PRAGMA user_version = 99");
-				db.close();
-			},
-		});
-		await command(rig).handler("", rig.ctx());
-		expect(rig.notifications).toEqual([["scratchpad: scratchpad.db has version 99, which this airport does not read (it reads 1): restart this session if a newer airport is installed", "warning"]]);
-		expect(rig.overlays).toHaveLength(0);
-	});
-
-	test("a boot with no tower file and one with a tower file that cannot be read both open the view, headed by the workspace alone, with no notification", async () => {
-		const rigs = [await boot(CONTROLLER_ENV, { tower: false }), await boot(CONTROLLER_ENV)];
-		fs.writeFileSync(paths(rigs[1].home, SPACE).store, "{ not json");
-		for (const rig of rigs) {
-			const { closed } = await openView(rig);
-			expect(rig.overlays).toHaveLength(1);
-			expect(rig.overlays[0].component.render(200)[0]).toStartWith(`Scratchpad of workspace ${SPACE}: `);
-			expect(rig.notifications).toEqual([]);
-			rig.overlays[0].component.handleInput("q");
-			await closed;
-		}
+	test("a boot with no tower opens the view, headed by the workspace alone, with no notification", async () => {
+		const rig = await boot(CONTROLLER_ENV, { tower: false });
+		const { closed } = await openView(rig);
+		expect(rig.overlays).toHaveLength(1);
+		expect(rig.overlays[0].component.render(200)[0]).toStartWith(`Scratchpad of workspace ${SPACE}: `);
+		expect(rig.notifications).toEqual([]);
+		rig.overlays[0].component.handleInput("q");
+		await closed;
 	});
 
 	test("the view shows the entries as they were when it opened, and an entry written while it is open shows in the next view", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		seed(rig);
+		await seed(rig);
 		const { closed } = await openView(rig);
-		rig.scratchpad.write(SPACE, "A late entry.", false, START + 10);
+		await (await padFor(rig)).create(SPACE, { text: "A late entry.", standing_rule: false });
 		expect(shown(rig, 0)).not.toContain("A late entry.");
 		rig.overlays[0].component.handleInput("q");
 		await closed;
@@ -182,7 +214,7 @@ describe("the /scratchpad command", () => {
 
 	test("nothing reaches the model: no message, no user message, no entry in the session", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		seed(rig);
+		await seed(rig);
 		const { closed } = await openView(rig);
 		const view = rig.overlays[0].component;
 		for (const key of ["s", "\x1b[B", "\x1b[6~", "g", "s"]) view.handleInput(key);

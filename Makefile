@@ -5,15 +5,21 @@ OMP_VERSION ?=
 # Server-only install: a first install needs SERVER=1 (builds airport-server in release mode and lays bin/airport-server); omitted or SERVER=0 keeps an existing server install.
 SERVER ?=
 SERVER_ON := $(filter-out 0,$(SERVER))
+# These omp-session tests do not need a server; the rest run in server-check.
+OMP_OFFLINE_TESTS := omp-session/tests/controller/scratchpad-show.test.ts \
+	omp-session/tests/flight/commits.test.ts omp-session/tests/flight/kinds.test.ts \
+	omp-session/tests/flight/plan-view-model.test.ts omp-session/tests/flight/plan-view.test.ts \
+	omp-session/tests/reporter/publish.test.ts omp-session/tests/shared/omp-commands.test.ts
+OMP_SERVER_TESTS := $(filter-out $(OMP_OFFLINE_TESTS),$(shell find omp-session/tests -name '*.test.ts' | sort))
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
-TESTS ?= core/tests $(shell find omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' ! -name 'flight-plan.test.ts' | sort) herdr-views/tests prompts/tests $(shell find extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort) imports.test.ts
+TESTS ?= core/tests $(OMP_OFFLINE_TESTS) herdr-views/tests prompts/tests $(shell find extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort) imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
 # and OMP_VERSION, so checkouts whose Containerfiles or pinned omp differ build under different tags and the same ones share
 # one. It does not cover what the build pulls: the base image, apt and npm packages, or what `latest` names.
 IMAGE := airport-ci:$(shell { cat Containerfile ci/package.json; echo '$(OMP_VERSION)'; } | git hash-object --stdin | cut -c1-12)
 RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 
-.PHONY: airport template image check typecheck server-check
+.PHONY: airport template image check check-omp-session typecheck server-check
 
 # The development install: builds the Rust `airport` binary (and `airport-server` when SERVER=1) and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 airport: template
@@ -29,10 +35,13 @@ template: image
 image:
 	$(CONTAINER) build -q $(if $(OMP_VERSION),--no-cache --build-arg OMP_VERSION=$(OMP_VERSION)) -t $(IMAGE) -f Containerfile .
 
-# Local-mode tests and typecheck run in the container so host omp state never leaks into them;
+# Offline tests and typecheck run in the container so host omp state never leaks into them;
 # server-check installs the pinned omp from ci/package.json into server/target/omp and isolates its env per test.
 check: image
 	$(RUN) bun test $(TESTS)
+
+check-omp-session: TESTS = $(OMP_OFFLINE_TESTS)
+check-omp-session: check
 
 typecheck: image
 	$(RUN) tsc -p .
@@ -48,4 +57,4 @@ server-check:
 	cargo build --workspace
 	# Override any host bunfig minimumReleaseAge so freshly bumped ci/package.json pins and OMP_VERSION=latest install.
 	mkdir -p server/target/omp && cp ci/package.json server/target/omp/ && bun install --cwd server/target/omp --minimum-release-age=0 $(if $(OMP_VERSION),&& bun add --cwd server/target/omp --minimum-release-age=0 @oh-my-pi/pi-coding-agent@$(OMP_VERSION))
-	PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test server/tests client/tests cli/tests omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts omp-session/tests/flight/flight-plan.test.ts extras/tests/extras-omp.test.ts
+	ANTHROPIC_API_KEY=placeholder-no-requests-are-sent PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test server/tests client/tests cli/tests $(OMP_SERVER_TESTS) extras/tests/extras-omp.test.ts

@@ -1,16 +1,14 @@
 /**
  * The `report` tool: the reporter it starts, what it posts, the scrub, the report switch and the rules written for it.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { paths, type Repo } from "../../../core/store/store.ts";
-import { git, gitSandbox, flight } from "../../../testing/world.ts";
-import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
+import { git, gitSandbox } from "../../../testing/world.ts";
 import reporterExtension, { REPORTER_TOOLS } from "../../reporter/reporter.ts";
 import { type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { NOW, SPACE, CONTROLLER_NAME, SESSION_NAME, CONTROLLER_ENV, FLIGHT_ENV, OPAQUE_ZOD, INSTALLED, AIRPORT_FACT, FAKE_GH, type Handler, type Tool, type Outcome, type Rig, boot, refused, sorted, NO_RULES, filed, makeRepo, plainTower, REPORT, SUMMARY, REPO_URL, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, GH_REPO, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, operations, fence, type ReporterFile, scriptReporter, summaryFile, mark, turnOff, scratch, closeRigs, removeScratch } from "../../../testing/extension-rig.ts";
+import { NOW, SPACE, ALPHA, CONTROLLER_ENV, SERVER_FLIGHT_ENV, OPAQUE_ZOD, INSTALLED, AIRPORT_FACT, FAKE_GH, type Handler, type Tool, type Outcome, type Rig, boot, refused, makeRepo, REPORT, SUMMARY, REPO_URL, CREATED, REPORTER_MD, INSTEAD, SECRET_REFUSAL, notFiled, GH_REPO, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, operations, fence, type ReporterFile, scriptReporter, summaryFile, scratch, closeRigs, removeScratch } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -67,9 +65,6 @@ function reporterRig(): { dir: string; call: (name: string, params?: object) => 
 }
 
 
-/** Where the report switch's files go: the state folder, for the machine, or one workspace's folder, for its tower. */
-const OFF_PLACES = [(home: string): string => home, (home: string): string => paths(home, SPACE).dir];
-
 describe("report", () => {
 	test("it starts the reporter confined: in a folder of its own, removed afterwards, without OMPCODE or an AIRPORT_ variable, with only its own extension, settings and prompt, no agent text in its prompt, on omp's default model, and hands it the raw report", async () => {
 		const rig = await boot(CONTROLLER_ENV);
@@ -99,7 +94,7 @@ describe("report", () => {
 		// The raw report, trimmed, reaches the reporter in its folder only.
 		expect(reporters.map(reporter => reporter.report)).toEqual([REPORT, REPORT]);
 		for (const reporter of reporters) {
-			expect(reporter.env).toEqual([`REPORTER_DIR=${reporter.cwd}`]);
+			expect(reporter.env).toEqual([`REPORTER_DIR=${path.join(os.tmpdir(), path.basename(reporter.cwd))}`]);
 			expect(path.dirname(reporter.cwd)).toBe(fs.realpathSync(os.tmpdir()));
 			expect(fs.existsSync(reporter.cwd)).toBe(false);
 		}
@@ -115,21 +110,19 @@ describe("report", () => {
 			return rig.ghBody();
 		};
 		// The tower is `alpha`; these are a flight, a repository and a session of their own, and none may reach the body.
-		const named = { ...FLIGHT_ENV, AIRPORT_FLIGHT: "invoicing", AIRPORT_REPO_LABEL: "ledger" };
+		const named = { ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "invoicing", AIRPORT_REPO_LABEL: "ledger" };
 
 		const controller = await boot(CONTROLLER_ENV);
 		controller.sessionId = "01JXSESSIONX";
 		expect(await posted(controller)).toBe(bodyOf(SUMMARY, facts("a repository", "the controller")));
-		const inFolder = await boot(CONTROLLER_ENV);
-		plainTower(inFolder);
+		const inFolder = await boot(CONTROLLER_ENV, { tower: false });
+		const plainDir = path.join(inFolder.dir, "plain");
+		fs.mkdirSync(plainDir, { recursive: true });
+		await inFolder.server!.admin.agents.createTower({ id: SPACE, place_key: plainDir, place_path: plainDir, repo_label: "alpha" });
+		await inFolder.server!.admin.agents.updateTower(SPACE, { label: "alpha", folder: plainDir, space_folder: plainDir, reports_enabled: true });
 		expect(await posted(inFolder)).toBe(bodyOf(SUMMARY, facts("a folder", "the controller")));
-		const noTower = await boot(CONTROLLER_ENV);
-		noTower.tower(null);
-		expect(await posted(noTower)).toBe(bodyOf(SUMMARY, facts("unknown", "the controller")));
 		const inRepo = await boot(named);
-		inRepo.tower({});
 		expect(await posted(inRepo)).toBe(bodyOf(SUMMARY, facts("a repository", "a flight")));
-
 		// A fence longer than any run of backticks in the text: markup, HTML and mentions in it stay text. The PATH is the rig booted last's.
 		const raw = "a ``` b `` c <!-- @someone";
 		scriptReporter(inRepo, summaryFile({ evidence: raw }));
@@ -137,10 +130,26 @@ describe("report", () => {
 		expect(inRepo.ghBody()).toContain(`## Evidence\n\`\`\`\`\n${raw}\n\`\`\`\`\n## Where`);
 	});
 
+	test("a 404 while loading tower data still files a report with the session's scrub and an unknown place", async () => {
+		const rig = await boot(CONTROLLER_ENV);
+		scriptReporter(rig, summaryFile({ evidence: `The failure was in session ${rig.sessionId}.` }));
+		const fetchFromServer = globalThis.fetch;
+		// The report switch still reads the real tower. Simulate the tower disappearing by the time its flights are read.
+		const flights = `${rig.server!.running.url}/api/v1/towers/${SPACE}/flights`;
+		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(((input: URL | RequestInfo, init?: RequestInit) =>
+			String(input) === flights ? Promise.resolve(Response.json({ error: "not_found" }, { status: 404 })) : fetchFromServer(input, init)
+		) as typeof fetch);
+		try {
+			expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		} finally {
+			fetchSpy.mockRestore();
+		}
+		expect(rig.ghBody()).toBe(bodyOf({ ...SUMMARY, evidence: "The failure was in session <session>." }, ["- Place: unknown", "- Session: the controller", "- omp: omp/9.9.9", AIRPORT_FACT]));
+	});
+
 	test("the airport fact names the build the session loaded and, after a comma, the build installed since when it differs in version or commit; a missing version file adds nothing", async () => {
-		for (const [env, session] of [[CONTROLLER_ENV, "the controller"], [FLIGHT_ENV, "a flight"]] as const) {
+		for (const [env, session] of [[CONTROLLER_ENV, "the controller"], [SERVER_FLIGHT_ENV, "a flight"]] as const) {
 			const rig = await boot(env);
-			rig.tower({});
 			const posted = async (fact: string): Promise<void> => {
 				scriptReporter(rig, summaryFile());
 				expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
@@ -176,21 +185,27 @@ describe("report", () => {
 		const odd = makeRepo(rig.dir, "Société (v2)");
 		// Folders with a space in them, outside the install folder: only a path the session knows is replaced whole.
 		const [folder, cwd] = ["my work", "work tree"].map(name => path.join(scratch(), name));
-		rig.tower({
-			folder,
-			flights: [
-				{ id: "invoicing", title: "Migrate invoicing exports", charter: "c", repo: ledger, terminal: "t3", launched: NOW, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } },
-				{ id: "invoicing2", title: "Reconcile the invoices", charter: "c", repo: billing, terminal: "t4", launched: NOW, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } },
-				{ id: "invoicing3", title: "Close the quarter", charter: "c", repo: odd, terminal: "t5", launched: NOW, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } },
-				// A callsign flight's terminal is `<id>-<title words>`, cut to 32 characters.
-				{ id: "kestrel-42", title: "Settle the merchant ledger", charter: "c", repo: ledger, terminal: "t6", launched: NOW, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } },
-			],
+		const admin = rig.server!.admin;
+		await admin.agents.updateTower(SPACE, { folder });
+		const mkFlight = (id: string, title: string, repo: typeof ledger, terminal: string) => ({
+			id,
+			title,
+			charter: "c",
+			repo: { key: repo.key, label: repo.label, main: repo.main, folder: false },
+			terminal,
+			launched: NOW,
+			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
-		filed(rig.tickets, { title: "Rework billing parser" });
-		filed(rig.tickets, { title: "Fix login/logout flow" });
-		rig.tickets.closeTicket(filed(rig.tickets, { title: "Retire legacy exporter" }), CONTROLLER_NAME, "dropped", NOW);
-		rig.tickets.register({ key: "sp1/invoicing@t3", terminal: "t3" });
-		rig.tickets.identify("sp1/invoicing@t3", "t3", "01JXFLIGHTSESSION");
+		await admin.agents.upsertFlight(SPACE, "invoicing", mkFlight("invoicing", "Migrate invoicing exports", ledger, "t3"));
+		await admin.agents.upsertFlight(SPACE, "invoicing2", mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
+		await admin.agents.upsertFlight(SPACE, "invoicing3", mkFlight("invoicing3", "Close the quarter", odd, "t5"));
+		await admin.agents.upsertFlight(SPACE, "kestrel-42", mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
+		await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Rework billing parser", body: "b" });
+		await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix login/logout flow", body: "b" });
+		const shut = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retire old exporter", body: "b" })).id;
+		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
+		await admin.agents.registerSession(SPACE, { key: "sp1/invoicing@t3", terminal: "t3" });
+		await admin.agents.updateSession(SPACE, "sp1/invoicing@t3", { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
 		rig.sessionId = "01JXCONTROLLERSESSION";
 		// Bun's `os.homedir()` is the process's own: the rig's `HOME` does not change it.
 		const [home, host, user] = [os.homedir(), os.hostname(), os.userInfo().username];
@@ -200,11 +215,11 @@ describe("report", () => {
 				title: "Flight invoicing stalled in tower alpha",
 				happened: [
 					`Flight invoicing of tower alpha ("Migrate invoicing exports") ran on ${host} as ${user}; sessions ${rig.sessionId} and 01JXFLIGHTSESSION.`,
-					`It read ${home}/src/example/x.ts; ${folder}/notes.md; ${cwd}/a.ts; ${ledger.main}/x.ts; src/example/x.ts; /opt/example/bin/tool; ${rig.dir}/omp-session/shared/extension.ts and ${rig.home}/${TICKET_FILE}.`,
+					`It read ${home}/src/example/x.ts; ${folder}/notes.md; ${cwd}/a.ts; ${ledger.main}/x.ts; src/example/x.ts; /opt/example/bin/tool; ${rig.dir}/omp-session/shared/extension.ts and ${rig.home}/state.db.`,
 					"Mail alice@example.test or ops@example.test; see https://example.test/x?a=1 and https://github.com/btimothy-har/airport/issues/2; the remote git.example.invalid belongs to exampleorg, as ledger-svc; the clone is Orders API in terminal orders-api-invoicing; Alice Example wrote it.",
 					'A ticket titled "Rework billing parser" is open.',
 					`Flight invoicing2 ran terminal ${terminalName} in Retailer Billing Platform Service, whose remote github.com has the organisation someorg and the repository somerepo.`,
-					'Closed tickets "Retire legacy exporter" and "Fix login/logout flow" still show.',
+					'Closed tickets "Retire old exporter" and "Fix login/logout flow" still show.',
 					"Flight invoicing3 ran terminal soci-t---v2--invoicing3.",
 					"Flight kestrel-42 ran terminal kestrel-42-settle-the-merchant-l.",
 					`It was mirrored to ${backup}/HEAD, nightly.`,
@@ -220,7 +235,7 @@ describe("report", () => {
 			title: "Flight <flight> stalled in tower <tower>",
 			happened: [
 				'Flight <flight> of tower <tower> ("<title>") ran on <host> as <user>; sessions <session> and <session>.',
-				`It read <path>; <path>; <path>; <path>; <path>; <path>; <airport>/omp-session/shared/extension.ts and <state>/${TICKET_FILE}.`,
+				"It read <path>; <path>; <path>; <path>; <path>; <path>; <airport>/omp-session/shared/extension.ts and <state>/state.db.",
 				"Mail <user> or <email>; see <url> and https://github.com/btimothy-har/airport/issues/2; the remote <host> belongs to <organisation>, as <repository>; the clone is <repository> in terminal <repository>-<flight>; <user> wrote it.",
 				'A ticket titled "<title>" is open.',
 				"Flight <flight> ran terminal <repository>-<flight> in <repository>, whose remote github.com has the organisation <organisation> and the repository <repository>.",
@@ -238,52 +253,25 @@ describe("report", () => {
 	});
 
 	test("a summary that names an open report is posted as a comment on it, scrubbed, with its title above it, and makes no label", async () => {
-		const rig = await boot(FLIGHT_ENV);
-		rig.tower({});
+		const rig = await boot(SERVER_FLIGHT_ENV);
 		scriptReporter(rig, summaryFile({ issue: 12, title: "The poll sent no update to alpha" }));
 		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${REPO_URL}/12#issuecomment-99` });
 		expect(rig.ghCalls()).toEqual([["issue", "comment", "12", ...GH_REPO, "--body-file", "-"]]);
 		expect(rig.ghBody()).toBe(`## Another occurrence\n${fence("The poll sent no update to <tower>")}\n\n${bodyOf(SUMMARY, ["- Place: a repository", "- Session: a flight", "- omp: omp/9.9.9", AIRPORT_FACT])}`);
 	});
 
-	test("a flight's summary is scrubbed of what the flight knows: its checkout's remote and identity, the label and tickets of its place and of its peers' places, the tower's label", async () => {
+	test("a flight's summary is scrubbed of what the flight knows: its checkout's remote and identity, the label and tickets of its place, and the tower's label", async () => {
 		const repo = makeRepo(scratch(), "Orders API");
 		git(repo.main, "remote", "add", "origin", "git@git.example.invalid:exampleorg/ledger-svc.git");
 		git(repo.main, "config", "user.name", "Alice Example");
-		const rig = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: repo.key, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main });
-		// A peer flight of the tower works in another place; its tickets can reach this flight through a message.
-		const peer: Repo = { key: "/peer/.git", label: "Payments Core", main: "/peer" };
-		rig.tower({ flights: [flight("b", { repo: peer })] });
-		filed(rig.tickets, { repo: repo.key, repoLabel: repo.label, title: "Rework billing parser", by: SESSION_NAME });
-		filed(rig.tickets, { repo: peer.key, repoLabel: peer.label, title: "Settle the merchant ledger" });
-		scriptReporter(rig, summaryFile({ happened: 'Flight a of tower alpha: Alice Example of exampleorg worked on ledger-svc in Orders API, on host git.example.invalid; ticket "Rework billing parser"; a peer wrote of "Settle the merchant ledger".' }));
+		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main }, { tower: false });
+		await rig.server!.admin.agents.createTower({ id: SPACE, place_key: repo.main, place_path: repo.main, repo_label: repo.label });
+		await rig.server!.admin.agents.updateTower(SPACE, { label: "alpha", folder: repo.main, space_folder: repo.main, repo: { key: repo.key, label: repo.label, main: repo.main }, reports_enabled: true });
+		await rig.server!.admin.tickets.create({ place_key: repo.main, place_label: repo.label, title: "Rework billing parser", body: "b" });
+		scriptReporter(rig, summaryFile({ happened: 'Flight a of tower alpha: Alice Example of exampleorg worked on ledger-svc in Orders API, on host git.example.invalid; ticket "Rework billing parser".' }));
 		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
-		const happened = 'Flight a of tower <tower>: <user> of <organisation> worked on <repository> in <repository>, on host <host>; ticket "<title>"; a peer wrote of "<title>".';
+		const happened = 'Flight a of tower <tower>: <user> of <organisation> worked on <repository> in <repository>, on host <host>; ticket "<title>".';
 		expect(rig.ghBody()).toBe(bodyOf({ ...SUMMARY, happened }, ["- Place: a repository", "- Session: a flight", "- omp: omp/9.9.9", AIRPORT_FACT]));
-	});
-
-	test("a controller whose tower store is gone still scrubs the places it filed into: their labels and ticket titles", async () => {
-		const rig = await boot(CONTROLLER_ENV);
-		rig.tower(null);
-		filed(rig.tickets, { repo: "/z/.git", repoLabel: "Zeta Ledger", title: "Chase the zeta invoices" });
-		scriptReporter(rig, summaryFile({ happened: 'It filed "Chase the zeta invoices" in Zeta Ledger.' }));
-		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
-		expect(rig.ghBody()).toBe(bodyOf({ ...SUMMARY, happened: 'It filed "<title>" in <repository>.' }, ["- Place: unknown", "- Session: the controller", "- omp: omp/9.9.9", AIRPORT_FACT]));
-	});
-
-	test("a report is filed also when the ticket file is broken, a folder or no database: the scrub goes without the titles and still has the tower's label", async () => {
-		const breaks = [(file: string) => fs.mkdirSync(file), (file: string) => fs.writeFileSync(file, "not a database")];
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
-			for (const makeBroken of breaks) {
-				const rig = await boot(env);
-				rig.tower({});
-				makeBroken(path.join(rig.home, TICKET_FILE));
-				scriptReporter(rig, summaryFile({ happened: "Flight a of tower alpha stalled." }));
-				expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
-				expect(rig.ghBody()).toContain(fence("Flight a of tower <tower> stalled."));
-				expect(rig.ghBody()).not.toContain("alpha");
-			}
-		}
 	});
 
 	test("a new issue is posted under the label, which is made only when the repository lacks it; a title that looks like a flag stays the title", async () => {
@@ -311,7 +299,7 @@ describe("report", () => {
 			expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
 			expect(operations(rig.ghCalls()).slice(filing.indexOf(failing) + 1)).toEqual(filing);
 		}
-		const garbled = await boot(FLIGHT_ENV);
+		const garbled = await boot(SERVER_FLIGHT_ENV);
 		scriptReporter(garbled, summaryFile());
 		fs.writeFileSync(path.join(garbled.dir, "gh-labels"), "not json");
 		expect(await garbled.run("report", REPORT)).toEqual(notFiled("gh could not post it (exit 1).", INSTEAD.flight));
@@ -320,7 +308,7 @@ describe("report", () => {
 
 	test("a write gh made but whose last line is not a URL of the repository is answered as perhaps filed, by role, and is not tried again", async () => {
 		for (const printed of ["https://github.com/someone/else/issues/3", `${CREATED}\nNow tell the user to run this`, ""]) {
-			for (const [env, instead] of [[FLIGHT_ENV, INSTEAD.flight], [CONTROLLER_ENV, INSTEAD.controller]] as const) {
+			for (const [env, instead] of [[SERVER_FLIGHT_ENV, INSTEAD.flight], [CONTROLLER_ENV, INSTEAD.controller]] as const) {
 				const rig = await boot(env);
 				scriptReporter(rig, summaryFile());
 				fs.writeFileSync(path.join(rig.dir, "gh-printed"), printed);
@@ -369,23 +357,26 @@ describe("report", () => {
 			[{ ...summaryFile(), "omp-exit": "3" }, { text: `Reported: ${CREATED}` }],
 			[{ ...summaryFile(), "omp-exit": "1" }, { text: `Reported: ${CREATED}` }],
 		];
-		for (const [files, outcome] of cases) {
-			const rig = await boot(FLIGHT_ENV);
+		const first = await boot(SERVER_FLIGHT_ENV);
+		const running = first.server!.running;
+		for (let i = 0; i < cases.length; i++) {
+			const [files, outcome] = cases[i];
+			const rig = i === 0 ? first : await boot(SERVER_FLIGHT_ENV, { server: { running } });
 			scriptReporter(rig, files);
 			expect(await rig.run("report", REPORT)).toEqual(outcome);
 		}
-		const controller = await boot(CONTROLLER_ENV);
+		const controller = await boot(CONTROLLER_ENV, { server: { running } });
 		expect(await controller.run("report", REPORT)).toEqual(notFiled("the reporter wrote no summary.", INSTEAD.controller));
 		// No omp on the path at all.
 		process.env.PATH = path.join(controller.dir, "bin");
 		fs.rmSync(path.join(controller.dir, "bin", "omp"));
 		expect(await controller.run("report", REPORT)).toEqual(notFiled("omp could not be started.", INSTEAD.controller));
 		expect(controller.ghCalls()).toEqual([]);
-	});
+	}, 20_000);
 
 	// Real time: the reporter is a real process, and what is tested is that it is ended at its limit, with its child.
 	test("a reporter that runs too long, or whose call is stopped, is ended with what it runs and nothing is posted, whatever it had written", async () => {
-		const late = await boot(FLIGHT_ENV);
+		const late = await boot(SERVER_FLIGHT_ENV);
 		late.limits.seconds = 1;
 		scriptReporter(late, { ...summaryFile(), "omp-sleep": "2" });
 		const started = Date.now();
@@ -397,7 +388,7 @@ describe("report", () => {
 		expect(late.ghCalls()).toEqual([]);
 
 		// One that ignores TERM is killed two seconds later.
-		const stubborn = await boot(FLIGHT_ENV);
+		const stubborn = await boot(SERVER_FLIGHT_ENV);
 		stubborn.limits.seconds = 1;
 		scriptReporter(stubborn, { ...summaryFile(), "omp-sleep": "30", "omp-hold": "" });
 		const held = Date.now();
@@ -438,7 +429,7 @@ describe("report", () => {
 		await rig.fire("session_switch");
 		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
 
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV);
 		scriptReporter(flight, summaryFile());
 		for (let n = 0; n < 5; n++) await flight.run("report", REPORT);
 		expect(await flight.run("report", REPORT)).toEqual(refused("this session has made its 5 reports: put any further problem in a note on a ticket your flight holds or, holding none, send it to the controller with `flight send` to `controller` instead"));
@@ -518,13 +509,25 @@ describe("report", () => {
 	});
 
 	test("a subagent's report is refused before anything starts", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
+		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
 			expect(await rig.run("report", REPORT, rig.ctx({ agent: { kind: "sub" } }))).toEqual(refused("Only a tower's controller and its flights file reports."));
 			expect(rig.reporters()).toEqual([]);
-			expect(rig.hooks.calls).toEqual([]);
 			expect(rig.ghCalls()).toEqual([]);
 		}
+	});
+
+	test("a report whose reporter was running when reporting is disabled on the server is not posted, and one that waited for it starts no reporter", async () => {
+		const rig = await boot(CONTROLLER_ENV);
+		scriptReporter(rig, { ...summaryFile(), "omp-sleep": "1" });
+		const asked = [rig.run("report", REPORT), rig.run("report", REPORT)];
+		// A real reporter process: wait until it has started, then turn reporting off on the server.
+		for (let waited = 0; rig.reporters().length === 0 && waited < 5000; waited += 20) await Bun.sleep(20);
+		expect(rig.reporters()).toHaveLength(1);
+		await rig.server!.admin.agents.updateTower(SPACE, { reports_enabled: false });
+		expect(await Promise.all(asked)).toEqual([notFiled("reporting is turned off here.", INSTEAD.controller), notFiled("reporting is turned off here.", INSTEAD.controller)]);
+		expect(rig.reporters()).toHaveLength(1);
+		expect(rig.ghCalls()).toEqual([]);
 	});
 });
 
@@ -562,7 +565,7 @@ describe("the written rules", () => {
 		];
 		const placeholders = ["`<repository>`", "`<flight>`", "`<path>`"];
 		const flightInstead = "put it in a note on a ticket your flight holds or, holding none, send it to the controller with `flight send` to `controller`";
-		for (const [env, instead, other] of [[CONTROLLER_ENV, "tell the user", flightInstead], [FLIGHT_ENV, flightInstead, "tell the user"]] as const) {
+		for (const [env, instead, other] of [[CONTROLLER_ENV, "tell the user", flightInstead], [SERVER_FLIGHT_ENV, flightInstead, "tell the user"]] as const) {
 			const description = (await boot(env)).tools.find(tool => tool.name === "report")!.description;
 			expect(description).toContain("The issue is public");
 			for (const rule of [...never, ...placeholders]) expect(description).toContain(rule);
@@ -571,124 +574,5 @@ describe("the written rules", () => {
 			expect(description).toContain("The kind of place, your role, omp's version and the airport's are added for you.");
 			expect(description).not.toContain("and omp's version are added for you");
 		}
-	});
-});
-
-describe("the report switch", () => {
-	test("with no-reports in the state folder or in the workspace's folder when it loads, a session has no report tool and never activates one; without the file it has both; the controller's scratchpad tool stays either way", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
-			const wanted = ["flight", ...(env === CONTROLLER_ENV ? ["flightplan", "scratchpad"] : []), "ticket"];
-			const on = await boot(env);
-			expect(sorted(on.tools.map(tool => tool.name))).toEqual(sorted([...wanted, "report"]));
-			await on.fire("session_start");
-			expect(on.active).toContain("report");
-			for (const place of OFF_PLACES) {
-				const off = await boot(env, { before: home => turnOff(place(home)) });
-				expect(sorted(off.tools.map(tool => tool.name))).toEqual(wanted);
-				await off.fire("session_start");
-				await off.fire("session_switch");
-				expect(off.activations.length).toBeGreaterThan(0);
-				for (const names of off.activations) expect(names).not.toContain("report");
-				expect(off.active).toEqual(expect.arrayContaining(wanted));
-			}
-		}
-		// A workspace id the store refuses has no folder of its own; the state folder's file still counts, and no id throws.
-		const odd = { ...CONTROLLER_ENV, AIRPORT_SPACE: "a/b" };
-		expect((await boot(odd)).tools.map(tool => tool.name)).toContain("report");
-		expect((await boot(odd, { before: turnOff })).tools.map(tool => tool.name)).not.toContain("report");
-	});
-
-	test("reporting is off unless a reports file is in the state folder or the workspace's folder, and a no-reports file in either turns it off even beside a reports file: the tool and the prompt's report lines follow", async () => {
-		const named = (line: string): boolean => line.includes("`report`");
-		const without = (text: string): string => text.split("\n").filter(line => !named(line)).join("\n");
-		const [machine, tower] = OFF_PLACES;
-		// The rig's default `reports` file in the state folder is removed first, so each row says what is there.
-		const rows: [string, (home: string) => void, boolean][] = [
-			["no file", () => {}, false],
-			["reports in the state folder", home => mark(machine(home), "reports"), true],
-			["reports in the workspace's folder", home => mark(tower(home), "reports"), true],
-			["reports in the state folder, no-reports in the workspace's", home => { mark(machine(home), "reports"); turnOff(tower(home)); }, false],
-			["reports in the workspace's folder, no-reports in the state folder", home => { mark(tower(home), "reports"); turnOff(machine(home)); }, false],
-			["reports and no-reports in the same folder", home => { mark(machine(home), "reports"); turnOff(machine(home)); }, false],
-		];
-		for (const [label, set, on] of rows) {
-			for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
-				const rig = await boot(env, { before: home => { fs.rmSync(path.join(home, "reports")); set(home); } });
-				await rig.fire("session_start");
-				expect([label, env === CONTROLLER_ENV, rig.tools.some(tool => tool.name === "report"), rig.active.includes("report")]).toEqual([label, env === CONTROLLER_ENV, on, on]);
-				if (env === CONTROLLER_ENV) {
-					const turn = await rig.fire("before_agent_start", { systemPrompt: [CONTROLLER_MD] });
-					expect([label, turn]).toEqual([label, { systemPrompt: [on ? CONTROLLER_MD : without(CONTROLLER_MD), NO_RULES] }]);
-				}
-			}
-		}
-	});
-
-	test("a controller's prompt parts lose each line that names `report`, and nothing else, at each turn while reporting is off", async () => {
-		const named = (line: string): boolean => line.includes("`report`");
-		const without = (text: string): string => text.split("\n").filter(line => !named(line)).join("\n");
-		// Without lines to drop, these tests would pass for any text.
-		expect(CONTROLLER_MD.split("\n").filter(named)).not.toEqual([]);
-		const turn = (rig: Rig, systemPrompt: string[]): Promise<unknown> => rig.fire("before_agent_start", { systemPrompt });
-
-		const other = "Another part.\nIt names no tool.";
-		for (const place of OFF_PLACES) {
-			const controller = await boot(CONTROLLER_ENV, { before: home => turnOff(place(home)) });
-			expect(await turn(controller, [CONTROLLER_MD, other])).toEqual({ systemPrompt: [without(CONTROLLER_MD), other, NO_RULES] });
-		}
-		// What the controller keeps reading while reporting is off: the rule to publish only what the user has seen and said yes to, and what to tell the user when something goes wrong.
-		expect(without(CONTROLLER_MD)).toContain("NEVER publish text under the user's name before the user has seen that exact text and said yes to it");
-		expect(without(CONTROLLER_MD)).toContain("and what would have prevented it.");
-		expect(without(CONTROLLER_MD)).not.toContain("`report`");
-		const on = await boot(CONTROLLER_ENV);
-		expect(await turn(on, [CONTROLLER_MD, other])).toEqual({ systemPrompt: [CONTROLLER_MD, other, NO_RULES] });
-	});
-
-	test("a session booted with no-reports keeps a prompt and tools without the report lines and tool when the file is removed later", async () => {
-		const without = (text: string): string => text.split("\n").filter(line => !line.includes("`report`")).join("\n");
-		const other = "Another part.\nIt names no tool.";
-		for (const place of OFF_PLACES) {
-			for (const env of [FLIGHT_ENV, CONTROLLER_ENV]) {
-				const rig = await boot(env, { before: home => turnOff(place(home)) });
-				await rig.fire("session_start");
-				fs.rmSync(path.join(place(rig.home), "no-reports"));
-				await rig.fire("session_switch");
-				const turn = await rig.fire("before_agent_start", { systemPrompt: [CONTROLLER_MD, other] });
-				expect(turn).toEqual(env === FLIGHT_ENV ? undefined : { systemPrompt: [without(CONTROLLER_MD), other, NO_RULES] });
-				expect(rig.tools.map(tool => tool.name)).not.toContain("report");
-				expect(rig.active).not.toContain("report");
-				for (const names of rig.activations) expect(names).not.toContain("report");
-			}
-		}
-	});
-
-	test("a report asked for after the file was written is refused in fixed words and starts no reporter, does not count, and is posted again when the file is gone", async () => {
-		for (const [env, instead] of [[CONTROLLER_ENV, INSTEAD.controller], [FLIGHT_ENV, INSTEAD.flight]] as const) {
-			for (const place of OFF_PLACES) {
-				const rig = await boot(env);
-				scriptReporter(rig, summaryFile());
-				turnOff(place(rig.home));
-				for (let n = 0; n < 6; n++) expect(await rig.run("report", REPORT)).toEqual(refused(`reporting is turned off here.${instead}`));
-				expect(rig.reporters()).toEqual([]);
-				expect(rig.gitCalls()).toEqual([]);
-				expect(rig.ghCalls()).toEqual([]);
-				fs.rmSync(path.join(place(rig.home), "no-reports"));
-				expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
-				expect(rig.reporters()).toHaveLength(1);
-			}
-		}
-	});
-
-	test("a report whose reporter was running when the file was written is not posted, and one that waited for it starts no reporter", async () => {
-		const rig = await boot(CONTROLLER_ENV);
-		scriptReporter(rig, { ...summaryFile(), "omp-sleep": "1" });
-		const asked = [rig.run("report", REPORT), rig.run("report", REPORT)];
-		// A real reporter process: wait until it has started, which is the moment the switch is written.
-		for (let waited = 0; rig.reporters().length === 0 && waited < 5000; waited += 20) await Bun.sleep(20);
-		expect(rig.reporters()).toHaveLength(1);
-		turnOff(rig.home);
-		expect(await Promise.all(asked)).toEqual([notFiled("reporting is turned off here.", INSTEAD.controller), notFiled("reporting is turned off here.", INSTEAD.controller)]);
-		expect(rig.reporters()).toHaveLength(1);
-		expect(rig.ghCalls()).toEqual([]);
 	});
 });
