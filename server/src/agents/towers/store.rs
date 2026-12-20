@@ -541,6 +541,14 @@ pub fn mark_controller_read(
         .map_err(internal)?;
         for entry in &req.conditions {
             tx.execute(
+                "DELETE FROM flight_conditions
+                 WHERE tower_id = ?1
+                   AND flight_terminal = ?2
+                   AND condition != 'out_of_contact'",
+                params![tower_id, entry.flight_terminal],
+            )
+            .map_err(internal)?;
+            tx.execute(
                 "INSERT OR REPLACE INTO flight_conditions (tower_id, flight_terminal, condition, hold_number)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![
@@ -747,18 +755,7 @@ pub(crate) fn read_inbox_conn(
     let messages = unread_pilot_posts(conn, tower_id, after_post)?;
     let post_cursor = after_post.max(messages.last().map(|p| p.id).unwrap_or(0));
 
-    let acked = read_acked_inbox_conditions(conn, tower_id)?;
-    let conditions: Vec<InboxConditionEntry> =
-        evaluate_flight_conditions(conn, tower_id, &tower_place, clock, now_ms())?
-            .into_iter()
-            .filter(|c| {
-                !acked.iter().any(|a| {
-                    a.flight_terminal == c.flight_terminal
-                        && a.condition == c.condition
-                        && a.hold_number == c.hold_number
-                })
-            })
-            .collect();
+    let conditions = unread_conditions_conn(conn, tower_id, &tower_place, clock)?;
 
     let counts = InboxUnreadCounts {
         total: updates.len() + messages.len() + conditions.len(),
@@ -774,6 +771,28 @@ pub(crate) fn read_inbox_conn(
         cursor,
         post_cursor,
     })
+}
+
+/// Compute unread server-owned flight conditions for one tower without touching tickets or posts.
+pub(crate) fn unread_conditions_conn(
+    conn: &Connection,
+    tower_id: &str,
+    place_key: &str,
+    clock: ClockConfig,
+) -> Result<Vec<InboxConditionEntry>, StoreError> {
+    let acked = read_acked_inbox_conditions(conn, tower_id)?;
+    Ok(
+        evaluate_flight_conditions(conn, tower_id, place_key, clock, now_ms())?
+            .into_iter()
+            .filter(|c| {
+                !acked.iter().any(|a| {
+                    a.flight_terminal == c.flight_terminal
+                        && a.condition == c.condition
+                        && a.hold_number == c.hold_number
+                })
+            })
+            .collect(),
+    )
 }
 
 pub fn get_controller_inbox(

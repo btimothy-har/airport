@@ -953,4 +953,37 @@ describe("session activity report and server clock", () => {
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
 		});
 	});
+
+	test("old-style controller/read replaces prior flight condition row without a clear while inbox/read stays keyed per condition", async () => {
+		const home = mkHome("airport-clock-oldread-");
+		const { url, humanToken } = await startServer(home);
+		await createTower(url, humanToken, "t1", "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+
+		// Old-style caller marks blocked, then marks ended with no cleared_conditions.
+		expect(
+			(
+				await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+					method: "POST",
+					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "blocked" }] }),
+				})
+			).status,
+		).toBe(204);
+		expect(
+			(
+				await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+					method: "POST",
+					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
+				})
+			).status,
+		).toBe(204);
+
+		// Earlier read returns one row (ended), not both blocked and ended.
+		const ctrlState = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
+			`${url}/api/v1/towers/t1/controller`,
+			ctrl,
+		);
+		expect(ctrlState.status).toBe(200);
+		expect(ctrlState.body.conditions).toEqual([{ flight_terminal: "f1@p1", condition: "ended" }]);
+	});
 });
