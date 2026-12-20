@@ -7,6 +7,7 @@ pub mod layout;
 pub mod support;
 
 #[cfg(test)]
+mod safety_tests;
 pub(crate) mod tests;
 
 pub use command::run_install;
