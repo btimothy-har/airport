@@ -209,7 +209,8 @@ pub(crate) fn user_shell(env: &dyn Env) -> String {
 }
 
 /// Resolves the airport state folder from untrimmed non-empty `AIRPORT_HOME`,
-/// `XDG_STATE_HOME` (`<xdg>/airport`), or `HOME` (`~/.local/state/airport`).
+/// `XDG_STATE_HOME` (`<xdg>/airport`), or `HOME` (else the passwd entry)
+/// (`<home>/.local/state/airport`).
 pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
     if let Some(p) = env.get("AIRPORT_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p));

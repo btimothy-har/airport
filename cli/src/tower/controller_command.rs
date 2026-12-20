@@ -17,8 +17,8 @@ use std::{fs, io};
 
 pub const CONTROLLER_TEMPLATE: &str = "prompts/templates/CONTROLLER_TEMPLATE.md";
 
-const IN_REPO: &str = "Flights work in this repository unless a flight names another with repo.";
-const NO_REPO: &str = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and a flight is made with repo, a path inside a repository, and works there.";
+const IN_REPO: &str = "Flights work in this repository's folder the tower is opened at; another repository needs a tower of its own.";
+const NO_REPO: &str = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and it cannot make flights; open a tower in a git repository to fly work there.";
 
 static SHELL_SAFE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_@%+=:,./-]+$").expect("valid SHELL_SAFE"));

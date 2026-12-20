@@ -1,6 +1,6 @@
 # airport: working on this extension
 
-A Herdr extension, not an omp plugin. Three parts work against `airport-server`: the `airport` program (gives a Herdr workspace a controller when the workspace is asked to have one, and keeps its flights), a small Herdr key-bridge mod that forwards airport keys to `airport open` (no timer), and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension that talks to the same server. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
+A Herdr extension, not an omp plugin. Three parts: the `airport` program (gives a Herdr workspace a controller when the workspace is asked to have one, and keeps its flights), a small Herdr key-bridge mod that forwards airport keys to `airport open` (no timer), and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension. The program and the extensions talk to `airport-server` over HTTP. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
 
 This file is a map. The detail is in [docs/refs/](docs/refs/README.md): read the file there that covers what you change before you change it, and keep it true in the same change.
 
@@ -14,7 +14,7 @@ The Rust HTTP server, shared wire types, and Rust CLI live in a root Cargo works
 
 - `make typecheck` typechecks in the test container.
 - `make check` runs every TypeScript/container test (about four minutes); `make -s image` prints the image's id.
-- `make server-check` runs Rust workspace formatting, clippy, unit tests, `contract/openapi.json` and `client/schema.d.ts` freshness checks, builds `airport-server` and `airport`, installs the pinned `omp` from `ci/package.json` into `server/target/omp`, and runs `server/tests/`, `client/tests/`, `cli/tests/`, the `omp-session/` tests (including live-omp `omp-session/tests/shared/server-omp.test.ts` and `omp-session/tests/flight/flight-plan.test.ts`), and `extras/tests/extras-omp.test.ts` natively on the host.
+- `make server-check` runs Rust workspace formatting, clippy, unit tests, `contract/openapi.json` and `client/schema.d.ts` freshness checks, builds `airport-server` and `airport`, installs the pinned `omp` from `ci/package.json` into `server/target/omp`, and runs `server/tests/`, `client/tests/`, `cli/tests/`, the server-backed `omp-session/` tests (the offline ones run in `make check`), including live-omp `omp-session/tests/shared/server-omp.test.ts` and `omp-session/tests/flight/flight-plan.test.ts`, and `extras/tests/extras-omp.test.ts` natively on the host.
 - `make typecheck check server-check` runs everything.
 - `image=$(make -s image) && podman run --rm -v "$PWD":/repo:ro "$image" bun test <folder or file>` runs less: one area's tests (`core/tests`, `omp-session/tests`, `herdr-views/tests`, `prompts/tests`, `extras/tests`, or one unit's under `extras/tests/<unit>`) or one file.
 - `make airport SERVER=1` is the first install from this checkout; `make airport` updates an existing server install without rebuilding the server. [docs/refs/tests.md](docs/refs/tests.md) describes the scratch Herdr window.
