@@ -1131,10 +1131,15 @@ pub fn attach_tower_presence(
     Ok(towers
         .into_iter()
         .map(|tower| {
-            let controller_presence = tower
-                .controller_terminal_key
-                .as_ref()
-                .and_then(|k| map.get(&(tower.id.clone(), k.clone())).copied());
+            let controller_presence = map
+                .get(&(tower.id.clone(), format!("controller:{}", tower.id)))
+                .copied()
+                .or_else(|| {
+                    tower
+                        .controller_terminal_key
+                        .as_ref()
+                        .and_then(|k| map.get(&(tower.id.clone(), k.clone())).copied())
+                });
             TowerView {
                 tower,
                 controller_presence,
