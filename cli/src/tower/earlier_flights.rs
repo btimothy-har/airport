@@ -280,7 +280,7 @@ pub fn close_earlier_flights(
         Ok(c) => c,
         Err(err) => return vec![format!("closing earlier flights: {}", err.message)],
     };
-    let store = match TowerClient::from_config(&cfg, env) {
+    let store = match TowerClient::from_config_or_caller(&cfg, env) {
         Ok(s) => s,
         Err(err) => return vec![format!("closing earlier flights: {}", err.message)],
     };
