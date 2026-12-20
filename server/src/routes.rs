@@ -46,6 +46,7 @@ pub struct AppState {
     pub connections: Arc<ConnectionRegistry>,
     pub presence: PresenceConfig,
     pub inbox_notifier: Arc<crate::agents::towers::InboxNotifier>,
+    pub clock: crate::agents::towers::store::ClockConfig,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -521,6 +522,7 @@ async fn stream_events(
         identity: identity.clone(),
         started,
     };
+    let clock = state.clock;
 
     tokio::spawn(async move {
         let _close_guard = close_guard;
@@ -559,7 +561,7 @@ async fn stream_events(
             && let Some(ctrl_tower) = identity.tower_id.as_deref()
             && let Some(ev) =
                 crate::agents::towers::notifier::InboxNotifier::initial_inbox_unread_event(
-                    &store, ctrl_tower,
+                    &store, ctrl_tower, clock,
                 )
             && matches_event_for_caller(
                 &store,
@@ -684,7 +686,9 @@ mod tests {
             inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
                 Arc::clone(&store),
                 events_tx.clone(),
+                crate::agents::towers::store::ClockConfig::default(),
             )),
+            clock: crate::agents::towers::store::ClockConfig::default(),
         });
         let req = Request::builder()
             .uri("/api/v1/events")

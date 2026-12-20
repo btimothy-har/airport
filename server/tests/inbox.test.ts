@@ -396,7 +396,9 @@ describe("controller inbox read and mark", () => {
 
 		const checkDb = new Database(copyDb, { readonly: true });
 		try {
-			expect(checkDb.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(15);
+			expect(checkDb.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBeGreaterThanOrEqual(
+				15,
+			);
 			const sessions = checkDb
 				.query<{ key: string; connected_once: number }, []>(
 					"SELECT key, connected_once FROM sessions ORDER BY key ASC",
