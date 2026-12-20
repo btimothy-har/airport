@@ -4,6 +4,7 @@ use crate::{Clock, SystemClock};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -334,7 +335,12 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
     fs::write(sb.home.join("keys.json"), STOCK_KEYS).unwrap();
 
     let herdr = FakeHerdr::new(&sb.home);
-    let env = sb.base_env();
+    let mut env = sb.base_env();
+    let custom_srv = sb.root.join("srv'home");
+    env.insert("HC_SESSION".into(), "tbx".into());
+    env.insert("HC_SOCKET".into(), String::new());
+    env.insert(SERVER_HOME_ENV.into(), custom_srv.to_string_lossy().into());
+
     let res = sb.run_default(&herdr, &env).unwrap();
     assert!(!stray.exists() && program.join("old").is_dir());
     let mut laid = Vec::new();
@@ -344,6 +350,7 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
     assert_eq!(
         laid,
         vec![
+            "airport/airport",
             "airport/bin/airport-server",
             "airport/client/index.ts",
             "airport/core/store/store.ts",
@@ -357,6 +364,7 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
             "airport/prompts/templates/CONTROLLER_TEMPLATE.md",
             "airport/prompts/templates/FLIGHT_TEMPLATE.md",
             "airport/server-version",
+            "airport/version",
             "mods/airport-tickets/main.js",
             "mods/airport-tickets/mod.json",
             "mods/airport/main.js",
@@ -388,9 +396,14 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         0o755
     );
     assert_eq!(
+        fs::read_to_string(program.join("version")).unwrap(),
+        "0.2.0 0123456789abcdef\n"
+    );
+    assert_eq!(
         fs::read_to_string(program.join("server-version")).unwrap(),
         "0.2.0 0123456789abcdef\n"
     );
+    assert_eq!(res.written.last(), Some(&program.join("version")));
     assert_eq!(
         herdr.cmds(),
         vec![
@@ -400,6 +413,15 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
     );
     assert_eq!(res.keys.len(), 1);
 
+    let qh = sb.home.to_string_lossy().replace('\'', "'\\''");
+    let qs = custom_srv.to_string_lossy().replace('\'', "'\\''");
+    assert_eq!(
+        fs::read_to_string(program.join("airport")).unwrap(),
+        format!(
+            "#!/bin/sh\nunset AIRPORT_SERVER_URL\nexport HERDR_APP_HOME='{qh}' AIRPORT_HOME='{}' HC_SESSION='tbx' AIRPORT_SERVER_URL_FILE='{qs}/server.url' AIRPORT_SERVER_HOME='{qs}'\nPATH='/opt/bun/bin:/opt/h/bin:/usr/bin:/nix/p/bin':\"$PATH\" exec '/opt/bun/bin/bun' '{qh}/airport/program/cli/cli.ts' \"$@\"\n",
+            sb.state.display()
+        )
+    );
     assert_eq!(
         fs::metadata(&sb.state).unwrap().permissions().mode() & 0o777,
         0o700
@@ -412,24 +434,97 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
             & 0o777,
         0o600
     );
+
+    // Mid-reinstall layout failure deletes the earlier version file and preserves keys.json.
+    fs::write(sb.home.join("keys.json"), STOCK_KEYS).unwrap();
+    let mut failing = FakeHerdr::new(&sb.home);
+    failing.fail_layout = true;
+    assert!(
+        sb.run_default(&failing, &sb.base_env())
+            .unwrap_err()
+            .message
+            .contains("layout.switch failed")
+    );
+    assert!(!program.join("version").exists() && !sb.home.join("airport-install.lock").exists());
+    assert_eq!(
+        fs::read_to_string(sb.home.join("keys.json")).unwrap(),
+        STOCK_KEYS
+    );
+
+    // Install lock refuses 5-minute lock with exact message and takes over 11-minute stale lock.
+    struct FixedClock(SystemTime);
+    impl Clock for FixedClock {
+        fn now(&self) -> Instant {
+            Instant::now()
+        }
+        fn sleep(&self, _: Duration) {}
+        fn epoch_ms(&self) -> i64 {
+            self.0
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0)
+        }
+    }
+    let w = stub_which(None);
+    for (minutes, taken) in [(5u64, false), (11, true)] {
+        let sb2 = Sandbox::new("herdr");
+        let lock = sb2.home.join("airport-install.lock");
+        fs::create_dir(&lock).unwrap();
+        let before = snapshot_tree(&sb2.root);
+        let herdr2 = FakeHerdr::new(&sb2.home);
+        let future = FixedClock(SystemTime::now() + Duration::from_secs(minutes * 60));
+        let res = sb2.run_at(
+            &sb2.home,
+            &w,
+            Some(sb2.server_bin.clone()),
+            &herdr2,
+            &sb2.base_env(),
+            &future,
+        );
+        if taken {
+            assert!(res.is_ok(), "minutes={minutes}");
+        } else {
+            assert_eq!(
+                res.unwrap_err().message,
+                format!(
+                    "airport install: another install is running for {} ({}): run it again when that one ends, or remove {} if none is running",
+                    sb2.home.display(),
+                    lock.display(),
+                    lock.display()
+                )
+            );
+            assert!(herdr2.cmds().is_empty() && snapshot_tree(&sb2.root) == before);
+        }
+        assert_eq!(lock.exists(), !taken, "minutes={minutes}");
+    }
 }
 
 #[test]
-fn guards_atomic_binary_symlink_safety_and_inside_checks() {
+fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
     let sb = Sandbox::new("herdr");
     let program = sb.home.join("airport");
     let herdr = FakeHerdr::new(&sb.home);
-    let env = sb.base_env();
-    sb.run_default(&herdr, &env).unwrap();
+
+    // Relative AIRPORT_HOME is written to the wrapper as an absolute path.
+    let rel_env = env_of(&[
+        ("AIRPORT_HOME", "rel-state"),
+        ("HOME", sb.user_home.to_str().unwrap()),
+    ]);
+    sb.run_default(&herdr, &rel_env).unwrap();
+    let wrap = fs::read_to_string(program.join("airport")).unwrap();
+    assert!(wrap.contains(&format!(
+        "AIRPORT_HOME='{}'",
+        sb.root.join("rel-state").display()
+    )));
 
     // Replacing bin/airport-server changes inode and an open handle on the old file still reads old bytes.
     let srv_dst = program.join("bin/airport-server");
     let old_ino = fs::metadata(&srv_dst).unwrap().ino();
     let mut open_old = fs::File::open(&srv_dst).unwrap();
     fs::write(&sb.server_bin, "#!/bin/sh\necho server-new\n").unwrap();
-    sb.run_default(&herdr, &env).unwrap();
+    sb.run_default(&herdr, &rel_env).unwrap();
     assert_ne!(fs::metadata(&srv_dst).unwrap().ino(), old_ino);
     let mut old_bytes = String::new();
     open_old.read_to_string(&mut old_bytes).unwrap();
@@ -458,10 +553,12 @@ fn guards_atomic_binary_symlink_safety_and_inside_checks() {
     );
     assert_eq!(snapshot_tree(&fresh.root), fresh_before);
 
-    // Copied file, server-version, and stray symlinked dir never touch outside files.
+    // Wrapper, copied file, server-version, and stray symlinked dir never touch outside files.
+    let out_wrap = sb.root.join("outside-wrap.txt");
     let out_copy = sb.root.join("outside-copy.txt");
     let out_sver = sb.root.join("outside-sver.txt");
     for (p, dst) in [
+        (&out_wrap, program.join("airport")),
         (&out_copy, program.join("client/index.ts")),
         (&out_sver, program.join("server-version")),
     ] {
@@ -473,8 +570,9 @@ fn guards_atomic_binary_symlink_safety_and_inside_checks() {
     fs::create_dir_all(&outside_dir).unwrap();
     fs::write(outside_dir.join("keep.txt"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside_dir, program.join("linked-dir")).unwrap();
-    sb.run_default(&herdr, &env).unwrap();
+    sb.run_default(&herdr, &rel_env).unwrap();
     for (p, dst) in [
+        (&out_wrap, program.join("airport")),
         (&out_copy, program.join("client/index.ts")),
         (&out_sver, program.join("server-version")),
     ] {
@@ -530,7 +628,18 @@ fn guards_atomic_binary_symlink_safety_and_inside_checks() {
                 .message
                 .contains("AIRPORT_HOME is inside")
         );
+        assert!(program.join("version").exists());
     }
+
+    // Unreadable source file (copy failure) over an earlier install removes version and names the path.
+    let src_file = sb.source.join("client/index.ts");
+    fs::set_permissions(&src_file, fs::Permissions::from_mode(0o000)).unwrap();
+    let err = sb.run_default(&herdr, &rel_env).unwrap_err();
+    fs::set_permissions(&src_file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        err.message.contains("copyfile") && err.message.contains(&src_file.display().to_string())
+    );
+    assert!(!program.join("version").exists());
 }
 
 pub(crate) fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
