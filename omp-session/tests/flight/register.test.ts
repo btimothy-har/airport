@@ -380,7 +380,7 @@ describe("the flight's session", () => {
 			expect(activityPosts).toHaveLength(postsAtIdle);
 			expect((await sessionRowOf(flight))?.activity).toBe("idle");
 
-			// 4. session_switch clears open dialogs too; subagent dialogs are ignored.
+			// 4. session_switch clears open dialogs, and a subagent's approval dialog still blocks/unblocks the session.
 			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 			await flight.fire("plan_review_requested", { reviewId: "r2", title: "Plan 2" });
 			await waitForActivity("blocked");
@@ -388,9 +388,12 @@ describe("the flight's session", () => {
 			await flight.fire("session_switch");
 			const postsAfterSwitch = activityPosts.length;
 			await flight.fire("plan_review_resolved", { reviewId: "r2", choice: undefined, by: "local" });
-			await flight.fire("tool_approval_requested", { approvalId: "sub1" }, flight.ctx({ agent: { kind: "sub" } }));
 			await Bun.sleep(50);
 			expect(activityPosts).toHaveLength(postsAfterSwitch);
+			await flight.fire("tool_approval_requested", { approvalId: "sub1" }, flight.ctx({ agent: { kind: "sub" } }));
+			await waitForActivity("blocked");
+			await flight.fire("tool_approval_resolved", { approvalId: "sub1", approved: true, by: "local" }, flight.ctx({ agent: { kind: "sub" } }));
+			await waitForActivity("working");
 		} finally {
 			releaseSlowPost?.();
 			globalThis.fetch = realFetch;

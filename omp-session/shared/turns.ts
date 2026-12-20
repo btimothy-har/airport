@@ -22,8 +22,9 @@ export const turnEndActivity = (
 	return "idle";
 };
 /**
- * Tracks open approval and plan-review dialogs for a main session, reporting `"blocked"` when the first opens
- * and `"working"` when the last closes. Never awaits inside `*_requested` handlers (omp waits on handlers before opening the dialog).
+ * Tracks open approval and plan-review dialogs for a session (including subagent dialogs on the shared runner broker),
+ * reporting `"blocked"` when the first opens and `"working"` when the last closes. Never awaits inside `*_requested`
+ * handlers (omp waits on handlers before opening the host dialog).
  */
 export function trackDialogActivity(
 	pi: ExtensionAPI,
@@ -39,20 +40,16 @@ export function trackDialogActivity(
 		if (!open.delete(key) || open.size > 0) return;
 		void report("working");
 	};
-	pi.on("tool_approval_requested", (event, ctx) => {
-		if (ctx.agent.kind !== "main") return;
+	pi.on("tool_approval_requested", event => {
 		opened(`approval:${event.approvalId}`);
 	});
-	pi.on("tool_approval_resolved", (event, ctx) => {
-		if (ctx.agent.kind !== "main") return;
+	pi.on("tool_approval_resolved", event => {
 		closed(`approval:${event.approvalId}`);
 	});
-	pi.on("plan_review_requested", (event, ctx) => {
-		if (ctx.agent.kind !== "main") return;
+	pi.on("plan_review_requested", event => {
 		opened(`plan:${event.reviewId}`);
 	});
-	pi.on("plan_review_resolved", (event, ctx) => {
-		if (ctx.agent.kind !== "main") return;
+	pi.on("plan_review_resolved", event => {
 		closed(`plan:${event.reviewId}`);
 	});
 	return { clear: () => open.clear() };
