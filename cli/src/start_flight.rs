@@ -1,4 +1,4 @@
-//! `airport start <flight>` command, matching `program/flights/start-flight.ts`.
+//! `airport start <flight>` command.
 
 use crate::auth::{user_home_with_override, user_shell};
 use crate::copies::{

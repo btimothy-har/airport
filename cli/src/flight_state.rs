@@ -1,4 +1,4 @@
-//! Flight session liveness classifier and terminal helpers, matching `program/flights/flight-state.ts`.
+//! Flight session liveness classifier and terminal helpers.
 
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};

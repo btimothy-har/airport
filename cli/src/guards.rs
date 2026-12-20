@@ -1,9 +1,7 @@
-//! Session and agent-shell accident guards, matching `program/flights/guards.ts` and
-//! `program/cli/cli.ts`.
+//! Session and agent-shell accident guards.
 //!
 //! These are guards against mistakes, not security barriers: they rest on `AIRPORT_ROLE`,
-//! `AIRPORT_FLIGHT`, and `OMPCODE`, which a session can set or unset. Keep their refusal wording
-//! in sync with `program/flights/guards.ts`.
+//! `AIRPORT_FLIGHT`, and `OMPCODE`, which a session can set or unset.
 
 use crate::{AirportError, Env};
 

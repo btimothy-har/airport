@@ -1,5 +1,4 @@
-//! Earlier-tower conversation take-up and workspace-id rename detection,
-//! matching `program/tower/take-up.ts` (server mode).
+//! Server-mode earlier-tower conversation take-up and workspace-id rename detection.
 
 use crate::AirportError;
 use crate::herdr::{self, TerminalInfo, hc_json};

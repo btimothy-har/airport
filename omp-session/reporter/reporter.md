@@ -10,7 +10,7 @@ The summary is published, and the person whose session wrote the report may work
 
 A summary never carries:
 - the name of a company, organisation, product, project, repository, branch, person or host;
-- a path of the machine or of the place worked in, the home folder and install folders included; the airport's own files may be named relative to the airport, as `program/flights/ops.ts` or `omp-session/shared/extension.ts`;
+- a path of the machine or of the place worked in, the home folder and install folders included; the airport's own files may be named relative to the airport, as `core/store/store.ts` or `omp-session/shared/extension.ts`;
 - environment variables or settings other than the airport's own (`AIRPORT_*`, `HC_*`, `HERDR_*`);
 - anything the user said, or what the work or the conversation was about;
 - a ticket's or a flight's title, text or charter;

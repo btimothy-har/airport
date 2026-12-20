@@ -1,6 +1,6 @@
 # Switching from an older airport
 
-How to move from a local-mode airport (SQLite files in `~/.local/state/airport`) to the Rust server (`airport-server`) with the installed program in server mode, how to verify the switch, and how to go back.
+How to move from a local-mode airport (SQLite files in `~/.local/state/airport`) to the Rust server (`airport-server`), how to verify the switch, and when you can return to an older release.
 
 Terms (`tower`, `controller`, `flight`, `keeper`, `ticket board`) are explained in [docs/README.md](README.md), [Towers](towers.md), and [Flights](flights.md). Every path below uses the defaults (`~/.config/herdr-app` for Herdr, `~/.local/state/airport` for the older airport's state, and `~/.local/state/airport-server` for the server's home). If you use custom paths (`HERDR_HOME`, `XDG_STATE_HOME`, `AIRPORT_HOME`, or `AIRPORT_SERVER_HOME`), substitute them consistently in every step.
 
@@ -17,8 +17,8 @@ Terms (`tower`, `controller`, `flight`, `keeper`, `ticket board`) are explained 
 | Finished flight plans (`complete` and `ended`) | Pending legacy ticket hand-overs (listed in the proof so you can reassign them) |
 
 - **Folder places:** Legacy repository keys (`<path>/.git`, `folder:<path>`, and tower snapshot keys) are rewritten to canonical absolute POSIX folder paths.
-- **State folder and going back:** The copy script, the importer, and the server never write to the older airport's database records (`airport.db`, `scratchpad.db`) or legacy tower snapshots (`spaces/<id>/store.json`); only SQLite's rebuildable `airport.db-shm`/`scratchpad.db-shm` index files may be touched by the read-only steps 1 and 2. Going back returns to the older databases as they were when you installed in step 3 (normally the same as at the copy), and any work done in server mode after the switch is lost. How you choose `AIRPORT_HOME` at install time—and how you go back—depends on whether your older airport is this program in local mode or a separate older installation (see steps 3 and 5).
-- **Prerequisites:** Unix (`airport server-agent` is macOS only), `hc`, `herdr-app`, `git`, and `sqlite3` on `PATH`, a checkout of this repository with `make`, `cargo`, `bun`, and your container runtime (`podman` by default, for `make template`), and Herdr open.
+- **Older state:** The copy script, importer, and server leave the older airport's database records and tower snapshots untouched. Only SQLite's rebuildable `airport.db-shm` and `scratchpad.db-shm` index files may be touched by the read-only steps 1 and 2. See step 3 for choosing `AIRPORT_HOME` and step 5 for the limits on going back.
+- **Prerequisites:** Follow the [checkout install prerequisites](install-and-upgrade.md#install) and also put `sqlite3` on `PATH` for the migration. The server login agent is macOS only.
 
 ## 1. Drain the older airport
 
@@ -259,61 +259,18 @@ The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: every
 
 ## 5. The way back
 
-Returning to the older airport restores the older databases as they were when you installed in step 3—**any tickets, updates, board posts, or scratchpad entries created in server mode after the switch are not in the older local databases and will not appear after going back.**
-
-First, in both cases below:
-
-1. In every tower, wrap up or `~/.config/herdr-app/airport/airport close <flight>` every running server-mode flight while still in server mode (flights do not carry back across a mode change, and `close` saves any uncommitted working-copy patch).
-2. Unload and remove the macOS login agent (skip on non-macOS):
-
-```sh
-~/.config/herdr-app/airport/airport server-agent off
-```
-
-**Expected:** Prints `Server agent off: com.btimothy-har.airport.server.`
-
-3. If you started `airport-server serve` by hand rather than through the login agent, stop it (`Ctrl-C` or `SIGTERM`), then confirm no server is running:
-
-```sh
-~/.config/herdr-app/airport/bin/airport-server status
-```
-
-**Expected:** Prints `airport-server status: not running` and exits `1`.
-
-Then follow the case that matches your older installation:
-
 ### Case (i): the older airport is this program in local mode on the same state folder
 
-4. Reinstall in local mode from the checkout (with Herdr open):
-
-```sh
-AIRPORT_HOME="$LEGACY_HOME" make airport SERVER=0
-```
-
-**Expected:** Prints `Mode: local.`, `State folder: <$LEGACY_HOME>.` (with **no** `State folder changed:` line), and `Mode changed: …`, and removes `<herdr home>/airport/bin/airport-server`.
-
-**If `make airport SERVER=0` refuses with ``airport install: the server login agent is still installed: run `airport server-agent off` first``:** Run `~/.config/herdr-app/airport/airport server-agent off` and re-run `make airport SERVER=0`.
-
-5. End every running controller's `omp`, run `herdr-app do airport.tower` (or `~/.config/herdr-app/airport/airport open tower`) in each workspace to start its controller afresh in local mode (never `/restart` across a mode change), and close and reopen any open ticket board tab.
+There is no way back to local mode from the current checkout. The Rust installer is server-only and refuses `--local`. A plain `make airport` or `make airport SERVER=0` keeps the existing server install; it does not restore local mode. `airport upgrade` does not change the installation.
 
 ### Case (ii): the older airport is a separate installation with its own state folder
 
-4. **Do not use `make airport SERVER=0` or `airport upgrade` as the way back here.** `make airport SERVER=0` switches *this* program to local mode on the new `AIRPORT_HOME` (`$NEW_HOME`), leaving you with an empty local queue instead of the older program and `$LEGACY_HOME`. `airport upgrade` runs through the new wrapper and also carries the new `AIRPORT_HOME`.
-5. Instead, from a terminal outside any airport session, reinstall the older program using its own installer with `$LEGACY_HOME` named explicitly:
-   - If the older program was installed from a release installer of this repository:
-     ```sh
-     curl -fsSL https://github.com/btimothy-har/airport/releases/download/airport-v<older version>/install.sh | AIRPORT_HOME="$LEGACY_HOME" sh
-     ```
-   - If the older program was installed from a checkout or another installer, run its own install command with `AIRPORT_HOME="$LEGACY_HOME"` (and your Herdr home if non-default).
-6. Check the install output (if the older installer prints state-folder lines, `State folder changed: was <$NEW_HOME>, now <$LEGACY_HOME>: …` is expected here) and confirm the restored wrapper records `$LEGACY_HOME` again:
+You can return to the older airport only if you still have the pinned older release and its untouched state folder. That state does not include any tickets, updates, board posts, or scratchpad entries created in server mode after the switch.
 
-```sh
-grep '^export ' ~/.config/herdr-app/airport/airport
-```
-
-Because step 3 gave the new airport a separate `AIRPORT_HOME`, every record in `$LEGACY_HOME` is unchanged from before the switch (only SQLite's rebuildable `-shm` index files may have been touched by the read-only steps 1 and 2).
-
-7. End every running controller's `omp`, open each workspace's tower again in the older program (never `/restart` across a mode change), and close and reopen any open ticket board tab.
+1. Close server-mode flights while the server is still running so their uncommitted changes can be saved as patches. End the controllers and close any open ticket boards.
+2. Remove the macOS login agent with `airport server-agent off`, or stop the server the way you started it if it runs outside the agent.
+3. Use the pinned older release's own installer, setting `AIRPORT_HOME` to the older state folder you recorded in step 1 and using the correct Herdr home. Neither `make airport SERVER=0` nor `airport upgrade` reinstalls an older release.
+4. Verify that the restored wrapper records the older state folder, then reopen the towers and ticket boards. Do not use `/restart` across a mode change.
 
 ## Restoring from a backup
 
@@ -354,9 +311,9 @@ chmod 600 ~/.local/state/airport-server/airport.db
 ### Do not
 
 - **Do not use `/restart` across a mode change** (`local → server` or `server → local`). End each controller's `omp` and reopen its tower with `herdr-app do airport.tower`; flights do not cross a mode change.
-- **Do not point the new airport's `AIRPORT_HOME` at a separate older installation's state folder.** The install writes `herdr-home`, and server mode writes rendered role prompts, token links, `taken-from` markers, and controller session files under `AIRPORT_HOME`; and opening an older database in this program's local mode runs `PRAGMA journal_mode = WAL` before checking `PRAGMA user_version` (touching a non-WAL database even when the version check refuses it, and writing directly if the version matches).
+- **Do not point the new airport's `AIRPORT_HOME` at a separate older installation's state folder.** The install writes `herdr-home`, and server mode writes rendered role prompts, token links, `taken-from` markers, and controller session files under `AIRPORT_HOME`.
 - **Do not run `airport server-agent on` while a hand-started `airport-server serve` is running** for the same server home. Stop the hand-started server first.
-- **Do not run `airport upgrade` (to any version, the latest included) while in server mode.** No published release carries server mode yet, so an upgrade switches back to local mode and deletes `bin/airport-server`. To leave server mode, follow [The way back](#5-the-way-back); if you must upgrade, run `~/.config/herdr-app/airport/airport server-agent off` first.
+- **Do not use `airport upgrade` to update the install.** Releases are paused and the command exits 1 without changing the install. Pull and run `make airport` to keep the existing server binary or `make airport SERVER=1` to rebuild it.
 - **Do not delete `server.lock` while a server is running.** `server.lock` stays in `<server home>` after a clean or unclean stop; the OS file lock on it—not the file's presence—guards the home, and the OS releases the lock when the process dies. Deleting `server.lock` while a server runs lets a second server start beside it.
 - **Do not point two server homes at the same database file with `AIRPORT_SERVER_DB_PATH`.** `server.lock` guards `<server home>`, not the database file itself, so two homes pointed at one database file will not serialize against each other.
 - **Do not edit the original older state folder** to work around a migration refusal. Repair history or place refusals in `$COPY` and re-run `migrate --from "$COPY"` directly (or resolve claimed tickets through the older airport and take a fresh copy).

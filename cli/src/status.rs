@@ -1,5 +1,4 @@
-//! `airport status [--json [--with-text]]` formatting and JSON schema,
-//! matching `program/flights/status.ts` and `core/format/text.ts`.
+//! `airport status [--json [--with-text]]` formatting and JSON schema.
 
 use crate::auth::is_flight_env;
 use crate::flight_state::{
@@ -487,7 +486,7 @@ pub fn classify_live_condition(
     Ok((None, None))
 }
 
-/// Runs `airport status [--json [--with-text]]`, matching `program/flights/status.ts`.
+/// Runs `airport status [--json [--with-text]]`.
 pub fn run_status(
     args: &[String],
     env: &dyn Env,

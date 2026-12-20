@@ -1,5 +1,4 @@
-//! Folder claims, stale-claim release, and `airport tower release [<folder>]`,
-//! matching `program/tower/folder-claim.ts` and the folder-claim slice of `program/server-store.ts`.
+//! Folder claims, stale-claim release, and `airport tower release [<folder>]`.
 
 use crate::auth::{airport_home, is_local_space_id};
 use crate::guards;

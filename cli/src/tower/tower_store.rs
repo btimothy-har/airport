@@ -1,5 +1,4 @@
-//! Concrete HTTP client for tower lifecycle, claims, and take-up,
-//! matching the tower/claim/take-up slice of `program/server-store.ts`.
+//! Concrete HTTP client for tower lifecycle, claims, and take-up.
 
 use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
 use crate::flight_state::tower_label;

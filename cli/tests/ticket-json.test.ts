@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createClient } from "../../client/index.ts";
 import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
 

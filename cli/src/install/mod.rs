@@ -1,4 +1,4 @@
-//! Server-mode checkout installer for Herdr homes, matching `program/install/install.ts`.
+//! Server-mode checkout installer for Herdr homes.
 //! Local mode and mode-switching are intentionally unported: the Rust command runs only in
 //! server mode.
 

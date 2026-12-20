@@ -45,7 +45,7 @@ pub fn require_install_dir(install_dir: Option<&Path>) -> Result<&Path, AirportE
     })
 }
 
-/// Syncs `<herdr_home>/layouts/airport.json` from `main.json` (`program/install/install.ts`).
+/// Syncs `<herdr_home>/layouts/airport.json` from `main.json`.
 pub fn sync_layout_seam(herdr_home: &Path) -> Result<(), AirportError> {
     crate::install::layout::sync_layout(herdr_home).map(|_| ())
 }

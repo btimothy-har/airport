@@ -375,7 +375,6 @@ export async function boot(
 		fs.symlinkSync(path.join(SOURCE, "core", "store", file), path.join(dir, "core", "store", file));
 	}
 	fs.symlinkSync(path.join(SOURCE, "client"), path.join(dir, "client"));
-	fs.symlinkSync(path.join(SOURCE, "program"), path.join(dir, "program"));
 	fs.mkdirSync(path.join(dir, "core", "store", "tickets"));
 	for (const file of fs.readdirSync(path.join(SOURCE, "core", "store", "tickets")).filter(name => name !== "open.ts" && !name.endsWith(".test.ts"))) fs.symlinkSync(path.join(SOURCE, "core", "store", "tickets", file), path.join(dir, "core", "store", "tickets", file));
 	fs.writeFileSync(path.join(dir, "core", "store", "tickets", "open.ts"), TICKETS_STAND_IN);

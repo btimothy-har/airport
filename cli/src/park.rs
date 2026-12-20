@@ -1,4 +1,4 @@
-//! `airport park`, matching `program/tower/park.ts`.
+//! `airport park`.
 
 use crate::herdr::{app_json, hc_json};
 use crate::run::CommandRunner;

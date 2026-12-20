@@ -13,14 +13,17 @@ On `PATH`:
 - [Herdr](https://github.com/herdrdev/herdr-app) 0.1.16 or newer, running (it provides `herdr-app` and `hc`; it is never installed for you).
 - `omp` ([oh-my-pi](https://github.com/can1357/oh-my-pi), the npm package `@oh-my-pi/pi-coding-agent`), the coding agent every controller and flight runs. Nothing checks its version; the airport is tested with omp 19.7.1.
 - [bun](https://bun.sh), which omp runs on, and [git](https://git-scm.com).
+- `make`, the Rust toolchain specified in [`rust-toolchain.toml`](rust-toolchain.toml), and `podman` (or another container runtime set via `CONTAINER`) to build and install from a checkout.
 - A POSIX login shell such as zsh or bash (not fish).
 - `gh`, logged in, only if you want the controller to check pull requests.
 
-Releases are currently paused; with Herdr open, install or update from a checkout of this repository:
+Releases are currently paused. For a first install, open Herdr and run from a checkout of this repository:
 
 ```sh
 make airport SERVER=1
 ```
+
+On macOS, run `airport server-agent on` to start the server and enable it at login.
 
 [Install, upgrade and uninstall](docs/install-and-upgrade.md) has the output, the options and what is written where.
 

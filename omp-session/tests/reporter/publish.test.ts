@@ -33,10 +33,10 @@ describe("scrub", () => {
 
 	test("any other absolute or home path goes; a relative one goes unless it is under the airport's folders or names the report repository", () => {
 		expect(clean("at /opt/example/bin/tool and ~/work/thing and ~/x")).toBe("at <path> and <path> and <path>");
-		expect(clean("read program/install/extras.ts, omp-session/shared/extension.ts, core/store/store.ts and airport/AGENTS.md")).toBe("read program/install/extras.ts, omp-session/shared/extension.ts, core/store/store.ts and airport/AGENTS.md");
+		expect(clean("read omp-session/shared/extension.ts, core/store/store.ts and airport/AGENTS.md")).toBe("read omp-session/shared/extension.ts, core/store/store.ts and airport/AGENTS.md");
 		expect(clean("also herdr-views/a.ts, prompts/b.md, extras/c, testing/d.ts and ci/e")).toBe("also herdr-views/a.ts, prompts/b.md, extras/c, testing/d.ts and ci/e");
 		// The folders the airport had before its layout changed, and any other, are not its own.
-		expect(clean("read herdr/ops.ts, omp/extension.ts and src/a/b.ts")).toBe("read <path>, <path> and <path>");
+		expect(clean("read program/install/extras.ts, herdr/ops.ts, omp/extension.ts and src/a/b.ts")).toBe("read <path>, <path>, <path> and <path>");
 		expect(clean("services/payments/export.py on feat/sso-login, from ../other/x")).toBe("<path> on <path>, from <path>");
 		expect(clean("then airport/../../secret/x and omp/../x")).toBe("then <path> and <path>");
 		expect(clean("gh issue list --repo btimothy-har/airport")).toBe("gh issue list --repo btimothy-har/airport");

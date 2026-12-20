@@ -11,7 +11,7 @@ function cmdString(target: CliTarget, argv: string[]): string {
 }
 
 describeCli("airport flightplan stop handling", target => {
-	test("SIGTERM on approve and SIGINT on continue withdraw the pending plan_hold delivery, print the TypeScript lines, and exit 0", async () => {
+	test("SIGTERM on approve and SIGINT on continue withdraw the pending plan_hold delivery, print the stop lines, and exit 0", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];

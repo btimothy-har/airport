@@ -1,6 +1,4 @@
-//! Controller launch command, role template rendering, and workspace folder resolution,
-//! matching `program/tower/controller-command.ts`, `core/format/text.ts` (`controllerRole`),
-//! and `core/host/run.ts` (`repoFor`).
+//! Controller launch command, role template rendering, and workspace folder resolution.
 
 use crate::AirportError;
 use crate::auth::is_local_space_id;

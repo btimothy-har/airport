@@ -1,6 +1,5 @@
 //! Tower tab folder-claim orchestration (`claim_before_open`, `rollback_claim`,
-//! `check_folder_available`, and lazy once-only `FolderClaimContext`),
-//! matching `program/tower/tower-tab.ts`.
+//! `check_folder_available`, and lazy once-only `FolderClaimContext`).
 
 use crate::copies::real;
 use crate::flight_state::tower_label;

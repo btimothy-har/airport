@@ -1,13 +1,7 @@
 //! `airport upgrade` — releases are paused; instructs updating from the repository.
 
-use crate::AirportError;
-
 pub const PAUSED_MESSAGE: &str =
     "releases are paused: update by pulling the repository and running make airport";
-
-pub fn run_upgrade() -> Result<u8, AirportError> {
-    Err(AirportError::new(PAUSED_MESSAGE))
-}
 
 #[cfg(test)]
 mod tests {

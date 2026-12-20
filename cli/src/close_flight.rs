@@ -1,4 +1,4 @@
-//! `airport close <flight>` and `close_gone`, matching `program/flights/close-flight.ts`.
+//! `airport close <flight>` and `close_gone`.
 
 use crate::auth::{airport_home, user_home_with_override, user_shell};
 use crate::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};

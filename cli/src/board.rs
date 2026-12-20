@@ -1,6 +1,5 @@
-//! `airport board <space id> [--scope ...] [--assignee ...] [--label ...] [--find ...]`,
-//! matching `boardJson` and `formatBoard` in `program/board/board.ts` byte-for-byte in server mode,
-//! except that transport faults (status 0) print the shared HTTP client's message.
+//! Server-mode board output for `airport board <space id> [--scope ...] [--assignee ...] [--label ...] [--find ...]`.
+//! Transport faults (status 0) print the shared HTTP client's message.
 
 use crate::flight_state::tower_label;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};

@@ -1,5 +1,5 @@
 //! Flight launch helpers (role/charter rendering, terminal naming, pilot tokens, and cross-tower
-//! launch lock), matching `program/flights/launch.ts` and `program/server-store.ts`.
+//! launch lock).
 
 use crate::auth::{airport_home, atomic_symlink, user_home_with_override, user_shell};
 use crate::copies::mkdir_0700;

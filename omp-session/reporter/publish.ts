@@ -25,7 +25,7 @@ const ABSOLUTE_PATH = new RegExp(`(?<![\\w.~/-])(?<!<(?:airport|state)>)(?:~(?:/
 // Slash-joined words in any script; kept only under the airport's own folders (the repository's top-level folders and `airport`, the
 // folder an install lays under the Herdr home), or as the report repository's name.
 const RELATIVE_PATH = /(?<![\p{L}\p{N}_.~/<>@-])(?:\.{1,2}|[\p{L}\p{N}_.@+~-]+)(?:\/[\p{L}\p{N}_.@+~-]+)+\/?/gu;
-const AIRPORT_PATH = new RegExp(`^(?:(?:airport|core|program|omp-session|herdr-views|prompts|extras|testing|ci)/|${REPORT_REPO.replace("/", "\\/")}(?![\\w.-]))`);
+const AIRPORT_PATH = new RegExp(`^(?:(?:airport|core|omp-session|herdr-views|prompts|extras|testing|ci)/|${REPORT_REPO.replace("/", "\\/")}(?![\\w.-]))`);
 const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>()[\]{}"'`]+/gi;
 const REPORT_REPO_URL = new RegExp(`^https://github\\.com/${REPORT_REPO.replace("/", "\\/")}(?![\\w.-])`, "i");
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;

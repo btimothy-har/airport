@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
 import { cleanupCliFixtures, createCliFixture, describeCli, type CliTarget } from "../../testing/cli-spec.ts";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const tempDirs: string[] = [];
 afterEach(async () => {
 	await cleanupCliFixtures();

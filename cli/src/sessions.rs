@@ -1,4 +1,4 @@
-//! Read-only listing of earlier sessions of the tower's folder, matching `program/flights/sessions.ts`.
+//! Read-only listing of earlier sessions of the tower's folder.
 
 use crate::auth::{airport_home, is_local_space_id, user_home_with_override};
 use crate::copies::real;

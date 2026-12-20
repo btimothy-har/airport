@@ -7,8 +7,8 @@
 | File | Read it before changing |
 |---|---|
 | [layout-core.md](layout-core.md) | the SQLite stores (tickets, scratchpad, deliveries), `core/host/`, `core/format/`, the flight plan's store |
-| [layout-program.md](layout-program.md) | the tower, the ticket board's data, the flight operations, working copies, `airport sessions` |
-| [layout-install.md](layout-install.md) | install, upgrade, the compiled program, extras, the release scripts |
+| [`cli/src/`](../../cli/src/) | the tower, the ticket board's data, the flight operations, working copies, `airport sessions` |
+| [layout-install.md](layout-install.md) | checkout install, server login agent, upgrades, extras |
 | [layout-omp-session.md](layout-omp-session.md) | the omp extensions, the flight plan engine, the reporter |
 | [layout-prompts.md](layout-prompts.md) | the role prompts and their builder, the plugin roots, skills and agents |
 | [tests.md](tests.md) | how the tests are run, the helpers under `testing/`, the scratch Herdr window |

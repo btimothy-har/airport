@@ -1,5 +1,4 @@
-//! Directory lock serializing `open tower` and `choose` for one airport home,
-//! matching `program/tower/tower-lock.ts`.
+//! Directory lock serializing `open tower` and `choose` for one airport home.
 
 use crate::extras::{LockGuard, try_lock_at};
 use crate::{AirportError, Clock};
