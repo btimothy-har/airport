@@ -3,6 +3,7 @@ pub mod controller_command;
 pub mod earlier_flights;
 pub mod folder_claim;
 pub mod give_tower;
+pub mod old_files;
 pub mod open;
 pub mod take_up;
 pub mod tower_lock;
@@ -19,9 +20,13 @@ mod folder_claim_tests;
 #[cfg(test)]
 mod give_tower_tests;
 #[cfg(test)]
+mod old_files_tests;
+#[cfg(test)]
 mod open_tests;
 #[cfg(test)]
 mod take_up_tests;
+#[cfg(test)]
+mod tower_tab_rollback_tests;
 #[cfg(test)]
 mod tower_tab_tests;
 
