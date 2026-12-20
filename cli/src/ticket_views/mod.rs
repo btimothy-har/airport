@@ -348,7 +348,10 @@ pub fn ticket_text(
     lines.join("\n")
 }
 
-fn get_json<T: DeserializeOwned>(client: &HttpClient, path: &str) -> Result<T, AirportError> {
+pub(crate) fn get_json<T: DeserializeOwned>(
+    client: &HttpClient,
+    path: &str,
+) -> Result<T, AirportError> {
     client
         .request_json("GET", path, true)
         .map_err(|e| AirportError::new(e.message))
