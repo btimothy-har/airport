@@ -109,10 +109,7 @@ export function registerFlight(s: AirportSession): void {
 		if (ctx.agent.kind !== "main" || (!mailbox.isOpen() && refusedReason === undefined)) return;
 		// After `/new` the tower must read the new omp session's plan, not the old one's, before the first prompt.
 		await tryRecord(ctx);
-		if (refusedReason !== undefined) {
-			mailbox.close();
-			return;
-		}
+		if (refusedReason !== undefined) return;
 		if (ctx.mode === "tui") {
 			if (mailbox.isOpen()) mailbox.switchTo(ctx);
 			else mailbox.open(ctx);

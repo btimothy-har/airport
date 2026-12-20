@@ -320,8 +320,9 @@ describe("the flight's session", () => {
 
 			const out = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))) as { systemPrompt: string[] };
 			expect(unfitText(out.systemPrompt[1])).toBeUndefined();
+			expect(out.systemPrompt[1]).not.toContain("<");
+			expect(out.systemPrompt[1]).toContain("\u2039");
 			expect(out.systemPrompt[1]).toContain("omp session id already held by flight falcon-10");
-
 			// Shutdown when POST /sessions succeeded still sends goodbye.
 			await flight.fire("session_shutdown");
 			expect(await sessionRowOf(flight)).toMatchObject({ presence: "ended", ended_reason: "goodbye" });
@@ -356,8 +357,11 @@ describe("the flight's session", () => {
 		}
 	});
 
-	test("a non-409 transient placement error does not inject the refusal block", async () => {
+	test("a non-409 transient placement error does not inject the refusal block or lock out deliveries", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
+		const waiting = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "ok on 500" })).delivery;
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -369,6 +373,57 @@ describe("the flight's session", () => {
 		try {
 			await flight.fire("session_start");
 			expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
+			expect(flight.sent).toHaveLength(1);
+			expect(["claimed", "delivered"]).toContain((await ctrl.deliveries.get(waiting.id)).state);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("a mid-session 409 on before_agent_start closes the mailbox, session_switch recovers when cleared, and a standing refusal survives a transient 500 across restart", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
+		const realFetch = globalThis.fetch;
+		const otherDir = path.join(flight.dir, "other");
+		fs.mkdirSync(otherDir);
+
+		await flight.fire("session_start");
+		let mode: "ok" | "conflict" | "error" = "conflict";
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (mode !== "ok" && init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+				return mode === "conflict"
+					? new Response(JSON.stringify({ code: "conflict", message: "working copy already held by flight falcon-10" }), { status: 409, headers: { "content-type": "application/json" } })
+					: new Response(JSON.stringify({ code: "internal", message: "server busy" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			// Mid-session 409 on before_agent_start closes the open mailbox immediately.
+			const out = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: otherDir }))) as { systemPrompt: string[] };
+			expect(out.systemPrompt[1]).toContain("working copy already held by flight falcon-10");
+			const blocked = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "blocked mid-session" })).delivery;
+			await Bun.sleep(100); // Confirm mailbox closed by tryRecord takes no delivery.
+			expect(flight.sent).toEqual([]);
+			expect((await ctrl.deliveries.get(blocked.id)).state).toBe("pending");
+
+			// Standing refusal survives session_shutdown + session_start when the restart hits a transient 500.
+			await flight.fire("session_shutdown");
+			mode = "error";
+			await flight.fire("session_start", {}, flight.ctx({ cwd: otherDir }));
+			await Bun.sleep(100); // Confirm mailbox stays closed while standing refusal persists.
+			expect(flight.sent).toEqual([]);
+			const stillRefused = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: otherDir }))) as { systemPrompt: string[] };
+			expect(stillRefused.systemPrompt[1]).toContain("working copy already held by flight falcon-10");
+
+			// Recovery through session_switch while refused reopens the mailbox and drains the waiting delivery.
+			mode = "ok";
+			flight.sessionId = "omp-3";
+			await flight.fire("session_switch", {}, flight.ctx({ cwd: otherDir }));
+			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain after session_switch recovery.
+			expect(flight.sent).toHaveLength(1);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
