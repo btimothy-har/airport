@@ -9,6 +9,9 @@ pub mod flightplan;
 pub mod guards;
 pub mod herdr;
 pub mod http;
+pub mod launch;
+pub mod messages;
+pub mod new_flight;
 pub mod ops;
 pub mod page;
 pub mod park;
@@ -137,6 +140,8 @@ pub fn run_process() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
+    let _stop_guard = matches!(args.get(1).map(String::as_str), Some("send" | "assign"))
+        .then(delivery::StopGuard::install);
     let out = cli::run_cli_with_io(
         &args,
         &env,

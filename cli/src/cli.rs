@@ -1,8 +1,8 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, scratchpad,
-    sessions, ticket_views, tower, upgrade, version,
+    AirportError, Clock, Env, board, delivery, flightplan, guards, messages, new_flight, ops, page,
+    park, places, scratchpad, sessions, ticket_views, tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -173,6 +173,66 @@ fn dispatch(
                 return Some(Err(err));
             }
             match op {
+                "new" => {
+                    let mut bytes = Vec::new();
+                    std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)
+                        .map_err(|e| AirportError::new(e.to_string()))
+                        .and_then(|_| {
+                            new_flight::parse_new_flight(&String::from_utf8_lossy(&bytes))
+                        })
+                        .and_then(|input| {
+                            ops::run_flight_op(runner, env, |cfg, ctx| {
+                                new_flight::create(
+                                    cfg,
+                                    ctx,
+                                    input,
+                                    env,
+                                    runner,
+                                    clock,
+                                    install_dir,
+                                    io.user_home,
+                                )
+                            })
+                        })
+                        .map(|s| vec![s])
+                }
+                "assign" => messages::parse_assign_args(args)
+                    .and_then(|(flight, ticket, text)| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            messages::run_assign(
+                                cfg,
+                                ctx,
+                                &flight,
+                                ticket,
+                                text,
+                                &messages::Runtime {
+                                    runner,
+                                    env,
+                                    clock,
+                                    stop: delivery::stop_flag(),
+                                },
+                            )
+                        })
+                    })
+                    .map(|s| vec![s]),
+                "send" => messages::parse_send_args(args, None)
+                    .and_then(|(flight, text)| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            messages::run_send(
+                                cfg,
+                                ctx,
+                                &flight,
+                                text,
+                                &messages::Runtime {
+                                    runner,
+                                    env,
+                                    clock,
+                                    stop: delivery::stop_flag(),
+                                },
+                            )
+                        })
+                    })
+                    .map(|s| vec![s]),
                 "flightplan" => flightplan::parse_plan(args)
                     .and_then(|(flight, ask)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
