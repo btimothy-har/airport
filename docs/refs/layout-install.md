@@ -1,4 +1,4 @@
-# Layout: install, release and extras
+# Layout: install and extras
 
 - `cli/src/install/` (`layout.rs`, `support.rs`, `mod.rs`, `command.rs`), `cli/src/server_agent.rs`, `cli/src/keys.rs`, `cli/src/extras.rs`, `cli/src/upgrade.rs`, `herdr-views/keeper/main.js` (the keeper key bridge: forwards `airport.<name>` to `airport open <name>` and holds no rules), and `herdr-views/board/main.js` (the ticket board, installed as the mod `airport-tickets`).
 - `make airport` builds the flight template (`make template`), builds the release Rust `airport` binary with `--target-dir "$(CURDIR)/target"` (and `airport-server` when `SERVER` is non-empty and not `0`), and runs `./target/release/airport install`.

@@ -29,7 +29,7 @@
 | [rules-scrub.md](rules-scrub.md) | the scrub and the refusal of secret-shaped text |
 | [invariants.md](invariants.md) | locks, time limits, the order of an operation's steps, the poll |
 | [traps.md](traps.md) | paths, `hc read`, registering a session |
-| [releasing.md](releasing.md) | a release, step by step |
+| [releasing.md](releasing.md) | why releases are paused |
 
 ## Observed behaviour of other programs
 

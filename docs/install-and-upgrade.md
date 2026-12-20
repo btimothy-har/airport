@@ -11,6 +11,8 @@ Releases are paused. Install from a checkout of this repository. You need:
 - [Herdr](https://github.com/herdrdev/herdr-app) 0.1.16 or newer, running for the Herdr home you are installing into. It provides `herdr-app` and `hc`.
 - `omp`, `bun`, `git`, and a POSIX login shell such as zsh or bash (see [What you need](../README.md#what-you-need)).
 
+Already running an airport installed from a release? Follow [Switching from an older airport](switching-from-an-older-airport.md) before running `make airport SERVER=1`.
+
 With Herdr open, run from the checkout root:
 
 ```sh
@@ -21,7 +23,7 @@ Use `SERVER=1` for the first install or to rebuild the server. The install write
 
 The link `~/.local/bin/airport` (or `$XDG_BIN_HOME/airport`) points to the wrapper. If another file or link is already there, the install leaves it alone and reports the wrapper's path. Use that path if the link is unavailable or its directory is not on `PATH`.
 
-Set `HERDR_HOME` for a Herdr home other than `~/.config/herdr-app`. If you use a custom `AIRPORT_HOME`, pass it on every install; pass a custom `AIRPORT_SERVER_HOME` when rebuilding the server. See [Where files are kept](where-files-are-kept.md) for the defaults and the files the install writes. If you are moving tickets from an older local-mode airport, follow [Switching from an older airport](switching-from-an-older-airport.md) before you start the server.
+Set `HERDR_HOME` for a Herdr home other than `~/.config/herdr-app`. If you use a custom `AIRPORT_HOME`, pass it on every install; pass a custom `AIRPORT_SERVER_HOME` when rebuilding the server. See [Where files are kept](where-files-are-kept.md) for the defaults and the files the install writes. If you are moving tickets from an older local-mode airport, follow [Switching from an older airport](switching-from-an-older-airport.md) before running `make airport SERVER=1`.
 
 On macOS, run this in a terminal outside an airport session to start the server now and at login:
 
@@ -36,6 +38,8 @@ With the login agent enabled, the server restarts every four hours by default. I
 ## Upgrade
 
 Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To update the server binary too, use `make airport SERVER=1`, then run `airport server-agent restart` in a plain terminal (or restart the server through your service manager). Copying a new binary does not restart a running server.
+
+Already running an airport installed from a release? Follow [Switching from an older airport](switching-from-an-older-airport.md) before running `make airport SERVER=1`. Running plain `make airport` over a local-mode release install refuses with `airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)`.
 
 `airport upgrade` does not install anything. In a plain terminal it prints `releases are paused: update by pulling the repository and running make airport` and exits with status 1. It refuses to run in a controller or flight session.
 

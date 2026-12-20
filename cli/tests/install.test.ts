@@ -320,7 +320,7 @@ describeCli("airport install", target => {
 		expect(await f.run(t, ["install", sb.herdrHome], { env: sb.env() })).toEqual({
 			code: 1,
 			stdout: "",
-			stderr: "airport install: a server binary is needed: pass --server <path>\n",
+			stderr: "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)\n",
 		});
 		expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
 

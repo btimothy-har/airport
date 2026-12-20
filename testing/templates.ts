@@ -22,16 +22,3 @@ export function builtTemplates(): Built {
 	built = { flight: fs.readFileSync(path.join(dir, "FLIGHT_TEMPLATE.md"), "utf8") };
 	return built;
 }
-
-let checkout: string | undefined;
-
-/** A copy of the checkout (no tests, no node_modules) with the flight template built into `prompts/templates/`, beside the tracked controller template: the folder an install or an extension reads, which the read-only checkout cannot be. Made once per process. */
-export function checkoutWithTemplates(): string {
-	if (checkout) return checkout;
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "checkout-"));
-	process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
-	fs.cpSync(path.join(PROMPT, "..", ".."), dir, { recursive: true, filter: file => ![ "node_modules", ".git", "extras" ].includes(path.basename(file)) && !file.endsWith(".test.ts") });
-	fs.writeFileSync(path.join(dir, "prompts", "templates", "FLIGHT_TEMPLATE.md"), builtTemplates().flight);
-	checkout = dir;
-	return dir;
-}

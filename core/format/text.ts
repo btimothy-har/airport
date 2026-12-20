@@ -374,26 +374,6 @@ export function scratchpadSummary(space: string, label: string | undefined, entr
 	return `Scratchpad of ${label === undefined ? `workspace ${space}` : `${label} (workspace ${space})`}: ${standing.length} ${standing.length === 1 ? "entry stands" : "entries stand"}, ${rules} of them ${rules === 1 ? "a standing rule" : "standing rules"}; ${entries.length - standing.length} struck.`;
 }
 
-/**
- * The text of `airport scratchpad`: the entries that stand, and with `struck` the struck ones after them; every line scrubbed, and wrapped to
- * `width` when given. `label` is the tower's, absent when its store is gone or cannot be read; `entries` are all of the tower's, in the order written.
- */
-export function scratchpadText(space: string, label: string | undefined, entries: Entry[], struck: boolean, width?: number): string {
-	const standing = entries.filter(entry => entry.struck === null);
-	const out: string[] = [];
-	const add = writer(out, width);
-	add(scratchpadSummary(space, label, entries));
-	const shown = struck ? [...standing, ...entries.filter(entry => entry.struck !== null)] : standing;
-	if (shown.length === 0) add("No entries.");
-	for (const entry of shown) {
-		add("");
-		add(entryHead(entry));
-		for (const line of entryBody(entry)) add(line, 2);
-		for (const { line, indent } of entryEvidence(entry)) add(line, 2 + indent);
-	}
-	return out.join("\n");
-}
-
 const times = (count: number): string => `${count} ${count === 1 ? "time" : "times"}`;
 const ASKS: Record<Exclude<HoldReason, "failed">, (step: string | undefined) => string> = {
 	drop: step => `to drop step ${step}`,
@@ -450,14 +430,6 @@ export function planShowText(plan: Plan, now: number): string {
 	if (answers.length > 0) lines.push("answers:", ...answers.map(entry => `- ${entry.who} ${entry.what}${entry.step === undefined ? "" : ` ${entry.step}`}: ${quoted(entry.text)}`));
 	return lines.join("\n");
 }
-
-/** What the controller reads once its continue is applied: how often the step was continued now, and that the next failure is the user's. */
-export const continuedText = (plan: Plan, step: string): string => {
-	const count = continues(plan, step);
-	return count === 1
-		? `Step ${step} has now been continued 1 time. Its next failed check holds the plan again; when it does, bring the step to the user instead of continuing it again.`
-		: `Step ${step} has now been continued ${times(count)} and keeps failing: stop. Bring it to the user now with what failed on each try and what you would do; do not continue it again.`;
-};
 
 /** Refusal text when a folder's tower claim is held by another workspace. */
 export function folderHeldMessage(claim: { tower_id: string; place_key: string }): string {

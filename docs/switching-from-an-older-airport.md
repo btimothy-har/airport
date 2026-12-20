@@ -261,7 +261,7 @@ The launchd plist sets `AIRPORT_SERVER_MANAGED=1` and enables `KeepAlive`: every
 
 ### Case (i): the older airport is this program in local mode on the same state folder
 
-There is no way back to local mode from the current checkout. The Rust installer is server-only and refuses `--local`. A plain `make airport` or `make airport SERVER=0` keeps the existing server install; it does not restore local mode. `airport upgrade` does not change the installation.
+There is no way back to local mode from the current checkout. The Rust installer is server-only and refuses `--local`. A plain `make airport` or `make airport SERVER=0` keeps the existing server install; it does not restore local mode. `airport upgrade` does not change the installation. To return to local mode, follow Case (ii) steps 1–4 with `AIRPORT_HOME="$LEGACY_HOME"` (reinstalling the pinned older release against the untouched older state folder); work done in server mode after the switch is not in the older files.
 
 ### Case (ii): the older airport is a separate installation with its own state folder
 

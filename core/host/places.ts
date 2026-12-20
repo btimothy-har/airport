@@ -32,11 +32,3 @@ export function commandsFor(userHome: string, dir: string): Commands | undefined
 	}
 	return best?.commands;
 }
-
-/** What the airport says of a folder with neither a git checkout nor an entry in the places file: it is plain omp, and how to make it an airport. */
-export const plainPlaceText = (userHome: string, folder: string): string =>
-	`${folder} is plain omp, not an airport: it is not in a git repository with a main checkout and has no entry in ${path.join(userHome, ".airport", "places.yml")}. Put it in a git repository, or add an entry for it to that file, to make it one.`;
-
-/** In server mode, a plain folder needs a Git repository with a main checkout to become an airport. */
-export const serverPlainPlaceText = (folder: string): string =>
-	`${folder} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one.`;

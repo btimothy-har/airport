@@ -193,7 +193,7 @@ fn laydown(
         None if kept_server => None,
         None => {
             return Err(AirportError::new(
-                "airport install: a server binary is needed: pass --server <path>",
+                "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)",
             ));
         }
     };
