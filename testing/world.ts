@@ -1,21 +1,11 @@
-import { Database } from "bun:sqlite";
 import { afterAll, beforeAll } from "bun:test";
-import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { DELIVERY_FILE, type Deliveries, LINGER_MS, openDeliveries } from "../core/store/deliveries.ts";
-import { openTickets } from "../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../core/store/tickets/schema.ts";
-import type { Tickets } from "../core/store/tickets/types.ts";
-import { type Context, type Run } from "../core/host/run.ts";
-import { type Flight, type Paths, type WorkingCopy, load, paths, update } from "../core/store/store.ts";
-import { envelope, unfitNonce, unfitSender, unfitText } from "../core/format/text.ts";
+import type { Run } from "../core/host/run.ts";
+import type { Flight, WorkingCopy } from "../core/store/store.ts";
 
 const ENV_KEYS = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"] as const;
-const tempDirs: string[] = [];
-const mailboxes: Deliveries[] = [];
 
-/** Registers, for the test file that calls it at its top level, the git environment and the removal of the folders `fixture` made. */
+/** Registers, for the test file that calls it at its top level, the git environment. */
 export function gitSandbox(): void {
 	const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
 	beforeAll(() => {
@@ -28,8 +18,6 @@ export function gitSandbox(): void {
 			if (savedEnv[key] === undefined) delete process.env[key];
 			else process.env[key] = savedEnv[key];
 		}
-		for (const mailbox of mailboxes.splice(0)) mailbox.dispose();
-		for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 	});
 }
 
@@ -136,7 +124,7 @@ function parseRun(args: string[]): LaunchCall | undefined {
  * A scripted Herdr window, herdr-core and omp. It answers the commands the airport runs (`hc get`, `ls`, `send`, `run`,
  * `wait`, `read`, `kill` and `rm`, `herdr-app ls`, `status` and `do`) and runs git for real; any other command throws, so a test fails
  * when the code runs one. A launched flight is a live terminal showing an agent; what omp does inside it, a test scripts with
- * `setState` and a session row (`register`).
+ * `setState`.
  */
 export class World {
 	spaces: FakeSpace[] = [];
@@ -506,103 +494,10 @@ export class World {
 	}
 }
 
-const TEMPLATE = "controller of {{label}}\n{{scope}}\n";
-const FLIGHT_TEMPLATE_TEXT = "flight {{flight}} of {{tower}} {{where}}\n";
 export const IN_REPO = "Flights work in this repository unless a flight names another with repo.";
 export const NO_REPO = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and a flight is made with repo, a path inside a repository, and works there.";
 
-export interface Fixture {
-	world: World;
-	ctx: Context;
-	clock: { now: number };
-	/** The airport state folder, which holds the ticket file `TICKET_FILE`. */
-	state: string;
-	userHome: string;
-	herdr: string;
-	install: string;
-	/** A git repository's main checkout, a linked worktree of it, and a folder outside any repository. */
-	repo: string;
-	linked: string;
-	plain: string;
-	/** Runs `run` when a wait of `ctx.sleep` reaches `time`, with the clock at `time`. */
-	at: (time: number, run: () => void) => void;
-	/** The sessions `register` armed, by their names. */
-	sessions: Map<string, Session>;
-}
-
-export const fixture = (): Fixture => {
-	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-herdr-")));
-	tempDirs.push(root);
-	const dirs = {
-		state: path.join(root, "state"),
-		userHome: path.join(root, "home"),
-		herdr: root,
-		install: path.join(root, "airport"),
-		repo: path.join(root, "alpha"),
-		linked: path.join(root, "alpha-wt"),
-		plain: path.join(root, "plain"),
-	};
-	for (const dir of [dirs.state, dirs.userHome, path.join(dirs.install, "prompts", "templates"), dirs.repo, dirs.plain]) fs.mkdirSync(dir, { recursive: true });
-	fs.writeFileSync(path.join(dirs.install, "prompts", "templates", "CONTROLLER_TEMPLATE.md"), TEMPLATE);
-	fs.writeFileSync(path.join(dirs.install, "prompts", "templates", "FLIGHT_TEMPLATE.md"), FLIGHT_TEMPLATE_TEXT);
-	git(dirs.repo, "init", "-q", "-b", "main");
-	git(dirs.repo, "commit", "-q", "--allow-empty", "-m", "init");
-	git(dirs.repo, "worktree", "add", "-q", "-b", "side", dirs.linked);
-	const world = new World();
-	const clock = { now: 1_000_000 };
-	const events: { time: number; run: () => void }[] = [];
-	const sessions = new Map<string, Session>();
-	/** The earliest event due by `until`, taken off the list; events of one time keep their order. */
-	const due = (until: number): { time: number; run: () => void } | undefined => {
-		const first = events.filter(event => event.time <= until).sort((a, b) => a.time - b.time)[0];
-		if (first) events.splice(events.indexOf(first), 1);
-		return first;
-	};
-	const ctx: Context = {
-		run: world.run, home: dirs.state, install: dirs.install, userHome: dirs.userHome, shell: "/bin/zsh", env: {},
-		now: () => clock.now,
-		// Waiting passes the fixture's time and none of the test's. A session drains first, as a wake-file event reaches it before the sender looks again; the events due within the wait then run, each at its own time.
-		sleep: async ms => {
-			for (const session of sessions.values()) session.drain();
-			const until = clock.now + ms;
-			for (let event = due(until); event; event = due(until)) {
-				clock.now = Math.max(clock.now, event.time);
-				event.run();
-			}
-			clock.now = until;
-		},
-		// With this source the pick is the first free callsign whose bird the tower does not fly yet (else the first free one), unless a test sets another source.
-		random: () => 0,
-	};
-	return { world, ctx, clock, at: (time, run) => events.push({ time, run }), sessions, ...dirs };
-};
-
-/** Three local spaces: in the repository, in its linked worktree, and in a plain folder; the last one is shown. */
-export const three = (f: Fixture): void => {
-	f.world.space("sp1", f.repo);
-	f.world.space("sp2", f.plain, f.linked);
-	const last = f.world.space("sp3", f.plain);
-	f.world.shown = { space: "sp3", tab: last.tabs[0].id };
-};
-
-export const controllerOf = (f: Fixture, space: string) => {
-	const controller = load(paths(f.state, space))?.controller;
-	if (!controller) throw new Error(`no controller in the store of ${space}`);
-	return controller;
-};
-
-/** Replaces the controller's omp with another foreground program, as after herdr-core lost its terminals; `nested` runs it in a shell of its own inside the terminal (su, sudo -s) rather than in the terminal's own. */
-export const lose = (f: Fixture, space: string, foreground = "zsh", { nested = false }: { nested?: boolean } = {}): void => {
-	const terminal = f.world.terminal(controllerOf(f, space).terminal);
-	terminal.status = null;
-	terminal.argv = ["/bin/zsh", "-l"];
-	terminal.foreground = { name: foreground, pid: nested ? (terminal.pid ?? 0) + 1 : terminal.pid, cwd: terminal.cwd, argv: ["/bin/zsh", "-l"] };
-};
-
-/** A stored flight. The defaults name a repository that need not exist; `addFlight` makes one in a fixture's repository. */
-export const DEFAULT_COPY: WorkingCopy = { path: "/k/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" };
-/** The line `close` adds for a flight whose `DEFAULT_COPY` folder does not exist. */
-export const COPY_GONE = `Its working copy ${DEFAULT_COPY.path} was gone already; its branches stay in the repository`;
+const DEFAULT_COPY: WorkingCopy = { path: "/k/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" };
 export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => ({
 	id,
 	title: id,
@@ -614,159 +509,8 @@ export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => (
 	...overrides,
 });
 
-/**
- * Puts a flight into the store of a staffed fixture's workspace and returns it. Unless `overrides` names a terminal, the flight gets a new
- * live terminal showing an agent that works, launched at the fixture's time, in the fixture's repository.
- */
-export const addFlight = (f: Fixture, id: string, overrides: Partial<Flight> = {}, space = "sp1"): Flight => {
-	const terminal = overrides.terminal ?? f.world.shell(f.repo);
-	if (!overrides.terminal) f.world.setState(terminal, "live", "working");
-	const added = flight(id, { repo: { key: path.join(f.repo, ".git"), label: "alpha", main: f.repo }, launched: f.clock.now, ...overrides, terminal });
-	update(paths(f.state, space), current => {
-		if (!current) throw new Error(`no store for ${space}: controller the fixture first`);
-		return { ...current, flights: [...current.flights, added] };
-	});
-	return added;
-};
-
-/** Opens the fixture's ticket file, as `runOp` does; the test disposes it. */
-export const ticketsOf = (f: Fixture): Tickets => openTickets(path.join(f.ctx.home, TICKET_FILE));
-
-/** Opens the fixture's delivery store, as `deliver` does; it is closed when the test file ends. */
-export const deliveriesOf = (f: Fixture): Deliveries => {
-	const mailbox = openDeliveries(path.join(f.ctx.home, DELIVERY_FILE));
-	mailboxes.push(mailbox);
-	return mailbox;
-};
-
-/** One `pi.sendUserMessage` call of a session: the message, its options and the fixture's time of the call. */
-export interface Handed {
-	message: string;
-	options: { deliverAs?: string; attribution: string };
-	at: number;
-}
-
-/**
- * A flight's omp session as far as its mailbox goes: it arms the mailbox, claims the rows posted for it and hands omp their envelopes, against a fake `pi`. It drains at the start of every wait of the fixture's `ctx.sleep`.
- * While omp is idle the envelope is handed over and the row is delivered when omp's turn starts with that very text (`messageStart`), even after ACCEPT_MS, failed only when the call is refused. The session claims nothing while such a hand-off waits, and drops it LINGER_MS after the call (the row stays `claimed`).
- * A row whose text, sender or nonce is unfit is settled `failed` and handed to no one, as the real mailbox does, and the next row goes on.
- * While omp is in a turn the envelope is handed over as an aside, and the row is delivered at once.
- */
-export class Session {
-	readonly name: string;
-	/** Every `sendUserMessage` call, in order. */
-	readonly calls: Handed[] = [];
-	/** omp is between turns; a `message_start` ends that until `endTurn`. */
-	idle = true;
-	/** `false`: a session that armed its mailbox and takes nothing. */
-	draining = true;
-	/** Time from the call to omp's `message_start` for a message handed while idle; `undefined`: it never comes. */
-	startsAfter: number | undefined = 0;
-	/** omp refuses the call. */
-	rejects = false;
-	/** The session claims its next row and then stops, as one that died: the row stays `claimed`. */
-	dies = false;
-	/** Called with each settle the session wrote. */
-	onSettle?: (id: number, state: "delivered" | "failed") => void;
-	readonly #f: Fixture;
-	readonly #mailbox: Deliveries;
-	readonly #waiting = new Map<string, number>();
-
-	constructor(f: Fixture, name: string) {
-		this.#f = f;
-		this.name = name;
-		this.#mailbox = deliveriesOf(f);
-		this.#mailbox.arm(name, f.clock.now);
-	}
-
-	/** Claims the rows of the session that can still be claimed, oldest first, and hands each to omp, but a row it refuses (`unfitText`, `unfitSender`, `unfitNonce`: it is settled `failed`). */
-	drain(): void {
-		while (this.draining && this.#waiting.size === 0) {
-			const row = this.#mailbox.claim(this.name, this.#f.clock.now);
-			if (!row) return;
-			if (this.dies) this.draining = false;
-			else if (unfitText(row.text) || unfitSender(row.sender) || unfitNonce(row.nonce)) this.#settle(row.id, "failed");
-			else this.#hand(row.id, envelope(row.sender, row.nonce, row.text));
-		}
-	}
-
-	/** omp's turn starts with the user message `text`: the idle row whose envelope it is, if any, is delivered; a person's own message settles nothing. */
-	messageStart(text: string): void {
-		this.idle = false;
-		this.#answer(text, "delivered");
-		this.drain();
-	}
-
-	endTurn(): void {
-		this.idle = true;
-	}
-
-	#hand(id: number, message: string): void {
-		const at = this.#f.clock.now;
-		const busy = !this.idle;
-		this.calls.push({ message, options: busy ? { deliverAs: "aside", attribution: "agent" } : { attribution: "agent" }, at });
-		if (this.rejects) {
-			this.#settle(id, "failed");
-		} else if (busy) {
-			this.#settle(id, "delivered");
-		} else {
-			this.#waiting.set(message, id);
-			if (this.startsAfter !== undefined) this.#f.at(at + this.startsAfter, () => this.messageStart(message));
-			this.#f.at(at + LINGER_MS, () => {
-				if (this.#waiting.delete(message)) this.drain();
-			});
-		}
-	}
-
-	#answer(message: string, state: "delivered" | "failed"): void {
-		const id = this.#waiting.get(message);
-		if (id === undefined) return;
-		this.#waiting.delete(message);
-		this.#settle(id, state);
-	}
-
-	#settle(id: number, state: "delivered" | "failed"): void {
-		this.#mailbox.settle(id, state);
-		this.onSettle?.(id, state);
-	}
-}
-
-/** The stand-in session of a registered flight. */
-export const sessionOf = (f: Fixture, added: Flight, space = "sp1"): Session => {
-	const session = f.sessions.get(`${space}/${added.id}@${added.terminal}`);
-	if (!session) throw new Error(`flight ${added.id} has no session in the fixture: register it first`);
-	return session;
-};
-
-/** Takes a session's `armed` row away, as for a session of an earlier build that never wrote one. */
-export const disarm = (f: Fixture, name: string): void => {
-	const db = new Database(path.join(f.ctx.home, DELIVERY_FILE));
-	try {
-		db.query("DELETE FROM armed WHERE session = ?").run(name);
-	} finally {
-		db.close();
-	}
-};
-
-/**
- * Registers the session row of a flight's session, `<space>/<flight>@<terminal>`, places it in `worktree` when given, and returns its name.
- * As the flight's extension does when its session starts, it also arms the session's mailbox: a stand-in session that takes every message at once (`sessionOf`), once for each name.
- */
-export const register = (f: Fixture, added: Flight, worktree?: string, space = "sp1"): string => {
-	const key = `${space}/${added.id}@${added.terminal}`;
-	const store = ticketsOf(f);
-	try {
-		store.register({ key, terminal: added.terminal });
-		if (worktree) store.place(key, added.terminal, worktree);
-	} finally {
-		store.dispose();
-	}
-	if (!f.sessions.has(key)) f.sessions.set(key, new Session(f, key));
-	return key;
-};
-
-/** Controller launch argv matching `cli/src/tower/controller_command.rs`, shared by `launchLine` and live omp tests. */
-export function controllerArgv(install: string, home: string, space: string, p: Paths, atHome: boolean): string[] {
+/** Controller launch argv matching `cli/src/tower/controller_command.rs`, used by live omp tests. */
+export function controllerArgv(install: string, home: string, space: string, p: { role: string; ompSessions: string }, atHome: boolean): string[] {
 	return [
 		"env",
 		"AIRPORT_ROLE=controller",
@@ -783,7 +527,3 @@ export function controllerArgv(install: string, home: string, space: string, p: 
 		"--continue",
 	];
 }
-
-/** The line typed into a controller's own shell to start it again, which is also what the controller's tab runs. */
-export const launchLine = (f: Fixture, space: string): string =>
-	controllerArgv(f.install, f.state, space, paths(f.state, space), false).join(" ");

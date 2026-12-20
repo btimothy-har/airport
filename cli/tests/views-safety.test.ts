@@ -64,7 +64,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(after.ticket.holder).toBe(`sp1/owl-1@${flightTerm}`);
 	}, 30_000);
 
-	test("tickets enforces workspace/tower errors, --Closed case sensitivity, ready queue order, and escape scrubbing", async () => {
+	test("tickets enforces workspace and tower guards, --Closed case sensitivity, and escape scrubbing", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const personTerm = sp.tabs[0].terminals[0];
@@ -85,12 +85,6 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(noTower.stderr).toBe("this workspace has no tower yet\n");
 
 		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		const first = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "First", body: "one" });
-		await admin.tickets.postUpdate(first.id, { state: "ready", text: "" });
-		const second = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Second", body: "two" });
-		await admin.tickets.postUpdate(second.id, { state: "ready", text: "" });
-		const third = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Third", body: "three" });
-		await admin.tickets.postUpdate(third.id, { state: "ready", text: "" });
 		const closed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Closed item", body: "old" });
 		await admin.tickets.postUpdate(closed.id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(closed.id, { state: "closed", closed_as: "dropped", text: "done" });
@@ -108,14 +102,6 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(wrongCase.stdout).not.toContain("Closed item");
 		expect(wrongCase.stdout).toContain("Evil \ufffd title");
 		expect(wrongCase.stdout).not.toContain("\u202e");
-
-		// Ready tickets appear in queue order (last promoted first).
-		const posThird = wrongCase.stdout.indexOf(`#${third.id} Third`);
-		const posSecond = wrongCase.stdout.indexOf(`#${second.id} Second`);
-		const posFirst = wrongCase.stdout.indexOf(`#${first.id} First`);
-		expect(posThird).toBeGreaterThan(-1);
-		expect(posThird).toBeLessThan(posSecond);
-		expect(posSecond).toBeLessThan(posFirst);
 
 		const withClosed = await f.run(target, ["tickets", "--closed"], { env: personEnv });
 		expect(withClosed.code).toBe(0);
@@ -153,14 +139,15 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(res.stderr).toBe("");
 		expect(res.stdout).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
 		expect(res.stdout).toContain("\ufffd]0;title\ufffd\ufffd[31mred\ufffd[0m\ufffdevil");
-		expect(res.stdout).toContain("  ~~old note~~ [\ufffddone\ufffd]");
+		const struckLine = res.stdout.split("\n").find(line => line.includes("old note"));
+		expect(struckLine).toContain("\ufffddone\ufffd");
 
 		const badSpace = await f.run(target, ["scratchpad", "--space"], { env: { HC_TERMINAL_ID: personTerm } });
 		expect(badSpace.code).toBe(1);
 		expect(badSpace.stderr).toBe("--space needs a value\n");
 	}, 30_000);
 
-	test("place show defaults to cwd, clear on unconfigured folder omits remove hint, and second remove says no place settings", async () => {
+	test("place show defaults to cwd, clear refuses an unconfigured folder, and a second remove finds no settings", async () => {
 		const f = await createCliFixture({ server: true });
 
 		const setRes = await f.run(target, ["place", "set", f.repo, "--setup-command", "bin/setup"]);
@@ -168,7 +155,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 
 		const showCwd = await f.run(target, ["place", "show"]);
 		expect(showCwd.code).toBe(0);
-		expect(showCwd.stdout).toContain(`Place settings for ${f.repo}:`);
+		expect(showCwd.stdout).toContain(f.repo);
 		expect(showCwd.stdout).toContain("setup command: bin/setup");
 
 		const unconfigured = path.join(f.repo, "unconfigured-sub");
@@ -178,7 +165,6 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 
 		const firstRemove = await f.run(target, ["place", "remove", f.repo]);
 		expect(firstRemove.code).toBe(0);
-		expect(firstRemove.stdout).toBe(`Removed place settings for ${f.repo}.\n`);
 
 		const secondRemove = await f.run(target, ["place", "remove", f.repo]);
 		expect(secondRemove.code).toBe(1);

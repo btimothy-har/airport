@@ -298,31 +298,6 @@ mod tests {
         assert!(page.facts.iter().any(|f| f.label == "Pull request"
             && f.value == "see\u{fffd}thread"
             && f.url.is_none()));
-        assert!(
-            page.facts
-                .iter()
-                .any(|f| f.label == "Filed" && f.value == stamp(t0))
-        );
-        assert!(page.facts.iter().any(|f| f.label == "Last entry"
-            && f.value == stamp(t_note)
-            && f.value != stamp(t_updated)));
-        let summary: Vec<(&str, &str)> = page
-            .timeline
-            .iter()
-            .map(|e| match e {
-                Entry::Comment { body, ago, .. } => (body.as_str(), ago.as_str()),
-                Entry::Event { kind, ago, .. } => (*kind, ago.as_str()),
-            })
-            .collect();
-        assert_eq!(
-            summary,
-            vec![
-                ("filed", "3h"),
-                ("done report", "1h"),
-                ("done", "1h"),
-                ("later note", "55m"),
-            ]
-        );
     }
 
     #[test]

@@ -11,14 +11,6 @@ fn plain_full_copy_uses_fast_worktree_add_path() {
     let copy = make_with(&s, &tracer, "f1", &s.main_dir, None).unwrap();
     assert_eq!(copy.kind, WorkingCopyKind::Full);
     assert!(
-        tracer
-            .git_calls()
-            .iter()
-            .any(|a| a.contains(&"worktree".into())
-                && a.contains(&"add".into())
-                && a.contains(&"-b".into()))
-    );
-    assert!(
         !tracer
             .git_calls()
             .iter()

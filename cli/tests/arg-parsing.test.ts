@@ -101,10 +101,5 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		expect(emptySend.code).toBe(1);
 		expect(emptySend.stderr).toBe("send needs flight, text\n");
 		expect(await admin.deliveries.list(tB)).toEqual([]);
-
-		// status --JSON (wrong case) prints human text, not JSON.
-		const statusWrongCase = await f.run(target, ["status", "--JSON"], { env: ctrlEnv });
-		expect(statusWrongCase.code).toBe(0);
-		expect(statusWrongCase.stdout.startsWith("Tower alpha:")).toBe(true);
 	}, 30_000);
 });

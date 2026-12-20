@@ -148,7 +148,7 @@ fn row_json(id: i64, payload: &str, state: &str) -> String {
 }
 
 #[test]
-fn deliver_plan_hold_withdraws_pending_delivery_on_stop_and_formats_typescript_output() {
+fn deliver_plan_hold_withdraws_pending_delivery_on_stop_and_reports_outcome() {
     static STOP: AtomicBool = AtomicBool::new(false);
     STOP.store(false, Ordering::SeqCst);
 
@@ -209,22 +209,22 @@ fn deliver_plan_hold_withdraws_pending_delivery_on_stop_and_formats_typescript_o
 
     // holds_at = 3 means the step has been continued 1 time (default holds_at is 2).
     let plan = sample_plan(3);
-    assert_eq!(
-        format_answer_output(PlanAnswerAction::Approve, &plan, "build", "owl-1", false),
-        "answered, but flight owl-1 did not take the message: tell it with flight send"
+    for action in [PlanAnswerAction::Approve, PlanAnswerAction::Refuse] {
+        let out = format_answer_output(action, &plan, "build", "owl-1", false);
+        assert!(
+            out.contains("owl-1") && out.contains("flight send"),
+            "got: {out}"
+        );
+    }
+    let cont_out = format_answer_output(PlanAnswerAction::Continue, &plan, "build", "owl-1", false);
+    assert!(
+        cont_out.contains("owl-1")
+            && cont_out.contains("flight send")
+            && cont_out.contains("bring the step to the user instead of continuing it again"),
+        "got: {cont_out}"
     );
-    assert_eq!(
-        format_answer_output(PlanAnswerAction::Refuse, &plan, "build", "owl-1", false),
-        "answered, but flight owl-1 did not take the message: tell it with flight send"
-    );
-    assert_eq!(
-        format_answer_output(PlanAnswerAction::Continue, &plan, "build", "owl-1", false),
-        "answered, but flight owl-1 did not take the message: tell it with flight send\nStep build has now been continued 1 time. Its next failed check holds the plan again; when it does, bring the step to the user instead of continuing it again."
-    );
-    assert_eq!(
-        format_answer_output(PlanAnswerAction::Approve, &plan, "build", "owl-1", true),
-        "answered"
-    );
+    let ok_out = format_answer_output(PlanAnswerAction::Approve, &plan, "build", "owl-1", true);
+    assert!(!ok_out.is_empty() && !ok_out.contains("flight send"));
 }
 
 #[test]

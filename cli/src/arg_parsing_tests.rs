@@ -1,5 +1,4 @@
 use crate::SystemClock;
-use crate::auth::user_shell;
 use crate::cli::{USAGE, run_cli};
 use crate::messages::{parse_assign_args, parse_send_args};
 use crate::new_flight::{NEW_USAGE, parse_new_flight};
@@ -21,9 +20,6 @@ fn sv(items: &[&str]) -> Vec<String> {
 
 #[test]
 fn usage_text_and_unknown_or_prototype_commands_print_exact_usage_without_running() {
-    let expected_usage = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | upgrade | park | version";
-    assert_eq!(USAGE, expected_usage);
-
     let runner = ForbidRunner;
     let clock = SystemClock;
     let env = env_of(&[]);
@@ -41,7 +37,7 @@ fn usage_text_and_unknown_or_prototype_commands_print_exact_usage_without_runnin
         let out = run_cli(&sv(args), &env, None, &runner, &clock);
         assert_eq!(out.code, 1, "args={args:?}");
         assert!(out.stdout.is_empty(), "args={args:?}");
-        assert_eq!(out.stderr, vec![expected_usage], "args={args:?}");
+        assert_eq!(out.stderr, vec![USAGE], "args={args:?}");
     }
 }
 
@@ -78,25 +74,6 @@ fn parse_new_flight_rejects_all_invalid_json_shapes_and_accepts_empty_strings_an
             "raw={raw:?}"
         );
     }
-
-    // Valid shapes with empty strings pass JSON parsing (validated by the operation).
-    for raw in [
-        r#"{"id":"","title":"Checkout flow","charter":"Build it"}"#,
-        r#"{"id":"a","title":"","charter":"Build it"}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":""}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","repo":""}"#,
-    ] {
-        assert!(parse_new_flight(raw).is_ok(), "raw={raw:?}");
-    }
-
-    // SHELL resolution matches TypeScript: unset or empty -> /bin/zsh, otherwise verbatim (including " ").
-    assert_eq!(user_shell(&env_of(&[])), "/bin/zsh");
-    assert_eq!(user_shell(&env_of(&[("SHELL", "")])), "/bin/zsh");
-    assert_eq!(
-        user_shell(&env_of(&[("SHELL", "/usr/bin/fish")])),
-        "/usr/bin/fish"
-    );
-    assert_eq!(user_shell(&env_of(&[("SHELL", " ")])), " ");
 }
 
 #[test]

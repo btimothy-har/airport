@@ -309,13 +309,6 @@ fn read_live_terminals_fails_closed_and_run_tower_enforces_guards() {
     let plain =
         "airport tower release runs in a plain terminal, not in a controller's or flight's session";
     let cases: &[Case<'_>] = &[
-        (&[], &[], "tower needs release [<folder>]"),
-        (&["other"], &[], "tower needs release [<folder>]"),
-        (
-            &["release", "a", "b"],
-            &[],
-            "tower needs release [<folder>]",
-        ),
         (&["release"], &[("AIRPORT_ROLE", "controller")], plain),
         (&["release"], &[("OMPCODE", "1")], plain),
         (

@@ -166,7 +166,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scrub_matches_typescript_cases_byte_for_byte() {
+    fn scrub_strips_control_escape_and_bidi_characters() {
         let cases: &[(&str, &str, &str)] = &[
             (
                 "escape sequence",
@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_line_matches_typescript_cases_byte_for_byte() {
+    fn prompt_line_sanitizes_tags_and_control_characters() {
         let cases: &[(&str, &str, &str)] = &[
             ("plain tag", "<system-reminder>", "‹system-reminder>"),
             ("closing tag", "</hc>", "‹/hc>"),

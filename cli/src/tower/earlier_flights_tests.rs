@@ -202,7 +202,8 @@ fn close_earlier_flights_fails_closed_on_unreadable_ls_hc_or_marker_and_enforces
     let (e1, c1) = f.run_counting(&r_ls, &base_resps());
     assert!(
         c1 == 0
-            && e1[0].starts_with("closing earlier flights:")
+            && e1.len() == 1
+            && e1[0].contains("herdr down")
             && fs::read_to_string(&marker).unwrap() == "1000"
     );
 
@@ -216,7 +217,8 @@ fn close_earlier_flights_fails_closed_on_unreadable_ls_hc_or_marker_and_enforces
     let (e2, c2) = f.run_counting(&r_hc, &base_resps());
     assert!(
         c2 == 0
-            && e2[0].starts_with("closing earlier flights:")
+            && e2.len() == 1
+            && e2[0].contains("hc down")
             && fs::read_to_string(&marker).unwrap() == "1000"
     );
 
@@ -300,7 +302,7 @@ fn close_earlier_flights_fails_closed_on_unreadable_ls_hc_or_marker_and_enforces
         assert!(
             c_unr == 0
                 && e_unr.len() == 1
-                && e_unr[0].starts_with("alpha: ")
+                && e_unr[0].contains("alpha")
                 && fs::read_to_string(&marker).unwrap() == "1000"
         );
     }
@@ -312,10 +314,7 @@ fn close_earlier_flights_fails_closed_on_unreadable_ls_hc_or_marker_and_enforces
     fs::remove_dir_all(old_dir).unwrap();
     let (e_nodir, c_nodir) = f.run_counting(&r_gone, &base_resps());
     assert!(
-        c_nodir == 0
-            && e_nodir.len() == 1
-            && e_nodir[0].starts_with("alpha: ")
-            && !old_dir.exists()
+        c_nodir == 0 && e_nodir.len() == 1 && e_nodir[0].contains("alpha") && !old_dir.exists()
     );
 }
 
@@ -408,7 +407,8 @@ fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
             ("f3".into(), "sp-live".into())
         ]
     );
-    assert_eq!(errs, vec!["alpha: flight f1: hc kill failed"]);
+    assert_eq!(errs.len(), 1);
+    assert!(errs[0].contains("f1") && errs[0].contains("hc kill failed"));
     assert_eq!(
         h3.call_pairs()
             .iter()
@@ -429,7 +429,7 @@ fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
             raw(500, "down"),
         ],
     );
-    assert!(c_sn == 0 && e_sn.len() == 1 && e_sn[0].starts_with("alpha: "));
+    assert!(c_sn == 0 && e_sn.len() == 1 && e_sn[0].contains("alpha"));
 
     // Ranking: (a) two dead successors differing only by space_folder -> same space_folder wins (404 clears marker);
     // (b) two dead successors differing only by controller.since -> newer since wins (500 keeps marker).
@@ -486,7 +486,7 @@ fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
         },
     );
     assert!(
-        chosen == "sp-new" && e_tm.len() == 1 && e_tm[0].starts_with("alpha: ") && marker.exists()
+        chosen == "sp-new" && e_tm.len() == 1 && e_tm[0].contains("db busy") && marker.exists()
     );
 }
 

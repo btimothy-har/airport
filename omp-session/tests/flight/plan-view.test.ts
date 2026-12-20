@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Act, apply, newPlan, type NewStep, type Plan, type Who } from "../../../core/store/plans.ts";
+import type { Check, Plan, Step } from "../../../core/store/plans.ts";
 import { PlanView, type PlanKeyId, type PlanKeys, type PlanViewOptions } from "../../flight/plan-view.ts";
 
 const MIN = 60_000;
@@ -9,36 +9,50 @@ const NOW = T0 + 30 * MIN;
 const WIDE = 140;
 const NARROW = 90;
 
-const step = (id: string, kind: NewStep["kind"], goal = `${id} goal`): NewStep => ({ id, kind, goal, criteria: [`${id} works`] });
-const filed = (steps: NewStep[]): Plan => {
-	const made = newPlan({ objectives: ["support minutes"], tickets: [7], base: "main", steps }, "s1", T0);
-	if ("why" in made) throw new Error(made.why);
-	return made.plan;
+const at = (minutes: number): number => T0 + minutes * MIN;
+const step = (id: string, kind: Step["kind"], goal = `${id} goal`): Step => ({ id, kind, goal, criteria: [`${id} works`], state: "planned", fails: 0, holdsAt: 2, checks: [] });
+const PARSER = step("parser", "build", "parse the minutes");
+const REVIEW = step("review", "review");
+const PLAN: Plan = {
+	id: 0, session: "s1", state: "active", base: "main", filed: T0, holds: 0,
+	objectives: ["support minutes"], tickets: [7], steps: [PARSER, REVIEW],
+	log: [{ seq: 1, at: T0, who: "pilot", what: "filed", text: "support minutes" }],
 };
-const play = (plan: Plan, ...acts: [minutes: number, act: Act, by?: Who][]): Plan =>
-	acts.reduce((now, [minutes, act, by = "pilot"]) => {
-		const next = apply(now, act, by, T0 + minutes * MIN);
-		if ("why" in next) throw new Error(next.why);
-		return next.plan;
-	}, plan);
-const failed = (title: string, evidence: string, explanation = ""): Act => ({
-	do: "verdict",
-	id: "parser",
-	n: 1,
-	verdict: "fail",
-	explanation,
-	findings: [{ priority: "P1", title, evidence }],
+const FIRST_CHECK: Check = {
+	n: 1, started: at(2), commits: ["abc123"], verdict: "fail", at: at(3), checker: "c1",
+	explanation: "zero minutes crash",
+	findings: [{ priority: "P1", title: "Handle zero", evidence: "src/a.ts:3\nsecond evidence line" }],
 	corrections: ["no test names the unit"],
-	checker: "c1",
-});
-
-const START: Act = { do: "start", id: "parser" };
-const END: Act = { do: "end", id: "parser", result: "built it", commits: ["abc123"] };
-const PLAN = filed([step("parser", "build", "parse the minutes"), step("review", "review")]);
+};
+const FAILED_PARSER: Step = { ...PARSER, state: "open", started: at(1), result: "built it", fails: 1, checks: [FIRST_CHECK] };
 /** The parser failed its first check. */
-const FAILED = play(PLAN, [1, START], [2, END], [3, failed("Handle zero", "src/a.ts:3\nsecond evidence line", "zero minutes crash")]);
-const DIRTY = play(PLAN, [1, START], [2, END], [3, failed("ti\x1b]0;x\x07tle\u202e", "evi\x1bdence\x07 line", "why \x1b[31mred\x07 end")], [4, { do: "drop", id: "parser", reason: "give\x1b[1m up\x07" }]);
-const MANY = filed([...Array.from({ length: 14 }, (_, i) => step(`s${i}`, "research")), step("review", "review")]);
+const FAILED: Plan = {
+	...PLAN,
+	steps: [FAILED_PARSER, REVIEW],
+	log: [
+		...PLAN.log,
+		{ seq: 2, at: at(1), who: "pilot", what: "started", step: "parser", text: "" },
+		{ seq: 3, at: at(2), who: "pilot", what: "checking", step: "parser", text: "built it" },
+		{ seq: 4, at: at(3), who: "pilot", what: "failed", step: "parser", text: "zero minutes crash" },
+	],
+};
+const DIRTY_CHECK: Check = {
+	...FIRST_CHECK,
+	explanation: "why \x1b[31mred\x07 end",
+	findings: [{ priority: "P1", title: "ti\x1b]0;x\x07tle\u202e", evidence: "evi\x1bdence\x07 line" }],
+};
+const DIRTY: Plan = {
+	...FAILED,
+	state: "held", holds: 1,
+	hold: { reason: "drop", step: "parser", since: at(4), text: "give\x1b[1m up\x07" },
+	steps: [{ ...FAILED_PARSER, checks: [DIRTY_CHECK] }, REVIEW],
+	log: [
+		...FAILED.log.slice(0, -1),
+		{ seq: 4, at: at(3), who: "pilot", what: "failed", step: "parser", text: DIRTY_CHECK.explanation! },
+		{ seq: 5, at: at(4), who: "pilot", what: "asked", step: "parser", text: "give\x1b[1m up\x07" },
+	],
+};
+const MANY: Plan = { ...PLAN, steps: [...Array.from({ length: 14 }, (_, i) => step(`s${i}`, "research")), REVIEW] };
 
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
@@ -123,28 +137,25 @@ describe("PlanView", () => {
 	});
 
 	test("answered findings show their fixed and declined answers in the findings panel", () => {
-		const answered = play(
-			PLAN,
-			[1, START],
-			[2, END],
-			[
-				3,
-				{
-					do: "verdict",
-					id: "parser",
-					n: 1,
-					verdict: "fail",
-					explanation: "two issues",
-					findings: [
-						{ priority: "P1", title: "bug", evidence: "a:1" },
-						{ priority: "P2", title: "style", evidence: "a:2" },
-					],
-					corrections: [],
-					checker: "c1",
-				},
+		const first: Check = {
+			...FIRST_CHECK,
+			explanation: "two issues",
+			findings: [
+				{ priority: "P1", title: "bug", evidence: "a:1", answer: { disposition: "fixed" } },
+				{ priority: "P2", title: "style", evidence: "a:2", answer: { disposition: "declined", reason: "out of scope" } },
 			],
-			[4, { do: "end", id: "parser", result: "fixed", commits: ["abc123"], answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "out of scope" }] }],
-		);
+			corrections: [],
+		};
+		const second: Check = { n: 2, started: at(4), commits: ["abc123"], findings: [], corrections: [] };
+		const answered: Plan = {
+			...FAILED,
+			steps: [{ ...FAILED_PARSER, state: "checking", result: "fixed", checks: [first, second] }, REVIEW],
+			log: [
+				...FAILED.log.slice(0, -1),
+				{ seq: 4, at: at(3), who: "pilot", what: "failed", step: "parser", text: "two issues" },
+				{ seq: 5, at: at(4), who: "pilot", what: "checking", step: "parser", text: "fixed" },
+			],
+		};
 		const findings = mount(answered).press(DOWN, TAB, DOWN, DOWN, ENTER);
 		expect(findings).toContain("answer: fixed");
 		expect(findings).toContain("answer: declined — out of scope");
