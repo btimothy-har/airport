@@ -9,7 +9,7 @@ import { OPEN_STATES, type LabelColour, LABEL_COLOURS, type Tickets } from "../.
 import { type Badge, type Board, type BoardQuery, type Filter, type Page, type QueueId, NO_TICKETS_ANYWHERE, boardJson, formatBoard, formatPage, pageJson, pullText, resolveScope } from "../../board/board.ts";
 import { shownPlaces } from "../../flights/ticket-views.ts";
 import { AirportError, paths, reposOf, type Repo, type Tower } from "../../../core/store/store.ts";
-import { type TitledFlight, ago, since } from "../../../core/format/text.ts";
+import { type TitledFlight, ago } from "../../../core/format/text.ts";
 import { addFlight, flight, gitSandbox, staffed } from "../../../testing/world.ts";
 
 gitSandbox();
@@ -728,21 +728,6 @@ describe("ago", () => {
 
 	test("is now for a time ahead of the clock", () => {
 		expect(at(-5 * MINUTE)).toBe("now");
-	});
-});
-
-describe("since", () => {
-	const at = (age: number): string => since(NOW - age, NOW);
-
-	test("is just now under a minute, then the age and ago", () => {
-		expect(at(MINUTE - 1)).toBe("just now");
-		expect(at(MINUTE)).toBe("1m ago");
-		expect(at(30 * DAY)).toBe("30d ago");
-	});
-
-	test("is on a date beyond 30 days", () => {
-		const before = new Date(2026, 9, 3, 12).getTime();
-		expect(since(before, before + 30 * DAY + 1)).toBe("on Oct 3");
 	});
 });
 
