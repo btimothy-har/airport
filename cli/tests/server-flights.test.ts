@@ -8,13 +8,14 @@ afterEach(cleanupCliFixtures);
 
 function initGitRepo(dir: string) {
 	fs.mkdirSync(dir, { recursive: true });
+	const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 	for (const args of [
 		["init", "-b", "main"],
 		["config", "user.email", "test@example.com"],
 		["config", "user.name", "Test"],
-		["commit", "--allow-empty", "-m", "init"],
+		["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "init"],
 	]) {
-		const r = Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "ignore", stderr: "ignore" });
+		const r = Bun.spawnSync(["git", "-C", dir, ...args], { env, stdout: "ignore", stderr: "ignore" });
 		if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
 	}
 }
