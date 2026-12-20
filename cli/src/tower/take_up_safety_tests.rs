@@ -1,5 +1,5 @@
 use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
-use super::folder_claim::KnownTowerEntry;
+use super::folder_claim::{FolderClaimErrorKind, KnownTowerEntry};
 use super::take_up::{earlier_tower_of, take_up_earlier};
 use super::take_up_tests::{FakeRunner, TempDir, mk_tower, ok};
 use super::tower_tab::{
@@ -241,15 +241,15 @@ fn earlier_tower_of_picks_newest_breaks_ties_by_id_and_rejects_missing_created_m
     };
     let listed = HashSet::from(["sp-cur".to_string()]);
 
-    // 1. Two provable towers with different since -> newest wins.
+    // 1. Two provable towers with different since where newer has lexically larger id -> newest wins.
     let known_diff = HashMap::from([
         (
-            "sp-old".into(),
-            entry(mk_tower("sp-old", folder, Some(("t-old", 3_000)))),
+            "sp-a-old".into(),
+            entry(mk_tower("sp-a-old", folder, Some(("t-old", 3_000)))),
         ),
         (
-            "sp-new".into(),
-            entry(mk_tower("sp-new", folder, Some(("t-new", 6_000)))),
+            "sp-z-new".into(),
+            entry(mk_tower("sp-z-new", folder, Some(("t-new", 6_000)))),
         ),
     ]);
     let r_all_ok = FakeRunner(|_: &str, args: &[&str]| match args[1] {
@@ -265,7 +265,7 @@ fn earlier_tower_of_picks_newest_breaks_ties_by_id_and_rejects_missing_created_m
             &listed
         )
         .as_deref(),
-        Some("sp-new")
+        Some("sp-z-new")
     );
 
     // 2. Tied since across 32 fresh HashMaps with 4 tied ids -> smallest id always wins.
@@ -589,14 +589,24 @@ fn take_up_server_refusal_leaves_earlier_tower_files_byte_identical() {
         clock: &clock,
     };
 
-    // 1. Resume branch in ensure_controller: 500, 409, and 403 refusals leave sp0's files untouched.
-    for status in [500u16, 409, 403] {
-        fs::write(p_cur.dir.join("taken-from"), "sp0").unwrap();
+    // Seed moved sessions in sp1 so both sp0 and sp1 files are verified byte-identical.
+    fs::create_dir_all(&p_cur.omp_sessions).unwrap();
+    fs::write(p_cur.omp_sessions.join("moved.jsonl"), b"moved-session\n").unwrap();
+
+    // 1. Resume branch in ensure_controller: 500, 409, and 403 refusals post take-up, return the
+    // exact error kind, keep marker on 500 vs remove on 409/403, and leave files byte-identical.
+    for (status, expected_kind, keep_marker) in [
+        (500u16, FolderClaimErrorKind::Other, true),
+        (409, FolderClaimErrorKind::Conflict, false),
+        (403, FolderClaimErrorKind::Forbidden, false),
+    ] {
+        let marker = p_cur.dir.join("taken-from");
+        fs::write(&marker, "sp0").unwrap();
         let http = FakeHttp::new(&[
             raw(200, &cur_json),
             raw(status, r#"{"error":"refused","message":"no"}"#),
         ]);
-        let _ = ensure_controller(
+        let res = ensure_controller(
             &ctx,
             &http.store(&home),
             &sp,
@@ -605,7 +615,23 @@ fn take_up_server_refusal_leaves_earlier_tower_files_byte_identical() {
             None,
             None,
         );
+        assert!(
+            http.has("POST", "/api/v1/towers/sp1/controller/take-up"),
+            "resume-{status}: take-up POST must have been made"
+        );
+        let err = res.expect_err("server refusal must return Err");
+        assert_eq!(err.kind, expected_kind, "resume-{status}: wrong error kind");
+        assert_eq!(
+            marker.exists(),
+            keep_marker,
+            "resume-{status}: unexpected taken-from marker state"
+        );
         assert_old_intact(&format!("resume-{status}"));
+        assert_eq!(
+            fs::read(p_cur.omp_sessions.join("moved.jsonl")).unwrap(),
+            b"moved-session\n",
+            "resume-{status}: moved sessions must remain byte-identical"
+        );
     }
 
     // 2. open_controller take-up POST answering 409 leaves sp0's files byte-identical.
