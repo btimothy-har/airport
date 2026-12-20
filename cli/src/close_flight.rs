@@ -1,8 +1,10 @@
 //! `airport close <flight>` and `close_gone`, matching `program/flights/close-flight.ts`.
 
-use crate::auth::{airport_home, user_home};
+use crate::auth::{airport_home, user_home_with_override, user_shell};
 use crate::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
-use crate::flight_state::{assigned_line, end_terminal, flight_omp, session_row};
+use crate::flight_state::{
+    assigned_line, end_terminal, flight_omp, flight_session_key, session_row,
+};
 use crate::herdr::{TerminalInfo, hc_json};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{release_all_tickets, revoke_flight_token};
@@ -83,7 +85,7 @@ pub fn close(
     let home = airport_home(env)?;
     revoke_flight_token(cfg, env, &home, &ctx.space, id)?;
 
-    let session = format!("{}/{id}@{}", ctx.space, flight.terminal);
+    let session = flight_session_key(&ctx.space, id, &flight.terminal);
     let row = session_row(&ctx.caller, &ctx.space, &session)?;
     let omp = flight_omp(
         &ctx.caller,
@@ -94,20 +96,14 @@ pub fn close(
     let released = release_all_tickets(cfg, env, &ctx.space, &session, "the flight was closed")?;
     remove_flight(cfg, env, &ctx.space, id, &flight.terminal)?;
 
-    let uhome = match override_user_home {
-        Some(p) => p.to_path_buf(),
-        None => user_home(env)?,
-    };
+    let uhome = user_home_with_override(env, override_user_home)?;
     let copy_ctx = CopyContext {
         runner,
         env,
         clock,
         uuid: &RandomUuid,
         user_home: uhome,
-        shell: env
-            .get("SHELL")
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "/bin/zsh".into()),
+        shell: user_shell(env),
     };
     let copy_repo = Repo {
         main: PathBuf::from(&flight.repo.main),
@@ -212,7 +208,7 @@ pub fn close_gone(
         }
     }
     revoke_flight_token(cfg, env, &home, &tower.id, &flight.id)?;
-    let session = format!("{}/{}@{}", tower.id, flight.id, flight.terminal);
+    let session = flight_session_key(&tower.id, &flight.id, &flight.terminal);
     let reason = format!(
         "{WORKSPACE_GONE}: flight {} was closed; its working copy stays at {}",
         flight.id, flight.copy.path

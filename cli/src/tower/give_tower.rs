@@ -1,26 +1,24 @@
 //! Server `api_version` preflight, install-folder check, and seams for `airport open tower`.
 
-use crate::auth::{airport_home, user_home as resolve_user_home};
+use crate::auth::{airport_home, user_home_with_override};
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, app_json};
 use crate::http::{HttpClient, ServerConfig, Transport};
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, server_plain_place_text};
 use crate::run::CommandRunner;
 use crate::tower::controller_command::{CONTROLLER_TEMPLATE, controller_folder};
-use crate::tower::folder_claim::{
-    FolderClaimError, KnownTowerEntry, ensure_folder_available, read_live_terminals,
-};
+use crate::tower::folder_claim::{FolderClaimError, ensure_folder_available, read_live_terminals};
 use crate::tower::take_up::earlier_tower_of;
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
 use crate::tower::tower_store::TowerClient;
 use crate::tower::tower_tab::{
     EnsureOutcome, FolderClaimContext, TowerTabContext, ensure_controller, ensure_tower_panes,
-    fresh_space, tower_tab,
+    fresh_space, known_map, tower_tab,
 };
-use crate::tower::types::AppSpace;
+use crate::tower::types::SpacesResponse;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{API_VERSION, HealthResponse};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -54,11 +52,6 @@ pub fn sync_layout_seam(herdr_home: &Path) -> Result<(), AirportError> {
 
 const PLAIN_TAB: &str = "omp";
 
-#[derive(Deserialize)]
-struct SpacesResponse {
-    spaces: Vec<AppSpace>,
-}
-
 #[derive(Serialize)]
 struct PlainTabPayload<'a> {
     space: &'a str,
@@ -66,21 +59,6 @@ struct PlainTabPayload<'a> {
     folder: &'a str,
     argv: Vec<&'static str>,
     focus: bool,
-}
-
-fn known_map(towers: Vec<airport_protocol::Tower>) -> HashMap<String, KnownTowerEntry> {
-    towers
-        .into_iter()
-        .map(|t| {
-            (
-                t.id.clone(),
-                KnownTowerEntry {
-                    tower: Some(t),
-                    error: None,
-                },
-            )
-        })
-        .collect()
 }
 
 /// Gives a workspace its tower on request and shows its tower tab, serialized under `tower.lock`.
@@ -315,10 +293,7 @@ pub fn run_open_tower(
     clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
     let home = airport_home(env)?;
-    let user_home = match user_home_override {
-        Some(dir) => dir.to_path_buf(),
-        None => resolve_user_home(env)?,
-    };
+    let user_home = user_home_with_override(env, user_home_override)?;
     run_open_tower_with(
         install_dir,
         &home,

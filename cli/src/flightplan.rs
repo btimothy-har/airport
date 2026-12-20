@@ -2,12 +2,13 @@
 //! `resume`/`stop`), matching `program/flights/flightplan.ts` and `program/cli/cli.ts`.
 
 use crate::delivery::DELIVERY_MS;
+use crate::flight_state::flight_session_key;
 use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::ops::{TowerContext, flight_of};
-use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text, trim_js};
+use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
 use crate::run::CommandRunner;
-use crate::text::{check_text, scrub};
+use crate::text::{check_text, scrub, trim_js};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, DeliveryKind, Plan, PlanAct, PlanActRequest,
@@ -105,7 +106,7 @@ pub fn run_flightplan(
     clock: &dyn Clock,
 ) -> Result<String, AirportError> {
     let flight = flight_of(&ctx.flights, flight_id)?;
-    let key = format!("{}/{flight_id}@{}", ctx.space, flight.terminal);
+    let key = flight_session_key(&ctx.space, flight_id, &flight.terminal);
     let sessions_path = format!(
         "/api/v1/towers/{}/sessions?prefix={}",
         encode_segment(&ctx.space),
