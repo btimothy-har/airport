@@ -315,6 +315,92 @@ describe("the flight's session", () => {
 		}
 	});
 
+	test("approval and plan-review dialogs report blocked on first open, working on last close, clear on turn end and session switch, and never await inside requested handlers", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const activityPosts: { activity: string; run_id?: string }[] = [];
+		let releaseSlowPost: (() => void) | undefined;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "POST" && url.includes("/sessions/") && url.endsWith("/activity")) {
+				const parsed = JSON.parse(String(init.body));
+				activityPosts.push(parsed);
+				if (parsed.activity === "blocked" && releaseSlowPost === undefined) {
+					const gate = Promise.withResolvers<void>();
+					releaseSlowPost = gate.resolve;
+					await gate.promise;
+				}
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		const waitForActivity = async (expected: string) => {
+			const deadline = Date.now() + 2000;
+			while (Date.now() < deadline) {
+				if ((await sessionRowOf(flight))?.activity === expected) return;
+				await Bun.sleep(15);
+			}
+			throw new Error(`timed out waiting for activity=${expected}`);
+		};
+		try {
+			await flight.fire("session_start");
+			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+			expect((await sessionRowOf(flight))?.activity).toBe("working");
+
+			// 1. One dialog: requested returns immediately without awaiting the HTTP POST, then transitions to blocked -> working.
+			await flight.fire("tool_approval_requested", { approvalId: "a1", toolCallId: "tc1", toolName: "bash" });
+			expect(releaseSlowPost).toBeDefined();
+			releaseSlowPost!();
+			await waitForActivity("blocked");
+			await flight.fire("tool_approval_resolved", { approvalId: "a1", toolCallId: "tc1", toolName: "bash", approved: true, by: "local" });
+			await waitForActivity("working");
+
+			// 2. Two overlapping dialogs (approval + plan review): stays blocked until the last closes.
+			await flight.fire("tool_approval_requested", { approvalId: "a2", toolCallId: "tc2", toolName: "bash" });
+			await waitForActivity("blocked");
+			const postsAfterFirst = activityPosts.length;
+			await flight.fire("plan_review_requested", { reviewId: "r1", title: "Plan" });
+			await Bun.sleep(50);
+			expect(activityPosts).toHaveLength(postsAfterFirst);
+			// Resolving a2 while r1 is still open must NOT report working.
+			await flight.fire("tool_approval_resolved", { approvalId: "a2", toolCallId: "tc2", toolName: "bash", approved: true, by: "local" });
+			await Bun.sleep(50);
+			expect((await sessionRowOf(flight))?.activity).toBe("blocked");
+			expect(activityPosts).toHaveLength(postsAfterFirst);
+			// Resolving r1 (last open dialog) reports working.
+			await flight.fire("plan_review_resolved", { reviewId: "r1", choice: "execute", by: "local" });
+			await waitForActivity("working");
+
+			// 3. Dialog still open when turn ends: agent_end clears open dialogs and reports idle; late resolve does not report working.
+			await flight.fire("tool_approval_requested", { approvalId: "a3", toolCallId: "tc3", toolName: "bash" });
+			await waitForActivity("blocked");
+			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] });
+			expect((await sessionRowOf(flight))?.activity).toBe("idle");
+			const postsAtIdle = activityPosts.length;
+			await flight.fire("tool_approval_resolved", { approvalId: "a3", toolCallId: "tc3", toolName: "bash", approved: false, by: "local" });
+			await Bun.sleep(50);
+			expect(activityPosts).toHaveLength(postsAtIdle);
+			expect((await sessionRowOf(flight))?.activity).toBe("idle");
+
+			// 4. session_switch clears open dialogs, and a subagent's approval dialog still blocks/unblocks the session.
+			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+			await flight.fire("plan_review_requested", { reviewId: "r2", title: "Plan 2" });
+			await waitForActivity("blocked");
+			flight.sessionId = "omp-2";
+			await flight.fire("session_switch");
+			const postsAfterSwitch = activityPosts.length;
+			await flight.fire("plan_review_resolved", { reviewId: "r2", choice: undefined, by: "local" });
+			await Bun.sleep(50);
+			expect(activityPosts).toHaveLength(postsAfterSwitch);
+			await flight.fire("tool_approval_requested", { approvalId: "sub1" }, flight.ctx({ agent: { kind: "sub" } }));
+			await waitForActivity("blocked");
+			await flight.fire("tool_approval_resolved", { approvalId: "sub1", approved: true, by: "local" }, flight.ctx({ agent: { kind: "sub" } }));
+			await waitForActivity("working");
+		} finally {
+			releaseSlowPost?.();
+			globalThis.fetch = realFetch;
+		}
+	});
+
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });

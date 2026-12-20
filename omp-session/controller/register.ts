@@ -9,7 +9,7 @@ import { MAX_STANDING } from "../../core/store/scratchpad.ts";
 import { AirportError } from "../../core/store/store.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
 import { newRunId, type AirportSession } from "../shared/session.ts";
-import { endsTurn, turnEndActivity } from "../shared/turns.ts";
+import { endsTurn, trackDialogActivity, turnEndActivity } from "../shared/turns.ts";
 import { registerLook } from "./look.ts";
 import { registerFlightTool } from "./flight-tool.ts";
 import { registerFlightplanTool } from "./flightplan-tool.ts";
@@ -102,12 +102,13 @@ export function registerController(s: AirportSession): void {
 	registerFlightTool(s, look.startPoll);
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
-	const report = async (activity: "working" | "idle" | "error"): Promise<void> => {
+	const report = async (activity: "working" | "idle" | "blocked" | "error"): Promise<void> => {
 		if (!registered || ended) return;
 		await store.reportActivity(space, self, activity, s.runId).catch(() => {
 			// Best-effort activity reporting must never block or fail a turn.
 		});
 	};
+	const dialogs = trackDialogActivity(pi, report);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
 		if (runEnded) {
@@ -134,6 +135,7 @@ export function registerController(s: AirportSession): void {
 	});
 	pi.on("agent_end", async (event, ctx) => {
 		if (ctx.agent.kind !== "main" || !endsTurn(event)) return;
+		dialogs.clear();
 		await report(turnEndActivity(event));
 	});
 	registerScratchpadCommand(s);
@@ -149,10 +151,12 @@ export function registerController(s: AirportSession): void {
 	});
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
+		dialogs.clear();
 		await tryRecord(ctx);
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
+		dialogs.clear();
 		look.stop(ctx);
 		tuiOpen = false;
 		generation++;

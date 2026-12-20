@@ -143,8 +143,8 @@ describe("roles", () => {
 	test("a controller handles session start and switch, turn preparation, subagent spawns, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
-		expect(handled(await boot(CONTROLLER_ENV))).toEqual({ session_switch: 2, session_start: 3, before_agent_start: 1, before_subagent_spawn: 1, session_shutdown: 1, agent_end: 2 });
-		expect(handled(await boot(SERVER_FLIGHT_ENV))).toEqual({ session_switch: 2, session_start: 2, before_agent_start: 1, agent_end: 1, tool_call: 1, message_start: 1, session_shutdown: 1 });
+		expect(handled(await boot(CONTROLLER_ENV))).toEqual({ session_switch: 2, session_start: 3, before_agent_start: 1, before_subagent_spawn: 1, session_shutdown: 1, agent_end: 2, tool_approval_requested: 1, tool_approval_resolved: 1, plan_review_requested: 1, plan_review_resolved: 1 });
+		expect(handled(await boot(SERVER_FLIGHT_ENV))).toEqual({ session_switch: 2, session_start: 2, before_agent_start: 1, agent_end: 1, tool_approval_requested: 1, tool_approval_resolved: 1, plan_review_requested: 1, plan_review_resolved: 1, tool_call: 1, message_start: 1, session_shutdown: 1 });
 	});
 
 	test("in a subagent no handler registers, times, changes the prompt, switches a tool or blocks a tool call, and a controller's subagent sends only agents that change nothing", async () => {
