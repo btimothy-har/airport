@@ -42,7 +42,8 @@ impl TestDb {
         let store = Store::open(&db_path, &home, StoreConfig::default()).expect("open test store");
         store
             .with_conn(|conn| {
-                conn.execute_batch("PRAGMA synchronous = OFF;").map_err(internal)?;
+                conn.execute_batch("PRAGMA synchronous = OFF;")
+                    .map_err(internal)?;
                 for (id, place) in [("t1", PLACE_A), ("t2", PLACE_B)] {
                     conn.execute(
                         "INSERT INTO towers (id, place_key, place_path, created_at)
