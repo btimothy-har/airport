@@ -184,10 +184,8 @@ pub fn run_install_with(
     out.extend(res.notes);
     out.extend(res.keys);
 
-    let server_url_changed = res
-        .previous_server_url_file
-        .as_deref()
-        .is_some_and(|prev| prev != res.server_url_file.as_path());
+    let server_url_changed = res.previous_wrapper
+        && res.previous_server_url_file.as_deref() != Some(res.server_url_file.as_path());
     let listing_url_file = if res.previous_wrapper {
         res.previous_server_url_file.as_deref()
     } else {
@@ -407,7 +405,7 @@ mod tests {
             user_home: Some(&sb.user_home),
             columns: None,
         };
-        run_install_with(
+        let out = run_install_with(
             &sb.home,
             Some(&sb.server_bin),
             &sb.source,
@@ -424,5 +422,9 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(
+            out.last().map(String::as_str),
+            Some(format!("{MODE_ADVICE}.\n{REOPEN_BOARD}").as_str())
+        );
     }
 }

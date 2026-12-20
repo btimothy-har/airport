@@ -231,9 +231,9 @@ describeCli("airport install", target => {
 		].join("\n");
 		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(expectedWrapper);
 
-		// Idempotent reinstall without --server keeps server mode & binary, switches layout, stays silent on keys, prints reopen.
+		// Idempotent reinstall without --server or AIRPORT_SERVER_HOME keeps server mode, server home, and byte-equal wrapper.
 		const second = await f.run(t, ["install", sb.herdrHome], {
-			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
+			env: sb.env(),
 		});
 		expect([second.code, second.stderr]).toEqual([0, ""]);
 		expect(second.stdout.trimEnd().split("\n")).toEqual([
@@ -276,6 +276,39 @@ describeCli("airport install", target => {
 			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} ${laidServer} serve\`).`,
 			"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).",
 			reopen,
+		]);
+	});
+
+	test("install with --server over a local-mode wrapper prints Mode changed advice and reopen line", async () => {
+		const f = await createCliFixture({ server: true });
+		const t = checkoutTarget(target);
+		const sb = makeSandbox();
+		const srvHome = path.dirname(f.server!.urlFile);
+		const program = path.join(sb.herdrHome, "airport");
+		const wrapperPath = path.join(program, "airport");
+		const expected = expectedLaidPaths(getCheckout());
+		fs.mkdirSync(program, { recursive: true });
+		fs.writeFileSync(
+			wrapperPath,
+			`#!/bin/sh\nexport HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}'\n`,
+			{ mode: 0o755 },
+		);
+
+		const res = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
+			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
+		});
+		expect([res.code, res.stderr]).toEqual([0, ""]);
+		const lines = res.stdout.trimEnd().split("\n");
+		expect(lines).toHaveLength(8);
+		expect(lines[4]).toStartWith(`Laid extras in ${path.join(sb.root, "omp-agent")}: `);
+		expect([...lines.slice(0, 4), ...lines.slice(5)]).toEqual([
+			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
+			`Mode: server (${f.server!.urlFile}).`,
+			`State folder: ${sb.state}.`,
+			`Linked ${path.join(sb.xdgBin, "airport")} to ${wrapperPath}.`,
+			`Bound in ${path.join(sb.herdrHome, "keys.json")} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`,
+			"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).",
+			"Close and reopen an open ticket board: it keeps the earlier version's script.",
 		]);
 	});
 });
