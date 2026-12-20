@@ -73,11 +73,11 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight))?.worktree).toBe(flight.dir);
 	});
 
-	test("a flight in its main checkout records that folder as its worktree like any other, which is how the controller learns that omp made none, but only at a turn: its start may come before omp's move", async () => {
+	test("a flight in its main checkout records its omp session id at start and its main worktree only at a turn", async () => {
 		const main = fs.realpathSync(os.tmpdir());
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
-		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: null, omp_session_id: null });
+		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: null, omp_session_id: "omp-1" });
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: main }));
 		expect((await sessionRowOf(flight))?.worktree).toBe(main);
 	});
@@ -113,10 +113,75 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-2");
 	});
 
-	test("a controller's turn records no omp session id", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		await controller.fire("before_agent_start", { systemPrompt: [] }, controller.ctx({ cwd: controller.dir }));
-		expect(await sessionRowOf(controller, SPACE, CONTROLLER_NAME)).toBeUndefined();
+	test("a flight records its omp session id before its worktree even when worktree placement fails", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+				return new Response(JSON.stringify({ code: "internal", message: "placement unavailable" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await flight.fire("session_start");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: null });
+	});
+
+	test("a flight registers a process run_id, stays live across session_switch, and says goodbye on session_shutdown", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		await flight.fire("session_start");
+		const started = await sessionRowOf(flight);
+		expect(started?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
+		const waitForPresence = async (want: string) => {
+			for (let i = 0; i < 60; i++) {
+				if ((await sessionRowOf(flight))?.presence === want) return;
+				await Bun.sleep(25); // Poll real Rust server subprocess until async SSE connect commits presence.
+			}
+		};
+		await waitForPresence("live");
+		expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
+
+		flight.sessionId = "omp-2";
+		await flight.fire("session_switch");
+		expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
+
+		await flight.fire("session_shutdown");
+		expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "ended", ended_reason: "goodbye" });
+	});
+
+	test("a late goodbye from an earlier flight process does not end a newer run", async () => {
+		const first = await boot(FLIGHT_ENV);
+		await first.fire("session_start");
+		const second = await boot(FLIGHT_ENV, { server: { running: first.server!.running } });
+		await second.fire("session_start");
+		const run2 = (await sessionRowOf(second))?.run_id;
+		expect(run2).toMatch(/^run_[0-9a-f]{16}$/);
+		// Poll real Rust server subprocess until async SSE connect commits presence.
+		for (let i = 0; i < 60 && (await sessionRowOf(second))?.presence !== "live"; i++) await Bun.sleep(25);
+		expect((await sessionRowOf(second))?.presence).toBe("live");
+
+		await first.fire("session_shutdown");
+		expect(await sessionRowOf(second)).toMatchObject({ run_id: run2, presence: "live", ended_reason: null });
+		await second.fire("session_shutdown");
+	});
+
+	test("a non-tui flight registers and says goodbye without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		await flight.fire("session_start", {}, flight.ctx({ mode: "print" }));
+		const row = await sessionRowOf(flight);
+		expect(row).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", presence: "out_of_contact" });
+		expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
+		await flight.fire("session_shutdown", {}, flight.ctx({ mode: "print" }));
+		expect(await sessionRowOf(flight)).toMatchObject({ run_id: row!.run_id, presence: "ended", ended_reason: "goodbye" });
+
+		const offline = await boot(FLIGHT_ENV);
+		await offline.fire("session_start");
+		await offline.server!.running.stop("SIGKILL");
+		await expect(offline.fire("session_shutdown")).resolves.toBeUndefined();
 	});
 
 	test("a flight's turn changes no part of omp's prompt, with reports enabled or disabled", async () => {

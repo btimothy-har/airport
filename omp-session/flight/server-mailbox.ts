@@ -216,6 +216,7 @@ export function createServerMailbox(s: AirportSession) {
 		void store
 			.subscribeDeliveries(space, {
 				lastEventId,
+				runId: s.runId,
 				onEvent: event => {
 					if (gen !== generation) return;
 					streamErrored = false;

@@ -58,6 +58,7 @@ function insertDirectRow(
 	const nonce = opts.nonce ?? nextNonce();
 	const db = new Database(path.join(home, "airport.db"));
 	try {
+		db.run("PRAGMA busy_timeout = 5000");
 		const row = db
 			.query<{ id: number }, [string, string, string, string, string, number, number]>(
 				"INSERT INTO deliveries (tower_id, terminal_key, kind, sender, nonce, payload_json, state, expect_report, created_at, expires_at) VALUES (?, ?, 'direct', ?, ?, ?, 'pending', 0, ?, ?) RETURNING id",

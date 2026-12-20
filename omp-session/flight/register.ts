@@ -7,7 +7,7 @@ import { scrub } from "../../core/format/text.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
 import { AirportError, type StatusJson } from "../../core/store/store.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
-import type { AirportSession } from "../shared/session.ts";
+import { newRunId, type AirportSession } from "../shared/session.ts";
 import { runAirport } from "../shared/airport-process.ts";
 import { reply, needs } from "../shared/tool-reply.ts";
 import { FLIGHT_NEEDS } from "../shared/flight-params.ts";
@@ -23,6 +23,7 @@ const flightToolDescription = `Shows the flights of your tower and messages the 
 export function registerFlight(s: AirportSession): void {
 	const { pi, space, terminal, self, value, store, activate } = s;
 	let registered = false;
+	let ended = false;
 	const repoKey = value("AIRPORT_REPO");
 	const plainOrCustom = repoKey.startsWith("place:") || repoKey.startsWith("folder:");
 	const worktreeOf = (cwd: string): string => (plainOrCustom ? real(cwd) : worktreeRoot(cwd));
@@ -30,29 +31,29 @@ export function registerFlight(s: AirportSession): void {
 	let identified: string | undefined;
 	const ensureRegistered = async (): Promise<void> => {
 		if (registered) return;
-		await store.registerSession(space, { key: self, terminal });
+		await store.registerSession(space, { key: self, terminal, runId: s.runId });
 		registered = true;
 	};
-	/** Records where the session works and its omp session id, when either changed since this process last did. */
-	const record = async (ctx: { cwd: string; sessionManager: { getSessionId(): string } }): Promise<void> => {
+	/** Records its omp session id first (regardless of working copy), then where the session works when changed since this process last did. */
+	const record = async (ctx: { cwd: string; sessionManager: { getSessionId(): string } }, placeWorktree = true): Promise<void> => {
 		await ensureRegistered();
-		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
-		const folder = worktreeOf(ctx.cwd);
-		if (placed !== folder) {
-			await store.placeSession(space, self, terminal, folder);
-			placed = folder;
-		}
 		// omp gives a new id after `/new`; a flight started again with `--continue` gets its old one.
 		const id = ctx.sessionManager.getSessionId();
 		if (identified !== id) {
 			await store.identifySession(space, self, terminal, id);
 			identified = id;
 		}
+		if (!placeWorktree) return;
+		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
+		const folder = worktreeOf(ctx.cwd);
+		if (placed !== folder) {
+			await store.placeSession(space, self, terminal, folder);
+			placed = folder;
+		}
 	};
-	const tryRecord = async (ctx: ExtensionContext, onlyRegister = false): Promise<void> => {
+	const tryRecord = async (ctx: ExtensionContext, placeWorktree = true): Promise<void> => {
 		try {
-			if (onlyRegister) await ensureRegistered();
-			else await record(ctx);
+			await record(ctx, placeWorktree);
 		} catch (error) {
 			if (ctx.hasUI) ctx.ui.notify(scrub(`airport: ${error instanceof Error ? error.message : String(error)}`), "warning");
 		}
@@ -61,11 +62,18 @@ export function registerFlight(s: AirportSession): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
+		if (ended) {
+			s.runId = newRunId();
+			registered = false;
+			identified = undefined;
+			placed = undefined;
+			ended = false;
+		}
 		await activate();
 		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
 		// in its main checkout is left for its first turn to record.
 		const [here, main] = [worktreeOf(ctx.cwd), real(value("AIRPORT_MAIN"))];
-		await tryRecord(ctx, here === main);
+		await tryRecord(ctx, here !== main);
 		if (ctx.mode !== "tui") return;
 		mailbox.open(ctx);
 	});
@@ -85,9 +93,15 @@ export function registerFlight(s: AirportSession): void {
 		mailbox.started(text);
 	});
 	// A flight's session releases no ticket when it shuts down: the airport puts a flight's tickets back when its session is gone; the only release a session makes is its pilot's `ticket release`. Its shutdown closes its mailbox.
-	pi.on("session_shutdown", (_event, ctx) => {
+	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		mailbox.close();
+		ended = true;
+		if (registered) {
+			await store.goodbyeSession(space, self, s.runId).catch(() => {
+				// Best-effort goodbye during shutdown; server disconnect grace covers unreachable servers.
+			});
+		}
 	});
 
 	pi.registerTool({
