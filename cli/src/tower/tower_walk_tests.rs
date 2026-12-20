@@ -496,8 +496,28 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
         sp1_term_1.clone(),
         serde_json::json!({"status": null, "pid": 200, "foreground": {"name": "zsh", "pid": 200}}),
     );
+    let sends_before_4 = herdr_state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|(p, a)| p == "hc" && a.first().map(String::as_str) == Some("send"))
+        .count();
+    let patches_before_4 = store.patches.lock().unwrap().len();
     open_now();
     assert_invariants("step4-relaunch-own-shell", &["sp1"]);
+    let sends_after_4 = herdr_state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|(p, a)| p == "hc" && a.first().map(String::as_str) == Some("send"))
+        .count();
+    assert_eq!(
+        store.patches.lock().unwrap().len(),
+        patches_before_4 + 1,
+        "relaunch must PATCH launched timestamp"
+    );
     assert_eq!(
         store.towers.lock().unwrap()["sp1"]
             .controller
@@ -506,7 +526,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             .terminal,
         sp1_term_1
     );
-
     // Step 5: Tower tab closed -> remade once in sp1.
     {
         let mut st = herdr_state.lock().unwrap();

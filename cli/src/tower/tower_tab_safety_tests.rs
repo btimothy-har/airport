@@ -1,8 +1,7 @@
-use super::controller_command::{SpacePaths, controller_argv, shell_line};
 use super::give_tower::give_tower;
 use super::tower_tab::{
-    CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
-    ensure_controller, open_controller,
+    ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext, ensure_controller,
+    open_controller,
 };
 use super::tower_tab_tests::{ScriptedRunner, TabFixture, fail, mk_tower, raw};
 use super::types::{AppSpace, AppTab, AppTerminal};
@@ -557,14 +556,6 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
         .unwrap();
         assert!(*sent.lock().unwrap(), "shell {shell} must trigger relaunch");
     }
-
-    // Ensure CONTROLLER_STARTING_MS, controller_argv, and shell_line remain referenced cleanly.
-    let _ = (
-        CONTROLLER_STARTING_MS,
-        SpacePaths::new(&f.home, "sp1"),
-        controller_argv,
-        shell_line,
-    );
 }
 
 #[test]
