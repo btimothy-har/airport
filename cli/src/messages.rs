@@ -1,12 +1,13 @@
-//! `airport send`, matching `program/flights/messages.ts` and `program/server-store.ts`.
+//! `airport send` and `airport assign`, matching `program/flights/messages.ts` and
+//! `program/server-store.ts`.
 
 use crate::auth::is_flight_env;
 use crate::delivery::{
-    DELIVERY_MS, STOPPED_SEND, WaitCall, delivery_matches_send, is_delivered,
-    run_wait_interruptible, throw_for_stopped_delivery, throw_for_wait_outcome,
+    DELIVERY_MS, STOPPED_SEND, WaitCall, delivery_matches_assign, delivery_matches_send,
+    is_delivered, run_wait_interruptible, throw_for_stopped_delivery, throw_for_wait_outcome,
 };
 use crate::flight_state::{
-    SESSION_ENDED, SessionState, is_main, others_in_worktree, session_state_of,
+    SESSION_ENDED, STARTING_MS, SessionState, is_main, others_in_worktree, session_state_of,
 };
 use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{ServerConfig, encode_segment};
@@ -14,10 +15,12 @@ use crate::ops::{TowerContext, flight_of};
 use crate::plan_format::trim_js;
 use crate::run::CommandRunner;
 use crate::text::{CONTROLLER_SENDER, check_text, unfit_sender};
+use crate::ticket_format::{flight_of_session, parse_ticket_id};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
-    CreateDeliveryRequest, CreateDeliveryResponse, CreateMessageBoardTopicRequest, DeliveryKind,
-    FlightRecord, ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, SessionListResponse,
+    AssignTicketRequest, AssignTicketResponse, CreateDeliveryRequest, CreateDeliveryResponse,
+    CreateMessageBoardTopicRequest, DeliveryKind, FlightRecord, ReleaseAllTicketsRequest,
+    ReleaseAllTicketsResponse, SessionListResponse, TicketState, TicketView,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;

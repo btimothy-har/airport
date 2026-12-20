@@ -55,3 +55,37 @@ fn parses_send_args_and_validates_text_and_sender_ids() {
         assert!(unfit_sender(bad), "expected unfit_sender({bad:?})");
     }
 }
+
+#[test]
+fn parses_assign_args_validates_2000_char_limit_and_checks_may_take() {
+    assert_eq!(
+        parse_assign_args(&sv(&["owl-1", "#99999", "go", "now"])).unwrap(),
+        ("owl-1".into(), 99999, "go now".into())
+    );
+    assert_eq!(
+        parse_assign_args(&sv(&["owl-1", "42"])).unwrap(),
+        ("owl-1".into(), 42, String::new())
+    );
+    for bad in [
+        &[][..],
+        &["owl-1"][..],
+        &["owl-1", "0"][..],
+        &["owl-1", "x"][..],
+    ] {
+        assert_eq!(
+            parse_assign_args(&sv(bad)).unwrap_err().message,
+            "assign needs flight, ticket"
+        );
+    }
+    assert!(check_text("assign", &"a".repeat(2000), false, true).is_ok());
+    assert_eq!(
+        check_text("assign", &"a".repeat(2001), false, true)
+            .unwrap_err()
+            .message,
+        "assign needs a text of at most 2000 characters, with no control character or line separator but newline and tab"
+    );
+    assert!(may_take("sp1/a@t2", "sp1/a@t1", &["a", "b"]));
+    assert!(may_take("sp1/a@t2", "sp1/closed@t9", &["a", "b"]));
+    assert!(!may_take("sp1/a@t2", "sp1/b@t9", &["a", "b"]));
+    assert!(!may_take("sp1/a@t2", "sp2/c@t9", &["a", "b"]));
+}
