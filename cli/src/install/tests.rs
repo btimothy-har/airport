@@ -95,7 +95,7 @@ impl Sandbox {
         ])
     }
 
-    fn run_at(
+    pub(crate) fn run_at(
         &self,
         home: &Path,
         which: &dyn Fn(&str) -> Option<PathBuf>,
@@ -115,7 +115,7 @@ impl Sandbox {
         install(home, &self.source, &tools, herdr, env, clock, &self.root)
     }
 
-    fn run_default(
+    pub(crate) fn run_default(
         &self,
         herdr: &dyn CommandRunner,
         env: &dyn Env,
@@ -135,7 +135,7 @@ impl Sandbox {
 pub(crate) struct FakeHerdr {
     home: PathBuf,
     running: bool,
-    fail_layout: bool,
+    pub(crate) fail_layout: bool,
     calls: Mutex<Vec<String>>,
 }
 
