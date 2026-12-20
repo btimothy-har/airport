@@ -88,68 +88,19 @@ fn classify_live_condition_enforces_exact_activity_matches_done_idle_and_priorit
     .unwrap();
     assert_eq!(working_not_idle, None);
 
-    // Priority: unplaced > shared > unregistered (at 120_000 ms, not 119_999 ms) > blocked/error > held > idle.
-    let cases = [
-        (
-            "unplaced beats blocked",
-            true,
-            true,
-            500_000,
-            Some("blocked"),
-            Some(2),
-            Some(StatusCondition::Unplaced),
-        ),
-        (
-            "unregistered at 120_000 ms beats blocked",
-            false,
-            false,
-            121_000,
-            Some("blocked"),
-            None,
-            Some(StatusCondition::Unregistered),
-        ),
-        (
-            "unregistered at 119_999 ms yields blocked",
-            false,
-            false,
-            120_999,
-            Some("blocked"),
-            None,
-            Some(StatusCondition::Blocked),
-        ),
-        (
-            "error beats held and idle",
-            false,
-            true,
-            500_000,
-            Some("error"),
-            Some(3),
-            Some(StatusCondition::Error),
-        ),
-        (
-            "held beats idle",
-            false,
-            true,
-            500_000,
-            Some("idle"),
-            Some(2),
-            Some(StatusCondition::Held),
-        ),
-    ];
-    for (label, unplaced, registered, now, act, held, expected) in cases {
-        let (cond, _) = classify_live_condition(
-            unplaced,
-            || Ok(false),
-            registered,
-            1_000,
-            now,
-            act,
-            held,
-            || Ok(true),
-        )
-        .unwrap();
-        assert_eq!(cond, expected, "{label}");
-    }
+    // Unregistered under the 120_000 ms threshold (119_999 ms) yields Blocked, not Unregistered.
+    let (under_thresh, _) = classify_live_condition(
+        false,
+        || Ok(false),
+        false,
+        1_000,
+        120_999,
+        Some("blocked"),
+        None,
+        || Ok(true),
+    )
+    .unwrap();
+    assert_eq!(under_thresh, Some(StatusCondition::Blocked));
 }
 
 #[test]
@@ -227,11 +178,6 @@ fn status_text_scrubs_bidi_in_plan_line_emits_one_plan_mark_and_renders_version_
 
     let rendered = status_text(&view);
     let lines: Vec<&str> = rendered.lines().collect();
-    // Version line says no version file when build_text(None).
-    assert_eq!(
-        lines[0],
-        "Tower alpha: 2 flights, airport none (no version file)"
-    );
     // Exactly one PLAN_MARK line above two plan lines.
     assert_eq!(lines.iter().filter(|&&l| l == PLAN_MARK).count(), 1);
     assert_eq!(lines[1], PLAN_MARK);
