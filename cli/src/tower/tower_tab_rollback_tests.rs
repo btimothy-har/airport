@@ -378,5 +378,57 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
     );
     assert!(!h_rel_h.has_delete() && link.exists());
 
+    // 4. Reused token link with NO pre-held claim (claimed_here = true, minted_here = false):
+    //    write_role failure CAS-releases the claim taken here and keeps controller.token.
+    link_reused();
+    let h_ad_taken = FakeHttp::new(&[
+        raw(404, "m"),
+        raw(200, r#"{"claims":[]}"#),
+        raw(201, &base_json),
+        raw(200, &claim_resp),
+        raw(204, ""),
+    ]);
+    assert!(
+        ensure_controller(
+            &ctx!(&r_ad),
+            &h_ad_taken.store(&home),
+            &sp_ad,
+            false,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .is_err()
+    );
+    assert!(
+        h_ad_taken.has("DELETE", "/api/v1/towers/sp1/claim?expected_token_id=tok_1")
+            && link.exists()
+    );
+
+    // 5. tab.new failure with a pre-held reused claim (claimed_here = false) leaves the claim intact.
+    let tpl = install.join(CONTROLLER_TEMPLATE);
+    fs::create_dir_all(tpl.parent().unwrap()).unwrap();
+    fs::write(&tpl, "controller of {{label}}\n{{scope}}\n").unwrap();
+    link_reused();
+    let h_tab_preheld = FakeHttp::new(&[]);
+    let t_preheld = ClaimTicket {
+        token_file: link.clone(),
+        token_id: Some("tok_1".into()),
+        minted_here: false,
+        claimed_here: false,
+    };
+    assert!(
+        open_controller(
+            &ctx!(&noop),
+            &h_tab_preheld.store(&home),
+            &p,
+            &base,
+            None,
+            &t_preheld
+        )
+        .is_err()
+    );
+    assert!(!h_tab_preheld.has_delete() && link.exists());
+
     let _ = fs::remove_dir_all(&root);
 }

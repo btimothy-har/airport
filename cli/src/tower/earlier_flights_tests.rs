@@ -328,11 +328,21 @@ fn close_earlier_flights_fails_closed_on_unreadable_ls_hc_or_marker_and_enforces
             ok(r#"{"terminals":[]}"#)
         }
     });
-    fs::create_dir(&marker).unwrap();
-    let (e_dir, c_dir) = f.run_counting(&r_gone, &base_resps());
-    assert!(c_dir == 0 && e_dir.len() == 1 && e_dir[0].starts_with("alpha: ") && marker.is_dir());
-    fs::remove_dir(&marker).unwrap();
-
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(&marker, "1000").unwrap();
+        // Write-only (0o200): read fails with EACCES while an unguarded rewrite would succeed.
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o200)).unwrap();
+        let (e_unr, c_unr) = f.run_counting(&r_gone, &base_resps());
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            c_unr == 0
+                && e_unr.len() == 1
+                && e_unr[0].starts_with("alpha: ")
+                && fs::read_to_string(&marker).unwrap() == "1000"
+        );
+    }
     fs::write(&marker, "+1000").unwrap();
     let (e_plus, c_plus) = f.run_counting(&r_gone, &base_resps());
     assert!(c_plus == 0 && e_plus.is_empty() && fs::read_to_string(&marker).unwrap() == "100000");
@@ -519,4 +529,90 @@ fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
     assert!(
         chosen == "sp-new" && e_tm.len() == 1 && e_tm[0].starts_with("alpha: ") && marker.exists()
     );
+}
+
+#[test]
+fn start_news_uses_caller_controller_token_without_minting_and_sweep_works_without_host_token() {
+    let f = EfFixture::new("tokens", 100_000);
+    let old = mk_tower("sp-old", "/r", "/r", "t-old", 1_000);
+    let succ = mk_tower("sp-succ", "/r", "/r", "t-succ", 5_000);
+    let towers_j = j_towers(&[old, succ]);
+    let fl_one = j_flights(&[mk_flight("f1", "tf1")]);
+    let fl_empty = r#"{"flights":[]}"#;
+    let marker = f.marker("sp-old");
+    f.ensure_dir("sp-old");
+    fs::write(&marker, "1000").unwrap();
+    let r_gone = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            ok(r#"{"spaces":[{"id":"sp-succ","folder":"/r","machine":null,"tabs":[]}]}"#)
+        } else {
+            ok(r#"{"terminals":[]}"#)
+        }
+    });
+
+    // 1. No controller.token link, no caller token -> start_news fails without minting (zero POST).
+    let h_no = FakeHttp::new(&[raw(200, &towers_j), raw(200, &fl_one), raw(200, fl_empty)]);
+    let errs_no = close_earlier_flights_with(
+        &f.home,
+        &r_gone,
+        &f.clock,
+        &h_no.store(&f.home),
+        |_, _, _, _, _| Ok(()),
+    );
+    assert!(errs_no.len() == 1 && errs_no[0].contains("no controller token"));
+    assert!(!h_no.calls.lock().unwrap().iter().any(|(m, _)| m == "POST"));
+
+    // 2. Caller is successor's controller (no controller.token link) -> PATCH succeeds with zero POST.
+    let h_own = FakeHttp::new(&[
+        raw(200, &towers_j),
+        raw(200, &fl_one),
+        raw(200, fl_empty),
+        raw(200, "{}"),
+        raw(200, fl_empty),
+    ]);
+    let store_own = h_own
+        .store(&f.home)
+        .with_caller_controller("sp-succ".into(), f.tok.clone());
+    assert!(
+        close_earlier_flights_with(&f.home, &r_gone, &f.clock, &store_own, |_, _, _, _, _| Ok(
+            ()
+        ))
+        .is_empty()
+    );
+    assert!(
+        h_own
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, p)| m == "PATCH" && p == "/api/v1/towers/sp-succ/controller")
+    );
+    assert!(!h_own.calls.lock().unwrap().iter().any(|(m, _)| m == "POST"));
+
+    // 3. close_earlier_flights without host admin token falls back to AIRPORT_TOKEN_FILE with zero errors.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut s, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = s.read(&mut buf);
+        let body = r#"{"towers":[]}"#;
+        let _ = write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+    });
+    let url_file = f.root.join("server-url");
+    fs::write(&url_file, format!("http://{addr}\n")).unwrap();
+    let env = crate::test_env::env_of(&[
+        ("AIRPORT_HOME", &f.home.display().to_string()),
+        ("AIRPORT_SERVER_URL_FILE", &url_file.display().to_string()),
+        ("AIRPORT_TOKEN_FILE", &f.tok.display().to_string()),
+    ]);
+    let errs = super::earlier_flights::close_earlier_flights(&env, &r_gone, &f.clock);
+    assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+    srv.join().unwrap();
 }

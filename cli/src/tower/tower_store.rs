@@ -23,11 +23,32 @@ pub struct TowerClient<T = UreqTransport, C = SystemClock> {
     admin: HttpClient<T, C>,
     home: PathBuf,
     launch_env: Vec<(String, String)>,
+    caller_controller: Option<(String, PathBuf)>,
+}
+
+fn caller_controller_from_env(env: &dyn Env) -> Option<(String, PathBuf)> {
+    if crate::auth::is_flight_env(env) {
+        return None;
+    }
+    let space = trimmed_env(env, "AIRPORT_SPACE")?;
+    let tok = trimmed_env(env, crate::http::TOKEN_FILE_ENV)?;
+    Some((space, PathBuf::from(tok)))
 }
 
 impl TowerClient<UreqTransport, SystemClock> {
     pub fn from_config(cfg: &ServerConfig, env: &dyn Env) -> Result<Self, AirportError> {
-        let admin = cfg.admin_client(env)?;
+        Self::build(cfg, env, cfg.admin_client(env)?)
+    }
+
+    pub fn from_config_or_caller(cfg: &ServerConfig, env: &dyn Env) -> Result<Self, AirportError> {
+        Self::build(cfg, env, cfg.caller_client(env, "")?)
+    }
+
+    fn build(
+        cfg: &ServerConfig,
+        env: &dyn Env,
+        admin: HttpClient<UreqTransport, SystemClock>,
+    ) -> Result<Self, AirportError> {
         let home = airport_home(env)?;
         let mut launch_env = Vec::new();
         if let Some(url_file) = &cfg.url_file {
@@ -42,10 +63,10 @@ impl TowerClient<UreqTransport, SystemClock> {
             admin,
             home,
             launch_env,
+            caller_controller: caller_controller_from_env(env),
         })
     }
 }
-
 impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     pub fn with_parts(
         transport: T,
@@ -59,9 +80,14 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             admin: HttpClient::with_parts(transport, clock, base_url, admin_token, retry),
             home,
             launch_env: Vec::new(),
+            caller_controller: None,
         }
     }
 
+    pub fn with_caller_controller(mut self, space: String, token_file: PathBuf) -> Self {
+        self.caller_controller = Some((space, token_file));
+        self
+    }
     pub fn admin_client(&self) -> &HttpClient<T, C> {
         &self.admin
     }
@@ -220,9 +246,21 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     }
 
     pub fn start_news(&self, space: &str) -> Result<(), FolderClaimError> {
-        let ctrl = self
-            .admin
-            .with_token_file(self.ensure_controller_token(space)?);
+        let token_file = match &self.caller_controller {
+            Some((sp, tok)) if sp == space => tok.clone(),
+            _ => {
+                let link = crate::tower::controller_command::SpacePaths::new(&self.home, space)?
+                    .dir
+                    .join("controller.token");
+                if !link.exists() {
+                    return Err(FolderClaimError::other(format!(
+                        "no controller token for tower {space}"
+                    )));
+                }
+                link
+            }
+        };
+        let ctrl = self.admin.with_token_file(token_file);
         let path = format!("/api/v1/towers/{}/controller", encode_segment(space));
         let _: serde_json::Value =
             ctrl.patch_json(&path, &serde_json::json!({ "start_news": true }), true)?;

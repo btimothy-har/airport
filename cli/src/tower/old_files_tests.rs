@@ -137,8 +137,15 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             custom: None,
         },
     };
+    let role3 = SpacePaths::new(&home, "sp3").unwrap().role;
+    let role4 = SpacePaths::new(&home, "sp4").unwrap().role;
     let towers_j = serde_json::to_string(&serde_json::json!({
-        "towers": [mk_tower("sp1", "alpha", "t-ctrl"), mk_tower("sp2", "beta", "t-fg")]
+        "towers": [
+            mk_tower("sp1", "alpha", "t-ctrl"),
+            mk_tower("sp2", "beta", "t-fg"),
+            mk_tower("sp3", "gamma", "t-ctrl-shell"),
+            mk_tower("sp4", "delta", "t-ctrl-exited")
+        ]
     }))
     .unwrap();
     let flights1 = serde_json::to_string(&serde_json::json!({
@@ -154,12 +161,16 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
 
     let opt1 = format!("--system-prompt-template={}", role1.display());
     let opt2 = format!("--system-prompt-template={}", role2.display());
+    let opt3 = format!("--system-prompt-template={}", role3.display());
+    let opt4 = format!("--system-prompt-template={}", role4.display());
     let runner = RecordingRunner {
         calls: Mutex::new(Vec::new()),
         handler: move |_: &str, args: &[&str]| match args[0] {
             "ls" => ok(r#"{"terminals":[
                     {"address":"t-ctrl","state":"live","status":"idle"},
                     {"address":"t-fg","state":"live","status":"running"},
+                    {"address":"t-ctrl-shell","state":"live","status":null},
+                    {"address":"t-ctrl-exited","state":"exited","status":"idle"},
                     {"address":"t-f1","state":"live","status":"running"},
                     {"address":"t-shell","state":"live","status":null},
                     {"address":"t-exited","state":"exited","status":"idle"},
@@ -174,6 +185,8 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             "get" if args[1] == "t-fg" => ok(&format!(
                 r#"{{"argv":["zsh"],"foreground":{{"argv":["omp","{opt2}"]}}}}"#
             )),
+            "get" if args[1] == "t-ctrl-shell" => ok(&format!(r#"{{"argv":["omp","{opt3}"]}}"#)),
+            "get" if args[1] == "t-ctrl-exited" => ok(&format!(r#"{{"argv":["omp","{opt4}"]}}"#)),
             "get" if args[1] == "t-f1" => {
                 ok(r#"{"argv":null,"labels":{"flight":"f1","extra":99}}"#)
             }
@@ -187,6 +200,8 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
     let http = FakeHttp(Arc::new(Mutex::new(vec![
         raw(200, &towers_j),
         raw(200, &flights1),
+        raw(200, r#"{"flights":[]}"#),
+        raw(200, r#"{"flights":[]}"#),
         raw(200, r#"{"flights":[]}"#),
     ])));
     let named = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
