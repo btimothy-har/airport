@@ -183,7 +183,7 @@ pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
     Ok(user_home(env)?.join(".local/state/airport"))
 }
 
-fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
+pub(crate) fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
     if let Some(parent) = link_path.parent() {
         let mut b = fs::DirBuilder::new();
         b.recursive(true);

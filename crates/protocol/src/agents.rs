@@ -145,3 +145,44 @@ pub struct FolderClaimConflictResponse {
     pub message: String,
     pub claim: FolderClaimHolder,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreateTowerRequest {
+    pub id: String,
+    pub place_key: String,
+    pub place_path: String,
+    #[serde(default)]
+    pub repo_label: Option<String>,
+    #[serde(default)]
+    pub controller_terminal_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UpdateTowerRequest {
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub space_folder: Option<String>,
+    #[serde(default)]
+    pub repo: Option<PlaceRef>,
+    #[serde(default)]
+    pub controller: Option<ControllerRecord>,
+    #[serde(default)]
+    pub reports_enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TakeUpControllerRequest {
+    pub from_tower_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TakeUpScratchpadRequest {
+    pub from_tower_id: String,
+}
