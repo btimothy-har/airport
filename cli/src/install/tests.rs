@@ -288,6 +288,7 @@ fn refuses_missing_programs_templates_non_dir_home_and_stopped_herdr() {
     let file_home = sb.root.join("file-home");
     fs::write(&file_home, "x").unwrap();
     for bad in [sb.root.join("absent"), file_home] {
+        let before = snapshot_tree(&sb.root);
         let herdr = FakeHerdr::new(&bad);
         let err = sb
             .run_at(
@@ -306,9 +307,10 @@ fn refuses_missing_programs_templates_non_dir_home_and_stopped_herdr() {
                 bad.display()
             )
         );
-        assert!(herdr.cmds().is_empty());
+        assert!(herdr.cmds().is_empty() && snapshot_tree(&sb.root) == before);
     }
 
+    let before_down = snapshot_tree(&sb.root);
     let mut down = FakeHerdr::new(&sb.home);
     down.running = false;
     let err = sb.run_default(&down, &env).unwrap_err();
@@ -320,6 +322,7 @@ fn refuses_missing_programs_templates_non_dir_home_and_stopped_herdr() {
         )
     );
     assert_eq!(down.cmds(), vec!["herdr-app status"]);
+    assert_eq!(snapshot_tree(&sb.root), before_down);
 }
 
 #[test]
@@ -467,12 +470,14 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         let sb2 = Sandbox::new("herdr");
         let lock = sb2.home.join("airport-install.lock");
         fs::create_dir(&lock).unwrap();
+        let before = snapshot_tree(&sb2.root);
+        let herdr2 = FakeHerdr::new(&sb2.home);
         let future = FixedClock(SystemTime::now() + Duration::from_secs(minutes * 60));
         let res = sb2.run_at(
             &sb2.home,
             &w,
             Some(sb2.server_bin.clone()),
-            &FakeHerdr::new(&sb2.home),
+            &herdr2,
             &sb2.base_env(),
             &future,
         );
@@ -488,6 +493,7 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
                     lock.display()
                 )
             );
+            assert!(herdr2.cmds().is_empty() && snapshot_tree(&sb2.root) == before);
         }
         assert_eq!(lock.exists(), !taken, "minutes={minutes}");
     }
@@ -524,28 +530,92 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
     open_old.read_to_string(&mut old_bytes).unwrap();
     assert_eq!(old_bytes, "#!/bin/sh\necho server\n");
 
-    // Wrapper symlink to outside file and symlinked dir inside <home>/airport never touch outside files.
-    let outside_file = sb.root.join("outside.txt");
-    fs::write(&outside_file, "keep-me").unwrap();
-    fs::remove_file(program.join("airport")).unwrap();
-    std::os::unix::fs::symlink(&outside_file, program.join("airport")).unwrap();
+    // Fresh-sandbox AIRPORT_HOME inside not-yet-existing <home>/airport refuses without creating folders.
+    let fresh = Sandbox::new("herdr");
+    let fresh_program = fresh.home.join("airport");
+    let fresh_bad_env = env_of(&[
+        (
+            "AIRPORT_HOME",
+            fresh_program.join("state").to_str().unwrap(),
+        ),
+        ("HOME", fresh.user_home.to_str().unwrap()),
+    ]);
+    let fresh_before = snapshot_tree(&fresh.root);
+    assert_eq!(
+        fresh
+            .run_default(&FakeHerdr::new(&fresh.home), &fresh_bad_env)
+            .unwrap_err()
+            .message,
+        format!(
+            "airport install: AIRPORT_HOME is inside {}: its files would be deleted",
+            fresh_program.display()
+        )
+    );
+    assert_eq!(snapshot_tree(&fresh.root), fresh_before);
+
+    // Wrapper, copied file, server-version, and stray symlinked dir never touch outside files.
+    let out_wrap = sb.root.join("outside-wrap.txt");
+    let out_copy = sb.root.join("outside-copy.txt");
+    let out_sver = sb.root.join("outside-sver.txt");
+    for (p, dst) in [
+        (&out_wrap, program.join("airport")),
+        (&out_copy, program.join("client/index.ts")),
+        (&out_sver, program.join("server-version")),
+    ] {
+        fs::write(p, "keep-me").unwrap();
+        fs::remove_file(&dst).unwrap();
+        std::os::unix::fs::symlink(p, &dst).unwrap();
+    }
     let outside_dir = sb.root.join("outside-dir");
     fs::create_dir_all(&outside_dir).unwrap();
     fs::write(outside_dir.join("keep.txt"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside_dir, program.join("linked-dir")).unwrap();
     sb.run_default(&herdr, &rel_env).unwrap();
-    assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep-me");
+    for (p, dst) in [
+        (&out_wrap, program.join("airport")),
+        (&out_copy, program.join("client/index.ts")),
+        (&out_sver, program.join("server-version")),
+    ] {
+        assert_eq!(fs::read_to_string(p).unwrap(), "keep-me");
+        assert!(!fs::symlink_metadata(&dst).unwrap().file_type().is_symlink());
+    }
     assert_eq!(
         fs::read_to_string(outside_dir.join("keep.txt")).unwrap(),
         "keep"
     );
-    assert!(
-        !fs::symlink_metadata(program.join("airport"))
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
 
+    // Symlinked destination folder (program subfolder AND mod folder) is refused with nothing written.
+    for (link_at, sentinel) in [
+        (program.join("client"), "index.ts"),
+        (sb.home.join("mods/airport"), "main.js"),
+    ] {
+        let sb_link = Sandbox::new("herdr");
+        let h_link = FakeHerdr::new(&sb_link.home);
+        sb_link.run_default(&h_link, &sb_link.base_env()).unwrap();
+        let rel_link = link_at.strip_prefix(&sb.home).unwrap();
+        let target_link = sb_link.home.join(rel_link);
+        fs::remove_dir_all(&target_link).unwrap();
+        let ext = sb_link.root.join("ext-dir");
+        fs::create_dir_all(&ext).unwrap();
+        fs::write(ext.join(sentinel), "person-file").unwrap();
+        std::os::unix::fs::symlink(&ext, &target_link).unwrap();
+        let before = snapshot_tree(&sb_link.root);
+        let err = sb_link
+            .run_default(&h_link, &sb_link.base_env())
+            .unwrap_err();
+        assert!(err.message.contains(&target_link.display().to_string()));
+        assert_eq!(
+            fs::read_to_string(ext.join(sentinel)).unwrap(),
+            "person-file"
+        );
+        assert!(
+            fs::symlink_metadata(&target_link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(snapshot_tree(&sb_link.root), before);
+    }
     // AIRPORT_HOME equal to <home>/airport and via '..' are refused without deleting version.
     for bad in [program.clone(), program.join("../airport/program")] {
         let bad_env = env_of(&[
@@ -601,12 +671,13 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
         server: None,
         user_home: Some(sb.user_home.clone()),
     };
+    // Run kept reinstall WITHOUT AIRPORT_SERVER_HOME in env to prove server home comes from earlier wrapper.
     let keep = install(
         &sb.home,
         &sb.source,
         &keep_tools,
         &herdr,
-        &env,
+        &sb.base_env(),
         &SystemClock,
         &sb.root,
     )
@@ -795,6 +866,7 @@ fn enforces_pre_mkdir_server_refusals_unreadable_wrapper_herdr_home_marker_and_i
     let other_home = sb.root.join("other-herdr");
     fs::create_dir_all(other_home.join("layouts")).unwrap();
     fs::write(other_home.join("layouts/main.json"), MAIN_LAYOUT).unwrap();
+    let before_foreign = snapshot_tree(&sb.root);
     let other_herdr = FakeHerdr::new(&other_home);
     let err = sb
         .run_at(
@@ -807,7 +879,28 @@ fn enforces_pre_mkdir_server_refusals_unreadable_wrapper_herdr_home_marker_and_i
         )
         .unwrap_err();
     assert!(err.message.contains("belongs to the airport of"));
-    assert!(!other_home.join("airport").exists());
+    assert_eq!(snapshot_tree(&sb.root), before_foreign);
+
+    // Fresh-sandbox AIRPORT_SERVER_HOME inside not-yet-existing <home>/airport refuses without creating folders.
+    let fresh = Sandbox::new("herdr");
+    let fresh_program = fresh.home.join("airport");
+    let mut fresh_srv_env = fresh.base_env();
+    fresh_srv_env.insert(
+        SERVER_HOME_ENV.into(),
+        fresh_program.join("srv").to_string_lossy().into(),
+    );
+    let fresh_before = snapshot_tree(&fresh.root);
+    assert_eq!(
+        fresh
+            .run_default(&FakeHerdr::new(&fresh.home), &fresh_srv_env)
+            .unwrap_err()
+            .message,
+        format!(
+            "airport install: AIRPORT_SERVER_HOME is inside {}: its files would be deleted",
+            fresh_program.display()
+        )
+    );
+    assert_eq!(snapshot_tree(&fresh.root), fresh_before);
 }
 
 #[test]
@@ -852,4 +945,34 @@ fn state_folder_change_comparison_handles_same_symlink_different_and_deleted_fol
         after_del.previous_state_folder.as_deref(),
         Some(other.as_path())
     );
+}
+
+pub(crate) fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(dir: &Path, base: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let ft = fs::symlink_metadata(&path).unwrap().file_type();
+            if ft.is_symlink() {
+                let target = fs::read_link(&path).unwrap();
+                out.insert(
+                    format!("L:{rel}"),
+                    target.to_string_lossy().as_bytes().to_vec(),
+                );
+            } else if ft.is_dir() {
+                out.insert(format!("D:{rel}"), Vec::new());
+                walk(&path, base, out);
+            } else {
+                out.insert(format!("F:{rel}"), fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
 }

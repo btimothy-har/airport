@@ -28,8 +28,9 @@ use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
 use crate::{AirportError, Clock, Env, auth, herdr};
 use support::{
-    copy_file, copy_tree, default_server_home, io_err_at, is_inside, link_into_bin, quote_shell,
-    read_wrapper, server_home, stage_executable, sweep_stray_files,
+    check_no_symlink_dir, check_tree_dirs_no_symlinks, copy_file, copy_tree, default_server_home,
+    io_err_at, is_inside, link_into_bin, quote_shell, read_wrapper, server_home, stage_executable,
+    sweep_stray_files,
 };
 
 // Longer than an install takes; a lock a killed install left is taken over after it.
@@ -215,6 +216,26 @@ fn laydown(
             "airport install: AIRPORT_SERVER_HOME is inside {}: its files would be deleted",
             program.display()
         )));
+    }
+    let want_code = |file: &str| {
+        file != "program/cli/binary.ts"
+            && file != "program/install/payload.ts"
+            && (file.ends_with(".ts") || file == "program/tower/controller.sh")
+    };
+    for rel in [
+        "mods/airport",
+        "mods/airport-tickets",
+        "airport/bin",
+        "airport/prompts/templates",
+    ] {
+        check_no_symlink_dir(herdr_home, Path::new(rel))?;
+    }
+    for folder in ["client", "core", "program"] {
+        check_tree_dirs_no_symlinks(source, &program, folder, &want_code)?;
+    }
+    check_tree_dirs_no_symlinks(source, &program, "omp-session", &|_| true)?;
+    for folder in ["prompts/commands", "prompts/agents", "prompts/skills"] {
+        check_tree_dirs_no_symlinks(source, &program, folder, &|_| true)?;
     }
     fs::create_dir_all(&program).map_err(|e| io_err_at("mkdir", &program, e))?;
     mkdir_0700(state).map_err(|e| io_err_at("mkdir", state, e))?;
