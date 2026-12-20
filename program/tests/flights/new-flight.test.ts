@@ -6,7 +6,8 @@ import { type Args } from "../../flights/ops.ts";
 import { plainPlaceText } from "../../../core/host/places.ts";
 import { spawnRun } from "../../../core/host/run.ts";
 import { BIRDS, type Flight, type NewFlight, PRODUCT_WORDS, paths, update } from "../../../core/store/store.ts";
-import { type Fixture, addFlight, git, flight, register, controllerOf, runOp, gitSandbox } from "../../../testing/world.ts";
+import { type Fixture, addFlight, git, flight, register, controllerOf, gitSandbox } from "../../../testing/world.ts";
+import { runOp } from "../../../testing/program-world.ts";
 import { flightCharter } from "../../../core/format/text.ts";
 import { LOST, copyPath, endedFlight, expectCopy, fails, flightsOf, held, key, launched, refuses, refusesAfterCopy, repoAt, runCall, tower } from "../../../testing/flight-ops.ts";
 

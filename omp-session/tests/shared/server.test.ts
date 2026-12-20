@@ -12,7 +12,7 @@ import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../co
 import { SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { main as cliMain } from "../../../program/cli/cli.ts";
+import { RUST_CLI_BIN_ENV } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -547,26 +547,20 @@ describe("omp-session server mode", () => {
 			await dispatchCheck("build#4", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
+			const rustBin = path.resolve(process.env[RUST_CLI_BIN_ENV]?.trim() || path.join(import.meta.dir, "..", "..", "..", "target", "debug", "airport"));
+			const runRustResume = (args: string[], env: Record<string, string | undefined>): { code: number; stderr: string } => {
+				const clean: Record<string, string> = {};
+				for (const [k, v] of Object.entries(env)) {
+					if (v !== undefined) clean[k] = v;
+				}
+				const res = Bun.spawnSync([rustBin, ...args], { cwd: repoDir, env: clean, stdout: "pipe", stderr: "pipe" });
+				return { code: res.exitCode, stderr: res.stderr.toString("utf8").trim() };
+			};
+
 			// CLI `OMPCODE` guard refuses agent shells before hitting the server.
-			const blockedOut: string[] = [];
-			const blockedErr: string[] = [];
-			const blockedCode = await cliMain(["flightplan", "resume", "omp-plan-1", "2", "carry on"], {
-				run: async () => ({ code: 1, stdout: "", stderr: "" }),
-				interactive: async () => 1,
-				anyKey: async () => {},
-				env: { ...process.env, OMPCODE: "1" },
-				cwd: repoDir,
-				install: tempHome,
-				userHome: tempHome,
-				stdin: async () => "",
-				out: line => blockedOut.push(line),
-				err: line => blockedErr.push(line),
-				now: Date.now,
-				random: Math.random,
-				sleep: async () => {},
-			});
-			expect(blockedCode).toBe(1);
-			expect(blockedErr.join("\n")).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
+			const blocked = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "carry on"], { ...process.env, OMPCODE: "1" });
+			expect(blocked.code).toBe(1);
+			expect(blocked.stderr).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
 
 			// `airport flightplan resume` refuses a plan belonging to another tower.
 			await flight.server!.admin.agents.createTower({
@@ -575,49 +569,18 @@ describe("omp-session server mode", () => {
 				place_path: ALPHA.main,
 				repo_label: ALPHA.label,
 			});
-			const wrongTowerErr: string[] = [];
-			const wrongTowerCode = await cliMain(["flightplan", "resume", "omp-plan-1", "2", "nope"], {
-				run: async () => ({ code: 1, stdout: "", stderr: "" }),
-				interactive: async () => 1,
-				anyKey: async () => {},
-				env: { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined },
-				cwd: repoDir,
-				install: tempHome,
-				userHome: tempHome,
-				stdin: async () => "",
-				out: () => {},
-				err: line => wrongTowerErr.push(line),
-				now: Date.now,
-				random: Math.random,
-				sleep: async () => {},
-			});
-			expect(wrongTowerCode).toBe(1);
+			const wrongTower = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined });
+			expect(wrongTower.code).toBe(1);
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
 			// `airport flightplan resume` in local mode refuses with fixed words.
-			const localErr: string[] = [];
-			const localEnv = { ...process.env };
+			const localEnv: Record<string, string | undefined> = { ...process.env };
 			delete localEnv.OMPCODE;
 			delete localEnv[SERVER_URL_ENV];
 			delete localEnv[SERVER_URL_FILE_ENV];
-			const localCode = await cliMain(["flightplan", "resume", "omp-plan-1", "2", "nope"], {
-				run: async () => ({ code: 1, stdout: "", stderr: "" }),
-				interactive: async () => 1,
-				anyKey: async () => {},
-				env: localEnv,
-				cwd: repoDir,
-				install: tempHome,
-				userHome: tempHome,
-				stdin: async () => "",
-				out: () => {},
-				err: line => localErr.push(line),
-				now: Date.now,
-				random: Math.random,
-				sleep: async () => {},
-			});
-			expect(localCode).toBe(1);
-			expect(localErr.join("\n")).toBe("flightplan resume and stop run through the airport program only in server mode");
-
+			const localRes = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], localEnv);
+			expect(localRes.code).toBe(1);
+			expect(localRes.stderr).toBe("flightplan resume and stop run through the airport program only in server mode");
 			// Person `/flightplan resume` slash command in server mode routes through `runAirport` -> `airport flightplan resume` using human-token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);

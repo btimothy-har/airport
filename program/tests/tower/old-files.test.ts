@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { sessionsOnOldFiles } from "../../tower/old-files.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { CONTROLLER_TEMPLATE } from "../../../core/host/templates.ts";
-import { addFlight, type Fixture, fixture, gitSandbox, giveTowers, lose, staffed, controllerOf, three } from "../../../testing/world.ts";
+import { addFlight, type Fixture, fixture, gitSandbox, lose, controllerOf, three } from "../../../testing/world.ts";
+import { giveTowers, staffed } from "../../../testing/program-world.ts";
 
 gitSandbox();
 

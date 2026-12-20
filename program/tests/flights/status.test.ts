@@ -7,7 +7,8 @@ import { type Tickets } from "../../../core/store/tickets/types.ts";
 import { type Args } from "../../flights/ops.ts";
 import { IDLE_MS } from "../../flights/status.ts";
 import { type Flight } from "../../../core/store/store.ts";
-import { type Fixture, addFlight, register, runOp, ticketsOf, gitSandbox, COPY_LINE } from "../../../testing/world.ts";
+import { type Fixture, addFlight, register, ticketsOf, gitSandbox, COPY_LINE } from "../../../testing/world.ts";
+import { runOp } from "../../../testing/program-world.ts";
 import { PLAN_MARK } from "../../../core/format/text.ts";
 import { ENDED, OMP, STARTING, capitalTwin, dump, endedFlight, fails, filedIn, flightsOf, folderOf, held, key, queued, refuses, registerEmpty, seedPlan, sessionNameOf, statusJson, storeFlights, storeText, terminalAt, tower } from "../../../testing/flight-ops.ts";
 
