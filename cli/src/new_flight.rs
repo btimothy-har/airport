@@ -143,7 +143,7 @@ fn is_js_space(c: char) -> bool {
 fn normalize_title(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .map(|c| if c.is_ascii_control() { ' ' } else { c })
+        .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     cleaned
         .split(is_js_space)
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn normalizes_title_and_trims_charter_with_js_whitespace() {
         assert_eq!(normalize_title("\u{FEFF}"), "");
-        assert_eq!(normalize_title("a\u{FEFF}b\u{0085}c"), "a b\u{0085}c");
+        assert_eq!(normalize_title("a\u{FEFF}b\u{0085}c"), "a b c");
         assert!("\u{FEFF}".trim_matches(is_js_space).is_empty());
         assert!(!"\u{0085}".trim_matches(is_js_space).is_empty());
     }

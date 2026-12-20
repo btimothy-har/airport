@@ -71,7 +71,7 @@ describeCli("airport new", target => {
 			[JSON.stringify({ id: "tower", title: "T", charter: "C" }), "flight tower: tower is a word of the airport (tower, airport, flight, controller, ticket): give another name, or leave the name out for a callsign\n"],
 			[JSON.stringify({ id: "existing", title: "", charter: "" }), "flight existing exists already\n"],
 			[JSON.stringify({ id: "retired-10", title: "T", charter: "C" }), "flight retired-10: a closed flight of this tower had that name and still holds open tickets: give another name, or leave the name out for a callsign\n"],
-			[JSON.stringify({ id: "a", title: "   \n\t ", charter: "" }), "flight a: title must be one line of 1-80 characters\n"],
+			[JSON.stringify({ id: "a", title: "   \n\t\u0085 ", charter: "" }), "flight a: title must be one line of 1-80 characters\n"],
 			[JSON.stringify({ id: "a", title: "T", charter: "  \u00a0 " }), "flight a: charter must be 1-8000 characters\n"],
 			[JSON.stringify({ id: "a", title: "T", charter: "C", effort: "max" }), "flight a: effort must be lo, med or hi\n"],
 			[JSON.stringify({ id: "a", title: "T", charter: "C", repo: "missing" }), "flight a: missing names no folder, or a bare repository\n"],
@@ -107,7 +107,7 @@ describeCli("airport new", target => {
 		// 1. Happy path with picked callsign and normalized title.
 		const created = await f.run(wrapped.target, ["new"], {
 			env,
-			stdin: JSON.stringify({ title: "  Fix\tparser\nnow ", charter: "Ship it", effort: "hi" }),
+			stdin: JSON.stringify({ title: "  Fix\tparser\u0085now ", charter: "Ship it", effort: "hi" }),
 		});
 		expect(created.code).toBe(0);
 		expect(created.stderr).toBe("");
