@@ -454,8 +454,12 @@ describe("server sign-in tokens and role auth", () => {
 		};
 		expect(await drain(r1)).toBe("eof");
 		expect(await drain(r2)).toBe("eof");
+		expect((await fetch(`${url}/api/v1/auth/me`, { headers: bearer(pilot1Tok) })).status).toBe(401);
 		expect((await fetch(`${url}/api/v1/events?tower_id=t1`, { headers: bearer(pilot1Tok) })).status).toBe(401);
-
+		const connsAfter = (await (
+			await fetch(`${url}/api/v1/towers/t1/connections`, { headers: bearer(ctrl1Tok) })
+		).json()) as { connections: unknown[] };
+		expect(connsAfter.connections).toEqual([]);
 		// One-time link exchange revokes the link token and closes any bearer SSE stream opened with it;
 		// cookie logout also closes open SSE streams immediately.
 		const linkMint = await mint(url, token, { role: "human", tower_id: null, flight_id: null, terminal_key: null });
@@ -521,6 +525,10 @@ describe("server sign-in tokens and role auth", () => {
 		expect(ctrlList.towers.map((t) => t.id)).toEqual(["t1"]);
 		expect(pilotList.towers.map((t) => t.id)).toEqual(["t1"]);
 
+		const ctrl2 = fs.readFileSync(
+			(await mint(url, token, { role: "controller", tower_id: "t2", flight_id: null, terminal_key: "controller:t2" })).data.token_file,
+			"utf8",
+		).trim();
 		expect((await fetch(`${url}/api/v1/towers/t2`, { headers: bearer(token) })).status).toBe(200);
 		expect((await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(ctrl1) })).status).toBe(200);
 		expect((await fetch(`${url}/api/v1/towers/t2`, { headers: bearer(ctrl1) })).status).toBe(403);
@@ -534,6 +542,7 @@ describe("server sign-in tokens and role auth", () => {
 		] as const) {
 			expect((await fetch(`${url}${p}`, { method })).status, `unauth ${method} ${p}`).toBe(401);
 			expect((await fetch(`${url}${p}`, { method, headers: bearer(pilot1) })).status, `pilot ${method} ${p}`).toBe(403);
+			expect((await fetch(`${url}${p}`, { method, headers: bearer(ctrl2) })).status, `ctrl2 ${method} ${p}`).toBe(403);
 			expect((await fetch(`${url}${p}`, { method, headers: bearer(ctrl1) })).status, `ctrl ${method} ${p}`).toBe(501);
 			expect((await fetch(`${url}${p}`, { method, headers: bearer(token) })).status, `human ${method} ${p}`).toBe(501);
 		}
