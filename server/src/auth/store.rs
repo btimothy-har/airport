@@ -146,7 +146,15 @@ pub fn ensure_bootstrap_human_token(
     }
     let token_id = format!("tok_{}", random_hex(8)?);
     let raw = random_hex(32)?;
-    write_secret_file(human_token_path, &raw, false)?;
+    if let Err(err) = write_secret_file(human_token_path, &raw, false) {
+        if human_token_path.exists() {
+            return Err(format!(
+                "a person token already exists at {} for another database: move it aside or set AIRPORT_ADMIN_TOKEN_FILE",
+                human_token_path.display()
+            ));
+        }
+        return Err(err);
+    }
     conn.execute(
         "INSERT INTO tokens (token_id, token_hash, role, token_file, is_bootstrap, is_session, created_at)
          VALUES (?1, ?2, 'human', ?3, 1, 0, ?4)",

@@ -176,10 +176,10 @@ fn resolve_human_token_path(home: &Path) -> Result<PathBuf, String> {
         .ok_or("AIRPORT_ADMIN_TOKEN_FILE, XDG_CONFIG_HOME, or HOME must be set")?;
     let default_home = PathBuf::from(&user_home).join(".local/state/airport-server");
     if home != default_home {
-        return Err(
-            "server home is not the default ~/.local/state/airport-server; set AIRPORT_ADMIN_TOKEN_FILE or XDG_CONFIG_HOME so this server does not touch ~/.config/airport/human-token"
-                .into(),
-        );
+        return Err(format!(
+            "server home {} is not ~/.local/state/airport-server; set AIRPORT_ADMIN_TOKEN_FILE or XDG_CONFIG_HOME to tell airport-server where to read/write human-token",
+            home.display()
+        ));
     }
     Ok(PathBuf::from(user_home)
         .join(".config")

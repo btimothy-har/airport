@@ -639,7 +639,10 @@ describe("server sign-in tokens and role auth", () => {
 		});
 		procs.push(proc);
 		const code = await proc.exited;
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(code).not.toBe(0);
+		expect(stderr).toContain("a person token already exists at");
+		expect(stderr).toContain("AIRPORT_ADMIN_TOKEN_FILE");
 		expect(fs.readFileSync(tokenFile, "utf8")).toBe("existing-secret\n");
 	});
 
@@ -682,5 +685,33 @@ describe("server sign-in tokens and role auth", () => {
 		expect(stderr).toContain(newFile);
 		expect(stderr).toContain(oldFile);
 		expect(stderr).toContain("airport install");
+	});
+
+	test("writes bootstrap human-token to $HOME/.config/airport/human-token when using the default server home", async () => {
+		const fakeHome = mkHome();
+		const defaultHome = path.join(fakeHome, ".local", "state", "airport-server");
+		const env: Record<string, string | undefined> = {
+			...process.env,
+			HOME: fakeHome,
+			AIRPORT_BIND: "127.0.0.1:0",
+		};
+		delete env.AIRPORT_SERVER_HOME;
+		delete env.XDG_STATE_HOME;
+		delete env.XDG_CONFIG_HOME;
+		delete env.AIRPORT_ADMIN_TOKEN_FILE;
+		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
+		procs.push(proc);
+		const url = await waitForServerUrl(defaultHome, proc);
+		const tokenDir = path.join(fakeHome, ".config", "airport");
+		const tokenFile = path.join(tokenDir, "human-token");
+		expect(fs.existsSync(tokenFile)).toBe(true);
+		expect(fs.existsSync(path.join(defaultHome, "human-token"))).toBe(false);
+		expect(fs.statSync(tokenDir).mode & 0o777).toBe(0o700);
+		expect(fs.statSync(tokenFile).mode & 0o777).toBe(0o600);
+		const token = fs.readFileSync(tokenFile, "utf8").trim();
+		const me = await fetch(`${url}/api/v1/auth/me`, { headers: bearer(token) });
+		expect(me.status).toBe(200);
+		proc.kill("SIGTERM");
+		await proc.exited;
 	});
 });
