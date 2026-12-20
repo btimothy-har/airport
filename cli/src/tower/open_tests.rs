@@ -1,8 +1,10 @@
 use super::open::*;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_env::env_of;
+use crate::tower::folder_claim::FolderClaimError;
 use crate::{Clock, Env};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -339,4 +341,167 @@ fn open_chooser_toggles_replaces_hidden_or_other_handles_failures_tower_seam_and
         );
     }
     assert!(unused.calls().is_empty());
+}
+
+#[test]
+fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
+    let env = env_of(&[]);
+    let runner = Scripted::new(|_| out(0, r#"{"space":"sp9"}"#));
+    let cc = ChooseContext {
+        runner: &runner,
+        env: &env,
+        user_home: Path::new("/home/u"),
+        cwd: Path::new("/tmp"),
+    };
+
+    let seen_dir = Mutex::new(PathBuf::new());
+    for (name, exit, expected) in [
+        (None, 0, "choose needs a chooser: yazi or lazygit"),
+        (Some("finder"), 0, "choose needs a chooser: yazi or lazygit"),
+        (Some("yazi"), 127, "yazi is not on PATH"),
+        (Some("lazygit"), 2, "lazygit exited 2"),
+    ] {
+        let run_exit = |_: &str, args: &[String], _: &Path, env: &[(String, String)]| {
+            let file = args
+                .get(3)
+                .map(Path::new)
+                .unwrap_or_else(|| Path::new(&env[0].1));
+            *seen_dir.lock().unwrap() = file.parent().unwrap().to_path_buf();
+            Ok(exit)
+        };
+        assert_eq!(
+            choose(&cc, name, &run_exit, &unimplemented_give_tower, &|_| false)
+                .unwrap_err()
+                .message,
+            expected
+        );
+        assert!(
+            !seen_dir.lock().unwrap().exists(),
+            "temp dir leaked for {name:?}"
+        );
+    }
+    let cancel = |_: &str, args: &[String], _: &Path, _: &[(String, String)]| {
+        *seen_dir.lock().unwrap() = Path::new(&args[3]).parent().unwrap().to_path_buf();
+        Ok(0)
+    };
+    assert_eq!(
+        choose(
+            &cc,
+            Some("yazi"),
+            &cancel,
+            &unimplemented_give_tower,
+            &|_| false
+        )
+        .unwrap(),
+        None
+    );
+    assert!(!seen_dir.lock().unwrap().exists());
+    assert!(runner.calls().is_empty());
+
+    let pick_tmp = |_: &str, args: &[String], _: &Path, _: &[(String, String)]| {
+        let file = Path::new(&args[3]);
+        *seen_dir.lock().unwrap() = file.parent().unwrap().to_path_buf();
+        fs::write(file, "/picked/dir\n").unwrap();
+        Ok(0)
+    };
+
+    // Default CLI seam returns "open tower is not implemented yet" when a folder is picked.
+    assert_eq!(
+        choose(
+            &cc,
+            Some("yazi"),
+            &pick_tmp,
+            &unimplemented_give_tower,
+            &|_| false
+        )
+        .unwrap_err()
+        .message,
+        "open tower is not implemented yet"
+    );
+    assert!(!seen_dir.lock().unwrap().exists());
+
+    // Success path forwards the folder, space.new payload, and returned message.
+    let said = choose(
+        &cc,
+        Some("yazi"),
+        &pick_tmp,
+        &|folder, make_space| {
+            assert_eq!(folder, "/picked/dir");
+            assert_eq!(make_space()?, "sp9");
+            Ok(Some("plain omp".into()))
+        },
+        &|_| false,
+    )
+    .unwrap();
+    assert_eq!(said.as_deref(), Some("plain omp"));
+    assert_eq!(
+        runner.calls().last().unwrap(),
+        &vec![
+            "herdr-app",
+            "do",
+            "space.new",
+            r#"{"folder":"/picked/dir"}"#
+        ]
+    );
+
+    for (label, call_make, err, has_ctrl, expected) in [
+        (
+            "without controller",
+            true,
+            FolderClaimError::other("git cannot read /picked/dir: bad"),
+            false,
+            "git cannot read /picked/dir: bad; the workspace sp9 was made without its tower: run airport open tower in it",
+        ),
+        (
+            "with controller",
+            true,
+            FolderClaimError::other("git cannot read /picked/dir: bad"),
+            true,
+            "git cannot read /picked/dir: bad; the workspace sp9 was made with an incomplete tower layout: run airport open tower in it",
+        ),
+        (
+            "folder_claimed",
+            true,
+            FolderClaimError::folder_claimed("held by sp1"),
+            false,
+            "held by sp1",
+        ),
+        (
+            "server_older",
+            true,
+            FolderClaimError::server_older(),
+            false,
+            FolderClaimError::server_older().message.as_str(),
+        ),
+        (
+            "before make_space",
+            false,
+            FolderClaimError::other("git cannot read /picked/dir: bad"),
+            false,
+            "git cannot read /picked/dir: bad",
+        ),
+    ] {
+        let e = choose(
+            &cc,
+            Some("yazi"),
+            &pick_tmp,
+            &move |folder, make_space| {
+                assert_eq!(folder, "/picked/dir");
+                if call_make {
+                    let _ = make_space()?;
+                }
+                Err(err.clone())
+            },
+            &move |id| {
+                assert_eq!(id, "sp9");
+                has_ctrl
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.message, expected, "{label}");
+        assert!(
+            !seen_dir.lock().unwrap().exists(),
+            "temp dir leaked for {label}"
+        );
+    }
 }
