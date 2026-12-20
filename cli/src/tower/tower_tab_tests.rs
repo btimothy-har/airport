@@ -1,8 +1,8 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
+use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_argv};
 use super::folder_claim::FolderClaimErrorKind;
 use super::tower_store::TowerClient;
 use super::tower_tab::{
-    FolderClaimContext, TowerTabContext, check_folder_available, claim_before_open,
+    ClaimTicket, FolderClaimContext, TowerTabContext, check_folder_available, claim_before_open,
     ensure_tower_panes, find_controller_tab, open_controller, tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
@@ -47,9 +47,11 @@ impl Clock for FixedClock {
     }
 }
 
+type RecordedCall = (String, String, Option<String>);
+
 #[derive(Clone)]
 struct FakeHttp {
-    calls: Arc<Mutex<Vec<(String, String)>>>,
+    calls: Arc<Mutex<Vec<RecordedCall>>>,
     resps: Arc<Mutex<Vec<RawResponse>>>,
 }
 impl FakeHttp {
@@ -65,11 +67,34 @@ impl FakeHttp {
             initial_delay: Duration::ZERO,
             max_delay: Duration::ZERO,
         };
-        let url = BaseUrl::Static("http://x".into());
-        TowerClient::with_parts(self.clone(), SystemClock, url, None, home.into(), zero)
+        TowerClient::with_parts(
+            self.clone(),
+            SystemClock,
+            BaseUrl::Static("http://x".into()),
+            None,
+            home.into(),
+            zero,
+        )
     }
-    fn calls(&self) -> Vec<(String, String)> {
+    fn calls(&self) -> Vec<RecordedCall> {
         self.calls.lock().unwrap().clone()
+    }
+    fn has(&self, m: &str, path: &str) -> bool {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(cm, cp, _)| cm == m && cp == path)
+    }
+    fn body_of(&self, m: &str, path: &str) -> Option<serde_json::Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(cm, cp, _)| cm == m && cp == path)
+            .and_then(|(_, _, b)| b.as_deref())
+            .and_then(|s| serde_json::from_str(s).ok())
     }
 }
 impl Transport for FakeHttp {
@@ -78,10 +103,13 @@ impl Transport for FakeHttp {
         m: &str,
         url: &str,
         _: Option<&str>,
-        _: Option<&str>,
+        body: Option<&str>,
     ) -> Result<RawResponse, TransportError> {
         let path = url.strip_prefix("http://x").unwrap_or(url);
-        self.calls.lock().unwrap().push((m.into(), path.into()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((m.into(), path.into(), body.map(String::from)));
         Ok(self.resps.lock().unwrap().remove(0))
     }
 }
@@ -227,13 +255,9 @@ fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim
         !http_race
             .calls()
             .iter()
-            .any(|(m, path)| m == "DELETE" && path.contains("/claim"))
+            .any(|(m, path, _)| m == "DELETE" && path.contains("/claim"))
     );
-    assert!(
-        http_race
-            .calls()
-            .contains(&("DELETE".into(), "/api/v1/tokens/tok_new".into()))
-    );
+    assert!(http_race.has("DELETE", "/api/v1/tokens/tok_new"));
     assert!(fs::symlink_metadata(p.dir.join("controller.token")).is_err());
 
     // 2. Own-tower older-token conflict: CAS-releases old token and claims under new token.
@@ -254,88 +278,149 @@ fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim
     let ticket = claim_before_open(&http_own.store(&home), &p, &base).unwrap();
     assert!(ticket.minted_here);
     assert_eq!(ticket.token_id.as_deref(), Some("tok_new"));
-    assert!(http_own.calls().contains(&(
-        "DELETE".into(),
-        "/api/v1/towers/sp1/claim?expected_token_id=tok_old".into()
-    )));
+    assert!(http_own.has(
+        "DELETE",
+        "/api/v1/towers/sp1/claim?expected_token_id=tok_old"
+    ));
 }
 
 #[test]
-fn open_controller_rolls_back_on_tab_new_failure_and_splits_companion_shell() {
+fn open_controller_verifies_payload_writes_take_up_and_rollback_for_minted_and_reused_tokens() {
     let tmp = TempDir::new("open");
     let install = setup_install(&tmp.0);
     let home = tmp.0.join("state");
     let folder = tmp.0.join("alpha");
     fs::create_dir_all(&folder).unwrap();
     let folder_s = folder.display().to_string();
-    let tok = tmp.0.join("tok_new.tok");
+    let tok = tmp.0.join("tok_1.tok");
     fs::write(&tok, "secret").unwrap();
     let base = mk_tower("sp1", &folder_s);
     let t_json = serde_json::to_string(&base).unwrap();
+    let claim_ok = format!(
+        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":1000}}"#
+    );
     let p = SpacePaths::new(&home, "sp1").unwrap();
     let clock = FixedClock(Cell::new(10_000));
     let known = HashMap::new();
-    let cc = FolderClaimContext {
-        spaces: &[],
-        known: &known,
-        live: None,
-    };
 
-    // 1. check_folder_available refuses when another tower holds the folder.
-    let held = format!(
-        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp-other","token_id":"tok_o","claimed_at":1000}}]}}"#
-    );
-    let http_held = FakeHttp::new(&[raw(200, &held)]);
+    // 1. Lazy live reader in FolderClaimContext runs at most once when a foreign claim is checked,
+    // and never when unclaimed.
+    let live_reads = Cell::new(0usize);
+    let read_live = || {
+        live_reads.set(live_reads.get() + 1);
+        None
+    };
+    let cc = FolderClaimContext::new(&[], &known, &read_live);
     let noop = ScriptedRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
-    let ctx_held = TowerTabContext {
+    let ctx_noop = TowerTabContext {
         install: &install,
         home: &home,
         user_home: &tmp.0,
         runner: &noop,
         clock: &clock,
     };
-    let err = check_folder_available(
-        &ctx_held,
-        &http_held.store(&home),
+    let http_free = FakeHttp::new(&[raw(200, r#"{"claims":[]}"#)]);
+    check_folder_available(
+        &ctx_noop,
+        &http_free.store(&home),
         &folder_s,
         "sp1",
         Some(&cc),
         None,
     )
-    .unwrap_err();
-    assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
+    .unwrap();
+    assert_eq!(live_reads.get(), 0);
 
-    // 2. Failed tab.new rolls back freshly minted token and deletes controller.token symlink.
+    let held = format!(
+        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp-other","token_id":"tok_o","claimed_at":1000}}]}}"#
+    );
+    for _ in 0..2 {
+        let http_held = FakeHttp::new(&[raw(200, &held)]);
+        let err = check_folder_available(
+            &ctx_noop,
+            &http_held.store(&home),
+            &folder_s,
+            "sp1",
+            Some(&cc),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
+    }
+    assert_eq!(live_reads.get(), 1);
+
+    // 2. Failed tab.new with minted token revokes token and removes controller.token link.
     fs::create_dir_all(&p.dir).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&tok, p.dir.join("controller.token")).unwrap();
-    let ticket = super::tower_tab::ClaimTicket {
+    let minted_ticket = ClaimTicket {
         token_file: p.dir.join("controller.token"),
-        token_id: Some("tok_new".into()),
+        token_id: Some("tok_1".into()),
         minted_here: true,
     };
-    let http_rb = FakeHttp::new(&[raw(204, "")]);
+    let http_rb1 = FakeHttp::new(&[raw(204, "")]);
     let fail_r = ScriptedRunner::new(|_: &str, _: &[&str]| fail("boom"));
-    let ctx_rb = TowerTabContext {
+    let ctx_fail = TowerTabContext {
         install: &install,
         home: &home,
         user_home: &tmp.0,
         runner: &fail_r,
         clock: &clock,
     };
-    assert!(open_controller(&ctx_rb, &http_rb.store(&home), &p, &base, None, &ticket).is_err());
     assert!(
-        http_rb
-            .calls()
-            .contains(&("DELETE".into(), "/api/v1/tokens/tok_new".into()))
+        open_controller(
+            &ctx_fail,
+            &http_rb1.store(&home),
+            &p,
+            &base,
+            None,
+            &minted_ticket
+        )
+        .is_err()
     );
+    assert!(http_rb1.has("DELETE", "/api/v1/tokens/tok_1"));
     assert!(fs::symlink_metadata(p.dir.join("controller.token")).is_err());
 
-    // 3. Successful open moves tab to index 1, removes taken-from, and splits companion shell down.
+    // 3. Failed tab.new with reused token CAS-releases claim, keeps token link, and next claim_before_open re-claims.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&tok, p.dir.join("controller.token")).unwrap();
+    let reused_ticket = ClaimTicket {
+        token_file: p.dir.join("controller.token"),
+        token_id: Some("tok_1".into()),
+        minted_here: false,
+    };
+    let http_rb2 = FakeHttp::new(&[raw(204, "")]);
+    assert!(
+        open_controller(
+            &ctx_fail,
+            &http_rb2.store(&home),
+            &p,
+            &base,
+            None,
+            &reused_ticket
+        )
+        .is_err()
+    );
+    assert!(http_rb2.has("DELETE", "/api/v1/towers/sp1/claim?expected_token_id=tok_1"));
+    assert!(
+        !http_rb2
+            .calls()
+            .iter()
+            .any(|(m, path, _)| m == "DELETE" && path.starts_with("/api/v1/tokens/"))
+    );
+    assert!(p.dir.join("controller.token").exists());
+    let http_reclaim = FakeHttp::new(&[raw(201, &t_json), raw(200, &claim_ok)]);
+    let reclaimed = claim_before_open(&http_reclaim.store(&home), &p, &base).unwrap();
+    assert!(!reclaimed.minted_here);
+
+    // 4. Successful open: exact tab.new key order + payload (incl. --allow-home when folder == real(user_home)),
+    // PATCH writes controller record, both take-up POSTs follow PATCH, marker removed, companion shell split down.
+    let home_tower = mk_tower("sp1", &tmp.0.display().to_string());
+    let home_json = serde_json::to_string(&home_tower).unwrap();
     fs::write(p.dir.join("taken-from"), "sp0").unwrap();
     let http_ok = FakeHttp::new(&[
-        raw(201, &t_json),
-        raw(200, &t_json),
+        raw(201, &home_json),
+        raw(200, &home_json),
         raw(204, ""),
         raw(200, r#"{"moved":0}"#),
     ]);
@@ -357,24 +442,73 @@ fn open_controller_rolls_back_on_tab_new_failure_and_splits_companion_shell() {
         runner: &ok_r,
         clock: &clock,
     };
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&tok, p.dir.join("controller.token")).unwrap();
     open_controller(
         &ctx_ok,
         &http_ok.store(&home),
         &p,
-        &base,
+        &home_tower,
         Some("sp0"),
-        &ticket,
+        &reused_ticket,
     )
     .unwrap();
     assert!(!p.dir.join("taken-from").exists());
-    let ops: Vec<String> = ok_r
-        .ran("herdr-app", "do")
-        .into_iter()
-        .map(|c| c[2].clone())
+
+    // Exact tab.new payload + TS key order + --allow-home.
+    let do_calls = ok_r.ran("herdr-app", "do");
+    assert_eq!(
+        do_calls.iter().map(|c| c[2].as_str()).collect::<Vec<_>>(),
+        vec!["tab.new", "tab.move", "pane.split"]
+    );
+    let raw_payload = &do_calls[0][3];
+    let expected_argv = controller_argv(
+        &install,
+        &home,
+        "sp1",
+        &p,
+        true,
+        Some(&[(
+            "AIRPORT_TOKEN_FILE".into(),
+            reused_ticket.token_file.display().to_string(),
+        )]),
+    );
+    assert!(raw_payload.starts_with(r#"{"space":"sp1","name":"tower","folder":"#));
+    assert!(raw_payload.ends_with(r#","focus":false}"#));
+    let parsed: serde_json::Value = serde_json::from_str(raw_payload).unwrap();
+    assert_eq!(parsed["folder"], tmp.0.display().to_string());
+    assert_eq!(parsed["argv"], serde_json::json!(expected_argv));
+
+    // Exact PATCH controller body + take-up POSTs after PATCH.
+    let patch_body = http_ok.body_of("PATCH", "/api/v1/towers/sp1").unwrap();
+    assert_eq!(
+        patch_body["controller"],
+        serde_json::json!({"terminal":"t-ctrl","tab":"tb-new","since":10_000,"launched":10_000})
+    );
+    let calls = http_ok.calls();
+    let seq: Vec<(&str, &str)> = calls
+        .iter()
+        .map(|(m, path, _)| (m.as_str(), path.as_str()))
         .collect();
-    assert_eq!(ops, vec!["tab.new", "tab.move", "pane.split"]);
+    assert_eq!(
+        seq,
+        vec![
+            ("POST", "/api/v1/towers"),
+            ("PATCH", "/api/v1/towers/sp1"),
+            ("POST", "/api/v1/towers/sp1/controller/take-up"),
+            ("POST", "/api/v1/towers/sp1/scratchpad/take-up"),
+        ]
+    );
+    assert_eq!(
+        http_ok
+            .body_of("POST", "/api/v1/towers/sp1/controller/take-up")
+            .unwrap()["from_tower_id"],
+        "sp0"
+    );
+    assert_eq!(
+        http_ok
+            .body_of("POST", "/api/v1/towers/sp1/scratchpad/take-up")
+            .unwrap()["from_tower_id"],
+        "sp0"
+    );
 
     // Companion already present skips split; missing terminal reports exact tower_tab error.
     let ctrl = ControllerRecord {
