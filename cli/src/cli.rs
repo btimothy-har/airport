@@ -2,7 +2,7 @@ use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
     AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, scratchpad,
-    sessions, ticket_views, upgrade, version,
+    sessions, ticket_views, tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -199,7 +199,8 @@ fn dispatch(
         }
         "park" => park::run_park(runner, env).map(|s| vec![s]),
         "place" => places::run_place(args, env, io.cwd, io.user_home),
-        "open" | "choose" | "install" | "tower" => {
+        "tower" => tower::run_tower(args, env, io.cwd),
+        "open" | "choose" | "install" => {
             Err(AirportError::new(format!("{cmd} is not implemented yet")))
         }
         _ => return None,
