@@ -2,6 +2,7 @@ pub mod auth;
 pub mod board;
 pub mod cli;
 pub mod copies;
+pub mod delivery;
 pub mod extras;
 pub mod flight_state;
 pub mod flightplan;

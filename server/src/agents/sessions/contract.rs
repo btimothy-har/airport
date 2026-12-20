@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub use airport_protocol::{SessionListResponse, SessionRecord};
+pub use airport_protocol::{SessionListResponse, SessionRecord, TakeUpControllerRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegisterSessionRequest {
@@ -16,9 +16,4 @@ pub struct UpdateSessionRequest {
     pub worktree: Option<String>,
     #[serde(default)]
     pub omp_session_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TakeUpControllerRequest {
-    pub from_tower_id: String,
 }

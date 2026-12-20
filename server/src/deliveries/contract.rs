@@ -1,13 +1,9 @@
 pub use airport_protocol::{
-    AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery, DeliveryKind, DeliveryState,
-    WaitOutcome,
+    AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery, DeliveryKind,
+    DeliveryListResponse, DeliveryState, WaitOutcome,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct DeliveryListResponse {
-    pub deliveries: Vec<Delivery>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AckDeliveryRequest {
