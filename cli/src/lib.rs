@@ -226,3 +226,6 @@ mod flightplan_stop_tests;
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+mod arg_parsing_tests;
