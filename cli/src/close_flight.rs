@@ -104,7 +104,10 @@ pub fn close(
         clock,
         uuid: &RandomUuid,
         user_home: uhome,
-        shell: env.get("SHELL").unwrap_or_else(|| "/bin/sh".into()),
+        shell: env
+            .get("SHELL")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/zsh".into()),
     };
     let copy_repo = Repo {
         main: PathBuf::from(&flight.repo.main),

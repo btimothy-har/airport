@@ -257,6 +257,7 @@ fn dispatch(
                 "close" => args
                     .iter()
                     .find(|a| !a.starts_with("--"))
+                    .filter(|a| !a.is_empty())
                     .ok_or_else(|| AirportError::new("close needs flight"))
                     .and_then(|id| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {

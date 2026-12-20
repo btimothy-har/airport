@@ -50,6 +50,7 @@ describeCli("airport close", target => {
 		expect((await runClose(["kestrel-10"], { AIRPORT_FLIGHT: "owl-1" })).stderr).toBe("flights do not change the tower\n");
 		expect((await runClose(["kestrel-10"], { OMPCODE: "1" })).stderr).toBe("close is refused in an agent's shell: use the flight tool\n");
 		expect((await runClose([])).stderr).toBe("close needs flight\n");
+		expect((await runClose([""])).stderr).toBe("close needs flight\n");
 		expect((await runClose(["missing-1"])).stderr).toBe("no flight missing-1\n");
 
 		f.world.failHc("kill", "denied", "still busy", liveTerm);
