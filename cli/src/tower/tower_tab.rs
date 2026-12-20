@@ -15,9 +15,9 @@ use crate::tower::folder_claim::{
     FolderClaimError, FolderClaimErrorKind, KnownTowerEntry, ensure_folder_available,
     list_folder_claims, read_live_terminals, release_folder_claim, revoke_controller_token,
 };
-use crate::tower::take_up::{server_place_key, take_up_earlier, tower_folder};
+use crate::tower::take_up::{dir_non_empty, server_place_key, take_up_earlier, tower_folder};
 use crate::tower::tower_store::TowerClient;
-use crate::tower::types::{AppSpace, AppTab};
+use crate::tower::types::{AppSpace, AppTab, SpacesResponse};
 use crate::{AirportError, Clock};
 use airport_protocol::{ControllerRecord, Tower};
 use regex::Regex;
@@ -185,9 +185,19 @@ fn claim_before_open_with_held<T: Transport + Clone, C: Clock + Clone>(
     Ok(claimed)
 }
 
-#[derive(Deserialize)]
-struct SpacesResponse {
-    spaces: Vec<AppSpace>,
+pub(crate) fn known_map(towers: Vec<Tower>) -> HashMap<String, KnownTowerEntry> {
+    towers
+        .into_iter()
+        .map(|t| {
+            (
+                t.id.clone(),
+                KnownTowerEntry {
+                    tower: Some(t),
+                    error: None,
+                },
+            )
+        })
+        .collect()
 }
 
 pub fn check_folder_available<T: Transport + Clone, C: Clock + Clone>(
@@ -211,19 +221,7 @@ pub fn check_folder_available<T: Transport + Clone, C: Clock + Clone>(
         );
     }
     let spaces: SpacesResponse = app_json(ctx.runner, &["ls"]).map_err(AirportError::from)?;
-    let known: HashMap<String, KnownTowerEntry> = store
-        .list_towers()?
-        .into_iter()
-        .map(|t| {
-            (
-                t.id.clone(),
-                KnownTowerEntry {
-                    tower: Some(t),
-                    error: None,
-                },
-            )
-        })
-        .collect();
+    let known = known_map(store.list_towers()?);
     ensure_folder_available(
         store.admin_client(),
         place_key,
@@ -421,12 +419,6 @@ struct ForegroundShell {
     name: Option<String>,
     #[serde(default)]
     pid: Option<u64>,
-}
-
-fn dir_non_empty(dir: &Path) -> bool {
-    fs::read_dir(dir)
-        .map(|mut it| it.next().is_some())
-        .unwrap_or(false)
 }
 
 /// Gives a workspace its tower tab: adopts an unrecorded controller tab, restores a closed tab

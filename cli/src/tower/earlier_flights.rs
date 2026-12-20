@@ -10,10 +10,9 @@ use crate::run::CommandRunner;
 use crate::tower::controller_command::SpacePaths;
 use crate::tower::take_up::{tower_folder, tower_space_folder};
 use crate::tower::tower_store::TowerClient;
-use crate::tower::types::AppSpace;
+use crate::tower::types::SpacesResponse;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{FlightRecord, Tower};
-use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -22,11 +21,6 @@ use std::path::{Path, PathBuf};
 /// How long an earlier tower must have been seen gone, by a `gone-since` marker,
 /// before its flights are closed.
 pub const GONE_CONFIRM_MS: i64 = 30_000;
-
-#[derive(Deserialize)]
-struct SpacesResponse {
-    spaces: Vec<AppSpace>,
-}
 
 struct TowerEntry {
     id: String,
