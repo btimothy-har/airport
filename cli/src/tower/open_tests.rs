@@ -361,6 +361,9 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
         (Some("yazi"), 127, "yazi is not on PATH"),
         (Some("lazygit"), 2, "lazygit exited 2"),
     ] {
+        let unused_give = |_: &str, _: &mut dyn FnMut() -> Result<String, crate::AirportError>| {
+            unreachable!("give_tower should not run")
+        };
         let run_exit = |_: &str, args: &[String], _: &Path, env: &[(String, String)]| {
             let file = args
                 .get(3)
@@ -370,7 +373,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             Ok(exit)
         };
         assert_eq!(
-            choose(&cc, name, &run_exit, &unimplemented_give_tower, &|_| false)
+            choose(&cc, name, &run_exit, &unused_give, &|_| Ok(false))
                 .unwrap_err()
                 .message,
             expected
@@ -380,19 +383,15 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             "temp dir leaked for {name:?}"
         );
     }
+    let unused_give = |_: &str, _: &mut dyn FnMut() -> Result<String, crate::AirportError>| {
+        unreachable!("give_tower should not run")
+    };
     let cancel = |_: &str, args: &[String], _: &Path, _: &[(String, String)]| {
         *seen_dir.lock().unwrap() = Path::new(&args[3]).parent().unwrap().to_path_buf();
         Ok(0)
     };
     assert_eq!(
-        choose(
-            &cc,
-            Some("yazi"),
-            &cancel,
-            &unimplemented_give_tower,
-            &|_| false
-        )
-        .unwrap(),
+        choose(&cc, Some("yazi"), &cancel, &unused_give, &|_| Ok(false)).unwrap(),
         None
     );
     assert!(!seen_dir.lock().unwrap().exists());
@@ -404,22 +403,6 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
         fs::write(file, "/picked/dir\n").unwrap();
         Ok(0)
     };
-
-    // Default CLI seam returns "open tower is not implemented yet" when a folder is picked.
-    assert_eq!(
-        choose(
-            &cc,
-            Some("yazi"),
-            &pick_tmp,
-            &unimplemented_give_tower,
-            &|_| false
-        )
-        .unwrap_err()
-        .message,
-        "open tower is not implemented yet"
-    );
-    assert!(!seen_dir.lock().unwrap().exists());
-
     // Success path forwards the folder, space.new payload, and returned message.
     let said = choose(
         &cc,
@@ -430,7 +413,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             assert_eq!(make_space()?, "sp9");
             Ok(Some("plain omp".into()))
         },
-        &|_| false,
+        &|_| Ok(false),
     )
     .unwrap();
     assert_eq!(said.as_deref(), Some("plain omp"));
@@ -494,7 +477,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             },
             &move |id| {
                 assert_eq!(id, "sp9");
-                has_ctrl
+                Ok(has_ctrl)
             },
         )
         .unwrap_err();
@@ -504,4 +487,16 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             "temp dir leaked for {label}"
         );
     }
+    let lookup_err = choose(
+        &cc,
+        Some("yazi"),
+        &pick_tmp,
+        &|_, make_space| {
+            let _ = make_space()?;
+            Err(FolderClaimError::other("tab.new failed"))
+        },
+        &|_| Err(crate::AirportError::new("server unreachable")),
+    )
+    .unwrap_err();
+    assert_eq!(lookup_err.message, "server unreachable");
 }
