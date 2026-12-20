@@ -231,4 +231,7 @@ mod flightplan_stop_tests;
 pub(crate) mod test_support;
 
 #[cfg(test)]
+mod arg_parsing_tests;
+
+#[cfg(test)]
 mod views_scrubbing_tests;
