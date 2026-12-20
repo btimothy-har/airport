@@ -107,7 +107,7 @@ async function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: New
 	await pilotStore.identifySession(SPACE, `${SPACE}/a@t1`, "t1", SESSION);
 	const pilotPlans = sessionPlans(pilotStore, SPACE);
 	if (steps !== null) {
-		const filed = await pilotPlans.file(SESSION, { objectives: ["Parse minutes"], tickets: [1], base: "main", steps }, 1);
+		const filed = await pilotPlans.file(SESSION, { objectives: ["Parse minutes"], tickets: [1], base: "main", steps });
 		if (!("plan" in filed)) throw new Error(`refused: ${filed.why}`);
 	}
 	const sent: string[] = [];
@@ -132,7 +132,7 @@ async function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: New
 	};
 	/** An act made straight on the store, to set a plan up. */
 	const act = async (step: Act, by: Who = "pilot"): Promise<Plan> => {
-		const done = await storeFor(by).planAct(SPACE, SESSION, step, by, 1);
+		const done = await storeFor(by).planAct(SPACE, SESSION, step, by);
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};

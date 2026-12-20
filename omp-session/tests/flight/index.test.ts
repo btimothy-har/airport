@@ -124,19 +124,19 @@ async function world(steps?: NewStep[], objective = OBJECTIVE) {
 	await pilotStore.identifySession(SPACE, `${SPACE}/a@t1`, "t1", SESSION);
 	const plans = sessionPlans(pilotStore, SPACE);
 	if (steps !== undefined) {
-		const filed = await plans.file(SESSION, { objectives: [objective], tickets: [1], base: "main", steps: [...steps, REVIEW] }, Date.now());
+		const filed = await plans.file(SESSION, { objectives: [objective], tickets: [1], base: "main", steps: [...steps, REVIEW] });
 		if (!("plan" in filed)) throw new Error(`refused: ${filed.why}`);
 	}
 	let clock: number | undefined;
 	const now = () => clock ?? Date.now();
 	const personAct: Flight["personAct"] = async ask => {
 		if (ask.op === "stop") {
-			const done = await personStore.planAct(SPACE, ask.session, { do: "stop", reason: ask.reason }, "person", now());
+			const done = await personStore.planAct(SPACE, ask.session, { do: "stop", reason: ask.reason }, "person");
 			return "plan" in done ? { next: nextText(done.plan) } : done;
 		}
 		const cur = await personStore.planCurrent(SPACE, ask.session);
 		const action = cur?.hold?.reason === "failed" ? "continue" : "refuse";
-		const done = await personStore.planAct(SPACE, ask.session, { do: "answer", action, words: ask.words, holds: ask.holds }, "person", now());
+		const done = await personStore.planAct(SPACE, ask.session, { do: "answer", action, words: ask.words, holds: ask.holds }, "person");
 		return "plan" in done ? { next: nextText(done.plan) } : done;
 	};
 	const pi = fakePi();
@@ -185,7 +185,7 @@ async function world(steps?: NewStep[], objective = OBJECTIVE) {
 	};
 	/** An act made straight on the store, to set a plan up. */
 	const act = async (step: Act, by: Who = "pilot"): Promise<Plan> => {
-		const done = await storeFor(by).planAct(SPACE, SESSION, step, by, now());
+		const done = await storeFor(by).planAct(SPACE, SESSION, step, by);
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};

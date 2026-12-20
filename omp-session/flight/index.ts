@@ -13,15 +13,15 @@ import { flightplanTool, renderStatus } from "./tool.ts";
 /** The async plan store interface shared by the flight plan engine, tool and checker hooks. */
 export interface AsyncPlans {
 	current(session: string): Promise<Plan | undefined>;
-	file(session: string, input: FileInput, now: number): Promise<PlanResult>;
-	act(session: string, act: Act, who: Who, now: number): Promise<PlanResult>;
+	file(session: string, input: FileInput): Promise<PlanResult>;
+	act(session: string, act: Act, who: Who): Promise<PlanResult>;
 }
 
 export function sessionPlans(store: SessionStore, space: string): AsyncPlans {
 	return {
 		current: session => store.planCurrent(space, session),
-		file: (session, input, now) => store.planFile(space, session, input, now),
-		act: (session, act, who, now) => store.planAct(space, session, act, who, now),
+		file: (session, input) => store.planFile(space, session, input),
+		act: (session, act, who) => store.planAct(space, session, act, who),
 	};
 }
 
@@ -74,7 +74,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 			);
 		},
 	});
-	checkerHooks(pi, { plans: flight.plans, kinds: flight.kinds, now: flight.now, prompt: promptAgent });
+	checkerHooks(pi, { plans: flight.plans, kinds: flight.kinds, prompt: promptAgent });
 
 	let widgetSeq = 0;
 	const onSession = async (_event: unknown, ctx: ExtensionContext): Promise<void> => {

@@ -61,14 +61,14 @@ export interface SessionStore {
 
 	// Plans
 	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
-	planFile(space: string, ompSessionId: string, input: FileInput, now: number): Promise<{ plan: Plan } | { why: string }>;
-	planAct(space: string, ompSessionId: string, act: Act, who: Who, now: number): Promise<{ plan: Plan } | { why: string }>;
+	planFile(space: string, ompSessionId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
+	planAct(space: string, ompSessionId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
 
 	// Scratchpad
-	writeScratchpad(space: string, text: string, standingRule: boolean, now: number, evidence?: string): Promise<PadEntry>;
+	writeScratchpad(space: string, text: string, standingRule: boolean, evidence?: string): Promise<PadEntry>;
 	findScratchpad(space: string, query: { text?: string; standingRule?: boolean; struck?: boolean; limit?: number }): Promise<Found>;
 	getScratchpad(space: string, ids: number[]): Promise<PadEntry[]>;
-	strikeScratchpad(space: string, id: number, reason: string, now: number): Promise<PadEntry>;
+	strikeScratchpad(space: string, id: number, reason: string): Promise<PadEntry>;
 	allScratchpad(space: string): Promise<PadEntry[]>;
 
 	// Deliveries
@@ -80,18 +80,18 @@ export interface SessionStore {
 	// Tickets
 	listTickets(space: string, repos: string[], states?: readonly TicketState[]): Promise<ListedTicket[]>;
 	getTicket(space: string, id: number): Promise<TicketDetail>;
-	fileTicket(space: string, input: FileTicketInput, now: number): Promise<Ticket>;
-	claimTicket(space: string, id: number, by: string, now: number, text?: string): Promise<Ticket>;
-	blockTicket(space: string, id: number, by: string, text: string, branch: string | undefined, now: number): Promise<Ticket>;
-	noteTicket(space: string, id: number, by: string, text: string, now: number, branch?: string, explicitBranch?: boolean): Promise<Note>;
-	doneTickets(space: string, ids: number[], by: string, text: string, opts: { pull?: string; branch?: string }, now: number): Promise<Ticket[]>;
-	releaseTicket(space: string, id: number, by: string, text: string, branch: string | undefined, now: number, explicitBranch: boolean): Promise<Ticket>;
-	readyTickets(space: string, repo: string, ids: number[], by: string, now: number, text?: string): Promise<Ticket[]>;
-	underTickets(space: string, ids: number[], parent: number | null, now: number): Promise<Ticket[]>;
-	afterTicket(space: string, id: number, after: number[], now: number): Promise<WaitRef[]>;
-	labelTicket(space: string, id: number, labels: string[], now: number): Promise<Label[]>;
+	fileTicket(space: string, input: FileTicketInput): Promise<Ticket>;
+	claimTicket(space: string, id: number, text?: string): Promise<Ticket>;
+	blockTicket(space: string, id: number, text: string, branch: string | undefined): Promise<Ticket>;
+	noteTicket(space: string, id: number, by: string, text: string, branch?: string, explicitBranch?: boolean): Promise<Note>;
+	doneTickets(space: string, ids: number[], text: string, opts: { pull?: string; branch?: string }): Promise<Ticket[]>;
+	releaseTicket(space: string, id: number, text: string, branch: string | undefined, explicitBranch: boolean): Promise<Ticket>;
+	readyTickets(space: string, repo: string, ids: number[], text?: string): Promise<Ticket[]>;
+	underTickets(space: string, ids: number[], parent: number | null): Promise<Ticket[]>;
+	afterTicket(space: string, id: number, after: number[]): Promise<WaitRef[]>;
+	labelTicket(space: string, id: number, labels: string[]): Promise<Label[]>;
 	colourLabel(space: string, name: string, colour: LabelColour): Promise<Label>;
-	closeTicket(space: string, id: number, by: string, as: CloseReason, now: number, text?: string): Promise<Ticket>;
+	closeTicket(space: string, id: number, as: CloseReason, text?: string): Promise<Ticket>;
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 

@@ -52,7 +52,7 @@ export function registerScratchpadTool(s: AirportSession): void {
 		needs(op, params, SCRATCHPAD_NEEDS[op]);
 		switch (op) {
 			case "write": {
-				const written = await store.writeScratchpad(space, text, standing_rule === true, Date.now(), evidence);
+				const written = await store.writeScratchpad(space, text, standing_rule === true, evidence);
 				return `S${written.id} written${written.standingRule ? " as a standing rule" : ""}`;
 			}
 			case "search": {
@@ -68,7 +68,7 @@ export function registerScratchpadTool(s: AirportSession): void {
 				return [SCRATCHPAD_MARK, ...found.flatMap(entryLines), ...(missing.length > 0 ? [`Not found: ${missing.map(id => `S${id}`).join(", ")}.`] : [])].join("\n");
 			}
 			case "strike":
-				await store.strikeScratchpad(space, entry, reason, Date.now());
+				await store.strikeScratchpad(space, entry, reason);
 				return `S${entry} struck`;
 		}
 	};

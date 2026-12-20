@@ -94,7 +94,6 @@ export function registerTicketTool(s: AirportSession): void {
 			const key = folderPlaceKey(dir);
 			named = { key, label: key === folderPlaceKey(os.homedir()) ? "~" : path.basename(key) };
 		}
-		const now = Date.now();
 		switch (op) {
 			case "list": {
 				const repos = own
@@ -122,7 +121,7 @@ export function registerTicketTool(s: AirportSession): void {
 				return ticketText(await store.getTicket(space, ticket), self, await holderLabeller());
 			case "file": {
 				const target: Pick<Repo, "key" | "label"> = own ? (named ?? { key: own.placeKey!, label: own.label }) : { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
-				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels }, now);
+				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels });
 				const shown = await store.getTicket(space, filed.id);
 				// A label is agents' text, shown only below `list`'s and `read`'s marking line: the reply counts them.
 				return `filed #${filed.id}${filed.parent === undefined ? "" : ` under #${filed.parent}`}${shown.after.length === 0 ? "" : `, waiting for ${shown.after.map(ref => `#${ref.id}`).join(", ")}`}${shown.labels.length === 0 ? "" : `, with ${shown.labels.length} label${shown.labels.length === 1 ? "" : "s"}`}${own ? "" : ": the controller decides when it is ready"}`;
@@ -130,46 +129,46 @@ export function registerTicketTool(s: AirportSession): void {
 			case "claim": {
 				await inOwnPlace(ticket);
 				// The server decides whether another session's ticket may be taken (same flight or controller assignment).
-				const claimed = await store.claimTicket(space, ticket, self, now, params.text);
+				const claimed = await store.claimTicket(space, ticket, params.text);
 				return `claimed #${claimed.id}`;
 			}
 			case "block":
 			case "note":
 			case "done":
 			case "release": {
-				if (own) return `noted on #${(await store.noteTicket(space, ticket, self, text, now)).ticket}`;
+				if (own) return `noted on #${(await store.noteTicket(space, ticket, self, text)).ticket}`;
 				// The pilot may name the branch its work is on; else it is the branch of the folder the session runs in.
 				const given = branch?.trim();
 				if (given !== undefined && !/^[^\p{Cc}\u2028\u2029]{1,200}$/u.test(given)) throw new AirportError("branch must be one line of 1 to 200 characters");
-				if (op === "block") return `blocked #${(await store.blockTicket(space, ticket, self, text, given, now)).id}`;
+				if (op === "block") return `blocked #${(await store.blockTicket(space, ticket, text, given)).id}`;
 				const head = given ? undefined : await spawnRun(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"]);
 				const where = given || (head?.code === 0 ? head.stdout.trim() : undefined);
-				if (op === "done") return `done: ${(await store.doneTickets(space, ids, self, text, { pull, branch: where }, now)).map(item => `#${item.id}`).join(", ")}`;
-				if (op === "release") return `released #${(await store.releaseTicket(space, ticket, self, text, where, now, !!given)).id}: it is back in the queue`;
-				return `noted on #${(await store.noteTicket(space, ticket, self, text, now, where, !!given)).ticket}`;
+				if (op === "done") return `done: ${(await store.doneTickets(space, ids, text, { pull, branch: where })).map(item => `#${item.id}`).join(", ")}`;
+				if (op === "release") return `released #${(await store.releaseTicket(space, ticket, text, where, !!given)).id}: it is back in the queue`;
+				return `noted on #${(await store.noteTicket(space, ticket, self, text, where, !!given)).ticket}`;
 			}
 			case "ready": {
-				const ordered = await store.readyTickets(space, (await store.getTicket(space, ids[0])).repo, ids, self, now, params.text);
+				const ordered = await store.readyTickets(space, (await store.getTicket(space, ids[0])).repo, ids, params.text);
 				return `ready, in this order: ${ordered.map(item => `#${item.id}`).join(", ")}`;
 			}
 			case "under": {
-				const moved = (await store.underTickets(space, ids, parent ?? null, now)).map(item => `#${item.id}`);
+				const moved = (await store.underTickets(space, ids, parent ?? null)).map(item => `#${item.id}`);
 				const many = moved.length > 1;
 				return `${moved.join(", ")} ${parent === undefined ? (many ? "have" : "has") + " no parent now" : `${many ? "are" : "is"} under #${parent}`}`;
 			}
 			case "after": {
-				const waits = await store.afterTicket(space, ticket, after, now);
+				const waits = await store.afterTicket(space, ticket, after);
 				return `#${ticket} ${waits.length === 0 ? "waits for no ticket now" : `waits for ${waits.map(ref => `#${ref.id}`).join(", ")}`}`;
 			}
 			case "label": {
 				if (!own) await inOwnPlace(ticket);
-				const given = await store.labelTicket(space, ticket, labels, now);
+				const given = await store.labelTicket(space, ticket, labels);
 				return `#${ticket} ${given.length === 0 ? "has no labels now" : `has ${given.length} label${given.length === 1 ? "" : "s"} now: \`ticket read\` shows them`}`;
 			}
 			case "colour":
 				return `the label is ${(await store.colourLabel(space, label, colour!)).colour} now`;
 			case "close":
-				return `closed #${(await store.closeTicket(space, ticket, self, as!, now, params.text)).id} as ${as}`;
+				return `closed #${(await store.closeTicket(space, ticket, as!, params.text)).id} as ${as}`;
 		}
 	};
 

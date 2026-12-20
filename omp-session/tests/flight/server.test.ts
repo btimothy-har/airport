@@ -1,5 +1,5 @@
 /**
- * Server-mode deliveries (`omp-session/shared/server/deliveries.ts`) and flight mailbox
+ * Server deliveries (`omp-session/shared/server/deliveries.ts`) and flight mailbox
  * (`omp-session/flight/server-mailbox.ts`) tested against a real Rust server on a temporary home.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
@@ -241,7 +241,7 @@ describe("renderDelivery", () => {
 	});
 });
 
-describe("server-mode flight mailbox", () => {
+describe("flight server mailbox", () => {
 	test("controller direct delivery wakes an idle flight session via SSE, acks idle_started, and creates no local wake or db files", async () => {
 		const rig = await startedServer();
 		const ctrl = await mintController(rig);
@@ -759,7 +759,7 @@ describe("server-mode flight mailbox", () => {
 	});
 });
 
-describe("server-mode flight plan check rule", () => {
+describe("flight plan check rule against the server", () => {
 	test("sessionPlans round-trips finding answers on end and passes later-review P2/P3-only fails against the real server", async () => {
 		const rig = await startedServer();
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
@@ -779,11 +779,10 @@ describe("server-mode flight plan check rule", () => {
 					{ id: "review", kind: "review", goal: "Review it", criteria: [] },
 				],
 			},
-			1,
 		);
 		expect("plan" in filed).toBe(true);
-		await store.planAct(SPACE, session, { do: "start", id: "build" }, "pilot", 2);
-		await store.planAct(SPACE, session, { do: "end", id: "build", result: "try 1", commits: ["sha1"] }, "pilot", 3);
+		await store.planAct(SPACE, session, { do: "start", id: "build" }, "pilot");
+		await store.planAct(SPACE, session, { do: "end", id: "build", result: "try 1", commits: ["sha1"] }, "pilot");
 		await store.planAct(
 			SPACE,
 			session,
@@ -801,7 +800,6 @@ describe("server-mode flight plan check rule", () => {
 				checker: "c1",
 			},
 			"checker",
-			4,
 		);
 		const retried = await store.planAct(
 			SPACE,
@@ -814,7 +812,6 @@ describe("server-mode flight plan check rule", () => {
 				answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "out of scope" }],
 			},
 			"pilot",
-			5,
 		);
 		expect("plan" in retried).toBe(true);
 		if ("plan" in retried) {
@@ -835,7 +832,6 @@ describe("server-mode flight plan check rule", () => {
 				checker: "c2",
 			},
 			"checker",
-			6,
 		);
 		expect("plan" in passed).toBe(true);
 		if ("plan" in passed) {

@@ -23,7 +23,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				throwPlanError(error);
 			}
 		},
-		async planFile(_space, ompSessionId, input, _now) {
+		async planFile(_space, ompSessionId, input) {
 			try {
 				const created = await client.plans.create({
 					omp_session_id: ompSessionId,
@@ -40,7 +40,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				throwPlanError(error);
 			}
 		},
-		planAct(_space, ompSessionId, act, who, _now) {
+		planAct(_space, ompSessionId, act, who) {
 			return actOnServerPlan(client, ompSessionId, who, act, { onError: throwPlanError });
 		},
 	};

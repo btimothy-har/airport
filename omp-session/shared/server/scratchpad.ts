@@ -22,7 +22,7 @@ function scratchpadError(error: unknown): never {
 
 export function serverScratchpad(client: AirportClient): ScratchpadDomain {
 	return {
-		async writeScratchpad(space, text, standingRule, _now, evidence) {
+		async writeScratchpad(space, text, standingRule, evidence) {
 			try {
 				const entry = await client.scratchpad.create(space, { text, standing_rule: standingRule, evidence });
 				return toScratchpadEntry(entry);
@@ -51,7 +51,7 @@ export function serverScratchpad(client: AirportClient): ScratchpadDomain {
 				scratchpadError(error);
 			}
 		},
-		async strikeScratchpad(space, id, reason, _now) {
+		async strikeScratchpad(space, id, reason) {
 			try {
 				const entry = await client.scratchpad.strike(space, id, reason);
 				return toScratchpadEntry(entry);

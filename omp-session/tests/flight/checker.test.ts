@@ -95,10 +95,10 @@ async function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 	await pilotStore.registerSession(SPACE, { key: `${SPACE}/a@t1`, terminal: "t1" });
 	await pilotStore.identifySession(SPACE, `${SPACE}/a@t1`, "t1", SESSION);
 	const plans = sessionPlans(pilotStore, SPACE);
-	const filed = await plans.file(SESSION, file, 1);
+	const filed = await plans.file(SESSION, file);
 	if (!("plan" in filed)) throw new Error(`refused: ${filed.why}`);
 	const act = async (step: Act, by: Who = "pilot"): Promise<Plan> => {
-		const done = await storeFor(by).planAct(SPACE, SESSION, step, by, 1);
+		const done = await storeFor(by).planAct(SPACE, SESSION, step, by);
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};
@@ -107,7 +107,7 @@ async function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 
 	const notices: string[] = [];
 	const prompts: string[] = [];
-	const deps: CheckerDeps = { plans: () => plans, kinds, now: () => 2000, prompt: text => prompts.push(text) };
+	const deps: CheckerDeps = { plans: () => plans, kinds, prompt: text => prompts.push(text) };
 	const load = (): Map<string, Hook> => {
 		const hooks = new Map<string, Hook>();
 		checkerHooks({ on: (name: string, hook: Hook) => hooks.set(name, hook) } as unknown as ExtensionAPI, deps);
