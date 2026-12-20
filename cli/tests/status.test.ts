@@ -55,8 +55,9 @@ describeCli("airport status", target => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
-		const [tLive, tEnded, tStart] = [f.world.shell(f.repo), f.world.shell(f.repo), f.world.shell(f.repo)];
+		const [tLive, tPrev, tEnded, tStart] = [f.world.shell(f.repo), f.world.shell(f.repo), f.world.shell(f.repo), f.world.shell(f.repo)];
 		f.world.setState(tLive, "live", "working");
+		f.world.setState(tPrev, "live", "working");
 		f.world.setState(tEnded, "finished");
 		f.world.setState(tStart, "live", null);
 
@@ -77,6 +78,7 @@ describeCli("airport status", target => {
 		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Search", tEnded, { launched: now - 2_000, effort: "lo" }));
 		await admin.agents.upsertFlight("sp1", "fox-3", makeFlight(f.repo, "fox-3", "Booting", tStart, { launched: now - 1_000, effort: "med" }));
 
+		const { client: prevPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tPrev);
 		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
 		const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tLive);
 		await pilot.agents.registerSession("sp1", { key: `sp1/owl-1@${tLive}`, terminal: tLive });
@@ -85,6 +87,8 @@ describeCli("airport status", target => {
 		const t1 = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready one", body: "b" });
 		await ctrl.tickets.postUpdate(t1.id, { state: "ready", text: "" });
 		const t2 = await createClaimedTicket(ctrl, pilot, f.placeKey, "Claimed one");
+		const tBlocked = await createClaimedTicket(ctrl, prevPilot, f.placeKey, "Blocked earlier");
+		await prevPilot.tickets.postUpdate(tBlocked.id, { state: "blocked", text: "wait" });
 		const t3 = await createClaimedTicket(ctrl, pilot, f.placeKey, "Done one");
 		await pilot.tickets.postUpdate(t3.id, { state: "done", text: "finished" });
 		const t4 = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Fresh one", body: "b" });
@@ -100,7 +104,7 @@ describeCli("airport status", target => {
 		expect(plain.stdout).toContain(`- owl-1 [live] Checkout flow\n  repo alpha, effort hi (slow role, else thinking high), terminal ${tLive} (working), worktree ${wtOther}, omp session omp-a`);
 		expect(plain.stdout).toContain(`  session file ${sessFile}`);
 		expect(plain.stdout).toContain(`  working copy ${wtA} (partial), branch wt/owl-1, subfolder sub`);
-		expect(plain.stdout).toContain(`  holds: #${t2.id} claimed`);
+		expect(plain.stdout).toContain(`  holds: #${t2.id} claimed, #${tBlocked.id} blocked`);
 		expect(plain.stdout).toContain(`  assigned, not claimed yet: #${t1.id}`);
 		expect(plain.stdout).toContain(`- jay-2 [ended] Search\n  repo alpha, effort lo (smol role, else thinking low), terminal ${tEnded}`);
 		expect(plain.stdout).toContain("  condition: ended");

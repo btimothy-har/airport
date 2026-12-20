@@ -412,4 +412,75 @@ fn place_resolve_plan_lookup_and_timing_boundaries_match_spec() {
     assert!(is_idle_elapsed(Some((launched - 600_000) as f64), launched));
     assert!(!is_idle_elapsed(None, launched));
     assert!(!is_idle_elapsed(Some(f64::NAN), launched));
+    let (no, yes) = (|| Ok(false), || Ok(true));
+    assert_eq!(
+        classify_live_condition(
+            false,
+            no,
+            false,
+            launched,
+            launched + 119_999,
+            Some("working"),
+            None,
+            no
+        )
+        .unwrap(),
+        (None, None)
+    );
+    assert_eq!(
+        classify_live_condition(
+            false,
+            no,
+            false,
+            launched,
+            launched + 120_000,
+            Some("working"),
+            None,
+            no
+        )
+        .unwrap(),
+        (Some(StatusCondition::Unregistered), None)
+    );
+    assert_eq!(
+        classify_live_condition(
+            false,
+            no,
+            true,
+            launched,
+            launched,
+            Some("error"),
+            Some(2),
+            yes
+        )
+        .unwrap(),
+        (Some(StatusCondition::Error), None)
+    );
+    assert_eq!(
+        classify_live_condition(
+            false,
+            no,
+            true,
+            launched,
+            launched,
+            Some("working"),
+            Some(2),
+            yes
+        )
+        .unwrap(),
+        (Some(StatusCondition::Held), Some(2))
+    );
+    assert_eq!(
+        classify_live_condition(
+            true,
+            yes,
+            false,
+            launched,
+            launched + 120_000,
+            Some("error"),
+            Some(2),
+            yes
+        )
+        .unwrap(),
+        (Some(StatusCondition::Unplaced), None)
+    );
 }

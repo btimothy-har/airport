@@ -505,14 +505,38 @@ fn idle_long(
     Ok(is_idle_elapsed(resp.status_ms, now))
 }
 
-fn list_towers_client(cfg: &ServerConfig, env: &dyn Env) -> Result<HttpClient, AirportError> {
-    if cfg.resolve_host_token_file(env).is_some() {
-        cfg.admin_client(env)
-    } else if let Some(tf) = &cfg.token_file {
-        Ok(HttpClient::new(cfg.base_url(), Some(tf.clone())))
-    } else {
-        cfg.admin_client(env)
+#[allow(clippy::too_many_arguments)]
+fn classify_live_condition(
+    unplaced: bool,
+    shared: impl FnOnce() -> Result<bool, AirportError>,
+    registered: bool,
+    launched: i64,
+    now: i64,
+    activity: Option<&str>,
+    held_plan_holds: Option<i64>,
+    idle: impl FnOnce() -> Result<bool, AirportError>,
+) -> Result<(Option<StatusCondition>, Option<i64>), AirportError> {
+    if unplaced {
+        return Ok((Some(StatusCondition::Unplaced), None));
     }
+    if shared()? {
+        return Ok((Some(StatusCondition::Shared), None));
+    }
+    if !registered && now - launched >= STARTING_MS {
+        return Ok((Some(StatusCondition::Unregistered), None));
+    }
+    match activity {
+        Some("blocked") => return Ok((Some(StatusCondition::Blocked), None)),
+        Some("error") => return Ok((Some(StatusCondition::Error), None)),
+        _ => {}
+    }
+    if let Some(holds) = held_plan_holds {
+        return Ok((Some(StatusCondition::Held), Some(holds)));
+    }
+    if activity.is_some_and(|a| a != "working") && idle()? {
+        return Ok((Some(StatusCondition::Idle), None));
+    }
+    Ok((None, None))
 }
 
 /// Runs `airport status [--json [--with-text]]`, matching `program/flights/status.ts`.
@@ -603,46 +627,48 @@ pub fn run_status(
                 } else if state == SessionState::Live {
                     let current = plan_of(&caller, omp.as_deref())?;
                     pl = current.as_ref().map(|p| plan_line(p, now));
-                    cond = if raw_wt.is_some_and(|w| is_main(&flight, Path::new(w))) {
-                        Some(StatusCondition::Unplaced)
-                    } else if let Some(w) = raw_wt
-                        && !others_in_worktree(
-                            runner,
-                            &list_towers_client(&cfg, env)?,
-                            &tower,
-                            &flight,
-                            Path::new(w),
-                            Some(live_map),
-                        )?
-                        .is_empty()
-                    {
-                        Some(StatusCondition::Shared)
-                    } else if row.is_none() && now - flight.launched >= STARTING_MS {
-                        Some(StatusCondition::Unregistered)
-                    } else if activity.as_deref() == Some("blocked") {
-                        Some(StatusCondition::Blocked)
-                    } else if activity.as_deref() == Some("error") {
-                        Some(StatusCondition::Error)
-                    } else if current.as_ref().is_some_and(|p| p.state == PlanState::Held) {
-                        Some(StatusCondition::Held)
-                    } else if activity.as_deref().is_some_and(|a| a != "working")
-                        && idle_long(
-                            runner,
-                            &caller,
-                            &tower.place_key,
-                            &flight.terminal,
-                            &name,
-                            &mut claimed_cache,
-                            now,
-                        )?
-                    {
-                        Some(StatusCondition::Idle)
-                    } else {
-                        None
-                    };
-                    if cond == Some(StatusCondition::Held) {
-                        holds = current.as_ref().map(|p| p.holds);
-                    }
+                    let held_holds = current
+                        .as_ref()
+                        .filter(|p| p.state == PlanState::Held)
+                        .map(|p| p.holds);
+                    (cond, holds) = classify_live_condition(
+                        raw_wt.is_some_and(|w| is_main(&flight, Path::new(w))),
+                        || {
+                            let Some(w) = raw_wt else { return Ok(false) };
+                            let lc = if cfg.resolve_host_token_file(env).is_some() {
+                                cfg.admin_client(env)?
+                            } else if let Some(tf) = &cfg.token_file {
+                                HttpClient::new(cfg.base_url(), Some(tf.clone()))
+                            } else {
+                                cfg.admin_client(env)?
+                            };
+                            Ok(!others_in_worktree(
+                                runner,
+                                &lc,
+                                &tower,
+                                &flight,
+                                Path::new(w),
+                                Some(live_map),
+                            )?
+                            .is_empty())
+                        },
+                        row.is_some(),
+                        flight.launched,
+                        now,
+                        activity.as_deref(),
+                        held_holds,
+                        || {
+                            idle_long(
+                                runner,
+                                &caller,
+                                &tower.place_key,
+                                &flight.terminal,
+                                &name,
+                                &mut claimed_cache,
+                                now,
+                            )
+                        },
+                    )?;
                 }
                 (sess, cond, pl, holds)
             }
