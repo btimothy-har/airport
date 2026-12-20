@@ -33,6 +33,8 @@ mod tower_tab_rollback_tests;
 mod tower_tab_safety_tests;
 #[cfg(test)]
 mod tower_tab_tests;
+#[cfg(test)]
+mod tower_walk_tests;
 
 pub use folder_claim::run_tower;
 pub use give_tower::run_open_tower;
