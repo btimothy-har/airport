@@ -21,6 +21,66 @@ pub fn io_err_at(op: &str, path: &Path, err: io::Error) -> AirportError {
     ))
 }
 
+pub fn io_err_copy(from: &Path, to: &Path, err: io::Error) -> AirportError {
+    AirportError::new(format!(
+        "{}: {err}, copyfile '{}' -> '{}'",
+        io_error_code(&err),
+        from.display(),
+        to.display()
+    ))
+}
+
+/// Checks `base` and each directory component along `rel` (relative to `base`) with
+/// `symlink_metadata`, refusing if any existing component is a symlink.
+pub fn check_no_symlink_dir(base: &Path, rel: &Path) -> Result<(), AirportError> {
+    let mut cur = base.to_path_buf();
+    for step in std::iter::once(None).chain(rel.components().map(Some)) {
+        if let Some(comp) = step {
+            cur.push(comp);
+        }
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(AirportError::new(format!(
+                    "airport install: refusing to write through symlinked folder {}",
+                    cur.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => break,
+            Err(err) => return Err(io_err_at("lstat", &cur, err)),
+        }
+    }
+    Ok(())
+}
+
+/// Walks `source/folder` with the same filter as `copy_tree` and refuses if any
+/// destination directory (or ancestor under `program`) is a symlink.
+pub fn check_tree_dirs_no_symlinks(
+    source: &Path,
+    program: &Path,
+    folder: &str,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<(), AirportError> {
+    let dir = source.join(folder);
+    for entry in fs::read_dir(&dir).map_err(|e| io_err_at("scandir", &dir, e))? {
+        let entry = entry.map_err(|e| io_err_at("scandir", &dir, e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "tests" || name == "node_modules" {
+            continue;
+        }
+        let rel = format!("{folder}/{name}");
+        let ft = entry
+            .file_type()
+            .map_err(|e| io_err_at("lstat", &entry.path(), e))?;
+        if ft.is_dir() {
+            check_tree_dirs_no_symlinks(source, program, &rel, wanted)?;
+        } else if ft.is_file() && wanted(&rel) {
+            check_no_symlink_dir(program, Path::new(&rel).parent().unwrap_or(Path::new("")))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn quote_shell(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -174,12 +234,16 @@ pub fn copy_file(
         .file_name()
         .ok_or_else(|| AirportError::new(format!("missing file name: {}", from.display())))?;
     let to = to_dir.join(name);
-    if let Ok(meta) = fs::symlink_metadata(&to)
-        && meta.file_type().is_symlink()
-    {
-        fs::remove_file(&to).map_err(|e| io_err_at("unlink", &to, e))?;
+    let mut staged_os = to.as_os_str().to_os_string();
+    staged_os.push(format!(".new-{}", std::process::id()));
+    let staged = PathBuf::from(staged_os);
+    let res = fs::copy(from, &staged)
+        .map_err(|e| io_err_copy(from, &to, e))
+        .and_then(|_| fs::rename(&staged, &to).map_err(|e| io_err_at("rename", &to, e)));
+    if res.is_err() {
+        let _ = fs::remove_file(&staged);
     }
-    fs::copy(from, &to).map_err(|e| io_err_at("copyfile", from, e))?;
+    res?;
     written.push(to);
     Ok(())
 }
@@ -220,7 +284,7 @@ pub fn stage_executable(src: &Path, dst: &Path) -> Result<(), AirportError> {
     staged_os.push(format!(".new-{}", std::process::id()));
     let staged = PathBuf::from(staged_os);
     let res = fs::copy(src, &staged)
-        .map_err(|e| io_err_at("copyfile", src, e))
+        .map_err(|e| io_err_copy(src, dst, e))
         .and_then(|_| {
             fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
                 .map_err(|e| io_err_at("chmod", &staged, e))
@@ -493,6 +557,42 @@ mod tests {
             "airport install: must be run from a checkout"
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_file_stages_over_symlink_names_both_paths_and_refuses_symlinked_dir() {
+        let root = temp_root();
+        let src = root.join("src.txt");
+        let outside = root.join("outside.txt");
+        let dst_dir = root.join("dst");
+        fs::create_dir_all(&dst_dir).unwrap();
+        fs::write(&src, "new").unwrap();
+        fs::write(&outside, "keep").unwrap();
+        let dst = dst_dir.join("src.txt");
+        symlink(&outside, &dst).unwrap();
+
+        let mut written = Vec::new();
+        copy_file(&src, &dst_dir, &mut written).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "new");
+        assert!(!fs::symlink_metadata(&dst).unwrap().file_type().is_symlink());
+
+        let missing = root.join("absent.txt");
+        let err = copy_file(&missing, &dst_dir, &mut written).unwrap_err();
+        assert!(err.message.contains("copyfile"));
+        assert!(err.message.contains(&missing.display().to_string()));
+        assert!(
+            err.message
+                .contains(&dst_dir.join("absent.txt").display().to_string())
+        );
+
+        let out_dir = root.join("out-dir");
+        fs::create_dir_all(&out_dir).unwrap();
+        let link_dir = dst_dir.join("sub");
+        symlink(&out_dir, &link_dir).unwrap();
+        let err = check_no_symlink_dir(&dst_dir, Path::new("sub/nested")).unwrap_err();
+        assert!(err.message.contains(&link_dir.display().to_string()));
         let _ = fs::remove_dir_all(&root);
     }
 }
