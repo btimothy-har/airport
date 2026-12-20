@@ -53,19 +53,26 @@ describeCli("airport check", target => {
 		const gonePilot = createClient({ baseUrl: f.server!.url, tokenFile: goneMint.token_file });
 		await gonePilot.agents.registerSession("sp1", { key: `sp1/fox-12@${tGone}`, terminal: tGone });
 		await gonePilot.agents.goodbyeSession("sp1", `sp1/fox-12@${tGone}`);
+		const stateSpaceDir = path.join(path.dirname(f.repo), "state", "spaces", "sp1");
+		fs.mkdirSync(stateSpaceDir, { recursive: true });
+		fs.writeFileSync(path.join(stateSpaceDir, "flight-fox-12.token-id"), `${goneMint.token_id}\n`);
+		const emptyServerHome = path.join(path.dirname(f.repo), "no-human-token-server-home");
+		fs.mkdirSync(emptyServerHome, { recursive: true });
 
 		const ticket = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Held task", body: "b" });
 		await ctrl.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
 		await gonePilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "" });
 
+		// Controller's own token only (no human/admin token file anywhere).
 		const env = {
 			AIRPORT_ROLE: "controller",
 			AIRPORT_SPACE: "sp1",
 			HC_TERMINAL_ID: ctrlTerm,
 			OMPCODE: "1",
+			AIRPORT_TOKEN_FILE: ctrlMint.token_file,
+			AIRPORT_ADMIN_TOKEN_FILE: "",
+			AIRPORT_SERVER_HOME: emptyServerHome,
 		};
-
-		// Dry-run before any sighting writes no marker and leaves flight & ticket untouched.
 		const dry1 = await f.run(target, ["check", "--dry-run"], { env });
 		expect(dry1.code).toBe(0);
 		expect(dry1.stdout).toContain("Tower alpha: 3 flights checked (dry run)");

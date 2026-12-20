@@ -6,9 +6,7 @@ use crate::flight_state::{
     SESSION_ENDED, STARTING_MS, end_terminal, flight_session_key, tower_session_prefix,
 };
 use crate::herdr::{TerminalInfo, hc_json, live_terminals, space_of};
-use crate::http::{ServerConfig, encode_segment};
-use crate::launch::{release_all_tickets, revoke_flight_token};
-use crate::new_flight::write_client;
+use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::run::CommandRunner;
 use crate::ticket_format::terminal_of_session;
@@ -16,7 +14,8 @@ use crate::tower::controller_command::SpacePaths;
 use crate::tower::earlier_flights::GONE_CONFIRM_MS;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
-    SessionPresence, TicketListResponse, TowerStatusFlight, TowerStatusResponse,
+    ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, SessionPresence, TicketListResponse,
+    TowerStatusFlight, TowerStatusResponse,
 };
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -126,21 +125,59 @@ fn remaining_seconds(now: i64, since: i64) -> i64 {
     ((rem_ms + 999) / 1000).max(1)
 }
 
+fn revoke_flight_token_with(
+    caller: &HttpClient,
+    home: &Path,
+    space: &str,
+    id: &str,
+) -> Result<(), AirportError> {
+    let dir = home.join("spaces").join(space);
+    let link = dir.join(format!("flight-{id}.token"));
+    let id_file = dir.join(format!("flight-{id}.token-id"));
+    let token_id = fs::read_to_string(&id_file)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if !token_id.is_empty() {
+        let path = format!("/api/v1/tokens/{}", encode_segment(&token_id));
+        match caller.request_json::<IgnoredAny>("DELETE", &path, true) {
+            Ok(_) => {}
+            Err(e) if e.status == 404 => {}
+            Err(e) => return Err(AirportError::new(e.message)),
+        }
+    }
+    let _ = fs::remove_file(&link);
+    let _ = fs::remove_file(&id_file);
+    Ok(())
+}
+
+fn release_all_with(
+    caller: &HttpClient,
+    session: &str,
+    reason: &str,
+) -> Result<Vec<i64>, AirportError> {
+    let req = ReleaseAllTicketsRequest {
+        holder: session.into(),
+        reason: reason.into(),
+    };
+    let res: ReleaseAllTicketsResponse = caller
+        .post_json("/api/v1/tickets/release-all", &req, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(res.tickets.into_iter().map(|t| t.id).collect())
+}
+
 fn remove_flight_record(
-    cfg: &ServerConfig,
-    env: &dyn Env,
+    caller: &HttpClient,
     space: &str,
     flight_id: &str,
     expected_terminal: &str,
 ) -> Result<(), AirportError> {
-    let writer = write_client(cfg, env, space)?;
     let path = format!(
         "/api/v1/towers/{}/flights/{}?expected_terminal={}",
         encode_segment(space),
         encode_segment(flight_id),
         encode_segment(expected_terminal)
     );
-    writer
+    caller
         .request_json::<IgnoredAny>("DELETE", &path, true)
         .map(|_| ())
         .map_err(|e| {
@@ -196,8 +233,7 @@ fn verify_and_end_lingering_terminal(
 
 #[allow(clippy::too_many_arguments)]
 fn check_flight(
-    cfg: &ServerConfig,
-    env: &dyn Env,
+    caller: &HttpClient,
     runner: &dyn CommandRunner,
     home: &Path,
     space: &str,
@@ -250,19 +286,7 @@ fn check_flight(
         if !dry_run {
             remove_marker(&marker)?;
         }
-        return Ok(format!(
-            "- {} ({}): skipped (server sees session live, terminal not listed)",
-            flight.id, flight.terminal
-        ));
-    }
-    if flight.presence == Some(SessionPresence::OutOfContact) && flight.grace_until.is_some() {
-        if !dry_run {
-            remove_marker(&marker)?;
-        }
-        return Ok(format!(
-            "- {} ({}): skipped (server sees session out of contact; disconnect wait active)",
-            flight.id, flight.terminal
-        ));
+        return Ok(format!("- {} ({}): {outcome}", flight.id, flight.terminal));
     }
 
     let since = read_marker(&marker, &flight.terminal, now)?;
@@ -317,13 +341,13 @@ fn check_flight(
         }
     }
 
-    revoke_flight_token(cfg, env, home, space, &flight.id)?;
+    revoke_flight_token_with(caller, home, space, &flight.id)?;
     let session = flight_session_key(space, &flight.id, &flight.terminal);
-    let mut released = release_all_tickets(cfg, env, space, &session, SESSION_ENDED)?;
+    let mut released = release_all_with(caller, &session, SESSION_ENDED)?;
     released.sort_unstable();
     released.dedup();
 
-    if let Err(err) = remove_flight_record(cfg, env, space, &flight.id, &flight.terminal) {
+    if let Err(err) = remove_flight_record(caller, space, &flight.id, &flight.terminal) {
         return Ok(format!(
             "- {} ({}): gone, left ({})",
             flight.id, flight.terminal, err.message
@@ -393,8 +417,7 @@ pub fn run_check(
 
     for flight in &status.flights {
         let line = check_flight(
-            &cfg,
-            env,
+            &caller,
             runner,
             &home,
             &space,
@@ -466,7 +489,7 @@ pub fn run_check(
             ));
             continue;
         }
-        let mut released = release_all_tickets(&cfg, env, &space, &holder, SESSION_ENDED)?;
+        let mut released = release_all_with(&caller, &holder, SESSION_ENDED)?;
         released.sort_unstable();
         released.dedup();
         remove_marker(&marker)?;

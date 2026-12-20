@@ -1,6 +1,6 @@
 use super::*;
 use crate::cli::run_cli;
-use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
+use crate::http::{SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::CommandOutput;
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner};
@@ -15,6 +15,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 struct CheckFixture {
     root: PathBuf,
     home: PathBuf,
+    server_home: PathBuf,
     tok: PathBuf,
     copy_dir: PathBuf,
 }
@@ -26,14 +27,17 @@ impl CheckFixture {
             std::env::temp_dir().join(format!("airport-check-{tag}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let home = root.join("home");
+        let server_home = root.join("empty-server-home");
         let copy_dir = root.join("wt-owl-10");
         fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&server_home).unwrap();
         fs::create_dir_all(&copy_dir).unwrap();
         let tok = root.join("token");
         fs::write(&tok, "ctrl-secret\n").unwrap();
         Self {
             root,
             home,
+            server_home,
             tok,
             copy_dir,
         }
@@ -45,13 +49,12 @@ impl CheckFixture {
             ("AIRPORT_SPACE", "sp1"),
             ("HC_TERMINAL_ID", "t_ctrl"),
             ("AIRPORT_HOME", self.home.to_str().unwrap()),
+            ("AIRPORT_SERVER_HOME", self.server_home.to_str().unwrap()),
             (SERVER_URL_ENV, url),
             (TOKEN_FILE_ENV, self.tok.to_str().unwrap()),
-            (ADMIN_TOKEN_FILE_ENV, self.tok.to_str().unwrap()),
         ]
     }
 }
-
 impl Drop for CheckFixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
@@ -533,8 +536,16 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
     fs::create_dir_all(&gone_dir).unwrap();
     let aged_marker = gone_dir.join("owl-10");
     let healthy_marker = gone_dir.join("jay-11");
-    fs::write(&aged_marker, "100000\nt1\n").unwrap();
-    fs::write(&healthy_marker, "100000\nt2\n").unwrap();
+    let blocked_marker = gone_dir.join("wren-13");
+    let skipped_marker = gone_dir.join("lark-14");
+    for (m, t) in [
+        (&aged_marker, "t1"),
+        (&healthy_marker, "t2"),
+        (&blocked_marker, "t4"),
+        (&skipped_marker, "t5"),
+    ] {
+        fs::write(m, format!("100000\n{t}\n")).unwrap();
+    }
 
     let flights = vec![
         make_flight(
@@ -571,7 +582,8 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
     ]);
     let env = env_of(&f.controller_env(&http.url));
     let runner = runner_with_terminals(serde_json::json!([
-        {"address": "t2", "state": "live", "status": "working"}
+        {"address": "t2", "state": "live", "status": "working"},
+        {"address": "t4", "state": "live", "status": "blocked"}
     ]));
 
     let out = run_cli(
@@ -588,10 +600,12 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
         out.stdout,
         vec![
             [
-                "Tower alpha: 3 flights checked (dry run)",
+                "Tower alpha: 5 flights checked (dry run)",
                 "- owl-10 (t1): gone, would close (would release #10001, #10002; dry run)",
                 "- jay-11 (t2): ok",
                 "- fox-12 (t3): gone (first sighting; dry run)",
+                "- wren-13 (t4): blocked on a dialog",
+                "- lark-14 (t5): skipped (server sees session live, terminal not listed)",
             ]
             .join("\n")
         ]
@@ -946,7 +960,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             "gone, closed",
         ),
     ];
-    for (label, cmd, now, presence, live_term, exp_reqs, exp_marker, needle) in steps {
+    for OrderStep(label, cmd, now, presence, live_term, exp_reqs, exp_marker, needle) in &steps {
         let fl = make_flight(
             "owl-10",
             "t1",
