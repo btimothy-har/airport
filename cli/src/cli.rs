@@ -253,6 +253,16 @@ fn dispatch(
                         })
                     })
                     .map(|s| vec![s]),
+                "close" => args
+                    .iter()
+                    .find(|a| !a.starts_with("--"))
+                    .ok_or_else(|| AirportError::new("close needs flight"))
+                    .and_then(|id| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            close_flight::close(cfg, ctx, id, env, runner, clock, io.user_home)
+                        })
+                    })
+                    .map(|s| vec![s]),
                 "flightplan" => flightplan::parse_plan(args)
                     .and_then(|(flight, ask)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
