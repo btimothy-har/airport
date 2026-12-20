@@ -565,7 +565,12 @@ describe("server session presence", () => {
 
 		const copyHome = mkHome("airport-v13-copy-");
 		const copyDb = path.join(copyHome, "airport.db");
-		fs.copyFileSync(dbPath, copyDb);
+		const srcDb = new Database(dbPath);
+		try {
+			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
+		} finally {
+			srcDb.close();
+		}
 		fs.copyFileSync(path.join(home, "human-token"), path.join(copyHome, "human-token"));
 
 		const db = new Database(copyDb);

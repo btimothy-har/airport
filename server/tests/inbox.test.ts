@@ -353,7 +353,12 @@ describe("controller inbox read and mark", () => {
 		// Build a genuine v14 copy by stripping step 15's additions and seeding v14 rows.
 		const copyHome = mkHome("airport-v14-copy-");
 		const copyDb = path.join(copyHome, "airport.db");
-		fs.copyFileSync(path.join(seedHome, "airport.db"), copyDb);
+		const srcDb = new Database(path.join(seedHome, "airport.db"));
+		try {
+			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
+		} finally {
+			srcDb.close();
+		}
 		fs.copyFileSync(path.join(seedHome, "human-token"), path.join(copyHome, "human-token"));
 		const db = new Database(copyDb);
 		try {
