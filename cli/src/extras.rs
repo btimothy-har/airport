@@ -1,5 +1,4 @@
-//! Agent extras installer, matching `program/install/extras.ts` (and `tryLock` in
-//! `core/store/store.ts`). Keep the note wording in sync with `program/install/extras.ts`.
+//! Agent extras installer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

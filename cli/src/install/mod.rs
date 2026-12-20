@@ -1,4 +1,4 @@
-//! Server-mode checkout installer for Herdr homes, matching `program/install/install.ts`.
+//! Server-mode checkout installer for Herdr homes.
 //! Local mode and mode-switching are intentionally unported: the Rust command runs only in
 //! server mode.
 
@@ -195,7 +195,7 @@ fn laydown(
         None if kept_server => None,
         None => {
             return Err(AirportError::new(
-                "airport install: a server binary is needed: pass --server <path>",
+                "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)",
             ));
         }
     };

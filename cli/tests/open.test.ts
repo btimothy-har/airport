@@ -104,18 +104,14 @@ describeCli("airport open and choose CLI specs", target => {
 		for (const tool of ["hc", "herdr-app"]) {
 			writeExe(bin, tool, `exec "${process.execPath}" "${shim}" ${tool} "$@"`);
 		}
-		let runTarget = target;
-		let expectedBin: string | undefined;
-		if (target.name === "rust") {
-			const installDir = path.join(dir, "install");
-			const installBin = path.join(installDir, "bin");
-			fs.mkdirSync(installBin, { recursive: true });
-			const binCopy = path.join(installBin, "airport");
-			fs.copyFileSync(target.cmd[0], binCopy);
-			fs.writeFileSync(path.join(installDir, "airport"), "#!/bin/sh\n", { mode: 0o755 });
-			runTarget = { name: target.name, cmd: [binCopy] };
-			expectedBin = path.join(installDir, "airport");
-		}
+		const installDir = path.join(dir, "install");
+		const installBin = path.join(installDir, "bin");
+		fs.mkdirSync(installBin, { recursive: true });
+		const binCopy = path.join(installBin, "airport");
+		fs.copyFileSync(target.cmd[0], binCopy);
+		fs.writeFileSync(path.join(installDir, "airport"), "#!/bin/sh\n", { mode: 0o755 });
+		const runTarget = { name: target.name, cmd: [binCopy] };
+		const expectedBin = path.join(installDir, "airport");
 		const runWithShim = async (
 			argv: string[],
 			state: { spaces: unknown[]; overlays: string[]; terminals: unknown[] },

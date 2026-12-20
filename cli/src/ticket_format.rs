@@ -1,6 +1,4 @@
-//! Shared ticket option parsing, text/time/URL formatting, badges, and update mapping
-//! matching `core/format/text.ts`, `core/format/links.ts`, `core/store/tickets/entries.ts`,
-//! `core/store/server-map.ts`, `program/cli/cli.ts`, and `program/board/board.ts`.
+//! Shared ticket option parsing, text/time/URL formatting, badges, and update mapping.
 
 use crate::AirportError;
 use crate::text::{scrub, trim_js};

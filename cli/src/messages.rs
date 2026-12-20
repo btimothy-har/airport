@@ -1,5 +1,4 @@
-//! `airport send` and `airport assign`, matching `program/flights/messages.ts` and
-//! `program/server-store.ts`.
+//! `airport send` and `airport assign`.
 
 use crate::auth::is_flight_env;
 use crate::delivery::{

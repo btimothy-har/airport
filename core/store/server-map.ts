@@ -20,10 +20,6 @@ import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
-export function asAirportError(error: unknown): never {
-	if (error instanceof ClientError) throw new AirportError(error.message, error.code);
-	throw error;
-}
 
 export function toFlight(rec: FlightRecord): Flight {
 	return {
@@ -42,19 +38,6 @@ export function toFlight(rec: FlightRecord): Flight {
 			...(rec.copy.subfolder ? { subfolder: rec.copy.subfolder } : {}),
 			...(rec.copy.custom ? { custom: rec.copy.custom } : {}),
 		},
-	};
-}
-
-export function fromFlight(flight: Flight): FlightRecord {
-	return {
-		id: flight.id,
-		title: flight.title,
-		charter: flight.charter,
-		repo: { key: flight.repo.key, label: flight.repo.label, main: flight.repo.main, folder: flight.repo.folder ? true : undefined },
-		effort: flight.effort,
-		terminal: flight.terminal,
-		launched: flight.launched,
-		copy: { kind: flight.copy.kind, path: flight.copy.path, branch: flight.copy.branch, base: flight.copy.base, subfolder: flight.copy.subfolder, custom: flight.copy.custom },
 	};
 }
 

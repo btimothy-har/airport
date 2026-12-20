@@ -1,4 +1,4 @@
-//! `airport new` command, matching `program/flights/new-flight.ts` and `program/cli/cli.ts`.
+//! `airport new` command.
 
 use crate::auth::{user_home_with_override, user_shell};
 use crate::copies::{
@@ -46,7 +46,7 @@ pub struct NewFlightInput {
     pub effort: Option<String>,
 }
 
-/// Parses stdin JSON for `airport new`, matching `parseNewFlight` / `isNewFlight` in `program/cli/cli.ts`.
+/// Parses stdin JSON for `airport new`.
 pub fn parse_new_flight(text: &str) -> Result<NewFlightInput, AirportError> {
     let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
         return Err(AirportError::new(NEW_USAGE));

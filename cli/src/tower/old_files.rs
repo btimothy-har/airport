@@ -1,5 +1,4 @@
-//! Reports live controller and flight sessions still running on old installed files,
-//! matching `program/tower/old-files.ts`.
+//! Reports live controller and flight sessions still running on old installed files.
 
 use crate::Clock;
 use crate::flight_state::tower_label;

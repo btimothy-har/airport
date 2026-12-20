@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
 import { cleanupCliFixtures, createCliFixture, describeCli, type CliTarget } from "../../testing/cli-spec.ts";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 const tempDirs: string[] = [];
 
 afterEach(async () => {
@@ -18,16 +17,11 @@ function withTempInstall(target: CliTarget): { target: CliTarget; install: strin
 	tempDirs.push(install);
 	fs.mkdirSync(path.join(install, "prompts/templates"), { recursive: true });
 	fs.writeFileSync(path.join(install, "prompts/templates/FLIGHT_TEMPLATE.md"), "flight {{flight}} of {{tower}} {{where}}\n");
-	if (target.name === "rust") {
-		fs.mkdirSync(path.join(install, "bin"), { recursive: true });
-		const bin = path.join(install, "bin/airport");
-		fs.copyFileSync(target.cmd[0], bin);
-		fs.writeFileSync(path.join(install, "airport"), "#!/bin/sh\n", { mode: 0o755 });
-		return { target: { name: "rust", cmd: [bin] }, install };
-	}
-	const cliPath = path.resolve(REPO_ROOT, "program/cli/cli.ts");
-	const code = `import { main, processIo } from ${JSON.stringify(cliPath)}; process.exitCode = await main(process.argv.slice(1), processIo(${JSON.stringify(install)}));`;
-	return { target: { name: "ts", cmd: [process.execPath, "-e", code, "--"] }, install };
+	fs.mkdirSync(path.join(install, "bin"), { recursive: true });
+	const bin = path.join(install, "bin/airport");
+	fs.copyFileSync(target.cmd[0], bin);
+	fs.writeFileSync(path.join(install, "airport"), "#!/bin/sh\n", { mode: 0o755 });
+	return { target: { name: "rust", cmd: [bin] }, install };
 }
 
 describeCli("airport new", target => {

@@ -1,5 +1,4 @@
-//! Closes flights of earlier towers whose workspace is gone,
-//! matching `program/tower/earlier-flights.ts`.
+//! Closes flights of earlier towers whose workspace is gone.
 
 use crate::auth::airport_home;
 use crate::close_flight::close_gone;

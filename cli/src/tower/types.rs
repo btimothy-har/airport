@@ -1,4 +1,4 @@
-//! Herdr workspace shape returned by `herdr-app ls`, matching `program/tower/types.ts`.
+//! Herdr workspace shape returned by `herdr-app ls`.
 
 use serde::Deserialize;
 

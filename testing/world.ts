@@ -3,7 +3,7 @@ import { afterAll, beforeAll } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { DELIVERY_FILE, type Deliveries, LINGER_MS, openDeliveries, wakeFolder } from "../core/store/deliveries.ts";
+import { DELIVERY_FILE, type Deliveries, LINGER_MS, openDeliveries } from "../core/store/deliveries.ts";
 import { openTickets } from "../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../core/store/tickets/schema.ts";
 import type { Tickets } from "../core/store/tickets/types.ts";
@@ -601,8 +601,6 @@ export const lose = (f: Fixture, space: string, foreground = "zsh", { nested = f
 
 /** A stored flight. The defaults name a repository that need not exist; `addFlight` makes one in a fixture's repository. */
 export const DEFAULT_COPY: WorkingCopy = { path: "/k/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" };
-/** The status text's line for `DEFAULT_COPY`. */
-export const COPY_LINE = `  working copy ${DEFAULT_COPY.path}, branch ${DEFAULT_COPY.branch}`;
 /** The line `close` adds for a flight whose `DEFAULT_COPY` folder does not exist. */
 export const COPY_GONE = `Its working copy ${DEFAULT_COPY.path} was gone already; its branches stay in the repository`;
 export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => ({
@@ -640,31 +638,6 @@ export const deliveriesOf = (f: Fixture): Deliveries => {
 	mailboxes.push(mailbox);
 	return mailbox;
 };
-
-/** One row of the delivery store as a test reads it. */
-export interface DeliveryRow {
-	id: number;
-	session: string;
-	sender: string;
-	nonce: string;
-	text: string;
-	state: string;
-}
-
-/** The rows of the fixture's delivery store, oldest first; none when no one made the file. */
-export const deliveryRows = (f: Fixture): DeliveryRow[] => {
-	const file = path.join(f.ctx.home, DELIVERY_FILE);
-	if (!fs.existsSync(file)) return [];
-	const db = new Database(file);
-	try {
-		return db.query<DeliveryRow, []>("SELECT id, session, sender, nonce, text, state FROM deliveries ORDER BY id").all();
-	} finally {
-		db.close();
-	}
-};
-
-/** The files of the fixture's wake folder; none when no one made it. */
-export const wakeFiles = (f: Fixture): string[] => (fs.existsSync(wakeFolder(f.ctx.home)) ? fs.readdirSync(wakeFolder(f.ctx.home)) : []);
 
 /** One `pi.sendUserMessage` call of a session: the message, its options and the fixture's time of the call. */
 export interface Handed {
@@ -790,11 +763,6 @@ export const register = (f: Fixture, added: Flight, worktree?: string, space = "
 	}
 	if (!f.sessions.has(key)) f.sessions.set(key, new Session(f, key));
 	return key;
-};
-
-/** Makes `runOp` run in the workspace's controller terminal with the controller's role, as `airport` does from the controller's session. */
-export const asController = (f: Fixture, space = "sp1"): void => {
-	f.ctx.env = { ...f.ctx.env, AIRPORT_ROLE: "controller", HC_TERMINAL_ID: controllerOf(f, space).terminal };
 };
 
 /** Controller launch argv matching `cli/src/tower/controller_command.rs`, shared by `launchLine` and live omp tests. */

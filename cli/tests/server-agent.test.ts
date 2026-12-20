@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { cleanupCliFixtures, createCliFixture, describeCli, resolveCliTargets } from "../../testing/cli-spec.ts";
+import { cleanupCliFixtures, createCliFixture, describeCli, resolveRustCliBin } from "../../testing/cli-spec.ts";
 
 const isMac = process.platform === "darwin";
 const tempDirs: string[] = [];
@@ -137,9 +137,9 @@ describeCli("airport server-agent", target => {
 });
 
 describe("Rust server-agent installed layout", () => {
-	const rustBin = resolveCliTargets().targets.find(t => t.name === "rust")?.cmd[0];
+	const rustBin = resolveRustCliBin();
 
-	test.skipIf(!rustBin || !isMac)("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
+	test.skipIf(!isMac)("on writes plist, reloads via bootout+bootstrap, and status probes a live scratch server", async () => {
 		const f = await createCliFixture({ server: true });
 		const box = makeAgentSandbox("com.example.airport.installed");
 		const install = path.join(box.root, "install");

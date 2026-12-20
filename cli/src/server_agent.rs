@@ -1,5 +1,4 @@
-//! Per-user macOS launchd service management for `airport-server`, matching
-//! `program/install/server-agent.ts`. Keep user-facing messages in sync with it.
+//! Per-user macOS launchd service management for `airport-server`.
 
 use crate::http::{
     BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_FILE_ENV, Transport,

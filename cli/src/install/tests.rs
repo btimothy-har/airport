@@ -865,7 +865,7 @@ fn enforces_pre_mkdir_server_refusals_unreadable_wrapper_herdr_home_marker_and_i
         sb.run_at(&sb.home, &w, None, &herdr, &env, &SystemClock)
             .unwrap_err()
             .message,
-        "airport install: a server binary is needed: pass --server <path>"
+        "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)"
     );
     assert!(!program.exists() && !sb.state.exists());
 
@@ -885,7 +885,7 @@ fn enforces_pre_mkdir_server_refusals_unreadable_wrapper_herdr_home_marker_and_i
         sb.run_at(&sb.home, &w, None, &herdr, &env, &SystemClock)
             .unwrap_err()
             .message,
-        "airport install: a server binary is needed: pass --server <path>"
+        "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)"
     );
     assert!(!sb.state.exists());
 

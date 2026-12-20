@@ -1,5 +1,5 @@
 //! `airport flightplan` (controller `show`/`continue`/`approve`/`refuse` and person
-//! `resume`/`stop`), matching `program/flights/flightplan.ts` and `program/cli/cli.ts`.
+//! `resume`/`stop`).
 
 use crate::delivery::{
     DELIVERY_MS, delivery_matches_send, is_delivered, run_wait_interruptible, stop_flag,

@@ -1,5 +1,4 @@
-//! CLI orchestration for `airport install <herdr home> [--server <path>]`,
-//! matching `program/cli/cli.ts`'s `install` branch (server mode only).
+//! Server-mode CLI orchestration for `airport install <herdr home> [--server <path>]`.
 
 use std::path::{Path, PathBuf};
 
@@ -18,10 +17,8 @@ const REOPEN_BOARD: &str =
 const SESSIONS_INTRO: &str = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):";
 const MODE_ADVICE: &str = "Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
 
-/// Seam for post-install tower role refresh and old-session listing (`sessionsOnOldFiles` in
-/// `program/tower/old-files.ts`), to be wired by the open-tower piece once `list_towers` and
-/// `write_role` are ported. The wired implementation must rewrite each controller's role file
-/// (`write_role`) before listing live sessions on `listing_url_file`.
+/// Inputs for refreshing tower roles after installation and listing live sessions on old files.
+/// Each controller's role file must be rewritten before listing sessions on `listing_url_file`.
 #[derive(Debug, Clone, Copy)]
 pub struct OldSessionsRequest<'a> {
     pub herdr_home: &'a Path,

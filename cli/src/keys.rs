@@ -1,4 +1,4 @@
-//! Herdr key-binding setup, matching `program/install/keys.ts`.
+//! Herdr key-binding setup.
 
 use std::fmt;
 use std::fs;

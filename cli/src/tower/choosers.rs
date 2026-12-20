@@ -1,4 +1,4 @@
-//! Folder choosers (`yazi` and `lazygit`), matching `program/tower/choosers.ts`.
+//! Folder choosers (`yazi` and `lazygit`).
 
 use crate::copies::real;
 use crate::run::{CommandRunner, RunOptions};

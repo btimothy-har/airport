@@ -1,5 +1,4 @@
-//! Herdr layout sync for the airport keeper block, matching `airportLayout` and
-//! `syncLayout` in `program/install/install.ts`.
+//! Herdr layout sync for the airport keeper block.
 
 use std::fs;
 use std::path::Path;

@@ -30,7 +30,7 @@ pub fn build_text(build: Option<&Build>) -> String {
 }
 
 /// Resolves the install folder only when the binary sits in `<install>/bin/` and the
-/// `<install>/airport` wrapper exists, matching `program/cli/binary.ts`.
+/// `<install>/airport` wrapper exists.
 pub fn resolve_install_dir(exe: Option<&Path>) -> Option<PathBuf> {
     let parent = exe?.parent()?;
     if parent.file_name().and_then(|n| n.to_str()) != Some("bin") {

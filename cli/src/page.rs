@@ -1,5 +1,4 @@
-//! `airport ticket <n> --json [--space <id>]`, matching `pageJson` and `formatPage` in
-//! `program/board/board.ts` byte-for-byte in server mode.
+//! Server-mode ticket output for `airport ticket <n> --json [--space <id>]`.
 
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::scrub;

@@ -9,7 +9,7 @@ const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 export function makeInstallCheckout(tempDirs: string[], opts: { gitInit?: boolean } = {}): { dir: string; shortSha?: string } {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-install-checkout-")));
 	tempDirs.push(dir);
-	for (const folder of ["herdr-views", "client", "core", "program", "omp-session", "prompts", "extras"]) {
+	for (const folder of ["herdr-views", "client", "core", "omp-session", "prompts", "extras"]) {
 		fs.cpSync(path.join(REPO_ROOT, folder), path.join(dir, folder), {
 			recursive: true,
 			filter: p => {
@@ -47,9 +47,6 @@ export function makeInstallCheckout(tempDirs: string[], opts: { gitInit?: boolea
 }
 
 export function targetInInstallCheckout(target: CliTarget, checkout: string): CliTarget {
-	if (target.name === "ts") {
-		return { name: "ts", cmd: [process.execPath, path.join(checkout, "program", "cli", "cli.ts")] };
-	}
 	const dst = path.join(checkout, "target", "debug", "airport");
 	if (!fs.existsSync(dst)) {
 		fs.mkdirSync(path.dirname(dst), { recursive: true });

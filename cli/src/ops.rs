@@ -1,4 +1,4 @@
-//! Shared flight-operations dispatcher, matching `program/flights/ops.ts`.
+//! Shared flight-operations dispatcher.
 
 use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, encode_segment};

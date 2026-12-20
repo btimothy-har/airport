@@ -1,4 +1,4 @@
-//! Server-mode authentication and token-file lookup, matching `program/server-store.ts`.
+//! Server-mode authentication and token-file lookup.
 
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, SERVER_HOME_ENV, SERVER_URL_ENV,

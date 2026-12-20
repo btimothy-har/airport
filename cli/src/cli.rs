@@ -7,7 +7,7 @@ use crate::{
 };
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path> | --local] | server-agent <on|off|restart|status> | upgrade [<version>] [--force] | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | upgrade | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -55,17 +55,10 @@ pub fn run_cli_with_io(
                 stderr: vec![err.message],
             };
         }
-        return match upgrade::run_upgrade_process(tail, env, install_dir, runner) {
-            Ok(code) => CliOutput {
-                code,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            },
-            Err(err) => CliOutput {
-                code: 1,
-                stdout: Vec::new(),
-                stderr: vec![err.message],
-            },
+        return CliOutput {
+            code: 1,
+            stdout: Vec::new(),
+            stderr: vec![upgrade::PAUSED_MESSAGE.to_string()],
         };
     }
 

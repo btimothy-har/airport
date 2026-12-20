@@ -47,4 +47,4 @@ A watchdog must flag something that changes the work, catch it while the run can
 
 ## Tests
 
-The install's tests (`program/tests/install/extras*.test.ts`) cover laying the roster and, in `extras-omp.test.ts`, that the roster names only roles the pinned omp resolves with no `config.yml`.
+The installer in [`cli/src/extras.rs`](../../cli/src/extras.rs) lays the roster. [`extras/tests/extras-omp.test.ts`](../tests/extras-omp.test.ts) checks that it names only roles the pinned omp resolves with no `config.yml`.

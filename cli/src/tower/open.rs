@@ -1,4 +1,4 @@
-//! `airport open` (boards and choosers) and `airport choose`, matching `program/tower/open.ts`.
+//! `airport open` (boards and choosers) and `airport choose`.
 
 use crate::auth::user_home_with_override;
 use crate::herdr::{app_json, hc_json};

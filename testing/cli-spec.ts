@@ -13,11 +13,26 @@ const DEFAULT_RUST_BIN = path.resolve(REPO_ROOT, "target/debug/airport");
 const ENV_ALLOWLIST = ["TERM", "LANG", "LC_ALL", "TZ"] as const;
 
 export const RUST_CLI_BIN_ENV = "AIRPORT_RUST_CLI_BIN";
-export const CLI_TARGETS_ENV = "AIRPORT_CLI_TARGETS";
 
 /** Resolves the built Rust `airport` binary path (`AIRPORT_RUST_CLI_BIN`, defaulting to `target/debug/airport`). */
-export function resolveRustCliBin(env: NodeJS.ProcessEnv = process.env): string {
-	return path.resolve(env[RUST_CLI_BIN_ENV]?.trim() || DEFAULT_RUST_BIN);
+export function resolveRustCliBin(
+	env: NodeJS.ProcessEnv = process.env,
+	defaultRustBin: string = DEFAULT_RUST_BIN,
+): string {
+	const explicit = env[RUST_CLI_BIN_ENV];
+	if (explicit !== undefined) {
+		const trimmed = explicit.trim();
+		if (!trimmed) {
+			throw new Error(`${RUST_CLI_BIN_ENV} is empty`);
+		}
+		const bin = path.resolve(trimmed);
+		if (!fs.existsSync(bin)) {
+			throw new Error(`${RUST_CLI_BIN_ENV} points to missing binary: ${bin}`);
+		}
+		return bin;
+	}
+	if (fs.existsSync(defaultRustBin)) return defaultRustBin;
+	throw new Error(`rust binary absent at ${defaultRustBin} (set ${RUST_CLI_BIN_ENV} to test it)`);
 }
 
 export interface CliTarget {
@@ -55,64 +70,11 @@ export async function cleanupCliFixtures(): Promise<void> {
 	await cleanupTestServers();
 }
 
-export function resolveCliTargets(
-	env: NodeJS.ProcessEnv = process.env,
-	defaultRustBin: string = DEFAULT_RUST_BIN,
-	tsCliPath: string = path.resolve(REPO_ROOT, "program/cli/cli.ts"),
-): { targets: CliTarget[]; skippedRust?: string } {
-	const mode = (env[CLI_TARGETS_ENV] ?? "").trim().toLowerCase();
-	const targets: CliTarget[] = [];
-	if (mode !== "rust" && fs.existsSync(tsCliPath)) {
-		targets.push({ name: "ts", cmd: [process.execPath, tsCliPath] });
-	}
-	const explicit = env[RUST_CLI_BIN_ENV];
-	if (explicit !== undefined) {
-		const trimmed = explicit.trim();
-		if (!trimmed) {
-			if (mode === "rust") {
-				throw new Error(`${CLI_TARGETS_ENV}=rust requires a Rust binary (${RUST_CLI_BIN_ENV} is empty)`);
-			}
-			return { targets, skippedRust: `rust binary skipped (${RUST_CLI_BIN_ENV} is empty)` };
-		}
-		const bin = path.resolve(trimmed);
-		if (!fs.existsSync(bin)) {
-			throw new Error(`${RUST_CLI_BIN_ENV} points to missing binary: ${bin}`);
-		}
-		targets.push({ name: "rust", cmd: [bin] });
-		return { targets };
-	}
-	if (fs.existsSync(defaultRustBin)) {
-		targets.push({ name: "rust", cmd: [defaultRustBin] });
-		return { targets };
-	}
-	if (mode === "rust") {
-		throw new Error(`${CLI_TARGETS_ENV}=rust requires a Rust binary, absent at ${defaultRustBin}`);
-	}
-	return { targets, skippedRust: `rust binary absent at ${defaultRustBin} (set ${RUST_CLI_BIN_ENV} to test it)` };
-}
-
-let loggedSkip = false;
-
-/**
- * Runs a black-box CLI spec suite as a table over every active binary target.
- * Skips the Rust leg with a clear line when the default binary is absent (or `AIRPORT_RUST_CLI_BIN` is empty),
- * and fails immediately when `AIRPORT_RUST_CLI_BIN` names a missing file.
- */
+/** Runs a black-box CLI test suite against the built Rust `airport` binary. */
 export function describeCli(name: string, define: (target: CliTarget) => void): void {
-	const { targets, skippedRust } = resolveCliTargets();
+	const target: CliTarget = { name: "rust", cmd: [resolveRustCliBin()] };
 	describe(name, () => {
-		describe.each(targets.map(target => [target.name, target] as const))("%s", (_label, target) => {
-			define(target);
-		});
-		if (skippedRust) {
-			if (!loggedSkip) {
-				loggedSkip = true;
-				console.log(`[cli-spec] ${skippedRust}`);
-			}
-			describe("rust", () => {
-				test.skip(skippedRust, () => {});
-			});
-		}
+		define(target);
 	});
 }
 

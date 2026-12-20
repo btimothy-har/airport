@@ -13,16 +13,21 @@ On `PATH`:
 - [Herdr](https://github.com/herdrdev/herdr-app) 0.1.16 or newer, running (it provides `herdr-app` and `hc`; it is never installed for you).
 - `omp` ([oh-my-pi](https://github.com/can1357/oh-my-pi), the npm package `@oh-my-pi/pi-coding-agent`), the coding agent every controller and flight runs. Nothing checks its version; the airport is tested with omp 19.7.1.
 - [bun](https://bun.sh), which omp runs on, and [git](https://git-scm.com).
+- `make`, the Rust toolchain specified in [`rust-toolchain.toml`](rust-toolchain.toml), and `podman` (or another container runtime set via `CONTAINER`) to build and install from a checkout.
 - A POSIX login shell such as zsh or bash (not fish).
 - `gh`, logged in, only if you want the controller to check pull requests.
 
-Only Apple silicon macOS has a released program. With Herdr open, install with one line:
+Releases are currently paused. For a first install, open Herdr and run from a checkout of this repository:
+
+Already running an airport installed from a release? Follow [Switching from an older airport](docs/switching-from-an-older-airport.md) before running `make airport SERVER=1`.
 
 ```sh
-curl -fsSL https://github.com/btimothy-har/airport/releases/latest/download/install.sh | sh
+make airport SERVER=1
 ```
 
-No GitHub login is needed. [Install, upgrade and uninstall](docs/install-and-upgrade.md) has the output, the options and what is written where.
+On macOS, run `airport server-agent on` to start the server and enable it at login.
+
+[Install, upgrade and uninstall](docs/install-and-upgrade.md) has the output, the options and what is written where.
 
 ## A first session
 
@@ -46,19 +51,20 @@ You run these in a terminal of your own (the controller runs the rest through it
 | `airport start <flight>` | Starts a flight whose session ended, in the same working copy. |
 | `airport close <flight>` | Ends a flight and removes its working copy, keeping its branch. |
 | `airport scratchpad` | Shows the controller's scratchpad. |
-| `airport upgrade [<version>]` | Moves to the newest release, or to the one named. |
+| `airport upgrade` | Releases are paused; prints how to update from a checkout. |
 | `airport version` | Prints the installed build. |
 
 All of them, with their output and refusals, are in [Commands](docs/commands.md).
 
 ## Upgrade, uninstall, problems
 
-- `airport upgrade`, then type `/restart` in each controller while its input box is empty, and end each flight's omp and start the flight again with `airport start <flight>`. A session that is not restarted keeps running the files it started with.
+- Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and start the flight again with `airport start <flight>`. A session that is not restarted keeps running the files it started with. Already running an airport installed from a release? Follow [Switching from an older airport](docs/switching-from-an-older-airport.md) before running `make airport SERVER=1` (running plain `make airport` over a local-mode release install stops with `airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)`).
 - Uninstalling means removing the files the install wrote; the list is in [Install, upgrade and uninstall](docs/install-and-upgrade.md#uninstall).
 - Questions and problems: open an issue at <https://github.com/btimothy-har/airport/issues>.
 
 ## Reading further
 
+- [Switching from an older airport](docs/switching-from-an-older-airport.md): moving from a local-mode release to server mode, and when you can go back.
 - [Towers](docs/towers.md): when a workspace gets one, and how it is restored on demand.
 - [The controller](docs/controller.md) and [what it is told](docs/controller-updates.md).
 - [Flights](docs/flights.md): how they start, where they work and how they end.
