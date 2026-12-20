@@ -1,6 +1,6 @@
 //! Flight plan text formatting, matching `core/store/plans.ts` and `core/format/text.ts`.
 
-use crate::text::scrub;
+use crate::text::{is_js_ws, scrub, trim_js};
 use airport_protocol::{
     Plan, PlanFindingDisposition, PlanHoldReason, PlanLogWhat, PlanState, PlanStep, PlanStepKind,
     PlanStepState, PlanVerdict,
@@ -32,25 +32,6 @@ fn step_name(kind: PlanStepKind, id: &str) -> String {
     } else {
         format!("{k}:{id}")
     }
-}
-
-/// JavaScript `\s` / `String.prototype.trim` whitespace set (includes U+FEFF, excludes U+0085).
-pub(crate) fn is_js_ws(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-pub(crate) fn trim_js(text: &str) -> &str {
-    text.trim_matches(is_js_ws)
 }
 
 fn collapse_js_ws(text: &str) -> String {

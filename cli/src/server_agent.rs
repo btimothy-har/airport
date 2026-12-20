@@ -2,8 +2,8 @@
 //! `program/install/server-agent.ts`. Keep user-facing messages in sync with it.
 
 use crate::http::{
-    BaseUrl, HttpClient, RetryPolicy, SERVER_URL_FILE_ENV, Transport, UreqTransport,
-    trimmed_env as trimmed,
+    BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_FILE_ENV, Transport,
+    UreqTransport, trimmed_env as trimmed,
 };
 use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
@@ -21,7 +21,6 @@ pub const DEFAULT_AGENT_LABEL: &str = "com.btimothy-har.airport.server";
 pub const AGENT_LABEL_ENV: &str = "AIRPORT_SERVER_AGENT_LABEL";
 pub const AGENT_DIR_ENV: &str = "AIRPORT_SERVER_AGENT_DIR";
 pub const AGENT_LAUNCHCTL_ENV: &str = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
-pub const SERVER_HOME_ENV: &str = "AIRPORT_SERVER_HOME";
 pub const SERVER_MANAGED_ENV: &str = "AIRPORT_SERVER_MANAGED";
 pub const SERVER_RESTART_INTERVAL_ENV: &str = "AIRPORT_RESTART_INTERVAL_SECS";
 
@@ -203,14 +202,13 @@ pub(crate) fn default_server_home(user_home: &Path, cwd: &Path) -> PathBuf {
 }
 
 pub(crate) fn server_home_from_env(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
-    let base = if let Some(explicit) = trimmed(env, SERVER_HOME_ENV) {
-        PathBuf::from(explicit)
+    if let Some(explicit) = trimmed(env, SERVER_HOME_ENV) {
+        resolve_path(cwd, Path::new(&explicit))
     } else if let Some(xdg) = trimmed(env, "XDG_STATE_HOME") {
-        PathBuf::from(xdg).join("airport-server")
+        resolve_path(cwd, &Path::new(&xdg).join("airport-server"))
     } else {
-        user_home.join(".local/state/airport-server")
-    };
-    resolve_path(cwd, &base)
+        default_server_home(user_home, cwd)
+    }
 }
 
 fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
