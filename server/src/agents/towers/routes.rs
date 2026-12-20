@@ -3,8 +3,8 @@ use crate::agents::sessions::store as sessions_store;
 use crate::agents::towers::store::{self, ClaimOutcome};
 use crate::agents::towers::{
     CreateTowerRequest, FolderClaimConflictResponse, FolderClaimHolder, FolderClaimListResponse,
-    MarkControllerReadRequest, TowerViewListResponse, UpdateControllerStateRequest,
-    UpdateTowerRequest,
+    MarkControllerReadRequest, MarkInboxReadRequest, TowerViewListResponse,
+    UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -41,6 +41,11 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/towers/{tower_id}/controller/read",
             post(mark_controller_read),
+        )
+        .route("/api/v1/towers/{tower_id}/inbox", get(get_controller_inbox))
+        .route(
+            "/api/v1/towers/{tower_id}/inbox/read",
+            post(mark_inbox_read),
         )
         .route(
             "/api/v1/towers/{tower_id}/scrub-context",
@@ -214,6 +219,39 @@ pub async fn mark_controller_read(
     };
     match store::mark_controller_read(&state.store, &tower_id, req) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_controller_inbox(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    match store::get_controller_inbox(&state.store, &tower_id) {
+        Ok(inbox) => (StatusCode::OK, Json(inbox)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn mark_inbox_read(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    payload: Result<Json<MarkInboxReadRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match store::mark_inbox_read(&state.store, &tower_id, req) {
+        Ok(counts) => (StatusCode::OK, Json(counts)).into_response(),
         Err(e) => map_err(e),
     }
 }

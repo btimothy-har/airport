@@ -210,6 +210,12 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/controller/read", params(("tower_id" = String, Path)), request_body = MarkControllerReadRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn mark_controller_read() {}
 
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/inbox", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerInboxResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn get_controller_inbox() {}
+
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/inbox/read", params(("tower_id" = String, Path)), request_body = MarkInboxReadRequest, responses((status = 200, body = InboxUnreadCounts), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn mark_inbox_read() {}
+
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/controller/take-up", params(("tower_id" = String, Path)), request_body = TakeUpControllerRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn take_up_controller() {}
 
@@ -297,7 +303,7 @@ impl Modify for SecurityAddon {
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
         paths::goodbye_session, paths::ended_session,
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
-        paths::mark_controller_read, paths::take_up_controller, paths::get_scrub_context,
+        paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::take_up_controller, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
@@ -331,12 +337,12 @@ impl Modify for SecurityAddon {
         CreateMessageBoardTopicRequest, PostMessageBoardMessageRequest,
         ScratchpadEntry, ScratchpadListResponse, CreateScratchpadEntryRequest,
         StrikeScratchpadEntryRequest, TakeUpScratchpadRequest, TakeUpScratchpadResponse,
-        FlightEffort, FlightCondition, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
+        FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
         SessionListResponse, SessionPresence, SessionEndedReason, SessionView,
         SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest, EndSessionRequest,
         ConditionEntry, ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
-        MarkControllerReadRequest, TakeUpControllerRequest, ScrubContextResponse,
+        MarkControllerReadRequest, InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest, TakeUpControllerRequest, ScrubContextResponse,
         PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
         PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFindingDisposition, PlanFindingAnswer,
         PlanFinding, PlanCommandResult, PlanCheck,
@@ -382,7 +388,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 76);
+        assert_eq!(op_count, 78);
     }
 
     #[tokio::test]
@@ -506,6 +512,8 @@ mod tests {
                 "post",
                 "/api/v1/towers/{tower_id}/sessions/{session_key}/ended",
             ),
+            ("get", "/api/v1/towers/{tower_id}/inbox"),
+            ("post", "/api/v1/towers/{tower_id}/inbox/read"),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
