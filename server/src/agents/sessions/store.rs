@@ -1,14 +1,18 @@
+use crate::agents::flights::{FlightRecord, FlightView};
 use crate::agents::sessions::contract::{
     RegisterSessionRequest, SessionEndedReason, SessionPresence, SessionPresenceEventData,
     SessionView, UpdateSessionRequest,
 };
+use crate::agents::towers::TowerView;
 use crate::agents::towers::store::require_tower;
 use crate::auth::store::random_hex;
 use crate::connections::ConnectionRegistry;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::log::{RequestLog, classify_store_error};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
+use airport_protocol::Tower;
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
@@ -738,4 +742,103 @@ pub fn transition_sessions_on_boot(
         });
     }
     Ok(())
+}
+
+pub fn attach_flight_presence(
+    store: &Store,
+    tower_id: &str,
+    flights: Vec<FlightRecord>,
+) -> Result<Vec<FlightView>, StoreError> {
+    if flights.is_empty() {
+        return Ok(Vec::new());
+    }
+    let map: HashMap<String, (SessionPresence, String, Option<i64>, Option<i64>)> = store
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT key, presence, run_id, presence_changed_at, grace_until
+                     FROM sessions WHERE tower_id = ?1",
+                )
+                .map_err(internal)?;
+            let rows = stmt
+                .query_map(params![tower_id], |r| {
+                    let key: String = r.get(0)?;
+                    let p = str_to_presence(&r.get::<_, String>(1)?)?;
+                    let run_id: String = r.get(2)?;
+                    let changed: Option<i64> = r.get(3)?;
+                    let grace: Option<i64> = r.get(4)?;
+                    Ok((key, (p, run_id, changed, grace)))
+                })
+                .map_err(internal)?
+                .collect::<Result<HashMap<_, _>, _>>()
+                .map_err(internal)?;
+            Ok(rows)
+        })?;
+    Ok(flights
+        .into_iter()
+        .map(|flight| {
+            let key = format!("{tower_id}/{}@{}", flight.id, flight.terminal);
+            match map.get(&key) {
+                Some((presence, run_id, presence_changed_at, grace_until)) => FlightView {
+                    flight,
+                    presence: Some(*presence),
+                    run_id: Some(run_id.clone()),
+                    presence_changed_at: *presence_changed_at,
+                    grace_until: *grace_until,
+                },
+                None => FlightView {
+                    flight,
+                    presence: None,
+                    run_id: None,
+                    presence_changed_at: None,
+                    grace_until: None,
+                },
+            }
+        })
+        .collect())
+}
+
+fn load_controller_presence_map(
+    conn: &Connection,
+) -> Result<HashMap<(String, String), SessionPresence>, StoreError> {
+    let mut stmt = conn
+        .prepare("SELECT tower_id, key, presence FROM sessions")
+        .map_err(internal)?;
+    stmt.query_map([], |r| {
+        Ok((
+            (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+            str_to_presence(&r.get::<_, String>(2)?)?,
+        ))
+    })
+    .map_err(internal)?
+    .collect::<Result<HashMap<_, _>, _>>()
+    .map_err(internal)
+}
+
+pub fn attach_tower_presence(
+    store: &Store,
+    towers: Vec<Tower>,
+) -> Result<Vec<TowerView>, StoreError> {
+    if towers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let map = store.with_conn(|conn| load_controller_presence_map(conn))?;
+    Ok(towers
+        .into_iter()
+        .map(|tower| {
+            let controller_presence = tower
+                .controller_terminal_key
+                .as_ref()
+                .and_then(|k| map.get(&(tower.id.clone(), k.clone())).copied());
+            TowerView {
+                tower,
+                controller_presence,
+            }
+        })
+        .collect())
+}
+
+pub fn attach_single_tower_presence(store: &Store, tower: Tower) -> Result<TowerView, StoreError> {
+    let mut out = attach_tower_presence(store, vec![tower])?;
+    Ok(out.pop().unwrap())
 }

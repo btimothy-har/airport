@@ -1137,6 +1137,17 @@ export interface components {
             terminal: string;
             title: string;
         };
+        FlightView: components["schemas"]["FlightRecord"] & {
+            /** Format: int64 */
+            grace_until?: number | null;
+            presence?: null | components["schemas"]["SessionPresence"];
+            /** Format: int64 */
+            presence_changed_at?: number | null;
+            run_id?: string | null;
+        };
+        FlightViewListResponse: {
+            flights: components["schemas"]["FlightView"][];
+        };
         FolderClaim: {
             /** Format: int64 */
             claimed_at: number;
@@ -1797,6 +1808,12 @@ export interface components {
         };
         TowerListResponse: {
             towers: components["schemas"]["Tower"][];
+        };
+        TowerView: components["schemas"]["Tower"] & {
+            controller_presence?: null | components["schemas"]["SessionPresence"];
+        };
+        TowerViewListResponse: {
+            towers: components["schemas"]["TowerView"][];
         };
         UpdateControllerStateRequest: {
             start_news?: boolean | null;
@@ -3534,7 +3551,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TowerListResponse"];
+                    "application/json": components["schemas"]["TowerViewListResponse"];
                 };
             };
         };
@@ -3557,7 +3574,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tower"];
+                    "application/json": components["schemas"]["TowerView"];
                 };
             };
             400: {
@@ -3594,7 +3611,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tower"];
+                    "application/json": components["schemas"]["TowerView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             404: {
@@ -3627,7 +3652,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tower"];
+                    "application/json": components["schemas"]["TowerView"];
                 };
             };
             400: {
@@ -4026,7 +4051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FlightListResponse"];
+                    "application/json": components["schemas"]["FlightViewListResponse"];
                 };
             };
             501: {
@@ -4063,7 +4088,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FlightRecord"];
+                    "application/json": components["schemas"]["FlightView"];
                 };
             };
             400: {

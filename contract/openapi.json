@@ -2149,7 +2149,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TowerListResponse"
+                  "$ref": "#/components/schemas/TowerViewListResponse"
                 }
               }
             }
@@ -2177,7 +2177,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Tower"
+                  "$ref": "#/components/schemas/TowerView"
                 }
               }
             }
@@ -2227,7 +2227,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Tower"
+                  "$ref": "#/components/schemas/TowerView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2275,7 +2285,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Tower"
+                  "$ref": "#/components/schemas/TowerView"
                 }
               }
             }
@@ -2816,7 +2826,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FlightListResponse"
+                  "$ref": "#/components/schemas/FlightViewListResponse"
                 }
               }
             }
@@ -2883,7 +2893,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FlightRecord"
+                  "$ref": "#/components/schemas/FlightView"
                 }
               }
             }
@@ -5500,6 +5510,62 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "FlightView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FlightRecord"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "grace_until": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "presence": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SessionPresence"
+                  }
+                ]
+              },
+              "presence_changed_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "run_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "FlightViewListResponse": {
+        "type": "object",
+        "required": [
+          "flights"
+        ],
+        "properties": {
+          "flights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FlightView"
+            }
           }
         }
       },
@@ -8334,6 +8400,42 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Tower"
+            }
+          }
+        }
+      },
+      "TowerView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Tower"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "controller_presence": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SessionPresence"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "TowerViewListResponse": {
+        "type": "object",
+        "required": [
+          "towers"
+        ],
+        "properties": {
+          "towers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerView"
             }
           }
         }
