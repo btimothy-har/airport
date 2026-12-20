@@ -45,11 +45,30 @@ impl EfFixture {
             .dir
             .join("gone-since")
     }
+    fn ensure_dir(&self, id: &str) -> PathBuf {
+        let d = SpacePaths::new(&self.home, id).unwrap().dir;
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
     fn link_token(&self, id: &str) {
-        let dir = SpacePaths::new(&self.home, id).unwrap().dir;
-        fs::create_dir_all(&dir).unwrap();
+        let dir = self.ensure_dir(id);
         #[cfg(unix)]
         std::os::unix::fs::symlink(&self.tok, dir.join("controller.token")).unwrap();
+    }
+    fn run_counting(&self, r: &dyn CommandRunner, resps: &[RawResponse]) -> (Vec<String>, usize) {
+        let http = FakeHttp::new(resps);
+        let mut n = 0usize;
+        let errs = close_earlier_flights_with(
+            &self.home,
+            r,
+            &self.clock,
+            &http.store(&self.home),
+            |_, _, _, _, _| {
+                n += 1;
+                Ok(())
+            },
+        );
+        (errs, n)
     }
 }
 impl Drop for EfFixture {
@@ -105,8 +124,10 @@ impl Transport for FakeHttp {
         _: Option<&str>,
         _: Option<&str>,
     ) -> Result<RawResponse, TransportError> {
-        let path = url.strip_prefix("http://x").unwrap_or(url);
-        self.calls.lock().unwrap().push((m.into(), path.into()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((m.into(), url.strip_prefix("http://x").unwrap_or(url).into()));
         Ok(self.resps.lock().unwrap().remove(0))
     }
 }
@@ -188,200 +209,223 @@ fn mk_flight(id: &str, term: &str) -> FlightRecord {
     }
 }
 
-#[test]
-fn close_earlier_flights_fails_closed_on_unreadable_herdr_or_hc_and_keeps_markers() {
-    let f = EfFixture::new("unreadable", 100_000);
-    let old = mk_tower("sp-old", "/r", "/r", "t-old", 1_000);
-    let succ = mk_tower("sp-new", "/r", "/r", "t-new", 5_000);
-    let towers_j = serde_json::to_string(&serde_json::json!({ "towers": [old, succ] })).unwrap();
-    let fl_old =
-        serde_json::to_string(&serde_json::json!({ "flights": [mk_flight("f1", "tf1")] })).unwrap();
-    let fl_empty = r#"{"flights":[]}"#;
-
-    let marker = f.marker("sp-old");
-    fs::create_dir_all(marker.parent().unwrap()).unwrap();
-    fs::write(&marker, "1000").unwrap();
-
-    // 1. herdr-app ls failure closes nothing and preserves gone-since marker.
-    let r_ls_err = Runner(|_: &str, _: &[&str]| fail("herdr down"));
-    let http1 = FakeHttp::new(&[raw(200, &towers_j), raw(200, &fl_old), raw(200, fl_empty)]);
-    let mut closed = 0usize;
-    let errs1 = close_earlier_flights_with(
-        &f.home,
-        &r_ls_err,
-        &f.clock,
-        &http1.store(&f.home),
-        |_, _, _, _, _| {
-            closed += 1;
-            Ok(())
-        },
-    );
-    assert_eq!(closed, 0);
-    assert!(errs1[0].starts_with("closing earlier flights:"));
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "1000");
-
-    // 2. hc ls failure closes nothing and preserves gone-since marker.
-    let r_hc_err = Runner(|p: &str, a: &[&str]| match (p, a[0]) {
-        ("herdr-app", "ls") => {
-            ok(r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":null,"tabs":[]}]}"#)
-        }
-        _ => fail("hc down"),
-    });
-    let http2 = FakeHttp::new(&[raw(200, &towers_j), raw(200, &fl_old), raw(200, fl_empty)]);
-    let errs2 = close_earlier_flights_with(
-        &f.home,
-        &r_hc_err,
-        &f.clock,
-        &http2.store(&f.home),
-        |_, _, _, _, _| {
-            closed += 1;
-            Ok(())
-        },
-    );
-    assert_eq!(closed, 0);
-    assert!(errs2[0].starts_with("closing earlier flights:"));
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "1000");
+fn j_towers(ts: &[Tower]) -> String {
+    serde_json::to_string(&serde_json::json!({ "towers": ts })).unwrap()
+}
+fn j_flights(fl: &[FlightRecord]) -> String {
+    serde_json::to_string(&serde_json::json!({ "flights": fl })).unwrap()
 }
 
 #[test]
-fn close_earlier_flights_enforces_listed_live_shown_successor_confirm_time_and_errors() {
-    let f = EfFixture::new("guards", 50_000);
-    let old = mk_tower("sp-old", "/r", "/r/sub", "t-old", 1_000);
-    let succ_dead = mk_tower("sp-dead", "/r", "/r/sub", "t-dead", 9_000);
-    let succ_live = mk_tower("sp-live", "/r", "/r", "t-live", 2_000);
-    let towers_j =
-        serde_json::to_string(&serde_json::json!({ "towers": [old, succ_dead, succ_live] }))
-            .unwrap();
-    let fl_old = serde_json::to_string(&serde_json::json!({ "flights": [mk_flight("f1", "tf1"), mk_flight("f2", "tf2"), mk_flight("f3", "tf3")] })).unwrap();
+fn close_earlier_flights_fails_closed_on_unreadable_ls_hc_or_marker_and_enforces_guards() {
+    assert_eq!(GONE_CONFIRM_MS, 30_000);
+    let f = EfFixture::new("guards", 100_000);
+    let old = mk_tower("sp-old", "/r", "/r", "t-old", 1_000);
+    let succ = mk_tower("sp-new", "/r", "/r", "t-new", 5_000);
+    let towers2 = j_towers(&[old.clone(), succ.clone()]);
+    let fl_old = j_flights(&[mk_flight("f1", "tf1")]);
     let fl_empty = r#"{"flights":[]}"#;
+    let base_resps = || [raw(200, &towers2), raw(200, &fl_old), raw(200, fl_empty)];
     let marker = f.marker("sp-old");
-    f.link_token("sp-live");
+    f.ensure_dir("sp-old");
+    fs::write(&marker, "1000").unwrap();
 
-    // 1. Listed workspace or live controller clears gone-since and closes nothing.
-    for (ls_json, hc_json_s) in [
+    // 1a. herdr-app ls fails while hc ls succeeds; and hc ls fails while herdr-app ls succeeds.
+    let r_ls = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            fail("herdr down")
+        } else {
+            ok(r#"{"terminals":[]}"#)
+        }
+    });
+    let (e1, c1) = f.run_counting(&r_ls, &base_resps());
+    assert!(
+        c1 == 0
+            && e1[0].starts_with("closing earlier flights:")
+            && fs::read_to_string(&marker).unwrap() == "1000"
+    );
+
+    let r_hc = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            ok(r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":null,"tabs":[]}]}"#)
+        } else {
+            fail("hc down")
+        }
+    });
+    let (e2, c2) = f.run_counting(&r_hc, &base_resps());
+    assert!(
+        c2 == 0
+            && e2[0].starts_with("closing earlier flights:")
+            && fs::read_to_string(&marker).unwrap() == "1000"
+    );
+
+    // 1b & 1c. Listed workspace, live controller, controller/flight shown in another tab,
+    // unlisted / remote / omitted-machine successor: marker removed and nothing closed.
+    let cases = [
         (
-            r#"{"spaces":[{"id":"sp-old","folder":"/r","machine":null,"tabs":[]},{"id":"sp-live","folder":"/r","machine":null,"tabs":[]}]}"#,
+            r#"{"spaces":[{"id":"sp-old","folder":"/r","machine":null,"tabs":[]},{"id":"sp-new","folder":"/r","machine":null,"tabs":[]}]}"#,
             r#"{"terminals":[]}"#,
         ),
         (
-            r#"{"spaces":[{"id":"sp-live","folder":"/r","machine":null,"tabs":[]}]}"#,
+            r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":null,"tabs":[]}]}"#,
             r#"{"terminals":[{"address":"t-old","state":"live"}]}"#,
         ),
         (
-            r#"{"spaces":[{"id":"sp-live","folder":"/r","machine":null,"tabs":[{"id":"tb","name":"1","terminals":[{"terminal":"tf1","pane":"p1"}]}]}]}"#,
+            r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":null,"tabs":[{"id":"tb","name":"1","terminals":[{"terminal":"t-old","pane":"p1"}]}]}]}"#,
             r#"{"terminals":[]}"#,
         ),
-    ] {
-        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        (
+            r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":null,"tabs":[{"id":"tb","name":"1","terminals":[{"terminal":"tf1","pane":"p1"}]}]}]}"#,
+            r#"{"terminals":[]}"#,
+        ),
+        (r#"{"spaces":[]}"#, r#"{"terminals":[]}"#),
+        (
+            r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":"box2","tabs":[]}]}"#,
+            r#"{"terminals":[]}"#,
+        ),
+        (
+            r#"{"spaces":[{"id":"sp-new","folder":"/r","tabs":[]}]}"#,
+            r#"{"terminals":[]}"#,
+        ),
+    ];
+    for (ls_j, hc_j) in cases {
         fs::write(&marker, "1000").unwrap();
-        let ls_s = ls_json.to_string();
-        let hc_s = hc_json_s.to_string();
-        let r = Runner(move |p: &str, a: &[&str]| {
-            if (p, a[0]) == ("herdr-app", "ls") {
+        let (ls_s, hc_s) = (ls_j.to_string(), hc_j.to_string());
+        let r = Runner(move |p: &str, _: &[&str]| {
+            if p == "herdr-app" {
                 ok(&ls_s)
             } else {
                 ok(&hc_s)
             }
         });
-        let http = FakeHttp::new(&[
-            raw(200, &towers_j),
-            raw(200, &fl_old),
-            raw(200, fl_empty),
-            raw(200, fl_empty),
-        ]);
-        let mut closed = 0usize;
-        assert!(
-            close_earlier_flights_with(
-                &f.home,
-                &r,
-                &f.clock,
-                &http.store(&f.home),
-                |_, _, _, _, _| {
-                    closed += 1;
-                    Ok(())
-                }
-            )
-            .is_empty()
-        );
-        assert_eq!(closed, 0);
-        assert!(!marker.exists());
+        let (errs, c) = f.run_counting(&r, &base_resps());
+        assert!(errs.is_empty() && c == 0 && !marker.exists());
     }
 
-    // 2. First gone sighting writes gone-since; before GONE_CONFIRM_MS closes nothing; at GONE_CONFIRM_MS ranks live successor over newer dead one, calls start_news once, skips concurrent-close error, formats other errors, removes marker when empty.
-    let r_gone = Runner(|p: &str, a: &[&str]| match (p, a[0]) {
-        ("herdr-app", "ls") => ok(
-            r#"{"spaces":[{"id":"sp-dead","folder":"/r","machine":null,"tabs":[]},{"id":"sp-live","folder":"/r","machine":null,"tabs":[]}]}"#,
-        ),
-        _ => ok(r#"{"terminals":[{"address":"t-live","state":"live"}]}"#),
+    // 1d. Alone on folder with a stale gone-since marker: nothing closed, marker removed.
+    fs::write(&marker, "1000").unwrap();
+    let r_empty = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            ok(r#"{"spaces":[]}"#)
+        } else {
+            ok(r#"{"terminals":[]}"#)
+        }
     });
-    let http_first = FakeHttp::new(&[
-        raw(200, &towers_j),
-        raw(200, &fl_old),
-        raw(200, fl_empty),
-        raw(200, fl_empty),
-    ]);
-    let mut seen: Vec<(String, String)> = Vec::new();
-    assert!(
-        close_earlier_flights_with(
-            &f.home,
-            &r_gone,
-            &f.clock,
-            &http_first.store(&f.home),
-            |_, fl, s, _, _| {
-                seen.push((fl.id.clone(), s.into()));
-                Ok(())
-            }
-        )
-        .is_empty()
+    let (errs_alone, c_alone) = f.run_counting(
+        &r_empty,
+        &[
+            raw(200, &j_towers(std::slice::from_ref(&old))),
+            raw(200, &fl_old),
+        ],
     );
-    assert!(seen.is_empty());
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "50000");
+    assert!(errs_alone.is_empty() && c_alone == 0 && !marker.exists());
+
+    // 3. Marker fail-closed rules: non-NotFound read error, non-ASCII-digit overwritten, missing dir not created.
+    let r_gone = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            ok(r#"{"spaces":[{"id":"sp-new","folder":"/r","machine":null,"tabs":[]}]}"#)
+        } else {
+            ok(r#"{"terminals":[]}"#)
+        }
+    });
+    fs::create_dir(&marker).unwrap();
+    let (e_dir, c_dir) = f.run_counting(&r_gone, &base_resps());
+    assert!(c_dir == 0 && e_dir.len() == 1 && e_dir[0].starts_with("alpha: ") && marker.is_dir());
+    fs::remove_dir(&marker).unwrap();
+
+    fs::write(&marker, "+1000").unwrap();
+    let (e_plus, c_plus) = f.run_counting(&r_gone, &base_resps());
+    assert!(c_plus == 0 && e_plus.is_empty() && fs::read_to_string(&marker).unwrap() == "100000");
+
+    let old_dir = marker.parent().unwrap();
+    fs::remove_dir_all(old_dir).unwrap();
+    let (e_nodir, c_nodir) = f.run_counting(&r_gone, &base_resps());
+    assert!(
+        c_nodir == 0
+            && e_nodir.len() == 1
+            && e_nodir[0].starts_with("alpha: ")
+            && !old_dir.exists()
+    );
+}
+
+#[test]
+fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
+    let f = EfFixture::new("rank", 50_000);
+    let old = mk_tower("sp-old", "/r", "/r/sub", "t-old", 1_000);
+    let s_sub = mk_tower("sp-sub", "/r", "/r/sub", "t-sub", 2_000);
+    let s_new = mk_tower("sp-new", "/r", "/r", "t-new", 9_000);
+    let s_live = mk_tower("sp-live", "/r", "/r", "t-live", 1_500);
+    let fl_three = j_flights(&[
+        mk_flight("f1", "tf1"),
+        mk_flight("f2", "tf2"),
+        mk_flight("f3", "tf3"),
+    ]);
+    let fl_one = j_flights(&[mk_flight("f1", "tf1")]);
+    let fl_empty = r#"{"flights":[]}"#;
+    let marker = f.marker("sp-old");
+    f.ensure_dir("sp-old");
+    for id in ["sp-sub", "sp-new", "sp-live"] {
+        f.link_token(id);
+    }
+
+    let t_live = j_towers(&[old.clone(), s_sub.clone(), s_live.clone()]);
+    let r_live = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            ok(
+                r#"{"spaces":[{"id":"sp-sub","folder":"/r","machine":null,"tabs":[]},{"id":"sp-live","folder":"/r","machine":null,"tabs":[]}]}"#,
+            )
+        } else {
+            ok(r#"{"terminals":[{"address":"t-live","state":"live"}]}"#)
+        }
+    });
+    let (e1, c1) = f.run_counting(
+        &r_live,
+        &[
+            raw(200, &t_live),
+            raw(200, &fl_three),
+            raw(200, fl_empty),
+            raw(200, fl_empty),
+        ],
+    );
+    assert!(e1.is_empty() && c1 == 0 && fs::read_to_string(&marker).unwrap() == "50000");
 
     f.clock.0.set(50_000 + GONE_CONFIRM_MS - 1);
-    let http_early = FakeHttp::new(&[
-        raw(200, &towers_j),
-        raw(200, &fl_old),
-        raw(200, fl_empty),
-        raw(200, fl_empty),
-    ]);
-    assert!(
-        close_earlier_flights_with(
-            &f.home,
-            &r_gone,
-            &f.clock,
-            &http_early.store(&f.home),
-            |_, fl, s, _, _| {
-                seen.push((fl.id.clone(), s.into()));
-                Ok(())
-            }
-        )
-        .is_empty()
+    let (e2, c2) = f.run_counting(
+        &r_live,
+        &[
+            raw(200, &t_live),
+            raw(200, &fl_three),
+            raw(200, fl_empty),
+            raw(200, fl_empty),
+        ],
     );
-    assert!(seen.is_empty());
+    assert!(e2.is_empty() && c2 == 0);
 
+    // At 30_000 ms: first flight fails, remaining still run, concurrent-close skipped, start_news once, marker kept if flight remains.
     f.clock.0.set(50_000 + GONE_CONFIRM_MS);
-    let http_go = FakeHttp::new(&[
-        raw(200, &towers_j),
-        raw(200, &fl_old),
+    let mut seen: Vec<(String, String)> = Vec::new();
+    let h3 = FakeHttp::new(&[
+        raw(200, &t_live),
+        raw(200, &fl_three),
         raw(200, fl_empty),
         raw(200, fl_empty),
         raw(200, "{}"),
-        raw(200, fl_empty),
+        raw(200, &fl_one),
     ]);
     let errs = close_earlier_flights_with(
         &f.home,
-        &r_gone,
+        &r_live,
         &f.clock,
-        &http_go.store(&f.home),
+        &h3.store(&f.home),
         |_, fl, s, _, held| {
-            assert!(held.contains("t-live") && held.contains("t-dead"));
+            assert!(held.contains("t-live") && held.contains("t-sub"));
             seen.push((fl.id.clone(), s.into()));
             match fl.id.as_str() {
-                "f1" => Ok(()),
+                "f1" => Err(AirportError::new("hc kill failed")),
                 "f2" => Err(AirportError::new(
                     "flight f2 was started or closed by another command",
                 )),
-                _ => Err(AirportError::new("hc kill failed")),
+                _ => Ok(()),
             }
         },
     );
@@ -393,10 +437,9 @@ fn close_earlier_flights_enforces_listed_live_shown_successor_confirm_time_and_e
             ("f3".into(), "sp-live".into())
         ]
     );
-    assert_eq!(errs, vec!["alpha: flight f3: hc kill failed"]);
+    assert_eq!(errs, vec!["alpha: flight f1: hc kill failed"]);
     assert_eq!(
-        http_go
-            .calls
+        h3.calls
             .lock()
             .unwrap()
             .iter()
@@ -404,46 +447,76 @@ fn close_earlier_flights_enforces_listed_live_shown_successor_confirm_time_and_e
             .count(),
         1
     );
-    assert!(!marker.exists());
+    assert!(marker.exists());
 
-    // 3. Post-close list_flights 404 clears gone-since (gone tower); 500 reports an error and preserves gone-since.
-    fs::write(&marker, "50000").unwrap();
-    let http_404 = FakeHttp::new(&[
-        raw(200, &towers_j),
-        raw(200, &fl_old),
+    // Failing start_news skips that tower's flights.
+    let (e_sn, c_sn) = f.run_counting(
+        &r_live,
+        &[
+            raw(200, &t_live),
+            raw(200, &fl_one),
+            raw(200, fl_empty),
+            raw(200, fl_empty),
+            raw(500, "down"),
+        ],
+    );
+    assert!(c_sn == 0 && e_sn.len() == 1 && e_sn[0].starts_with("alpha: "));
+
+    // Ranking: (a) two dead successors differing only by space_folder -> same space_folder wins (404 clears marker);
+    // (b) two dead successors differing only by controller.since -> newer since wins (500 keeps marker).
+    let r_dead = Runner(|p: &str, _: &[&str]| {
+        if p == "herdr-app" {
+            ok(
+                r#"{"spaces":[{"id":"sp-sub","folder":"/r","machine":null,"tabs":[]},{"id":"sp-new","folder":"/r","machine":null,"tabs":[]},{"id":"sp-live","folder":"/r","machine":null,"tabs":[]}]}"#,
+            )
+        } else {
+            ok(r#"{"terminals":[]}"#)
+        }
+    });
+    let mut chosen = String::new();
+    let h_sf = FakeHttp::new(&[
+        raw(200, &j_towers(&[old.clone(), s_sub, s_new.clone()])),
+        raw(200, &fl_one),
         raw(200, fl_empty),
         raw(200, fl_empty),
         raw(200, "{}"),
-        raw(404, "missing"),
+        raw(404, "gone"),
     ]);
     assert!(
         close_earlier_flights_with(
             &f.home,
-            &r_gone,
+            &r_dead,
             &f.clock,
-            &http_404.store(&f.home),
-            |_, _, _, _, _| Ok(())
+            &h_sf.store(&f.home),
+            |_, _, s, _, _| {
+                chosen = s.into();
+                Ok(())
+            }
         )
         .is_empty()
     );
-    assert!(!marker.exists());
+    assert!(chosen == "sp-sub" && !marker.exists());
 
     fs::write(&marker, "50000").unwrap();
-    let http_500 = FakeHttp::new(&[
-        raw(200, &towers_j),
-        raw(200, &fl_old),
+    let h_tm = FakeHttp::new(&[
+        raw(200, &j_towers(&[old, s_live, s_new])),
+        raw(200, &fl_one),
         raw(200, fl_empty),
         raw(200, fl_empty),
         raw(200, "{}"),
         raw(500, "db busy"),
     ]);
-    let errs_500 = close_earlier_flights_with(
+    let e_tm = close_earlier_flights_with(
         &f.home,
-        &r_gone,
+        &r_dead,
         &f.clock,
-        &http_500.store(&f.home),
-        |_, _, _, _, _| Ok(()),
+        &h_tm.store(&f.home),
+        |_, _, s, _, _| {
+            chosen = s.into();
+            Ok(())
+        },
     );
-    assert!(errs_500.len() == 1 && errs_500[0].starts_with("alpha: "));
-    assert!(marker.exists());
+    assert!(
+        chosen == "sp-new" && e_tm.len() == 1 && e_tm[0].starts_with("alpha: ") && marker.exists()
+    );
 }
