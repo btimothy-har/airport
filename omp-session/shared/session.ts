@@ -58,7 +58,7 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	const controller = role === CONTROLLER_ROLE;
 	const [home, space, terminal] = ["AIRPORT_HOME", "AIRPORT_SPACE", "HC_TERMINAL_ID"].map(value);
 	const self = controller ? controllerName(space) : sessionName(space, value("AIRPORT_FLIGHT"), terminal);
-	const runId = newRunId();
+	const runId = /^run_[0-9a-f]{16}$/.test(value("AIRPORT_RUN_ID")) ? value("AIRPORT_RUN_ID") : newRunId();
 	const store = openSessionStore(env);
 	const needTower = (): Promise<Tower> => store.needTower(space);
 	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */

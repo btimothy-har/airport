@@ -599,28 +599,18 @@ describe("the flight's session", () => {
 		}
 	});
 
-	test("a registerSession 409 'session run has ended' rotates to a fresh run_id instead of entering permanent refusal", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		let postAttempts = 0;
-		const realFetch = globalThis.fetch;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "POST" && url.endsWith(`/towers/${SPACE}/sessions`) && postAttempts++ === 0) {
-				return new Response(JSON.stringify({ code: "conflict", message: "session run has ended" }), {
-					status: 409,
-					headers: { "content-type": "application/json" },
-				});
-			}
-			return realFetch(input, init);
-		}) as typeof fetch;
-		try {
-			await flight.fire("session_start");
-			expect(postAttempts).toBe(2);
-			expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir });
-			expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
-		} finally {
-			globalThis.fetch = realFetch;
-		}
+	test("a real-server registerSession 409 'session run has ended' rotates to a fresh run_id instead of entering permanent refusal", async () => {
+		const endedRun = "run_00000000000000aa";
+		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_RUN_ID: endedRun });
+		await flight.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7", run_id: endedRun });
+		await flight.server!.admin.agents.goodbyeSession(SPACE, SESSION_NAME, { run_id: endedRun });
+
+		await flight.fire("session_start");
+		const row = await sessionRowOf(flight);
+		expect(row).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir });
+		expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
+		expect(row?.run_id).not.toBe(endedRun);
+		expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
 	});
 
 	test("a non-tui flight registers and says goodbye without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
