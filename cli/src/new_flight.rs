@@ -9,19 +9,18 @@ use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
 use crate::places::{folder_place_key, map_place_error, repo_path, server_plain_place_text};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
+use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
 use crate::ticket_format::flight_of_session;
 use crate::tower::controller_command::repo_for;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightListResponse, FlightRecord, PlaceRef, PlaceSettings,
-    ResolvePlaceSettingsResponse, TicketListResponse, Tower, TowerListResponse, WorkingCopyRecord,
+    ResolvePlaceSettingsResponse, TicketListResponse, Tower, TowerListResponse,
 };
-use regex::Regex;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 pub const NEW_USAGE: &str = "new needs JSON on stdin: {id?, title, charter, repo?, effort?}";
 pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
@@ -33,10 +32,6 @@ pub const BIRDS: [&str; 47] = [
     "godwit", "lapwing", "mallard", "nightjar", "skua", "stork", "swallow", "tanager", "toucan",
     "widgeon",
 ];
-
-const FLIGHT_ID_SOURCE: &str = "^[a-z][a-z0-9-]{0,23}$";
-static FLIGHT_ID_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(FLIGHT_ID_SOURCE).expect("valid FLIGHT_ID_RE"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewFlightInput {
@@ -116,30 +111,13 @@ fn random_unit() -> f64 {
     ((u64::from_le_bytes(buf) >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
 }
 
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t'..='\r'
-            | ' '
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
-    )
-}
-
 fn normalize_title(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     cleaned
-        .split(is_js_space)
+        .split(is_js_ws)
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -267,9 +245,7 @@ pub fn create(
             "{who}: title must be one line of 1-80 characters"
         )));
     }
-    if input.charter.trim_matches(is_js_space).is_empty()
-        || input.charter.encode_utf16().count() > 8000
-    {
+    if trim_js(&input.charter).is_empty() || input.charter.encode_utf16().count() > 8000 {
         return Err(AirportError::new(format!(
             "{who}: charter must be 1-8000 characters"
         )));
@@ -452,14 +428,7 @@ pub fn create(
         effort,
         terminal: String::new(),
         launched: 0,
-        copy: WorkingCopyRecord {
-            kind: copy.kind,
-            path: copy.path.to_string_lossy().into_owned(),
-            branch: copy.branch.clone(),
-            base: copy.base.clone(),
-            subfolder: copy.subfolder.clone(),
-            custom: None,
-        },
+        copy: (&copy).into(),
     };
     let launch_ctx = LaunchContext {
         runner,

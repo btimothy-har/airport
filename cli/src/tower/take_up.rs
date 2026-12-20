@@ -32,7 +32,7 @@ pub fn tower_space_folder(tower: &Tower) -> &str {
     tower.space_folder.as_deref().unwrap_or(&tower.place_path)
 }
 
-fn dir_non_empty(dir: &Path) -> bool {
+pub(crate) fn dir_non_empty(dir: &Path) -> bool {
     fs::read_dir(dir)
         .map(|mut it| it.next().is_some())
         .unwrap_or(false)

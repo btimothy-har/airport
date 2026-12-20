@@ -1,5 +1,4 @@
 use crate::AirportError;
-use crate::plan_format::trim_js;
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
@@ -20,13 +19,33 @@ static CF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").expect("v
 
 pub const CONTROLLER_SENDER: &str = "controller";
 pub const MAX_MESSAGE_LENGTH: usize = 2000;
+pub(crate) const FLIGHT_ID_SOURCE: &str = "^[a-z][a-z0-9-]{0,23}$";
 
-static FLIGHT_ID_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,23}$").expect("valid FLIGHT_ID_RE"));
+pub(crate) static FLIGHT_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(FLIGHT_ID_SOURCE).expect("valid FLIGHT_ID_RE"));
 
 static UNFIT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"(?iu)<{GAP}(?:/{GAP})?(?:hc|system-)")).expect("valid UNFIT_TAG_RE")
 });
+
+/// JavaScript `\s` / `String.prototype.trim` whitespace set (includes U+FEFF, excludes U+0085).
+pub(crate) fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
+}
+
+pub(crate) fn trim_js(text: &str) -> &str {
+    text.trim_matches(is_js_ws)
+}
 
 /// Whether a delivery sender is neither `controller` nor a valid flight id (`^[a-z][a-z0-9-]{0,23}$`).
 pub fn unfit_sender(sender: &str) -> bool {
