@@ -8,8 +8,8 @@ import { type Condition, type Effort, FLIGHT_ID, type Flight } from "../store/st
 /** What `flightCharter` reads of a launch to choose its restart line: `continued` (the flight's working copy holds its earlier work) or `remade` (its copy was gone, `was` is where it had been). `worktree` is where omp starts. `flightRole` fills the prompt file from `tower` and `main`. */
 export interface Launch { tower: string; main: string; worktree?: string; restart?: "continued" | "remade"; was?: string }
 
-const IN_REPO = "Flights work in this repository unless a flight names another with repo.";
-const NO_REPO = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and a flight is made with repo, a path inside a repository, and works there.";
+const IN_REPO = "Flights work in this repository's folder the tower is opened at; another repository needs a tower of its own.";
+const NO_REPO = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and it cannot make flights; open a tower in a git repository to fly work there.";
 // What `launchFlight` starts each effort on, as the status text says it.
 const EFFORT_SHOWN: Record<Effort, string> = { lo: "lo (smol role, else thinking low)", med: "med (default role)", hi: "hi (slow role, else thinking high)" };
 

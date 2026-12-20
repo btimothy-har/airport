@@ -7691,6 +7691,12 @@
           "key": {
             "type": "string"
           },
+          "omp_session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "run_id": {
             "type": [
               "string",
@@ -7699,6 +7705,12 @@
           },
           "terminal": {
             "type": "string"
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

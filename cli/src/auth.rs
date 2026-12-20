@@ -208,8 +208,9 @@ pub(crate) fn user_shell(env: &dyn Env) -> String {
         .unwrap_or_else(|| "/bin/zsh".to_string())
 }
 
-/// Mirrors `airportHome` in `core/store/store.ts`: untrimmed non-empty checks for
-/// `AIRPORT_HOME`, `XDG_STATE_HOME`, and `HOME`, falling back to the user's home directory.
+/// Resolves the airport state folder from untrimmed non-empty `AIRPORT_HOME`,
+/// `XDG_STATE_HOME` (`<xdg>/airport`), or `HOME` (else the passwd entry)
+/// (`<home>/.local/state/airport`).
 pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
     if let Some(p) = env.get("AIRPORT_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p));
