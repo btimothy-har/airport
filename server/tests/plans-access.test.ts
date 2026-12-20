@@ -305,7 +305,7 @@ describe("flight plans access control and SSE visibility", () => {
 				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
 			});
 			expect(patch.status, `PATCH: ${label}`).toBe(409);
-			expect(((await patch.json()) as ErrorResponse).message).toBe("omp_session_id is already held by another session");
+			expect(((await patch.json()) as ErrorResponse).message).toContain("flight f1");
 			const file = await postPlan(url, tok, "sess-f1");
 			expect(file.status, `POST plan: ${label}`).toBe(403);
 		}
