@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::copies::mkdir_0700;
-use crate::extras::{agent_folder, lay_extras, try_lock_at};
+use crate::extras::{agent_folder, lay_extras, replace as staged_replace, try_lock_at};
 use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV};
 use crate::keys::set_up_keys;
 use crate::launch::FLIGHT_TEMPLATE;
@@ -28,7 +28,7 @@ use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
 use crate::{AirportError, Clock, Env, auth, herdr};
 use support::{
-    copy_file, copy_tree, default_server_home, io_err, is_inside, link_into_bin, quote_shell,
+    copy_file, copy_tree, default_server_home, io_err_at, is_inside, link_into_bin, quote_shell,
     server_home, stage_executable, sweep_stray_files,
 };
 
@@ -102,7 +102,8 @@ pub fn install(
     }
     let state = resolve_path(cwd, &auth::airport_home(env)?);
     let lock = herdr_home.join("airport-install.lock");
-    let guard = try_lock_at(&lock, INSTALL_LOCK_STALE, clock.now_system()).map_err(io_err)?;
+    let guard = try_lock_at(&lock, INSTALL_LOCK_STALE, clock.now_system())
+        .map_err(|e| io_err_at("mkdir", &lock, e))?;
     let Some(_guard) = guard else {
         return Err(AirportError::new(format!(
             "airport install: another install is running for {} ({}): run it again when that one ends, or remove {} if none is running",
@@ -141,10 +142,11 @@ fn laydown(
         )));
     }
 
-    let real_herdr_home = fs::canonicalize(herdr_home).map_err(io_err)?;
+    let real_herdr_home =
+        fs::canonicalize(herdr_home).map_err(|e| io_err_at("realpath", herdr_home, e))?;
     let marker = state.join("herdr-home");
     if marker.exists() {
-        let other = fs::read_to_string(&marker).map_err(io_err)?;
+        let other = fs::read_to_string(&marker).map_err(|e| io_err_at("open", &marker, e))?;
         let other = other.trim();
         if other != real_herdr_home.to_string_lossy() {
             return Err(AirportError::new(format!(
@@ -155,17 +157,7 @@ fn laydown(
         }
     }
 
-    let program = herdr_home.join("airport");
-    fs::create_dir_all(&program).map_err(io_err)?;
-    mkdir_0700(state).map_err(io_err)?;
-    let real_program = fs::canonicalize(&program).map_err(io_err)?;
-    if is_inside(&real_program, state) {
-        return Err(AirportError::new(format!(
-            "airport install: AIRPORT_HOME is inside {}: its files would be deleted",
-            program.display()
-        )));
-    }
-
+    // Refuse missing/invalid --server before creating <home>/airport or the state folder.
     let Some(server_src) = &tools.server else {
         return Err(AirportError::new(
             "airport install: a server binary is needed: pass --server <path>",
@@ -177,7 +169,19 @@ fn laydown(
             server_src.display()
         )));
     }
-    let resolved_server_home = resolve_path(cwd, &server_home(env, tools.user_home.as_deref())?);
+    let resolved_server_home = server_home(env, tools.user_home.as_deref(), cwd)?;
+
+    let program = herdr_home.join("airport");
+    let real_program =
+        fs::canonicalize(&program).unwrap_or_else(|_| real_herdr_home.join("airport"));
+    if is_inside(&real_program, state) {
+        return Err(AirportError::new(format!(
+            "airport install: AIRPORT_HOME is inside {}: its files would be deleted",
+            program.display()
+        )));
+    }
+    fs::create_dir_all(&program).map_err(|e| io_err_at("mkdir", &program, e))?;
+    mkdir_0700(state).map_err(|e| io_err_at("mkdir", state, e))?;
 
     {
         let mut f = OpenOptions::new()
@@ -186,15 +190,16 @@ fn laydown(
             .truncate(true)
             .mode(0o600)
             .open(&marker)
-            .map_err(io_err)?;
-        writeln!(f, "{}", real_herdr_home.display()).map_err(io_err)?;
+            .map_err(|e| io_err_at("open", &marker, e))?;
+        writeln!(f, "{}", real_herdr_home.display()).map_err(|e| io_err_at("write", &marker, e))?;
     }
 
     // Gone before the first file changes: a stop from here on leaves no version.
-    match fs::remove_file(program.join("version")) {
+    let version_path = program.join("version");
+    match fs::remove_file(&version_path) {
         Ok(()) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => return Err(io_err(err)),
+        Err(err) => return Err(io_err_at("unlink", &version_path, err)),
     }
 
     let mut written = Vec::new();
@@ -231,21 +236,19 @@ fn laydown(
         let to_dir = program.join(Path::new(template).parent().unwrap_or(Path::new("")));
         copy_file(&source.join(template), &to_dir, &mut written)?;
     }
-    fs::set_permissions(
-        program.join("program/tower/controller.sh"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .map_err(io_err)?;
+    let controller_sh = program.join("program/tower/controller.sh");
+    fs::set_permissions(&controller_sh, fs::Permissions::from_mode(0o755))
+        .map_err(|e| io_err_at("chmod", &controller_sh, e))?;
 
     let server_binary = program.join("bin").join("airport-server");
     let server_version = program.join("server-version");
     stage_executable(server_src, &server_binary)?;
     written.push(server_binary);
-    fs::write(
+    staged_replace(
         &server_version,
-        format!("{} {}\n", tools.build.version, tools.build.commit),
+        format!("{} {}\n", tools.build.version, tools.build.commit).as_bytes(),
     )
-    .map_err(io_err)?;
+    .map_err(|e| io_err_at("write", &server_version, e))?;
     written.push(server_version);
 
     let start = format!(
@@ -283,7 +286,7 @@ fn laydown(
         "{SERVER_URL_FILE_ENV}={}",
         quote_shell(&server_url_file.to_string_lossy())
     ));
-    let default_srv = resolve_path(cwd, &default_server_home(env, tools.user_home.as_deref())?);
+    let default_srv = default_server_home(env, tools.user_home.as_deref(), cwd)?;
     if resolved_server_home != default_srv {
         variables.push(format!(
             "{SERVER_HOME_ENV}={}",
@@ -296,8 +299,22 @@ fn laydown(
         variables.join(" "),
         quote_shell(&dirs.join(":"))
     );
-    fs::write(&wrapper, wrapper_text).map_err(io_err)?;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).map_err(io_err)?;
+    let mut staged_os = wrapper.as_os_str().to_os_string();
+    staged_os.push(format!(".new-{}", std::process::id()));
+    let staged_wrapper = PathBuf::from(staged_os);
+    let wrap_res = fs::write(&staged_wrapper, wrapper_text)
+        .map_err(|e| io_err_at("write", &staged_wrapper, e))
+        .and_then(|()| {
+            fs::set_permissions(&staged_wrapper, fs::Permissions::from_mode(0o755))
+                .map_err(|e| io_err_at("chmod", &staged_wrapper, e))
+        })
+        .and_then(|()| {
+            fs::rename(&staged_wrapper, &wrapper).map_err(|e| io_err_at("rename", &wrapper, e))
+        });
+    if wrap_res.is_err() {
+        let _ = fs::remove_file(&staged_wrapper);
+    }
+    wrap_res?;
     written.push(wrapper.clone());
 
     let mut notes = Vec::new();
@@ -327,13 +344,12 @@ fn laydown(
     }
 
     // Last: an install that stops short leaves no version.
-    let version = program.join("version");
-    fs::write(
-        &version,
-        format!("{} {}\n", tools.build.version, tools.build.commit),
+    staged_replace(
+        &version_path,
+        format!("{} {}\n", tools.build.version, tools.build.commit).as_bytes(),
     )
-    .map_err(io_err)?;
-    written.push(version);
+    .map_err(|e| io_err_at("write", &version_path, e))?;
+    written.push(version_path);
 
     Ok(InstallResult {
         written,

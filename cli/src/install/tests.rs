@@ -492,3 +492,82 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         assert_eq!(lock.exists(), !taken, "minutes={minutes}");
     }
 }
+
+#[test]
+fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let sb = Sandbox::new("herdr");
+    let program = sb.home.join("airport");
+    let herdr = FakeHerdr::new(&sb.home);
+
+    // Relative AIRPORT_HOME is written to the wrapper as an absolute path.
+    let rel_env = env_of(&[
+        ("AIRPORT_HOME", "rel-state"),
+        ("HOME", sb.user_home.to_str().unwrap()),
+    ]);
+    sb.run_default(&herdr, &rel_env).unwrap();
+    let wrap = fs::read_to_string(program.join("airport")).unwrap();
+    assert!(wrap.contains(&format!(
+        "AIRPORT_HOME='{}'",
+        sb.root.join("rel-state").display()
+    )));
+
+    // Replacing bin/airport-server changes inode and an open handle on the old file still reads old bytes.
+    let srv_dst = program.join("bin/airport-server");
+    let old_ino = fs::metadata(&srv_dst).unwrap().ino();
+    let mut open_old = fs::File::open(&srv_dst).unwrap();
+    fs::write(&sb.server_bin, "#!/bin/sh\necho server-new\n").unwrap();
+    sb.run_default(&herdr, &rel_env).unwrap();
+    assert_ne!(fs::metadata(&srv_dst).unwrap().ino(), old_ino);
+    let mut old_bytes = String::new();
+    open_old.read_to_string(&mut old_bytes).unwrap();
+    assert_eq!(old_bytes, "#!/bin/sh\necho server\n");
+
+    // Wrapper symlink to outside file and symlinked dir inside <home>/airport never touch outside files.
+    let outside_file = sb.root.join("outside.txt");
+    fs::write(&outside_file, "keep-me").unwrap();
+    fs::remove_file(program.join("airport")).unwrap();
+    std::os::unix::fs::symlink(&outside_file, program.join("airport")).unwrap();
+    let outside_dir = sb.root.join("outside-dir");
+    fs::create_dir_all(&outside_dir).unwrap();
+    fs::write(outside_dir.join("keep.txt"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside_dir, program.join("linked-dir")).unwrap();
+    sb.run_default(&herdr, &rel_env).unwrap();
+    assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep-me");
+    assert_eq!(
+        fs::read_to_string(outside_dir.join("keep.txt")).unwrap(),
+        "keep"
+    );
+    assert!(
+        !fs::symlink_metadata(program.join("airport"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    // AIRPORT_HOME equal to <home>/airport and via '..' are refused without deleting version.
+    for bad in [program.clone(), program.join("../airport/program")] {
+        let bad_env = env_of(&[
+            ("AIRPORT_HOME", bad.to_str().unwrap()),
+            ("HOME", sb.user_home.to_str().unwrap()),
+        ]);
+        assert!(
+            sb.run_default(&herdr, &bad_env)
+                .unwrap_err()
+                .message
+                .contains("AIRPORT_HOME is inside")
+        );
+        assert!(program.join("version").exists());
+    }
+
+    // Unreadable source file (copy failure) over an earlier install removes version and names the path.
+    let src_file = sb.source.join("client/index.ts");
+    fs::set_permissions(&src_file, fs::Permissions::from_mode(0o000)).unwrap();
+    let err = sb.run_default(&herdr, &rel_env).unwrap_err();
+    fs::set_permissions(&src_file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        err.message.contains("copyfile") && err.message.contains(&src_file.display().to_string())
+    );
+    assert!(!program.join("version").exists());
+}
