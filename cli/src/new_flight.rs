@@ -8,9 +8,7 @@ use crate::flight_state::{flight_session_prefix, tower_session_prefix};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
-use crate::places::{
-    folder_place_key, repo_path, resolve_place, server_plain_place_text,
-};
+use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_place_text};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
 use crate::ticket_format::flight_of_session;
