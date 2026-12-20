@@ -14,6 +14,8 @@ pub mod types;
 #[cfg(test)]
 mod controller_command_tests;
 #[cfg(test)]
+mod earlier_flights_guards_tests;
+#[cfg(test)]
 mod earlier_flights_tests;
 #[cfg(test)]
 mod folder_claim_tests;

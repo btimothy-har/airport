@@ -12,14 +12,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-struct EfFixture {
-    root: PathBuf,
-    home: PathBuf,
-    tok: PathBuf,
-    clock: FixedClock,
+pub(super) struct EfFixture {
+    pub(super) root: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) tok: PathBuf,
+    pub(super) clock: FixedClock,
 }
 impl EfFixture {
-    fn new(tag: &str, now_ms: i64) -> Self {
+    pub(super) fn new(tag: &str, now_ms: i64) -> Self {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -38,18 +38,18 @@ impl EfFixture {
             clock: FixedClock(Cell::new(now_ms)),
         }
     }
-    fn marker(&self, id: &str) -> PathBuf {
+    pub(super) fn marker(&self, id: &str) -> PathBuf {
         SpacePaths::new(&self.home, id)
             .unwrap()
             .dir
             .join("gone-since")
     }
-    fn ensure_dir(&self, id: &str) -> PathBuf {
+    pub(super) fn ensure_dir(&self, id: &str) -> PathBuf {
         let d = SpacePaths::new(&self.home, id).unwrap().dir;
         fs::create_dir_all(&d).unwrap();
         d
     }
-    fn link_token(&self, id: &str) {
+    pub(super) fn link_token(&self, id: &str) {
         let dir = self.ensure_dir(id);
         #[cfg(unix)]
         std::os::unix::fs::symlink(&self.tok, dir.join("controller.token")).unwrap();
@@ -76,7 +76,7 @@ impl Drop for EfFixture {
     }
 }
 
-struct FixedClock(Cell<i64>);
+pub(super) struct FixedClock(Cell<i64>);
 impl Clock for FixedClock {
     fn now(&self) -> Instant {
         Instant::now()
@@ -94,14 +94,14 @@ impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Runn
     }
 }
 
-fn raw(status: u16, body: &str) -> RawResponse {
+pub(super) fn raw(status: u16, body: &str) -> RawResponse {
     RawResponse {
         status,
         reason: String::new(),
         body: body.into(),
     }
 }
-fn ok(s: &str) -> CommandOutput {
+pub(super) fn ok(s: &str) -> CommandOutput {
     CommandOutput {
         code: 0,
         stdout: s.into(),
@@ -116,7 +116,13 @@ fn fail(s: &str) -> CommandOutput {
     }
 }
 
-fn mk_tower(id: &str, folder: &str, space_folder: &str, term: &str, since: i64) -> Tower {
+pub(super) fn mk_tower(
+    id: &str,
+    folder: &str,
+    space_folder: &str,
+    term: &str,
+    since: i64,
+) -> Tower {
     Tower {
         id: id.into(),
         place_key: folder.into(),
@@ -139,7 +145,7 @@ fn mk_tower(id: &str, folder: &str, space_folder: &str, term: &str, since: i64) 
     }
 }
 
-fn mk_flight(id: &str, term: &str) -> FlightRecord {
+pub(super) fn mk_flight(id: &str, term: &str) -> FlightRecord {
     FlightRecord {
         id: id.into(),
         title: "T".into(),
@@ -164,10 +170,10 @@ fn mk_flight(id: &str, term: &str) -> FlightRecord {
     }
 }
 
-fn j_towers(ts: &[Tower]) -> String {
+pub(super) fn j_towers(ts: &[Tower]) -> String {
     serde_json::to_string(&serde_json::json!({ "towers": ts })).unwrap()
 }
-fn j_flights(fl: &[FlightRecord]) -> String {
+pub(super) fn j_flights(fl: &[FlightRecord]) -> String {
     serde_json::to_string(&serde_json::json!({ "flights": fl })).unwrap()
 }
 
