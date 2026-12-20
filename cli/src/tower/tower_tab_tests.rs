@@ -18,17 +18,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-struct TabFixture {
-    root: PathBuf,
-    install: PathBuf,
-    home: PathBuf,
-    folder: String,
-    tok: PathBuf,
-    p: SpacePaths,
-    clock: FixedClock,
+pub(super) struct TabFixture {
+    pub(super) root: PathBuf,
+    pub(super) install: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) folder: String,
+    pub(super) tok: PathBuf,
+    pub(super) p: SpacePaths,
+    pub(super) clock: FixedClock,
 }
 impl TabFixture {
-    fn new(tag: &str, now_ms: i64) -> Self {
+    pub(super) fn new(tag: &str, now_ms: i64) -> Self {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -57,7 +57,7 @@ impl TabFixture {
             clock: FixedClock(Cell::new(now_ms)),
         }
     }
-    fn ctx<'a>(&'a self, runner: &'a dyn CommandRunner) -> TowerTabContext<'a> {
+    pub(super) fn ctx<'a>(&'a self, runner: &'a dyn CommandRunner) -> TowerTabContext<'a> {
         TowerTabContext {
             install: &self.install,
             home: &self.home,
@@ -66,19 +66,19 @@ impl TabFixture {
             clock: &self.clock,
         }
     }
-    fn mint_json(&self, id: &str) -> String {
+    pub(super) fn mint_json(&self, id: &str) -> String {
         format!(
             r#"{{"token_id":"{id}","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
             self.tok.display()
         )
     }
-    fn claim_json(&self, tower: &str, tok: &str) -> String {
+    pub(super) fn claim_json(&self, tower: &str, tok: &str) -> String {
         format!(
             r#"{{"place_key":"{}","tower_id":"{tower}","token_id":"{tok}","claimed_at":1000}}"#,
             self.folder
         )
     }
-    fn claims_json(&self, tower: &str, tok: &str) -> String {
+    pub(super) fn claims_json(&self, tower: &str, tok: &str) -> String {
         format!(r#"{{"claims":[{}]}}"#, self.claim_json(tower, tok))
     }
     fn conflict_json(&self, tower: &str) -> String {
@@ -87,7 +87,7 @@ impl TabFixture {
             self.folder
         )
     }
-    fn symlink_token(&self) -> PathBuf {
+    pub(super) fn symlink_token(&self) -> PathBuf {
         let link = self.p.dir.join("controller.token");
         fs::create_dir_all(&self.p.dir).unwrap();
         let _ = fs::remove_file(&link);
@@ -102,7 +102,7 @@ impl Drop for TabFixture {
     }
 }
 
-struct FixedClock(Cell<i64>);
+pub(super) struct FixedClock(pub(super) Cell<i64>);
 impl Clock for FixedClock {
     fn now(&self) -> Instant {
         Instant::now()
@@ -113,8 +113,8 @@ impl Clock for FixedClock {
     }
 }
 
-struct ScriptedRunner<F> {
-    handler: F,
+pub(super) struct ScriptedRunner<F> {
+    pub(super) handler: F,
 }
 impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for ScriptedRunner<F> {
     fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
@@ -122,14 +122,14 @@ impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Scri
     }
 }
 
-fn raw(status: u16, body: &str) -> RawResponse {
+pub(super) fn raw(status: u16, body: &str) -> RawResponse {
     RawResponse {
         status,
         reason: String::new(),
         body: body.into(),
     }
 }
-fn fail(s: &str) -> CommandOutput {
+pub(super) fn fail(s: &str) -> CommandOutput {
     CommandOutput {
         code: 1,
         stdout: String::new(),
@@ -137,7 +137,7 @@ fn fail(s: &str) -> CommandOutput {
     }
 }
 
-fn mk_tower(id: &str, folder: &str) -> Tower {
+pub(super) fn mk_tower(id: &str, folder: &str) -> Tower {
     Tower {
         id: id.into(),
         place_key: folder.into(),

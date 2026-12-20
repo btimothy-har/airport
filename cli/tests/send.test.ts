@@ -278,4 +278,13 @@ describeCli("airport send", target => {
 			"flight owl-1 did not take the message within 5 s: it was withdrawn and will not arrive; try again shortly, or bring it to the user\n",
 		);
 	}, 30_000);
+
+	test("refuses send in a workspace with no tower yet", async () => {
+		const f = await createCliFixture({ server: true });
+		const sp = f.world.space("sp1", f.repo);
+		const t = sp.tabs[0].terminals[0];
+		const res = await f.run(target, ["send", "kestrel-10", "hi"], { env: { AIRPORT_ROLE: "controller", HC_TERMINAL_ID: t } });
+		expect(res.code).toBe(1);
+		expect(res.stderr).toBe("this workspace has no tower yet\n");
+	}, 20_000);
 });
