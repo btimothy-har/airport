@@ -222,6 +222,9 @@ pub(crate) mod test_env {
 }
 
 #[cfg(test)]
+mod guards_dispatch_tests;
+
+#[cfg(test)]
 mod flightplan_stop_tests;
 
 #[cfg(test)]
