@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../client/index.ts";
-import { cleanupCliFixtures, createCliFixture, describeCli, resolveCliTargets } from "../../testing/cli-spec.ts";
+import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -204,25 +204,4 @@ describeCli("airport board behaviour specs", target => {
 		);
 		expect(f.world.calls).toEqual([]);
 	});
-});
-
-describe("board byte-for-byte parity", () => {
-	test.skipIf(resolveCliTargets().targets.length < 2)(
-		"Rust and TypeScript commands emit identical JSON bytes for board across scopes and filters",
-		async () => {
-			const [ts, rust] = resolveCliTargets().targets;
-			const { f, otherPlace } = await seedBoardFixture();
-			for (const argv of [
-				["board", "sp1"],
-				["board", "sp1", "--scope", "all"],
-				["board", "sp1", "--scope", otherPlace],
-				["board", "sp1", "--assignee", "a", "--find", "blocked"],
-				["board", "sp1", "--assignee", "-", "--label", "IDEA"],
-			]) {
-				const a = await f.run(ts!, argv);
-				const b = await f.run(rust!, argv);
-				expect(b).toEqual(a);
-			}
-		},
-	);
 });

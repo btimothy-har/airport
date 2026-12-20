@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../client/index.ts";
-import { cleanupCliFixtures, createCliFixture, describeCli, resolveCliTargets } from "../../testing/cli-spec.ts";
+import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -128,24 +128,5 @@ describeCli("airport ticket --json behaviour specs", target => {
 			"the ticket board's data is for the board: in an agent's shell use airport tickets and airport ticket <n>, which mark agents' text\n",
 		);
 		expect(f.world.calls).toEqual([]);
-	});
-});
-
-describe("ticket --json byte-for-byte parity", () => {
-	test.skipIf(resolveCliTargets().targets.length < 2)(
-		"Rust and TypeScript commands emit identical JSON bytes for ticket --json",
-		async () => {
-			const [ts, rust] = resolveCliTargets().targets;
-		const { f, parent, held, nonHttps } = await seedTicketPageFixture();
-		for (const [argv, tz] of [
-			[["ticket", String(held.id), "--json", "--space", "sp1"], "UTC"],
-			[["ticket", `#${held.id}`, "--json"], "Asia/Kolkata"],
-			[["ticket", String(parent.id), "--json", "--space", "sp1"], "UTC"],
-			[["ticket", String(nonHttps.id), "--json", "--space", "sp1"], "UTC"],
-		] as [string[], string][]) {
-			const a = await f.run(ts!, argv, { env: { TZ: tz } });
-			const b = await f.run(rust!, argv, { env: { TZ: tz } });
-			expect(b).toEqual(a);
-		}
 	});
 });

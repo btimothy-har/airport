@@ -3,17 +3,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 const ROOT = import.meta.dir;
-// `core/` imports neither; `program/` and `omp-session/` each import `core/` and never one another; `client/` imports none of them or `server/`.
+// `core/` imports neither; `omp-session/` imports `core/`; `client/` imports none of them or `server/`.
 const FORBIDDEN: Record<string, string[]> = {
-	core: ["program", "omp-session"],
-	program: ["omp-session"],
-	"omp-session": ["program"],
-	client: ["core", "program", "omp-session", "server"],
+	core: ["omp-session"],
+	"omp-session": ["server"],
+	client: ["core", "omp-session", "server"],
 };
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']*)["']/g;
 
 describe("import boundaries", () => {
-	test("non-test sources of core, program, omp-session and client never import a folder they must not", () => {
+	test("non-test sources of core, omp-session and client never import a folder they must not", () => {
 		const crossings: string[] = [];
 		for (const [folder, forbidden] of Object.entries(FORBIDDEN)) {
 			for (const entry of fs.readdirSync(path.join(ROOT, folder), { recursive: true, withFileTypes: true })) {
@@ -32,7 +31,7 @@ describe("import boundaries", () => {
 
 	test("every test sits in its area's tests folder, mirroring a folder of that area", () => {
 		const orphans: string[] = [];
-		for (const area of ["core", "program", "omp-session", "herdr-views", "prompts", "extras", "server", "client", "cli"]) {
+		for (const area of ["core", "omp-session", "herdr-views", "prompts", "extras", "server", "client", "cli"]) {
 			const tests = path.join(ROOT, area, "tests");
 			for (const entry of fs.readdirSync(tests, { recursive: true, withFileTypes: true })) {
 				if (!entry.isFile() || !entry.name.endsWith(".test.ts")) continue;

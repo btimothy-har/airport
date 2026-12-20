@@ -18,7 +18,6 @@ afterEach(async () => {
 });
 
 function withRustInstall(target: CliTarget): CliTarget {
-	if (target.name !== "rust") return target;
 	const install = mkTemp("install");
 	fs.mkdirSync(path.join(install, "prompts/templates"), { recursive: true });
 	fs.writeFileSync(path.join(install, "prompts/templates/CONTROLLER_TEMPLATE.md"), "controller of {{label}}\n{{scope}}\n");
