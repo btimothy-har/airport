@@ -60,7 +60,7 @@ fn app_space(folder: &Path, terminals: &[&str]) -> AppSpace {
     AppSpace {
         id: "sp1".into(),
         folder: folder.display().to_string(),
-        machine: None,
+        machine: Some(None),
         tabs: vec![AppTab {
             id: "tb1".into(),
             name: "1".into(),

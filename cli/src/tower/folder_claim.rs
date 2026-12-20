@@ -128,7 +128,7 @@ pub fn is_claim_stale(
     }
     let Some(space) = spaces
         .iter()
-        .find(|candidate| candidate.machine.is_none() && candidate.id == claim.tower_id)
+        .find(|candidate| candidate.is_local_machine() && candidate.id == claim.tower_id)
     else {
         return true;
     };

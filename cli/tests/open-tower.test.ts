@@ -31,7 +31,7 @@ function withTempInstall(target: CliTarget): CliTarget {
 }
 
 describeCli("airport open tower CLI specs", target => {
-	test("refuses missing workspace and remote machine with zero side effects", async () => {
+	test("refuses missing workspace, remote machine, and unreadable git repo with zero side effects", async () => {
 		const f = await createCliFixture({ server: true });
 		const runTarget = withTempInstall(target);
 		f.world.space("sp1", f.repo);
@@ -40,7 +40,9 @@ describeCli("airport open tower CLI specs", target => {
 			stdout: "",
 			stderr: "open tower needs a workspace\n",
 		});
+		expect(f.world.calls).toEqual([["herdr-app", "ls"]]);
 
+		const beforeRemote = f.world.calls.length;
 		const remote = f.world.space("sp-remote", f.repo, f.repo, "m1");
 		f.world.shown = { space: "sp-remote", tab: remote.tabs[0].id };
 		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
@@ -48,6 +50,20 @@ describeCli("airport open tower CLI specs", target => {
 			stdout: "",
 			stderr: "a workspace on another machine gets no tower\n",
 		});
+		expect(f.world.calls.slice(beforeRemote)).toEqual([["herdr-app", "ls"]]);
+
+		const broken = path.join(path.dirname(f.repo), "broken-git");
+		fs.mkdirSync(broken, { recursive: true });
+		fs.writeFileSync(path.join(broken, ".git"), "gitdir: /nonexistent-airport-gitdir\n");
+		const brokenReal = fs.realpathSync.native(broken);
+		const spBroken = f.world.space("sp-broken", brokenReal);
+		f.world.shown = { space: "sp-broken", tab: spBroken.tabs[0].id };
+		const gitErr = await f.run(runTarget, ["open", "tower"]);
+		expect(gitErr.code).toBe(1);
+		expect(gitErr.stdout).toBe("");
+		expect(gitErr.stderr.startsWith(`git cannot read ${brokenReal}: fatal: `)).toBe(true);
+		expect(gitErr.stderr.endsWith("\n")).toBe(true);
+		expect(f.world.did("tab.new")).toEqual([]);
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		expect(await admin.agents.listTowers()).toEqual([]);
 	});
@@ -71,7 +87,6 @@ describeCli("airport open tower CLI specs", target => {
 			{ space: "sp1", name: "omp", folder: plainReal, argv: ["omp"], focus: true },
 		]);
 
-		// Repeat makes no second tab.
 		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
 			code: 0,
 			stdout: expectedOut,
@@ -103,7 +118,6 @@ describeCli("airport open tower CLI specs", target => {
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 
-		// Repeat runs no second tab.new and keeps the same tab focused.
 		const tabNewCount = f.world.did("tab.new").length;
 		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
 			code: 0,
@@ -112,7 +126,6 @@ describeCli("airport open tower CLI specs", target => {
 		});
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
 
-		// A second workspace on the same folder is refused with the held-folder message naming sp1.
 		const sp2 = f.world.space("sp2", f.repo);
 		f.world.shown = { space: "sp2", tab: sp2.tabs[0].id };
 		const held = await f.run(runTarget, ["open", "tower"]);
@@ -121,6 +134,8 @@ describeCli("airport open tower CLI specs", target => {
 		expect(held.stderr).toBe(
 			`this folder's tower is already open in workspace sp1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${f.placeKey}\` in a plain terminal)\n`,
 		);
+		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
+		expect(fs.existsSync(path.join(path.dirname(f.repo), "state", "spaces", "sp2", "controller.token"))).toBe(false);
 		expect(sp2.tabs.some(t => t.name === "tower")).toBe(false);
 	});
 });
