@@ -4,6 +4,7 @@
 
 use crate::AirportError;
 use crate::auth::is_local_space_id;
+use crate::copies::real;
 use crate::guards::CONTROLLER_ROLE;
 use crate::herdr::hc_json;
 use crate::http::ADMIN_TOKEN_FILE_ENV;
@@ -163,11 +164,6 @@ pub fn shell_line(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// Resolves symlinks when the path exists, returning `target` unchanged otherwise.
-pub fn real_path(target: &Path) -> PathBuf {
-    fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf())
-}
-
 fn path_label(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -197,8 +193,8 @@ fn is_missing_dir_error(err: &io::Error) -> bool {
     )
 }
 
-/// The place `cwd` is in (server mode, never reading the legacy places file): the git repository
-/// named by its main checkout, else the folder itself labelled `~` when it is `user_home`.
+/// The place `cwd` is in: the git repository named by its main checkout, else the folder itself
+/// labelled `~` when it is `user_home`.
 /// Returns `Ok(None)` when `cwd` is missing, not a directory, or a bare repository.
 pub fn repo_for(
     cwd: &Path,
@@ -339,8 +335,8 @@ pub fn controller_folder(
             repo: Some(repo),
         });
     }
-    let folder = real_path(Path::new(&start));
-    let label = if folder == real_path(user_home) {
+    let folder = real(Path::new(&start));
+    let label = if folder == real(user_home) {
         "~".to_string()
     } else {
         path_label(&folder)
