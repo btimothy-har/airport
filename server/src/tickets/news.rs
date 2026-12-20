@@ -14,7 +14,7 @@ pub(crate) fn newest_update_id(conn: &Connection) -> Result<i64, StoreError> {
 
 /// Returns unread ticket updates for `tower_id`'s controller in `tower_place`.
 ///
-/// Away-repo flights are unsupported in server mode, so news is scoped strictly to `tower_place`.
+/// Away-repo flights are unsupported, so news is scoped strictly to `tower_place`.
 /// Filters directly on `ticket_updates.kind`: pilot `filed` updates in `tower_place` surface for every
 /// tower sharing that place; `block`, `done`, and `release` surface for `tower_id`'s own pilots;
 /// `release_workspace_gone` surfaces for `controller:<tower_id>`; and `release_session_end` surfaces

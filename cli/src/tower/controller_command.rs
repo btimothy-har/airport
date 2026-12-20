@@ -30,11 +30,10 @@ static NOT_A_GIT_REPO: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid NOT_A_GIT_REPO")
 });
 
-/// Where one workspace keeps its local role, session, and tower files under `<home>/spaces/<id>`.
+/// Where one workspace keeps its role file, controller sessions and markers under `<home>/spaces/<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpacePaths {
     pub dir: PathBuf,
-    pub store: PathBuf,
     pub omp_sessions: PathBuf,
     pub role: PathBuf,
 }
@@ -48,7 +47,6 @@ impl SpacePaths {
         }
         let dir = home.join("spaces").join(space);
         Ok(Self {
-            store: dir.join("store.json"),
             omp_sessions: dir.join("sessions"),
             role: dir.join("controller.md"),
             dir,

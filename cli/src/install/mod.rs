@@ -1,6 +1,4 @@
-//! Server-mode checkout installer for Herdr homes.
-//! Local mode and mode-switching are intentionally unported: the Rust command runs only in
-//! server mode.
+//! Checkout installer for Herdr homes.
 
 pub mod command;
 pub mod layout;
@@ -88,7 +86,7 @@ impl CommandRunner for HerdrHomeRunner<'_> {
 }
 
 /// Installs the airport mods, program, wrapper, server binary, layout, keys, and extras
-/// into `herdr_home` from a checkout `source`. Server mode only.
+/// into `herdr_home` from a checkout `source`.
 pub fn install(
     herdr_home: &Path,
     source: &Path,
@@ -181,7 +179,7 @@ fn laydown(
         .as_ref()
         .and_then(|(_, s)| s.as_ref().map(PathBuf::from));
 
-    // Decide server mode and validate all paths BEFORE creating <home>/airport or the state folder.
+    // Resolve the server binary and validate all paths BEFORE creating <home>/airport or the state folder.
     let kept_server = tools.server.is_none() && previous_server_url_file.is_some();
     let server_src = match &tools.server {
         Some(path) => {

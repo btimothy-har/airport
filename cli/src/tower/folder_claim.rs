@@ -285,7 +285,9 @@ pub fn release_folder_by_hand(
     )?;
     let cfg = ServerConfig::require_from_env(env).map_err(|err| {
         if err.message == "server URL is not configured" {
-            AirportError::new("folder claims are only used in server mode")
+            AirportError::new(
+                "folder claims need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE",
+            )
         } else {
             err
         }

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-/// Canonical folder `place_key` for a tower in server mode.
+/// Canonical folder `place_key` for a tower.
 pub fn server_place_key(tower: &Tower) -> String {
     if !tower.place_key.is_empty() {
         return tower.place_key.clone();
