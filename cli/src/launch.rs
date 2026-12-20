@@ -306,7 +306,7 @@ pub(crate) fn release_all_tickets(
     space: &str,
     session: &str,
     reason: &str,
-) -> Result<(), AirportError> {
+) -> Result<Vec<i64>, AirportError> {
     let client = if session.starts_with(&format!("{space}/"))
         || cfg.resolve_host_token_file(env).is_none()
     {
@@ -318,10 +318,10 @@ pub(crate) fn release_all_tickets(
         holder: session.into(),
         reason: reason.into(),
     };
-    client
-        .post_json::<_, ReleaseAllTicketsResponse>("/api/v1/tickets/release-all", &req, true)
+    let res: ReleaseAllTicketsResponse = client
+        .post_json("/api/v1/tickets/release-all", &req, true)
         .map_err(|e| AirportError::new(e.message))?;
-    Ok(())
+    Ok(res.tickets.into_iter().map(|t| t.id).collect())
 }
 
 /// Writes `flight-<id>.md`, launches omp under the cross-tower lock, mints its pilot token, waits
@@ -537,7 +537,7 @@ where
                 still_running: true,
             });
         }
-        release_all_tickets(
+        let _ = release_all_tickets(
             ctx.cfg,
             ctx.env,
             &tower.id,

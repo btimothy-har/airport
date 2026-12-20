@@ -181,7 +181,7 @@ fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     }
 }
 
-fn resolve_place(
+pub(crate) fn resolve_place(
     cfg: &ServerConfig,
     env: &dyn Env,
     space: &str,
@@ -201,7 +201,7 @@ fn resolve_place(
     Ok(res.place)
 }
 
-fn write_client(
+pub(crate) fn write_client(
     cfg: &ServerConfig,
     env: &dyn Env,
     space: &str,

@@ -21,6 +21,7 @@ pub mod run;
 pub mod scratchpad;
 pub mod server_agent;
 pub mod sessions;
+pub mod start_flight;
 pub mod status;
 pub mod text;
 pub mod ticket_format;
