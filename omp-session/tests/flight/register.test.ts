@@ -235,6 +235,86 @@ describe("the flight's session", () => {
 		expect(run2).not.toBe("run_0000000000000099");
 	});
 
+	test("a flight reports working at turn start and idle/error at terminal turn end with its run_id, never on tool_call, non-terminal agent_end, subagent, or before/after registration", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const activityPosts: { activity: string; run_id?: string }[] = [];
+		const realFetch = globalThis.fetch;
+		let failActivity = false;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "POST" && url.includes("/sessions/") && url.endsWith("/activity")) {
+				activityPosts.push(JSON.parse(String(init.body)));
+				if (failActivity) return new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			// Unregistered session sends zero activity on agent_end (E8, R5).
+			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+			expect(activityPosts).toEqual([]);
+
+			await flight.fire("session_start");
+			const runId = (await sessionRowOf(flight))!.run_id;
+			expect(activityPosts).toEqual([]);
+
+			// E1: before_agent_start reports working; normal agent_end reports idle.
+			expect(await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+			expect(await sessionRowOf(flight)).toMatchObject({ activity: "working" });
+			expect((await sessionRowOf(flight))?.activity_changed_at).toBeNumber();
+			expect(activityPosts).toEqual([{ activity: "working", run_id: runId }]);
+
+			// E5: tool_call never reports activity.
+			for (const toolName of ["bash", "read", "flight"]) {
+				await flight.fire("tool_call", { toolName }, flight.ctx({ cwd: flight.dir }));
+			}
+			expect(activityPosts).toHaveLength(1);
+
+			// E4: non-terminal agent_end (willContinue without awaitingAsyncWork) does not report idle.
+			await flight.fire("agent_end", { willContinue: true, messages: [{ role: "assistant", stopReason: "toolUse" }] });
+			expect(activityPosts).toHaveLength(1);
+			expect((await sessionRowOf(flight))?.activity).toBe("working");
+
+			// E4: awaitingAsyncWork: true ends the turn and reports idle.
+			await flight.fire("agent_end", { willContinue: true, awaitingAsyncWork: true, messages: [{ role: "assistant", stopReason: "stop" }] });
+			expect((await sessionRowOf(flight))?.activity).toBe("idle");
+			expect(activityPosts).toEqual([{ activity: "working", run_id: runId }, { activity: "idle", run_id: runId }]);
+
+			// E2: assistant stopReason === "error" reports error.
+			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+			await flight.fire("agent_end", { messages: [{ role: "user" }, { role: "assistant", stopReason: "error" }] });
+			expect((await sessionRowOf(flight))?.activity).toBe("error");
+
+			// E3: aborted and empty messages report idle, not error.
+			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] });
+			expect((await sessionRowOf(flight))?.activity).toBe("idle");
+			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+			await flight.fire("agent_end", { messages: [] });
+			expect((await sessionRowOf(flight))?.activity).toBe("idle");
+
+			// E7: subagent turns never report activity.
+			const beforeSub = activityPosts.length;
+			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ agent: { kind: "sub" }, cwd: flight.dir }));
+			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] }, flight.ctx({ agent: { kind: "sub" }, cwd: flight.dir }));
+			expect(activityPosts).toHaveLength(beforeSub);
+			expect((await sessionRowOf(flight))?.activity).toBe("idle");
+
+			// E9: activity HTTP 500 never throws or alters before_agent_start return.
+			failActivity = true;
+			expect(await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+			await expect(flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] })).resolves.toBeUndefined();
+			failActivity = false;
+
+			// E8: after session_shutdown, agent_end sends zero activity requests.
+			await flight.fire("session_shutdown");
+			const afterShutdown = activityPosts.length;
+			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+			expect(activityPosts).toHaveLength(afterShutdown);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
