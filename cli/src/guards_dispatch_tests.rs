@@ -444,6 +444,10 @@ fn flightplan_person_commands_refuse_flight_identity_without_agent_shell_and_run
             "args={args:?}"
         );
         assert!(
+            calls.is_empty(),
+            "unexpected runner calls for {args:?}: {calls:?}"
+        );
+        assert!(
             requests.is_empty(),
             "unexpected HTTP requests for {args:?}: {requests:?}"
         );
