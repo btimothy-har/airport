@@ -220,3 +220,6 @@ pub(crate) mod test_env {
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+mod views_scrubbing_tests;
