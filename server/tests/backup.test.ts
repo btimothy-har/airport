@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 import { api, bearer, mkTicket, mkTower } from "./tickets-fixture.ts";
 
@@ -51,7 +52,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: cleanEnv({ AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv }),
+		env: testServerEnv(home, { AIRPORT_BACKUP_KEEP: undefined, AIRPORT_BACKUP_NOW_SECS: undefined, ...extraEnv }),
 		stdout: "pipe", stderr: "pipe",
 	});
 	procs.push(proc);

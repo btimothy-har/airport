@@ -4,7 +4,7 @@ import { type AirportClient, ClientError, FolderClaimConflictError } from "../..
 import { toSessionRow, toTower } from "../../../core/store/server-map.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { NO_TOWER, type SessionStore } from "../store.ts";
-import { sessionAirportError } from "./index.ts";
+import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
@@ -47,6 +47,9 @@ export function serverTowers(client: AirportClient): TowersDomain {
 					...(row.runId !== undefined ? { run_id: row.runId } : {}),
 				});
 			} catch (error) {
+				if (error instanceof ClientError && error.status === 409) {
+					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
+				}
 				sessionAirportError(error);
 			}
 		},
@@ -54,6 +57,9 @@ export function serverTowers(client: AirportClient): TowersDomain {
 			try {
 				await client.agents.updateSession(space, key, { terminal, worktree });
 			} catch (error) {
+				if (error instanceof ClientError && error.status === 409) {
+					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
+				}
 				sessionAirportError(error);
 			}
 		},
@@ -61,6 +67,9 @@ export function serverTowers(client: AirportClient): TowersDomain {
 			try {
 				await client.agents.updateSession(space, key, { terminal, omp_session_id: omp });
 			} catch (error) {
+				if (error instanceof ClientError && error.status === 409) {
+					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
+				}
 				sessionAirportError(error);
 			}
 		},

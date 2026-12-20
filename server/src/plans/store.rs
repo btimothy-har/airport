@@ -536,7 +536,7 @@ mod tests {
         }
 
         fn open_store(&self) -> Store {
-            Store::open(
+            Store::open_for_test(
                 &self.0.join("airport.db"),
                 &self.0,
                 crate::store::StoreConfig::default(),
