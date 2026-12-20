@@ -75,11 +75,18 @@ pub fn run_cli_with_io(
             stdout,
             stderr: Vec::new(),
         },
-        Some(Err(err)) => CliOutput {
-            code: 1,
-            stdout: Vec::new(),
-            stderr: vec![err.message],
-        },
+        Some(Err(err)) => {
+            let mut stderr = vec![err.message];
+            // The chooser's panel closes when this program ends: its error stays until a key is pressed.
+            if cmd == "choose" {
+                stderr.push("Press any key to close.".to_string());
+            }
+            CliOutput {
+                code: 1,
+                stdout: Vec::new(),
+                stderr,
+            }
+        }
         None => usage_error(),
     }
 }
@@ -294,9 +301,9 @@ fn dispatch(
         "park" => park::run_park(runner, env).map(|s| vec![s]),
         "place" => places::run_place(args, env, io.cwd, io.user_home),
         "tower" => tower::run_tower(args, env, io.cwd),
-        "open" | "choose" | "install" => {
-            Err(AirportError::new(format!("{cmd} is not implemented yet")))
-        }
+        "open" => tower::open::run_open(args, env, install_dir, runner, clock, io.user_home),
+        "choose" => tower::open::run_choose(args, env, runner, io.cwd, io.user_home),
+        "install" => Err(AirportError::new(format!("{cmd} is not implemented yet"))),
         _ => return None,
     })
 }
