@@ -151,7 +151,11 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 						} else {
 							const out = options.onEvent(parsed);
 							if (out instanceof Promise) await out;
-							lastEventId = frame.id ?? String(parsed.id);
+							if (frame.id !== undefined) {
+								lastEventId = frame.id;
+							} else if (parsed.id > 0) {
+								lastEventId = String(parsed.id);
+							}
 						}
 						retryMs = initialRetryMs;
 						if (stopped) break;
