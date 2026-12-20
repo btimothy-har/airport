@@ -1089,4 +1089,39 @@ fn stale_marker_before_launch_or_presence_change_does_not_settle_on_first_sighti
     );
     assert!(!live_holder.exists());
     assert!(!aged_holder.exists());
+
+    // Launch-part guard: marker with same terminal and presence_changed_at but earlier launch
+    // timestamp must start a fresh first sighting with zero write requests.
+    fs::write(&marker, "100000\nt1|100000|125000\n").unwrap();
+    let mut fl_relaunch = make_flight(
+        "owl-10",
+        "t1",
+        120_000,
+        Some(SessionPresence::OutOfContact),
+        None,
+        &f.copy_dir,
+        vec![10009],
+    );
+    fl_relaunch.presence_changed_at = Some(125_000);
+    let http_launch = RecordingHttp::with_responses(vec![
+        (200, status_json(vec![fl_relaunch])),
+        (200, empty_tickets_json()),
+    ]);
+    let out_launch = run_cli(
+        &argv(&["airport", "check"]),
+        &env_of(&f.controller_env(&http_launch.url)),
+        None,
+        &runner,
+        &FakeClock::new(200_000),
+    );
+    assert_eq!(out_launch.code, 0);
+    assert_eq!(
+        http_launch.finish().len(),
+        2,
+        "earlier-launch marker must issue zero write requests"
+    );
+    assert!(
+        out_launch.stdout[0]
+            .contains("- owl-10 (t1): gone (first sighting; run again after 30s to settle)")
+    );
 }

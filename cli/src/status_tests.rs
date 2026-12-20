@@ -324,7 +324,17 @@ fn controller_and_flight_status_make_zero_hc_calls_and_only_one_get() {
 #[test]
 fn human_status_uses_hc_get_only_for_space_and_never_runs_hc_ls_or_writes() {
     let f = StatusFixture::new("human-hc-get");
-    let body = serde_json::to_string(&status_response(vec![])).unwrap();
+    let mut fl_ended = sample_status_flight(
+        "wren-13",
+        "t4",
+        Some(SessionPresence::Ended),
+        None,
+        Some(InboxCondition::Ended),
+    );
+    fl_ended.holds = vec![ticket_ref(10009, TicketState::Claimed)];
+    let body = serde_json::to_string(&status_response(vec![fl_ended])).unwrap();
+    let home_before = snapshot_tree(&f.home);
+    let srv_before = snapshot_tree(&f.server_home);
     let http = RecordingHttp::with_responses(vec![(200, body)]);
     let env = env_of(&f.human_env(&http.url));
     let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
@@ -344,14 +354,59 @@ fn human_status_uses_hc_get_only_for_space_and_never_runs_hc_ls_or_writes() {
         reqs.iter()
             .map(|(m, p, _)| (m.as_str(), p.as_str()))
             .collect::<Vec<_>>(),
-        vec![("GET", "/api/v1/towers/sp1/status")]
+        vec![("GET", "/api/v1/towers/sp1/status")],
+        "plain terminal status on ended flight with claim must make only one status GET"
     );
-    assert!(out.stdout[0].contains("no flights"));
+    assert_eq!(snapshot_tree(&f.home), home_before);
+    assert_eq!(snapshot_tree(&f.server_home), srv_before);
+    assert!(out.stdout[0].contains("holds: #10009 claimed"));
     assert!(
         out.stdout[0].contains("Queue of alpha\nready: none\nnew: none\ndone: none"),
         "empty queue block missing: {}",
         out.stdout[0]
     );
+}
+
+#[test]
+fn plan_of_maps_not_found_and_unreadable_to_none_and_other_errors_to_err() {
+    let cases = [
+        (
+            404,
+            r#"{"error":"not_found","message":"no plan"}"#,
+            true,
+            "404 not_found -> Ok(None)",
+        ),
+        (
+            400,
+            r#"{"error":"unreadable","message":"bad plan"}"#,
+            true,
+            "400 unreadable -> Ok(None)",
+        ),
+        (
+            404,
+            r#"{"error":"http_error","message":"wrong path"}"#,
+            false,
+            "404 http_error -> Err",
+        ),
+        (
+            500,
+            r#"{"error":"internal","message":"boom"}"#,
+            false,
+            "500 internal -> Err",
+        ),
+    ];
+    for (status, body, expect_none, label) in cases {
+        let http = RecordingHttp::with_responses(vec![(status, body.into())]);
+        let client =
+            crate::http::HttpClient::new(crate::http::BaseUrl::Static(http.url.clone()), None);
+        let res = plan_of(&client, Some("omp-1"));
+        let _ = http.finish();
+        if expect_none {
+            assert!(matches!(res, Ok(None)), "{label}: got {res:?}");
+        } else {
+            assert!(res.is_err(), "{label}: expected Err, got {res:?}");
+        }
+    }
 }
 
 fn snapshot_tree(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
