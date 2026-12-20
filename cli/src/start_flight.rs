@@ -222,3 +222,11 @@ pub fn start(
 #[cfg(test)]
 #[path = "start_flight_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "start_flight_safety_tests.rs"]
+mod safety_tests;
+
+#[cfg(test)]
+#[path = "start_flight_gap_tests.rs"]
+mod gap_tests;

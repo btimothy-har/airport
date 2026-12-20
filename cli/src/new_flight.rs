@@ -443,3 +443,7 @@ pub fn create(
 #[cfg(test)]
 #[path = "new_flight_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "new_flight_gap_tests.rs"]
+mod gap_tests;

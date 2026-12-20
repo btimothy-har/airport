@@ -3,35 +3,13 @@ use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
+pub(super) use crate::test_support::ScriptedRunner;
 use crate::test_support::{FakeClock, spawn_http, spawn_http_with_body};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-type Handler = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
-struct ScriptedRunner(Mutex<Vec<Vec<String>>>, Handler);
-impl ScriptedRunner {
-    fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
-        Self(Mutex::new(Vec::new()), Box::new(f))
-    }
-}
-impl CommandRunner for ScriptedRunner {
-    fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
-        self.0.lock().unwrap().push(
-            std::iter::once(prog)
-                .chain(args.iter().copied())
-                .map(String::from)
-                .collect(),
-        );
-        if prog == "git" {
-            return SystemRunner.run(prog, args, opts);
-        }
-        (self.1)(prog, args)
-    }
-}
-
-fn out(code: i32, stdout: &str) -> CommandOutput {
+pub(super) fn out(code: i32, stdout: &str) -> CommandOutput {
     CommandOutput {
         code,
         stdout: stdout.into(),
@@ -55,7 +33,7 @@ fn init_git(repo: &Path) {
     }
 }
 
-fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+pub(super) fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
