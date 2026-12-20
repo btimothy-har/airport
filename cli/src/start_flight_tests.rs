@@ -213,6 +213,77 @@ fn start_refuses_running_flight_and_unendable_live_terminal_and_drops_remade_cop
         0,
         "remade copy must be dropped"
     );
+    let wt_list = SystemRunner.run(
+        "git",
+        &[
+            "-C",
+            repo.to_str().unwrap(),
+            "worktree",
+            "list",
+            "--porcelain",
+        ],
+        RunOptions::default(),
+    );
+    assert_eq!(
+        wt_list
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("worktree "))
+            .count(),
+        1,
+        "no leftover git worktree"
+    );
+
+    // 3. Continued start into a worktree held by another live flight is refused before ending or releasing.
+    fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+    let wt_s = wt.display().to_string();
+    let tower_json = serde_json::to_string(&airport_protocol::TowerListResponse {
+        towers: vec![ctx1.tower.clone()],
+    })
+    .unwrap();
+    let (u3, b3) = spawn_http(3, move |m, p| {
+        match (m, p) {
+        ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => (200, r#"{"sessions":[]}"#.into()),
+        ("GET", "/api/v1/towers") => (200, tower_json.clone()),
+        ("GET", "/api/v1/towers/sp1/sessions") => (200, serde_json::json!({"sessions":[{"key":"sp1/hawk-11@t-other","terminal":"t-other","worktree":wt_s,"omp_session_id":null}]}).to_string()),
+        other => panic!("unexpected {other:?}"),
+    }
+    });
+    let env3 = env_of(&[
+        ("AIRPORT_HOME", ahome.to_str().unwrap()),
+        ("AIRPORT_SPACE", "sp1"),
+        (SERVER_URL_ENV, &u3),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg3 = ServerConfig::require_from_env(&env3).unwrap();
+    let ctx3 = make_ctx(&cfg3, &env3, &repo, &wt, 0);
+    let r3 = ScriptedRunner::new(|_, a| match a[0] {
+        "ls" => out(
+            0,
+            r#"{"terminals":[{"address":"t-other","state":"live","status":"working"}]}"#,
+        ),
+        other => panic!("unexpected hc {other}"),
+    });
+    let e3 = start(
+        &cfg3,
+        &ctx3,
+        "kestrel-10",
+        &env3,
+        &r3,
+        &FakeClock::new(200_000),
+        None,
+        Some(&uhome),
+    )
+    .unwrap_err();
+    assert_eq!(
+        e3.message,
+        format!(
+            "flight kestrel-10: its worktree {} is the worktree of hawk-11 (t-other): bring it to the user",
+            wt.display()
+        )
+    );
+    assert_eq!(b3.join().unwrap().len(), 3);
     let _ = fs::remove_dir_all(&base);
 }
 
