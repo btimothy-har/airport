@@ -45,6 +45,7 @@ pub struct AppState {
     pub in_flight: InFlightTracker,
     pub connections: Arc<ConnectionRegistry>,
     pub presence: PresenceConfig,
+    pub inbox_notifier: Arc<crate::agents::towers::InboxNotifier>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -252,10 +253,12 @@ fn matches_event_for_caller(
 
 fn sse_frame(ev: &ServerEvent) -> Event {
     let data = serde_json::to_string(ev).unwrap_or_default();
-    Event::default()
-        .id(ev.id.to_string())
-        .event(ev.event_type.as_str())
-        .data(data)
+    let frame = Event::default().event(ev.event_type.as_str()).data(data);
+    if ev.id > 0 {
+        frame.id(ev.id.to_string())
+    } else {
+        frame
+    }
 }
 
 fn resync_event(reason: ResyncReason, latest_id: i64) -> ServerEvent {
@@ -563,10 +566,12 @@ async fn stream_events(
                 _ = tx.closed() => break,
                 msg = rx.recv() => match msg {
                     Ok(ev) => {
-                        if ev.id <= last_sent_id {
-                            continue;
+                        if ev.id != 0 {
+                            if ev.id <= last_sent_id {
+                                continue;
+                            }
+                            last_sent_id = ev.id;
                         }
-                        last_sent_id = ev.id;
                         if matches_event_for_caller(
                             &store,
                             &ev,
@@ -658,6 +663,10 @@ mod tests {
             in_flight: InFlightTracker::new(),
             connections: ConnectionRegistry::new(),
             presence: PresenceConfig::default(),
+            inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
+                Arc::clone(&store),
+                events_tx.clone(),
+            )),
         });
         let req = Request::builder()
             .uri("/api/v1/events")

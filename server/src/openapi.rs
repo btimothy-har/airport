@@ -314,7 +314,7 @@ impl Modify for SecurityAddon {
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,
         TicketAssignedEventData, MessageBoardTopicEventData, MessageBoardPostEventData,
-        ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData,
+        ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData, InboxUnreadEventData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
@@ -410,6 +410,10 @@ mod tests {
         );
         let (events_tx, _) = tokio::sync::broadcast::channel(16);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
+            std::sync::Arc::clone(&store),
+            events_tx.clone(),
+        ));
         let router = crate::routes::build_router(crate::routes::AppState {
             store,
             events_tx,
@@ -419,6 +423,7 @@ mod tests {
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
             presence: crate::connections::PresenceConfig::default(),
+            inbox_notifier,
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),

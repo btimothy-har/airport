@@ -184,7 +184,10 @@ pub async fn update_controller_state(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::update_controller_state(&state.store, &tower_id, req) {
-        Ok(cs) => (StatusCode::OK, Json(cs)).into_response(),
+        Ok(cs) => {
+            state.inbox_notifier.notify_tower(&tower_id);
+            (StatusCode::OK, Json(cs)).into_response()
+        }
         Err(e) => map_err(e),
     }
 }
@@ -218,7 +221,10 @@ pub async fn mark_controller_read(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::mark_controller_read(&state.store, &tower_id, req) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            state.inbox_notifier.notify_tower(&tower_id);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(e) => map_err(e),
     }
 }
@@ -251,7 +257,10 @@ pub async fn mark_inbox_read(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match store::mark_inbox_read(&state.store, &tower_id, req) {
-        Ok(counts) => (StatusCode::OK, Json(counts)).into_response(),
+        Ok(counts) => {
+            state.inbox_notifier.notify_tower(&tower_id);
+            (StatusCode::OK, Json(counts)).into_response()
+        }
         Err(e) => map_err(e),
     }
 }
