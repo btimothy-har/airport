@@ -27,7 +27,7 @@ pub struct OldSessionsRequest<'a> {
     pub herdr_home: &'a Path,
     pub state_folder: &'a Path,
     pub install_dir: &'a Path,
-    pub listing_url_file: &'a Path,
+    pub listing_url_file: Option<&'a Path>,
 }
 
 fn parse_install_args(args: &[String]) -> Result<(PathBuf, Option<PathBuf>), AirportError> {
@@ -58,8 +58,12 @@ pub fn run_install(
     let (raw_home, raw_server) = parse_install_args(args)?;
     let exe = std::env::current_exe().ok();
     let source = resolve_checkout_source(exe.as_deref())?;
+    let cwd = io
+        .cwd
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let path_env = env.get("PATH");
-    let which = |name: &str| which_in_path(name, path_env.as_deref());
+    let which = |name: &str| which_in_path(name, path_env.as_deref(), &cwd);
     let bun =
         which("bun").ok_or_else(|| AirportError::new("airport install: bun is not on PATH"))?;
     let head = runner.run(
@@ -184,10 +188,11 @@ pub fn run_install_with(
         .previous_server_url_file
         .as_deref()
         .is_some_and(|prev| prev != res.server_url_file.as_path());
-    let listing_url_file = res
-        .previous_server_url_file
-        .as_deref()
-        .unwrap_or(&res.server_url_file);
+    let listing_url_file = if res.previous_wrapper {
+        res.previous_server_url_file.as_deref()
+    } else {
+        Some(res.server_url_file.as_path())
+    };
     let req = OldSessionsRequest {
         herdr_home: &home,
         state_folder: &res.state_folder,
@@ -281,7 +286,7 @@ mod tests {
             assert_eq!(req.herdr_home, sb.home.as_path());
             assert_eq!(req.state_folder, sb.state.as_path());
             assert_eq!(req.install_dir, sb.home.join("airport").as_path());
-            assert_eq!(req.listing_url_file, expected_url.as_path());
+            assert_eq!(req.listing_url_file, Some(expected_url.as_path()));
             Ok(vec!["repo's controller (terminal t1)".into()])
         })
         .unwrap();
@@ -342,7 +347,10 @@ mod tests {
 
         // Changing server home with no live sessions prints MODE_ADVICE. + REOPEN_BOARD and passes srv-a's URL file.
         let out_empty = run_with_srv_home(&srv_b, &|req| {
-            assert_eq!(req.listing_url_file, srv_a.join("server.url").as_path());
+            assert_eq!(
+                req.listing_url_file,
+                Some(srv_a.join("server.url").as_path())
+            );
             Ok(Vec::new())
         })
         .unwrap();
@@ -353,7 +361,10 @@ mod tests {
 
         // With live sessions, prints MODE_ADVICE: + bullets + REOPEN_BOARD.
         let out_listed = run_with_srv_home(&srv_c, &|req| {
-            assert_eq!(req.listing_url_file, srv_b.join("server.url").as_path());
+            assert_eq!(
+                req.listing_url_file,
+                Some(srv_b.join("server.url").as_path())
+            );
             Ok(vec!["repo's controller (terminal t1)".into()])
         })
         .unwrap();
@@ -372,5 +383,46 @@ mod tests {
             format!("Could not list the live sessions (down). {MODE_ADVICE}.")
         );
         assert_eq!(out_err.last().map(String::as_str), Some(REOPEN_BOARD));
+    }
+
+    #[test]
+    fn listing_url_file_is_none_when_installing_over_local_mode_wrapper() {
+        let sb = Sandbox::new("herdr");
+        let w = stub_which(None);
+        let herdr = FakeHerdr::new(&sb.home);
+        let program = sb.home.join("airport");
+        std::fs::create_dir_all(&program).unwrap();
+        std::fs::write(
+            program.join("airport"),
+            format!(
+                "#!/bin/sh\nexport HERDR_APP_HOME='{}' AIRPORT_HOME='{}'\n",
+                sb.home.display(),
+                sb.state.display()
+            ),
+        )
+        .unwrap();
+        let env = sb.base_env();
+        let io = CliIo {
+            cwd: Some(&sb.root),
+            user_home: Some(&sb.user_home),
+            columns: None,
+        };
+        run_install_with(
+            &sb.home,
+            Some(&sb.server_bin),
+            &sb.source,
+            PathBuf::from("/opt/bun/bin/bun"),
+            default_build(),
+            &w,
+            &env,
+            &herdr,
+            &SystemClock,
+            io,
+            &|req| {
+                assert_eq!(req.listing_url_file, None);
+                Ok(Vec::new())
+            },
+        )
+        .unwrap();
     }
 }

@@ -2,6 +2,7 @@ pub mod choosers;
 pub mod controller_command;
 pub mod folder_claim;
 pub mod give_tower;
+pub mod open;
 pub mod take_up;
 pub mod tower_lock;
 pub mod tower_store;
@@ -15,8 +16,11 @@ mod folder_claim_tests;
 #[cfg(test)]
 mod give_tower_tests;
 #[cfg(test)]
+mod open_tests;
+#[cfg(test)]
 mod take_up_tests;
 #[cfg(test)]
 mod tower_tab_tests;
 
 pub use folder_claim::run_tower;
+pub use give_tower::run_open_tower;

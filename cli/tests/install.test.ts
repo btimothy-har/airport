@@ -104,37 +104,85 @@ afterAll(() => {
 	for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+function listTree(root: string, base = root): string[] {
+	const out: string[] = [];
+	for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+		const full = path.join(root, entry.name);
+		const rel = path.relative(base, full);
+		if (entry.isDirectory()) {
+			out.push(`${rel}/`, ...listTree(full, base));
+		} else {
+			out.push(rel);
+		}
+	}
+	return out.sort();
+}
+
+function listFiles(dir: string, base: string): string[] {
+	if (!fs.existsSync(dir)) return [];
+	return fs
+		.readdirSync(dir, { recursive: true, withFileTypes: true })
+		.filter(e => !e.isDirectory())
+		.map(e => path.relative(base, path.join(e.parentPath, e.name)))
+		.sort();
+}
+
+function expectedLaidPaths(checkout: string): string[] {
+	const out: string[] = [
+		"airport/airport",
+		"airport/bin/airport-server",
+		"airport/prompts/templates/CONTROLLER_TEMPLATE.md",
+		"airport/prompts/templates/FLIGHT_TEMPLATE.md",
+		"airport/server-version",
+		"airport/version",
+		"mods/airport-tickets/main.js",
+		"mods/airport-tickets/mod.json",
+		"mods/airport/main.js",
+		"mods/airport/mod.json",
+	];
+	const walk = (folder: string, wanted: (rel: string) => boolean) => {
+		const walkDir = (relDir: string) => {
+			for (const entry of fs.readdirSync(path.join(checkout, relDir), { withFileTypes: true })) {
+				if (entry.name === "tests" || entry.name === "node_modules") continue;
+				const rel = `${relDir}/${entry.name}`;
+				if (entry.isDirectory()) walkDir(rel);
+				else if (entry.isFile() && wanted(rel)) out.push(`airport/${rel}`);
+			}
+		};
+		walkDir(folder);
+	};
+	for (const folder of ["client", "core", "program"]) {
+		walk(folder, rel => rel !== "program/cli/binary.ts" && rel !== "program/install/payload.ts" && (rel.endsWith(".ts") || rel === "program/tower/controller.sh"));
+	}
+	walk("omp-session", () => true);
+	for (const folder of ["prompts/commands", "prompts/agents", "prompts/skills"]) walk(folder, () => true);
+	return out.sort();
+}
+
 describeCli("airport install", target => {
-	test("refuses missing home, --server without value, missing server binary, and stopped Herdr", async () => {
+	test("refuses missing home, --server without value, missing server binary, and stopped Herdr without writing", async () => {
 		const f = await createCliFixture();
 		const t = checkoutTarget(target);
 		const sb = makeSandbox();
-
-		expect(await f.run(t, ["install"], { env: sb.env() })).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: "install needs <herdr home>\n",
-		});
-		expect(await f.run(t, ["install", sb.herdrHome, "--server"], { env: sb.env() })).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: "--server needs a value\n",
-		});
+		const before = listTree(sb.root);
 		const missing = path.join(sb.root, "no-such-server");
-		expect(await f.run(t, ["install", sb.herdrHome, "--server", missing], { env: sb.env() })).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: `airport install: server binary not found: ${missing}\n`,
-		});
-		expect(
-			await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
-				env: sb.env({ STUB_HERDR_DOWN: "1" }),
-			}),
-		).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: `airport install: Herdr is not running for ${sb.herdrHome}: start it and run again\n`,
-		});
+
+		for (const [args, env, expectedErr] of [
+			[["install"], sb.env(), "install needs <herdr home>\n"],
+			[["install", sb.herdrHome, "--server"], sb.env(), "--server needs a value\n"],
+			[
+				["install", sb.herdrHome, "--server", sb.fakeServer],
+				sb.env({ STUB_HERDR_DOWN: "1" }),
+				`airport install: Herdr is not running for ${sb.herdrHome}: start it and run again\n`,
+			],
+			[["install", sb.herdrHome, "--server", missing], sb.env(), `airport install: server binary not found: ${missing}\n`],
+		] as [string[], Record<string, string>, string][]) {
+			expect(await f.run(t, args, { env })).toEqual({ code: 1, stdout: "", stderr: expectedErr });
+			// TS creates herdr/airport and state before checking --server; Rust refuses before mkdir.
+			if (target.name === "rust" || !args.includes(missing)) {
+				expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
+			}
+		}
 	});
 
 	test("installs from a checkout with --server, reinstalls idempotently keeping server mode, and reports replace and state-folder change", async () => {
@@ -142,50 +190,59 @@ describeCli("airport install", target => {
 		const t = checkoutTarget(target);
 		const sb = makeSandbox();
 		const srvHome = path.dirname(f.server!.urlFile);
+		const program = path.join(sb.herdrHome, "airport");
+		const wrapperPath = path.join(program, "airport");
+		const laidServer = path.join(program, "bin", "airport-server");
+		const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
+		const expected = expectedLaidPaths(getCheckout());
 
 		const first = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
 			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([first.code, first.stderr]).toEqual([0, ""]);
-		const countFiles = (dir: string): number =>
-			fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => !e.isDirectory()).length;
-		const totalFiles = countFiles(path.join(sb.herdrHome, "airport")) + countFiles(path.join(sb.herdrHome, "mods"));
+		const laid = [...listFiles(program, sb.herdrHome), ...listFiles(path.join(sb.herdrHome, "mods"), sb.herdrHome)].sort();
+		expect(laid).toEqual(expected);
 		const firstLines = first.stdout.trimEnd().split("\n");
-		expect(firstLines.slice(0, 4)).toEqual([
-			`Installed the airport dev (unknown) into ${path.join(sb.herdrHome, "airport")} (${totalFiles} files).`,
+		expect(firstLines).toHaveLength(6);
+		expect(firstLines[4]).toStartWith(`Laid extras in ${path.join(sb.root, "omp-agent")}: `);
+		expect([...firstLines.slice(0, 4), firstLines[5]]).toEqual([
+			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
 			`Mode: server (${f.server!.urlFile}).`,
 			`State folder: ${sb.state}.`,
-			`Linked ${path.join(sb.xdgBin, "airport")} to ${path.join(sb.herdrHome, "airport", "airport")}.`,
-		]);
-		expect(firstLines[4]).toStartWith(`Laid extras in ${path.join(sb.root, "omp-agent")}: `);
-		expect(firstLines[5]).toBe(
+			`Linked ${path.join(sb.xdgBin, "airport")} to ${wrapperPath}.`,
 			`Bound in ${path.join(sb.herdrHome, "keys.json")} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`,
-		);
-		expect(firstLines).toHaveLength(6);
-		expect(first.stdout).not.toContain("Close and reopen");
+		]);
 		expect(fs.existsSync(path.join(sb.root, "omp-agent", "airport-extras.json"))).toBe(true);
-
-		const laidServer = path.join(sb.herdrHome, "airport", "bin", "airport-server");
 		expect(fs.statSync(laidServer).mode & 0o777).toBe(0o755);
-		expect(fs.readFileSync(path.join(sb.herdrHome, "airport", "prompts", "templates", "FLIGHT_TEMPLATE.md"), "utf8")).toBe(
+		expect(fs.readFileSync(path.join(program, "prompts", "templates", "FLIGHT_TEMPLATE.md"), "utf8")).toBe(
 			"# Flight template fixture\n",
 		);
-		expect(fs.readFileSync(path.join(sb.herdrHome, "airport", "version"), "utf8")).toBe("dev unknown\n");
-		expect(fs.readFileSync(path.join(sb.herdrHome, "airport", "server-version"), "utf8")).toBe("dev unknown\n");
+		expect(fs.readFileSync(path.join(program, "version"), "utf8")).toBe("dev unknown\n");
+		expect(fs.readFileSync(path.join(program, "server-version"), "utf8")).toBe("dev unknown\n");
 		expect(JSON.parse(fs.readFileSync(path.join(sb.herdrHome, "layouts", "airport.json"), "utf8")).children[0].children).toEqual([
 			{ id: "airport-keeper", type: "block", size: { px: 1 }, content: { mod: "airport" } },
 		]);
-		expect(fs.readFileSync(path.join(sb.herdrHome, "airport", "airport"), "utf8")).toContain(
-			`AIRPORT_SERVER_URL_FILE='${f.server!.urlFile}'`,
-		);
+		const expectedWrapper = [
+			"#!/bin/sh",
+			"unset AIRPORT_SERVER_URL",
+			`export HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}' AIRPORT_SERVER_URL_FILE='${f.server!.urlFile}' AIRPORT_SERVER_HOME='${srvHome}'`,
+			`PATH='${path.dirname(process.execPath)}:${path.join(sb.root, "stub-bin")}:/usr/bin':"$PATH" exec '${process.execPath}' '${path.join(program, "program", "cli", "cli.ts")}' "$@"`,
+			"",
+		].join("\n");
+		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(expectedWrapper);
+
 		// Idempotent reinstall without --server keeps server mode & binary, switches layout, stays silent on keys, prints reopen.
 		const second = await f.run(t, ["install", sb.herdrHome], {
 			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([second.code, second.stderr]).toEqual([0, ""]);
-		expect(second.stdout).toContain("Mode: server (kept; the server binary was not rebuilt).\n");
-		expect(second.stdout).not.toContain("Bound in ");
-		expect(second.stdout).toContain("Close and reopen an open ticket board: it keeps the earlier version's script.\n");
+		expect(second.stdout.trimEnd().split("\n")).toEqual([
+			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
+			"Mode: server (kept; the server binary was not rebuilt).",
+			`State folder: ${sb.state}.`,
+			reopen,
+		]);
+		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(expectedWrapper);
 		expect(fs.existsSync(laidServer)).toBe(true);
 		const logLines = fs.readFileSync(sb.herdrLog, "utf8").trim().split("\n");
 		expect(logLines.some(l => l.includes("do layout.clone"))).toBe(true);
@@ -197,12 +254,14 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([third.code, third.stderr]).toEqual([0, ""]);
-		expect(third.stdout).toContain(
-			`State folder changed: was ${sb.state}, now ${newState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.\n`,
-		);
-		expect(third.stdout).toContain(
-			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${laidServer} serve\`).\n`,
-		);
+		expect(third.stdout.trimEnd().split("\n")).toEqual([
+			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
+			`Mode: server (${f.server!.urlFile}).`,
+			`State folder changed: was ${sb.state}, now ${newState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`,
+			`State folder: ${newState}.`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${laidServer} serve\`).`,
+			reopen,
+		]);
 
 		// Changing AIRPORT_SERVER_HOME on a --server reinstall prints the Mode changed advice.
 		const srvHome2 = path.join(sb.root, "srv-home-2");
@@ -210,29 +269,38 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome2 }),
 		});
 		expect([fourth.code, fourth.stderr]).toEqual([0, ""]);
-		expect(fourth.stdout).toContain(
-			"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).\nClose and reopen an open ticket board: it keeps the earlier version's script.\n",
-		);
+		expect(fourth.stdout.trimEnd().split("\n")).toEqual([
+			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
+			`Mode: server (${path.join(srvHome2, "server.url")}).`,
+			`State folder: ${newState}.`,
+			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} ${laidServer} serve\`).`,
+			"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).",
+			reopen,
+		]);
 	});
 });
 
 describe("Rust install server-only refusals", () => {
 	const rustTarget = resolveCliTargets().targets.find(t => t.name === "rust");
 
-	test.skipIf(!rustTarget)("refuses first install without --server and refuses --local", async () => {
+	test.skipIf(!rustTarget)("refuses first install without --server and refuses --local without writing", async () => {
 		const f = await createCliFixture();
 		const t = checkoutTarget(rustTarget!);
 		const sb = makeSandbox();
+		const before = listTree(sb.root);
 
 		expect(await f.run(t, ["install", sb.herdrHome], { env: sb.env() })).toEqual({
 			code: 1,
 			stdout: "",
 			stderr: "airport install: a server binary is needed: pass --server <path>\n",
 		});
+		expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
+
 		expect(await f.run(t, ["install", sb.herdrHome, "--local"], { env: sb.env() })).toEqual({
 			code: 1,
 			stdout: "",
 			stderr: "airport install: --local is not supported: pass --server <path>\n",
 		});
+		expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
 	});
 });

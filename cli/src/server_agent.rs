@@ -198,13 +198,11 @@ fn resolve_config(
     })
 }
 
-fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
-    if let Some(url_file) = trimmed(env, SERVER_URL_FILE_ENV) {
-        return resolve_path(cwd, Path::new(&url_file))
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("/"));
-    }
+pub(crate) fn default_server_home(user_home: &Path, cwd: &Path) -> PathBuf {
+    resolve_path(cwd, &user_home.join(".local/state/airport-server"))
+}
+
+pub(crate) fn server_home_from_env(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
     let base = if let Some(explicit) = trimmed(env, SERVER_HOME_ENV) {
         PathBuf::from(explicit)
     } else if let Some(xdg) = trimmed(env, "XDG_STATE_HOME") {
@@ -213,6 +211,16 @@ fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
         user_home.join(".local/state/airport-server")
     };
     resolve_path(cwd, &base)
+}
+
+fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
+    if let Some(url_file) = trimmed(env, SERVER_URL_FILE_ENV) {
+        return resolve_path(cwd, Path::new(&url_file))
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("/"));
+    }
+    server_home_from_env(env, user_home, cwd)
 }
 
 fn output_detail(out: &CommandOutput) -> &str {

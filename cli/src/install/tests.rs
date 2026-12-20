@@ -494,6 +494,85 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
 }
 
 #[test]
+fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let sb = Sandbox::new("herdr");
+    let program = sb.home.join("airport");
+    let herdr = FakeHerdr::new(&sb.home);
+
+    // Relative AIRPORT_HOME is written to the wrapper as an absolute path.
+    let rel_env = env_of(&[
+        ("AIRPORT_HOME", "rel-state"),
+        ("HOME", sb.user_home.to_str().unwrap()),
+    ]);
+    sb.run_default(&herdr, &rel_env).unwrap();
+    let wrap = fs::read_to_string(program.join("airport")).unwrap();
+    assert!(wrap.contains(&format!(
+        "AIRPORT_HOME='{}'",
+        sb.root.join("rel-state").display()
+    )));
+
+    // Replacing bin/airport-server changes inode and an open handle on the old file still reads old bytes.
+    let srv_dst = program.join("bin/airport-server");
+    let old_ino = fs::metadata(&srv_dst).unwrap().ino();
+    let mut open_old = fs::File::open(&srv_dst).unwrap();
+    fs::write(&sb.server_bin, "#!/bin/sh\necho server-new\n").unwrap();
+    sb.run_default(&herdr, &rel_env).unwrap();
+    assert_ne!(fs::metadata(&srv_dst).unwrap().ino(), old_ino);
+    let mut old_bytes = String::new();
+    open_old.read_to_string(&mut old_bytes).unwrap();
+    assert_eq!(old_bytes, "#!/bin/sh\necho server\n");
+
+    // Wrapper symlink to outside file and symlinked dir inside <home>/airport never touch outside files.
+    let outside_file = sb.root.join("outside.txt");
+    fs::write(&outside_file, "keep-me").unwrap();
+    fs::remove_file(program.join("airport")).unwrap();
+    std::os::unix::fs::symlink(&outside_file, program.join("airport")).unwrap();
+    let outside_dir = sb.root.join("outside-dir");
+    fs::create_dir_all(&outside_dir).unwrap();
+    fs::write(outside_dir.join("keep.txt"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside_dir, program.join("linked-dir")).unwrap();
+    sb.run_default(&herdr, &rel_env).unwrap();
+    assert_eq!(fs::read_to_string(&outside_file).unwrap(), "keep-me");
+    assert_eq!(
+        fs::read_to_string(outside_dir.join("keep.txt")).unwrap(),
+        "keep"
+    );
+    assert!(
+        !fs::symlink_metadata(program.join("airport"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    // AIRPORT_HOME equal to <home>/airport and via '..' are refused without deleting version.
+    for bad in [program.clone(), program.join("../airport/program")] {
+        let bad_env = env_of(&[
+            ("AIRPORT_HOME", bad.to_str().unwrap()),
+            ("HOME", sb.user_home.to_str().unwrap()),
+        ]);
+        assert!(
+            sb.run_default(&herdr, &bad_env)
+                .unwrap_err()
+                .message
+                .contains("AIRPORT_HOME is inside")
+        );
+        assert!(program.join("version").exists());
+    }
+
+    // Unreadable source file (copy failure) over an earlier install removes version and names the path.
+    let src_file = sb.source.join("client/index.ts");
+    fs::set_permissions(&src_file, fs::Permissions::from_mode(0o000)).unwrap();
+    let err = sb.run_default(&herdr, &rel_env).unwrap_err();
+    fs::set_permissions(&src_file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        err.message.contains("copyfile") && err.message.contains(&src_file.display().to_string())
+    );
+    assert!(!program.join("version").exists());
+}
+
+#[test]
 fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     let sb = Sandbox::new("herdr");
     let program = sb.home.join("airport");
@@ -504,11 +583,12 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     env.insert(SERVER_HOME_ENV.into(), custom_srv.to_string_lossy().into());
 
     let first = sb.run_default(&herdr, &env).unwrap();
-    assert!(!first.kept_server && !first.replaced_server);
+    assert!(!first.previous_wrapper && !first.kept_server && !first.replaced_server);
     assert_eq!(first.previous_server_url_file, None);
+    let first_wrapper_bytes = fs::read(program.join("airport")).unwrap();
 
-    // Reinstall without --server keeps server mode, existing bin/airport-server, and server-version,
-    // while updating airport/version to the newer build.
+    // Reinstall without --server keeps server mode, existing bin/airport-server, server-version,
+    // and leaves the wrapper byte-equal while updating airport/version to the newer build.
     let v2_build = Build {
         version: "0.3.0".into(),
         commit: "fedcba9876543210".into(),
@@ -531,10 +611,14 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
         &sb.root,
     )
     .unwrap();
-    assert!(keep.kept_server && !keep.replaced_server);
+    assert!(keep.previous_wrapper && keep.kept_server && !keep.replaced_server);
     assert_eq!(
         keep.previous_server_url_file,
         Some(custom_srv.join("server.url"))
+    );
+    assert_eq!(
+        fs::read(program.join("airport")).unwrap(),
+        first_wrapper_bytes
     );
     assert_eq!(
         fs::read_to_string(program.join("version")).unwrap(),
@@ -547,11 +631,6 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     assert_eq!(
         fs::read_to_string(program.join("bin/airport-server")).unwrap(),
         "#!/bin/sh\necho server\n"
-    );
-    assert!(
-        herdr
-            .cmds()
-            .contains(&"herdr-app do layout.switch {\"name\":\"airport\"}".into())
     );
 
     // Reinstall with a new --server binary replaces bin/airport-server and updates server-version.
@@ -586,49 +665,53 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     );
 
     // Default server home omits AIRPORT_SERVER_HOME; relative AIRPORT_SERVER_HOME resolves against cwd.
-    let default_env = sb.base_env();
-    let res_def = sb.run_default(&herdr, &default_env).unwrap();
+    let res_def = sb.run_default(&herdr, &sb.base_env()).unwrap();
     let default_url = sb.user_home.join(".local/state/airport-server/server.url");
     assert_eq!(res_def.server_url_file, default_url);
     assert_eq!(
         res_def.previous_server_url_file,
         Some(custom_srv.join("server.url"))
     );
-    let wrap_def = fs::read_to_string(program.join("airport")).unwrap();
-    assert!(wrap_def.contains(&format!(
-        "AIRPORT_SERVER_URL_FILE='{}'",
-        default_url.display()
-    )));
-    assert!(!wrap_def.contains("AIRPORT_SERVER_HOME="));
+    assert!(
+        !fs::read_to_string(program.join("airport"))
+            .unwrap()
+            .contains("AIRPORT_SERVER_HOME=")
+    );
 
     let mut rel_env = sb.base_env();
     rel_env.insert(SERVER_HOME_ENV.into(), "rel-srv".into());
     let res_rel = sb.run_default(&herdr, &rel_env).unwrap();
     let expected_rel = sb.root.join("rel-srv");
     assert_eq!(res_rel.server_url_file, expected_rel.join("server.url"));
-    let wrap_rel = fs::read_to_string(program.join("airport")).unwrap();
-    assert!(wrap_rel.contains(&format!("AIRPORT_SERVER_HOME='{}'", expected_rel.display())));
+    assert!(
+        fs::read_to_string(program.join("airport"))
+            .unwrap()
+            .contains(&format!("AIRPORT_SERVER_HOME='{}'", expected_rel.display()))
+    );
 }
 
 #[test]
-fn enforces_server_required_local_wrapper_herdr_home_marker_and_is_inside_guards() {
+fn enforces_pre_mkdir_server_refusals_unreadable_wrapper_herdr_home_marker_and_is_inside_guards() {
     let sb = Sandbox::new("herdr");
     let w = stub_which(None);
     let herdr = FakeHerdr::new(&sb.home);
     let env = sb.base_env();
+    let program = sb.home.join("airport");
 
-    // Fresh install without --server is refused.
+    // Fresh install without --server is refused AND creates neither <home>/airport nor state folder.
     assert_eq!(
         sb.run_at(&sb.home, &w, None, &herdr, &env, &SystemClock)
             .unwrap_err()
             .message,
         "airport install: a server binary is needed: pass --server <path>"
     );
+    assert!(!program.exists() && !sb.state.exists());
 
-    // Existing local-mode wrapper (no AIRPORT_SERVER_URL_FILE) without --server is also refused.
-    fs::create_dir_all(sb.home.join("airport")).unwrap();
+    // Existing local-mode wrapper without --server is refused without creating state folder.
+    fs::create_dir_all(&program).unwrap();
+    let wrapper = program.join("airport");
     fs::write(
-        sb.home.join("airport/airport"),
+        &wrapper,
         format!(
             "#!/bin/sh\nexport HERDR_APP_HOME='{}' AIRPORT_HOME='{}'\n",
             sb.home.display(),
@@ -642,8 +725,18 @@ fn enforces_server_required_local_wrapper_herdr_home_marker_and_is_inside_guards
             .message,
         "airport install: a server binary is needed: pass --server <path>"
     );
+    assert!(!sb.state.exists());
 
-    // Missing server binary path is refused.
+    // Unreadable earlier wrapper stops install with the open error naming the wrapper path.
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o000)).unwrap();
+    let err = sb.run_default(&herdr, &env).unwrap_err();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(err.message.contains("open") && err.message.contains(&wrapper.display().to_string()));
+
+    // Install cleanly once, then verify every refusal leaves the earlier version file intact.
+    sb.run_default(&herdr, &env).unwrap();
+    assert!(program.join("version").exists());
+
     let missing = sb.root.join("no-server");
     assert_eq!(
         sb.run_at(
@@ -661,9 +754,8 @@ fn enforces_server_required_local_wrapper_herdr_home_marker_and_is_inside_guards
             missing.display()
         )
     );
+    assert!(program.join("version").exists());
 
-    // Direct and symlinked AIRPORT_HOME and AIRPORT_SERVER_HOME inside <home>/airport are refused.
-    let program = sb.home.join("airport");
     let sym = sb.root.join("link-into-program");
     std::os::unix::fs::symlink(&program, &sym).unwrap();
     for bad_state in [program.join("state"), sym.join("sub")] {
@@ -678,6 +770,7 @@ fn enforces_server_required_local_wrapper_herdr_home_marker_and_is_inside_guards
                 program.display()
             )
         );
+        assert!(program.join("version").exists());
     }
     for bad_srv in [program.join("srv"), sym.join("srv")] {
         let mut env_bad = sb.base_env();
@@ -689,17 +782,16 @@ fn enforces_server_required_local_wrapper_herdr_home_marker_and_is_inside_guards
                 program.display()
             )
         );
+        assert!(program.join("version").exists());
     }
 
-    // Sibling folder whose name starts with "airport" is allowed.
+    // Sibling folder whose name starts with "airport" is allowed; foreign herdr-home marker refuses without writing.
     let sib_state = sb.home.join("airport-state");
     let sib_env = env_of(&[
         ("AIRPORT_HOME", sib_state.to_str().unwrap()),
         ("HOME", sb.user_home.to_str().unwrap()),
     ]);
     sb.run_default(&herdr, &sib_env).unwrap();
-
-    // Reusing a state folder owned by another Herdr home is refused.
     let other_home = sb.root.join("other-herdr");
     fs::create_dir_all(other_home.join("layouts")).unwrap();
     fs::write(other_home.join("layouts/main.json"), MAIN_LAYOUT).unwrap();
@@ -715,10 +807,7 @@ fn enforces_server_required_local_wrapper_herdr_home_marker_and_is_inside_guards
         )
         .unwrap_err();
     assert!(err.message.contains("belongs to the airport of"));
-    assert!(
-        err.message
-            .contains(&sib_state.join("herdr-home").display().to_string())
-    );
+    assert!(!other_home.join("airport").exists());
 }
 
 #[test]
@@ -726,9 +815,11 @@ fn state_folder_change_comparison_handles_same_symlink_different_and_deleted_fol
     let sb = Sandbox::new("herdr");
     let herdr = FakeHerdr::new(&sb.home);
     sb.run_default(&herdr, &sb.base_env()).unwrap();
-
-    let same = sb.run_default(&herdr, &sb.base_env()).unwrap();
-    assert!(!same.state_folder_changed);
+    assert!(
+        !sb.run_default(&herdr, &sb.base_env())
+            .unwrap()
+            .state_folder_changed
+    );
 
     let alias = sb.root.join("state-alias");
     std::os::unix::fs::symlink(&sb.state, &alias).unwrap();

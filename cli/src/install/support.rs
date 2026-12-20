@@ -6,12 +6,19 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use crate::http::{SERVER_HOME_ENV, SERVER_URL_FILE_ENV, trimmed_env};
-use crate::server_agent::resolve_path;
+use crate::copies::io_error_code;
+use crate::http::SERVER_URL_FILE_ENV;
+use crate::server_agent::{
+    default_server_home as agent_default_server_home, resolve_path, server_home_from_env,
+};
 use crate::{AirportError, Env, auth};
 
-pub fn io_err(err: io::Error) -> AirportError {
-    AirportError::new(err.to_string())
+pub fn io_err_at(op: &str, path: &Path, err: io::Error) -> AirportError {
+    AirportError::new(format!(
+        "{}: {err}, {op} '{}'",
+        io_error_code(&err),
+        path.display()
+    ))
 }
 
 pub fn quote_shell(value: &str) -> String {
@@ -41,12 +48,18 @@ pub fn read_wrapper_var(text: &str, name: &str) -> Option<String> {
     None
 }
 
-pub fn read_wrapper(wrapper_path: &Path) -> Option<(Option<String>, Option<String>)> {
-    let text = fs::read_to_string(wrapper_path).ok()?;
-    Some((
+pub type WrapperVars = (Option<String>, Option<String>);
+
+pub fn read_wrapper(wrapper_path: &Path) -> Result<Option<WrapperVars>, AirportError> {
+    let text = match fs::read_to_string(wrapper_path) {
+        Ok(t) => t,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_err_at("open", wrapper_path, err)),
+    };
+    Ok(Some((
         read_wrapper_var(&text, SERVER_URL_FILE_ENV).filter(|v| !v.is_empty()),
         read_wrapper_var(&text, "AIRPORT_HOME").filter(|v| !v.is_empty()),
-    ))
+    )))
 }
 /// True when `candidate` resolves inside (or equal to) `parent_real`, following symlinks
 /// on the nearest existing ancestor.
@@ -70,38 +83,50 @@ pub fn is_inside(parent_real: &Path, candidate: &Path) -> bool {
     resolved.starts_with(parent_real)
 }
 
+fn resolve_user_home(env: &dyn Env, user_home: Option<&Path>) -> Result<PathBuf, AirportError> {
+    env.get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| user_home.map(Path::to_path_buf))
+        .or_else(auth::user_home_dir)
+        .ok_or_else(|| AirportError::new("cannot locate user home directory"))
+}
+
 /// The server's default home folder under `HOME` (ignoring `AIRPORT_SERVER_HOME` and
 /// `XDG_STATE_HOME`), matching `defaultServerHome` in `core/host/server-env.ts`.
 pub fn default_server_home(
     env: &dyn Env,
     user_home: Option<&Path>,
+    cwd: &Path,
 ) -> Result<PathBuf, AirportError> {
-    let home = env
-        .get("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| user_home.map(Path::to_path_buf))
-        .or_else(auth::user_home_dir)
-        .ok_or_else(|| AirportError::new("cannot locate user home directory"))?;
-    Ok(home.join(".local").join("state").join("airport-server"))
+    Ok(agent_default_server_home(
+        &resolve_user_home(env, user_home)?,
+        cwd,
+    ))
 }
 
 /// Resolves the server home matching `serverHome` in `core/host/server-env.ts`
-/// (`AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `default_server_home`).
-pub fn server_home(env: &dyn Env, user_home: Option<&Path>) -> Result<PathBuf, AirportError> {
-    if let Some(explicit) = trimmed_env(env, SERVER_HOME_ENV) {
-        return Ok(PathBuf::from(explicit));
-    }
-    if let Some(xdg) = trimmed_env(env, "XDG_STATE_HOME") {
-        return Ok(PathBuf::from(xdg).join("airport-server"));
-    }
-    default_server_home(env, user_home)
+/// (`AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `default_server_home`),
+/// sharing `server_agent::server_home_from_env`.
+pub fn server_home(
+    env: &dyn Env,
+    user_home: Option<&Path>,
+    cwd: &Path,
+) -> Result<PathBuf, AirportError> {
+    Ok(server_home_from_env(
+        env,
+        &resolve_user_home(env, user_home)?,
+        cwd,
+    ))
 }
 
-pub fn which_in_path(name: &str, path_env: Option<&str>) -> Option<PathBuf> {
+pub fn which_in_path(name: &str, path_env: Option<&str>, cwd: &Path) -> Option<PathBuf> {
     let paths = path_env?;
     for dir in paths.split(':').filter(|d| !d.is_empty()) {
-        let candidate = Path::new(dir).join(name);
+        let candidate = resolve_path(cwd, &Path::new(dir).join(name));
+        if !candidate.is_absolute() {
+            continue;
+        }
         if let Ok(meta) = fs::metadata(&candidate)
             && meta.is_file()
             && (meta.permissions().mode() & 0o111 != 0)
@@ -144,12 +169,17 @@ pub fn copy_file(
     to_dir: &Path,
     written: &mut Vec<PathBuf>,
 ) -> Result<(), AirportError> {
-    fs::create_dir_all(to_dir).map_err(io_err)?;
+    fs::create_dir_all(to_dir).map_err(|e| io_err_at("mkdir", to_dir, e))?;
     let name = from
         .file_name()
         .ok_or_else(|| AirportError::new(format!("missing file name: {}", from.display())))?;
     let to = to_dir.join(name);
-    fs::copy(from, &to).map_err(io_err)?;
+    if let Ok(meta) = fs::symlink_metadata(&to)
+        && meta.file_type().is_symlink()
+    {
+        fs::remove_file(&to).map_err(|e| io_err_at("unlink", &to, e))?;
+    }
+    fs::copy(from, &to).map_err(|e| io_err_at("copyfile", from, e))?;
     written.push(to);
     Ok(())
 }
@@ -162,14 +192,16 @@ pub fn copy_tree(
     written: &mut Vec<PathBuf>,
 ) -> Result<(), AirportError> {
     let dir = source.join(folder);
-    for entry in fs::read_dir(&dir).map_err(io_err)? {
-        let entry = entry.map_err(io_err)?;
+    for entry in fs::read_dir(&dir).map_err(|e| io_err_at("scandir", &dir, e))? {
+        let entry = entry.map_err(|e| io_err_at("scandir", &dir, e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if name == "tests" || name == "node_modules" {
             continue;
         }
         let rel = format!("{folder}/{name}");
-        let ft = entry.file_type().map_err(io_err)?;
+        let ft = entry
+            .file_type()
+            .map_err(|e| io_err_at("lstat", &entry.path(), e))?;
         if ft.is_dir() {
             copy_tree(source, program, &rel, wanted, written)?;
         } else if ft.is_file() && wanted(&rel) {
@@ -182,29 +214,35 @@ pub fn copy_tree(
 
 pub fn stage_executable(src: &Path, dst: &Path) -> Result<(), AirportError> {
     if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).map_err(io_err)?;
+        fs::create_dir_all(parent).map_err(|e| io_err_at("mkdir", parent, e))?;
     }
     let mut staged_os = dst.as_os_str().to_os_string();
     staged_os.push(format!(".new-{}", std::process::id()));
     let staged = PathBuf::from(staged_os);
     let res = fs::copy(src, &staged)
-        .and_then(|_| fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)))
-        .and_then(|()| fs::rename(&staged, dst));
+        .map_err(|e| io_err_at("copyfile", src, e))
+        .and_then(|_| {
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
+                .map_err(|e| io_err_at("chmod", &staged, e))
+        })
+        .and_then(|()| fs::rename(&staged, dst).map_err(|e| io_err_at("rename", dst, e)));
     if res.is_err() {
         let _ = fs::remove_file(&staged);
     }
-    res.map_err(io_err)
+    res
 }
 
 pub fn sweep_stray_files(dir: &Path, kept: &HashSet<PathBuf>) -> Result<(), AirportError> {
-    for entry in fs::read_dir(dir).map_err(io_err)? {
-        let entry = entry.map_err(io_err)?;
+    for entry in fs::read_dir(dir).map_err(|e| io_err_at("scandir", dir, e))? {
+        let entry = entry.map_err(|e| io_err_at("scandir", dir, e))?;
         let path = entry.path();
-        let ft = entry.file_type().map_err(io_err)?;
+        let ft = entry
+            .file_type()
+            .map_err(|e| io_err_at("lstat", &path, e))?;
         if ft.is_dir() {
             sweep_stray_files(&path, kept)?;
         } else if !kept.contains(&path) {
-            fs::remove_file(&path).map_err(io_err)?;
+            fs::remove_file(&path).map_err(|e| io_err_at("unlink", &path, e))?;
         }
     }
     Ok(())
@@ -308,22 +346,49 @@ mod tests {
         );
 
         // server_home ignores AIRPORT_SERVER_URL_FILE and follows AIRPORT_SERVER_HOME > XDG_STATE_HOME > HOME.
+        let cwd = Path::new("/work");
         let env1 = env_of(&[
             ("HOME", "/u"),
             ("XDG_STATE_HOME", "/xdg"),
-            (SERVER_HOME_ENV, " /srv "),
+            (crate::http::SERVER_HOME_ENV, " /srv "),
             (SERVER_URL_FILE_ENV, "/ignored/server.url"),
         ]);
-        assert_eq!(server_home(&env1, None).unwrap(), PathBuf::from("/srv"));
+        assert_eq!(
+            server_home(&env1, None, cwd).unwrap(),
+            PathBuf::from("/srv")
+        );
         let env2 = env_of(&[("HOME", "/u"), ("XDG_STATE_HOME", "/xdg")]);
         assert_eq!(
-            server_home(&env2, None).unwrap(),
+            server_home(&env2, None, cwd).unwrap(),
             PathBuf::from("/xdg/airport-server")
         );
         assert_eq!(
-            default_server_home(&env2, None).unwrap(),
+            default_server_home(&env2, None, cwd).unwrap(),
             PathBuf::from("/u/.local/state/airport-server")
         );
+
+        // which_in_path resolves relative PATH entries against cwd; read_wrapper returns Err on unreadable file.
+        let root = temp_root();
+        let rel_bin = root.join("rel-bin");
+        fs::create_dir_all(&rel_bin).unwrap();
+        let tool = rel_bin.join("fake-tool");
+        fs::write(&tool, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            which_in_path("fake-tool", Some("./rel-bin"), &root),
+            Some(tool)
+        );
+
+        let missing = root.join("no-wrapper");
+        assert_eq!(read_wrapper(&missing).unwrap(), None);
+        let unreadable = root.join("unreadable-wrapper");
+        fs::write(&unreadable, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        let err = read_wrapper(&unreadable).unwrap_err();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(err.message.contains("open"));
+        assert!(err.message.contains(&unreadable.display().to_string()));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
