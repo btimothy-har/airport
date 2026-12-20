@@ -107,8 +107,9 @@ fn space(id: &str, machine: Option<&str>, terms: &[&str]) -> AppSpace {
     AppSpace {
         id: id.into(),
         folder: "/repos/alpha".into(),
-        machine: machine.map(String::from),
+        machine: Some(machine.map(String::from)),
         tabs: vec![tab],
+        active: false,
     }
 }
 
@@ -163,6 +164,17 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
         &c,
         &ctrl,
         &with_t1,
+        Some(&exited_t1),
+        100_000
+    ));
+    let omitted_machine: AppSpace = serde_json::from_str(
+        r#"{"id":"sp1","folder":"/repos/alpha","tabs":[{"id":"tb1","name":"tower","terminals":[{"terminal":"t1","pane":"p1"}]}]}"#,
+    )
+    .unwrap();
+    assert!(!is_claim_stale(
+        &c,
+        &ctrl,
+        &[omitted_machine],
         Some(&exited_t1),
         100_000
     ));

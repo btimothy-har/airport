@@ -177,7 +177,7 @@ pub fn next_text(plan: &Plan) -> String {
     }
 }
 
-fn plan_line(plan: &Plan, now_ms: i64) -> String {
+pub(crate) fn plan_line(plan: &Plan, now_ms: i64) -> String {
     let where_str = if let Some(ended) = &plan.ended {
         format!("ended by {}: {}", wire_str(ended.by), quote(&ended.reason))
     } else if let Some(step) = current_step(plan) {

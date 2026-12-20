@@ -12,6 +12,13 @@ const PLACE_USAGE: &str = "place needs set | list | show | remove";
 const SET_USAGE: &str = "place set [<folder>] [--worktree-folder <dir> | --clear-worktree-folder] [--extra-path <rel>]... [--clear-extra-paths] [--setup-command <cmd> | --clear-setup-command]";
 pub const SERVER_OLDER_MESSAGE: &str = "the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal";
 
+pub(crate) fn server_plain_place_text(dir: &Path) -> String {
+    format!(
+        "{} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one.",
+        dir.display()
+    )
+}
+
 #[derive(Debug, Default)]
 struct ParsedSet {
     folder: Option<String>,
@@ -171,15 +178,19 @@ pub fn folder_place_key(dir: &Path) -> String {
     resolved.to_string_lossy().into_owned()
 }
 
+pub(crate) fn is_server_older(err: &ClientError) -> bool {
+    (err.status == 404 && err.code != "not_found") || err.status == 405
+}
+
 pub fn map_place_error(err: ClientError) -> AirportError {
-    if (err.status == 404 && err.code != "not_found") || err.status == 405 {
+    if is_server_older(&err) {
         AirportError::new(SERVER_OLDER_MESSAGE)
     } else {
         AirportError::new(err.message)
     }
 }
 
-fn resolve_show_client(
+pub(crate) fn resolve_show_client(
     cfg: &ServerConfig,
     env: &dyn Env,
     space: Option<&str>,
