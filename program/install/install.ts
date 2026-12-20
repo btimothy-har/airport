@@ -208,7 +208,7 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 			if (entry.isFile() && !parts.includes("tests") && !parts.includes("node_modules") && wanted(file)) copy(path.join(source, file), path.join(program, path.dirname(file)));
 		}
 	};
-	// The program: its `.ts` files (the compiled program's entry and its macros are the program itself, not files it runs) and the controller's start script. The omp side, the flight plan engine with its kinds too, which a flight loads with `--extension`.
+	// The program: its `.ts` files (the compiled program's entry and its macros are the program itself, not files it runs). The omp side carries the controller's start script and the flight plan engine with its kinds, which a flight loads with `--extension`.
 	for (const folder of ["client", "core", "program"]) copyTree(folder, file => file !== path.join("program", "cli", "binary.ts") && file !== path.join("program", "install", "payload.ts") && isProgram(path.basename(file)));
 	copyTree("omp-session", () => true);
 	// The folders omp reads as plugin roots (`--plugin-dir`), every file in each at the same paths: `prompts/commands/` (skills and commands for controllers alone) and `prompts/` itself, whose `agents/` and `skills/` both roles load.

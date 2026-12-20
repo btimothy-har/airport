@@ -13,7 +13,7 @@ const LAID_SHAPE = /^(?:WATCHDOG\.yml|(?:rules|agents|commands)\/[^/]+\.md|skill
 function copyShippedExtras(root: string, agentDir: string): void {
 	const extrasRoot = path.join(root, "extras");
 	for (const unit of fs.readdirSync(extrasRoot, { withFileTypes: true })) {
-		if (!unit.isDirectory() || unit.name === "tests") continue;
+		if (!unit.isDirectory()) continue;
 		const unitDir = path.join(extrasRoot, unit.name);
 		for (const entry of fs.readdirSync(unitDir, { recursive: true, withFileTypes: true })) {
 			if (!entry.isFile()) continue;
