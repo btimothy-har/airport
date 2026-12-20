@@ -55,16 +55,16 @@ pub fn run_install(
     io: CliIo<'_>,
 ) -> Result<Vec<String>, AirportError> {
     let (raw_home, raw_server) = parse_install_args(args)?;
-    let exe = std::env::current_exe().ok();
-    let source = resolve_checkout_source(exe.as_deref())?;
+    let exe = std::env::current_exe().map_err(|_| {
+        AirportError::new("airport install: cannot locate the running airport binary")
+    })?;
+    let source = resolve_checkout_source(Some(exe.as_path()))?;
     let cwd = io
         .cwd
         .map(Path::to_path_buf)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let path_env = env.get("PATH");
     let which = |name: &str| which_in_path(name, path_env.as_deref(), &cwd);
-    let bun =
-        which("bun").ok_or_else(|| AirportError::new("airport install: bun is not on PATH"))?;
     let head = runner.run(
         "git",
         &["-C", &source.to_string_lossy(), "rev-parse", "HEAD"],
@@ -83,7 +83,7 @@ pub fn run_install(
         &raw_home,
         raw_server.as_deref(),
         &source,
-        bun,
+        exe,
         build,
         &which,
         env,
@@ -139,7 +139,7 @@ pub fn run_install_with(
     raw_home: &Path,
     raw_server: Option<&Path>,
     source: &Path,
-    bun: PathBuf,
+    binary: PathBuf,
     build: Build,
     which: &dyn Fn(&str) -> Option<PathBuf>,
     env: &dyn Env,
@@ -176,7 +176,7 @@ pub fn run_install_with(
 
     let earlier = home.join("mods/airport-tickets/main.js").exists();
     let tools = InstallTools {
-        bun,
+        binary,
         which,
         build: build.clone(),
         bin,
@@ -301,7 +301,7 @@ mod tests {
                 &sb.home,
                 srv,
                 &sb.source,
-                PathBuf::from("/opt/bun/bin/bun"),
+                sb.cli_bin.clone(),
                 default_build(),
                 &w,
                 &env,
@@ -365,7 +365,7 @@ mod tests {
                 &sb.home,
                 Some(&sb.server_bin),
                 &sb.source,
-                PathBuf::from("/opt/bun/bin/bun"),
+                sb.cli_bin.clone(),
                 default_build(),
                 &w,
                 &env,
@@ -448,7 +448,7 @@ mod tests {
             &sb.home,
             Some(&sb.server_bin),
             &sb.source,
-            PathBuf::from("/opt/bun/bin/bun"),
+            sb.cli_bin.clone(),
             default_build(),
             &w,
             &env,

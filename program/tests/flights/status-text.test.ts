@@ -4,7 +4,8 @@ import * as path from "node:path";
 import { sessionName } from "../../../core/store/tickets/names.ts";
 import { type Tickets } from "../../../core/store/tickets/types.ts";
 import { type Flight } from "../../../core/store/store.ts";
-import { type Fixture, addFlight, register, runOp, gitSandbox, COPY_LINE, COPY_GONE } from "../../../testing/world.ts";
+import { type Fixture, addFlight, register, gitSandbox, COPY_LINE, COPY_GONE } from "../../../testing/world.ts";
+import { runOp } from "../../../testing/program-ops.ts";
 import { ELSEWHERE, OMP, capitalTwin, endedFlight, file, filedIn, folderOf, held, key, queued, sessionNameOf, statusJson, tower } from "../../../testing/flight-ops.ts";
 
 gitSandbox();
