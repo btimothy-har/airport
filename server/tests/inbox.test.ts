@@ -451,7 +451,20 @@ describe("controller inbox read and mark", () => {
 			{ headers: { Authorization: `Bearer ${pilot}` }, signal: ac.signal },
 		);
 		expect(sseRes.status).toBe(200);
-		await Bun.sleep(40);
+		const liveDeadline = Date.now() + 2000;
+		let becameLive = false;
+		while (Date.now() < liveDeadline) {
+			const sessions = await req<{ sessions: Array<{ key: string; presence: string }> }>(
+				`${url}/api/v1/towers/t1/sessions`,
+				humanToken,
+			);
+			if (sessions.body.sessions.find((s) => s.key === "t1/f1@p1")?.presence === "live") {
+				becameLive = true;
+				break;
+			}
+			await Bun.sleep(20); // Poll subprocess HTTP state until async presence transition completes.
+		}
+		expect(becameLive).toBe(true);
 		ac.abort();
 
 		const deadline = Date.now() + 2000;
