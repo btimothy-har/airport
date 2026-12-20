@@ -40,12 +40,12 @@ describe("the controller's pushed inbox notifier", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await controller.fire("session_start");
 		await waitForLive(controller);
-		// E1, R1: zero interval timers at start and after flight watch.
+		// Zero interval timers at start and after flight watch.
 		expect(controller.timers).toEqual([]);
 		expect(await controller.run("flight", { op: "watch", seconds: 10 })).toEqual({ text: "watching every 10 s" });
 		expect(controller.timers).toEqual([]);
 
-		// E2, R2: a pilot files a ticket and posts a board message; pushed line carries ONLY the count, zero item text.
+		// A pilot files a ticket and posts a board message; pushed line carries ONLY the count, zero item text.
 		const pilot = await pilotClient(controller);
 		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Secret ticket title XYZ", body: "Secret body" });
 		await waitFor(() => controller.sent.length === 1);
@@ -67,7 +67,7 @@ describe("the controller's pushed inbox notifier", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await controller.fire("session_start");
 		await waitForLive(controller);
-		// E3, R3: busy controller receives zero pushes mid-turn.
+		// Busy controller receives zero pushes mid-turn.
 		controller.idle = () => false;
 		const pilot = await pilotClient(controller);
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
@@ -119,7 +119,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("session_start");
 		await waitForLive(controller);
 
-		// E4: mute with watch 0.
+		// Mute with watch 0.
 		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "the watch is off" });
 		const pilot = await pilotClient(controller);
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted", body: "b" });
@@ -131,9 +131,94 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitFor(() => controller.sent.length === 1);
 		expect(controller.sent[0]).toEqual([unreadLine(1), { attribution: "agent" }]);
 
-		// Firing the 60 s footer/repair tick while healthy does NOT reconnect or re-send the same unread count.
-		for (const timer of controller.footer) await timer.run();
+		// Firing the 60 s footer/repair tick while healthy opens ZERO new /api/v1/events connections (guards streamHealthy).
+		let eventOpens = 0;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/events")) eventOpens++;
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			for (const timer of controller.footer) await timer.run();
+			await Bun.sleep(100);
+			expect(eventOpens).toBe(0);
+			expect(controller.sent).toHaveLength(1);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("busy push updates pendingCount even when equal to last notified count, and reconnect does not re-send an unchanged count", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+
+		// 6 tickets while idle -> notifiedCount = 6; busy partial updates reads 5 leaving 1; 5 more filed -> afterTurn sends 6 (not stale 5).
+		for (let i = 0; i < 6; i++) {
+			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `Init ${i}`, body: "b" });
+		}
+		await waitFor(() => controller.sent.some(m => m[0] === unreadLine(6)));
+		controller.idle = () => false;
+		await controller.run("flight", { op: "updates" });
+		for (let i = 0; i < 5; i++) {
+			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `More ${i}`, body: "b" });
+		}
 		await Bun.sleep(150);
-		expect(controller.sent).toHaveLength(1);
+		const before = controller.delayed.length;
+		await controller.fire("agent_end", { willContinue: false });
+		expect(controller.delayed).toHaveLength(before + 1);
+		controller.idle = () => true;
+		const sentBefore = controller.sent.length;
+		await controller.delayed.at(-1)!.run();
+		expect(controller.sent[sentBefore]).toEqual([unreadLine(6), { attribution: "agent" }]);
+
+		// Reconnect pushing the same unchanged count 6 does not send a duplicate notice (guards notifiedCount).
+		const countBeforeReconnect = controller.sent.length;
+		const realFetch = globalThis.fetch;
+		let injected = false;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/events") && !injected) {
+				injected = true;
+				const body = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: SPACE, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`;
+				return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await controller.fire("session_shutdown");
+			await controller.fire("session_start");
+			await Bun.sleep(150);
+			expect(controller.sent).toHaveLength(countBeforeReconnect);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("a rejected or thrown pi.sendUserMessage keeps pendingCount for retry on afterTurn without crashing", async () => {
+		let failOnce = true;
+		const controller = await boot(CONTROLLER_ENV);
+		const origPush = controller.sent.push.bind(controller.sent);
+		controller.sent.push = ((...items: Parameters<typeof origPush>) => {
+			if (failOnce) {
+				failOnce = false;
+				throw new Error("omp busy");
+			}
+			return origPush(...items);
+		}) as typeof controller.sent.push;
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retry me", body: "b" });
+		await Bun.sleep(150);
+		expect(controller.sent).toEqual([]);
+
+		const before = controller.delayed.length;
+		await controller.fire("agent_end", { willContinue: false });
+		expect(controller.delayed).toHaveLength(before + 1);
+		await controller.delayed.at(-1)!.run();
+		expect(controller.sent).toEqual([[unreadLine(1), { attribution: "agent" }]]);
 	});
 });

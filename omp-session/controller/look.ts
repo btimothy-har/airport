@@ -58,12 +58,13 @@ export function registerLook(s: AirportSession): Look {
 			cancelTimer(ctx);
 			return;
 		}
-		if (total === notifiedCount) return;
+		if (total !== notifiedCount) notifiedCount = 0;
 		if (!ctx) {
 			pendingCount = total;
 			return;
 		}
 		if (ctx.isIdle()) {
+			if (total === notifiedCount) return;
 			cancelTimer(ctx);
 			deliver(ctx, total);
 		} else {
