@@ -126,10 +126,11 @@ pub fn is_claim_stale(
     {
         return false;
     }
-    let Some(space) = spaces
-        .iter()
-        .find(|candidate| candidate.is_local_machine() && candidate.id == claim.tower_id)
-    else {
+    // Fail closed: treat any workspace not explicitly on another machine as the holder's listing,
+    // so a listing that omits `machine` still keeps the claim while its tab holds the terminal.
+    let Some(space) = spaces.iter().find(|candidate| {
+        !matches!(candidate.machine, Some(Some(_))) && candidate.id == claim.tower_id
+    }) else {
         return true;
     };
     !space.tabs.iter().any(|tab| {

@@ -135,7 +135,8 @@ describeCli("airport open tower CLI specs", target => {
 			`this folder's tower is already open in workspace sp1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${f.placeKey}\` in a plain terminal)\n`,
 		);
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
-		expect(fs.existsSync(path.join(path.dirname(f.repo), "state", "spaces", "sp2", "controller.token"))).toBe(false);
+		expect(() => fs.lstatSync(path.join(path.dirname(f.repo), "state", "spaces", "sp2", "controller.token"))).toThrow();
+		expect((await admin.agents.listTowers()).map(t => t.id)).toEqual(["sp1"]);
 		expect(sp2.tabs.some(t => t.name === "tower")).toBe(false);
 	});
 });
