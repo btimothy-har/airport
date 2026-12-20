@@ -148,43 +148,22 @@ fn server_db_path(home: &Path) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("airport.db"))
 }
-fn resolve_abs(path: PathBuf) -> Result<PathBuf, String> {
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        let cwd = std::env::current_dir().map_err(|e| format!("current_dir: {e}"))?;
-        Ok(cwd.join(path))
-    }
-}
-
-fn resolve_human_token_path(home: &Path) -> Result<PathBuf, String> {
-    if let Ok(v) = std::env::var("AIRPORT_ADMIN_TOKEN_FILE")
-        && !v.trim().is_empty()
-    {
-        return resolve_abs(PathBuf::from(v.trim()));
-    }
-    if let Ok(v) = std::env::var("XDG_CONFIG_HOME")
-        && !v.trim().is_empty()
-    {
-        return Ok(resolve_abs(PathBuf::from(v.trim()))?
-            .join("airport")
-            .join("human-token"));
-    }
+fn resolve_human_token_path(
+    home: &Path,
+) -> Result<airport_protocol::token_path::HumanTokenResolution, String> {
+    let admin = std::env::var("AIRPORT_ADMIN_TOKEN_FILE").ok();
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
     let user_home = std::env::var("HOME")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .ok_or("AIRPORT_ADMIN_TOKEN_FILE, XDG_CONFIG_HOME, or HOME must be set")?;
-    let default_home = PathBuf::from(&user_home).join(".local/state/airport-server");
-    if home != default_home {
-        return Err(format!(
-            "server home {} is not ~/.local/state/airport-server; set AIRPORT_ADMIN_TOKEN_FILE or XDG_CONFIG_HOME to tell airport-server where to read/write human-token",
-            home.display()
-        ));
-    }
-    Ok(PathBuf::from(user_home)
-        .join(".config")
-        .join("airport")
-        .join("human-token"))
+        .map(PathBuf::from);
+    airport_protocol::token_path::resolve_human_token_path(
+        admin.as_deref(),
+        xdg.as_deref(),
+        user_home.as_deref(),
+        None,
+        Some(home),
+    )
 }
 
 async fn serve() -> Result<(), String> {
@@ -197,7 +176,7 @@ async fn serve() -> Result<(), String> {
     }
 
     let home = server_home()?;
-    let human_token_path = resolve_human_token_path(&home)?;
+    let human_token = resolve_human_token_path(&home)?;
     let db_path = server_db_path(&home);
     let retention_secs = std::env::var("AIRPORT_EVENT_RETENTION_SECS")
         .ok()
@@ -218,7 +197,13 @@ async fn serve() -> Result<(), String> {
         set_mode(&home, 0o700)?;
     }
     let mut home_lock = HomeLock::acquire(&home)?;
-    let store = Arc::new(Store::open(&db_path, &home, &human_token_path, cfg)?);
+    let store = Arc::new(Store::open(
+        &db_path,
+        &home,
+        &human_token.path,
+        !human_token.is_explicit_override,
+        cfg,
+    )?);
     if home_existed {
         set_mode(&home, 0o700)?;
     }

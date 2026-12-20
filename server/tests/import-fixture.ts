@@ -3,6 +3,7 @@ import { afterEach } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 const TICKET_FILE = "airport.db";
 const SCRATCHPAD_FILE = "scratchpad.db";
 
@@ -319,8 +320,11 @@ export interface ImportFixture {
 export async function startServed(env: Record<string, string>, home: string, targetDb?: string): Promise<ServedImport> {
 	const deadline = AbortSignal.timeout(4000);
 	const stopWatching = new AbortController();
-	const serveEnv: Record<string, string> = { ...env, AIRPORT_SERVER_HOME: home, AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"), AIRPORT_BIND: "127.0.0.1:0" };
-	if (targetDb !== undefined) serveEnv.AIRPORT_SERVER_DB_PATH = targetDb;
+	const serveEnv = testServerEnv(home, {
+		AIRPORT_HOME: env.AIRPORT_HOME,
+		XDG_STATE_HOME: env.XDG_STATE_HOME,
+		AIRPORT_SERVER_DB_PATH: targetDb ?? env.AIRPORT_SERVER_DB_PATH,
+	});
 	const proc = Bun.spawn([BIN, "serve"], {
 		env: serveEnv,
 		stdin: "ignore",

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 import { importFixture, runMigrate } from "./import-fixture.ts";
 
@@ -53,7 +54,7 @@ async function startServer(home: string, extraEnv: Record<string, string | undef
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"), AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -178,7 +179,7 @@ describe("airport HTTP server", () => {
 	test("non-loopback bind address is refused on startup", async () => {
 		const home = mkHome();
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"), AIRPORT_BIND: "0.0.0.0:0" },
+			env: testServerEnv(home, { AIRPORT_BIND: "0.0.0.0:0" }),
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -202,7 +203,7 @@ describe("airport HTTP server", () => {
 		const beforeBytes = fs.readFileSync(dbPath);
 
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"), AIRPORT_BIND: "127.0.0.1:0" },
+			env: testServerEnv(home),
 			stdout: "pipe",
 			stderr: "pipe",
 		});

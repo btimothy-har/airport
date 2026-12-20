@@ -311,8 +311,16 @@ impl Store {
         path: &Path,
         home_dir: &Path,
         human_token_path: &Path,
+        tighten_token_parent: bool,
         cfg: StoreConfig,
     ) -> Result<Self, String> {
+        let existed_before = path.exists();
+        if !existed_before && human_token_path.exists() {
+            return Err(format!(
+                "a person token already exists at {} for another database: move it aside or set AIRPORT_ADMIN_TOKEN_FILE",
+                human_token_path.display()
+            ));
+        }
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
         let version = schema_version(&conn)?;
         set_mode(path, 0o600)?;
@@ -321,7 +329,20 @@ impl Store {
         )
         .map_err(|e| format!("pragmas: {e}"))?;
         apply_schema_steps(&mut conn, version)?;
-        crate::auth::ensure_bootstrap_human_token(&conn, home_dir, human_token_path)?;
+        if let Err(err) = crate::auth::ensure_bootstrap_human_token(
+            &conn,
+            home_dir,
+            human_token_path,
+            tighten_token_parent,
+        ) {
+            drop(conn);
+            if !existed_before {
+                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+                let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+            }
+            return Err(err);
+        }
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
         prune_events_tx(&tx, cfg, now_ms()).map_err(|e| format!("startup prune: {e:?}"))?;
         tx.commit().map_err(|e| format!("prune commit: {e}"))?;
@@ -339,7 +360,7 @@ impl Store {
         home_dir: &Path,
         cfg: StoreConfig,
     ) -> Result<Self, String> {
-        Self::open(path, home_dir, &home_dir.join("human-token"), cfg)
+        Self::open(path, home_dir, &home_dir.join("human-token"), true, cfg)
     }
     pub fn database_created(&self) -> bool {
         self.created

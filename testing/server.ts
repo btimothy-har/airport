@@ -39,23 +39,37 @@ export interface RunningServer {
 	stop(signal?: NodeJS.Signals): Promise<void>;
 }
 
+/** Builds an isolated environment for spawning `airport-server` in tests, pinning HOME and XDG paths under `home`. */
+export function testServerEnv(
+	home: string,
+	extraEnv: Record<string, string | undefined> = {},
+): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const [k, v] of Object.entries(process.env)) {
+		if (v === undefined) continue;
+		if (k === "AIRPORT_SERVER_DB_PATH" || k.startsWith("AIRPORT_EVENT_")) continue;
+		env[k] = v;
+	}
+	env.HOME = home;
+	env.XDG_CONFIG_HOME = path.join(home, ".config");
+	env.XDG_STATE_HOME = path.join(home, ".local", "state");
+	env.AIRPORT_SERVER_HOME = home;
+	env.AIRPORT_ADMIN_TOKEN_FILE = path.join(home, "human-token");
+	env.AIRPORT_BIND = "127.0.0.1:0";
+	for (const [k, v] of Object.entries(extraEnv)) {
+		if (v === undefined) delete env[k];
+		else env[k] = v;
+	}
+	return env;
+}
+
 export async function startServer(home: string, extraEnv: Record<string, string> = {}): Promise<RunningServer> {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
-	const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
-	delete cleanEnv.AIRPORT_SERVER_DB_PATH;
-	for (const key of Object.keys(cleanEnv)) {
-		if (key.startsWith("AIRPORT_EVENT_")) delete cleanEnv[key];
-	}
-	const humanTokenFile = extraEnv.AIRPORT_ADMIN_TOKEN_FILE ?? path.join(home, "human-token");
+	const env = testServerEnv(home, extraEnv);
+	const humanTokenFile = env.AIRPORT_ADMIN_TOKEN_FILE ?? path.join(home, "human-token");
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: {
-			...cleanEnv,
-			AIRPORT_SERVER_HOME: home,
-			AIRPORT_ADMIN_TOKEN_FILE: humanTokenFile,
-			AIRPORT_BIND: "127.0.0.1:0",
-			...extraEnv,
-		},
+		env,
 		stdout: "pipe",
 		stderr: "pipe",
 	});

@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import { cleanupTestServers, startServer as startSharedServer } from "../../testing/server.ts";
 
 type AuthIdentity = components["schemas"]["AuthIdentity"];
 type MintTokenResponse = components["schemas"]["MintTokenResponse"];
@@ -644,6 +645,7 @@ describe("server sign-in tokens and role auth", () => {
 		expect(stderr).toContain("a person token already exists at");
 		expect(stderr).toContain("AIRPORT_ADMIN_TOKEN_FILE");
 		expect(fs.readFileSync(tokenFile, "utf8")).toBe("existing-secret\n");
+		expect(fs.existsSync(path.join(home, "airport.db"))).toBe(false);
 	});
 
 	test("does not mint a second person token when database has a bootstrap row and target file is missing", async () => {
@@ -713,5 +715,37 @@ describe("server sign-in tokens and role auth", () => {
 		expect(me.status).toBe(200);
 		proc.kill("SIGTERM");
 		await proc.exited;
+	});
+
+	test("does not chmod an existing parent directory of explicit AIRPORT_ADMIN_TOKEN_FILE", async () => {
+		const home = mkHome();
+		const parent = mkHome();
+		fs.chmodSync(parent, 0o755);
+		const tokenFile = path.join(parent, "my-token");
+		const srv = await startServer(home, { AIRPORT_ADMIN_TOKEN_FILE: tokenFile });
+		expect(fs.statSync(parent).mode & 0o777).toBe(0o755);
+		expect(fs.statSync(tokenFile).mode & 0o777).toBe(0o600);
+		srv.proc.kill("SIGTERM");
+		await srv.proc.exited;
+	});
+
+	test("testServerEnv isolates HOME and XDG_CONFIG_HOME from caller shell", async () => {
+		const sentinelXdg = mkHome();
+		const prevXdg = process.env.XDG_CONFIG_HOME;
+		process.env.XDG_CONFIG_HOME = sentinelXdg;
+		try {
+			const home = mkHome();
+			try {
+				const srv = await startSharedServer(home);
+				expect(fs.existsSync(path.join(sentinelXdg, "airport"))).toBe(false);
+				expect(fs.existsSync(path.join(home, "human-token"))).toBe(true);
+				await srv.stop();
+			} finally {
+				await cleanupTestServers();
+			}
+		} finally {
+			if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+			else process.env.XDG_CONFIG_HOME = prevXdg;
+		}
 	});
 });

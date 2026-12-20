@@ -111,6 +111,7 @@ pub fn ensure_bootstrap_human_token(
     conn: &Connection,
     home_dir: &Path,
     human_token_path: &Path,
+    tighten_parent: bool,
 ) -> Result<(), String> {
     let exists: Option<String> = conn
         .query_row(
@@ -141,8 +142,11 @@ pub fn ensure_bootstrap_human_token(
     if let Some(parent) = human_token_path.parent()
         && !parent.as_os_str().is_empty()
     {
+        let parent_existed = parent.exists();
         std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
-        crate::store::set_mode(parent, 0o700)?;
+        if tighten_parent || !parent_existed {
+            crate::store::set_mode(parent, 0o700)?;
+        }
     }
     let token_id = format!("tok_{}", random_hex(8)?);
     let raw = random_hex(32)?;
