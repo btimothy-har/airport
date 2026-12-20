@@ -2,7 +2,7 @@
 import type { Effort } from "../../core/store/store.ts";
 
 export type FlightOp = "new" | "start" | "assign" | "send" | "close" | "status" | "sessions" | "updates" | "watch";
-export type FlightParams = { op: FlightOp; flight?: string; title?: string; charter?: string; repo?: string; effort?: Effort; ticket?: number; text?: string; seconds?: number; limit?: number };
+export type FlightParams = { op: FlightOp; flight?: string; title?: string; charter?: string; repo?: string; effort?: Effort; ticket?: number; text?: string; seconds?: number; limit?: number; status?: boolean };
 
 export const FLIGHT_NEEDS: Record<FlightOp, (keyof FlightParams)[]> = {
 	new: ["title", "charter"],

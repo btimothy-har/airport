@@ -9,7 +9,7 @@ import { DELIVERY_MS } from "../../../core/store/deliveries.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { openSessionStore } from "../../shared/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, status, polling, blocked, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
+import { SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, polling, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -46,7 +46,7 @@ describe("roles", () => {
 		expect(steering).toContain("A ticket another flight of your tower holds or reported `done` is refused while the tower lists that flight: ask its pilot to let it go with `ticket release`. A claim whose session has ended goes back to the queue once the session took the message and is assigned; an assign the session did not take leaves it held; a `done` ticket of a flight whose session has ended is refused: close that flight, or start it again on the user's yes.");
 		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session, which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. A session that took the message but did not confirm it may still show it (check its status before sending again); one that did not take the message answers `flight <id>'s session could not take the message: not delivered`. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
 		expect(steering).not.toContain("has not armed its mailbox");
-		expect(steering).toContain("and records `given` in the ticket's log (`sent back` for a `done` ticket) only once the session took it: an assign the session did not take records nothing, and its refusals are those of `send`");
+		expect(steering).toContain("and records the flight as the ticket's assignee (`assigned_to`) only once the session took it: an assign the session did not take records nothing, and its refusals are those of `send`");
 		expect(steering).toContain("`assign` {flight, ticket, text?}: hands a flight's live session the message that a ready ticket is its to claim");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types a message", "unsubmitted", "undefined"]) expect(steering).not.toContain(gone);
 		expect(steering).not.toContain("no length limit");
@@ -110,17 +110,16 @@ describe("roles", () => {
 		expect(line("close")).toContain("it removes the flight's working copy after saving what was not committed as a `.patch` file (kept 30 days; ignored files go with the copy), and the answer says what it did or why the copy stays; no branch is deleted, branches stay until the user clears them or asks a flight to.");
 	});
 
-	test("the controller's flight tool says that status marks nothing read, that updates shows the status then the capped updates, marks read what it shows, leaves out what went stale and never a pilot's message, with all the conditions, and that watch sets how often the tower looks (30 s until set, 0 for never) and when the count comes", async () => {
+	test("the controller's flight tool says that status marks nothing read and names airport check, that updates fetches from the server inbox with optional status, and that watch toggles server-pushed unread notices", async () => {
 		const description = (await boot(CONTROLLER_ENV)).tools.find(tool => tool.name === "flight")!.description;
 		const line = (op: string): string => description.split("\n").find(text => text.startsWith(`- \`${op}\``)) ?? "";
-		expect(line("status")).toEndWith("It marks nothing read.");
-		expect(line("updates")).toStartWith("- `updates`: the status of every flight, as `status` shows it, then up to 5 updates from your flights you have not read, and marks read what it shows; an answer that ends with `<n> more unread` wants another `updates`.");
-		expect(line("updates")).toContain("An update is a line (a flight reported done, filed a ticket or let one go, a ticket went back to the queue) or a pilot's message, shown with its text below a marking line, naming the flight, and never left out; each line says what it asks of you.");
-		expect(line("updates")).toContain("A flight whose session ended, is blocked on a dialog, shows an error, is not where it works, shares its worktree, did not report in, has its flight plan held or has sat idle for 10 minutes while it holds a claimed ticket or an unclaimed assignment shows so in the status, and the tower counts it unread until a pull has shown it: that pull names the flight among its updates.");
-		expect(line("updates")).toContain("It answers from the state now: an update on a ticket closed since is left out.");
-		expect(line("updates")).toEndWith("The tower tells you how many are unread, messages included; no update read is shown again.");
+		expect(line("status")).toContain("It marks nothing read.");
+		expect(line("status")).toContain("airport check");
+		expect(line("updates")).toStartWith("- `updates` {status?}: fetches up to 5 unread updates from your flights from the server inbox and marks read what it shows (pass `status: true` to include the tower's status above them; omitted by default);");
+		expect(line("updates")).toContain("airport check");
 		expect(line("updates")).not.toContain("stuck");
-		expect(line("watch")).toBe("- `watch` {seconds}: how many seconds apart the tower looks at your flights, 30 until you set it; 0 turns it off, and then the tower never tells you of unread updates, otherwise 5 to 86400. A look runs only while you are idle and, when anything is unread, tells you how many then; a look skipped because a turn was running is made up for about a second after that turn ends (not after every turn). Nothing is queued while you are busy. A flight that has sat idle for 10 minutes while it holds a claimed ticket or an unclaimed assignment is counted unread too, once for each idle spell.");
+		expect(line("watch")).toContain("turns server-pushed unread notices on or off (0 turns them off; any integer from 5 to 86400 turns them on — the number sets no interval, 30 by default).");
+		expect(line("watch")).toContain("carries only the unread count, never item text.");
 	});
 
 	test("the ticket tool's texts say what a label is, to read the labels before replacing them, what the in-use line lists, and how a new colour is picked", async () => {
@@ -251,8 +250,8 @@ describe("the environment", () => {
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1" });
 		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
 		expect(await controller.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("a controller cannot claim"));
-		await controller.round();
-		expect(controller.calls().at(-1)?.args).toEqual(["status", "--json"]);
+		await controller.run("flight", { op: "status" });
+		expect(controller.calls().at(-1)?.args).toEqual(["status"]);
 	});
 
 	test("git and the airport program are started with the process's environment as it is at the call, the airport program without OMPCODE", async () => {
@@ -260,7 +259,7 @@ describe("the environment", () => {
 		process.env.HC_PROBE = "at the first call";
 		await controller.run("flight", { op: "status" });
 		process.env.HC_PROBE = "at the second call";
-		await controller.round();
+		await controller.run("flight", { op: "status" });
 		expect(controller.calls().map(call => [call.env.OMPCODE, call.env.HC_PROBE])).toEqual([["unset", "at the first call"], ["unset", "at the second call"]]);
 
 		const flight = await boot(SERVER_FLIGHT_ENV);
@@ -289,16 +288,14 @@ describe("what holds whatever the operation", () => {
 	test("no text a flight wrote reaches the model through the flight tool or the poll's message, which name flights and ticket numbers only", async () => {
 		const controller = await polling();
 		const admin = controller.server!.admin;
-		await admin.agents.markControllerRead(SPACE, { cursor: 0, conditions: [] });
+		await admin.agents.markInboxRead(SPACE, { cursor: 0, conditions: [] });
 		const id = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" })).id;
 		await admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "SECRET note" });
 		await admin.tickets.postUpdate(id, { state: "done", text: "SECRET done", pull: "SECRET pull" });
-		controller.program({ out: status([blocked("a", "t1")]) });
-		await controller.round();
-		expect(controller.sent).toHaveLength(1);
-		expect(String(controller.sent[0][0])).not.toContain("SECRET");
+		const updates = await controller.run("flight", { op: "updates" });
+		expect(updates.text).not.toContain("SECRET");
 		controller.program({ out: "flight a is working" });
 		for (const params of [{ op: "status" }, { op: "start", flight: "a" }, { op: "send", flight: "a", text: "go" }, { op: "assign", flight: "a", ticket: id }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
 		for (const params of [{ op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "merged" }, { op: "note", ticket: id, text: "ok" }]) expect((await controller.run("ticket", params)).text).not.toContain("SECRET");
@@ -314,7 +311,6 @@ describe("what holds whatever the operation", () => {
 		const open = (await seed(flight, "Second")).id;
 		for (const ticket of [mine, open]) await flight.server!.admin.tickets.postUpdate(ticket, { state: "ready", text: "" });
 		await flight.run("ticket", { op: "claim", ticket: mine });
-		controller.program({ out: status([blocked("a", "t1")]) });
 
 		// What each call asks `Bun.spawn` and `Bun.spawnSync` to start. That the programs the extension needs do run is pinned by the scripted `airport` and `git`.
 		const started: string[][] = [];
@@ -338,7 +334,7 @@ describe("what holds whatever the operation", () => {
 		}
 		try {
 			await step("controller session start", "nothing", () => controller.fire("session_start"));
-			await step("poll round", "airport", () => controller.round());
+			await step("controller flight updates", "nothing", () => controller.run("flight", { op: "updates" }));
 			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }, { op: "send", flight: "a", text: "go" }, { op: "close", flight: "a" }, { op: "status" }];
 			for (const params of controllerFlight) await step(`controller flight ${params.op}`, "airport", () => controller.run("flight", params));
 			await step("controller flight watch", "nothing", () => controller.run("flight", { op: "watch", seconds: 10 }));

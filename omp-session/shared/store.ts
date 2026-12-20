@@ -6,40 +6,34 @@ import type {
 	EventStream,
 	EventStreamOptions,
 	EventType,
+	InboxConditionEntry,
+	InboxUnreadCounts,
+	MarkInboxReadRequest,
 	MessageBoardPost,
 	MessageBoardTopicSummary,
 	MessageBoardTopicView,
 	PostMessageBoardMessageRequest,
+	TowerStatusResponse,
 	SessionActivity,
 } from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
 import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
 import type { Entry as PadEntry, Found } from "../../core/store/scratchpad.ts";
-import { AirportError, type Condition, type Tower } from "../../core/store/store.ts";
+import { AirportError, type Tower } from "../../core/store/store.ts";
 import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, Message, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
 import { serverSessionStore } from "./server/index.ts";
 
 export const NO_TOWER = "this workspace has no tower yet";
 
-export interface ReadCondition {
-	flight_terminal: string;
-	condition: Condition;
-	hold_number?: number | null;
-}
-
-export interface SessionNews {
+export interface SessionInbox {
+	counts: InboxUnreadCounts;
 	entries: (LogEntry & { id: number })[];
 	/** Unread pilot messages from the board. */
 	posts: (Message & { id: number })[];
+	conditions: InboxConditionEntry[];
 	cursor: number;
 	post_cursor: number;
-	conditions: ReadCondition[];
-}
-
-export interface MarkReadInput {
-	cursor: number;
-	post_cursor: number;
-	conditions: ReadCondition[];
+	status?: TowerStatusResponse;
 }
 
 export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "sessionKey" | "runId" | "onEvent" | "onResync" | "onError">;
@@ -100,11 +94,9 @@ export interface SessionStore {
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
 	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
 
-	// News & controller state
-	news(space: string): Promise<SessionNews>;
-	readConditions(space: string): Promise<ReadCondition[]>;
-	markRead(space: string, input: MarkReadInput): Promise<void>;
-	forgetConditions(space: string, cleared: ReadCondition[]): Promise<void>;
+	// Inbox & controller state
+	inbox(space: string, opts?: { includeStatus?: boolean }): Promise<SessionInbox>;
+	markInboxRead(space: string, input: MarkInboxReadRequest): Promise<InboxUnreadCounts>;
 	watch(space: string): Promise<number>;
 	setWatch(space: string, seconds: number): Promise<void>;
 
