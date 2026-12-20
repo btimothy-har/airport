@@ -505,6 +505,7 @@ mod tests {
         let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
             std::sync::Arc::clone(&store),
             events_tx.clone(),
+            crate::agents::towers::store::ClockConfig::default(),
         ));
         let app = build_router(AppState {
             store,
@@ -516,6 +517,7 @@ mod tests {
             connections: crate::connections::ConnectionRegistry::new(),
             presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
+            clock: crate::agents::towers::store::ClockConfig::default(),
         });
 
         let req = Request::builder()

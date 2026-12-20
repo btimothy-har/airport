@@ -198,6 +198,8 @@ mod paths {
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/ended", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = Option<EndSessionRequest>, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn ended_session() {}
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/activity", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = ReportSessionActivityRequest, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
+    pub async fn report_session_activity() {}
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerState), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_controller_state() {}
 
@@ -301,7 +303,7 @@ impl Modify for SecurityAddon {
         paths::take_up_scratchpad,
         paths::update_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
-        paths::goodbye_session, paths::ended_session,
+        paths::goodbye_session, paths::ended_session, paths::report_session_activity,
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
         paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::take_up_controller, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
@@ -339,7 +341,7 @@ impl Modify for SecurityAddon {
         StrikeScratchpadEntryRequest, TakeUpScratchpadRequest, TakeUpScratchpadResponse,
         FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
-        SessionListResponse, SessionPresence, SessionEndedReason, SessionView,
+        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, ReportSessionActivityRequest, SessionView,
         SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest, EndSessionRequest,
         ConditionEntry, ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
         MarkControllerReadRequest, InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest, TakeUpControllerRequest, ScrubContextResponse,
@@ -388,7 +390,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 78);
+        assert_eq!(op_count, 79);
     }
 
     #[tokio::test]
@@ -413,6 +415,7 @@ mod tests {
         let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
             std::sync::Arc::clone(&store),
             events_tx.clone(),
+            crate::agents::towers::store::ClockConfig::default(),
         ));
         let router = crate::routes::build_router(crate::routes::AppState {
             store,
@@ -424,6 +427,7 @@ mod tests {
             connections: crate::connections::ConnectionRegistry::new(),
             presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
+            clock: crate::agents::towers::store::ClockConfig::default(),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
@@ -519,6 +523,10 @@ mod tests {
             ),
             ("get", "/api/v1/towers/{tower_id}/inbox"),
             ("post", "/api/v1/towers/{tower_id}/inbox/read"),
+            (
+                "post",
+                "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
+            ),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {

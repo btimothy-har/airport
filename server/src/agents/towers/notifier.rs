@@ -1,5 +1,5 @@
 use crate::agents::towers::contract::{InboxUnreadCounts, InboxUnreadEventData};
-use crate::agents::towers::store::read_inbox_conn;
+use crate::agents::towers::store::{ClockConfig, read_inbox_conn};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, now_ms};
 use rusqlite::params;
@@ -11,14 +11,20 @@ use tokio::sync::{broadcast, watch};
 pub struct InboxNotifier {
     store: Arc<Store>,
     events_tx: broadcast::Sender<ServerEvent>,
+    clock: ClockConfig,
     last_pushed: Mutex<HashMap<String, InboxUnreadCounts>>,
 }
 
 impl InboxNotifier {
-    pub fn new(store: Arc<Store>, events_tx: broadcast::Sender<ServerEvent>) -> Self {
+    pub fn new(
+        store: Arc<Store>,
+        events_tx: broadcast::Sender<ServerEvent>,
+        clock: ClockConfig,
+    ) -> Self {
         Self {
             store,
             events_tx,
+            clock,
             last_pushed: Mutex::new(HashMap::new()),
         }
     }
@@ -30,7 +36,7 @@ impl InboxNotifier {
         for tower_id in tower_ids {
             if let Ok(counts) = self
                 .store
-                .with_conn(|conn| read_inbox_conn(conn, &tower_id).map(|r| r.counts))
+                .with_conn(|conn| read_inbox_conn(conn, &tower_id, self.clock).map(|r| r.counts))
             {
                 guard.insert(tower_id, counts);
             }
@@ -42,7 +48,7 @@ impl InboxNotifier {
         let mut guard = self.last_pushed.lock().unwrap_or_else(|e| e.into_inner());
         let counts = match self
             .store
-            .with_conn(|conn| read_inbox_conn(conn, tower_id).map(|r| r.counts))
+            .with_conn(|conn| read_inbox_conn(conn, tower_id, self.clock).map(|r| r.counts))
         {
             Ok(c) => c,
             Err(_) => {
@@ -137,6 +143,28 @@ impl InboxNotifier {
         })
     }
 
+    /// Periodic clock loop for time-based flight conditions (`idle`, `unregistered`, startup `out_of_contact`).
+    pub fn spawn_clock_loop(
+        self: Arc<Self>,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
+        let period = std::time::Duration::from_millis(self.clock.clock_tick_ms.max(10));
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(period);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = shutdown_rx.changed() => break,
+                    _ = tick.tick() => {
+                        self.notify_all_towers();
+                    }
+                }
+            }
+        })
+    }
     fn handle_event(&self, ev: &ServerEvent) {
         match ev.event_type {
             EventType::InboxUnreadUpdated | EventType::Resync => {}
