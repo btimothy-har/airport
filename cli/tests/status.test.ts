@@ -317,4 +317,50 @@ describeCli("airport status", target => {
 			`this folder's tower is already open in workspace sp1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${f.placeKey}\` in a plain terminal)\n`,
 		);
 	}, 30_000);
+
+	test("surfaces earlier-flights sweep errors while still exiting 0", async () => {
+		const f = await createCliFixture({ server: true });
+		const spNew = f.world.space("sp-new", f.repo);
+		const ctrlTerm = spNew.tabs[0].terminals[0];
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		await admin.agents.createTower({
+			id: "sp-new",
+			place_key: f.placeKey,
+			place_path: f.repo,
+			repo_label: "alpha",
+			controller_terminal_key: "controller:sp-new",
+		});
+		await admin.agents.updateTower("sp-new", {
+			label: "alpha",
+			folder: f.repo,
+			space_folder: f.repo,
+			repo: { key: f.placeKey, label: "alpha", main: f.repo, folder: null },
+			controller: { terminal: ctrlTerm, tab: spNew.tabs[0].id, since: 5_000, launched: 5_000 },
+		});
+		await admin.agents.createTower({
+			id: "sp-old",
+			place_key: f.placeKey,
+			place_path: f.repo,
+			repo_label: "alpha",
+			controller_terminal_key: "controller:sp-old",
+		});
+		await admin.agents.updateTower("sp-old", {
+			label: "alpha",
+			folder: f.repo,
+			space_folder: f.repo,
+			repo: { key: f.placeKey, label: "alpha", main: f.repo, folder: null },
+			controller: { terminal: "t-old-ctrl", tab: "tb-old", since: 1_000, launched: 1_000 },
+		});
+		await admin.agents.upsertFlight("sp-old", "f-old", makeFlight(f.repo, "f-old", "Old", "tf-old"));
+		// Make gone-since a directory so reading it as a file fails with EISDIR.
+		const badMarker = path.join(path.dirname(f.repo), "state", "spaces", "sp-old", "gone-since");
+		fs.mkdirSync(badMarker, { recursive: true });
+
+		const res = await f.run(target, ["status"], {
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-new", HC_TERMINAL_ID: ctrlTerm },
+		});
+		expect(res.code).toBe(0);
+		expect(res.stdout).toContain("alpha: ");
+		expect((await admin.agents.listFlights("sp-old")).map(fl => fl.id)).toEqual(["f-old"]);
+	}, 30_000);
 });
