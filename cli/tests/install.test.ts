@@ -145,7 +145,8 @@ describeCli("airport install", target => {
 		});
 		expect([third.code, third.stderr]).toEqual([0, ""]);
 		expect(third.stdout).toContain(`State folder changed: was ${sb.state}, now ${newState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`);
-		expect(third.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${laidServer} serve\`).`);
+		const tokenFile = path.join(srvHome, "human-token");
+		expect(third.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
 
 		// Changing AIRPORT_SERVER_HOME on a --server reinstall prints the Mode changed advice.
 		const srvHome2 = path.join(sb.root, "srv-home-2");
@@ -153,7 +154,7 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome2 }),
 		});
 		expect([fourth.code, fourth.stderr]).toEqual([0, ""]);
-		expect(fourth.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} ${laidServer} serve\`).`);
+		expect(fourth.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
 		expect(fourth.stdout).toContain("Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).");
 	});
 

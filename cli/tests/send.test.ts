@@ -220,19 +220,21 @@ describeCli("airport send", target => {
 			}
 		}
 
-		// 4. Shared worktree refuses with both controller and flight tails.
+		// 4. Shared worktree (two different path strings resolving to the same folder via symlink) refuses with both controller and flight tails.
 		const sharedWt = `${f.repo}-shared`;
+		const sharedWtLink = `${f.repo}-shared-link`;
+		fs.mkdirSync(sharedWt, { recursive: true });
+		fs.symlinkSync(sharedWt, sharedWtLink);
 		await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
 		await clientA.agents.updateSession("sp1", `sp1/owl-1@${tA}`, { terminal: tA, worktree: sharedWt });
 		await clientB.agents.registerSession("sp1", { key: `sp1/owl-2@${tB}`, terminal: tB });
-		await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: sharedWt });
+		await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: sharedWtLink });
 		expect((await f.run(target, ["send", "owl-1", "hi"], { env: ctrlEnv })).stderr).toBe(
 			`flight owl-1 shares its worktree ${sharedWt} with owl-2 (${tB}): bring it to the user\n`,
 		);
 		expect((await f.run(target, ["send", "owl-2", "hi"], { env: flightEnv })).stderr).toBe(
-			`flight owl-2 shares its worktree ${sharedWt} with owl-1 (${tA}): send it to the controller instead\n`,
+			`flight owl-2 shares its worktree ${sharedWtLink} with owl-1 (${tA}): send it to the controller instead\n`,
 		);
-
 		// 5. Flight to ended flight refuses and releases nothing; controller to ended flight releases ticket.
 		const created = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "held", body: "work" });
 		await admin.tickets.postUpdate(created.id, { state: "ready", text: "" });

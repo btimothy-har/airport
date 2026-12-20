@@ -494,8 +494,8 @@ export class World {
 	}
 }
 
-export const IN_REPO = "Flights work in this repository unless a flight names another with repo.";
-export const NO_REPO = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and a flight is made with repo, a path inside a repository, and works there.";
+export const IN_REPO = "Flights work in this repository's folder the tower is opened at; another repository needs a tower of its own.";
+export const NO_REPO = "This tower is not in a repository: tickets filed without repo are kept under its own folder, and it cannot make flights; open a tower in a git repository to fly work there.";
 
 const DEFAULT_COPY: WorkingCopy = { path: "/k/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" };
 export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => ({
@@ -510,7 +510,8 @@ export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => (
 });
 
 /** Controller launch argv matching `cli/src/tower/controller_command.rs`, used by live omp tests. */
-export function controllerArgv(install: string, home: string, space: string, p: { role: string; ompSessions: string }, atHome: boolean): string[] {
+export function controllerArgv(install: string, home: string, space: string, atHome: boolean): string[] {
+	const dir = path.join(home, "spaces", space);
 	return [
 		"env",
 		"AIRPORT_ROLE=controller",
@@ -518,12 +519,12 @@ export function controllerArgv(install: string, home: string, space: string, p: 
 		`AIRPORT_SPACE=${space}`,
 		path.join(install, "omp-session", "controller", "controller.sh"),
 		...(atHome ? ["--allow-home"] : []),
-		`--system-prompt-template=${p.role}`,
+		`--system-prompt-template=${path.join(dir, "controller.md")}`,
 		`--extension=${path.join(install, "omp-session", "shared", "extension.ts")}`,
 		`--plugin-dir=${path.join(install, "prompts", "commands")}`,
 		`--plugin-dir=${path.join(install, "prompts")}`,
 		`--config=${path.join(install, "omp-session", "controller", "controller.yml")}`,
-		`--session-dir=${p.ompSessions}`,
+		`--session-dir=${path.join(dir, "sessions")}`,
 		"--continue",
 	];
 }

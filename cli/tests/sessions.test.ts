@@ -82,7 +82,7 @@ describeCli("airport sessions", target => {
 		put(path.join(agent, "sessions/bad\x1bdir/2026-11-27T00-00-00-000Z_o4.jsonl"), titleLine("SKIPPED"));
 		put(path.join(agent, "sessions/--w-x--/2026-11-27T09-00-00-000Z_o6.jsonl"), titleLine("Elsewhere"));
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "spB", HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: agent, TZ: "UTC" };
+		const env = { HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: agent, TZ: "UTC" };
 		f.world.calls.length = 0;
 		const whole = await f.run(target, ["sessions"], { env });
 		expect(whole.code).toBe(0);
@@ -133,6 +133,14 @@ describeCli("airport sessions", target => {
 		expect(none.stdout).toContain("no\ufffd[31mbody\ufffd");
 		expect(none.stdout).not.toMatch(/[\x1b\u202e]/);
 		expect(none.stdout).not.toContain(SESSIONS_MARK);
+
+		// Controller session sees only its own tower's sessions (server scopes GET /api/v1/towers to spB).
+		const ctrlOnly = await f.run(target, ["sessions"], {
+			env: { ...env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "spB" },
+		});
+		expect(ctrlOnly.code).toBe(0);
+		expect(ctrlOnly.stdout.split(/^- /m).slice(1)).toHaveLength(5);
+		expect(ctrlOnly.stdout).not.toContain("workspace spA");
 	}, 30_000);
 
 	test("session guards and invalid limits refuse before Herdr, and default output is bounded", async () => {

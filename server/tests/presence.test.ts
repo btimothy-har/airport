@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 
 interface SessionView {
 	key: string;
@@ -62,7 +63,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 		// Ignore absent file.
 	}
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -536,6 +537,7 @@ describe("server session presence", () => {
 		expect(r4.body.ended_reason).toBeNull();
 		const sse4 = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${r4.body.run_id}`);
 		expect(sse4.res.status).toBe(200);
+		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
 		expect(
 			(await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, { method: "DELETE", headers: bearer(ctrl.raw) }))
 				.status,
@@ -563,7 +565,12 @@ describe("server session presence", () => {
 
 		const copyHome = mkHome("airport-v13-copy-");
 		const copyDb = path.join(copyHome, "airport.db");
-		fs.copyFileSync(dbPath, copyDb);
+		const srcDb = new Database(dbPath);
+		try {
+			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
+		} finally {
+			srcDb.close();
+		}
 		fs.copyFileSync(path.join(home, "human-token"), path.join(copyHome, "human-token"));
 
 		const db = new Database(copyDb);
@@ -651,5 +658,86 @@ describe("server session presence", () => {
 			controller_presence?: string;
 		};
 		expect(towerAfter.controller_presence).toBe("live");
+	});
+
+	test("refuses another flight holding the same working copy or omp_session_id, while allowing same flight and ended runs", async () => {
+		const home = mkHome("airport-conflict-");
+		const { url, humanToken } = await startServer(home);
+		await mkTower(url, humanToken, "t1");
+		await mkTower(url, humanToken, "t2");
+		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "falcon-10", terminal_key: "p1" });
+		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "falcon-10", terminal_key: "p1b" });
+		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: "t2", flight_id: "heron-20", terminal_key: "p2" });
+
+		expect(
+			(await registerSession(url, p1.raw, "t1", { key: "t1/falcon-10@p1", terminal: "p1", run_id: "r1", worktree: "/work/wt-shared" })).status,
+		).toBe(201);
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/falcon-10@p1")}`, {
+					method: "PATCH",
+					headers: jsonBearer(p1.raw),
+					body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-10001" }),
+				})
+			).status,
+		).toBe(200);
+
+		// Cross-tower conflict names the flight without leaking the other tower's session key.
+		const conflictPost = await registerSession(url, p2.raw, "t2", {
+			key: "t2/heron-20@p2",
+			terminal: "p2",
+			run_id: "r2",
+			worktree: "/work/wt-shared",
+		});
+		expect(conflictPost.status).toBe(409);
+		expect(conflictPost.body.message).toBe("working copy already held by flight falcon-10");
+
+		expect((await registerSession(url, p2.raw, "t2", { key: "t2/heron-20@p2", terminal: "p2", run_id: "r2" })).status).toBe(201);
+		const conflictPatchWt = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
+			method: "PATCH",
+			headers: jsonBearer(p2.raw),
+			body: JSON.stringify({ terminal: "p2", worktree: "/work/wt-shared" }),
+		});
+		expect(conflictPatchWt.status).toBe(409);
+		expect(((await conflictPatchWt.json()) as { message: string }).message).toBe("working copy already held by flight falcon-10");
+
+		const conflictPatchOmp = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
+			method: "PATCH",
+			headers: jsonBearer(p2.raw),
+			body: JSON.stringify({ terminal: "p2", omp_session_id: "omp-10001" }),
+		});
+		expect(conflictPatchOmp.status).toBe(409);
+		expect(((await conflictPatchOmp.json()) as { message: string }).message).toBe("omp session id already held by flight falcon-10");
+
+		// Same flight registering a new terminal in its own working copy and continuing its omp_session_id is allowed.
+		expect(
+			(
+				await registerSession(url, p1New.raw, "t1", {
+					key: "t1/falcon-10@p1b",
+					terminal: "p1b",
+					run_id: "r1b",
+					worktree: "/work/wt-shared",
+					omp_session_id: "omp-10001",
+				})
+			).status,
+		).toBe(201);
+
+		// Ending falcon-10 releases BOTH its working copy and its omp_session_id so heron-20 can claim both.
+		for (const k of ["t1/falcon-10@p1", "t1/falcon-10@p1b"]) {
+			expect(
+				(
+					await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent(k)}/ended`, {
+						method: "POST",
+						headers: bearer(humanToken),
+					})
+				).status,
+			).toBe(200);
+		}
+		const afterEnd = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
+			method: "PATCH",
+			headers: jsonBearer(p2.raw),
+			body: JSON.stringify({ terminal: "p2", worktree: "/work/wt-shared", omp_session_id: "omp-10001" }),
+		});
+		expect(afterEnd.status).toBe(200);
 	});
 });

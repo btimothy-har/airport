@@ -129,10 +129,11 @@ describeCli("airport status", target => {
 		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
 
 		const sharedWt = path.join(path.dirname(f.repo), "wt-shared");
+		const sharedWtLink = path.join(path.dirname(f.repo), "wt-shared-link");
 		const heldWt = path.join(path.dirname(f.repo), "wt-held");
 		const idleWt = path.join(path.dirname(f.repo), "wt-idle");
 		for (const d of [sharedWt, heldWt, idleWt]) fs.mkdirSync(d, { recursive: true });
-
+		fs.symlinkSync(sharedWt, sharedWtLink);
 		const mk = async (id: string, status: string, launched = Date.now(), worktree?: string, omp?: string) => {
 			const term = f.world.shell(f.repo);
 			f.world.setState(term, "live", status);
@@ -146,7 +147,7 @@ describeCli("airport status", target => {
 
 		await mk("unplaced-1", "working", Date.now(), f.repo);
 		await mk("shared-1", "working", Date.now(), sharedWt);
-		await mk("shared-2", "working", Date.now(), sharedWt);
+		await mk("shared-2", "working", Date.now(), sharedWtLink);
 		await mk("unreg-1", "working", Date.now() - 200_000);
 		await mk("unreg-fresh", "working", Date.now());
 		await mk("blk-1", "blocked", Date.now(), path.join(path.dirname(f.repo), "wt-blk"));
@@ -273,6 +274,12 @@ describeCli("airport status", target => {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(settled.code).toBe(0);
+		// Controller status releases own-tower ended tickets and leaves earlier-tower holders for plain-terminal status.
+		expect(await ticketStates()).toEqual(["ready", "blocked"]);
+		const plainSettled = await f.run(target, ["status", "--json"], {
+			env: { HC_TERMINAL_ID: ctrlTerm },
+		});
+		expect(plainSettled.code).toBe(0);
 		expect(await ticketStates()).toEqual(["ready", "ready"]);
 	}, 30_000);
 
@@ -337,7 +344,7 @@ describeCli("airport status", target => {
 		fs.mkdirSync(badMarker, { recursive: true });
 
 		const res = await f.run(target, ["status"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-new", HC_TERMINAL_ID: ctrlTerm },
+			env: { HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(res.code).toBe(0);
 		expect(res.stdout).toMatch(/^alpha: (EISDIR|Is a directory)/m);

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 
 interface InboxUnreadCounts {
 	total: number;
@@ -53,7 +54,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -352,7 +353,12 @@ describe("controller inbox read and mark", () => {
 		// Build a genuine v14 copy by stripping step 15's additions and seeding v14 rows.
 		const copyHome = mkHome("airport-v14-copy-");
 		const copyDb = path.join(copyHome, "airport.db");
-		fs.copyFileSync(path.join(seedHome, "airport.db"), copyDb);
+		const srcDb = new Database(path.join(seedHome, "airport.db"));
+		try {
+			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
+		} finally {
+			srcDb.close();
+		}
 		fs.copyFileSync(path.join(seedHome, "human-token"), path.join(copyHome, "human-token"));
 		const db = new Database(copyDb);
 		try {
@@ -450,7 +456,20 @@ describe("controller inbox read and mark", () => {
 			{ headers: { Authorization: `Bearer ${pilot}` }, signal: ac.signal },
 		);
 		expect(sseRes.status).toBe(200);
-		await Bun.sleep(40);
+		const liveDeadline = Date.now() + 2000;
+		let becameLive = false;
+		while (Date.now() < liveDeadline) {
+			const sessions = await req<{ sessions: Array<{ key: string; presence: string }> }>(
+				`${url}/api/v1/towers/t1/sessions`,
+				humanToken,
+			);
+			if (sessions.body.sessions.find((s) => s.key === "t1/f1@p1")?.presence === "live") {
+				becameLive = true;
+				break;
+			}
+			await Bun.sleep(20); // Poll subprocess HTTP state until async presence transition completes.
+		}
+		expect(becameLive).toBe(true);
 		ac.abort();
 
 		const deadline = Date.now() + 2000;

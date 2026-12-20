@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 
 type Delivery = components["schemas"]["Delivery"];
@@ -40,7 +41,7 @@ async function startServer(home: string) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: testServerEnv(home),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -693,5 +694,116 @@ describe("deliveries queue and CAS protocol", () => {
 				})
 			).status,
 		).toBe(403);
+	});
+
+	test("successive posts generate distinct 12-hex nonces", async () => {
+		const { url, ctrl1 } = await setupWorld();
+		const nonces: string[] = [];
+		for (let i = 0; i < 6; i++) {
+			const { res, data } = await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { seq: i },
+			});
+			expect(res.status).toBe(201);
+			expect(data.delivery.nonce).toMatch(/^[0-9a-f]{12}$/);
+			nonces.push(data.delivery.nonce);
+		}
+		expect(new Set(nonces).size).toBe(nonces.length);
+	});
+
+	test("wrong-mode ack on a failed delivery returns 409 and re-read stays failed", async () => {
+		const { url, ctrl1, pilot1 } = await setupWorld();
+		const created = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "fail-first" },
+			})
+		).data.delivery;
+		expect((await fetch(`${url}/api/v1/deliveries/${created.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(
+			200,
+		);
+		expect(
+			(
+				await fetch(`${url}/api/v1/deliveries/${created.id}/ack`, {
+					method: "POST",
+					headers: { ...bearer(pilot1), "content-type": "application/json" },
+					body: JSON.stringify({ mode: "failed" }),
+				})
+			).status,
+		).toBe(200);
+
+		const wrongMode = await fetch(`${url}/api/v1/deliveries/${created.id}/ack`, {
+			method: "POST",
+			headers: { ...bearer(pilot1), "content-type": "application/json" },
+			body: JSON.stringify({ mode: "idle_started" }),
+		});
+		expect(wrongMode.status).toBe(409);
+
+		const reread = (await (
+			await fetch(`${url}/api/v1/deliveries/${created.id}`, { headers: bearer(pilot1) })
+		).json()) as Delivery;
+		expect(reread.state).toBe("failed");
+		expect(reread.ack_mode).toBe("failed");
+	});
+
+	test("repeat withdraw and withdraw after delivered return 409 without changing stored state", async () => {
+		const { url, ctrl1, pilot1 } = await setupWorld();
+
+		const withdrawn = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "withdraw-twice" },
+			})
+		).data.delivery;
+		expect((await fetch(`${url}/api/v1/deliveries/${withdrawn.id}/withdraw`, { method: "POST", headers: bearer(ctrl1) })).status).toBe(
+			200,
+		);
+		expect((await fetch(`${url}/api/v1/deliveries/${withdrawn.id}/withdraw`, { method: "POST", headers: bearer(ctrl1) })).status).toBe(
+			409,
+		);
+		const withdrawnReread = (await (
+			await fetch(`${url}/api/v1/deliveries/${withdrawn.id}`, { headers: bearer(ctrl1) })
+		).json()) as Delivery;
+		expect(withdrawnReread.state).toBe("withdrawn");
+		expect(withdrawnReread.ack_mode).toBeNull();
+
+		const delivered = (
+			await postDelivery(url, ctrl1, {
+				tower_id: "t1",
+				terminal_key: "p1",
+				kind: "direct",
+				sender: "controller",
+				payload: { text: "delivered-then-withdraw" },
+			})
+		).data.delivery;
+		expect((await fetch(`${url}/api/v1/deliveries/${delivered.id}/claim`, { method: "POST", headers: bearer(pilot1) })).status).toBe(
+			200,
+		);
+		expect(
+			(
+				await fetch(`${url}/api/v1/deliveries/${delivered.id}/ack`, {
+					method: "POST",
+					headers: { ...bearer(pilot1), "content-type": "application/json" },
+					body: JSON.stringify({ mode: "queued_aside" }),
+				})
+			).status,
+		).toBe(200);
+		expect((await fetch(`${url}/api/v1/deliveries/${delivered.id}/withdraw`, { method: "POST", headers: bearer(ctrl1) })).status).toBe(
+			409,
+		);
+		const deliveredReread = (await (
+			await fetch(`${url}/api/v1/deliveries/${delivered.id}`, { headers: bearer(ctrl1) })
+		).json()) as Delivery;
+		expect(deliveredReread.state).toBe("delivered");
+		expect(deliveredReread.ack_mode).toBe("queued_aside");
 	});
 });

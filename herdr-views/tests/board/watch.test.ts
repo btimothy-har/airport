@@ -1,13 +1,12 @@
 import { beforeEach, expect, mock, test } from "bun:test";
 import path from "node:path";
-import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "board");
 
-// The ticket board (herdr-views/board/main.js) watches the airport home for changes to the ticket file. Herdr and its UI kits exist only inside
+// When `airport board` supplies `watch` and `watchFile`, the ticket board (herdr-views/board/main.js) watches that folder for changes to the file. Herdr and its UI kits exist only inside
 // Herdr, so they are stood in for: `watchFolder` hands every watcher the same batch, and `exec` records which program runs each
 // change starts and answers once `held` settles.
 const FOLDER = "/home";
-const TICKETS = `${FOLDER}/${TICKET_FILE}`;
+const TICKETS = `${FOLDER}/airport.db`;
 let watchers: ((paths: string[]) => void)[] = [];
 let runs: string[][] = [];
 let held: Promise<void> = Promise.resolve();

@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod board;
+pub mod check;
 pub mod cli;
 pub mod close_flight;
 pub mod copies;
@@ -238,3 +239,6 @@ mod views_scrubbing_tests;
 
 #[cfg(test)]
 mod never_lose_work_tests;
+
+#[cfg(test)]
+mod caller_token_tests;
