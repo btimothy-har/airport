@@ -144,6 +144,7 @@ impl<T: Transport + ?Sized> Transport for &T {
     }
 }
 
+#[derive(Clone)]
 pub struct UreqTransport {
     agent: ureq::Agent,
 }
@@ -252,6 +253,20 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
             base_url,
             token_file,
             retry,
+        }
+    }
+
+    pub fn with_token_file(&self, token_file: PathBuf) -> Self
+    where
+        T: Clone,
+        C: Clone,
+    {
+        Self {
+            transport: self.transport.clone(),
+            clock: self.clock.clone(),
+            base_url: self.base_url.clone(),
+            token_file: Some(token_file),
+            retry: self.retry,
         }
     }
 
