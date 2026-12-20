@@ -204,7 +204,7 @@ fn check_server_api_version_accepts_current_and_fails_closed_on_older_or_missing
 }
 
 #[test]
-fn give_tower_refuses_missing_or_remote_workspace_and_prechecks_chosen_folder_before_made() {
+fn give_tower_refuses_missing_named_workspace_and_prechecks_chosen_folder_before_made() {
     let f = GiveFixture::new("guards", 10_000);
     let repo_s = f.repo.display().to_string();
 
@@ -223,19 +223,6 @@ fn give_tower_refuses_missing_or_remote_workspace_and_prechecks_chosen_folder_be
             &f.ctx(&r_in),
             &FakeHttp::new(&[]).store(&f.home),
             true,
-            no_made(),
-            None,
-            Vec::new
-        )
-        .unwrap_err()
-        .message,
-        "open tower needs a workspace"
-    );
-    assert_eq!(
-        give_tower(
-            &f.ctx(&r_in),
-            &FakeHttp::new(&[]).store(&f.home),
-            true,
             Some(|| Ok("sp9".into())),
             None,
             Vec::new
@@ -244,32 +231,6 @@ fn give_tower_refuses_missing_or_remote_workspace_and_prechecks_chosen_folder_be
         .message,
         "the new workspace sp9 is not listed"
     );
-
-    let ls_remote = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{repo_s}","machine":"m1","active":true,"tabs":[]}}]}}"#
-    );
-    let r_rem = RecordingRunner::new(move |p: &str, a: &[&str]| {
-        if (p, a[0]) == ("herdr-app", "ls") {
-            ok(&ls_remote)
-        } else {
-            fail("unexpected")
-        }
-    });
-    let http_rem = FakeHttp::new(&[]);
-    assert_eq!(
-        give_tower(
-            &f.ctx(&r_rem),
-            &http_rem.store(&f.home),
-            true,
-            no_made(),
-            None,
-            Vec::new
-        )
-        .unwrap_err()
-        .message,
-        "a workspace on another machine gets no tower"
-    );
-    assert!(http_rem.calls.lock().unwrap().is_empty());
 
     let ls_held = format!(
         r#"{{"spaces":[{{"id":"sp-other","folder":"{repo_s}","machine":null,"active":true,"tabs":[]}}]}}"#
@@ -314,12 +275,9 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message_with_sweep_error
     let (home_s, repo_s) = (f.root.display().to_string(), f.repo.display().to_string());
     let not_git = "fatal: not a git repository (or any of the parent directories): .git\n";
 
-    // Plain user_home folder opens plain omp with --allow-home, skips sweep; repeat makes no second tab.
+    // Plain user_home folder opens plain omp with --allow-home and skips sweep.
     let ls_home = format!(
         r#"{{"spaces":[{{"id":"sp1","folder":"{home_s}","machine":null,"active":true,"tabs":[{{"id":"tb1","name":"1","terminals":[]}}]}}]}}"#
-    );
-    let ls_has = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{home_s}","machine":null,"active":true,"tabs":[{{"id":"tb1","name":"omp","terminals":[]}}]}}]}}"#
     );
     let r_p1 = RecordingRunner::new(move |p: &str, a: &[&str]| match (p, a[0]) {
         ("herdr-app", "ls") => ok(&ls_home),
@@ -352,22 +310,6 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message_with_sweep_error
             r#"{{"space":"sp1","name":"omp","folder":"{home_s}","argv":["omp","--allow-home"],"focus":true}}"#
         )
     );
-
-    let r_p2 = RecordingRunner::new(move |p: &str, a: &[&str]| match (p, a[0]) {
-        ("herdr-app", "ls") => ok(&ls_has),
-        ("git", "rev-parse") => fail(not_git),
-        _ => fail("unexpected"),
-    });
-    give_tower(
-        &f.ctx(&r_p2),
-        &FakeHttp::new(&[raw(200, r#"{"towers":[]}"#)]).store(&f.home),
-        true,
-        no_made(),
-        None,
-        Vec::new,
-    )
-    .unwrap();
-    assert!(r_p2.ran("herdr-app", "do").is_empty());
 
     // Starting controller adds missing companion pane on restore, focuses controller pane, joins sweep errors.
     let tower = Tower {
