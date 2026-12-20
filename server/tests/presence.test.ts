@@ -62,7 +62,13 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 		// Ignore absent file.
 	}
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: {
+			...process.env,
+			AIRPORT_SERVER_HOME: home,
+			AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"),
+			AIRPORT_BIND: "127.0.0.1:0",
+			...extraEnv,
+		},
 		stdout: "pipe",
 		stderr: "pipe",
 	});
