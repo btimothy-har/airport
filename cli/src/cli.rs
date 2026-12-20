@@ -1,8 +1,9 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, delivery, flightplan, guards, messages, new_flight, ops, page,
-    park, places, scratchpad, sessions, status, ticket_views, tower, upgrade, version,
+    AirportError, Clock, Env, board, close_flight, delivery, flightplan, guards, messages,
+    new_flight, ops, page, park, places, scratchpad, sessions, start_flight, status, ticket_views,
+    tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -74,11 +75,18 @@ pub fn run_cli_with_io(
             stdout,
             stderr: Vec::new(),
         },
-        Some(Err(err)) => CliOutput {
-            code: 1,
-            stdout: Vec::new(),
-            stderr: vec![err.message],
-        },
+        Some(Err(err)) => {
+            let mut stderr = vec![err.message];
+            // The chooser's panel closes when this program ends: its error stays until a key is pressed.
+            if cmd == "choose" {
+                stderr.push("Press any key to close.".to_string());
+            }
+            CliOutput {
+                code: 1,
+                stdout: Vec::new(),
+                stderr,
+            }
+        }
         None => usage_error(),
     }
 }
@@ -196,6 +204,26 @@ fn dispatch(
                         })
                         .map(|s| vec![s])
                 }
+                "start" => args
+                    .iter()
+                    .find(|a| !a.starts_with("--"))
+                    .filter(|a| !a.is_empty())
+                    .ok_or_else(|| AirportError::new("start needs flight"))
+                    .and_then(|id| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            start_flight::start(
+                                cfg,
+                                ctx,
+                                id,
+                                env,
+                                runner,
+                                clock,
+                                install_dir,
+                                io.user_home,
+                            )
+                        })
+                    })
+                    .map(|s| vec![s]),
                 "assign" => messages::parse_assign_args(args)
                     .and_then(|(flight, ticket, text)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
@@ -233,6 +261,17 @@ fn dispatch(
                         })
                     })
                     .map(|s| vec![s]),
+                "close" => args
+                    .iter()
+                    .find(|a| !a.starts_with("--"))
+                    .filter(|a| !a.is_empty())
+                    .ok_or_else(|| AirportError::new("close needs flight"))
+                    .and_then(|id| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            close_flight::close(cfg, ctx, id, env, runner, clock, io.user_home)
+                        })
+                    })
+                    .map(|s| vec![s]),
                 "flightplan" => flightplan::parse_plan(args)
                     .and_then(|(flight, ask)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
@@ -263,7 +302,8 @@ fn dispatch(
         "place" => places::run_place(args, env, io.cwd, io.user_home),
         "tower" => tower::run_tower(args, env, io.cwd),
         "open" => tower::open::run_open(args, env, install_dir, runner, clock, io.user_home),
-        "choose" | "install" => Err(AirportError::new(format!("{cmd} is not implemented yet"))),
+        "choose" => tower::open::run_choose(args, env, runner, io.cwd, io.user_home),
+        "install" => Err(AirportError::new(format!("{cmd} is not implemented yet"))),
         _ => return None,
     })
 }
