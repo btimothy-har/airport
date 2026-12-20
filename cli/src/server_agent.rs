@@ -142,7 +142,7 @@ fn is_valid_label(label: &str) -> bool {
         && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-fn resolve_path(cwd: &Path, input: &Path) -> PathBuf {
+pub(crate) fn resolve_path(cwd: &Path, input: &Path) -> PathBuf {
     let joined = if input.is_absolute() {
         input.to_path_buf()
     } else {
