@@ -125,6 +125,7 @@ impl Harness {
             self.p("wt"),
         );
         let env = env_of(&[
+            ("HOME", uhome.to_str().unwrap()),
             ("AIRPORT_HOME", home.to_str().unwrap()),
             ("AIRPORT_SPACE", "sp1"),
             ("SHELL", "/bin/sh"),

@@ -43,7 +43,9 @@ fn spaced_handles_directory_settled_path_and_launch_ignores_xdg_state_home() {
         h.p("repo"),
         h.p("wt"),
     );
+    let uhome = h.p("user");
     let env = env_of(&[
+        ("HOME", uhome.to_str().unwrap()),
         ("AIRPORT_HOME", home.to_str().unwrap()),
         ("AIRPORT_SPACE", "sp1"),
         ("SHELL", "/bin/sh"),
