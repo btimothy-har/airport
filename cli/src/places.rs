@@ -211,7 +211,6 @@ pub(crate) fn resolve_place<T: Transport, C: Clock>(
     }
 }
 
-
 pub fn run_place(
     args: &[String],
     env: &dyn Env,

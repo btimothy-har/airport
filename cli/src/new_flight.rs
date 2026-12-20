@@ -155,7 +155,6 @@ fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     }
 }
 
-
 #[allow(clippy::too_many_arguments)]
 pub fn create(
     cfg: &ServerConfig,
