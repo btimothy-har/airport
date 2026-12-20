@@ -170,7 +170,7 @@ fn launch_flight_happy_path_shell_execution_cwd_and_missing_template() {
     let stub_omp = bin.join("omp");
     fs::write(
         &stub_omp,
-        "#!/bin/sh\nif [ \"$1\" = config ]; then printf '%s' \"${STUB_ROLES:-{}}\"; exit 0; fi\nprintf 'pid=%s|%s\\nadmin=%s\\nurl=%s\\ntok=%s\\nflight=%s\\ntitle=%s\\nargs=%s\\n' \"$$\" \"$AIRPORT_PID\" \"${AIRPORT_ADMIN_TOKEN_FILE-UNSET}\" \"$AIRPORT_SERVER_URL\" \"$AIRPORT_TOKEN_FILE\" \"$AIRPORT_FLIGHT\" \"$AIRPORT_FLIGHT_TITLE\" \"$*\"\n",
+        "#!/bin/sh\nif [ \"$1\" = config ]; then printf '%s' \"${STUB_ROLES:-{}}\"; exit 0; fi\nprintf 'pid=%s|%s\\nrun=%s\\nadmin=%s\\nurl=%s\\ntok=%s\\nflight=%s\\ntitle=%s\\nargs=%s\\n' \"$$\" \"$AIRPORT_PID\" \"$AIRPORT_RUN_ID\" \"${AIRPORT_ADMIN_TOKEN_FILE-UNSET}\" \"$AIRPORT_SERVER_URL\" \"$AIRPORT_TOKEN_FILE\" \"$AIRPORT_FLIGHT\" \"$AIRPORT_FLIGHT_TITLE\" \"$*\"\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -255,6 +255,7 @@ fn launch_flight_happy_path_shell_execution_cwd_and_missing_template() {
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("STUB_ROLES", roles)
             .env(ADMIN_TOKEN_FILE_ENV, "must-be-unset")
+            .env_remove("HC_TERMINAL_ID")
             .output()
             .unwrap();
         let text = String::from_utf8(res.stdout).unwrap();
