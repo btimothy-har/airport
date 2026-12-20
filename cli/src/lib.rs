@@ -9,6 +9,7 @@ pub mod flightplan;
 pub mod guards;
 pub mod herdr;
 pub mod http;
+pub mod launch;
 pub mod messages;
 pub mod ops;
 pub mod page;
