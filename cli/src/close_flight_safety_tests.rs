@@ -94,7 +94,10 @@ fn close_gone_ends_missing_argv_and_refuses_internal_hc_get_without_side_effects
     )
     .unwrap_err();
     assert_eq!(err.message, "hc get failed: scripted internal");
-
+    assert!(
+        rec.finish().is_empty(),
+        "must make zero HTTP requests after hc get error"
+    );
     // 2. hc get omits argv field completely: treated as own terminal, ended with kill/wait/rm and closed.
     let (u_ok, b_ok) = spawn_http_with_body(2, move |m, p, body| match (m, p) {
         ("POST", "/api/v1/tickets/release-all") => {

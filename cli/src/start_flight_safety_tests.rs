@@ -144,7 +144,17 @@ fn start_stops_on_unendable_no_agent_live_terminal_but_continues_on_unendable_fi
         err.message,
         "flight a: terminal t1 could not be ended (hc kill failed: no): end it, then start again"
     );
-    assert_eq!(h1.join().unwrap().len(), 2);
+    let calls1: Vec<(String, String)> = rec1.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
+    assert_eq!(
+        calls1,
+        vec![
+            (
+                "GET".into(),
+                "/api/v1/towers/sp1/sessions?prefix=sp1%2Fa%40t1".into()
+            ),
+            ("GET".into(), "/api/v1/towers".into()),
+        ]
+    );
 
     // Case 2: finished terminal whose hc kill fails -> start DOES NOT stop, releases and launches.
     let (u2, h2) = spawn_http_with_body(7, |m, p, _| match (m, p) {
