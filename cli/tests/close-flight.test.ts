@@ -114,7 +114,13 @@ describeCli("airport close", target => {
 		const assigned = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Assigned", body: "b" });
 		await admin.tickets.postUpdate(assigned.id, { state: "ready", text: "ready" });
 		await admin.tickets.assign(assigned.id, { terminal_key: flightTerm, text: "take it" });
-
+		// Ticket claimed by another session of the same flight must stay claimed after close.
+		const otherTerm = f.world.shell(f.repo);
+		const otherTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-10", terminal_key: otherTerm });
+		const otherPilot = createClient({ baseUrl: f.server!.url, tokenFile: otherTok.token_file });
+		const otherClaimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Other session", body: "b" });
+		await admin.tickets.postUpdate(otherClaimed.id, { state: "ready", text: "ready" });
+		await otherPilot.tickets.postUpdate(otherClaimed.id, { state: "claimed", text: "taken elsewhere" });
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: ompDir };
 		const res = await f.run(target, ["close", "kestrel-10"], { env });
 		expect(res.code).toBe(0);
@@ -133,6 +139,7 @@ describeCli("airport close", target => {
 		expect(claimedAfter.ticket.state).toBe("ready");
 		expect(claimedAfter.updates.at(-1)?.text).toBe("the flight was closed");
 		expect((await admin.tickets.get(doneT.id)).ticket.state).toBe("done");
+		expect((await admin.tickets.get(otherClaimed.id)).ticket.state).toBe("claimed");
 		expect((await admin.agents.listFlights("sp1")).some(fl => fl.id === "kestrel-10")).toBe(false);
 	}, 30_000);
 });

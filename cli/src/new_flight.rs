@@ -7,7 +7,7 @@ use crate::copies::{
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
-use crate::places::{folder_place_key, map_place_error, repo_path};
+use crate::places::{folder_place_key, map_place_error, repo_path, server_plain_place_text};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::ticket_format::flight_of_session;
 use crate::tower::controller_command::repo_for;
@@ -114,13 +114,6 @@ fn random_unit() -> f64 {
     getrandom::getrandom(&mut buf).expect("getrandom");
     // 53-bit uniform float in [0, 1), matching JS Math.random().
     ((u64::from_le_bytes(buf) >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
-}
-
-fn server_plain_place_text(dir: &Path) -> String {
-    format!(
-        "{} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one.",
-        dir.display()
-    )
 }
 
 fn is_js_space(c: char) -> bool {

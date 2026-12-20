@@ -15,13 +15,16 @@ impl ScriptedRunner {
     }
 }
 impl CommandRunner for ScriptedRunner {
-    fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
+    fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
         self.0.lock().unwrap().push(
             std::iter::once(prog)
                 .chain(args.iter().copied())
                 .map(String::from)
                 .collect(),
         );
+        if prog == "git" {
+            return crate::run::SystemRunner.run(prog, args, opts);
+        }
         (self.1)(prog, args)
     }
 }
@@ -108,12 +111,73 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
         "flight kestrel-10: terminal t-1 could not be ended (hc kill failed: busy): end it, then close again"
     );
 
-    // 2. DELETE /flights/{id} 409 revokes token first, maps conflict wording, and stops before remove_copy.
-    fs::write(
-        ahome.join("spaces/sp1/flight-kestrel-10.token-id"),
-        "tok-close\n",
+    // 1b. Failed token revoke (500) stops before release-all and DELETE /flights, leaving token-id file.
+    let tid_path = ahome.join("spaces/sp1/flight-kestrel-10.token-id");
+    fs::write(&tid_path, "tok-fail\n").unwrap();
+    let (u_rev, b_rev) = spawn_http(1, |m, p| match (m, p) {
+        ("DELETE", "/api/v1/tokens/tok-fail") => (
+            500,
+            r#"{"error":"internal","message":"revoke boom"}"#.into(),
+        ),
+        other => panic!("unexpected {other:?}"),
+    });
+    let env_rev = env_of(&[
+        ("AIRPORT_HOME", ahome.to_str().unwrap()),
+        ("AIRPORT_SPACE", "sp1"),
+        (SERVER_URL_ENV, &u_rev),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg_rev = ServerConfig::require_from_env(&env_rev).unwrap();
+    let ctx_rev = TowerContext {
+        space: "sp1".into(),
+        tower: tower.clone(),
+        flights: vec![flight.clone()],
+        caller: cfg_rev.admin_client(&env_rev).unwrap(),
+    };
+    let r_rev = ScriptedRunner::new(|_, a| match a[0] {
+        "kill" | "wait" | "rm" => out(0, "{}"),
+        other => panic!("unexpected {other}"),
+    });
+    let e_rev = close(
+        &cfg_rev,
+        &ctx_rev,
+        "kestrel-10",
+        &env_rev,
+        &r_rev,
+        &FakeClock::new(1_000),
+        Some(&uhome),
     )
-    .unwrap();
+    .unwrap_err();
+    assert_eq!(e_rev.message, "revoke boom");
+    assert_eq!(b_rev.join().unwrap().len(), 1);
+    assert!(
+        tid_path.exists(),
+        "token-id file must remain when revoke fails"
+    );
+
+    // 2. DELETE /flights/{id} 409 on a real linked worktree revokes token, maps conflict, and leaves worktree + no patch.
+    let repo_dir = base.join("repo");
+    let wt_dir = base.join("wt");
+    fs::remove_dir_all(&wt_dir).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["commit", "--allow-empty", "-m", "init"],
+        &["worktree", "add", "-b", "wt/1", wt_dir.to_str().unwrap()],
+    ] {
+        let mut full = vec!["-C", repo_dir.to_str().unwrap()];
+        full.extend_from_slice(args);
+        assert_eq!(
+            crate::run::SystemRunner
+                .run("git", &full, RunOptions::default())
+                .code,
+            0
+        );
+    }
+    fs::write(wt_dir.join("dirty.txt"), "keep me\n").unwrap();
+    fs::write(&tid_path, "tok-close\n").unwrap();
     let (u2, b2) = spawn_http(5, |m, p| match (m, p) {
         ("DELETE", "/api/v1/tokens/tok-close") => (200, String::new()),
         ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => {
@@ -135,16 +199,13 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
     let cfg2 = ServerConfig::require_from_env(&env2).unwrap();
     let ctx2 = TowerContext {
         space: "sp1".into(),
-        tower,
-        flights: vec![flight],
+        tower: tower.clone(),
+        flights: vec![flight.clone()],
         caller: cfg2.admin_client(&env2).unwrap(),
     };
-    let r2 = ScriptedRunner::new(|prog, a| {
-        assert_eq!(prog, "hc", "must not run git/remove_copy after 409");
-        match a[0] {
-            "kill" | "wait" | "rm" => out(0, "{}"),
-            other => panic!("unexpected hc {other}"),
-        }
+    let r2 = ScriptedRunner::new(|_, a| match a[0] {
+        "kill" | "wait" | "rm" => out(0, "{}"),
+        other => panic!("unexpected hc {other}"),
     });
     let e2 = close(
         &cfg2,
@@ -167,6 +228,63 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
             .iter()
             .any(|(m, p)| m == "DELETE" && p == "/api/v1/tokens/tok-close")
     );
+    assert_eq!(
+        fs::read_to_string(wt_dir.join("dirty.txt")).unwrap(),
+        "keep me\n"
+    );
+    assert!(
+        !uhome.join(".airport/wt").exists(),
+        "no patch written on 409"
+    );
+
+    // 3. Imported legacy custom-command copy is left untouched with explicit server-mode message.
+    let mut custom_flight = flight;
+    custom_flight.copy.custom = Some("20260101-custom".into());
+    let (u3, b3) = spawn_http(5, |m, p| match (m, p) {
+        ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => {
+            (200, r#"{"sessions":[]}"#.into())
+        }
+        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+        ("DELETE", p) if p.contains("expected_terminal=t-1") => (200, String::new()),
+        ("GET", p) if p.starts_with("/api/v1/tickets?assigned_to=") => {
+            (200, r#"{"tickets":[]}"#.into())
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    let env3 = env_of(&[
+        ("AIRPORT_HOME", ahome.to_str().unwrap()),
+        ("AIRPORT_SPACE", "sp1"),
+        (SERVER_URL_ENV, &u3),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg3 = ServerConfig::require_from_env(&env3).unwrap();
+    let ctx3 = TowerContext {
+        space: "sp1".into(),
+        tower,
+        flights: vec![custom_flight],
+        caller: cfg3.admin_client(&env3).unwrap(),
+    };
+    let r3 = ScriptedRunner::new(|_, a| match a[0] {
+        "kill" | "wait" | "rm" => out(0, "{}"),
+        other => panic!("unexpected {other}"),
+    });
+    let msg3 = close(
+        &cfg3,
+        &ctx3,
+        "kestrel-10",
+        &env3,
+        &r3,
+        &FakeClock::new(1_000),
+        Some(&uhome),
+    )
+    .unwrap();
+    assert!(msg3.contains("its place has no clean command in server mode"));
+    assert!(
+        wt_dir.join("dirty.txt").exists(),
+        "custom copy must not be removed by git"
+    );
+    assert_eq!(b3.join().unwrap().len(), 5);
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -289,7 +407,7 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         "{WORKSPACE_GONE}: flight kestrel-10 was closed; its working copy stays at {}",
         flight.copy.path
     );
-    let (u_ok, b_ok) = spawn_http_with_body(7, move |m, p, req_body| {
+    let (u_ok, b_ok) = spawn_http_with_body(9, move |m, p, req_body| {
         if m == "POST" && p == "/api/v1/tickets/release-all" {
             let v: serde_json::Value = serde_json::from_slice(req_body).unwrap();
             assert_eq!(v["reason"], expected_reason);
@@ -330,6 +448,29 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
     );
     assert!(r_own.0.lock().unwrap().iter().any(|c| c[1] == "kill"));
 
+    // Non-list argv (e.g. string) is treated as own terminal, ended and closed (matches TS Array.isArray).
+    let r_str_argv = ScriptedRunner::new(|_, a| match a[0] {
+        "get" => out(
+            0,
+            r#"{"labels":{"flight":"kestrel-10"},"argv":"not a list"}"#,
+        ),
+        "kill" | "wait" | "rm" => out(0, "{}"),
+        other => panic!("unexpected hc {other}"),
+    });
+    assert_eq!(
+        close_gone(
+            &cfg_ok,
+            &env_ok,
+            &r_str_argv,
+            &tower,
+            &flight,
+            &live_map,
+            &empty_held
+        )
+        .unwrap(),
+        CloseGoneOutcome::Closed
+    );
+    assert!(r_str_argv.0.lock().unwrap().iter().any(|c| c[1] == "kill"));
     let r_nf = ScriptedRunner::new(|_, a| match a[0] {
         "get" => out(1, r#"{"error":{"kind":"not_found","message":"gone"}}"#),
         other => panic!("unexpected hc {other}"),
@@ -355,7 +496,7 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         CloseGoneOutcome::Closed
     );
     let seen_ok = b_ok.join().unwrap();
-    assert_eq!(seen_ok.len(), 7);
+    assert_eq!(seen_ok.len(), 9);
     assert!(
         seen_ok
             .iter()

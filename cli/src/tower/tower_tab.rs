@@ -6,22 +6,40 @@ use crate::copies::real;
 use crate::flight_state::tower_label;
 use crate::herdr::{TerminalInfo, app_json, hc_json};
 use crate::http::Transport;
+use crate::places::folder_place_key;
 use crate::run::CommandRunner;
-use crate::tower::controller_command::{SpacePaths, controller_argv, write_role};
+use crate::tower::controller_command::{
+    SpacePaths, controller_argv, controller_folder, shell_line, write_role,
+};
 use crate::tower::folder_claim::{
     FolderClaimError, FolderClaimErrorKind, KnownTowerEntry, ensure_folder_available,
     list_folder_claims, read_live_terminals, release_folder_claim, revoke_controller_token,
 };
-use crate::tower::take_up::{server_place_key, tower_folder};
+use crate::tower::take_up::{server_place_key, take_up_earlier, tower_folder};
 use crate::tower::tower_store::TowerClient;
 use crate::tower::types::{AppSpace, AppTab};
 use crate::{AirportError, Clock};
 use airport_protocol::{ControllerRecord, Tower};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::{fs, io};
+
+/// How long after a launch a controller terminal at its own shell is treated as still starting.
+pub const CONTROLLER_STARTING_MS: i64 = 10_000;
+
+static SHELLS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^-?(zsh|bash|fish|sh|dash|ksh)$").expect("valid SHELLS"));
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnsureOutcome {
+    Created,
+    Kept,
+    Starting,
+}
 
 pub struct TowerTabContext<'a> {
     pub install: &'a Path,
@@ -357,4 +375,233 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
     let space = fresh_space(ctx.runner, &base.id)?;
     ensure_tower_panes(ctx.runner, &controller, &space)?;
     Ok(())
+}
+
+fn present_status<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+struct TerminalShellInfo {
+    #[serde(default, deserialize_with = "present_status")]
+    status: Option<serde_json::Value>,
+    #[serde(default)]
+    pid: Option<u64>,
+    #[serde(default)]
+    foreground: Option<ForegroundShell>,
+}
+
+#[derive(Deserialize)]
+struct ForegroundShell {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    pid: Option<u64>,
+}
+
+fn dir_non_empty(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+}
+
+/// Gives a workspace its tower tab: adopts an unrecorded controller tab, restores a closed tab
+/// or relaunches a controller back at its own shell (never typing into a nested shell, editor,
+/// running omp, missing status, or a terminal that reports no pids).
+pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
+    ctx: &TowerTabContext<'_>,
+    store: &TowerClient<T, C>,
+    space: &AppSpace,
+    restore: bool,
+    listed: &HashSet<String>,
+    earlier: Option<&str>,
+    claim_ctx: Option<&FolderClaimContext<'_>>,
+) -> Result<EnsureOutcome, FolderClaimError> {
+    let p = SpacePaths::new(ctx.home, &space.id)?;
+    let tower = store.load_tower(&space.id)?;
+    let marker = p.dir.join("taken-from");
+    if tower.as_ref().and_then(|t| t.controller.as_ref()).is_some() && marker.exists() {
+        let pending = fs::read_to_string(&marker)
+            .map_err(|e| FolderClaimError::other(e.to_string()))?
+            .trim()
+            .to_string();
+        if !pending.is_empty()
+            && let Err(err) = store.take_up_tower(&space.id, &pending)
+        {
+            if matches!(
+                err.kind,
+                FolderClaimErrorKind::Forbidden | FolderClaimErrorKind::Conflict
+            ) {
+                let _ = fs::remove_file(&marker);
+            }
+            return Err(err);
+        }
+        let _ = fs::remove_file(&marker);
+    }
+
+    let controller = tower.as_ref().and_then(|t| t.controller.as_ref());
+    let index = controller.and_then(|c| {
+        space
+            .tabs
+            .iter()
+            .position(|tab| tab.terminals.iter().any(|e| e.terminal == c.terminal))
+    });
+
+    if tower.is_none() || controller.is_none() || index.is_none() {
+        let found = find_controller_tab(ctx.runner, &p, space)?;
+        if tower.is_some() && !restore && found.is_none() {
+            return Ok(EnsureOutcome::Kept);
+        }
+        let place_key = tower
+            .as_ref()
+            .map(server_place_key)
+            .unwrap_or_else(|| folder_place_key(Path::new(&space.folder)));
+        check_folder_available(ctx, store, &place_key, &space.id, claim_ctx, earlier)?;
+        let base = match tower {
+            Some(t) => t,
+            None => {
+                let cf = controller_folder(
+                    ctx.runner,
+                    ctx.user_home,
+                    space,
+                    found.as_ref().map(|(_, term)| term.as_str()),
+                )?;
+                let pk = folder_place_key(Path::new(&space.folder));
+                let place_path = cf
+                    .repo
+                    .as_ref()
+                    .map(|r| r.main.clone())
+                    .unwrap_or_else(|| cf.folder.clone());
+                Tower {
+                    id: space.id.clone(),
+                    place_key: pk,
+                    place_path,
+                    repo_label: Some(cf.label.clone()),
+                    controller_terminal_key: Some(format!("controller:{}", space.id)),
+                    taken_from: None,
+                    reports_enabled: false,
+                    created_at: ctx.clock.epoch_ms(),
+                    label: Some(cf.label),
+                    folder: Some(cf.folder),
+                    space_folder: Some(space.folder.clone()),
+                    repo: cf.repo,
+                    controller: None,
+                }
+            }
+        };
+        let claimed = claim_before_open(store, &p, &base)?;
+        if let Some((tab, terminal)) = found {
+            let label = tower_label(&base).unwrap_or(&base.place_path);
+            write_role(ctx.install, &p, label, base.repo.is_some())?;
+            let now = ctx.clock.epoch_ms();
+            let rec = ControllerRecord {
+                terminal,
+                tab: tab.id.clone(),
+                since: now,
+                launched: now,
+            };
+            store.save_controller(&space.id, &base, &rec)?;
+            return Ok(EnsureOutcome::Kept);
+        }
+        // Skip listing towers when sessions already moved (resuming from taken-from), matching TS.
+        let taken_from = if base.controller.is_none() {
+            if dir_non_empty(&p.omp_sessions) {
+                fs::read_to_string(&marker)
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            } else {
+                let res = store.list_towers().and_then(|towers| {
+                    take_up_earlier(ctx.runner, ctx.home, &p, &base, &towers, listed, earlier)
+                        .map_err(FolderClaimError::from)
+                });
+                match res {
+                    Ok(tf) => tf,
+                    Err(err) => {
+                        rollback_claim(store, &p, &base.id, &claimed, true);
+                        return Err(err);
+                    }
+                }
+            }
+        } else {
+            None
+        };
+        open_controller(ctx, store, &p, &base, taken_from.as_deref(), &claimed)?;
+        return Ok(EnsureOutcome::Created);
+    }
+
+    if !restore {
+        return Ok(EnsureOutcome::Kept);
+    }
+
+    let tower = tower.expect("checked Some");
+    let ctrl = tower.controller.as_ref().expect("checked Some");
+    let idx = index.expect("checked Some");
+    let tab = &space.tabs[idx];
+    let current = if tab.id == ctrl.tab {
+        ctrl.clone()
+    } else {
+        let updated = ControllerRecord {
+            tab: tab.id.clone(),
+            ..ctrl.clone()
+        };
+        store.save_controller(&space.id, &tower, &updated)?;
+        updated
+    };
+    if idx > 0 {
+        let move_payload = serde_json::json!({ "id": current.tab, "index": 1 }).to_string();
+        let _: serde_json::Value =
+            app_json(ctx.runner, &["do", "tab.move", &move_payload]).map_err(AirportError::from)?;
+    }
+    let info: TerminalShellInfo =
+        hc_json(ctx.runner, &["get", &ctrl.terminal, "--json"]).map_err(AirportError::from)?;
+    if info.status != Some(serde_json::Value::Null) {
+        return Ok(EnsureOutcome::Kept);
+    }
+    // Only the terminal's own shell is typed into: a nested shell (su, sudo -s), an editor,
+    // or a terminal reporting no pids (absent or null) is never typed into.
+    let fg_name = info
+        .foreground
+        .as_ref()
+        .and_then(|f| f.name.as_deref())
+        .unwrap_or("");
+    let fg_pid = info.foreground.as_ref().and_then(|f| f.pid);
+    let own_shell = SHELLS.is_match(fg_name) && info.pid.is_some() && fg_pid == info.pid;
+    if own_shell {
+        if ctx.clock.epoch_ms() - ctrl.launched < CONTROLLER_STARTING_MS {
+            return Ok(EnsureOutcome::Starting);
+        }
+        check_folder_available(
+            ctx,
+            store,
+            &server_place_key(&tower),
+            &space.id,
+            claim_ctx,
+            earlier,
+        )?;
+        let claimed = claim_before_open(store, &p, &tower)?;
+        let label = tower_label(&tower).unwrap_or(&tower.place_path);
+        write_role(ctx.install, &p, label, tower.repo.is_some())?;
+        let server_env = store.server_env_for_launch(&claimed.token_file);
+        let folder = tower_folder(&tower);
+        let at_home = Path::new(folder) == real(ctx.user_home);
+        let line = shell_line(&controller_argv(
+            ctx.install,
+            ctx.home,
+            &space.id,
+            &p,
+            at_home,
+            Some(&server_env),
+        ));
+        let _: serde_json::Value = hc_json(ctx.runner, &["send", "--json", &ctrl.terminal, &line])
+            .map_err(AirportError::from)?;
+        let relaunched = ControllerRecord {
+            launched: ctx.clock.epoch_ms(),
+            ..current
+        };
+        store.save_controller(&space.id, &tower, &relaunched)?;
+    }
+    Ok(EnsureOutcome::Kept)
 }

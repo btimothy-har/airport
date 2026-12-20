@@ -113,7 +113,14 @@ pub fn close(
         main: PathBuf::from(&flight.repo.main),
         label: flight.repo.label.clone(),
     };
-    let copy_line = remove_copy(&copy_ctx, &copy_repo, &working_copy_of(&flight.copy)).line;
+    let copy_line = if flight.copy.custom.as_deref().is_some_and(|c| !c.is_empty()) {
+        format!(
+            "Its working copy stays at {}: its place has no clean command in server mode",
+            flight.copy.path
+        )
+    } else {
+        remove_copy(&copy_ctx, &copy_repo, &working_copy_of(&flight.copy)).line
+    };
     let file = omp.as_deref().and_then(|omp_id| {
         omp_sessions_folder(env, override_user_home)
             .ok()
@@ -145,14 +152,18 @@ pub fn close(
 
 #[derive(Deserialize)]
 struct TerminalGet {
-    labels: Option<HashMap<String, String>>,
-    argv: Option<Vec<String>>,
+    labels: Option<serde_json::Value>,
+    argv: Option<serde_json::Value>,
 }
 
 /// Closes one flight of an earlier tower whose workspace is gone: ends its terminal when it is
 /// still the flight's own, releases its claimed tickets, and removes the flight record. Leaves
 /// live terminals with no `flight` label (`CloseGoneOutcome::Left`); does not kill gone or reused
 /// terminal addresses. Never removes the working copy.
+///
+/// Precondition: the caller must already have established that the earlier tower's workspace is
+/// gone (not listed by `herdr-app ls`, no shown terminal, controller not live, a successor tower
+/// exists, and the gone-since confirmation window has elapsed); this function does not check that.
 pub fn close_gone(
     cfg: &ServerConfig,
     env: &dyn Env,
@@ -175,14 +186,23 @@ pub fn close_gone(
             Err(e) => return Err(e.into()),
         };
         if let Some(info) = reading {
-            let Some(label) = info.labels.as_ref().and_then(|m| m.get("flight")) else {
+            let Some(label) = info
+                .labels
+                .as_ref()
+                .and_then(|v| v.get("flight"))
+                .and_then(serde_json::Value::as_str)
+            else {
                 return Ok(CloseGoneOutcome::Left);
             };
-            let reused = label != &flight.id
-                || info.argv.as_ref().is_some_and(|argv| {
-                    !(argv.iter().any(|a| a == &tower.id)
-                        && argv.iter().any(|a| a == home_str.as_ref()))
-                });
+            let reused = label != flight.id
+                || info
+                    .argv
+                    .as_ref()
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|argv| {
+                        !(argv.iter().any(|a| a.as_str() == Some(tower.id.as_str()))
+                            && argv.iter().any(|a| a.as_str() == Some(home_str.as_ref())))
+                    });
             if !reused && let Some(left) = end_terminal(runner, &flight.terminal) {
                 return Err(AirportError::new(format!(
                     "flight {}: terminal {} could not be ended ({left})",

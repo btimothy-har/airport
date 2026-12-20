@@ -2,8 +2,8 @@ use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
     AirportError, Clock, Env, board, close_flight, delivery, flightplan, guards, messages,
-    new_flight, ops, page, park, places, scratchpad, sessions, start_flight, ticket_views, tower,
-    upgrade, version,
+    new_flight, ops, page, park, places, scratchpad, sessions, start_flight, status, ticket_views,
+    tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -286,6 +286,8 @@ fn dispatch(
                         })
                     })
                     .map(|s| vec![s]),
+                "status" => status::run_status(args, env, install_dir, runner, clock, io.user_home)
+                    .map(|s| vec![s]),
                 _ => Err(AirportError::new(format!("{op} is not implemented yet"))),
             }
         }
@@ -375,7 +377,7 @@ mod tests {
             (
                 &["airport", "status", "--json"],
                 &[],
-                "status is not implemented yet",
+                "no tower here: run this in a terminal of a Herdr workspace",
             ),
         ];
 
