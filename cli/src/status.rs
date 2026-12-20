@@ -1,10 +1,34 @@
 //! `airport status [--json [--with-text]]` formatting and JSON schema,
 //! matching `program/flights/status.ts` and `core/format/text.ts`.
 
+use crate::auth::is_flight_env;
+use crate::flight_state::{
+    SESSION_ENDED, STARTING_MS, SessionState, flight_omp, is_main, normalize_worktree,
+    others_in_worktree, session_state_of,
+};
+use crate::herdr::{app_json, hc_json_with_timeout, live_terminals, space_of};
+use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::places::{folder_place_key, resolve_show_client};
+use crate::plan_format::plan_line;
+use crate::run::CommandRunner;
+use crate::sessions::{omp_sessions_folder, session_files};
 use crate::text::scrub;
-use airport_protocol::{FlightEffort, FlightRecord, PlaceSettings, WorkingCopyKind};
-use serde::Serialize;
+use crate::ticket_format::{flight_of_session, terminal_of_session};
+use crate::tower::folder_claim::{FolderClaimErrorKind, folder_held_message, list_folder_claims};
+use crate::tower::types::AppSpace;
+use crate::version::{build_text, read_build, short_commit};
+use crate::{AirportError, Clock, Env};
+use airport_protocol::{
+    FlightEffort, FlightListResponse, FlightRecord, HealthResponse, ListedTicket, PlaceSettings,
+    Plan, PlanState, ReleaseAllTicketsRequest, ReleaseAllTicketsResponse,
+    ResolvePlaceSettingsResponse, SessionListResponse, SessionRecord, TicketListResponse,
+    TicketState, Tower, WorkingCopyKind,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
 
 /// How long a flight's agent may sit at rest while holding/assigned a ticket before `idle`.
 pub const IDLE_MS: i64 = 10 * 60_000;

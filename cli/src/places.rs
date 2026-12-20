@@ -179,7 +179,7 @@ pub fn map_place_error(err: ClientError) -> AirportError {
     }
 }
 
-fn resolve_show_client(
+pub(crate) fn resolve_show_client(
     cfg: &ServerConfig,
     env: &dyn Env,
     space: Option<&str>,
