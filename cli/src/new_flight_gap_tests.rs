@@ -4,6 +4,7 @@ use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, spawn_http};
 use std::fs;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn init_git(dir: &Path, commit: bool) {
@@ -99,12 +100,13 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
                 None,
             ),
         };
+        let runner = ReadOnlyGitRunner::new();
         let err = create(
             &cfg,
             &ctx,
             input,
             &env,
-            &SystemRunner,
+            &runner,
             &FakeClock::new(1_000),
             None,
             Some(home_override),
@@ -114,6 +116,13 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
         assert_eq!(calls.len(), 1, "unexpected extra HTTP calls: {calls:?}");
         assert_eq!(calls[0].0, "GET");
         assert!(calls[0].1.starts_with("/api/v1/tickets?"), "{calls:?}");
+        assert!(
+            runner.calls().iter().all(|c| c[0] == "git"
+                && !c.iter().any(|a| a == "add")
+                && c.iter().any(|a| a == "rev-parse" || a == "list")),
+            "unexpected runner calls: {:?}",
+            runner.calls()
+        );
         err.message
     };
 
@@ -232,6 +241,20 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
         "flight a: a tower works in its own folder (plain) only, not other"
     );
 
+    // 5b. A subfolder of the tower's folder that is itself another git repository (another place)
+    // is refused even though its path starts with the tower's place_key prefix.
+    let sub_place = plain.join("sub-place");
+    fs::create_dir_all(&sub_place).unwrap();
+    init_git(&sub_place, true);
+    let msg_sub_place = run_refusal(
+        tower_at(&plain, None),
+        input_of(Some("a"), "T", "C", Some("sub-place"), None),
+        &uhome,
+    );
+    assert_eq!(
+        msg_sub_place,
+        "flight a: a tower works in its own folder (plain) only, not sub-place"
+    );
     // 6. ~foo is a relative path from tower's folder, not home; blank repo "   " is a path.
     assert_eq!(
         run_refusal(
@@ -365,14 +388,15 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
                 None,
             ),
         };
+        let runner = ReadOnlyGitRunner::new();
         let err = create(
             &cfg,
             &ctx,
             input,
             &env,
-            &SystemRunner,
+            &runner,
             &FakeClock::new(1_000),
-            Some(&install),
+            None,
             Some(&uhome),
         )
         .unwrap_err();
@@ -381,6 +405,11 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
             "{label}: got {:?}, expected substring {:?}",
             err.message,
             expected
+        );
+        assert!(
+            runner.calls().is_empty(),
+            "{label}: validation refusal must invoke zero subprocesses, saw {:?}",
+            runner.calls()
         );
         let calls = rec.finish();
         assert_eq!(
@@ -408,14 +437,15 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
             None,
         ),
     };
+    let pick_runner = ReadOnlyGitRunner::new();
     let err_pick = create(
         &cfg_pick,
         &ctx_pick,
         input_of(None, "T", "C", Some("missing-dir"), None),
         &env_pick,
-        &SystemRunner,
+        &pick_runner,
         &FakeClock::new(1_000),
-        Some(&install),
+        None,
         Some(&uhome),
     )
     .unwrap_err();
@@ -427,6 +457,11 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
             && !err_pick.message.starts_with("flight :"),
         "expected picked callsign in refusal: {}",
         err_pick.message
+    );
+    assert!(
+        pick_runner.calls().is_empty(),
+        "missing-dir refusal must invoke zero subprocesses, saw {:?}",
+        pick_runner.calls()
     );
     let pick_calls = rec_pick.finish();
     assert_eq!(pick_calls.len(), 2, "{pick_calls:?}");
