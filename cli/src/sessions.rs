@@ -10,8 +10,7 @@ use crate::ticket_format::{flight_of_session, stamp};
 use crate::ticket_views::{fit, get_json};
 use crate::{AirportError, Env};
 use airport_protocol::{
-    FlightListResponse, SessionListResponse, TicketListResponse, TicketState, Tower,
-    TowerListResponse,
+    FlightListResponse, SessionListResponse, TicketListResponse, Tower, TowerListResponse,
 };
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -398,14 +397,11 @@ pub fn run_sessions(
     }
 
     let shown = &matching[..matching.len().min(limit)];
-    let mut tickets =
-        get_json::<TicketListResponse>(&ctx.caller, "/api/v1/tickets?state=claimed")?.tickets;
-    tickets.sort_by_key(|t| t.ticket.id);
     let mut held: HashMap<String, Vec<i64>> = HashMap::new();
-    for item in tickets {
-        if item.ticket.state == TicketState::Claimed
-            && let Some(holder) = item.ticket.holder
-        {
+    for item in
+        get_json::<TicketListResponse>(&ctx.caller, "/api/v1/tickets?state=claimed")?.tickets
+    {
+        if let Some(holder) = item.ticket.holder {
             held.entry(holder).or_default().push(item.ticket.id);
         }
     }
