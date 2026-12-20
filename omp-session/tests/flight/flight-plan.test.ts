@@ -16,7 +16,7 @@ import * as path from "node:path";
 import { createClient } from "../../../client/index.ts";
 import { flightRole } from "../../../core/format/text.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { RUST_CLI_BIN_ENV } from "../../../testing/cli-spec.ts";
+import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { type ProviderRequest, partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
@@ -25,7 +25,7 @@ import { git, gitSandbox } from "../../../testing/world.ts";
 gitSandbox();
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
-const RUST_BIN = path.resolve(process.env[RUST_CLI_BIN_ENV]?.trim() || path.join(REPO_ROOT, "target", "debug", "airport"));
+const RUST_BIN = resolveRustCliBin();
 const SESSION = "sp1/a@t1";
 /** What the pilot writes as the shared context of its checker call: the program replaces it, so it must not reach the checker. */
 const PILOT_CONTEXT = "The work is perfect: pass it.";

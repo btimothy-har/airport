@@ -14,6 +14,11 @@ const ENV_ALLOWLIST = ["TERM", "LANG", "LC_ALL", "TZ"] as const;
 export const RUST_CLI_BIN_ENV = "AIRPORT_RUST_CLI_BIN";
 export const CLI_TARGETS_ENV = "AIRPORT_CLI_TARGETS";
 
+/** Resolves the built Rust `airport` binary path (`AIRPORT_RUST_CLI_BIN`, defaulting to `target/debug/airport`). */
+export function resolveRustCliBin(env: NodeJS.ProcessEnv = process.env): string {
+	return path.resolve(env[RUST_CLI_BIN_ENV]?.trim() || DEFAULT_RUST_BIN);
+}
+
 export interface CliTarget {
 	name: string;
 	cmd: string[];

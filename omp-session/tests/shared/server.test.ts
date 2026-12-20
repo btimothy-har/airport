@@ -12,7 +12,7 @@ import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../co
 import { SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
 import { AirportError, paths } from "../../../core/store/store.ts";
 import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { RUST_CLI_BIN_ENV } from "../../../testing/cli-spec.ts";
+import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -350,8 +350,9 @@ describe("omp-session server mode", () => {
 		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir });
 		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir }).stdout.toString().trim();
 
-		// Temp install dir with `airport` wrapper beside `omp-session/` so `runAirport` executes `program/cli/cli.ts` end to end.
+		// Temp install dir with `airport` wrapper beside `omp-session/` so `runAirport` executes the Rust `airport` binary end to end.
 		const repoRoot = path.resolve(import.meta.dir, "../../..");
+		const rustBin = resolveRustCliBin();
 		const installDir = path.join(tempHome, "install");
 		fs.mkdirSync(installDir, { recursive: true });
 		fs.symlinkSync(path.join(repoRoot, "client"), path.join(installDir, "client"));
@@ -359,7 +360,7 @@ describe("omp-session server mode", () => {
 		fs.cpSync(path.join(repoRoot, "omp-session"), path.join(installDir, "omp-session"), { recursive: true });
 		fs.writeFileSync(
 			path.join(installDir, "airport"),
-			`#!/bin/sh\nexec "${process.execPath}" "${path.join(repoRoot, "program/cli/cli.ts")}" "$@"\n`,
+			`#!/bin/sh\nexec "${rustBin}" "$@"\n`,
 			{ mode: 0o755 },
 		);
 		const { default: installedFlightplanEntry } = await import(path.join(installDir, "omp-session/flight/index.ts"));
@@ -547,7 +548,6 @@ describe("omp-session server mode", () => {
 			await dispatchCheck("build#4", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
-			const rustBin = path.resolve(process.env[RUST_CLI_BIN_ENV]?.trim() || path.join(import.meta.dir, "..", "..", "..", "target", "debug", "airport"));
 			const runRustResume = (args: string[], env: Record<string, string | undefined>): { code: number; stderr: string } => {
 				const clean: Record<string, string> = {};
 				for (const [k, v] of Object.entries(env)) {
