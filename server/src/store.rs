@@ -420,16 +420,18 @@ impl Store {
             .lock()
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let tx = conn.transaction().map_err(internal)?;
+        let newest = crate::tickets::news::newest_update_id(&tx)?;
         if let Err(err) = tx.execute(
-            "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6)",
+            "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at, created_log_cursor)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6, ?7)",
             params![
                 tower.id,
                 tower.place_key,
                 tower.place_path,
                 tower.repo_label,
                 tower.controller_terminal_key,
-                tower.created_at
+                tower.created_at,
+                newest
             ],
         ) {
             if let rusqlite::Error::SqliteFailure(f, _) = &err

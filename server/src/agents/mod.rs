@@ -85,6 +85,7 @@ UPDATE sessions SET run_id = 'migrated-' || rowid WHERE run_id = '';
 ";
 
 pub const SESSION_ACTIVITY_AND_CONDITIONS_DDL: &str = "
+ALTER TABLE towers ADD COLUMN created_log_cursor INTEGER;
 ALTER TABLE sessions ADD COLUMN connected_once INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN activity TEXT CHECK (activity IS NULL OR activity IN ('working', 'idle', 'blocked', 'error'));
 ALTER TABLE sessions ADD COLUMN activity_changed_at INTEGER;

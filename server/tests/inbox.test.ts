@@ -49,11 +49,11 @@ function mkHome(prefix = "airport-inbox-") {
 	return dir;
 }
 
-async function startServer(home: string) {
+async function startServer(home: string, extraEnv: Record<string, string> = {}) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -72,6 +72,10 @@ async function startServer(home: string) {
 					// Not listening yet.
 				}
 			}
+		}
+		if (proc.exitCode !== null) {
+			const stderr = await new Response(proc.stderr as ReadableStream).text().catch(() => "");
+			throw new Error(`airport-server exited ${proc.exitCode}: ${stderr}`);
 		}
 		await Bun.sleep(25);
 	}
@@ -152,6 +156,9 @@ describe("controller inbox read and mark", () => {
 		const beforeStateCount = db
 			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_state")
 			.get()!.c;
+		const beforeCondCount = db
+			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM flight_conditions")
+			.get()!.c;
 
 		const res = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
 		expect(res.status).toBe(200);
@@ -164,9 +171,13 @@ describe("controller inbox read and mark", () => {
 		const afterStateCount = db
 			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_state")
 			.get()!.c;
+		const afterCondCount = db
+			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM flight_conditions")
+			.get()!.c;
 		db.close();
 		expect(afterVersion).toBe(beforeVersion);
 		expect(afterStateCount).toBe(beforeStateCount);
+		expect(afterCondCount).toBe(beforeCondCount);
 	});
 
 	test("create_tower seeds log_cursor, inbox returns unread updates/messages/conditions, and mark read clears them", async () => {
@@ -183,13 +194,6 @@ describe("controller inbox read and mark", () => {
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
-
-		// Seed t1's log_cursor past preTicket via start_news.
-		const seed = await req(`${url}/api/v1/towers/t1/controller`, ctrl, {
-			method: "PATCH",
-			body: JSON.stringify({ start_news: true }),
-		});
-		expect(seed.status).toBe(200);
 
 		// 1. Pilot files a new ticket in t1's place -> unread update.
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
@@ -227,10 +231,11 @@ describe("controller inbox read and mark", () => {
 		expect(inbox.body.counts).toEqual({ total: 3, updates: 1, messages: 1, conditions: 1 });
 		expect(inbox.body.updates).toHaveLength(1);
 		expect(inbox.body.updates[0].ticket_id).toBe(tkt.body.id);
+		expect(inbox.body.cursor).toBeGreaterThanOrEqual(inbox.body.updates[0].id);
 		expect(inbox.body.messages).toHaveLength(1);
 		expect(inbox.body.messages[0].text).toBe("need ruling");
+		expect(inbox.body.post_cursor).toBe(inbox.body.messages[0].id);
 		expect(inbox.body.conditions).toEqual([{ flight_terminal: "f1@p1", condition: "ended" }]);
-
 		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
@@ -316,29 +321,154 @@ describe("controller inbox read and mark", () => {
 		expect(inbox.status).toBe(200);
 		expect(inbox.body.conditions).toEqual([]);
 
-		// Old controller/news must still see the machine-only shared row intact.
+		// Marking out_of_contact via /inbox/read must not break legacy /controller/news or GET /controller.
+		const markOoc = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+			method: "POST",
+			body: JSON.stringify({
+				conditions: [{ flight_terminal: "f3@p3", condition: "out_of_contact" }],
+			}),
+		});
+		expect(markOoc.status).toBe(200);
+
+		// Old controller/news and GET /controller must return 200, keep shared intact, and exclude out_of_contact.
 		const oldNews = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/t1/controller/news`, ctrl);
 		expect(oldNews.status).toBe(200);
 		expect(oldNews.body.conditions).toContainEqual({ flight_terminal: "f2@p2", condition: "shared" });
+		expect(oldNews.body.conditions.some((c) => c.condition === "out_of_contact")).toBe(false);
+
+		const oldState = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/t1/controller`, ctrl);
+		expect(oldState.status).toBe(200);
+		expect(oldState.body.conditions).toContainEqual({ flight_terminal: "f2@p2", condition: "shared" });
+		expect(oldState.body.conditions.some((c) => c.condition === "out_of_contact")).toBe(false);
 	});
 
-	test("schema step 15 upgrades user_version to 15 and allows out_of_contact in flight_conditions", async () => {
-		const home = mkHome();
-		const { url, humanToken } = await startServer(home);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+	test("upgrades a schema v14 database copy to v15 preserving rows and backfilling connected_once", async () => {
+		const seedHome = mkHome("airport-v14-seed-");
+		const seed = await startServer(seedHome);
+		await createTower(seed.url, seed.humanToken, "t1", "/work/p1");
+		seed.proc.kill("SIGTERM");
+		await seed.proc.exited;
 
-		const db = new Database(path.join(home, "airport.db"));
-		const userVersion = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-		db.close();
-		expect(userVersion).toBe(15);
+		// Build a genuine v14 copy by stripping step 15's additions and seeding v14 rows.
+		const copyHome = mkHome("airport-v14-copy-");
+		const copyDb = path.join(copyHome, "airport.db");
+		fs.copyFileSync(path.join(seedHome, "airport.db"), copyDb);
+		fs.copyFileSync(path.join(seedHome, "human-token"), path.join(copyHome, "human-token"));
+		const db = new Database(copyDb);
+		try {
+			db.exec(`
+				PRAGMA foreign_keys = OFF;
+				DROP INDEX IF EXISTS idx_tickets_assigned_to;
+				ALTER TABLE towers DROP COLUMN created_log_cursor;
+				DROP TABLE sessions;
+				CREATE TABLE sessions (
+					tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+					key TEXT NOT NULL, terminal TEXT NOT NULL, worktree TEXT, omp_session_id TEXT,
+					run_id TEXT NOT NULL DEFAULT '',
+					presence TEXT NOT NULL DEFAULT 'out_of_contact' CHECK (presence IN ('live', 'out_of_contact', 'ended')),
+					presence_changed_at INTEGER, grace_until INTEGER,
+					ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('goodbye', 'process_gone')),
+					PRIMARY KEY (tower_id, key)
+				);
+				CREATE UNIQUE INDEX idx_sessions_omp_session_id ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL;
+				INSERT INTO sessions (tower_id, key, terminal, run_id, presence)
+					VALUES ('t1', 't1/f1@p1', 'p1', 'r-live', 'live'),
+					       ('t1', 't1/f2@p2', 'p2', 'r-ooc', 'out_of_contact');
+				DROP TABLE flight_conditions;
+				CREATE TABLE flight_conditions (
+					tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+					flight_terminal TEXT NOT NULL,
+					condition TEXT NOT NULL CHECK (condition IN ('ended', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle')),
+					hold_number INTEGER,
+					PRIMARY KEY (tower_id, flight_terminal)
+				);
+				INSERT INTO flight_conditions (tower_id, flight_terminal, condition, hold_number)
+					VALUES ('t1', 'f2@p2', 'shared', NULL);
+				PRAGMA user_version = 14;
+				PRAGMA foreign_keys = ON;
+			`);
+		} finally {
+			db.close();
+		}
 
-		const markOoc = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		const upgraded = await startServer(copyHome);
+		const ctrl = await mintToken(upgraded.url, upgraded.humanToken, "controller", "t1");
+
+		const checkDb = new Database(copyDb, { readonly: true });
+		try {
+			expect(checkDb.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(15);
+			const sessions = checkDb
+				.query<{ key: string; connected_once: number }, []>(
+					"SELECT key, connected_once FROM sessions ORDER BY key ASC",
+				)
+				.all();
+			expect(sessions).toEqual([
+				{ key: "t1/f1@p1", connected_once: 1 },
+				{ key: "t1/f2@p2", connected_once: 0 },
+			]);
+			const conds = checkDb
+				.query<{ flight_terminal: string; condition: string }, []>(
+					"SELECT flight_terminal, condition FROM flight_conditions",
+				)
+				.all();
+			expect(conds).toEqual([{ flight_terminal: "f2@p2", condition: "shared" }]);
+		} finally {
+			checkDb.close();
+		}
+
+		const markOoc = await req<InboxUnreadCounts>(`${upgraded.url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
 				conditions: [{ flight_terminal: "f1@p1", condition: "out_of_contact" }],
 			}),
 		});
 		expect(markOoc.status).toBe(200);
+	});
+
+	test("out_of_contact appears in inbox only after SSE connect sets connected_once and clears when a new run registers", async () => {
+		const home = mkHome("airport-ooc-");
+		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "80" });
+		await createTower(url, humanToken, "t1", "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
+		await putFlight(url, humanToken, "t1", "f1", "ooc flight");
+
+		// Freshly registered session (never connected SSE): not out_of_contact in inbox.
+		const reg1 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+			method: "POST",
+			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+		});
+		expect(reg1.status).toBe(201);
+		expect((await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+
+		// Open pilot SSE so connected_once flips to 1, then drop SSE and wait for grace expiry.
+		const ac = new AbortController();
+		const sseRes = await fetch(
+			`${url}/api/v1/events?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`,
+			{ headers: { Authorization: `Bearer ${pilot}` }, signal: ac.signal },
+		);
+		expect(sseRes.status).toBe(200);
+		await Bun.sleep(40);
+		ac.abort();
+
+		const deadline = Date.now() + 2000;
+		let gotOoc = false;
+		while (Date.now() < deadline) {
+			const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+			if (inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact")) {
+				gotOoc = true;
+				break;
+			}
+			await Bun.sleep(25);
+		}
+		expect(gotOoc).toBe(true);
+
+		// Registering a new run resets connected_once to 0, so out_of_contact disappears from inbox.
+		const reg2 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+			method: "POST",
+			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r2" }),
+		});
+		expect(reg2.status).toBe(201);
+		expect((await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
 	});
 });

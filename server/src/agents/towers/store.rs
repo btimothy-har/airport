@@ -592,7 +592,15 @@ pub(crate) fn read_inbox_conn(
     conn: &Connection,
     tower_id: &str,
 ) -> Result<ControllerInboxResponse, StoreError> {
-    let tower_place = tower_place_key(conn, tower_id)?;
+    let (tower_place, created_log_cursor): (String, Option<i64>) = conn
+        .query_row(
+            "SELECT place_key, created_log_cursor FROM towers WHERE id = ?1",
+            params![tower_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?
+        .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
     let existing: Option<(Option<i64>, Option<i64>)> = conn
         .query_row(
             "SELECT log_cursor, post_cursor FROM controller_state WHERE tower_id = ?1",
@@ -603,7 +611,8 @@ pub(crate) fn read_inbox_conn(
         .map_err(internal)?;
     let (existing_cursor, existing_post_cursor) = existing.unwrap_or((None, None));
     let newest = newest_update_id(conn)?;
-    let (updates, cursor) = match existing_cursor {
+    let effective_cursor = existing_cursor.or(created_log_cursor);
+    let (updates, cursor) = match effective_cursor {
         None => (Vec::new(), newest),
         Some(after) => {
             let updates = controller_news(conn, tower_id, &tower_place, None, after)?;

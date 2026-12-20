@@ -569,6 +569,7 @@ describe("server session presence", () => {
 		const db = new Database(copyDb);
 		try {
 			db.run("PRAGMA foreign_keys = OFF");
+			db.run("ALTER TABLE towers DROP COLUMN created_log_cursor");
 			db.run("CREATE TABLE sessions_v13 (tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE, key TEXT NOT NULL, terminal TEXT NOT NULL, worktree TEXT, omp_session_id TEXT, PRIMARY KEY (tower_id, key))");
 			db.run("INSERT INTO sessions_v13 SELECT tower_id, key, terminal, worktree, omp_session_id FROM sessions");
 			db.run("DROP TABLE sessions");
