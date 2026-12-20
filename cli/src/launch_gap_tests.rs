@@ -21,12 +21,66 @@ fn spaced_handles_directory_settled_path_and_launch_ignores_xdg_state_home() {
     assert!(clk.1.lock().unwrap().is_empty());
     fs::remove_dir(&settled).unwrap();
 
-    // 4. Settled file lives under home/.local/state regardless of XDG_STATE_HOME:
-    // a second spaced call on the same user home enforces LAUNCH_GAP_MS after the first.
-    let clk4 = FakeClock::new(61_000);
-    let ran4 = spaced(&clk4, &uhome, "c", || Ok(clk4.epoch_ms())).unwrap();
-    assert_eq!(ran4, 60_000 + LAUNCH_GAP_MS);
-    assert_eq!(*clk4.1.lock().unwrap(), vec![4_000]);
+    // 2. XDG_STATE_HOME set to another directory has no effect: launch_flight still uses
+    // user_home/.local/state/airport-launch-settled and enforces LAUNCH_GAP_MS against it.
+    let xdg_other = h.p("other-xdg");
+    fs::create_dir_all(&xdg_other).unwrap();
+    fs::write(&settled, "60000\n").unwrap();
+    let ptok = h.p("pilot-tok").display().to_string();
+    let (url, http) = spawn_http(1, move |m, p| {
+        match (m, p) {
+        ("POST", "/api/v1/tokens") => (
+            200,
+            serde_json::json!({"token_id":"tok-xdg","token_file":ptok,"role":"pilot","terminal_key":"t40"}).to_string(),
+        ),
+        other => panic!("unexpected {other:?}"),
+    }
+    });
+    let (home, tok, inst, repo, wt) = (
+        h.p("home"),
+        h.p("human-token"),
+        h.p("install"),
+        h.p("repo"),
+        h.p("wt"),
+    );
+    let env = env_of(&[
+        ("AIRPORT_HOME", home.to_str().unwrap()),
+        ("AIRPORT_SPACE", "sp1"),
+        ("SHELL", "/bin/sh"),
+        ("XDG_STATE_HOME", xdg_other.to_str().unwrap()),
+        (SERVER_URL_ENV, &url),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg = ServerConfig::require_from_env(&env).unwrap();
+    let caller = cfg.admin_client(&env).unwrap();
+    let (tower, flight) = (h.tower(None), h.flight("kestrel-10", None, None));
+    let spec = LaunchSpec {
+        tower_label: "alpha",
+        main: &repo,
+        worktree: Some(&wt),
+        restart: None,
+    };
+    let clk_xdg = FakeClock::new(61_000);
+    let runner = ScriptedRunner::new(|a| match a[0] {
+        "run" => out(0, r#"{"address":"t40"}"#),
+        "wait" => out(0, r#"{"reason":"timeout"}"#),
+        other => panic!("unexpected hc {other}"),
+    });
+    let ctx = LaunchContext {
+        runner: &runner,
+        env: &env,
+        clock: &clk_xdg,
+        cfg: &cfg,
+        caller: &caller,
+        install_dir: Some(&inst),
+        user_home: Some(&uhome),
+    };
+    let addr = launch_flight(&ctx, &tower, &flight, &spec, |_| Ok(())).unwrap();
+    assert_eq!(addr, "t40");
+    assert_eq!(*clk_xdg.1.lock().unwrap(), vec![4_000]);
+    assert!(!xdg_other.join("airport-launch-settled").exists());
+    assert_eq!(http.join().unwrap().len(), 1);
 }
 
 #[test]

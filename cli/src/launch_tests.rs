@@ -73,7 +73,12 @@ impl Harness {
         }))
         .unwrap()
     }
-    fn flight(&self, id: &str, effort: Option<FlightEffort>, sub: Option<&str>) -> FlightRecord {
+    pub(super) fn flight(
+        &self,
+        id: &str,
+        effort: Option<FlightEffort>,
+        sub: Option<&str>,
+    ) -> FlightRecord {
         let (m, w) = (
             self.p("repo").display().to_string(),
             self.p("wt").display().to_string(),
