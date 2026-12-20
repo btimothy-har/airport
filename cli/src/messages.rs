@@ -258,6 +258,282 @@ pub fn run_send(
     }
 }
 
+pub fn parse_assign_args(args: &[String]) -> Result<(String, i64, String), AirportError> {
+    let flight = args.first().map(String::as_str).unwrap_or("");
+    let ticket = parse_ticket_id(args.get(1).map(String::as_str));
+    let Some(ticket) = ticket.filter(|_| !flight.is_empty()) else {
+        return Err(AirportError::new("assign needs flight, ticket"));
+    };
+    let text = args.get(2..).unwrap_or(&[]).join(" ");
+    Ok((flight.to_string(), ticket, text))
+}
+
+pub fn terminal_of_session(name: &str) -> Option<&str> {
+    name.rfind('@').map(|at| &name[at + 1..])
+}
+
+pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {
+    let part = match taker.rfind('@') {
+        Some(at) => &taker[..=at],
+        None => "",
+    };
+    if !part.is_empty() && holder.starts_with(part) {
+        return true;
+    }
+    let Some(slash) = taker.find('/') else {
+        return false;
+    };
+    holder.starts_with(&taker[..=slash]) && !flights.contains(&flight_of_session(holder))
+}
+
+pub fn check_ticket_holder(
+    ctx: &TowerContext,
+    flight: &FlightRecord,
+    ticket: i64,
+    state: TicketState,
+    holder: Option<&str>,
+    live: &HashMap<String, TerminalInfo>,
+    clock: &dyn Clock,
+) -> Result<(), AirportError> {
+    let Some(by) = holder.filter(|_| state != TicketState::Done) else {
+        return Ok(());
+    };
+    let name = format!("{}/{}@{}", ctx.space, flight.id, flight.terminal);
+    let own_space = format!("{}/", ctx.space);
+    let own_flight = format!("{}/{}@", ctx.space, flight.id);
+    let owner_of = |session: &str| -> Option<&FlightRecord> {
+        if session.starts_with(&own_space) {
+            ctx.flights
+                .iter()
+                .find(|other| other.id == flight_of_session(session))
+        } else {
+            None
+        }
+    };
+    let runs = terminal_of_session(by)
+        .and_then(|t| live.get(t))
+        .is_some_and(|info| info.state == "live");
+    let ended_holder = owner_of(by).is_some_and(|owner| {
+        format!("{}/{}@{}", ctx.space, owner.id, owner.terminal) == by
+            && session_state_of(&owner.terminal, owner.launched, live, clock) == SessionState::Ended
+    });
+    let flight_ids: Vec<&str> = ctx.flights.iter().map(|f| f.id.as_str()).collect();
+    let is_free = by.starts_with(&own_flight)
+        || (matches!(state, TicketState::Claimed | TicketState::Blocked) && ended_holder)
+        || (!runs && (may_take(&name, by, &flight_ids) || !by.starts_with(&own_space)));
+    if is_free {
+        return Ok(());
+    }
+    let did = format!("ticket #{ticket} is held by {by}");
+    match owner_of(by) {
+        None if by.starts_with(&own_space) => Err(AirportError::new(format!(
+            "{did}, whose terminal {} may still run: end it in Herdr",
+            terminal_of_session(by).unwrap_or("")
+        ))),
+        None => Err(AirportError::new(format!(
+            "{did}, a flight of another tower: bring it to the user"
+        ))),
+        Some(owner) => {
+            let reason = if session_state_of(&owner.terminal, owner.launched, live, clock)
+                == SessionState::Ended
+            {
+                format!(
+                    "the session of flight {} has ended: close that flight, or start it again on the user's yes",
+                    owner.id
+                )
+            } else {
+                "ask its pilot to let it go".to_string()
+            };
+            Err(AirportError::new(format!("{did}: {reason}")))
+        }
+    }
+}
+
+fn rival_warning_suffix(
+    ctx: &TowerContext,
+    flight: &FlightRecord,
+    assigned_to: Option<&str>,
+    live: &HashMap<String, TerminalInfo>,
+    clock: &dyn Clock,
+) -> String {
+    let Some(assigned) = assigned_to else {
+        return String::new();
+    };
+    let handed_to = ctx
+        .flights
+        .iter()
+        .find(|f| f.terminal == assigned)
+        .map(|f| format!("{}/{}@{}", ctx.space, f.id, f.terminal))
+        .unwrap_or_else(|| assigned.to_string());
+    let own_space = format!("{}/", ctx.space);
+    let own_flight = format!("{}/{}@", ctx.space, flight.id);
+    if handed_to.starts_with(&own_flight) || !handed_to.starts_with(&own_space) {
+        return String::new();
+    }
+    let rival = ctx
+        .flights
+        .iter()
+        .find(|other| other.id == flight_of_session(&handed_to));
+    match rival {
+        Some(r)
+            if format!("{}/{}@{}", ctx.space, r.id, r.terminal) == handed_to
+                && session_state_of(&r.terminal, r.launched, live, clock)
+                    != SessionState::Ended =>
+        {
+            format!(
+                "; it was assigned to {} too, which has not claimed it: tell its pilot with `flight send`",
+                r.id
+            )
+        }
+        _ => String::new(),
+    }
+}
+
+pub fn format_assign_response(
+    res: &AssignTicketResponse,
+    flight_id: &str,
+    ticket: i64,
+    also: &str,
+) -> Result<String, AirportError> {
+    if let Some(outcome) = res.delivery_outcome {
+        throw_for_wait_outcome(Some(outcome), flight_id, false)?;
+    }
+    if !res.recorded {
+        let why = if res.ticket.state == TicketState::Closed {
+            "it was closed meanwhile".to_string()
+        } else {
+            format!(
+                "{} holds it now",
+                res.ticket.holder.as_deref().unwrap_or("")
+            )
+        };
+        let delivered = res.delivery_id.is_some() || res.delivery_outcome.is_some();
+        if !delivered {
+            return Err(AirportError::new(format!(
+                "#{ticket} was not assigned to {flight_id} and nothing was sent: {why}"
+            )));
+        }
+        return Err(AirportError::new(format!(
+            "told {flight_id} of #{ticket}, but {why}: nothing was recorded; tell {flight_id}'s pilot with `flight send` that #{ticket} is not its ticket"
+        )));
+    }
+    let head = if res.sent_back {
+        format!("sent #{ticket} back to {flight_id}")
+    } else {
+        format!("assigned #{ticket} to {flight_id}")
+    };
+    Ok(format!("{head}{also}"))
+}
+
+pub fn run_assign(
+    cfg: &ServerConfig,
+    ctx: &TowerContext,
+    id: &str,
+    ticket: i64,
+    text: String,
+    rt: &Runtime<'_>,
+) -> Result<String, AirportError> {
+    check_text("assign", &text, false, true)?;
+    let (flight, live) = live_flight(cfg, ctx, id, rt)?;
+    if rt.stop.load(Ordering::SeqCst) {
+        return Err(AirportError::new(STOPPED_SEND));
+    }
+    let name = format!("{}/{}@{}", ctx.space, flight.id, flight.terminal);
+    let sessions_path = format!(
+        "/api/v1/towers/{}/sessions?prefix={}",
+        encode_segment(&ctx.space),
+        encode_segment(&name)
+    );
+    let listed: SessionListResponse = ctx
+        .caller
+        .request_json("GET", &sessions_path, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    let Some(row) = listed.sessions.into_iter().find(|s| s.key == name) else {
+        let msg = if rt.clock.epoch_ms() - flight.launched < STARTING_MS {
+            format!("flight {id} is still starting: try again shortly")
+        } else {
+            format!("flight {id}'s session did not report in: close the flight and make it again")
+        };
+        return Err(AirportError::new(msg));
+    };
+    let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
+        return Err(AirportError::new(format!(
+            "flight {id} is still starting: try again shortly"
+        )));
+    };
+    if is_main(flight, Path::new(wt)) {
+        return Err(AirportError::new(format!(
+            "flight {id} got no worktree: start it again"
+        )));
+    }
+    let view: TicketView = ctx
+        .caller
+        .request_json("GET", &format!("/api/v1/tickets/{ticket}"), true)
+        .map_err(|e| AirportError::new(e.message))?;
+    if view.ticket.place_key != ctx.tower.place_key {
+        return Err(AirportError::new(format!(
+            "ticket #{ticket} is in another place"
+        )));
+    }
+    if view.ticket.state == TicketState::New {
+        return Err(AirportError::new(format!(
+            "ticket #{ticket} is new: promote it with `ticket ready` first"
+        )));
+    }
+    if view.ticket.state == TicketState::Closed {
+        return Err(AirportError::new(format!("ticket #{ticket} is closed")));
+    }
+    check_ticket_holder(
+        ctx,
+        flight,
+        ticket,
+        view.ticket.state,
+        view.ticket.holder.as_deref(),
+        &live,
+        rt.clock,
+    )?;
+    let also = rival_warning_suffix(
+        ctx,
+        flight,
+        view.ticket.assigned_to.as_deref(),
+        &live,
+        rt.clock,
+    );
+    if rt.stop.load(Ordering::SeqCst) {
+        return Err(AirportError::new(STOPPED_SEND));
+    }
+    let wait_client = cfg.controller_client(rt.env, &ctx.space)?;
+    let cleanup_client = cfg.controller_client(rt.env, &ctx.space)?;
+    let req = AssignTicketRequest {
+        terminal_key: flight.terminal.clone(),
+        text: (!text.is_empty()).then_some(text),
+        seen_holder: view.ticket.holder,
+    };
+    let path = format!("/api/v1/tickets/{ticket}/assignment?wait=true");
+    let stop = rt.stop;
+    let stopped_err = || {
+        throw_for_stopped_delivery(&cleanup_client, &flight.terminal, &flight.id, |d| {
+            delivery_matches_assign(d, ticket)
+        })
+    };
+    match run_wait_interruptible(stop, move || {
+        wait_client.put_json_stop::<_, AssignTicketResponse>(&path, &req, true, stop)
+    }) {
+        WaitCall::StoppedBeforeSend => Err(AirportError::new(STOPPED_SEND)),
+        WaitCall::StoppedInFlight => Err(stopped_err()),
+        WaitCall::Finished(Ok(res)) => {
+            if res.delivery_outcome.is_some()
+                && !is_delivered(res.delivery_outcome)
+                && stop.load(Ordering::SeqCst)
+            {
+                return Err(stopped_err());
+            }
+            format_assign_response(&res, id, ticket, &also)
+        }
+        WaitCall::Finished(Err(err)) => Err(AirportError::new(err.message)),
+    }
+}
+
 #[cfg(test)]
 #[path = "messages_tests.rs"]
 mod tests;
