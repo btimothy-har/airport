@@ -1536,8 +1536,10 @@ export interface components {
         };
         RegisterSessionRequest: {
             key: string;
+            omp_session_id?: string | null;
             run_id?: string | null;
             terminal: string;
+            worktree?: string | null;
         };
         ReleaseAllTicketsRequest: {
             holder: string;
