@@ -65,30 +65,56 @@ describeCli("airport choose giving a tower CLI specs", target => {
 		expect(f.world.calls.some(c => c[0] === "herdr-app" && c[1] === "do" && c[2] === "space.new")).toBe(true);
 		expect(f.world.calls.some(c => c[0] === "herdr-app" && c[1] === "do" && c[2] === "pane.focus")).toBe(true);
 
-		// 2. Folder held by the live tower: refuses before space.new and leaves no second workspace.
+		// 2. Folder held by the live tower: refuses before space.new with exact stderr and leaves no second workspace.
 		const spacesBeforeHeld = f.world.spaces.length;
 		const held = await f.run(runTarget, ["choose", "yazi"], { stdin: "\n" });
-		expect(held.code).toBe(1);
-		expect(held.stderr).toContain("this folder's tower is already open in workspace");
+		expect(held).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: `this folder's tower is already open in workspace ${created!.id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${f.placeKey}\` in a plain terminal)\nPress any key to close.\n`,
+		});
 		expect(f.world.spaces.length).toBe(spacesBeforeHeld);
 
-		// 3. Plain folder: prints the plain-folder line with no tower tab.
+		// 3. Plain folder: prints exact plain-folder text with no tower tab.
 		const plain = mkTemp("plain");
 		writeStubYazi(bin, plain);
 		const plainRes = await f.run(runTarget, ["choose", "yazi"]);
-		expect(plainRes.code).toBe(0);
-		expect(plainRes.stdout).toContain("is plain omp, not an airport");
+		expect(plainRes).toEqual({
+			code: 0,
+			stdout: `${plain} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one. A plain omp session is open there.\n`,
+			stderr: "",
+		});
 		const plainSpace = f.world.spaces.find(s => s.folder === plain);
 		expect(plainSpace?.tabs.some(t => t.name === "tower") ?? false).toBe(false);
 
-		// 4. Failure after space.new (fail tab.new): wraps error with "made without its tower".
+		// 4. Failure after space.new before controller saved (fail tab.new): exact "made without its tower" stderr.
 		const repo2 = mkTemp("repo2");
 		Bun.spawnSync(["git", "init", "-q", "-b", "main", repo2]);
 		writeStubYazi(bin, repo2);
 		f.world.fail.set("tab.new", "tab.new boom");
 		const wrapped = await f.run(runTarget, ["choose", "yazi"], { stdin: "\n" });
-		expect(wrapped.code).toBe(1);
-		expect(wrapped.stderr).toContain("tab.new boom");
-		expect(wrapped.stderr).toContain("was made without its tower: run airport open tower in it");
-	}, 15_000);
+		f.world.fail.clear();
+		const sp2 = f.world.spaces.find(s => s.folder === repo2);
+		expect(sp2).toBeDefined();
+		expect(wrapped).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: `herdr-app tab.new failed: tab.new boom; the workspace ${sp2!.id} was made without its tower: run airport open tower in it\nPress any key to close.\n`,
+		});
+
+		// 5. Failure after controller saved (fail pane.split:down): exact "made with an incomplete tower layout" stderr.
+		const repo3 = mkTemp("repo3");
+		Bun.spawnSync(["git", "init", "-q", "-b", "main", repo3]);
+		writeStubYazi(bin, repo3);
+		f.world.fail.set("pane.split:down", "split boom");
+		const incomplete = await f.run(runTarget, ["choose", "yazi"], { stdin: "\n" });
+		f.world.fail.clear();
+		const sp3 = f.world.spaces.find(s => s.folder === repo3);
+		expect(sp3).toBeDefined();
+		expect(incomplete).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: `herdr-app pane.split failed: split boom; the workspace ${sp3!.id} was made with an incomplete tower layout: run airport open tower in it\nPress any key to close.\n`,
+		});
+	}, 20_000);
 });
