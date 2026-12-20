@@ -17,7 +17,7 @@ import { cleanupTestServers, mkHome, startServer } from "../../../testing/server
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { timedFetch } from "../../shared/server/index.ts";
-import { localSessionStore, openSessionStore } from "../../shared/store.ts";
+import { openSessionStore } from "../../shared/store.ts";
 
 // Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the rig so production files keep static imports.
 mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
@@ -183,10 +183,7 @@ describe("omp-session server mode", () => {
 		await flight.server!.admin.agents.registerSession(SPACE, { key: `${SESSION_NAME}0`, terminal: "t70" });
 		await flight.server!.admin.agents.updateSession(SPACE, `${SESSION_NAME}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
 
-		const store = openSessionStore(
-			{ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile },
-			flight.home,
-		);
+		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
 		expect(await store.sessionRow(SPACE, SESSION_NAME)).toEqual({
 			key: SESSION_NAME,
 			terminal: "t7",
@@ -573,14 +570,6 @@ describe("omp-session server mode", () => {
 			expect(wrongTower.code).toBe(1);
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
-			// `airport flightplan resume` in local mode refuses with fixed words.
-			const localEnv: Record<string, string | undefined> = { ...process.env };
-			delete localEnv.OMPCODE;
-			delete localEnv[SERVER_URL_ENV];
-			delete localEnv[SERVER_URL_FILE_ENV];
-			const localRes = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], localEnv);
-			expect(localRes.code).toBe(1);
-			expect(localRes.stderr).toBe("flightplan resume and stop run through the airport program only in server mode");
 			// Person `/flightplan resume` slash command in server mode routes through `runAirport` -> `airport flightplan resume` using human-token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);
@@ -659,39 +648,6 @@ describe("omp-session server mode", () => {
 		}
 	}, 15_000);
 
-	test("localSessionStore news and conditions round-trip the server ConditionEntry and cursor/post_cursor shape", async () => {
-		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-local-news-"));
-		const store = localSessionStore(tempHome);
-		try {
-			await store.markRead(SPACE, {
-				cursor: 5,
-				post_cursor: 2,
-				conditions: [
-					{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
-					{ flight_terminal: "b@t8", condition: "blocked" },
-				],
-			});
-			expect(await store.readConditions(SPACE)).toEqual([
-				{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
-				{ flight_terminal: "b@t8", condition: "blocked" },
-			]);
-			const batch = await store.news(SPACE, []);
-			expect(batch.cursor).toBe(0);
-			expect(batch.post_cursor).toBe(0);
-			expect(batch.posts).toEqual([]);
-			expect(batch.conditions).toEqual([
-				{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
-				{ flight_terminal: "b@t8", condition: "blocked" },
-			]);
-
-			await store.forgetConditions(SPACE, [{ flight_terminal: "a@t7", condition: "held", hold_number: 3 }]);
-			expect(await store.readConditions(SPACE)).toEqual([{ flight_terminal: "b@t8", condition: "blocked" }]);
-		} finally {
-			store.dispose();
-			fs.rmSync(tempHome, { recursive: true, force: true });
-		}
-	});
-
 	test("a stalled server that accepts and never responds hits the request deadline and maps to network_error", async () => {
 		const sockets = new Set<net.Socket>();
 		const stalled = net.createServer(socket => {
@@ -708,7 +664,6 @@ describe("omp-session server mode", () => {
 			fs.writeFileSync(tokenFile, "dummy-token");
 			const store = openSessionStore(
 				{ [SERVER_URL_ENV]: `http://127.0.0.1:${port}`, [TOKEN_FILE_ENV]: tokenFile },
-				tempHome,
 				{ timeoutMs: 100 },
 			);
 			let caught: unknown;
@@ -797,10 +752,7 @@ describe("omp-session server mode", () => {
 		const tokenFile = path.join(tempHome, "tok");
 		fs.writeFileSync(tokenFile, "dummy-token");
 		try {
-			const store = openSessionStore(
-				{ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile },
-				tempHome,
-			);
+			const store = openSessionStore({ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile });
 			let caught: unknown;
 			try {
 				await store.loadTower(SPACE);
@@ -1274,12 +1226,10 @@ describe("omp-session server mode", () => {
 		expect(pull.text).not.toContain("let it go");
 	});
 
-	test("server mode activates the board tool for both roles, while local mode does not register it", async () => {
+	test("server mode activates the board tool for both roles", async () => {
 		const { controller, flight } = await bootPair();
 		expect(controller.active).toContain("board");
 		expect(flight.active).toContain("board");
-		const local = await boot(CONTROLLER_ENV);
-		expect(local.tools.find(t => t.name === "board")).toBeUndefined();
 	});
 
 	test("board topics and read place agent-written titles and quoted posts strictly below their marking lines", async () => {
@@ -1566,10 +1516,7 @@ describe("omp-session server mode", () => {
 
 	test("server-mode store reads health commit from a real server and returns undefined once stopped", async () => {
 		const rig = await boot(CONTROLLER_ENV, { server: true });
-		const store = openSessionStore(
-			{ [SERVER_URL_ENV]: rig.server!.running.url, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
-			rig.home,
-		);
+		const store = openSessionStore({ [SERVER_URL_ENV]: rig.server!.running.url, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		expect(await store.serverCommit()).toBe("unknown");
 
 		await rig.server!.running.stop();

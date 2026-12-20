@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        area: [extension-omp, omp-session, core, extras, views-prompts]
+        area: [omp-session, core, extras, views-prompts]
     steps:
       - uses: actions/checkout@v4
       - name: Run tests
@@ -59,11 +59,9 @@ jobs:
           AREA: ${{ matrix.area }}
         run: |
           case "$AREA" in
-            extension-omp)
-              TESTS="./omp-session/tests/shared/extension-omp.test.ts"
-              ;;
             omp-session)
-              TESTS=$(find ./omp-session/tests -name '*.test.ts' ! -path './omp-session/tests/shared/extension-omp.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' ! -name 'flight-plan.test.ts' | sort | paste -sd ' ' -)
+              make check-omp-session
+              exit
               ;;
             core)
               TESTS="./core/tests"
@@ -99,32 +97,8 @@ jobs:
         run: |
           curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-      - name: Check Rust formatting, lint, tests, and OpenAPI freshness
-        run: |
-          cargo fmt --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
-          cargo run -p airport-server -- openapi | diff -u contract/openapi.json -
-      - name: Check TypeScript client schema freshness
-        run: |
-          bun install --cwd client --frozen-lockfile
-          tmp=$(mktemp)
-          trap 'rm -f "$tmp"' EXIT
-          ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$tmp"
-          diff -u client/schema.d.ts "$tmp"
-      - name: Build workspace binaries
-        run: cargo build --workspace
-      - name: Install pinned omp for live server-mode tests
-        run: |
-          mkdir -p "$RUNNER_TEMP/omp"
-          cp ci/package.json "$RUNNER_TEMP/omp/"
-          bun install --cwd "$RUNNER_TEMP/omp"
-          if [ -n "${OMP_VERSION:-}" ]; then
-            bun add --cwd "$RUNNER_TEMP/omp" "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"
-          fi
-          echo "$RUNNER_TEMP/omp/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Run HTTP behaviour and live omp server tests
-        run: bun test server/tests client/tests cli/tests omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts omp-session/tests/flight/flight-plan.test.ts extras/tests/extras-omp.test.ts
+      - name: Run Rust checks, schema checks, and server-backed tests
+        run: make server-check
 
   check:
     needs: [typecheck, test, rust]

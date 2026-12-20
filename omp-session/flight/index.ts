@@ -2,7 +2,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { scrub } from "../../core/format/text.ts";
 import type { Result as PlanResult } from "../../core/store/plan-store.ts";
-import { type Act, duration, type FileInput, headline, isOpen, nextText, type Plan, type StepState, type Who } from "../../core/store/plans.ts";
+import { type Act, duration, type FileInput, headline, isOpen, type Plan, type StepState, type Who } from "../../core/store/plans.ts";
 import { runAirport } from "../shared/airport-process.ts";
 import { openSessionStore, type SessionStore } from "../shared/store.ts";
 import { checkerHooks } from "./checker.ts";
@@ -32,8 +32,8 @@ export interface Flight {
 	now: () => number;
 	/** Opens the full-screen plan, which re-reads it through `read`. */
 	show: (ctx: ExtensionContext, read: () => Promise<Plan | undefined>) => Promise<void>;
-	/** Performs a person's `/flightplan resume` or `/flightplan stop` when the session token cannot act as `"person"` directly. */
-	personAct?: (ask: { op: "resume"; session: string; holds: number; words: string } | { op: "stop"; session: string; reason: string }) => Promise<{ next: string } | { why: string }>;
+	/** Runs a person's `/flightplan resume` or `/flightplan stop` through the airport program. */
+	personAct: (ask: { op: "resume"; session: string; holds: number; words: string } | { op: "stop"; session: string; reason: string }) => Promise<{ next: string } | { why: string }>;
 }
 
 const MARKS: Record<StepState, string> = { planned: "·", open: "●", checking: "◐", completed: "✓", dropped: "⊘" };
@@ -119,24 +119,16 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 				return ctx.ui.notify(scrub(`flightplan: the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`), "warning");
 			}
 			const session = ctx.sessionManager.getSessionId();
-			const actAsPerson = async (
-				ask: Parameters<NonNullable<Flight["personAct"]>>[0],
-				local: () => Promise<PlanResult>,
-			): Promise<{ next: string; plan?: Plan } | { why: string }> => {
-				if (flight.personAct !== undefined) {
-					const done = await flight.personAct(ask);
-					if ("why" in done) return done;
-					let updated: Plan | undefined;
-					try {
-						updated = await planOf(ctx);
-					} catch {
-						// Best-effort widget refresh after the CLI already updated the plan.
-					}
-					return { next: done.next, plan: updated };
-				}
-				const done = await local();
+			const actAsPerson = async (ask: Parameters<Flight["personAct"]>[0]): Promise<{ next: string; plan?: Plan } | { why: string }> => {
+				const done = await flight.personAct(ask);
 				if ("why" in done) return done;
-				return { next: nextText(done.plan), plan: done.plan };
+				let updated: Plan | undefined;
+				try {
+					updated = await planOf(ctx);
+				} catch {
+					// Best-effort widget refresh after the CLI already updated the plan.
+				}
+				return { next: done.next, plan: updated };
 			};
 			switch (word) {
 				case "":
@@ -149,10 +141,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 					if (plan.state !== "held") return ctx.ui.notify("the flight plan is not held", "info");
 					// A person who resumes does not approve a change: an ask is refused, so a failed check is the only hold they lift.
 					const action = plan.hold!.reason === "failed" ? "continue" : "refuse";
-					const answered = await actAsPerson(
-						{ op: "resume", session, holds: plan.holds, words },
-						() => flight.plans().act(session, { do: "answer", action, words, holds: plan.holds }, "person", flight.now()),
-					);
+					const answered = await actAsPerson({ op: "resume", session, holds: plan.holds, words });
 					if ("why" in answered) return ctx.ui.notify(answered.why, "warning");
 					const what = action === "continue" ? "continued the plan" : "refused the request";
 					promptAgent(`A person at this terminal ${what}${words === "" ? "" : `: "${words}"`}. Next: ${answered.next}.`);
@@ -164,10 +153,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 				}
 				case "stop": {
 					if (words === "") return ctx.ui.notify("stop needs a reason: /flightplan stop <reason>", "info");
-					const stopped = await actAsPerson(
-						{ op: "stop", session, reason: words },
-						() => flight.plans().act(session, { do: "stop", reason: words }, "person", flight.now()),
-					);
+					const stopped = await actAsPerson({ op: "stop", session, reason: words });
 					if ("why" in stopped) return ctx.ui.notify(stopped.why, "warning");
 					promptAgent(`A person at this terminal ended the plan: "${words}". Stop all work.`);
 					if (stopped.plan !== undefined) {
@@ -190,21 +176,15 @@ export default function flightplanEntry(pi: ExtensionAPI): void {
 	if (env.AIRPORT_PID && env.AIRPORT_PID !== String(process.pid)) return;
 	const [role, home, space, ...flightVars] = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID"].map(variable => env[variable] ?? "");
 	if (role !== "flight" || [home, space, ...flightVars].some(value => value === "")) return;
-	const store = openSessionStore(env, home);
-	pi.on("session_shutdown", (_event, ctx) => {
-		if (ctx.agent.kind === "main") store.dispose();
-	});
-	const personAct: Flight["personAct"] =
-		store.mode === "server"
-			? async ask => {
-					const args =
-						ask.op === "resume"
-							? ["flightplan", "resume", ask.session, String(ask.holds), ...(ask.words ? [ask.words] : [])]
-							: ["flightplan", "stop", ask.session, ask.reason];
-					const ran = await runAirport(args, undefined, undefined, 30_000);
-					return ran.code === 0 ? { next: ran.out.trim() } : { why: scrub(ran.text.trim() || "the airport program could not update the plan") };
-				}
-			: undefined;
+	const store = openSessionStore(env);
+	const personAct: Flight["personAct"] = async ask => {
+		const args =
+			ask.op === "resume"
+				? ["flightplan", "resume", ask.session, String(ask.holds), ...(ask.words ? [ask.words] : [])]
+				: ["flightplan", "stop", ask.session, ask.reason];
+		const ran = await runAirport(args, undefined, undefined, 30_000);
+		return ran.code === 0 ? { next: ran.out.trim() } : { why: scrub(ran.text.trim() || "the airport program could not update the plan") };
+	};
 	flightplanEngine(pi, {
 		plans: () => sessionPlans(store, space),
 		// A malformed shipped kind fails the load, so omp reports it once instead of every op failing.

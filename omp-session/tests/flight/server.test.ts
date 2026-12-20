@@ -334,10 +334,7 @@ describe("server-mode flight mailbox", () => {
 		});
 
 		// Hold the stream silent (no events, no ready wake) so only the single initial drain runs: breaking on refusal would leave `valid` pending.
-		const realStore = openSessionStore(
-			{ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
-			rig.home,
-		);
+		const realStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		const sent: unknown[][] = [];
 		const notices: [string, string][] = [];
 		const mailbox = createServerMailbox({
@@ -430,10 +427,7 @@ describe("server-mode flight mailbox", () => {
 		});
 
 		// Wrap the real server store so d1 is withdrawn after listPendingDeliveries returns [d1, d2], forcing claimDelivery(d1.id) to hit a real HTTP 409 from the server.
-		const realStore = openSessionStore(
-			{ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
-			rig.home,
-		);
+		const realStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		let withdrew = false;
 		const sent: unknown[][] = [];
 		const notices: [string, string][] = [];
@@ -576,10 +570,7 @@ describe("server-mode flight mailbox", () => {
 		const tokenFile = path.join(tempHome, "tok");
 		fs.writeFileSync(tokenFile, "dummy-token");
 		try {
-			const store = openSessionStore(
-				{ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile },
-				tempHome,
-			);
+			const store = openSessionStore({ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile });
 			const calls: [string, () => Promise<unknown>][] = [
 				["listPendingDeliveries", () => store.listPendingDeliveries("t7")],
 				["claimDelivery", () => store.claimDelivery(1)],
@@ -614,11 +605,13 @@ describe("server-mode flight mailbox", () => {
 		}
 	});
 
-	test("server-mode flight tool description states there is no armed state and gives the withdrawn timeout wording", async () => {
+	test("pilot flight tool description states the withdrawn timeout and unconfirmed-delivery guidance without armed-mailbox wording", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const flightTool = rig.tools.find(tool => tool.name === "flight")!;
-		expect(flightTool.description).toContain("There is no armed state on the server");
-		expect(flightTool.description).toContain("it was withdrawn and will not arrive");
+		expect(flightTool.description).toContain("the message is withdrawn and never arrives");
+		expect(flightTool.description).toContain("took the message but did not confirm it: it may have arrived");
+		expect(flightTool.description).toContain("check its status before you send it again");
+		expect(flightTool.description).toContain("do not send it again at once");
 		expect(flightTool.description).not.toContain("has not armed its mailbox");
 	});
 
@@ -769,89 +762,85 @@ describe("server-mode flight mailbox", () => {
 describe("server-mode flight plan check rule", () => {
 	test("sessionPlans round-trips finding answers on end and passes later-review P2/P3-only fails against the real server", async () => {
 		const rig = await startedServer();
-		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile }, rig.home);
-		try {
-			const session = "omp-check-rule-e2e";
-			const sessionKey = `${SPACE}/a@t7`;
-			await store.registerSession(SPACE, { key: sessionKey, terminal: "t7" });
-			await store.identifySession(SPACE, sessionKey, "t7", session);
-			const filed = await store.planFile(
-				SPACE,
-				session,
-				{
-					objectives: ["Ship check rule"],
-					tickets: [1],
-					base: "main",
-					steps: [
-						{ id: "build", kind: "build", goal: "Build it", criteria: ["works"] },
-						{ id: "review", kind: "review", goal: "Review it", criteria: [] },
-					],
-				},
-				1,
-			);
-			expect("plan" in filed).toBe(true);
-			await store.planAct(SPACE, session, { do: "start", id: "build" }, "pilot", 2);
-			await store.planAct(SPACE, session, { do: "end", id: "build", result: "try 1", commits: ["sha1"] }, "pilot", 3);
-			await store.planAct(
-				SPACE,
-				session,
-				{
-					do: "verdict",
-					id: "build",
-					n: 1,
-					verdict: "fail",
-					explanation: "issues",
-					findings: [
-						{ priority: "P1", title: "bug", evidence: "a:1" },
-						{ priority: "P2", title: "style", evidence: "a:2" },
-					],
-					corrections: [],
-					checker: "c1",
-				},
-				"checker",
-				4,
-			);
-			const retried = await store.planAct(
-				SPACE,
-				session,
-				{
-					do: "end",
-					id: "build",
-					result: "try 2",
-					commits: ["sha2"],
-					answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "out of scope" }],
-				},
-				"pilot",
-				5,
-			);
-			expect("plan" in retried).toBe(true);
-			if ("plan" in retried) {
-				expect(retried.plan.steps[0].checks[0].findings[0].answer).toEqual({ disposition: "fixed" });
-				expect(retried.plan.steps[0].checks[0].findings[1].answer).toEqual({ disposition: "declined", reason: "out of scope" });
-			}
-			const passed = await store.planAct(
-				SPACE,
-				session,
-				{
-					do: "verdict",
-					id: "build",
-					n: 2,
-					verdict: "fail",
-					explanation: "minor nit only",
-					findings: [{ priority: "P3", title: "nit", evidence: "a:9" }],
-					corrections: [],
-					checker: "c2",
-				},
-				"checker",
-				6,
-			);
-			expect("plan" in passed).toBe(true);
-			if ("plan" in passed) {
-				expect(passed.plan.steps[0].state).toBe("completed");
-				expect(passed.plan.steps[0].checks[1].verdict).toBe("pass");
-			}
-		} finally {
-			store.dispose();
+		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
+		const session = "omp-check-rule-e2e";
+		const sessionKey = `${SPACE}/a@t7`;
+		await store.registerSession(SPACE, { key: sessionKey, terminal: "t7" });
+		await store.identifySession(SPACE, sessionKey, "t7", session);
+		const filed = await store.planFile(
+			SPACE,
+			session,
+			{
+				objectives: ["Ship check rule"],
+				tickets: [1],
+				base: "main",
+				steps: [
+					{ id: "build", kind: "build", goal: "Build it", criteria: ["works"] },
+					{ id: "review", kind: "review", goal: "Review it", criteria: [] },
+				],
+			},
+			1,
+		);
+		expect("plan" in filed).toBe(true);
+		await store.planAct(SPACE, session, { do: "start", id: "build" }, "pilot", 2);
+		await store.planAct(SPACE, session, { do: "end", id: "build", result: "try 1", commits: ["sha1"] }, "pilot", 3);
+		await store.planAct(
+			SPACE,
+			session,
+			{
+				do: "verdict",
+				id: "build",
+				n: 1,
+				verdict: "fail",
+				explanation: "issues",
+				findings: [
+					{ priority: "P1", title: "bug", evidence: "a:1" },
+					{ priority: "P2", title: "style", evidence: "a:2" },
+				],
+				corrections: [],
+				checker: "c1",
+			},
+			"checker",
+			4,
+		);
+		const retried = await store.planAct(
+			SPACE,
+			session,
+			{
+				do: "end",
+				id: "build",
+				result: "try 2",
+				commits: ["sha2"],
+				answers: [{ disposition: "fixed" }, { disposition: "declined", reason: "out of scope" }],
+			},
+			"pilot",
+			5,
+		);
+		expect("plan" in retried).toBe(true);
+		if ("plan" in retried) {
+			expect(retried.plan.steps[0].checks[0].findings[0].answer).toEqual({ disposition: "fixed" });
+			expect(retried.plan.steps[0].checks[0].findings[1].answer).toEqual({ disposition: "declined", reason: "out of scope" });
+		}
+		const passed = await store.planAct(
+			SPACE,
+			session,
+			{
+				do: "verdict",
+				id: "build",
+				n: 2,
+				verdict: "fail",
+				explanation: "minor nit only",
+				findings: [{ priority: "P3", title: "nit", evidence: "a:9" }],
+				corrections: [],
+				checker: "c2",
+			},
+			"checker",
+			6,
+		);
+		expect("plan" in passed).toBe(true);
+		if ("plan" in passed) {
+			expect(passed.plan.steps[0].state).toBe("completed");
+			expect(passed.plan.steps[0].checks[1].verdict).toBe("pass");
 		}
 	});
 });

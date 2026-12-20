@@ -1,15 +1,15 @@
 /**
  * The extension as a whole: which roles register what, what a session reads from its environment, and what holds whatever the operation.
  */
-import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { DELIVERY_FILE, DELIVERY_MS, wakeFolder } from "../../../core/store/deliveries.ts";
-import { paths } from "../../../core/store/store.ts";
+import { DELIVERY_MS } from "../../../core/store/deliveries.ts";
+import { AirportError } from "../../../core/store/store.ts";
+import { openSessionStore } from "../../shared/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
-import { NOW, SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, filed, claimed, makeRepo, status, newsNote, polling, cursorAt, answerNews, blocked, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
+import { SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, status, polling, blocked, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -26,15 +26,15 @@ describe("roles", () => {
 		}
 		const registered: string[] = [];
 		for (const [label, env] of cases) {
-			const rig = await boot(env);
+			const rig = await boot(env, { server: false });
 			if (rig.tools.length > 0 || rig.handlers.size > 0) registered.push(label);
 		}
 		expect(registered).toEqual([]);
 	});
 
-	test("a controller needs only its home and workspace, a flight its seven variables, a variable of spaces counts as set, both get the report and flight tools, only the controller the scratchpad tool, and a flight's flight tool offers only status and send", async () => {
+	test("a controller needs only its home and workspace, a flight its seven variables, a variable of spaces counts as set, both get the board, report and flight tools, only the controller the scratchpad tool, and a flight's flight tool offers only status and send", async () => {
 		const controller = await boot({ AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE });
-		expect(sorted(controller.tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
+		expect(sorted(controller.tools.map(tool => tool.name))).toEqual(["board", "flight", "flightplan", "report", "scratchpad", "ticket"]);
 		const steering = controller.tools.find(tool => tool.name === "flight")!.description;
 		expect(steering).toContain("- `new` {flight?, title, charter, repo?, effort?}");
 		expect(steering).toContain("Leave `flight` out: the program gives the flight a callsign, a bird and a two-digit number such as `kestrel-42`, and its answer names it; use that name from then on.");
@@ -44,20 +44,20 @@ describe("roles", () => {
 		expect(steering).toContain("One that a live session of another tower's flight holds is refused too: bring it to the user.");
 		expect(steering).toContain("with your `text` after it when you give one (custom instructions for this assignment)");
 		expect(steering).toContain("A ticket another flight of your tower holds or reported `done` is refused while the tower lists that flight: ask its pilot to let it go with `ticket release`. A claim whose session has ended goes back to the queue once the session took the message and is assigned; an assign the session did not take leaves it held; a `done` ticket of a flight whose session has ended is refused: close that flight, or start it again on the user's yes.");
-		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session, which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives, and a session that took it but did not confirm may still show it. A session that has not armed its mailbox (it runs an earlier airport build or has only just started) is refused at once, with `flight <id>'s session has not armed its mailbox: ...`: restart it with `/restart` or try again shortly; one that did not take the message answers `flight <id>'s session could not take the message: not delivered`. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
+		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session, which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. If the session took the message but did not confirm it, it may have arrived; check its status before sending again. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
 		expect(steering).toContain("and records `given` in the ticket's log (`sent back` for a `done` ticket) only once the session took it: an assign the session did not take records nothing, and its refusals are those of `send`");
 		expect(steering).toContain("`assign` {flight, ticket, text?}: hands a flight's live session the message that a ready ticket is its to claim");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types a message", "unsubmitted", "undefined"]) expect(steering).not.toContain(gone);
 		expect(steering).not.toContain("no length limit");
 		expect(steering).toContain("A flight is an omp session that works an assigned scope (its tickets and the tasks sent to it, which may land as one pull request, several, or a report)");
 		for (const gone of ["long-lived", "theme"]) expect(steering).not.toContain(gone);
-		const flight = await boot(FLIGHT_ENV);
-		expect(sorted(flight.tools.map(tool => tool.name))).toEqual(["flight", "report", "ticket"]);
+		const flight = await boot(SERVER_FLIGHT_ENV);
+		expect(sorted(flight.tools.map(tool => tool.name))).toEqual(["board", "flight", "report", "ticket"]);
 		const own = flight.tools.find(tool => tool.name === "flight")!.description;
 		expect(own).toContain("- `status`:");
 		expect(own).toContain("- `send` {flight, text}:");
 		expect(own).toContain("With `controller`, leaves the text for the controller, which the tower tells of it at its next look and which reads it with its updates: for a decision or an answer you need, or what the controller must know, whether or not you hold a ticket.");
-		expect(own).toContain("- `send` {flight, text}: with a flight's id, hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. `sent` means that session took it; when it did not within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. A session that has not armed its mailbox (it runs an earlier airport build or has only just started) is refused at once, with `flight <id>'s session has not armed its mailbox: ...`: send it to the controller instead.");
+		expect(own).toContain("- `send` {flight, text}: with a flight's id, hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. `sent` means that session took it. If the session does not take it within " + DELIVERY_MS / 1000 + " seconds, the message is withdrawn and never arrives: send it to the controller instead. A session that took the message but did not confirm it answers `flight <id> took the message but did not confirm it: it may have arrived; check its status before you send it again`: do not send it again at once.");
 		expect(own).toContain("Either way 1 to 2000 characters, with no control character or line separator but newline and tab, and no `<hc>` or `<system-…>` tag.");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types the text", "lines too", "undefined"]) expect(own).not.toContain(gone);
 		expect(own).not.toContain("never to your own flight or to the controller");
@@ -67,17 +67,19 @@ describe("roles", () => {
 		expect(tickets).toContain("- `note` {ticket, text, branch?}: a note on a ticket your flight holds: what another session needs of the work, and a critical work update. Status of the moment (a check still running, what you are about to do) is no note, nor is what the ticket's state, its log or GitHub already show. It tells the controller nothing: to tell or ask the controller, `flight send` to `controller`. Your first note after a claim records your branch, when you have one: the branch of the folder your session started in, or `branch` when you give it (a note with `branch` records it at any time).");
 		for (const gone of ["stuck", "kind"]) expect(tickets).not.toContain(gone);
 		expect(tickets).toContain("files a ticket for work outside your assigned scope");
-		expect(tickets).toContain("- `claim` {ticket, text?}: takes a ready ticket when you start work on it: claim only a ticket the controller assigned you, or a related one no other flight was assigned (`text`, when given, is recorded on the ticket's log in server mode). Claiming says you are working on it now; a flight holds a ticket only while it works on it (or while it is `blocked`).");
-		expect(tickets).toContain("- `block` {ticket, text, branch?}: marks a ticket your flight holds as `blocked` when work has stopped and needs someone (server mode), keeping your hold, with `text` saying what blocks it (and `branch` when given); the controller is told. Claim it again when unblocked.");
+		expect(tickets).toContain("- `claim` {ticket, text?}: takes a ready ticket when you start work on it: claim only a ticket the controller assigned you, or a related one no other flight was assigned (`text`, when given, is recorded on the ticket's log). Claiming says you are working on it now; a flight holds a ticket only while it works on it (or while it is `blocked`).");
+		expect(tickets).toContain("- `block` {ticket, text, branch?}: marks a ticket your flight holds as `blocked` when work has stopped and needs someone, keeping your hold, with `text` saying what blocks it (and `branch` when given); the controller is told. Claim it again when unblocked.");
 		expect(tickets).toContain("- `release` {ticket, text, branch?}: lets go of a ticket your flight holds and ends your hold on it: it goes back to the queue with `text`, where the work stands, and its branch (`branch` when you give it, else the ticket's own, else the one of your session's folder); the controller is told.");
 		expect(tickets).not.toContain("theme");
+		for (const desc of [tickets, controller.tools.find(tool => tool.name === "ticket")!.description, controller.tools.find(tool => tool.name === "scratchpad")!.description, steering, own]) {
+			expect(desc).not.toMatch(/local mode|locally|only in server mode|in server mode|places\.yml/i);
+		}
 		for (const op of ["`new`", "`start`", "`assign`", "`close`", "`watch`"]) expect(own).not.toContain(op);
-		const crowded = await boot({ ...FLIGHT_ENV, ...CONTROLLER_ENV });
-		expect(sorted(crowded.tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
-		// A workspace id of spaces is not a local id, so the workspace keeps a value of its own. The state folder is `" "` too, which holds no `reports` file: no report tool.
-		const spaces = { ...Object.fromEntries(ROLE_VARS.map(name => [name, " "])), AIRPORT_SPACE: SPACE };
-		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "controller" })).tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "scratchpad", "ticket"]);
-		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "flight" })).tools.map(tool => tool.name))).toEqual(["flight", "ticket"]);
+		const crowded = await boot({ ...SERVER_FLIGHT_ENV, ...CONTROLLER_ENV });
+		expect(sorted(crowded.tools.map(tool => tool.name))).toEqual(["board", "flight", "flightplan", "report", "scratchpad", "ticket"]);
+		const spaces = { ...Object.fromEntries(ROLE_VARS.map(name => [name, " "])), AIRPORT_SPACE: SPACE, AIRPORT_SERVER_URL: "http://127.0.0.1:1" };
+		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "controller" }, { server: false })).tools.map(tool => tool.name))).toEqual(["board", "flight", "flightplan", "report", "scratchpad", "ticket"]);
+		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "flight" }, { server: false })).tools.map(tool => tool.name))).toEqual(["board", "flight", "report", "ticket"]);
 	});
 
 	test("every tool is essential and inactive by default, and a ticket tool's description lists the operations of its role and no other", async () => {
@@ -97,11 +99,10 @@ describe("roles", () => {
 		expect(controllerTicket.description).toContain("closes a ticket as `merged` (its pull request is merged, which you checked), `dropped` (the user put it aside) or `completed` (finished with nothing to merge: no pull request of its own)");
 	});
 
-	test("the controller's flight tool says in its new, start and close lines what a folder in no repository gets, how it starts again, what stays in the queue, and what close touches", async () => {
+	test("the controller's flight tool says in its new, start and close lines where a flight works, how it starts again, what stays in the queue, and what close touches", async () => {
 		const description = (await boot(CONTROLLER_ENV)).tools.find(tool => tool.name === "flight")!.description;
 		const line = (op: string): string => description.split("\n").find(text => text.startsWith(`- \`${op}\``)) ?? "";
-		expect(line("new")).toContain("a folder in none, which is refused as plain omp (the airport makes no flight there and the answer says how to make it an airport)");
-		expect(line("new")).toContain("where the airport makes the flight's working copy from origin's default branch as just fetched, or from its local main or master when it has no origin (when the fetch fails, no flight is made)");
+		expect(line("new")).toContain("`repo`, when given, must name the tower's own folder, inside a Git repository. The airport makes the flight's working copy from origin's default branch as just fetched, or from its local main or master when it has no origin (when the fetch fails, no flight is made).");
 		expect(line("start")).toContain("in its working copy (made again from the default branch when its folder is gone, which the answer says); for a flight whose session ended or that is not in its working copy. A working copy that cannot be made fails the start.");
 		expect(line("start")).toContain("What the earlier session had claimed goes back to the queue and is named on the answer's \"Back in the queue\" line, and a ticket assigned to it and not claimed stays in the queue, named too: assign them again, the pilot waits for that.");
 		expect(line("close")).toContain("the tickets it has claimed go back to the queue (one it reported done stays as it is), and a ticket it was assigned and had not claimed stays in the queue, which the answer names;");
@@ -141,12 +142,12 @@ describe("roles", () => {
 	test("a controller handles session start and switch, turn preparation, subagent spawns, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
-		expect(handled(await boot(CONTROLLER_ENV))).toEqual({ session_switch: 1, session_start: 2, before_agent_start: 1, before_subagent_spawn: 1, session_shutdown: 1, agent_end: 1 });
-		expect(handled(await boot(FLIGHT_ENV))).toEqual({ session_switch: 2, session_start: 2, before_agent_start: 1, tool_call: 1, message_start: 1, session_shutdown: 1 });
+		expect(handled(await boot(CONTROLLER_ENV))).toEqual({ session_switch: 1, session_start: 3, before_agent_start: 1, before_subagent_spawn: 1, session_shutdown: 1, agent_end: 1 });
+		expect(handled(await boot(SERVER_FLIGHT_ENV))).toEqual({ session_switch: 2, session_start: 2, before_agent_start: 1, tool_call: 1, message_start: 1, session_shutdown: 1 });
 	});
 
-	test("in a subagent no handler registers, times, changes the prompt, switches a tool or blocks a tool call, the ticket file is not opened, and a controller's subagent sends only agents that change nothing", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
+	test("in a subagent no handler registers, times, changes the prompt, switches a tool or blocks a tool call, and a controller's subagent sends only agents that change nothing", async () => {
+		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot({ ...env, ...(env.AIRPORT_ROLE === "flight" && { AIRPORT_MAIN: fs.realpathSync(os.tmpdir()) }) });
 			const sub = rig.ctx({ agent: { kind: "sub" }, cwd: fs.realpathSync(os.tmpdir()) });
 			const results = [];
@@ -165,42 +166,32 @@ describe("roles", () => {
 			} else unchanged(await spawn("task"));
 			expect(rig.timers).toEqual([]);
 			expect(rig.activations).toEqual([]);
-			expect(rig.hooks.calls).toEqual([]);
-			expect(fs.existsSync(path.join(rig.home, TICKET_FILE))).toBe(false);
-			expect(fs.existsSync(path.join(rig.home, DELIVERY_FILE))).toBe(false);
-			expect(fs.existsSync(wakeFolder(rig.home))).toBe(false);
 		}
 	});
 
 	test("in a subagent the ticket tool and the flight tool refuse before they read anything, whatever they are asked", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
-			const rig = await boot(env);
-			// A tower store that cannot be read refuses whatever reads it.
-			if (env === CONTROLLER_ENV) fs.writeFileSync(paths(rig.home, SPACE).store, "{ not json");
+		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
+			const rig = await boot(env, { tower: false });
 			const sub = rig.ctx({ agent: { kind: "sub" } });
 			const asked = [{ op: "list" }, { op: "read", ticket: 1 }, { op: "file", title: "t", text: "b" }, { op: "ready" }, { op: "close" }, { op: "claim", ticket: 1 }];
 			for (const params of asked) expect(await rig.run("ticket", params, sub)).toEqual(refused("Only a tower's controller and its flights use tickets."));
-			expect(rig.hooks.calls).toEqual([]);
-			expect(fs.existsSync(path.join(rig.home, TICKET_FILE))).toBe(false);
 		}
-		const controller = await boot(CONTROLLER_ENV);
-		fs.writeFileSync(paths(controller.home, SPACE).store, "{ not json");
+		const controller = await boot(CONTROLLER_ENV, { tower: false });
 		const sub = controller.ctx({ agent: { kind: "sub" } });
 		for (const params of [{ op: "status" }, { op: "updates" }, { op: "watch", seconds: 10 }, { op: "new", flight: "a", title: "t", charter: "c" }, { op: "send" }]) {
 			expect(await controller.run("flight", params, sub)).toEqual(refused("Only the controller runs flights."));
 		}
 		expect(controller.calls()).toEqual([]);
 		expect(controller.timers).toEqual([]);
-		expect(controller.hooks.calls).toEqual([]);
 	});
 
 	test("a subagent files nothing and is shown no tickets", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		filed(rig.tickets, { title: "SECRET title", body: "SECRET body" });
+		await rig.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" });
 		const sub = rig.ctx({ agent: { kind: "sub" } });
 		const outcomes = [await rig.run("ticket", { op: "list" }, sub), await rig.run("ticket", { op: "read", ticket: 1 }, sub), await rig.run("ticket", { op: "file", title: "t", text: "b" }, sub)];
 		expect(outcomes.map(outcome => outcome.text)).toEqual(Array(3).fill("Only a tower's controller and its flights use tickets."));
-		expect(rig.tickets.list([ALPHA.key]).map(ticket => ticket.title)).toEqual(["SECRET title"]);
+		expect((await rig.server!.admin.tickets.list({ place: [ALPHA.main] })).map(entry => entry.ticket.title)).toEqual(["SECRET title"]);
 	});
 
 	test("a main session's start and switch set the active tools to the ones active then plus the role's (the scratchpad tool the controller's alone), each name once, and the controller's also lose the tools that change things and no other", async () => {
@@ -208,39 +199,45 @@ describe("roles", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		controller.active = [...others, ...WORK_TOOLS];
 		await controller.fire("session_start");
-		expect(sorted(controller.active)).toEqual(sorted([...others, "ticket", "flight", "flightplan", "scratchpad", "report"]));
+		expect(sorted(controller.active)).toEqual(sorted([...others, "board", "ticket", "flight", "flightplan", "scratchpad", "report"]));
 		// The user turned tools on and off in between: only what is active at the switch counts, and none is listed twice.
 		controller.active = ["read", "edit", "web_search", "ticket", "write"];
 		await controller.fire("session_switch");
-		expect(sorted(controller.active)).toEqual(["flight", "flightplan", "read", "report", "scratchpad", "ticket", "web_search"]);
+		expect(sorted(controller.active)).toEqual(["board", "flight", "flightplan", "read", "report", "scratchpad", "ticket", "web_search"]);
 
-		const flight = await boot(FLIGHT_ENV);
+		const reportsOff = await boot(CONTROLLER_ENV, { server: { reportsEnabled: false } });
+		reportsOff.active = ["read", "edit", "report"];
+		await reportsOff.fire("session_start");
+		expect(sorted(reportsOff.active)).toEqual(["board", "flight", "flightplan", "read", "scratchpad", "ticket"]);
+
+		const flight = await boot(SERVER_FLIGHT_ENV);
 		flight.active = [...others, ...WORK_TOOLS];
 		await flight.fire("session_start");
 		// A flight keeps every tool that changes things, and has no `ask`: a dialog stops its turn with nobody to answer.
-		expect(sorted(flight.active)).toEqual(sorted([...others, ...WORK_TOOLS.filter(name => name !== "ask"), "ticket", "flight", "report"]));
+		expect(sorted(flight.active)).toEqual(sorted([...others, ...WORK_TOOLS.filter(name => name !== "ask"), "board", "ticket", "flight", "report"]));
 		flight.active = ["read", "edit"];
 		await flight.fire("session_switch");
-		expect(sorted(flight.active)).toEqual(["edit", "flight", "read", "report", "ticket"]);
+		expect(sorted(flight.active)).toEqual(["board", "edit", "flight", "read", "report", "ticket"]);
 		flight.active = ["read", "ask", "ticket", "edit"];
 		await flight.fire("session_switch");
-		expect(sorted(flight.active)).toEqual(["edit", "flight", "read", "report", "ticket"]);
+		expect(sorted(flight.active)).toEqual(["board", "edit", "flight", "read", "report", "ticket"]);
 		flight.active = ["bash"];
 		await flight.fire("session_start");
-		expect(sorted(flight.active)).toEqual(["bash", "flight", "report", "ticket"]);
+		expect(sorted(flight.active)).toEqual(["bash", "board", "flight", "report", "ticket"]);
 	});
 });
 
-describe("the environment, the ticket file and the clock", () => {
+describe("the environment", () => {
 	test("a flight reads every variable once, when it is loaded: a change of the environment after that changes nothing for its session", async () => {
 		const main = fs.realpathSync(os.tmpdir());
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_MAIN: main });
 		for (const name of ROLE_VARS) process.env[name] = name === "AIRPORT_ROLE" ? "controller" : "changed";
 		await flight.fire("session_start");
-		expect(flight.tickets.sessionRow(SESSION_NAME)).toEqual({ key: SESSION_NAME, terminal: "t7", worktree: flight.dir, omp: "omp-1" });
+		const sessions = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
+		expect(sessions.find(s => s.key === SESSION_NAME)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1: the controller decides when it is ready" });
-		expect(flight.tickets.get(1)).toMatchObject({ repo: ALPHA.key, repoLabel: ALPHA.label, filedBy: SESSION_NAME });
-		flight.tickets.ready(ALPHA.key, [1], CONTROLLER_NAME, NOW);
+		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, filed_by: SESSION_NAME });
+		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by ${SESSION_NAME} (you) · last: claimed`);
 		expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: main }))).toMatchObject({ block: true });
@@ -251,113 +248,46 @@ describe("the environment, the ticket file and the clock", () => {
 		const controller = await polling();
 		for (const name of ROLE_VARS) process.env[name] = name === "AIRPORT_ROLE" ? "flight" : "changed";
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1" });
-		expect(controller.tickets.get(1)).toMatchObject({ repo: ALPHA.key, filedBy: CONTROLLER_NAME });
+		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
 		expect(await controller.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("a controller cannot claim"));
 		await controller.round();
-		expect(controller.hooks.calls.filter(call => call[0] === "news")).toEqual([["news", SPACE, [ALPHA.key]]]);
-	});
-
-	test("the ticket file is opened by the first call of the store the session makes and not before: loading and calls that make none open nothing", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		await controller.fire("session_switch");
-		await controller.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
-		await controller.fire("before_subagent_spawn", { agent: "scout" });
-		await controller.fire("session_shutdown");
-		await controller.run("flight", { op: "status" });
-		await controller.run("flight", { op: "watch", seconds: 3 });
-		await controller.run("ticket", { op: "read" });
-		await controller.run("ticket", { op: "claim" });
-		expect(controller.hooks.calls).toEqual([]);
-		expect(fs.existsSync(path.join(controller.home, TICKET_FILE))).toBe(false);
-		await controller.fire("session_start");
-		await controller.run("ticket", { op: "list" });
-		expect(controller.hooks.calls[0]).toEqual(["open", path.join(controller.home, TICKET_FILE)]);
-		expect(controller.hooks.calls.filter(call => call[0] === "open")).toHaveLength(1);
-
-		const flight = await boot(FLIGHT_ENV);
-		await flight.fire("session_switch");
-		await flight.fire("tool_call", { toolName: "bash" });
-		await flight.run("ticket", { op: "ready" });
-		await flight.run("ticket", { op: "note", ticket: 1 });
-		expect(flight.hooks.calls).toEqual([]);
-		expect(fs.existsSync(path.join(flight.home, TICKET_FILE))).toBe(false);
-		await flight.fire("session_start");
-		await flight.run("ticket", { op: "list" });
-		expect(flight.hooks.calls[0]).toEqual(["open", path.join(flight.home, TICKET_FILE)]);
-		expect(flight.hooks.calls.filter(call => call[0] === "open")).toHaveLength(1);
-		expect(flight.hooks.calls.map(call => call[0])).toContain("register");
-	});
-
-	test("every call of the store that takes a time is given the time of that call", async () => {
-		// Where the time is among the arguments of each call of the store that takes one.
-		const timeAt: Record<string, number> = { file: 1, ready: 3, claim: 2, note: 3, done: 4, closeTicket: 3 };
-		const flight = await boot(FLIGHT_ENV);
-		const controller = await boot(CONTROLLER_ENV);
-		const sessions: [Rig, object[]][] = [
-			[flight, [{ op: "file", title: "t", text: "b" }, { op: "claim", ticket: 1 }, { op: "note", ticket: 1, text: "x" }, { op: "done", tickets: [1], text: "x" }]],
-			[controller, [{ op: "file", title: "t", text: "b" }, { op: "note", ticket: 1, text: "x" }, { op: "ready", tickets: [1] }, { op: "close", ticket: 1, as: "dropped" }]],
-		];
-		const wrong: string[] = [];
-		let clock = 1_800_000_000_000;
-		try {
-			for (const [rig, operations] of sessions) {
-				for (const params of operations) {
-					// Each call is made at a time of its own, long after the extension was loaded.
-					setSystemTime(new Date((clock += 60_000)));
-					const [before, known] = [Date.now(), rig.hooks.calls.length];
-					const outcome = await rig.run("ticket", params);
-					const after = Date.now();
-					const label = JSON.stringify(params);
-					if (outcome.isError) wrong.push(`${label} was refused: ${outcome.text}`);
-					const timed = rig.hooks.calls.slice(known).filter(call => String(call[0]) in timeAt);
-					if (timed.length === 0) wrong.push(`${label} made no call of the store that takes a time`);
-					for (const call of timed) {
-						const given = call[1 + timeAt[String(call[0])]];
-						if (typeof given !== "number" || given < before || given > after) wrong.push(`${label}: ${String(call[0])} got ${String(given)}, not a time from ${before} to ${after}`);
-					}
-					// The controller promotes what the flight filed, outside the call that is timed: the flight claims only a ready ticket.
-					if (rig === flight && "op" in params && params.op === "file") flight.tickets.ready(ALPHA.key, [1], CONTROLLER_NAME, NOW);
-				}
-			}
-		} finally {
-			setSystemTime();
-		}
-		expect(wrong).toEqual([]);
+		expect(controller.calls().at(-1)?.args).toEqual(["status", "--json"]);
 	});
 
 	test("git and the airport program are started with the process's environment as it is at the call, the airport program without OMPCODE", async () => {
 		const controller = await polling();
-		const abroad = makeRepo(controller.dir, "abroad");
 		process.env.HC_PROBE = "at the first call";
 		await controller.run("flight", { op: "status" });
 		process.env.HC_PROBE = "at the second call";
 		await controller.round();
-		process.env.HC_PROBE = "at the third call";
-		await controller.run("ticket", { op: "list", repo: abroad.main });
 		expect(controller.calls().map(call => [call.env.OMPCODE, call.env.HC_PROBE])).toEqual([["unset", "at the first call"], ["unset", "at the second call"]]);
-		expect(controller.gitCalls().length).toBeGreaterThan(0);
-		expect(controller.gitProbes()).toEqual(controller.gitCalls().map(() => "at the third call"));
 
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV);
 		const work = makeRepo(flight.dir, "work");
-		const id = claimed(flight.tickets);
-		process.env.HC_PROBE = "at the fourth call";
+		const id = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
+		await flight.server!.admin.tickets.postUpdate(id, { state: "ready", text: "" });
+		await flight.run("ticket", { op: "claim", ticket: id });
+		process.env.HC_PROBE = "at the third call";
 		await flight.run("ticket", { op: "note", ticket: id, text: "x" }, flight.ctx({ cwd: work.main }));
-		expect(flight.gitProbes()).toEqual(["at the fourth call"]);
+		expect(flight.gitProbes()).toEqual(["at the third call"]);
+	});
+
+	test("openSessionStore fails when neither AIRPORT_SERVER_URL nor AIRPORT_SERVER_URL_FILE is set", () => {
+		expect(() => openSessionStore({})).toThrow(AirportError);
+		expect(() => openSessionStore({})).toThrow("server configuration is required: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE");
 	});
 });
 
 describe("what holds whatever the operation", () => {
 	test("no text a flight wrote reaches the model through the flight tool or the poll's message, which name flights and ticket numbers only", async () => {
 		const controller = await polling();
-		const store = controller.tickets;
-		store.markRead(SPACE, cursorAt(0), new Map());
-		const id = filed(store, { title: "SECRET title", body: "SECRET body", by: "sp1/a@t7" });
-		store.ready(ALPHA.key, [id], CONTROLLER_NAME, NOW);
-		store.claim(id, "sp1/a@t7", NOW);
-		store.note(id, "sp1/a@t7", "SECRET note", NOW);
-		store.message("sp1/a@t7", "SECRET message", NOW);
-		store.done([id], "sp1/a@t7", "SECRET done", { pull: "SECRET pull" }, NOW);
+		const admin = controller.server!.admin;
+		await admin.agents.markControllerRead(SPACE, { cursor: 0, conditions: [] });
+		const id = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" })).id;
+		await admin.tickets.postUpdate(id, { state: "ready", text: "" });
+		await admin.tickets.postUpdate(id, { state: "claimed", text: "" });
+		await admin.tickets.postUpdate(id, { state: "claimed", text: "SECRET note" });
+		await admin.tickets.postUpdate(id, { state: "done", text: "SECRET done", pull: "SECRET pull" });
 		controller.program({ out: status([blocked("a", "t1")]) });
 		await controller.round();
 		expect(controller.sent).toHaveLength(1);
@@ -369,13 +299,15 @@ describe("what holds whatever the operation", () => {
 
 	test("the extension runs no program but airport, git, omp and gh: git only to read a branch name, to find a repository and, for a report, its remotes and identity; omp and gh only for a report", async () => {
 		const controller = await polling();
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV);
 		const abroad = makeRepo(controller.dir, "abroad");
-		const id = filed(controller.tickets);
-		const [mine, open] = [claimed(flight.tickets), filed(flight.tickets)];
-		flight.tickets.ready(ALPHA.key, [open], CONTROLLER_NAME, NOW);
+		const seed = (rig: Rig, title = "Fix the parser") => rig.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title, body: "Make it accept tabs." });
+		const id = (await seed(controller)).id;
+		const mine = (await seed(flight)).id;
+		const open = (await seed(flight, "Second")).id;
+		for (const ticket of [mine, open]) await flight.server!.admin.tickets.postUpdate(ticket, { state: "ready", text: "" });
+		await flight.run("ticket", { op: "claim", ticket: mine });
 		controller.program({ out: status([blocked("a", "t1")]) });
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
 
 		// What each call asks `Bun.spawn` and `Bun.spawnSync` to start. That the programs the extension needs do run is pinned by the scripted `airport` and `git`.
 		const started: string[][] = [];
@@ -405,10 +337,10 @@ describe("what holds whatever the operation", () => {
 			await step("controller flight watch", "nothing", () => controller.run("flight", { op: "watch", seconds: 10 }));
 			const controllerTicket: [object, string][] = [
 				[{ op: "list" }, "nothing"],
-				[{ op: "list", repo: abroad.main }, "git"],
+				[{ op: "list", repo: abroad.main }, "nothing"],
 				[{ op: "read", ticket: id }, "nothing"],
 				[{ op: "file", title: "t", text: "b" }, "nothing"],
-				[{ op: "file", title: "t", text: "b", repo: abroad.main }, "git"],
+				[{ op: "file", title: "t", text: "b", repo: abroad.main }, "nothing"],
 				[{ op: "note", ticket: id, text: "x" }, "nothing"],
 				[{ op: "ready", tickets: [id] }, "nothing"],
 				[{ op: "close", ticket: id, as: "dropped" }, "nothing"],
@@ -444,20 +376,19 @@ describe("what holds whatever the operation", () => {
 	});
 
 	test("a flight writes only in its own name and the controller only in its own, in every operation", async () => {
-		for (const env of [FLIGHT_ENV, { ...FLIGHT_ENV, AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t3", AIRPORT_SPACE: "sp2" }]) {
+		for (const env of [SERVER_FLIGHT_ENV, { ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t3", AIRPORT_SPACE: "sp2" }]) {
 			const flight = await boot(env);
 			const name = `${env.AIRPORT_SPACE}/${env.AIRPORT_FLIGHT}@${env.HC_TERMINAL_ID}`;
 			for (const title of ["one", "two", "three"]) expect((await flight.run("ticket", { op: "file", title, text: "b", repo: BRAVO.main })).text).toStartWith("filed #");
 			// The controller's promotion is the one entry a flight does not write.
-			flight.tickets.ready(ALPHA.key, [1, 2, 3], CONTROLLER_NAME, NOW);
+			for (const ticket of [1, 2, 3]) await flight.server!.admin.tickets.postUpdate(ticket, { state: "ready", text: "" });
 			for (const ticket of [1, 2, 3]) await flight.run("ticket", { op: "claim", ticket });
 			await flight.run("ticket", { op: "note", ticket: 1, text: "x" });
 			await flight.run("ticket", { op: "note", ticket: 2, text: "x" });
 			await flight.run("ticket", { op: "done", tickets: [3], text: "x" });
-			const tickets = [1, 2, 3].map(id => flight.tickets.get(id));
-			const written = tickets.map(ticket => ({ ...ticket, log: ticket.log.filter(entry => entry.kind !== "promoted") }));
-			expect(new Set(written.flatMap(ticket => [ticket.filedBy, ticket.holder, ...ticket.notes.map(note => note.author), ...ticket.log.map(entry => entry.author)]))).toEqual(new Set([name]));
-			expect(written.map(ticket => [ticket.notes.length, ticket.log.map(entry => entry.kind)])).toEqual([[1, ["filed", "claimed"]], [1, ["filed", "claimed"]], [1, ["filed", "claimed", "done"]]]);
+			const views = await Promise.all([1, 2, 3].map(id => flight.server!.admin.tickets.get(id)));
+			const authors = new Set(views.flatMap(v => [v.ticket.filed_by, ...(v.ticket.holder ? [v.ticket.holder] : []), ...v.updates.filter(u => u.state !== "ready").map(u => u.author)]));
+			expect(authors).toEqual(new Set([name]));
 		}
 
 		const controller = await boot(CONTROLLER_ENV);
@@ -466,8 +397,9 @@ describe("what holds whatever the operation", () => {
 		await controller.run("ticket", { op: "note", ticket: 1, text: "x" });
 		await controller.run("ticket", { op: "ready", tickets: [1, 2] });
 		await controller.run("ticket", { op: "close", ticket: 2, as: "dropped" });
-		const tickets = [1, 2].map(id => controller.tickets.get(id));
-		expect(new Set(tickets.flatMap(ticket => [ticket.filedBy, ...ticket.notes.map(note => note.author), ...ticket.log.map(entry => entry.author)]))).toEqual(new Set([CONTROLLER_NAME]));
-		expect(tickets.map(ticket => [ticket.holder, ticket.notes.length, ticket.log.map(entry => entry.kind)])).toEqual([[null, 1, ["filed", "promoted"]], [null, 0, ["filed", "promoted", "closed"]]]);
+		const views = await Promise.all([1, 2].map(id => controller.server!.admin.tickets.get(id)));
+		const authors = new Set(views.flatMap(v => [v.ticket.filed_by, ...v.updates.map(u => u.author)]));
+		expect(authors).toEqual(new Set([CONTROLLER_NAME]));
+		expect(views.map(v => [v.ticket.holder, v.updates.map(u => u.state)])).toEqual([[null, ["new", "new", "ready"]], [null, ["new", "ready", "closed"]]]);
 	});
 });

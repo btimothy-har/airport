@@ -37,14 +37,14 @@ function withoutLines(text: string, lines: Set<string>): string {
 }
 
 export function registerController(s: AirportSession): void {
-	const { pi, space, store, closeStore, reportable } = s;
+	const { pi, space, store } = s;
 	const look = registerLook(s);
 	registerFlightTool(s, look.startPoll);
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		const silent = !reportable || (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
+		const silent = (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
 		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
 		const read = await store.findScratchpad(space, { limit: MAX_STANDING }).then(
 			found => () => found.entries.toReversed(),
@@ -68,19 +68,16 @@ export function registerController(s: AirportSession): void {
 	pi.on("session_shutdown", (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
-		closeStore();
 	});
-	if (store.mode === "server") {
-		pi.on("session_start", async (_event, ctx) => {
-			if (ctx.agent.kind !== "main") return;
-			try {
-				await store.claimFolder(space);
-			} catch (error) {
-				if (error instanceof AirportError && error.kind === "folder_claimed") {
-					ctx.ui.setStatus("airport-folder-claim", error.message);
-				}
-				// Ignore transient/not-found errors during initial launch so the session still starts.
+	pi.on("session_start", async (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		try {
+			await store.claimFolder(space);
+		} catch (error) {
+			if (error instanceof AirportError && error.kind === "folder_claimed") {
+				ctx.ui.setStatus("airport-folder-claim", error.message);
 			}
-		});
-	}
+			// Ignore transient/not-found errors during initial launch so the session still starts.
+		}
+	});
 }
