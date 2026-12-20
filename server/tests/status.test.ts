@@ -167,6 +167,29 @@ async function openSse(baseUrl: string, token: string, query: string) {
 	return { close: () => ac.abort() };
 }
 
+async function waitForPresence(
+	baseUrl: string,
+	token: string,
+	towerId: string,
+	key: string,
+	expected: "live" | "out_of_contact" | "ended",
+	timeoutMs = 2000,
+) {
+	const deadline = Date.now() + timeoutMs;
+	let last: string | undefined;
+	while (Date.now() < deadline) {
+		const res = await req<{ sessions: Array<{ key: string; presence: string }> }>(
+			`${baseUrl}/api/v1/towers/${encodeURIComponent(towerId)}/sessions`,
+			token,
+		);
+		expect(res.status).toBe(200);
+		last = res.body.sessions.find((s) => s.key === key)?.presence;
+		if (last === expected) return;
+		await Bun.sleep(20); // Poll subprocess HTTP state until async presence transition completes.
+	}
+	throw new Error(`timed out waiting for ${key} presence=${expected}; last=${String(last)}`);
+}
+
 describe("read-only tower status endpoint", () => {
 	test("returns complete flights, activity, conditions, plans, holds, assigned, and queue with zero DB writes and no machine-only conditions", async () => {
 		const home = mkHome();
@@ -205,7 +228,7 @@ describe("read-only tower status endpoint", () => {
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
 		await openSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({ activity: "working", run_id: "r1" }),
@@ -240,9 +263,9 @@ describe("read-only tower status endpoint", () => {
 			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
 		});
 		const s2 = await openSse(url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "live");
 		s2.close();
-		await Bun.sleep(150);
+		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "out_of_contact");
 		await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f2@p2", condition: "shared" }] }),
@@ -431,7 +454,7 @@ describe("read-only tower status endpoint", () => {
 			).status,
 		).toBe(201);
 		await openSse(url, ctrl, `?tower_id=t1&session_key=${encodeURIComponent("controller:t1")}&run_id=rc1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "controller:t1", "live");
 
 		const towerView = await req<{ controller_presence: string | null }>(`${url}/api/v1/towers/t1`, humanToken);
 		expect(towerView.status).toBe(200);
