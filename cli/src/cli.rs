@@ -2,7 +2,7 @@ use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
     AirportError, Clock, Env, board, flightplan, guards, new_flight, ops, page, park, places,
-    scratchpad, ticket_views, tower, upgrade, version,
+    scratchpad, sessions, ticket_views, tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -198,6 +198,20 @@ fn dispatch(
                     .and_then(|(flight, ask)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
                             flightplan::run_flightplan(cfg, ctx, &flight, ask, env, clock)
+                        })
+                    })
+                    .map(|s| vec![s]),
+                "sessions" => sessions::parse_sessions(args)
+                    .and_then(|(flight, limit)| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            sessions::run_sessions(
+                                cfg,
+                                ctx,
+                                flight.as_deref(),
+                                limit,
+                                env,
+                                io.user_home,
+                            )
                         })
                     })
                     .map(|s| vec![s]),

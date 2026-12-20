@@ -46,6 +46,20 @@ pub fn prompt_line(line: &str) -> String {
     CF_RE.replace_all(&scrub(&safe), "\u{fffd}").into_owned()
 }
 
+/// Pulls apart `{{`, `{%`, and `{#` inside a substituted template value so omp does not parse it
+/// as a template tag.
+pub(crate) fn escape_braces(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '{' && matches!(chars.peek(), Some('{' | '%' | '#')) {
+            out.push(' ');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,5 +173,11 @@ mod tests {
         for &(label, input, expected) in cases {
             assert_eq!(prompt_line(input), expected, "prompt_line case: {label}");
         }
+    }
+
+    #[test]
+    fn escape_braces_pulls_apart_template_openers() {
+        assert_eq!(escape_braces("a{{b}}{%c}{#d}{e}"), "a{ {b}}{ %c}{ #d}{e}");
+        assert_eq!(escape_braces("plain"), "plain");
     }
 }
