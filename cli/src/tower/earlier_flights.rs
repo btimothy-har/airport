@@ -38,6 +38,9 @@ struct TowerEntry {
 /// and leaves every `gone-since` marker untouched). Never closes flights of a listed workspace,
 /// a live controller, a tower whose terminal sits in any listed tab, or a tower with no local
 /// successor on the same folder.
+///
+/// Not wired into any CLI command yet; a follow-up wires this into
+/// `status::close_earlier_flights_seam` once `close_gone` lands on `main`.
 pub fn close_earlier_flights_with<T, C, F>(
     home: &Path,
     runner: &dyn CommandRunner,
@@ -175,17 +178,20 @@ where
         }
 
         let now = clock.epoch_ms();
-        let since = fs::read_to_string(&entry.marker)
-            .ok()
-            .and_then(|s| s.trim().parse::<i64>().ok())
-            .filter(|&v| v >= 0 && v <= now);
-        let Some(since) = since else {
-            if let Some(parent) = entry.marker.parent()
-                && let Err(e) = fs::create_dir_all(parent)
-            {
+        let text = match fs::read_to_string(&entry.marker) {
+            Ok(s) => s,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
                 errors.push(format!("{label}: {e}"));
                 continue;
             }
+        };
+        let trimmed = text.trim();
+        let since = (!trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| trimmed.parse::<i64>().ok())
+            .flatten()
+            .filter(|&v| v <= now);
+        let Some(since) = since else {
             if let Err(e) = fs::write(&entry.marker, now.to_string()) {
                 errors.push(format!("{label}: {e}"));
             }
