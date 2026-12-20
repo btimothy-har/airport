@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod board;
 pub mod cli;
+pub mod close_flight;
 pub mod copies;
 pub mod delivery;
 pub mod extras;
