@@ -3,7 +3,9 @@
 
 use crate::auth::atomic_symlink;
 use crate::copies::mkdir_0700;
+use crate::extras::{LockGuard, try_lock_at};
 use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::text::escape_braces;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{FlightRecord, MintTokenRequest, MintTokenResponse, TokenRole};
 use serde::de::IgnoredAny;
@@ -14,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
 pub const LAUNCH_GAP_MS: i64 = 5_000;
-const LAUNCH_LOCK_STALE_MS: i64 = 30_000;
+const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
 const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
 const LAUNCH_LOCK_POLL_MS: u64 = 50;
 const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
@@ -25,20 +27,8 @@ pub enum LaunchRestart {
     Remade { was: String },
 }
 
-fn io_err(err: io::Error) -> AirportError {
-    AirportError::new(err.to_string())
-}
-
-fn escape_braces(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        if c == '{' && matches!(chars.peek(), Some('{' | '%' | '#')) {
-            out.push(' ');
-        }
-    }
-    out
+pub(crate) fn io_err(op: &str, path: &Path, err: io::Error) -> AirportError {
+    AirportError::new(format!("cannot {op} {}: {err}", path.display()))
 }
 
 /// Fills `{{flight}}`, `{{tower}}`, and `{{where}}` in one pass, pulling apart `{{`, `{%`, `{#`.
@@ -60,8 +50,9 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
             rest = tail;
             continue;
         }
-        out.push_str("{{");
-        rest = after;
+        // Advance one brace on a miss so `{{{flight}}` matches `{{flight}}` at offset 1, like the TS regex.
+        out.push('{');
+        rest = &rest[start + 1..];
     }
     out.push_str(rest);
     out
@@ -83,9 +74,9 @@ pub fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) ->
 
 pub fn terminal_name(id: &str, title: &str) -> String {
     let (mut slug, mut sep) = (String::with_capacity(title.len()), false);
-    for ch in title.chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
+    for ch in title.chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            slug.push(ch);
             sep = false;
         } else if !sep {
             slug.push('-');
@@ -194,64 +185,54 @@ pub fn mint_flight_token(
         flight_token_path(home, space, id),
         flight_token_id_path(home, space, id),
     );
-    if let Err(err) = write_file_0600(&id_file, &format!("{}\n", minted.token_id))
-        .and_then(|()| atomic_symlink(target, &link))
-    {
+    let write_res = write_file_0600(&id_file, &format!("{}\n", minted.token_id))
+        .map_err(|e| io_err("write", &id_file, e))
+        .and_then(|()| atomic_symlink(target, &link).map_err(|e| io_err("symlink", &link, e)));
+    if let Err(err) = write_res {
         let _ = delete_token(&admin, &minted.token_id);
         let _ = fs::remove_file(&id_file);
-        return Err(io_err(err));
+        return Err(err);
     }
     Ok(())
 }
 
-fn try_lock(lock: &Path, stale_ms: i64) -> io::Result<bool> {
-    match fs::create_dir(lock) {
-        Ok(()) => return Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    let Ok(mtime) = fs::metadata(lock).and_then(|m| m.modified()) else {
-        return Ok(false);
-    };
-    if SystemTime::now()
-        .duration_since(mtime)
-        .map_or(0, |d| d.as_millis() as i64)
-        < stale_ms
-    {
-        return Ok(false);
-    }
-    let stale = lock.with_extension(format!("lock.{}.stale", std::process::id()));
-    let raced = |e: &io::Error| {
-        matches!(
-            e.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists
-        )
-    };
-    if let Err(e) = fs::rename(lock, &stale) {
-        return if raced(&e) { Ok(false) } else { Err(e) };
-    }
-    let _ = fs::remove_dir_all(&stale);
-    match fs::create_dir(lock) {
-        Ok(()) => Ok(true),
-        Err(e) if raced(&e) => Ok(false),
-        Err(e) => Err(e),
+struct SettledGuard<'a> {
+    clock: &'a dyn Clock,
+    settled_file: PathBuf,
+    _lock: LockGuard,
+}
+
+impl Drop for SettledGuard<'_> {
+    fn drop(&mut self) {
+        let temp = self
+            .settled_file
+            .with_extension(format!("{}.new", std::process::id()));
+        if write_file_0600(&temp, &format!("{}\n", self.clock.epoch_ms())).is_ok() {
+            let _ = fs::rename(&temp, &self.settled_file);
+        }
     }
 }
 
 /// Runs `launch` under `~/.local/state/airport-launch.lock` at least `LAUNCH_GAP_MS` after the
-/// previous launch settled. The settled file is advisory and never fails a launch.
+/// previous launch settled. The settled file is advisory and never fails a launch; the drop guard
+/// writes the settled timestamp and releases the lock even on error or panic.
 pub fn spaced<T, F>(clock: &dyn Clock, home: &Path, id: &str, launch: F) -> Result<T, AirportError>
 where
     F: FnOnce() -> Result<T, AirportError>,
 {
     let dir = home.join(".local/state");
-    mkdir_0700(&dir).map_err(io_err)?;
+    mkdir_0700(&dir).map_err(|e| io_err("create", &dir, e))?;
     let (lock, settled_file) = (
         dir.join("airport-launch.lock"),
         dir.join("airport-launch-settled"),
     );
     let deadline = clock.epoch_ms() + LAUNCH_LOCK_WAIT_MS;
-    while !try_lock(&lock, LAUNCH_LOCK_STALE_MS).map_err(io_err)? {
+    let guard = loop {
+        if let Some(g) = try_lock_at(&lock, LAUNCH_LOCK_STALE, SystemTime::now())
+            .map_err(|e| io_err("lock", &lock, e))?
+        {
+            break g;
+        }
         if clock.epoch_ms() >= deadline {
             return Err(AirportError::new(format!(
                 "flight {id} did not start: other launches held {} for a minute: try again shortly",
@@ -259,7 +240,12 @@ where
             )));
         }
         clock.sleep(Duration::from_millis(LAUNCH_LOCK_POLL_MS));
-    }
+    };
+    let _settled = SettledGuard {
+        clock,
+        settled_file: settled_file.clone(),
+        _lock: guard,
+    };
     let settled = fs::read_to_string(&settled_file)
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -268,13 +254,7 @@ where
     if wait_ms > 0 {
         clock.sleep(Duration::from_millis(wait_ms as u64));
     }
-    let result = launch();
-    let temp = settled_file.with_extension(format!("{}.new", std::process::id()));
-    if write_file_0600(&temp, &format!("{}\n", clock.epoch_ms())).is_ok() {
-        let _ = fs::rename(&temp, &settled_file);
-    }
-    let _ = fs::remove_dir_all(&lock);
-    result
+    launch()
 }
 
 #[cfg(test)]
@@ -288,9 +268,9 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::time::{Instant, UNIX_EPOCH};
 
-    struct FakeClock(AtomicI64, Mutex<Vec<u64>>);
+    pub(super) struct FakeClock(pub(super) AtomicI64, pub(super) Mutex<Vec<u64>>);
     impl FakeClock {
-        fn new(ms: i64) -> Self {
+        pub(super) fn new(ms: i64) -> Self {
             Self(AtomicI64::new(ms), Mutex::new(Vec::new()))
         }
     }
@@ -321,7 +301,24 @@ mod tests {
         fs::canonicalize(&raw).unwrap()
     }
 
-    fn spawn_http(
+    #[cfg(unix)]
+    fn backdate(path: &Path, secs_ago: i64) {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let tv = libc::timeval {
+            tv_sec: (now - secs_ago) as libc::time_t,
+            tv_usec: 0,
+        };
+        let times = [tv, tv];
+        let cpath = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::utimes(cpath.as_ptr(), times.as_ptr()) }, 0);
+    }
+
+    pub(super) fn spawn_http(
         count: usize,
         handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
     ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
@@ -375,11 +372,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             flight_role(
-                "hi {{flight}} on {{tower}} {{where}} {{unknown}}",
+                "hi {{{flight}} on {{tower}} {{where}} {{unknown}}",
                 &f,
                 "t{{x}}{%y}{#z}"
             ),
-            "hi kestrel-10 on t{ {x}}{ %y}{ #z} in the alpha repository {{unknown}}"
+            "hi {kestrel-10 on t{ {x}}{ %y}{ #z} in the alpha repository {{unknown}}"
         );
         assert_eq!(
             flight_charter(&f, None),
@@ -393,6 +390,7 @@ mod tests {
         for (id, title, exp) in [
             ("kestrel-10", "Fix parser", "kestrel-10-fix-parser"),
             ("kestrel-10", "!!!", "kestrel-10"),
+            ("x", "\u{212a}elvin \u{1F600} ok", "x-kelvin-ok"),
             (
                 "nuthatch-99",
                 "A very long flight title that exceeds thirty two chars",
@@ -409,23 +407,46 @@ mod tests {
     }
 
     #[test]
-    fn spaced_enforces_gap_caps_future_clock_and_times_out_on_held_lock() {
+    fn spaced_enforces_gap_stale_steal_young_wait_and_release_on_error() {
         let uhome = temp_dir("spaced");
         let state = uhome.join(".local/state");
         fs::create_dir_all(&state).unwrap();
+        let lock = state.join("airport-launch.lock");
+        let settled = state.join("airport-launch-settled");
         let clock = FakeClock::new(10_000);
         for val in ["8000\n", "999999999\n", "bad\n"] {
-            fs::write(state.join("airport-launch-settled"), val).unwrap();
+            fs::write(&settled, val).unwrap();
             spaced(&clock, &uhome, "owl-10", || Ok(())).unwrap();
         }
         assert_eq!(*clock.1.lock().unwrap(), vec![3_000, 5_000]);
-        fs::create_dir(state.join("airport-launch.lock")).unwrap();
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-        let err = spaced(&FakeClock::new(now_ms), &uhome, "owl-10", || Ok(())).unwrap_err();
-        assert!(err.message.contains("held") && err.message.contains("for a minute"));
+
+        // Failed launch still writes settled timestamp and frees lock.
+        let err = spaced(&FakeClock::new(42_000), &uhome, "owl-10", || {
+            Err::<(), _>(AirportError::new("boom"))
+        })
+        .unwrap_err();
+        assert_eq!(err.message, "boom");
+        assert!(!lock.exists());
+        assert_eq!(fs::read_to_string(&settled).unwrap().trim(), "42000");
+
+        // Stale lock (31 s old) is taken immediately with zero sleep.
+        #[cfg(unix)]
+        {
+            fs::create_dir(&lock).unwrap();
+            backdate(&lock, 31);
+            let c = FakeClock::new(90_000);
+            spaced(&c, &uhome, "owl-10", || Ok(())).unwrap();
+            assert!(c.1.lock().unwrap().is_empty());
+            assert!(!lock.exists());
+
+            // Young lock (25 s old) is waited on and times out after 60 s.
+            fs::create_dir(&lock).unwrap();
+            backdate(&lock, 25);
+            let c2 = FakeClock::new(90_000);
+            let timeout = spaced(&c2, &uhome, "owl-10", || Ok(())).unwrap_err();
+            assert!(timeout.message.contains("held") && timeout.message.contains("for a minute"));
+            assert!(!c2.1.lock().unwrap().is_empty());
+        }
         let _ = fs::remove_dir_all(&uhome);
     }
 
@@ -471,10 +492,9 @@ mod tests {
         revoke_flight_token(&cfg, &env, &home, "sp1", "kestrel-10").unwrap();
         assert!(!flight_token_path(&home, "sp1", "kestrel-10").exists());
         assert!(!flight_token_id_path(&home, "sp1", "kestrel-10").exists());
-        // Minting again + revoking when id file already gone makes no extra DELETE.
-        mint_flight_token(&cfg, &env, &home, "sp1", "kestrel-10", "t1").unwrap();
+        // Revoking again when id file is already gone makes no HTTP request.
         revoke_flight_token(&cfg, &env, &home, "sp1", "kestrel-10").unwrap();
-        assert_eq!(bg.join().unwrap().len(), 4);
+        assert_eq!(bg.join().unwrap().len(), 2);
 
         // Non-absolute token_file is rejected and its token is revoked immediately.
         let (url2, bg2) = spawn_http(2, |m, p| {
