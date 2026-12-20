@@ -168,7 +168,6 @@ fn git_in(runner: &dyn CommandRunner, dir: &Path, args: &[&str]) -> CommandOutpu
     )
 }
 
-
 fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     if let Some(repo) = &tower.repo {
         return repo.clone();
@@ -442,7 +441,15 @@ pub fn create(
             ),
             true,
         )
-        .map_err(|e| AirportError::new(e.message))?;
+        .map_err(|e| {
+            drop_fresh(
+                &copy_ctx,
+                &copy_repo,
+                &copy,
+                AirportError::new(e.message),
+                false,
+            )
+        })?;
 
     let draft = FlightRecord {
         id: id.clone(),

@@ -177,7 +177,9 @@ fn dispatch(
                     let mut bytes = Vec::new();
                     std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)
                         .map_err(|e| AirportError::new(e.to_string()))
-                        .and_then(|_| new_flight::parse_new_flight(&buf))
+                        .and_then(|_| {
+                            new_flight::parse_new_flight(&String::from_utf8_lossy(&bytes))
+                        })
                         .and_then(|input| {
                             ops::run_flight_op(runner, env, |cfg, ctx| {
                                 new_flight::create(
