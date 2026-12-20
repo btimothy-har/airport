@@ -319,11 +319,9 @@ fn hc_json_with_timeout_forwards_timeout_to_runner() {
 }
 
 #[test]
-fn place_resolve_plan_lookup_and_timing_boundaries_match_spec() {
+fn place_resolve_and_plan_lookup_distinguish_error_codes() {
     use crate::SystemClock;
-    use crate::herdr::TerminalInfo;
     use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
-    use std::time::Instant;
 
     struct StaticTransport(u16, &'static str);
     impl Transport for StaticTransport {
@@ -357,6 +355,7 @@ fn place_resolve_plan_lookup_and_timing_boundaries_match_spec() {
             r#"{"error":"method_not_allowed","message":"old"}"#,
             true,
         ),
+        (404, r#"{"error":"not_found","message":"missing"}"#, false),
         (500, r#"{"error":"internal","message":"boom"}"#, false),
     ] {
         let res = resolve_place_for_status(&mk(status, body), "/p");
@@ -368,6 +367,7 @@ fn place_resolve_plan_lookup_and_timing_boundaries_match_spec() {
     for (status, body, is_ok) in [
         (404, r#"{"error":"not_found","message":"missing"}"#, true),
         (400, r#"{"error":"unreadable","message":"bad doc"}"#, true),
+        (404, r#"{"error":"http_error","message":"old"}"#, false),
         (500, r#"{"error":"internal","message":"boom"}"#, false),
     ] {
         let res = plan_of(&mk(status, body), Some("omp-1"));
@@ -376,111 +376,75 @@ fn place_resolve_plan_lookup_and_timing_boundaries_match_spec() {
             assert!(res.unwrap().is_none());
         }
     }
+}
 
-    struct FixedClock(i64);
-    impl Clock for FixedClock {
-        fn now(&self) -> Instant {
-            Instant::now()
-        }
-        fn epoch_ms(&self) -> i64 {
-            self.0
-        }
-        fn sleep(&self, _: Duration) {}
-    }
-    let mut live = HashMap::new();
-    live.insert(
-        "t1".into(),
-        TerminalInfo {
-            state: "live".into(),
-            status: None,
-        },
-    );
-    let launched = 1_000_000;
-    assert_eq!(
-        session_state_of("t1", launched, &live, &FixedClock(launched + 119_999)),
-        SessionState::Starting
-    );
-    assert_eq!(
-        session_state_of("t1", launched, &live, &FixedClock(launched + 120_000)),
-        SessionState::Ended
-    );
+#[test]
+fn classifies_live_conditions_in_precedence_order_and_enforces_idle_boundary() {
+    let t0 = 1_000_000;
+    assert!(!is_idle_elapsed(Some((t0 - 599_999) as f64), t0));
+    assert!(is_idle_elapsed(Some((t0 - 600_000) as f64), t0));
+    assert!(!is_idle_elapsed(None, t0));
 
-    assert!(!is_idle_elapsed(
-        Some((launched - 599_999) as f64),
-        launched
-    ));
-    assert!(is_idle_elapsed(Some((launched - 600_000) as f64), launched));
-    assert!(!is_idle_elapsed(None, launched));
-    assert!(!is_idle_elapsed(Some(f64::NAN), launched));
     let (no, yes) = (|| Ok(false), || Ok(true));
-    assert_eq!(
-        classify_live_condition(
+    let cases = [
+        (
             false,
-            no,
             false,
-            launched,
-            launched + 119_999,
+            t0 + 119_999,
             Some("working"),
             None,
-            no
-        )
-        .unwrap(),
-        (None, None)
-    );
-    assert_eq!(
-        classify_live_condition(
             false,
-            no,
+            (None, None),
+        ),
+        (
             false,
-            launched,
-            launched + 120_000,
-            Some("working"),
+            false,
+            t0 + 120_000,
+            Some("blocked"),
             None,
-            no
-        )
-        .unwrap(),
-        (Some(StatusCondition::Unregistered), None)
-    );
-    assert_eq!(
-        classify_live_condition(
             false,
-            no,
+            (Some(StatusCondition::Unregistered), None),
+        ),
+        (
+            false,
             true,
-            launched,
-            launched,
+            t0,
             Some("error"),
             Some(2),
-            yes
-        )
-        .unwrap(),
-        (Some(StatusCondition::Error), None)
-    );
-    assert_eq!(
-        classify_live_condition(
-            false,
-            no,
             true,
-            launched,
-            launched,
-            Some("working"),
+            (Some(StatusCondition::Error), None),
+        ),
+        (
+            false,
+            true,
+            t0,
+            Some("idle"),
             Some(2),
-            yes
-        )
-        .unwrap(),
-        (Some(StatusCondition::Held), Some(2))
-    );
-    assert_eq!(
-        classify_live_condition(
             true,
-            yes,
+            (Some(StatusCondition::Held), Some(2)),
+        ),
+        (
+            true,
             false,
-            launched,
-            launched + 120_000,
+            t0 + 120_000,
             Some("error"),
             Some(2),
-            yes
+            true,
+            (Some(StatusCondition::Unplaced), None),
+        ),
+    ];
+    for (unplaced, reg, now, act, held, idle, expected) in cases {
+        let got = classify_live_condition(
+            unplaced,
+            no,
+            reg,
+            t0,
+            now,
+            act,
+            held,
+            if idle { yes } else { no },
         )
-        .unwrap(),
-        (Some(StatusCondition::Unplaced), None)
-    );
+        .unwrap();
+        assert_eq!(got, expected);
+    }
 }

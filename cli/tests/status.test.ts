@@ -119,11 +119,17 @@ describeCli("airport status", target => {
 		expect(parsed.space).toBe("sp1");
 		expect(parsed.label).toBe("alpha");
 		expect(parsed.repos).toEqual([{ key: f.placeKey, label: "alpha" }]);
-		expect(
-			parsed.flights
-				.map((x: { id: string; session: string; condition?: string }) => [x.id, x.session, x.condition])
-				.sort((a: string[], b: string[]) => a[0].localeCompare(b[0])),
-		).toEqual([
+		expect(parsed.flights.find((x: { id: string }) => x.id === "owl-1")).toEqual({
+			id: "owl-1",
+			title: "Checkout flow",
+			repo: f.placeKey,
+			terminal: tLive,
+			session: "live",
+			activity: "working",
+			worktree: wtOther,
+			omp: "omp-a",
+		});
+		expect(parsed.flights.map((x: { id: string; session: string; condition?: string }) => [x.id, x.session, x.condition]).sort((a: string[], b: string[]) => a[0].localeCompare(b[0]))).toEqual([
 			["fox-3", "starting", undefined],
 			["jay-2", "ended", "ended"],
 			["owl-1", "live", undefined],
@@ -197,7 +203,13 @@ describeCli("airport status", target => {
 		f.world.terminal(idleFreeTerm).status_ms = Date.now() - 11 * 60_000;
 		const { term: idleFailTerm, pilot: idleFailPilot } = await mk("idle-fail", "idle", Date.now(), path.join(path.dirname(f.repo), "wt-fail"));
 		f.world.failHc("get", "internal", "stalled", idleFailTerm);
+		f.world.terminal(idleFailTerm).status_ms = Date.now() - 11 * 60_000;
 		await createClaimedTicket(ctrl, idleFailPilot!, f.placeKey, "Held by failing probe");
+		const { term: idleAsgnTerm } = await mk("idle-asgn", "idle", Date.now(), path.join(path.dirname(f.repo), "wt-asgn"));
+		f.world.terminal(idleAsgnTerm).status_ms = Date.now() - 11 * 60_000;
+		const asgnTicket = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Assigned to idle", body: "b" });
+		await ctrl.tickets.postUpdate(asgnTicket.id, { state: "ready", text: "" });
+		await ctrl.tickets.assign(asgnTicket.id, { terminal_key: idleAsgnTerm, text: "take" });
 
 		const res = await f.run(target, ["status", "--json", "--with-text"], {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
@@ -219,6 +231,7 @@ describeCli("airport status", target => {
 		expect(byId["idle-1"].condition).toBe("idle");
 		expect(byId["idle-free"].condition).toBeUndefined();
 		expect(byId["idle-fail"].condition).toBeUndefined();
+		expect(byId["idle-asgn"].condition).toBe("idle");
 		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "get" && c[2] === idleFreeTerm)).toBe(false);
 		expect(parsed.text).toContain("Each plan line below carries its pilot's words");
 	}, 30_000);
@@ -229,7 +242,7 @@ describeCli("airport status", target => {
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const [tLive, tEnded, tOld] = [f.world.shell(f.repo), f.world.shell(f.repo), f.world.shell(f.repo)];
 		f.world.setState(tLive, "live", "working");
-		f.world.setState(tEnded, "finished");
+		f.world.setState(tEnded, "live", null);
 		f.world.setState(tOld, "finished");
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
@@ -237,7 +250,7 @@ describeCli("airport status", target => {
 		await admin.agents.createTower({ id: "sp-old", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		await admin.places.set({ folder: f.placeKey, worktree_folder: "/wt-root" });
 		await admin.agents.upsertFlight("sp1", "owl-1", makeFlight(f.repo, "owl-1", "Live", tLive));
-		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Ended", tEnded));
+		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Ended", tEnded, { launched: Date.now() - 200_000 }));
 
 		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
 		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "jay-2", tEnded);
@@ -273,9 +286,10 @@ describeCli("airport status", target => {
 		expect(unreadJson.text).toContain("The terminals could not be read: flights are shown as unknown.");
 		expect(await ticketStates()).toEqual(["claimed", "claimed"]);
 
-		// Readable terminals for controller: releases both ended and stale tickets.
+		// Readable terminals for controller (`--json` poll): releases ended (live shell) and stale (blocked) tickets.
+		await stalePilot.tickets.postUpdate(staleTicket.id, { state: "blocked", text: "stuck" });
 		f.world.hcFail.delete("ls");
-		const settled = await f.run(target, ["status"], {
+		const settled = await f.run(target, ["status", "--json"], {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(settled.code).toBe(0);

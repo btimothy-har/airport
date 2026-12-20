@@ -4,28 +4,28 @@
 use crate::auth::is_flight_env;
 use crate::flight_state::{
     SESSION_ENDED, STARTING_MS, SessionState, flight_omp, is_main, normalize_worktree,
-    others_in_worktree, session_state_of,
+    others_in_worktree, session_state_of, tower_label,
 };
 use crate::herdr::{app_json, hc_json_with_timeout, live_terminals, space_of};
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
-use crate::places::{folder_place_key, resolve_show_client};
+use crate::places::{folder_place_key, is_server_older, resolve_show_client};
 use crate::plan_format::plan_line;
 use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
 use crate::text::scrub;
 use crate::ticket_format::{flight_of_session, terminal_of_session};
+use crate::ticket_views::{OPEN_STATES, get_json};
 use crate::tower::folder_claim::{FolderClaimErrorKind, folder_held_message, list_folder_claims};
 use crate::tower::types::AppSpace;
 use crate::version::{build_text, read_build, short_commit};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
-    FlightEffort, FlightListResponse, FlightRecord, HealthResponse, ListedTicket, PlaceSettings,
-    Plan, PlanState, ReleaseAllTicketsRequest, ReleaseAllTicketsResponse,
-    ResolvePlaceSettingsResponse, SessionListResponse, SessionRecord, TicketListResponse,
-    TicketState, Tower, WorkingCopyKind,
+    FlightEffort, FlightListResponse, FlightRecord, ListedTicket, PlaceSettings, Plan, PlanState,
+    ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, ResolvePlaceSettingsResponse,
+    SessionListResponse, SessionRecord, TicketListResponse, TicketState, Tower, WorkingCopyKind,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
@@ -342,16 +342,7 @@ pub fn close_earlier_flights_seam() -> Vec<String> {
     Vec::new()
 }
 
-fn get_json<T: serde::de::DeserializeOwned, Tr: Transport, C: Clock>(
-    client: &HttpClient<Tr, C>,
-    path: &str,
-) -> Result<T, AirportError> {
-    client
-        .request_json("GET", path, true)
-        .map_err(|e| AirportError::new(e.message))
-}
-
-fn held_folder_hint(
+fn refuse_if_folder_held(
     runner: &dyn CommandRunner,
     cfg: &ServerConfig,
     env: &dyn Env,
@@ -395,7 +386,7 @@ fn list_tickets(
     for st in states {
         let _ = write!(path, "&state={st}");
     }
-    Ok(get_json::<TicketListResponse, _, _>(caller, &path)?.tickets)
+    Ok(get_json::<TicketListResponse>(caller, &path)?.tickets)
 }
 
 fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, AirportError> {
@@ -403,7 +394,7 @@ fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, Air
         "/api/v1/tickets?assigned_to={}&open=true",
         encode_segment(terminal)
     );
-    Ok(get_json::<TicketListResponse, _, _>(caller, &path)?
+    Ok(get_json::<TicketListResponse>(caller, &path)?
         .tickets
         .into_iter()
         .map(|t| t.ticket.id)
@@ -415,7 +406,6 @@ fn release_all_for_holder(
     env: &dyn Env,
     space: &str,
     holder: &str,
-    reason: &str,
 ) -> Result<(), AirportError> {
     let client =
         if holder.starts_with(&format!("{space}/")) || cfg.resolve_host_token_file(env).is_none() {
@@ -425,7 +415,7 @@ fn release_all_for_holder(
         };
     let req = ReleaseAllTicketsRequest {
         holder: holder.into(),
-        reason: reason.into(),
+        reason: SESSION_ENDED.into(),
     };
     let _: ReleaseAllTicketsResponse = client
         .post_json("/api/v1/tickets/release-all", &req, true)
@@ -461,13 +451,13 @@ fn resolve_place_for_status<T: Transport, C: Clock>(
     );
     match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
         Ok(res) => Ok(res.place),
-        Err(e) if (e.status == 404 && e.code != "not_found") || e.status == 405 => Ok(None),
+        Err(e) if is_server_older(&e) => Ok(None),
         Err(e) => Err(AirportError::new(e.message)),
     }
 }
 
-fn is_idle_elapsed(status_ms: Option<f64>, now: i64) -> bool {
-    status_ms.is_some_and(|ms| ms.is_finite() && (now as f64) - ms >= IDLE_MS as f64)
+fn is_idle_elapsed(status_ms: Option<f64>, now_ms: i64) -> bool {
+    status_ms.is_some_and(|ms| (now_ms as f64) - ms >= IDLE_MS as f64)
 }
 
 fn idle_long(
@@ -556,23 +546,13 @@ pub fn run_status(
     let tower: Tower = match caller.request_json("GET", &tower_path, true) {
         Ok(t) => t,
         Err(err) if err.status == 404 => {
-            held_folder_hint(runner, &cfg, env, &space)?;
+            refuse_if_folder_held(runner, &cfg, env, &space)?;
             return Err(AirportError::new("this workspace has no tower yet"));
         }
         Err(err) => return Err(AirportError::new(err.message)),
     };
     let listed_flights: FlightListResponse = get_json(&caller, &format!("{tower_path}/flights"))?;
-    let label = tower
-        .label
-        .clone()
-        .or_else(|| tower.repo_label.clone())
-        .unwrap_or_else(|| {
-            Path::new(&tower.place_path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&tower.place_path)
-                .into()
-        });
+    let label = tower_label(&tower).unwrap_or(&tower.place_path).to_string();
     let live = live_terminals(runner).ok();
     let now = clock.epoch_ms();
     let reading = is_flight_env(env);
@@ -586,11 +566,10 @@ pub fn run_status(
             encode_segment(&space),
             encode_segment(&name)
         );
-        let row: Option<SessionRecord> =
-            get_json::<SessionListResponse, _, _>(&caller, &sess_path)?
-                .sessions
-                .into_iter()
-                .find(|r| r.key == name);
+        let row: Option<SessionRecord> = get_json::<SessionListResponse>(&caller, &sess_path)?
+            .sessions
+            .into_iter()
+            .find(|r| r.key == name);
         let raw_wt = row
             .as_ref()
             .and_then(|r| r.worktree.as_deref())
@@ -621,7 +600,7 @@ pub fn run_status(
                 let (mut cond, mut pl, mut holds) = (None, None, None);
                 if state == SessionState::Ended {
                     if !reading {
-                        release_all_for_holder(&cfg, env, &space, &name, SESSION_ENDED)?;
+                        release_all_for_holder(&cfg, env, &space, &name)?;
                     }
                     cond = Some(StatusCondition::Ended);
                 } else if state == SessionState::Live {
@@ -635,16 +614,16 @@ pub fn run_status(
                         raw_wt.is_some_and(|w| is_main(&flight, Path::new(w))),
                         || {
                             let Some(w) = raw_wt else { return Ok(false) };
-                            let lc = if cfg.resolve_host_token_file(env).is_some() {
-                                cfg.admin_client(env)?
-                            } else if let Some(tf) = &cfg.token_file {
-                                HttpClient::new(cfg.base_url(), Some(tf.clone()))
-                            } else {
-                                cfg.admin_client(env)?
-                            };
+                            let list_client = cfg
+                                .resolve_host_token_file(env)
+                                .or_else(|| cfg.token_file.clone())
+                                .map_or_else(
+                                    || cfg.admin_client(env),
+                                    |f| Ok(HttpClient::new(cfg.base_url(), Some(f))),
+                                )?;
                             Ok(!others_in_worktree(
                                 runner,
-                                &lc,
+                                &list_client,
                                 &tower,
                                 &flight,
                                 Path::new(w),
@@ -700,7 +679,7 @@ pub fn run_status(
                 && live_map.get(term).is_none_or(|i| i.state != "live")
                 && seen.insert(holder.clone())
             {
-                release_all_for_holder(&cfg, env, &space, &holder, SESSION_ENDED)?;
+                release_all_for_holder(&cfg, env, &space, &holder)?;
             }
         }
         closing_errors = close_earlier_flights_seam();
@@ -734,24 +713,15 @@ pub fn run_status(
         return serde_json::to_string(&payload).map_err(|e| AirportError::new(e.to_string()));
     }
 
-    let held = list_tickets(
-        &caller,
-        &tower.place_key,
-        &["new", "ready", "claimed", "blocked", "done"],
-    )?;
+    let open_tickets = list_tickets(&caller, &tower.place_key, OPEN_STATES)?;
     let mut omps = Vec::with_capacity(views.len());
     for v in &views {
         omps.push(flight_omp(&caller, &space, &v.flight.id, v.omp.as_deref())?);
     }
     let omp_refs: Vec<&str> = omps.iter().filter_map(|o| o.as_deref()).collect();
-    let files = if omp_refs.is_empty() {
-        HashMap::new()
-    } else {
-        match omp_sessions_folder(env, override_home) {
-            Ok(root) => session_files(&root, &omp_refs),
-            Err(_) => HashMap::new(),
-        }
-    };
+    let files = omp_sessions_folder(env, override_home)
+        .map(|root| session_files(&root, &omp_refs))
+        .unwrap_or_default();
 
     for (v, omp) in views.iter_mut().zip(omps) {
         let prefix = format!("{space}/{}@", v.flight.id);
@@ -759,7 +729,7 @@ pub fn run_status(
             .as_deref()
             .and_then(|id| files.get(id))
             .map(|p| p.to_string_lossy().into_owned());
-        v.holds = held
+        v.holds = open_tickets
             .iter()
             .filter_map(|t| {
                 let holder = t.ticket.holder.as_deref()?;
@@ -781,7 +751,7 @@ pub fn run_status(
     }
 
     let (mut ready, mut fresh, mut done) = (Vec::new(), Vec::new(), Vec::new());
-    for t in held
+    for t in open_tickets
         .iter()
         .filter(|t| t.ticket.place_key == tower.place_key)
     {
@@ -807,13 +777,15 @@ pub fn run_status(
         done,
     }];
 
+    #[derive(Deserialize)]
+    struct HealthCommit {
+        commit: Option<String>,
+    }
     let server = HttpClient::new(cfg.base_url(), None)
-        .request_json::<HealthResponse>("GET", "/api/v1/health", false)
+        .request_json::<HealthCommit>("GET", "/api/v1/health", false)
         .ok()
-        .and_then(|h| {
-            let trimmed = h.commit.trim();
-            (!trimmed.is_empty()).then(|| short_commit(trimmed).to_string())
-        });
+        .and_then(|h| h.commit)
+        .map(|c| short_commit(c.trim()).to_string());
 
     let place = if !reading {
         let client = resolve_show_client(&cfg, env, Some(&space))?;
