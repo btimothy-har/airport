@@ -1,7 +1,7 @@
 use crate::agents::flights::{FlightRecord, FlightView};
 use crate::agents::sessions::contract::{
-    RegisterSessionRequest, SessionEndedReason, SessionPresence, SessionPresenceEventData,
-    SessionView, UpdateSessionRequest,
+    RegisterSessionRequest, ReportSessionActivityRequest, SessionActivity, SessionEndedReason,
+    SessionPresence, SessionPresenceEventData, SessionView, UpdateSessionRequest,
 };
 use crate::agents::towers::TowerView;
 use crate::agents::towers::store::require_tower;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 
-const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason";
+const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason, activity, activity_changed_at";
 
 fn str_to_presence(s: &str) -> rusqlite::Result<SessionPresence> {
     match s {
@@ -51,9 +51,53 @@ fn str_to_reason(s: &str) -> rusqlite::Result<SessionEndedReason> {
     }
 }
 
+fn activity_to_str(a: SessionActivity) -> &'static str {
+    match a {
+        SessionActivity::Working => "working",
+        SessionActivity::Idle => "idle",
+        SessionActivity::Blocked => "blocked",
+        SessionActivity::Error => "error",
+    }
+}
+
+fn str_to_activity(s: &str) -> rusqlite::Result<SessionActivity> {
+    match s {
+        "working" => Ok(SessionActivity::Working),
+        "idle" => Ok(SessionActivity::Idle),
+        "blocked" => Ok(SessionActivity::Blocked),
+        "error" => Ok(SessionActivity::Error),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            9,
+            "activity".into(),
+            rusqlite::types::Type::Text,
+        )),
+    }
+}
+
+/// Clear specific server-owned condition marks for a flight session (never touches `unplaced`/`shared`).
+fn clear_condition_marks(
+    tx: &Transaction<'_>,
+    tower_id: &str,
+    session_key: &str,
+    conditions: &[&str],
+) -> Result<(), StoreError> {
+    let Some(ft) = session_key.strip_prefix(&format!("{tower_id}/")) else {
+        return Ok(());
+    };
+    for cond in conditions {
+        tx.execute(
+            "DELETE FROM flight_conditions WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = ?3",
+            params![tower_id, ft, cond],
+        )
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
 fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionView> {
     let presence_s: String = r.get(5)?;
     let reason_s: Option<String> = r.get(8)?;
+    let activity_s: Option<String> = r.get(9)?;
     Ok(SessionView {
         key: r.get(0)?,
         terminal: r.get(1)?,
@@ -64,6 +108,8 @@ fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionView> {
         presence_changed_at: r.get(6)?,
         grace_until: r.get(7)?,
         ended_reason: reason_s.as_deref().map(str_to_reason).transpose()?,
+        activity: activity_s.as_deref().map(str_to_activity).transpose()?,
+        activity_changed_at: r.get(10)?,
     })
 }
 
@@ -300,7 +346,8 @@ pub fn register_session(
                              SET terminal = ?3, worktree = ?4, omp_session_id = ?5,
                                  run_id = ?6, presence = 'out_of_contact',
                                  presence_changed_at = ?7, grace_until = NULL,
-                                 ended_reason = NULL
+                                 ended_reason = NULL, connected_once = 0,
+                                 activity = NULL, activity_changed_at = NULL
                              WHERE tower_id = ?1 AND key = ?2
                              RETURNING {SESSION_COLS}"
                         ),
@@ -316,6 +363,20 @@ pub fn register_session(
                         row_to_session,
                     )
                     .map_err(map_session_write_err)?;
+                clear_condition_marks(
+                    &tx,
+                    tower_id,
+                    &req.key,
+                    &[
+                        "ended",
+                        "out_of_contact",
+                        "unregistered",
+                        "blocked",
+                        "error",
+                        "held",
+                        "idle",
+                    ],
+                )?;
                 let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
                 (view, Some(existing_run), Some(ev))
             }
@@ -339,7 +400,8 @@ pub fn register_session(
                                  SET terminal = ?3, worktree = ?4, omp_session_id = ?5,
                                      run_id = ?6, presence = 'out_of_contact',
                                      presence_changed_at = ?7, grace_until = NULL,
-                                     ended_reason = NULL
+                                     ended_reason = NULL, connected_once = 0,
+                                     activity = NULL, activity_changed_at = NULL
                                  WHERE tower_id = ?1 AND key = ?2
                                  RETURNING {SESSION_COLS}"
                             ),
@@ -355,6 +417,20 @@ pub fn register_session(
                             row_to_session,
                         )
                         .map_err(map_session_write_err)?;
+                    clear_condition_marks(
+                        &tx,
+                        tower_id,
+                        &req.key,
+                        &[
+                            "ended",
+                            "out_of_contact",
+                            "unregistered",
+                            "blocked",
+                            "error",
+                            "held",
+                            "idle",
+                        ],
+                    )?;
                     let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
                     (view, Some(existing_run), Some(ev))
                 } else {
@@ -647,7 +723,8 @@ pub fn on_sse_connect(
                     "UPDATE sessions
                      SET presence = 'live',
                          grace_until = NULL,
-                         presence_changed_at = ?3
+                         presence_changed_at = ?3,
+                         connected_once = 1
                      WHERE tower_id = ?1 AND key = ?2
                      RETURNING {SESSION_COLS}"
                 ),
@@ -655,6 +732,12 @@ pub fn on_sse_connect(
                 row_to_session,
             )
             .map_err(internal)?;
+        clear_condition_marks(
+            &tx,
+            tower_id,
+            session_key,
+            &["out_of_contact", "unregistered"],
+        )?;
         let ev = if was_ooc {
             Some(insert_presence_event(&tx, cfg, tower_id, &updated, now)?)
         } else {
@@ -669,6 +752,63 @@ pub fn on_sse_connect(
         let _ = events_tx.send(ev);
     }
     Ok(view)
+}
+
+/// Report working/idle/blocked/error activity for a session.
+/// Stale `run_id` is checked before `ended` and returns `Ok(current)` as a no-op.
+pub fn report_activity(
+    store: &Store,
+    tower_id: &str,
+    session_key: &str,
+    req: ReportSessionActivityRequest,
+) -> Result<SessionView, StoreError> {
+    let req_run_id = validate_run_id(req.run_id)?;
+    let now = now_ms();
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        require_tower(&tx, tower_id)?;
+        let current: SessionView = tx
+            .query_row(
+                &format!("SELECT {SESSION_COLS} FROM sessions WHERE tower_id = ?1 AND key = ?2"),
+                params![tower_id, session_key],
+                row_to_session,
+            )
+            .optional()
+            .map_err(internal)?
+            .ok_or_else(|| {
+                StoreError::NotFound(format!(
+                    "session '{session_key}' not found in tower '{tower_id}'"
+                ))
+            })?;
+        if let Some(r) = req_run_id.as_deref()
+            && r != current.run_id
+        {
+            tx.commit().map_err(internal)?;
+            return Ok(current);
+        }
+        if current.presence == SessionPresence::Ended {
+            return Err(StoreError::Conflict("session run has ended".into()));
+        }
+        if current.activity == Some(req.activity) {
+            tx.commit().map_err(internal)?;
+            return Ok(current);
+        }
+        let updated = tx
+            .query_row(
+                &format!(
+                    "UPDATE sessions
+                     SET activity = ?3, activity_changed_at = ?4
+                     WHERE tower_id = ?1 AND key = ?2
+                     RETURNING {SESSION_COLS}"
+                ),
+                params![tower_id, session_key, activity_to_str(req.activity), now],
+                row_to_session,
+            )
+            .map_err(internal)?;
+        clear_condition_marks(&tx, tower_id, session_key, &["idle", "blocked", "error"])?;
+        tx.commit().map_err(internal)?;
+        Ok(updated)
+    })
 }
 
 fn mark_out_of_contact_if_live(

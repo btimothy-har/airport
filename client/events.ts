@@ -10,6 +10,8 @@ export type ResyncReason = components["schemas"]["ResyncReason"];
 export interface EventStreamOptions {
 	towerId?: string;
 	scope?: readonly EventType[];
+	sessionKey?: string;
+	runId?: string;
 	lastEventId?: string;
 	initialRetryMs?: number;
 	maxRetryMs?: number;
@@ -84,6 +86,8 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 	const query = {
 		tower_id: options.towerId,
 		scope: options.scope && options.scope.length > 0 ? options.scope.join(",") : undefined,
+		session_key: options.sessionKey,
+		run_id: options.runId,
 	};
 
 	const run = async (): Promise<void> => {
@@ -109,7 +113,7 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 				});
 				if (!res.ok) {
 					const err = await parseErrorResponse(res, "GET", "/api/v1/events");
-					if (res.status === 401 || res.status === 403) {
+					if (res.status === 401 || res.status === 403 || res.status === 409) {
 						rejectReady(err);
 						reportError(err);
 						return;
@@ -147,7 +151,11 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 						} else {
 							const out = options.onEvent(parsed);
 							if (out instanceof Promise) await out;
-							lastEventId = frame.id ?? String(parsed.id);
+							if (frame.id !== undefined) {
+								lastEventId = frame.id;
+							} else if (parsed.id > 0) {
+								lastEventId = String(parsed.id);
+							}
 						}
 						retryMs = initialRetryMs;
 						if (stopped) break;

@@ -113,6 +113,13 @@ pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
     if ev.event_type == EventType::Resync {
         return true;
     }
+    if ev.event_type == EventType::InboxUnreadUpdated {
+        return match id.role {
+            TokenRole::Human => true,
+            TokenRole::Controller => ev.tower_id.as_deref() == id.tower_id.as_deref(),
+            TokenRole::Pilot => false,
+        };
+    }
     match id.role {
         TokenRole::Human => true,
         TokenRole::Controller => ev.tower_id.as_deref() == id.tower_id.as_deref(),

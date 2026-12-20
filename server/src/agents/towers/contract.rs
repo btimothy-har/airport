@@ -1,4 +1,4 @@
-use crate::agents::flights::ConditionEntry;
+use crate::agents::flights::{ConditionEntry, InboxConditionEntry};
 use crate::message_board::MessageBoardPost;
 use crate::tickets::TicketUpdate;
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,45 @@ pub struct MarkControllerReadRequest {
     pub conditions: Vec<ConditionEntry>,
     #[serde(default)]
     pub cleared_conditions: Vec<ConditionEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+pub struct InboxUnreadCounts {
+    pub total: usize,
+    pub updates: usize,
+    pub messages: usize,
+    pub conditions: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InboxUnreadEventData {
+    pub tower_id: String,
+    pub total: usize,
+    pub updates: usize,
+    pub messages: usize,
+    pub conditions: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ControllerInboxResponse {
+    pub counts: InboxUnreadCounts,
+    pub updates: Vec<TicketUpdate>,
+    pub messages: Vec<MessageBoardPost>,
+    pub conditions: Vec<InboxConditionEntry>,
+    pub cursor: i64,
+    pub post_cursor: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct MarkInboxReadRequest {
+    #[serde(default)]
+    pub cursor: Option<i64>,
+    #[serde(default)]
+    pub post_cursor: Option<i64>,
+    #[serde(default)]
+    pub conditions: Vec<InboxConditionEntry>,
+    #[serde(default)]
+    pub cleared_conditions: Vec<InboxConditionEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

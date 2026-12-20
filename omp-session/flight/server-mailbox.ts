@@ -1,5 +1,5 @@
 /**
- * Server-mode flight mailbox: wakes on the server's SSE stream for this terminal, lists pending deliveries,
+ * Flight mailbox: wakes on the server's SSE stream for this terminal, lists pending deliveries,
  * claims one (skipping 409 conflicts), validates and renders by kind, hands to omp at a turn's edge, and acks.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
@@ -92,11 +92,12 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 
 const isConflict = (error: unknown): boolean => error instanceof AirportError && error.kind === "conflict";
 
-export function createServerMailbox(s: AirportSession) {
+export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: () => void }) {
 	const { pi, space, terminal, store } = s;
 	let session: ExtensionContext | undefined;
 	let stream: EventStream | undefined;
 	let generation = 0;
+	let stoppedByConflict = false;
 	let draining = false;
 	let drainAgain = false;
 	// Entries waiting on omp's `message_start` for an idle hand-off; drain claims no new row while non-empty so two plain sends never race.
@@ -216,6 +217,7 @@ export function createServerMailbox(s: AirportSession) {
 		void store
 			.subscribeDeliveries(space, {
 				lastEventId,
+				runId: s.runId,
 				onEvent: event => {
 					if (gen !== generation) return;
 					streamErrored = false;
@@ -229,7 +231,13 @@ export function createServerMailbox(s: AirportSession) {
 					requestDrain();
 				},
 				onError: error => {
-					if (gen !== generation || streamErrored) return;
+					if (gen !== generation) return;
+					if (error instanceof AirportError && error.kind === "conflict") {
+						stoppedByConflict = true;
+						if (error.message === "session run has ended") hooks?.onRunEnded?.();
+						return;
+					}
+					if (streamErrored) return;
 					streamErrored = true;
 					told(error);
 				},
@@ -259,7 +267,7 @@ export function createServerMailbox(s: AirportSession) {
 	};
 
 	s.repairMailbox = () => {
-		if (!session) return;
+		if (!session || stoppedByConflict) return;
 		const resumeFrom = stream?.lastEventId;
 		connect(resumeFrom);
 		requestDrain();
@@ -269,6 +277,7 @@ export function createServerMailbox(s: AirportSession) {
 		isOpen: () => session !== undefined,
 		open: (ctx: ExtensionContext): void => {
 			session = ctx;
+			stoppedByConflict = false;
 			connect();
 			requestDrain();
 		},

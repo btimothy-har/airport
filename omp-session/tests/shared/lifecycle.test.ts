@@ -4,11 +4,10 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { paths } from "../../../core/store/store.ts";
 import type { Build } from "../../../core/host/build.ts";
 import { footerNotice } from "../../shared/lifecycle.ts";
-import { gitSandbox, flight } from "../../../testing/world.ts";
-import { SPACE, CONTROLLER_ENV, FLIGHT_ENV, TOWER_NAME, OLD_NAME, STARTED, INSTALLED, NOTICE, type Timer, type Ctx, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
+import { gitSandbox } from "../../../testing/world.ts";
+import { ALPHA, NOW, SPACE, CONTROLLER_ENV, SERVER_FLIGHT_ENV, TOWER_NAME, OLD_NAME, STARTED, INSTALLED, NOTICE, type Timer, type Ctx, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -16,6 +15,15 @@ afterAll(closeRigs);
 
 describe("session names", () => {
 	const marks = (rig: Rig): object[] => rig.session.entries.filter(entry => (entry as { customType?: string }).customType === "airport-name");
+	const flightRecord = (id: string, title = "t") => ({
+		id,
+		title,
+		charter: "c",
+		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+		terminal: "t7",
+		launched: NOW,
+		copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
+	});
 
 	test("a controller's session is named after its workspace in capitals, the home tower's HOME, and a flight's after its id in capitals and its title, at start and after a switch, each name marked once", async () => {
 		const controller = await boot(CONTROLLER_ENV);
@@ -29,28 +37,28 @@ describe("session names", () => {
 		expect(marks(controller)).toEqual([{ type: "custom", customType: "airport-name", data: { name: TOWER_NAME } }]);
 
 		const home = await boot(CONTROLLER_ENV);
-		home.tower({ label: "~" });
+		await home.server!.admin.agents.updateTower(SPACE, { label: "~" });
 		await home.fire("session_start");
 		expect(home.session.name).toBe("\u{f084b} TOWER: HOME");
 
-		const named = await boot({ ...FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" });
-		named.tower({ flights: [flight("linnet-41", { title: "Reading a transcript" })] });
+		const named = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" });
+		await named.server!.admin.agents.upsertFlight(SPACE, "linnet-41", flightRecord("linnet-41", "Reading a transcript"));
 		await named.fire("session_start");
 		expect(named.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
 	});
 
 	test("a flight's session the tower does not list yet is named from the title its launch gave", async () => {
-		const rig = await boot({ ...FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41", AIRPORT_FLIGHT_TITLE: "Reading a transcript" });
+		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41", AIRPORT_FLIGHT_TITLE: "Reading a transcript" });
 		rig.session = { name: "MERGE: Merge main into a stack", source: "auto", entries: [] };
 		await rig.fire("session_start");
 		expect(rig.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
 	});
 
-	test("a generated title and a name the airport gave are replaced; a name the person gave, a subagent's session and a session with no tower, an unreadable one or no flight of that id are left alone", async () => {
-		const named = async (env: Record<string, string>, session: Rig["session"], prepare: (rig: Rig) => void = () => {}, ctx?: Partial<Ctx>): Promise<string | undefined> => {
-			const rig = await boot(env);
+	test("a generated title and a name the airport gave are replaced; a name the person gave, a subagent's session and a session with no tower, an unreachable server or no flight of that id are left alone", async () => {
+		const named = async (env: Record<string, string>, session: Rig["session"], prepare: (rig: Rig) => void | Promise<void> = () => {}, ctx?: Partial<Ctx>, opts?: { tower?: boolean }): Promise<string | undefined> => {
+			const rig = await boot(env, opts);
 			rig.session = session;
-			prepare(rig);
+			await prepare(rig);
 			await rig.fire("session_start", {}, rig.ctx(ctx));
 			return rig.session.name;
 		};
@@ -68,15 +76,17 @@ describe("session names", () => {
 		// A name of no recorded source counts as the person's.
 		expect(await named(CONTROLLER_ENV, { name: "Mine", entries: [] })).toBe("Mine");
 		expect(await named(CONTROLLER_ENV, { entries: [] }, () => {}, { agent: { kind: "sub" } })).toBeUndefined();
-		expect(await named(CONTROLLER_ENV, { entries: [] }, rig => rig.tower(null))).toBeUndefined();
-		expect(await named(CONTROLLER_ENV, { entries: [] }, rig => fs.writeFileSync(paths(rig.home, SPACE).store, "{ not json"))).toBeUndefined();
-		expect(await named(FLIGHT_ENV, { entries: [] }, rig => rig.tower({ flights: [flight("b")] }))).toBeUndefined();
-	});
+		expect(await named(CONTROLLER_ENV, { entries: [] }, () => {}, undefined, { tower: false })).toBeUndefined();
+		expect(await named(CONTROLLER_ENV, { entries: [] }, rig => rig.server!.running.stop())).toBeUndefined();
+		expect(await named(SERVER_FLIGHT_ENV, { entries: [] }, async rig => {
+			await rig.server!.admin.agents.upsertFlight(SPACE, "b", flightRecord("b"));
+		})).toBeUndefined();
+	}, 15_000);
 });
 
 describe("the /park command", () => {
 	test("it runs the program's park in the session's terminal and tells the person what the program said, as a warning when the program refused", async () => {
-		const rig = await boot(FLIGHT_ENV);
+		const rig = await boot(SERVER_FLIGHT_ENV);
 		const park = rig.commands.get("park")!;
 		rig.program({ out: "parked t7: its tab is gone\n" });
 		await park.handler("", rig.ctx());
@@ -102,7 +112,7 @@ describe("the footer notice", () => {
 	};
 
 	test("a main session's start starts one timer at 60 s, in either role, and a subagent's starts none", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
+		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
 			expect(rig.footer).toEqual([]);
 			await rig.fire("session_start");
@@ -117,7 +127,7 @@ describe("the footer notice", () => {
 	});
 
 	test("a second session start clears the first timer and starts another", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
+		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
 			await rig.fire("session_start");
 			await rig.fire("session_start");
@@ -126,7 +136,7 @@ describe("the footer notice", () => {
 	});
 
 	test("the callback clears the notice while the install is the build the session loaded, shows it when the install holds another version or commit, clears it when it is back, and does nothing while the file is missing or empty", async () => {
-		for (const env of [CONTROLLER_ENV, FLIGHT_ENV]) {
+		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
 			await rig.fire("session_start");
 			expect(await check(rig)).toEqual([["airport", undefined]]);

@@ -1,6 +1,6 @@
 use crate::agents::flights::FlightEventData;
 use crate::agents::sessions::SessionPresenceEventData;
-use crate::agents::towers::Tower;
+use crate::agents::towers::{InboxUnreadEventData, Tower};
 use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
 use crate::log::ServerErrorReason;
 use crate::message_board::{MessageBoardPostEventData, MessageBoardTopicEventData};
@@ -73,6 +73,7 @@ pub enum EventType {
     FlightUpdated,
     PlanUpdated,
     SessionPresenceUpdated,
+    InboxUnreadUpdated,
     Resync,
 }
 
@@ -95,6 +96,7 @@ impl EventType {
             Self::FlightUpdated => "flight_updated",
             Self::PlanUpdated => "plan_updated",
             Self::SessionPresenceUpdated => "session_presence_updated",
+            Self::InboxUnreadUpdated => "inbox_unread_updated",
             Self::Resync => "resync",
         }
     }
@@ -134,6 +136,7 @@ pub enum ServerEventData {
     FlightUpdated(FlightEventData),
     PlanUpdated(PlanEventData),
     SessionPresenceUpdated(SessionPresenceEventData),
+    InboxUnreadUpdated(InboxUnreadEventData),
     Resync(ResyncData),
 }
 
@@ -208,6 +211,9 @@ pub fn parse_server_event(raw: &str) -> Result<ServerEvent, serde_json::Error> {
         }
         EventType::SessionPresenceUpdated => {
             ServerEventData::SessionPresenceUpdated(serde_json::from_value(raw_ev.data)?)
+        }
+        EventType::InboxUnreadUpdated => {
+            ServerEventData::InboxUnreadUpdated(serde_json::from_value(raw_ev.data)?)
         }
         EventType::Resync => ServerEventData::Resync(serde_json::from_value(raw_ev.data)?),
     };
@@ -376,6 +382,16 @@ mod tests {
                     presence: airport_protocol::SessionPresence::Live,
                     grace_until: None,
                     ended_reason: None,
+                }),
+            ),
+            (
+                EventType::InboxUnreadUpdated,
+                ServerEventData::InboxUnreadUpdated(InboxUnreadEventData {
+                    tower_id: "t1".into(),
+                    total: 3,
+                    updates: 1,
+                    messages: 1,
+                    conditions: 1,
                 }),
             ),
             (

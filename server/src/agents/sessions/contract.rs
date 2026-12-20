@@ -6,6 +6,22 @@ pub use airport_protocol::{
     TakeUpControllerRequest,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionActivity {
+    Working,
+    Idle,
+    Blocked,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReportSessionActivityRequest {
+    pub activity: SessionActivity,
+    #[serde(default)]
+    pub run_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionView {
     pub key: String,
@@ -17,6 +33,8 @@ pub struct SessionView {
     pub presence_changed_at: Option<i64>,
     pub grace_until: Option<i64>,
     pub ended_reason: Option<SessionEndedReason>,
+    pub activity: Option<SessionActivity>,
+    pub activity_changed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

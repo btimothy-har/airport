@@ -1,6 +1,7 @@
 /**
  * What the airport's omp extension knows of the session it is loaded into: its role, its place and its ticket store, which each part of the extension takes.
  */
+import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { readBuild, type Build } from "../../core/host/build.ts";
@@ -8,7 +9,7 @@ import { type Tower, AirportError, type Flight } from "../../core/store/store.ts
 import { CONTROLLER_ROLE } from "../../core/format/text.ts";
 import { controllerName, sessionName } from "../../core/store/tickets/names.ts";
 import { holderLabel } from "./ticket-text.ts";
-import { localReportsOff, openSessionStore, type SessionStore } from "./store.ts";
+import { openSessionStore, type SessionStore } from "./store.ts";
 /** Tools that change files or run a change in the controller's own session; `ask`, whose open dialog holds back every later update; and `wait`, which holds a controller's turn open and keeps the tower's updates out. A flight keeps `wait`. */
 const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
 const ROLE_VARS = {
@@ -26,23 +27,24 @@ export interface AirportSession {
 	terminal: string;
 	/** The session's name in the ticket store: the controller's, or a flight's `<space>/<flight>@<terminal>`. */
 	self: string;
+	/** Process-scoped run id registered with the server and bound to SSE and goodbye. */
+	runId: string;
 	value: (name: string) => string;
 	store: SessionStore;
-	/** Closes any local stores opened by this session. */
-	closeStore: () => void;
 	needTower: () => Promise<Tower>;
 	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */
 	holderLabeller: () => Promise<(holder: string) => string>;
-	/** Read once in local mode; always true at load in server mode where `activate()` checks `reports_enabled` asynchronously. */
-	reportable: boolean;
 	activate: () => Promise<void>;
 	install: string;
 	started: Build | undefined;
 	/** Reports started in this conversation; `/new` starts another. */
 	reports: number;
-	/** What the 60 s tick does besides the version check: a flight's mailbox repairs itself (local: arms again with a new watcher and deliveries handle; server: reopens the delivery event stream from its last event id and drains). It never throws. */
+	/** What the 60 s tick does besides the version check: a flight's mailbox reopens the delivery event stream from its last event id and drains. It never throws. */
 	repairMailbox: (() => void) | undefined;
 }
+
+/** Generates a fresh process/run identifier matching the server's `run_<16 hex>` format. */
+export const newRunId = (): string => `run_${randomBytes(8).toString("hex")}`;
 
 /** The session's environment and ticket store, or nothing when this omp is not a controller or a flight of the airport. */
 export function createSession(pi: ExtensionAPI): AirportSession | undefined {
@@ -56,10 +58,9 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	const controller = role === CONTROLLER_ROLE;
 	const [home, space, terminal] = ["AIRPORT_HOME", "AIRPORT_SPACE", "HC_TERMINAL_ID"].map(value);
 	const self = controller ? controllerName(space) : sessionName(space, value("AIRPORT_FLIGHT"), terminal);
-
-	const store = openSessionStore(env, home);
+	const runId = newRunId();
+	const store = openSessionStore(env);
 	const needTower = (): Promise<Tower> => store.needTower(space);
-	const closeStore = (): void => store.dispose();
 	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */
 	const holderLabeller = async (): Promise<(holder: string) => string> => {
 		let flights: Flight[] = [];
@@ -70,15 +71,14 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 		}
 		return holder => holderLabel(holder, self, space, flights);
 	};
-	const reportable = store.mode === "server" ? true : !localReportsOff(home, space);
 
 	const activate = async (): Promise<void> => {
 		// A controller has no work tool; a flight has no `ask`: a dialog stops its turn with nobody to answer, and a decision goes to the controller with `flight send`.
-		const allowReport = store.mode === "server" ? !(await store.reportsOff(space)) : reportable;
+		const allowReport = !(await store.reportsOff(space));
 		const kept = pi.getActiveTools().filter(name => name !== "report" && !(controller ? WORK_TOOLS.includes(name) : name === "ask"));
-		await pi.setActiveTools([...new Set([...kept, "ticket", "flight", ...(store.mode === "server" ? ["board"] : []), ...(controller ? ["scratchpad", "flightplan"] : []), ...(allowReport ? ["report"] : [])])]);
+		await pi.setActiveTools([...new Set([...kept, "ticket", "flight", "board", ...(controller ? ["scratchpad", "flightplan"] : []), ...(allowReport ? ["report"] : [])])]);
 	};
 	const install = path.join(import.meta.dir, "..", "..");
 	const started = readBuild(install);
-	return { pi, role, controller, home, space, terminal, self, value, store, closeStore, needTower, holderLabeller, reportable, activate, install, started, reports: 0, repairMailbox: undefined };
+	return { pi, role, controller, home, space, terminal, self, runId, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
 }

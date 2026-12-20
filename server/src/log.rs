@@ -502,6 +502,11 @@ mod tests {
         let log = RequestLog::open(&blocking_file, LogConfig::default());
         let (events_tx, _) = broadcast::channel(8);
         let (shutdown_tx, _) = watch::channel(false);
+        let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
+            std::sync::Arc::clone(&store),
+            events_tx.clone(),
+            crate::agents::towers::store::ClockConfig::default(),
+        ));
         let app = build_router(AppState {
             store,
             events_tx,
@@ -511,6 +516,8 @@ mod tests {
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
             presence: crate::connections::PresenceConfig::default(),
+            inbox_notifier,
+            clock: crate::agents::towers::store::ClockConfig::default(),
         });
 
         let req = Request::builder()

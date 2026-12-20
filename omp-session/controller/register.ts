@@ -3,11 +3,12 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { EventStream } from "../../client/index.ts";
 import { CONTROLLER_TEMPLATE } from "../../core/host/templates.ts";
 import { MAX_STANDING } from "../../core/store/scratchpad.ts";
 import { AirportError } from "../../core/store/store.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
-import { type AirportSession } from "../shared/session.ts";
+import { newRunId, type AirportSession } from "../shared/session.ts";
 import { registerLook } from "./look.ts";
 import { registerFlightTool } from "./flight-tool.ts";
 import { registerFlightplanTool } from "./flightplan-tool.ts";
@@ -37,14 +38,83 @@ function withoutLines(text: string, lines: Set<string>): string {
 }
 
 export function registerController(s: AirportSession): void {
-	const { pi, space, store, closeStore, reportable } = s;
+	const { pi, space, self, terminal, store } = s;
+	const ctrlTerminal = terminal || self;
+	let registered = false;
+	let ended = false;
+	let runEnded = false;
+	let stoppedByConflict = false;
+	let identified: string | undefined;
+	let tuiOpen = false;
+	let stream: EventStream | undefined;
+	let generation = 0;
+	const tryRecord = async (ctx: { sessionManager: { getSessionId(): string } }): Promise<void> => {
+		try {
+			if (!registered) {
+				await store.registerSession(space, { key: self, terminal: ctrlTerminal, runId: s.runId });
+				registered = true;
+			}
+			const id = ctx.sessionManager.getSessionId();
+			if (identified !== id) {
+				await store.identifySession(space, self, ctrlTerminal, id);
+				identified = id;
+			}
+		} catch {
+			// Ignore transient/not-found errors during initial launch so the session still starts.
+		}
+	};
+	const connectStream = (lastEventId?: string): void => {
+		const gen = ++generation;
+		stream?.close();
+		stream = undefined;
+		void store
+			.subscribeTowerEvents(space, ["tower_created"], {
+				lastEventId,
+				runId: s.runId,
+				onEvent: () => {},
+				onError: error => {
+					if (gen !== generation) return;
+					if (error instanceof AirportError && error.kind === "conflict") {
+						stoppedByConflict = true;
+						if (error.message === "session run has ended") runEnded = true;
+					}
+				},
+			})
+			.then(
+				opened => {
+					if (gen !== generation) {
+						opened.close();
+						return;
+					}
+					stream = opened;
+				},
+				() => {
+					// Presence stream open is best-effort; the 60 s repair tick retries if it failed to start.
+				},
+			);
+	};
+	s.repairMailbox = () => {
+		if (!tuiOpen || stoppedByConflict) return;
+		connectStream(stream?.lastEventId);
+	};
 	const look = registerLook(s);
 	registerFlightTool(s, look.startPoll);
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		const silent = !reportable || (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
+		if (runEnded) {
+			s.runId = newRunId();
+			registered = false;
+			identified = undefined;
+			runEnded = false;
+			stoppedByConflict = false;
+			await tryRecord(ctx);
+			if (tuiOpen) connectStream();
+		} else if (!registered) {
+			await tryRecord(ctx);
+		}
+		const silent = (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
 		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
 		const read = await store.findScratchpad(space, { limit: MAX_STANDING }).then(
 			found => () => found.entries.toReversed(),
@@ -65,22 +135,43 @@ export function registerController(s: AirportSession): void {
 		if (sendable.includes(event.agent)) return undefined;
 		return { block: true, reason: `A controller sends only agents that change nothing (${sendable.join(", ") || "none are installed"}). Work that changes anything goes to a flight.` };
 	});
-	pi.on("session_shutdown", (_event, ctx) => {
+	pi.on("session_switch", async (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		await tryRecord(ctx);
+	});
+	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
-		closeStore();
+		tuiOpen = false;
+		generation++;
+		stream?.close();
+		stream = undefined;
+		ended = true;
+		if (registered) {
+			await store.goodbyeSession(space, self, s.runId).catch(() => {
+				// Best-effort goodbye during shutdown; server disconnect grace covers unreachable servers.
+			});
+		}
 	});
-	if (store.mode === "server") {
-		pi.on("session_start", async (_event, ctx) => {
-			if (ctx.agent.kind !== "main") return;
-			try {
-				await store.claimFolder(space);
-			} catch (error) {
-				if (error instanceof AirportError && error.kind === "folder_claimed") {
-					ctx.ui.setStatus("airport-folder-claim", error.message);
-				}
-				// Ignore transient/not-found errors during initial launch so the session still starts.
+	pi.on("session_start", async (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		if (ended) {
+			s.runId = newRunId();
+			registered = false;
+			identified = undefined;
+			ended = false;
+		}
+		try {
+			await store.claimFolder(space);
+		} catch (error) {
+			if (error instanceof AirportError && error.kind === "folder_claimed") {
+				ctx.ui.setStatus("airport-folder-claim", error.message);
 			}
-		});
-	}
+			// Ignore transient/not-found errors during initial launch so the session still starts.
+		}
+		await tryRecord(ctx);
+		if (ctx.mode !== "tui") return;
+		tuiOpen = true;
+		connectStream();
+	});
 }

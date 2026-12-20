@@ -198,6 +198,8 @@ mod paths {
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/ended", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = Option<EndSessionRequest>, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn ended_session() {}
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/activity", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = ReportSessionActivityRequest, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
+    pub async fn report_session_activity() {}
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerState), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_controller_state() {}
 
@@ -209,6 +211,12 @@ mod paths {
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/controller/read", params(("tower_id" = String, Path)), request_body = MarkControllerReadRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn mark_controller_read() {}
+
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/inbox", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerInboxResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn get_controller_inbox() {}
+
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/inbox/read", params(("tower_id" = String, Path)), request_body = MarkInboxReadRequest, responses((status = 200, body = InboxUnreadCounts), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn mark_inbox_read() {}
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/controller/take-up", params(("tower_id" = String, Path)), request_body = TakeUpControllerRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn take_up_controller() {}
@@ -295,9 +303,9 @@ impl Modify for SecurityAddon {
         paths::take_up_scratchpad,
         paths::update_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
-        paths::goodbye_session, paths::ended_session,
+        paths::goodbye_session, paths::ended_session, paths::report_session_activity,
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
-        paths::mark_controller_read, paths::take_up_controller, paths::get_scrub_context,
+        paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::take_up_controller, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
@@ -308,7 +316,7 @@ impl Modify for SecurityAddon {
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,
         TicketAssignedEventData, MessageBoardTopicEventData, MessageBoardPostEventData,
-        ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData,
+        ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData, InboxUnreadEventData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
@@ -331,12 +339,12 @@ impl Modify for SecurityAddon {
         CreateMessageBoardTopicRequest, PostMessageBoardMessageRequest,
         ScratchpadEntry, ScratchpadListResponse, CreateScratchpadEntryRequest,
         StrikeScratchpadEntryRequest, TakeUpScratchpadRequest, TakeUpScratchpadResponse,
-        FlightEffort, FlightCondition, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
+        FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
-        SessionListResponse, SessionPresence, SessionEndedReason, SessionView,
+        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, ReportSessionActivityRequest, SessionView,
         SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest, EndSessionRequest,
         ConditionEntry, ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
-        MarkControllerReadRequest, TakeUpControllerRequest, ScrubContextResponse,
+        MarkControllerReadRequest, InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest, TakeUpControllerRequest, ScrubContextResponse,
         PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
         PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFindingDisposition, PlanFindingAnswer,
         PlanFinding, PlanCommandResult, PlanCheck,
@@ -382,7 +390,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 76);
+        assert_eq!(op_count, 79);
     }
 
     #[tokio::test]
@@ -404,6 +412,11 @@ mod tests {
         );
         let (events_tx, _) = tokio::sync::broadcast::channel(16);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
+            std::sync::Arc::clone(&store),
+            events_tx.clone(),
+            crate::agents::towers::store::ClockConfig::default(),
+        ));
         let router = crate::routes::build_router(crate::routes::AppState {
             store,
             events_tx,
@@ -413,6 +426,8 @@ mod tests {
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
             presence: crate::connections::PresenceConfig::default(),
+            inbox_notifier,
+            clock: crate::agents::towers::store::ClockConfig::default(),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
@@ -505,6 +520,12 @@ mod tests {
             (
                 "post",
                 "/api/v1/towers/{tower_id}/sessions/{session_key}/ended",
+            ),
+            ("get", "/api/v1/towers/{tower_id}/inbox"),
+            ("post", "/api/v1/towers/{tower_id}/inbox/read"),
+            (
+                "post",
+                "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
             ),
         ];
         let mut tested = 0;

@@ -84,6 +84,45 @@ ALTER TABLE sessions ADD COLUMN ended_reason TEXT CHECK (ended_reason IS NULL OR
 UPDATE sessions SET run_id = 'migrated-' || rowid WHERE run_id = '';
 ";
 
+pub const SESSION_ACTIVITY_AND_CONDITIONS_DDL: &str = "
+ALTER TABLE towers ADD COLUMN created_log_cursor INTEGER;
+ALTER TABLE sessions ADD COLUMN connected_once INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN activity TEXT CHECK (activity IS NULL OR activity IN ('working', 'idle', 'blocked', 'error'));
+ALTER TABLE sessions ADD COLUMN activity_changed_at INTEGER;
+UPDATE sessions SET connected_once = 1 WHERE presence = 'live';
+CREATE TABLE flight_conditions_v15 (
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+    flight_terminal TEXT NOT NULL,
+    condition TEXT NOT NULL CHECK (condition IN (
+        'ended', 'out_of_contact', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle'
+    )),
+    hold_number INTEGER,
+    PRIMARY KEY (tower_id, flight_terminal)
+);
+INSERT INTO flight_conditions_v15 (tower_id, flight_terminal, condition, hold_number)
+    SELECT tower_id, flight_terminal, condition, hold_number FROM flight_conditions;
+DROP TABLE flight_conditions;
+ALTER TABLE flight_conditions_v15 RENAME TO flight_conditions;
+CREATE INDEX IF NOT EXISTS idx_tickets_assigned_to
+    ON tickets (assigned_to) WHERE assigned_to IS NOT NULL;
+";
+
+pub const FLIGHT_CONDITIONS_PER_CONDITION_KEY_DDL: &str = "
+CREATE TABLE flight_conditions_v16 (
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+    flight_terminal TEXT NOT NULL,
+    condition TEXT NOT NULL CHECK (condition IN (
+        'ended', 'out_of_contact', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle'
+    )),
+    hold_number INTEGER,
+    PRIMARY KEY (tower_id, flight_terminal, condition)
+);
+INSERT INTO flight_conditions_v16 (tower_id, flight_terminal, condition, hold_number)
+    SELECT tower_id, flight_terminal, condition, hold_number FROM flight_conditions;
+DROP TABLE flight_conditions;
+ALTER TABLE flight_conditions_v16 RENAME TO flight_conditions;
+";
+
 pub(crate) fn require_tower_access(
     auth: &AuthUser,
     tower_id: &str,

@@ -644,6 +644,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_controller_inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/inbox/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["mark_inbox_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/message-board/topics": {
         parameters: {
             query?: never;
@@ -754,6 +786,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_session"];
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/sessions/{session_key}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_session_activity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/towers/{tower_id}/sessions/{session_key}/ended": {
@@ -972,6 +1020,16 @@ export interface components {
             token_id: string;
             tower_id?: string | null;
         };
+        ControllerInboxResponse: {
+            conditions: components["schemas"]["InboxConditionEntry"][];
+            counts: components["schemas"]["InboxUnreadCounts"];
+            /** Format: int64 */
+            cursor: number;
+            messages: components["schemas"]["MessageBoardPost"][];
+            /** Format: int64 */
+            post_cursor: number;
+            updates: components["schemas"]["TicketUpdate"][];
+        };
         ControllerNewsResponse: {
             conditions: components["schemas"]["ConditionEntry"][];
             /** Format: int64 */
@@ -1113,7 +1171,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "resync";
+        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "inbox_unread_updated" | "resync";
         /** @enum {string} */
         FlightCondition: "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
         /** @enum {string} */
@@ -1178,6 +1236,27 @@ export interface components {
             status: string;
         };
         /** @enum {string} */
+        InboxCondition: "ended" | "out_of_contact" | "blocked" | "error" | "unregistered" | "held" | "idle";
+        InboxConditionEntry: {
+            condition: components["schemas"]["InboxCondition"];
+            flight_terminal: string;
+            /** Format: int64 */
+            hold_number?: number | null;
+        };
+        InboxUnreadCounts: {
+            conditions: number;
+            messages: number;
+            total: number;
+            updates: number;
+        };
+        InboxUnreadEventData: {
+            conditions: number;
+            messages: number;
+            total: number;
+            tower_id: string;
+            updates: number;
+        };
+        /** @enum {string} */
         LabelColour: "red" | "green" | "yellow" | "blue" | "magenta" | "cyan";
         LabelInUse: {
             colour: components["schemas"]["LabelColour"];
@@ -1202,6 +1281,14 @@ export interface components {
             conditions?: components["schemas"]["ConditionEntry"][];
             /** Format: int64 */
             cursor: number;
+            /** Format: int64 */
+            post_cursor?: number | null;
+        };
+        MarkInboxReadRequest: {
+            cleared_conditions?: components["schemas"]["InboxConditionEntry"][];
+            conditions?: components["schemas"]["InboxConditionEntry"][];
+            /** Format: int64 */
+            cursor?: number | null;
             /** Format: int64 */
             post_cursor?: number | null;
         };
@@ -1548,6 +1635,10 @@ export interface components {
         ReleaseAllTicketsResponse: {
             tickets: components["schemas"]["Ticket"][];
         };
+        ReportSessionActivityRequest: {
+            activity: components["schemas"]["SessionActivity"];
+            run_id?: string | null;
+        };
         ResolvePlaceSettingsResponse: {
             place?: null | components["schemas"]["PlaceSettings"];
         };
@@ -1597,7 +1688,9 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
+        /** @enum {string} */
+        SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
         SessionEndedReason: "goodbye" | "process_gone";
         SessionListResponse: {
@@ -1622,6 +1715,9 @@ export interface components {
             worktree?: string | null;
         };
         SessionView: {
+            activity?: null | components["schemas"]["SessionActivity"];
+            /** Format: int64 */
+            activity_changed_at?: number | null;
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
             /** Format: int64 */
             grace_until?: number | null;
@@ -4190,6 +4286,92 @@ export interface operations {
             };
         };
     };
+    get_controller_inbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllerInboxResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mark_inbox_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkInboxReadRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxUnreadCounts"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_message_board_topics: {
         parameters: {
             query?: {
@@ -4698,6 +4880,64 @@ export interface operations {
                 };
             };
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    report_session_activity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                session_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportSessionActivityRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

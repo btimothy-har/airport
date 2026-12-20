@@ -316,6 +316,13 @@ pub fn delete_flight(
             params![tower_id, flight_id],
         )
         .map_err(internal)?;
+        let ft = format!("{flight_id}@{cur}");
+        tx.execute(
+            "DELETE FROM flight_conditions
+             WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition NOT IN ('unplaced', 'shared')",
+            params![tower_id, ft],
+        )
+        .map_err(internal)?;
         let event = insert_event_tx(
             &tx,
             cfg,

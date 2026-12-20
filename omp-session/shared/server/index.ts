@@ -17,10 +17,6 @@ import { serverTickets } from "./tickets.ts";
 import { serverTowers } from "./towers.ts";
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
-export function notPorted<E extends Error>(domain: string, ErrorClass: new (message: string) => E): never {
-	throw new ErrorClass(`${domain} is not yet available in server mode`);
-}
-
 /**
  * Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message.
  *
@@ -99,7 +95,6 @@ export function serverSessionStore(config: ServerConfig, options?: SessionStoreO
 		fetch: timedFetch(timeoutMs),
 	});
 	return {
-		mode: "server",
 		...serverTowers(client),
 		...serverPlans(client),
 		...serverScratchpad(client),
@@ -116,6 +111,5 @@ export function serverSessionStore(config: ServerConfig, options?: SessionStoreO
 				return undefined;
 			}
 		},
-		dispose() {},
 	};
 }

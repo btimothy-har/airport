@@ -45,6 +45,8 @@ pub struct AppState {
     pub in_flight: InFlightTracker,
     pub connections: Arc<ConnectionRegistry>,
     pub presence: PresenceConfig,
+    pub inbox_notifier: Arc<crate::agents::towers::InboxNotifier>,
+    pub clock: crate::agents::towers::store::ClockConfig,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -252,10 +254,12 @@ fn matches_event_for_caller(
 
 fn sse_frame(ev: &ServerEvent) -> Event {
     let data = serde_json::to_string(ev).unwrap_or_default();
-    Event::default()
-        .id(ev.id.to_string())
-        .event(ev.event_type.as_str())
-        .data(data)
+    let frame = Event::default().event(ev.event_type.as_str()).data(data);
+    if ev.id > 0 {
+        frame.id(ev.id.to_string())
+    } else {
+        frame
+    }
 }
 
 fn resync_event(reason: ResyncReason, latest_id: i64) -> ServerEvent {
@@ -518,6 +522,7 @@ async fn stream_events(
         identity: identity.clone(),
         started,
     };
+    let clock = state.clock;
 
     tokio::spawn(async move {
         let _close_guard = close_guard;
@@ -552,6 +557,24 @@ async fn stream_events(
                 }
             }
         }
+        if identity.role == TokenRole::Controller
+            && let Some(ctrl_tower) = identity.tower_id.as_deref()
+            && let Some(ev) =
+                crate::agents::towers::notifier::InboxNotifier::initial_inbox_unread_event(
+                    &store, ctrl_tower, clock,
+                )
+            && matches_event_for_caller(
+                &store,
+                &ev,
+                &identity,
+                own_place.as_deref(),
+                tower_id.as_deref(),
+                scope.as_ref(),
+            )
+            && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
+        {
+            return;
+        }
 
         loop {
             if *shutdown_rx.borrow() || *close_rx.borrow() {
@@ -563,10 +586,12 @@ async fn stream_events(
                 _ = tx.closed() => break,
                 msg = rx.recv() => match msg {
                     Ok(ev) => {
-                        if ev.id <= last_sent_id {
-                            continue;
+                        if ev.id != 0 {
+                            if ev.id <= last_sent_id {
+                                continue;
+                            }
+                            last_sent_id = ev.id;
                         }
-                        last_sent_id = ev.id;
                         if matches_event_for_caller(
                             &store,
                             &ev,
@@ -658,6 +683,12 @@ mod tests {
             in_flight: InFlightTracker::new(),
             connections: ConnectionRegistry::new(),
             presence: PresenceConfig::default(),
+            inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
+                Arc::clone(&store),
+                events_tx.clone(),
+                crate::agents::towers::store::ClockConfig::default(),
+            )),
+            clock: crate::agents::towers::store::ClockConfig::default(),
         });
         let req = Request::builder()
             .uri("/api/v1/events")
