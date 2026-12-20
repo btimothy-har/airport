@@ -1,14 +1,15 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
+use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_argv};
 use super::folder_claim::FolderClaimErrorKind;
 use super::tower_store::TowerClient;
 use super::tower_tab::{
     ClaimTicket, FolderClaimContext, TowerTabContext, check_folder_available, claim_before_open,
-    rollback_claim,
+    ensure_tower_panes, find_controller_tab, open_controller, rollback_claim, tower_tab,
 };
+use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::{Clock, SystemClock};
-use airport_protocol::Tower;
+use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
@@ -149,6 +150,16 @@ impl FakeHttp {
             .unwrap()
             .iter()
             .any(|(cm, cp, _)| cm == m && cp == path)
+    }
+    fn body_of(&self, m: &str, path: &str) -> Option<serde_json::Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(cm, cp, _)| cm == m && cp == path)
+            .and_then(|(_, _, b)| b.as_deref())
+            .and_then(|s| serde_json::from_str(s).ok())
     }
 }
 impl Transport for FakeHttp {
@@ -331,5 +342,272 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
         !claim_before_open(&http_re.store(&f.home), &f.p, &base)
             .unwrap()
             .minted_here
+    );
+}
+
+struct RecordingRunner<F> {
+    calls: Mutex<Vec<Vec<String>>>,
+    handler: F,
+}
+impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> RecordingRunner<F> {
+    fn new(handler: F) -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            handler,
+        }
+    }
+    fn ran(&self, prog: &str, sub: &str) -> Vec<Vec<String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c[0] == prog && c.get(1).map(String::as_str) == Some(sub))
+            .cloned()
+            .collect()
+    }
+}
+impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for RecordingRunner<F> {
+    fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
+        let mut row = vec![prog.to_string()];
+        row.extend(args.iter().map(|s| (*s).to_string()));
+        self.calls.lock().unwrap().push(row);
+        (self.handler)(prog, args)
+    }
+}
+
+fn ok(s: &str) -> CommandOutput {
+    CommandOutput {
+        code: 0,
+        stdout: s.into(),
+        stderr: String::new(),
+    }
+}
+
+fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)>) -> AppSpace {
+    let tabs = tabs
+        .into_iter()
+        .map(|(tid, name, terms)| AppTab {
+            id: tid.into(),
+            name: name.into(),
+            terminals: terms
+                .into_iter()
+                .map(|t| AppTerminal {
+                    terminal: t.into(),
+                    pane: format!("p-{t}"),
+                })
+                .collect(),
+        })
+        .collect();
+    AppSpace {
+        id: id.into(),
+        folder: folder.into(),
+        machine: None,
+        tabs,
+    }
+}
+
+#[test]
+fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell() {
+    let f = TabFixture::new("open", 10_000);
+    let base = mk_tower("sp1", &f.folder);
+    let fail_r = RecordingRunner::new(|_: &str, _: &[&str]| fail("boom"));
+
+    // 1. Failed tab.new with minted token revokes token and removes link; reused token CAS-releases and keeps link.
+    let link = f.symlink_token();
+    let minted_t = ClaimTicket {
+        token_file: link.clone(),
+        token_id: Some("tok_1".into()),
+        minted_here: true,
+    };
+    let http_rb1 = FakeHttp::new(&[raw(204, "")]);
+    assert!(
+        open_controller(
+            &f.ctx(&fail_r),
+            &http_rb1.store(&f.home),
+            &f.p,
+            &base,
+            None,
+            &minted_t
+        )
+        .is_err()
+    );
+    assert!(http_rb1.has("DELETE", "/api/v1/tokens/tok_1"));
+    assert!(fs::symlink_metadata(&link).is_err());
+
+    f.symlink_token();
+    let reused_t = ClaimTicket {
+        token_file: link.clone(),
+        token_id: Some("tok_1".into()),
+        minted_here: false,
+    };
+    let http_rb2 = FakeHttp::new(&[raw(204, "")]);
+    assert!(
+        open_controller(
+            &f.ctx(&fail_r),
+            &http_rb2.store(&f.home),
+            &f.p,
+            &base,
+            None,
+            &reused_t
+        )
+        .is_err()
+    );
+    assert!(http_rb2.has("DELETE", "/api/v1/towers/sp1/claim?expected_token_id=tok_1"));
+    assert!(
+        !http_rb2
+            .calls()
+            .iter()
+            .any(|(m, path, _)| m == "DELETE" && path.starts_with("/api/v1/tokens/"))
+    );
+    assert!(link.exists());
+
+    // 2. Successful open: exact tab.new key order + --allow-home, PATCH controller record, take-up POSTs after PATCH, companion split down.
+    let home_t = mk_tower("sp1", &f.root.display().to_string());
+    let home_json = serde_json::to_string(&home_t).unwrap();
+    fs::write(f.p.dir.join("taken-from"), "sp0").unwrap();
+    let http_ok = FakeHttp::new(&[
+        raw(201, &home_json),
+        raw(200, &home_json),
+        raw(204, ""),
+        raw(200, r#"{"moved":0}"#),
+    ]);
+    let ls_after = format!(
+        r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#,
+        f.folder
+    );
+    let ok_r = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+        ("herdr-app", "do") if args[1] == "tab.new" => {
+            ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
+        }
+        ("herdr-app", "do") if args[1] == "tab.move" || args[1] == "pane.split" => ok("{}"),
+        ("herdr-app", "ls") => ok(&ls_after),
+        _ => fail("unexpected"),
+    });
+    open_controller(
+        &f.ctx(&ok_r),
+        &http_ok.store(&f.home),
+        &f.p,
+        &home_t,
+        Some("sp0"),
+        &reused_t,
+    )
+    .unwrap();
+    assert!(!f.p.dir.join("taken-from").exists());
+
+    let do_calls = ok_r.ran("herdr-app", "do");
+    assert_eq!(
+        do_calls.iter().map(|c| c[2].as_str()).collect::<Vec<_>>(),
+        vec!["tab.new", "tab.move", "pane.split"]
+    );
+    let raw_p = &do_calls[0][3];
+    let want_argv = controller_argv(
+        &f.install,
+        &f.home,
+        "sp1",
+        &f.p,
+        true,
+        Some(&[("AIRPORT_TOKEN_FILE".into(), link.display().to_string())]),
+    );
+    assert!(raw_p.starts_with(r#"{"space":"sp1","name":"tower","folder":"#));
+    assert!(raw_p.ends_with(r#","focus":false}"#));
+    let parsed: serde_json::Value = serde_json::from_str(raw_p).unwrap();
+    assert_eq!(
+        (&parsed["folder"], &parsed["argv"]),
+        (
+            &serde_json::json!(f.root.display().to_string()),
+            &serde_json::json!(want_argv)
+        )
+    );
+
+    let patch_body = http_ok.body_of("PATCH", "/api/v1/towers/sp1").unwrap();
+    assert_eq!(
+        patch_body["controller"],
+        serde_json::json!({"terminal":"t-ctrl","tab":"tb-new","since":10_000,"launched":10_000})
+    );
+    let calls = http_ok.calls();
+    let seq: Vec<(&str, &str)> = calls
+        .iter()
+        .map(|(m, path, _)| (m.as_str(), path.as_str()))
+        .collect();
+    assert_eq!(
+        seq,
+        vec![
+            ("POST", "/api/v1/towers"),
+            ("PATCH", "/api/v1/towers/sp1"),
+            ("POST", "/api/v1/towers/sp1/controller/take-up"),
+            ("POST", "/api/v1/towers/sp1/scratchpad/take-up")
+        ]
+    );
+    assert_eq!(
+        http_ok
+            .body_of("POST", "/api/v1/towers/sp1/controller/take-up")
+            .unwrap()["from_tower_id"],
+        "sp0"
+    );
+    assert_eq!(
+        http_ok
+            .body_of("POST", "/api/v1/towers/sp1/scratchpad/take-up")
+            .unwrap()["from_tower_id"],
+        "sp0"
+    );
+
+    // Companion already present skips split; missing terminal reports exact tower_tab error.
+    let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
+    let ctrl = ControllerRecord {
+        terminal: "t-ctrl".into(),
+        tab: "tb-new".into(),
+        since: 10_000,
+        launched: 10_000,
+    };
+    ensure_tower_panes(
+        &noop,
+        &ctrl,
+        &mk_space(
+            "sp1",
+            &f.folder,
+            vec![("tb-new", "tower", vec!["t-ctrl", "t-shell"])],
+        ),
+    )
+    .unwrap();
+    let empty_sp = mk_space("sp1", &f.folder, vec![("tb-new", "tower", vec![])]);
+    assert_eq!(
+        tower_tab(&empty_sp, &ctrl).unwrap_err().message,
+        "tower tab tb-new does not list controller terminal t-ctrl"
+    );
+}
+
+#[test]
+fn find_controller_tab_matches_exact_name_and_role_option_and_propagates_unreadable_tab() {
+    let p = SpacePaths::new(Path::new("/c"), "sp1").unwrap();
+    let role = p.role.display().to_string();
+    let sp = mk_space(
+        "sp1",
+        "/repos/alpha",
+        vec![
+            ("tb1", "Tower", vec!["t1"]),
+            ("tb2", "tower", vec!["t2", "t3"]),
+        ],
+    );
+    let runner = RecordingRunner::new(move |_: &str, args: &[&str]| match args[1] {
+        "t2" => ok(&format!(
+            r#"{{"argv":["omp","--system-prompt-template={role}.bak"]}}"#
+        )),
+        "t3" => ok(&format!(
+            r#"{{"argv":["/bin/zsh"],"foreground":{{"argv":["omp","--system-prompt-template={role}"]}}}}"#
+        )),
+        _ => fail("unexpected"),
+    });
+    let (tab, term) = find_controller_tab(&runner, &p, &sp).unwrap().unwrap();
+    assert_eq!((tab.id.as_str(), term.as_str()), ("tb2", "t3"));
+
+    let bad = RecordingRunner::new(|_: &str, _: &[&str]| {
+        fail(r#"{"error":{"message":"no terminal t9"}}"#)
+    });
+    let unreadable = mk_space("sp1", "/repos/alpha", vec![("tb-bad", "tower", vec!["t9"])]);
+    assert_eq!(
+        find_controller_tab(&bad, &p, &unreadable)
+            .unwrap_err()
+            .message,
+        "hc get failed: no terminal t9"
     );
 }
