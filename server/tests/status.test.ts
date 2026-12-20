@@ -440,4 +440,50 @@ describe("read-only tower status endpoint", () => {
 		expect(statusView.status).toBe(200);
 		expect(statusView.body.controller_presence).toBe("live");
 	});
+
+	test("tower id with SQL LIKE metacharacters (t_1 vs tx1) matches only its own held tickets", async () => {
+		const home = mkHome("airport-status-like-");
+		const { url, humanToken } = await startServer(home);
+		await createTower(url, humanToken, "t_1", "/work/p_1");
+		await createTower(url, humanToken, "tx1", "/work/px1");
+		const ctrlUnder = await mintToken(url, humanToken, "controller", "t_1");
+		const ctrlX = await mintToken(url, humanToken, "controller", "tx1");
+		const pilotUnder = await mintToken(url, humanToken, "pilot", "t_1", "f1");
+		const pilotX = await mintToken(url, humanToken, "pilot", "tx1", "f1");
+
+		await putFlight(url, humanToken, "t_1", "f1", "p1");
+		await putFlight(url, humanToken, "tx1", "f1", "p1");
+
+		const tUnder = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
+			method: "POST",
+			body: JSON.stringify({ place_key: "/work/p_1", place_label: "P_1", title: "under ticket", body: "b" }),
+		});
+		await req(`${url}/api/v1/tickets/${tUnder.body.id}/updates`, ctrlUnder, {
+			method: "POST",
+			body: JSON.stringify({ state: "ready", text: "r" }),
+		});
+		await req(`${url}/api/v1/tickets/${tUnder.body.id}/updates`, pilotUnder, {
+			method: "POST",
+			body: JSON.stringify({ state: "claimed", text: "c", holder: "t_1/f1@p1" }),
+		});
+
+		const tX = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
+			method: "POST",
+			body: JSON.stringify({ place_key: "/work/px1", place_label: "PX1", title: "x ticket", body: "b" }),
+		});
+		await req(`${url}/api/v1/tickets/${tX.body.id}/updates`, ctrlX, {
+			method: "POST",
+			body: JSON.stringify({ state: "ready", text: "r" }),
+		});
+		await req(`${url}/api/v1/tickets/${tX.body.id}/updates`, pilotX, {
+			method: "POST",
+			body: JSON.stringify({ state: "claimed", text: "c", holder: "tx1/f1@p1" }),
+		});
+
+		const st = await req<TowerStatusResponse>(`${url}/api/v1/towers/t_1/status`, ctrlUnder);
+		expect(st.status).toBe(200);
+		expect(st.body.flights.length).toBe(1);
+		expect(st.body.flights[0]!.holds.map((t) => t.id)).toEqual([tUnder.body.id]);
+		expect(st.body.flights[0]!.holds.some((t) => t.id === tX.body.id)).toBe(false);
+	});
 });

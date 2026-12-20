@@ -937,7 +937,7 @@ pub(crate) fn read_tower_status_conn(
                      ORDER BY u.id DESC LIMIT 1) AS done_by
              FROM tickets t
              WHERE t.state != 'closed'
-               AND (t.place_key = ?1 OR t.holder LIKE (?2 || '/%'))
+              AND (t.place_key = ?1 OR substr(t.holder, 1, length(?2) + 1) = (?2 || '/'))
              ORDER BY t.id ASC",
         )
         .map_err(internal)?;
