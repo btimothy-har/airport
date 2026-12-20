@@ -766,3 +766,7 @@ pub fn run_status(
 #[cfg(test)]
 #[path = "status_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "status_gap_tests.rs"]
+mod gap_tests;

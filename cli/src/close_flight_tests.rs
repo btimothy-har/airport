@@ -2,32 +2,9 @@ use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, spawn_http, spawn_http_with_body};
+use crate::test_support::{FakeClock, ScriptedRunner, spawn_http, spawn_http_with_body};
 use std::fs;
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-type Handler = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
-struct ScriptedRunner(Mutex<Vec<Vec<String>>>, Handler);
-impl ScriptedRunner {
-    fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
-        Self(Mutex::new(Vec::new()), Box::new(f))
-    }
-}
-impl CommandRunner for ScriptedRunner {
-    fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
-        self.0.lock().unwrap().push(
-            std::iter::once(prog)
-                .chain(args.iter().copied())
-                .map(String::from)
-                .collect(),
-        );
-        if prog == "git" {
-            return crate::run::SystemRunner.run(prog, args, opts);
-        }
-        (self.1)(prog, args)
-    }
-}
 
 fn out(code: i32, stdout: &str) -> CommandOutput {
     CommandOutput {

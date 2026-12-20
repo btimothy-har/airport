@@ -436,3 +436,7 @@ pub fn run_sessions(
 #[cfg(test)]
 #[path = "sessions_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sessions_order_tests.rs"]
+mod order_tests;
