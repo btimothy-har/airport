@@ -1,6 +1,6 @@
 # Where files are kept
 
-What the install writes and where: Herdr's folder, the state folder with the airport's databases, the working copies, and omp's agent folder.
+What the install writes and where: Herdr's folder, the state folder, the working copies, and omp's agent folder.
 
 What the install writes is described here; the steps and the output are in [Install](install-and-upgrade.md#install).
 

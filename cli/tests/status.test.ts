@@ -129,10 +129,11 @@ describeCli("airport status", target => {
 		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
 
 		const sharedWt = path.join(path.dirname(f.repo), "wt-shared");
+		const sharedWtLink = path.join(path.dirname(f.repo), "wt-shared-link");
 		const heldWt = path.join(path.dirname(f.repo), "wt-held");
 		const idleWt = path.join(path.dirname(f.repo), "wt-idle");
 		for (const d of [sharedWt, heldWt, idleWt]) fs.mkdirSync(d, { recursive: true });
-
+		fs.symlinkSync(sharedWt, sharedWtLink);
 		const mk = async (id: string, status: string, launched = Date.now(), worktree?: string, omp?: string) => {
 			const term = f.world.shell(f.repo);
 			f.world.setState(term, "live", status);
@@ -146,7 +147,7 @@ describeCli("airport status", target => {
 
 		await mk("unplaced-1", "working", Date.now(), f.repo);
 		await mk("shared-1", "working", Date.now(), sharedWt);
-		await mk("shared-2", "working", Date.now(), sharedWt);
+		await mk("shared-2", "working", Date.now(), sharedWtLink);
 		await mk("unreg-1", "working", Date.now() - 200_000);
 		await mk("unreg-fresh", "working", Date.now());
 		await mk("blk-1", "blocked", Date.now(), path.join(path.dirname(f.repo), "wt-blk"));
