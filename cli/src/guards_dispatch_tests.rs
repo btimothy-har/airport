@@ -401,3 +401,55 @@ fn assign_outside_session_guard_refuses_non_controller_roles_before_args() {
         );
     }
 }
+
+#[test]
+fn flightplan_person_commands_refuse_flight_identity_without_agent_shell_and_run_nothing() {
+    struct RecordingRunner(std::sync::Mutex<Vec<(String, Vec<String>)>>);
+    impl CommandRunner for RecordingRunner {
+        fn run(&self, program: &str, args: &[&str], _options: RunOptions<'_>) -> CommandOutput {
+            self.0.lock().unwrap().push((
+                program.to_string(),
+                args.iter().map(|s| (*s).to_string()).collect(),
+            ));
+            CommandOutput {
+                code: 0,
+                stdout: r#"{"terminals":[{"id":"t1","space_id":"sp1"}]}"#.to_string(),
+                stderr: String::new(),
+            }
+        }
+    }
+
+    let clock = SystemClock;
+    for args in [
+        &["airport", "flightplan", "stop", "s", "why"][..],
+        &["airport", "flightplan", "resume", "s", "1"][..],
+    ] {
+        let http = crate::test_support::RecordingHttp::start();
+        let runner = RecordingRunner(std::sync::Mutex::new(Vec::new()));
+        // Flight identity set, no OMPCODE and no AIRPORT_ROLE.
+        let env = env_of(&[
+            ("AIRPORT_FLIGHT", "sp1/owl-1@t1"),
+            ("HC_TERMINAL_ID", "t1"),
+            ("AIRPORT_SERVER_URL", &http.url),
+            ("AIRPORT_SERVER_TOKEN", "host-token"),
+        ]);
+        let out = run_cli(&argv(args), &env, None, &runner, &clock);
+        let requests = http.finish();
+        let calls = runner.0.lock().unwrap().clone();
+        assert_eq!(out.code, 1, "args={args:?}");
+        assert!(out.stdout.is_empty(), "args={args:?}");
+        assert_eq!(
+            out.stderr,
+            vec!["flights do not change the tower"],
+            "args={args:?}"
+        );
+        assert!(
+            calls.is_empty(),
+            "unexpected runner calls for {args:?}: {calls:?}"
+        );
+        assert!(
+            requests.is_empty(),
+            "unexpected HTTP requests for {args:?}: {requests:?}"
+        );
+    }
+}

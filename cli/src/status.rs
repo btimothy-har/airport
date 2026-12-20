@@ -249,10 +249,10 @@ pub fn status_text(view: &StatusView) -> String {
         }
         let _ = write!(detail, ", terminal {}", f.terminal);
         if let Some(act) = non_empty(&fv.activity) {
-            let _ = write!(detail, " ({act})");
+            let _ = write!(detail, " ({})", scrub(act));
         }
         if let Some(wt) = non_empty(&fv.worktree).filter(|w| *w != f.copy.path) {
-            let _ = write!(detail, ", worktree {wt}");
+            let _ = write!(detail, ", worktree {}", scrub(wt));
         }
         if let Some(omp) = non_empty(&fv.omp) {
             let _ = write!(detail, ", omp session {omp}");
