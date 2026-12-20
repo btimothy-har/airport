@@ -4,7 +4,7 @@ use super::tower_store::TowerClient;
 use super::tower_tab::{
     CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
     check_folder_available, claim_before_open, ensure_controller, ensure_tower_panes,
-    find_controller_tab, open_controller, tower_tab,
+    find_controller_tab, open_controller, rollback_claim, tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
@@ -18,22 +18,89 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-struct TempDir(PathBuf);
-impl TempDir {
-    fn new(tag: &str) -> Self {
+type RecordedCall = (String, String, Option<String>);
+
+struct TabFixture {
+    root: PathBuf,
+    install: PathBuf,
+    home: PathBuf,
+    folder: String,
+    tok: PathBuf,
+    p: SpacePaths,
+    clock: FixedClock,
+}
+impl TabFixture {
+    fn new(tag: &str, now_ms: i64) -> Self {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
+        let raw_dir =
             std::env::temp_dir().join(format!("airport-tt-{tag}-{}-{ns}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        Self(fs::canonicalize(&dir).unwrap())
+        fs::create_dir_all(&raw_dir).unwrap();
+        let root = fs::canonicalize(&raw_dir).unwrap();
+        let install = root.join("install");
+        let tpl = install.join(CONTROLLER_TEMPLATE);
+        fs::create_dir_all(tpl.parent().unwrap()).unwrap();
+        fs::write(&tpl, "controller of {{label}}\n{{scope}}\n").unwrap();
+        let home = root.join("state");
+        let folder_p = root.join("alpha");
+        fs::create_dir_all(&folder_p).unwrap();
+        let tok = root.join("tok_1.tok");
+        fs::write(&tok, "secret").unwrap();
+        let p = SpacePaths::new(&home, "sp1").unwrap();
+        Self {
+            root,
+            install,
+            home,
+            folder: folder_p.display().to_string(),
+            tok,
+            p,
+            clock: FixedClock(Cell::new(now_ms)),
+        }
+    }
+    fn ctx<'a>(&'a self, runner: &'a dyn CommandRunner) -> TowerTabContext<'a> {
+        TowerTabContext {
+            install: &self.install,
+            home: &self.home,
+            user_home: &self.root,
+            runner,
+            clock: &self.clock,
+        }
+    }
+    fn mint_json(&self, id: &str) -> String {
+        format!(
+            r#"{{"token_id":"{id}","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
+            self.tok.display()
+        )
+    }
+    fn claim_json(&self, tower: &str, tok: &str) -> String {
+        format!(
+            r#"{{"place_key":"{}","tower_id":"{tower}","token_id":"{tok}","claimed_at":1000}}"#,
+            self.folder
+        )
+    }
+    fn claims_json(&self, tower: &str, tok: &str) -> String {
+        format!(r#"{{"claims":[{}]}}"#, self.claim_json(tower, tok))
+    }
+    fn conflict_json(&self, tower: &str) -> String {
+        format!(
+            r#"{{"error":"folder_claimed","message":"held","claim":{{"place_key":"{}","tower_id":"{tower}"}}}}"#,
+            self.folder
+        )
+    }
+    fn symlink_token(&self) -> PathBuf {
+        let link = self.p.dir.join("controller.token");
+        fs::create_dir_all(&self.p.dir).unwrap();
+        let _ = fs::remove_file(&link);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&self.tok, &link).unwrap();
+        link
     }
 }
-impl Drop for TempDir {
+impl Drop for TabFixture {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -48,8 +115,6 @@ impl Clock for FixedClock {
     }
 }
 
-type RecordedCall = (String, String, Option<String>);
-
 #[derive(Clone)]
 struct FakeHttp {
     calls: Arc<Mutex<Vec<RecordedCall>>>,
@@ -63,7 +128,7 @@ impl FakeHttp {
         }
     }
     fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        let zero = RetryPolicy {
+        let z = RetryPolicy {
             window: Duration::ZERO,
             initial_delay: Duration::ZERO,
             max_delay: Duration::ZERO,
@@ -74,7 +139,7 @@ impl FakeHttp {
             BaseUrl::Static("http://x".into()),
             None,
             home.into(),
-            zero,
+            z,
         )
     }
     fn calls(&self) -> Vec<RecordedCall> {
@@ -116,31 +181,10 @@ impl Transport for FakeHttp {
 }
 
 struct ScriptedRunner<F> {
-    calls: Mutex<Vec<Vec<String>>>,
     handler: F,
-}
-impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> ScriptedRunner<F> {
-    fn new(handler: F) -> Self {
-        Self {
-            calls: Mutex::new(Vec::new()),
-            handler,
-        }
-    }
-    fn ran(&self, prog: &str, sub: &str) -> Vec<Vec<String>> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|c| c[0] == prog && c.get(1).map(String::as_str) == Some(sub))
-            .cloned()
-            .collect()
-    }
 }
 impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for ScriptedRunner<F> {
     fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
-        let mut row = vec![prog.to_string()];
-        row.extend(args.iter().map(|s| (*s).to_string()));
-        self.calls.lock().unwrap().push(row);
         (self.handler)(prog, args)
     }
 }
@@ -150,13 +194,6 @@ fn raw(status: u16, body: &str) -> RawResponse {
         status,
         reason: String::new(),
         body: body.into(),
-    }
-}
-fn ok(s: &str) -> CommandOutput {
-    CommandOutput {
-        code: 0,
-        stdout: s.into(),
-        stderr: String::new(),
     }
 }
 fn fail(s: &str) -> CommandOutput {
@@ -185,6 +222,168 @@ fn mk_tower(id: &str, folder: &str) -> Tower {
     }
 }
 
+#[test]
+fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim() {
+    let f = TabFixture::new("claim", 10_000);
+    let base = mk_tower("sp1", &f.folder);
+    let t_json = serde_json::to_string(&base).unwrap();
+    let mint = f.mint_json("tok_1");
+
+    // 1. Race lost to sp-other: never releases sp-other's claim, revokes own minted token.
+    let http_race = FakeHttp::new(&[
+        raw(201, &t_json),
+        raw(201, &mint),
+        raw(409, &f.conflict_json("sp-other")),
+        raw(200, &f.claims_json("sp-other", "tok_o")),
+        raw(204, ""),
+    ]);
+    let err = claim_before_open(&http_race.store(&f.home), &f.p, &base).unwrap_err();
+    assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
+    assert!(
+        !http_race
+            .calls()
+            .iter()
+            .any(|(m, path, _)| m == "DELETE" && path.contains("/claim"))
+    );
+    assert!(http_race.has("DELETE", "/api/v1/tokens/tok_1"));
+    assert!(fs::symlink_metadata(f.p.dir.join("controller.token")).is_err());
+
+    // 2. Own-tower older-token conflict: CAS-releases old token and claims under new token.
+    let http_own = FakeHttp::new(&[
+        raw(201, &t_json),
+        raw(201, &mint),
+        raw(409, &f.conflict_json("sp1")),
+        raw(200, &f.claims_json("sp1", "tok_old")),
+        raw(204, ""),
+        raw(200, &f.claim_json("sp1", "tok_1")),
+    ]);
+    let ticket = claim_before_open(&http_own.store(&f.home), &f.p, &base).unwrap();
+    assert!(ticket.minted_here);
+    assert_eq!(ticket.token_id.as_deref(), Some("tok_1"));
+    assert!(http_own.has(
+        "DELETE",
+        "/api/v1/towers/sp1/claim?expected_token_id=tok_old"
+    ));
+}
+
+#[test]
+fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_reads_live_once() {
+    let f = TabFixture::new("rb-ctx", 10_000);
+    let base = mk_tower("sp1", &f.folder);
+    let t_json = serde_json::to_string(&base).unwrap();
+    let known = HashMap::new();
+
+    // 1. Lazy live reader runs 0 times when unclaimed and at most once across repeated foreign claims.
+    let live_reads = Cell::new(0usize);
+    let read_live = || {
+        live_reads.set(live_reads.get() + 1);
+        None
+    };
+    let cc = FolderClaimContext::new(&[], &known, &read_live);
+    let noop = ScriptedRunner {
+        handler: |_: &str, _: &[&str]| fail("unexpected"),
+    };
+    let http_free = FakeHttp::new(&[raw(200, r#"{"claims":[]}"#)]);
+    check_folder_available(
+        &f.ctx(&noop),
+        &http_free.store(&f.home),
+        &f.folder,
+        "sp1",
+        Some(&cc),
+        None,
+    )
+    .unwrap();
+    assert_eq!(live_reads.get(), 0);
+    for _ in 0..2 {
+        let http_held = FakeHttp::new(&[raw(200, &f.claims_json("sp-other", "tok_o"))]);
+        let err = check_folder_available(
+            &f.ctx(&noop),
+            &http_held.store(&f.home),
+            &f.folder,
+            "sp1",
+            Some(&cc),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
+    }
+    assert_eq!(live_reads.get(), 1);
+
+    // 2. Minted token rollback revokes token and removes controller.token link.
+    let link = f.symlink_token();
+    let minted_t = ClaimTicket {
+        token_file: link.clone(),
+        token_id: Some("tok_1".into()),
+        minted_here: true,
+    };
+    let http_rb1 = FakeHttp::new(&[raw(204, "")]);
+    rollback_claim(&http_rb1.store(&f.home), &f.p, "sp1", &minted_t, true);
+    assert!(http_rb1.has("DELETE", "/api/v1/tokens/tok_1"));
+    assert!(fs::symlink_metadata(&link).is_err());
+
+    // 3. Reused token rollback CAS-releases claim, keeps token link, and next claim_before_open re-claims.
+    f.symlink_token();
+    let reused_t = ClaimTicket {
+        token_file: link.clone(),
+        token_id: Some("tok_1".into()),
+        minted_here: false,
+    };
+    let http_rb2 = FakeHttp::new(&[raw(204, "")]);
+    rollback_claim(&http_rb2.store(&f.home), &f.p, "sp1", &reused_t, true);
+    assert!(http_rb2.has("DELETE", "/api/v1/towers/sp1/claim?expected_token_id=tok_1"));
+    assert!(
+        !http_rb2
+            .calls()
+            .iter()
+            .any(|(m, path, _)| m == "DELETE" && path.starts_with("/api/v1/tokens/"))
+    );
+    assert!(link.exists());
+    let http_re = FakeHttp::new(&[raw(201, &t_json), raw(200, &f.claim_json("sp1", "tok_1"))]);
+    assert!(
+        !claim_before_open(&http_re.store(&f.home), &f.p, &base)
+            .unwrap()
+            .minted_here
+    );
+}
+
+struct RecordingRunner<F> {
+    calls: Mutex<Vec<Vec<String>>>,
+    handler: F,
+}
+impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> RecordingRunner<F> {
+    fn new(handler: F) -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            handler,
+        }
+    }
+    fn ran(&self, prog: &str, sub: &str) -> Vec<Vec<String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c[0] == prog && c.get(1).map(String::as_str) == Some(sub))
+            .cloned()
+            .collect()
+    }
+}
+impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for RecordingRunner<F> {
+    fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
+        let mut row = vec![prog.to_string()];
+        row.extend(args.iter().map(|s| (*s).to_string()));
+        self.calls.lock().unwrap().push(row);
+        (self.handler)(prog, args)
+    }
+}
+
+fn ok(s: &str) -> CommandOutput {
+    CommandOutput {
+        code: 0,
+        stdout: s.into(),
+        stderr: String::new(),
+    }
+}
+
 fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)>) -> AppSpace {
     let tabs = tabs
         .into_iter()
@@ -208,217 +407,59 @@ fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)>) -> AppSp
     }
 }
 
-fn setup_install(root: &Path) -> PathBuf {
-    let install = root.join("install");
-    let tpl = install.join(CONTROLLER_TEMPLATE);
-    fs::create_dir_all(tpl.parent().unwrap()).unwrap();
-    fs::write(&tpl, "controller of {{label}}\n{{scope}}\n").unwrap();
-    install
-}
-
 #[test]
-fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim() {
-    let tmp = TempDir::new("claim");
-    let home = tmp.0.join("state");
-    let folder = tmp.0.join("alpha");
-    fs::create_dir_all(&folder).unwrap();
-    let folder_s = folder.display().to_string();
-    let tok = tmp.0.join("tok_new.tok");
-    fs::write(&tok, "secret").unwrap();
-    let mint = format!(
-        r#"{{"token_id":"tok_new","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
-        tok.display()
-    );
-    let base = mk_tower("sp1", &folder_s);
-    let t_json = serde_json::to_string(&base).unwrap();
-    let claim_ok = format!(
-        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_new","claimed_at":1000}}"#
-    );
-    let p = SpacePaths::new(&home, "sp1").unwrap();
+fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell() {
+    let f = TabFixture::new("open", 10_000);
+    let base = mk_tower("sp1", &f.folder);
+    let fail_r = RecordingRunner::new(|_: &str, _: &[&str]| fail("boom"));
 
-    // 1. Race lost to sp-other: never releases sp-other's claim, revokes own minted token.
-    let conflict_other = format!(
-        r#"{{"error":"folder_claimed","message":"held","claim":{{"place_key":"{folder_s}","tower_id":"sp-other"}}}}"#
-    );
-    let other_claim = format!(
-        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp-other","token_id":"tok_other","claimed_at":1000}}]}}"#
-    );
-    let http_race = FakeHttp::new(&[
-        raw(201, &t_json),
-        raw(201, &mint),
-        raw(409, &conflict_other),
-        raw(200, &other_claim),
-        raw(204, ""),
-    ]);
-    let err = claim_before_open(&http_race.store(&home), &p, &base).unwrap_err();
-    assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
-    assert!(
-        !http_race
-            .calls()
-            .iter()
-            .any(|(m, path, _)| m == "DELETE" && path.contains("/claim"))
-    );
-    assert!(http_race.has("DELETE", "/api/v1/tokens/tok_new"));
-    assert!(fs::symlink_metadata(p.dir.join("controller.token")).is_err());
-
-    // 2. Own-tower older-token conflict: CAS-releases old token and claims under new token.
-    let conflict_own = format!(
-        r#"{{"error":"folder_claimed","message":"held","claim":{{"place_key":"{folder_s}","tower_id":"sp1"}}}}"#
-    );
-    let own_old = format!(
-        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_old","claimed_at":1000}}]}}"#
-    );
-    let http_own = FakeHttp::new(&[
-        raw(201, &t_json),
-        raw(201, &mint),
-        raw(409, &conflict_own),
-        raw(200, &own_old),
-        raw(204, ""),
-        raw(200, &claim_ok),
-    ]);
-    let ticket = claim_before_open(&http_own.store(&home), &p, &base).unwrap();
-    assert!(ticket.minted_here);
-    assert_eq!(ticket.token_id.as_deref(), Some("tok_new"));
-    assert!(http_own.has(
-        "DELETE",
-        "/api/v1/towers/sp1/claim?expected_token_id=tok_old"
-    ));
-}
-
-#[test]
-fn open_controller_verifies_payload_writes_take_up_and_rollback_for_minted_and_reused_tokens() {
-    let tmp = TempDir::new("open");
-    let install = setup_install(&tmp.0);
-    let home = tmp.0.join("state");
-    let folder = tmp.0.join("alpha");
-    fs::create_dir_all(&folder).unwrap();
-    let folder_s = folder.display().to_string();
-    let tok = tmp.0.join("tok_1.tok");
-    fs::write(&tok, "secret").unwrap();
-    let base = mk_tower("sp1", &folder_s);
-    let t_json = serde_json::to_string(&base).unwrap();
-    let claim_ok = format!(
-        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":1000}}"#
-    );
-    let p = SpacePaths::new(&home, "sp1").unwrap();
-    let clock = FixedClock(Cell::new(10_000));
-    let known = HashMap::new();
-
-    // 1. Lazy live reader in FolderClaimContext runs at most once when a foreign claim is checked,
-    // and never when unclaimed.
-    let live_reads = Cell::new(0usize);
-    let read_live = || {
-        live_reads.set(live_reads.get() + 1);
-        None
-    };
-    let cc = FolderClaimContext::new(&[], &known, &read_live);
-    let noop = ScriptedRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
-    let ctx_noop = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &noop,
-        clock: &clock,
-    };
-    let http_free = FakeHttp::new(&[raw(200, r#"{"claims":[]}"#)]);
-    check_folder_available(
-        &ctx_noop,
-        &http_free.store(&home),
-        &folder_s,
-        "sp1",
-        Some(&cc),
-        None,
-    )
-    .unwrap();
-    assert_eq!(live_reads.get(), 0);
-
-    let held = format!(
-        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp-other","token_id":"tok_o","claimed_at":1000}}]}}"#
-    );
-    for _ in 0..2 {
-        let http_held = FakeHttp::new(&[raw(200, &held)]);
-        let err = check_folder_available(
-            &ctx_noop,
-            &http_held.store(&home),
-            &folder_s,
-            "sp1",
-            Some(&cc),
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
-    }
-    assert_eq!(live_reads.get(), 1);
-
-    // 2. Failed tab.new with minted token revokes token and removes controller.token link.
-    fs::create_dir_all(&p.dir).unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&tok, p.dir.join("controller.token")).unwrap();
-    let minted_ticket = ClaimTicket {
-        token_file: p.dir.join("controller.token"),
+    // 1. Failed tab.new with minted token revokes token and removes link; reused token CAS-releases and keeps link.
+    let link = f.symlink_token();
+    let minted_t = ClaimTicket {
+        token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: true,
     };
     let http_rb1 = FakeHttp::new(&[raw(204, "")]);
-    let fail_r = ScriptedRunner::new(|_: &str, _: &[&str]| fail("boom"));
-    let ctx_fail = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &fail_r,
-        clock: &clock,
-    };
     assert!(
         open_controller(
-            &ctx_fail,
-            &http_rb1.store(&home),
-            &p,
+            &f.ctx(&fail_r),
+            &http_rb1.store(&f.home),
+            &f.p,
             &base,
             None,
-            &minted_ticket
+            &minted_t
         )
         .is_err()
     );
     assert!(http_rb1.has("DELETE", "/api/v1/tokens/tok_1"));
-    assert!(fs::symlink_metadata(p.dir.join("controller.token")).is_err());
+    assert!(fs::symlink_metadata(&link).is_err());
 
-    // 3. Failed tab.new with reused token CAS-releases claim, keeps token link, and next claim_before_open re-claims.
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&tok, p.dir.join("controller.token")).unwrap();
-    let reused_ticket = ClaimTicket {
-        token_file: p.dir.join("controller.token"),
+    f.symlink_token();
+    let reused_t = ClaimTicket {
+        token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: false,
     };
     let http_rb2 = FakeHttp::new(&[raw(204, "")]);
     assert!(
         open_controller(
-            &ctx_fail,
-            &http_rb2.store(&home),
-            &p,
+            &f.ctx(&fail_r),
+            &http_rb2.store(&f.home),
+            &f.p,
             &base,
             None,
-            &reused_ticket
+            &reused_t
         )
         .is_err()
     );
     assert!(http_rb2.has("DELETE", "/api/v1/towers/sp1/claim?expected_token_id=tok_1"));
-    assert!(
-        !http_rb2
-            .calls()
-            .iter()
-            .any(|(m, path, _)| m == "DELETE" && path.starts_with("/api/v1/tokens/"))
-    );
-    assert!(p.dir.join("controller.token").exists());
-    let http_reclaim = FakeHttp::new(&[raw(201, &t_json), raw(200, &claim_ok)]);
-    let reclaimed = claim_before_open(&http_reclaim.store(&home), &p, &base).unwrap();
-    assert!(!reclaimed.minted_here);
+    assert!(link.exists());
 
-    // 4. Successful open: exact tab.new key order + payload (incl. --allow-home when folder == real(user_home)),
-    // PATCH writes controller record, both take-up POSTs follow PATCH, marker removed, companion shell split down.
-    let home_tower = mk_tower("sp1", &tmp.0.display().to_string());
-    let home_json = serde_json::to_string(&home_tower).unwrap();
-    fs::write(p.dir.join("taken-from"), "sp0").unwrap();
+    // 2. Successful open: exact tab.new key order + --allow-home, PATCH controller record, take-up POSTs after PATCH, companion split down.
+    let home_t = mk_tower("sp1", &f.root.display().to_string());
+    let home_json = serde_json::to_string(&home_t).unwrap();
+    fs::write(f.p.dir.join("taken-from"), "sp0").unwrap();
     let http_ok = FakeHttp::new(&[
         raw(201, &home_json),
         raw(200, &home_json),
@@ -426,9 +467,10 @@ fn open_controller_verifies_payload_writes_take_up_and_rollback_for_minted_and_r
         raw(200, r#"{"moved":0}"#),
     ]);
     let ls_after = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{folder_s}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#
+        r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#,
+        f.folder
     );
-    let ok_r = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+    let ok_r = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
         ("herdr-app", "do") if args[1] == "tab.new" => {
             ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
         }
@@ -436,49 +478,42 @@ fn open_controller_verifies_payload_writes_take_up_and_rollback_for_minted_and_r
         ("herdr-app", "ls") => ok(&ls_after),
         _ => fail("unexpected"),
     });
-    let ctx_ok = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &ok_r,
-        clock: &clock,
-    };
     open_controller(
-        &ctx_ok,
-        &http_ok.store(&home),
-        &p,
-        &home_tower,
+        &f.ctx(&ok_r),
+        &http_ok.store(&f.home),
+        &f.p,
+        &home_t,
         Some("sp0"),
-        &reused_ticket,
+        &reused_t,
     )
     .unwrap();
-    assert!(!p.dir.join("taken-from").exists());
+    assert!(!f.p.dir.join("taken-from").exists());
 
-    // Exact tab.new payload + TS key order + --allow-home.
     let do_calls = ok_r.ran("herdr-app", "do");
     assert_eq!(
         do_calls.iter().map(|c| c[2].as_str()).collect::<Vec<_>>(),
         vec!["tab.new", "tab.move", "pane.split"]
     );
-    let raw_payload = &do_calls[0][3];
-    let expected_argv = controller_argv(
-        &install,
-        &home,
+    let raw_p = &do_calls[0][3];
+    let want_argv = controller_argv(
+        &f.install,
+        &f.home,
         "sp1",
-        &p,
+        &f.p,
         true,
-        Some(&[(
-            "AIRPORT_TOKEN_FILE".into(),
-            reused_ticket.token_file.display().to_string(),
-        )]),
+        Some(&[("AIRPORT_TOKEN_FILE".into(), link.display().to_string())]),
     );
-    assert!(raw_payload.starts_with(r#"{"space":"sp1","name":"tower","folder":"#));
-    assert!(raw_payload.ends_with(r#","focus":false}"#));
-    let parsed: serde_json::Value = serde_json::from_str(raw_payload).unwrap();
-    assert_eq!(parsed["folder"], tmp.0.display().to_string());
-    assert_eq!(parsed["argv"], serde_json::json!(expected_argv));
+    assert!(raw_p.starts_with(r#"{"space":"sp1","name":"tower","folder":"#));
+    assert!(raw_p.ends_with(r#","focus":false}"#));
+    let parsed: serde_json::Value = serde_json::from_str(raw_p).unwrap();
+    assert_eq!(
+        (&parsed["folder"], &parsed["argv"]),
+        (
+            &serde_json::json!(f.root.display().to_string()),
+            &serde_json::json!(want_argv)
+        )
+    );
 
-    // Exact PATCH controller body + take-up POSTs after PATCH.
     let patch_body = http_ok.body_of("PATCH", "/api/v1/towers/sp1").unwrap();
     assert_eq!(
         patch_body["controller"],
@@ -495,7 +530,7 @@ fn open_controller_verifies_payload_writes_take_up_and_rollback_for_minted_and_r
             ("POST", "/api/v1/towers"),
             ("PATCH", "/api/v1/towers/sp1"),
             ("POST", "/api/v1/towers/sp1/controller/take-up"),
-            ("POST", "/api/v1/towers/sp1/scratchpad/take-up"),
+            ("POST", "/api/v1/towers/sp1/scratchpad/take-up")
         ]
     );
     assert_eq!(
@@ -512,19 +547,24 @@ fn open_controller_verifies_payload_writes_take_up_and_rollback_for_minted_and_r
     );
 
     // Companion already present skips split; missing terminal reports exact tower_tab error.
+    let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
     let ctrl = ControllerRecord {
         terminal: "t-ctrl".into(),
         tab: "tb-new".into(),
         since: 10_000,
         launched: 10_000,
     };
-    let two = mk_space(
-        "sp1",
-        &folder_s,
-        vec![("tb-new", "tower", vec!["t-ctrl", "t-shell"])],
-    );
-    ensure_tower_panes(&noop, &ctrl, &two).unwrap();
-    let empty_sp = mk_space("sp1", &folder_s, vec![("tb-new", "tower", vec![])]);
+    ensure_tower_panes(
+        &noop,
+        &ctrl,
+        &mk_space(
+            "sp1",
+            &f.folder,
+            vec![("tb-new", "tower", vec!["t-ctrl", "t-shell"])],
+        ),
+    )
+    .unwrap();
+    let empty_sp = mk_space("sp1", &f.folder, vec![("tb-new", "tower", vec![])]);
     assert_eq!(
         tower_tab(&empty_sp, &ctrl).unwrap_err().message,
         "tower tab tb-new does not list controller terminal t-ctrl"
@@ -543,7 +583,7 @@ fn find_controller_tab_matches_exact_name_and_role_option_and_propagates_unreada
             ("tb2", "tower", vec!["t2", "t3"]),
         ],
     );
-    let runner = ScriptedRunner::new(move |_: &str, args: &[&str]| match args[1] {
+    let runner = RecordingRunner::new(move |_: &str, args: &[&str]| match args[1] {
         "t2" => ok(&format!(
             r#"{{"argv":["omp","--system-prompt-template={role}.bak"]}}"#
         )),
@@ -555,7 +595,7 @@ fn find_controller_tab_matches_exact_name_and_role_option_and_propagates_unreada
     let (tab, term) = find_controller_tab(&runner, &p, &sp).unwrap().unwrap();
     assert_eq!((tab.id.as_str(), term.as_str()), ("tb2", "t3"));
 
-    let bad = ScriptedRunner::new(|_: &str, _: &[&str]| {
+    let bad = RecordingRunner::new(|_: &str, _: &[&str]| {
         fail(r#"{"error":{"message":"no terminal t9"}}"#)
     });
     let unreadable = mk_space("sp1", "/repos/alpha", vec![("tb-bad", "tower", vec!["t9"])]);
@@ -569,19 +609,8 @@ fn find_controller_tab_matches_exact_name_and_role_option_and_propagates_unreada
 
 #[test]
 fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_folder() {
-    let tmp = TempDir::new("ownshell");
-    let install = setup_install(&tmp.0);
-    let home = tmp.0.join("state");
-    let folder = tmp.0.join("alpha");
-    fs::create_dir_all(&folder).unwrap();
-    let folder_s = folder.display().to_string();
-    let tok = tmp.0.join("tok_1.tok");
-    fs::write(&tok, "secret").unwrap();
-    let mint = format!(
-        r#"{{"token_id":"tok_1","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
-        tok.display()
-    );
-    let mut t = mk_tower("sp1", &folder_s);
+    let f = TabFixture::new("ownshell", 20_000);
+    let mut t = mk_tower("sp1", &f.folder);
     t.controller = Some(ControllerRecord {
         terminal: "t1".into(),
         tab: "tb1".into(),
@@ -589,10 +618,8 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         launched: 1_000,
     });
     let t_json = serde_json::to_string(&t).unwrap();
-    let claim_ok = format!(
-        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":1000}}"#
-    );
-
+    let mint = f.mint_json("tok_1");
+    let claim_ok = f.claim_json("sp1", "tok_1");
     let cases: &[(&str, &str, i64, EnsureOutcome, bool)] = &[
         (
             "nested shell",
@@ -655,10 +682,10 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
     let empty_known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &empty_known, &no_live);
-    let sp = mk_space("sp1", &folder_s, vec![("tb1", "tower", vec!["t1", "t2"])]);
-    let p = SpacePaths::new(&home, "sp1").unwrap();
+    let sp = mk_space("sp1", &f.folder, vec![("tb1", "tower", vec!["t1", "t2"])]);
 
     for (label, hc_body, now_ms, exp_out, exp_send) in cases {
+        f.clock.0.set(*now_ms);
         let mut resps = vec![raw(200, &t_json)];
         if *exp_send {
             resps.extend([
@@ -672,22 +699,14 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         }
         let http = FakeHttp::new(&resps);
         let body = (*hc_body).to_string();
-        let runner = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+        let r = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
             ("hc", "get") => ok(&body),
             ("hc", "send") => ok("{}"),
             _ => fail("unexpected"),
         });
-        let clock = FixedClock(Cell::new(*now_ms));
-        let ctx = TowerTabContext {
-            install: &install,
-            home: &home,
-            user_home: &tmp.0,
-            runner: &runner,
-            clock: &clock,
-        };
         let out = ensure_controller(
-            &ctx,
-            &http.store(&home),
+            &f.ctx(&r),
+            &http.store(&f.home),
             &sp,
             true,
             &listed,
@@ -696,16 +715,15 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         )
         .unwrap();
         assert_eq!(out, *exp_out, "case: {label}");
-        let sends = runner.ran("hc", "send");
+        let sends = r.ran("hc", "send");
         assert_eq!(!sends.is_empty(), *exp_send, "send: {label}");
         if *exp_send {
-            // Ruling 2 & 7: verify exact shell_line(controller_argv(..)) and PATCH controller.launched.
-            let tok_link = p.dir.join("controller.token").display().to_string();
+            let tok_link = f.p.dir.join("controller.token").display().to_string();
             let want_line = shell_line(&controller_argv(
-                &install,
-                &home,
+                &f.install,
+                &f.home,
                 "sp1",
-                &p,
+                &f.p,
                 false,
                 Some(&[("AIRPORT_TOKEN_FILE".into(), tok_link)]),
             ));
@@ -717,26 +735,19 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         }
     }
 
-    // Ruling 3: own-shell relaunch refused when another live workspace holds the folder.
-    let held = format!(
-        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp-other","token_id":"tok_o","claimed_at":1000}}]}}"#
-    );
-    let http_held = FakeHttp::new(&[raw(200, &t_json), raw(200, &held)]);
-    let r_held = ScriptedRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
+    // Relaunch refused when another live workspace holds the folder.
+    f.clock.0.set(1_000 + CONTROLLER_STARTING_MS);
+    let http_held = FakeHttp::new(&[
+        raw(200, &t_json),
+        raw(200, &f.claims_json("sp-other", "tok_o")),
+    ]);
+    let r_held = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#),
         _ => fail("unexpected"),
     });
-    let clock = FixedClock(Cell::new(1_000 + CONTROLLER_STARTING_MS));
-    let ctx_held = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &r_held,
-        clock: &clock,
-    };
     let err = ensure_controller(
-        &ctx_held,
-        &http_held.store(&home),
+        &f.ctx(&r_held),
+        &http_held.store(&f.home),
         &sp,
         true,
         &listed,
@@ -748,13 +759,13 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         (err.kind, err.message),
         (
             FolderClaimErrorKind::FolderClaimed,
-            folder_held_message("sp-other", &folder_s)
+            folder_held_message("sp-other", &f.folder)
         )
     );
     assert!(r_held.ran("hc", "send").is_empty());
 
-    // Ruling 7: relaunch at user_home includes --allow-home in hc send line.
-    let mut home_t = mk_tower("sp1", &tmp.0.display().to_string());
+    // Relaunch at user_home includes --allow-home in hc send line.
+    let mut home_t = mk_tower("sp1", &f.root.display().to_string());
     home_t.controller = t.controller.clone();
     let home_json = serde_json::to_string(&home_t).unwrap();
     let http_home = FakeHttp::new(&[
@@ -765,21 +776,14 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         raw(201, &home_json),
         raw(200, &home_json),
     ]);
-    let r_home = ScriptedRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
+    let r_home = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#),
         ("hc", "send") => ok("{}"),
         _ => fail("unexpected"),
     });
-    let ctx_home = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &r_home,
-        clock: &clock,
-    };
     ensure_controller(
-        &ctx_home,
-        &http_home.store(&home),
+        &f.ctx(&r_home),
+        &http_home.store(&f.home),
         &sp,
         true,
         &listed,
@@ -792,19 +796,8 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
 
 #[test]
 fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_rules() {
-    let tmp = TempDir::new("ensure-all");
-    let install = setup_install(&tmp.0);
-    let home = tmp.0.join("state");
-    let folder = tmp.0.join("alpha");
-    fs::create_dir_all(&folder).unwrap();
-    let folder_s = folder.display().to_string();
-    let tok = tmp.0.join("tok_1.tok");
-    fs::write(&tok, "secret").unwrap();
-    let mint = format!(
-        r#"{{"token_id":"tok_1","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
-        tok.display()
-    );
-    let base = mk_tower("sp1", &folder_s);
+    let f = TabFixture::new("ensure-all", 5_000);
+    let base = mk_tower("sp1", &f.folder);
     let base_json = serde_json::to_string(&base).unwrap();
     let mut with_ctrl = base.clone();
     with_ctrl.controller = Some(ControllerRecord {
@@ -814,36 +807,27 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         launched: 1_000,
     });
     let t_json = serde_json::to_string(&with_ctrl).unwrap();
-    let claim_ok = format!(
-        r#"{{"place_key":"{folder_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":1000}}"#
-    );
+    let mint = f.mint_json("tok_1");
+    let claim_ok = f.claim_json("sp1", "tok_1");
     let listed = HashSet::from(["sp1".to_string()]);
     let empty_known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &empty_known, &no_live);
-    let clock = FixedClock(Cell::new(5_000));
-    let p = SpacePaths::new(&home, "sp1").unwrap();
-    let role = p.role.display().to_string();
-    let plain_sp = mk_space("sp1", &folder_s, vec![("tb0", "1", vec!["t0"])]);
+    let role = f.p.role.display().to_string();
+    let plain_sp = mk_space("sp1", &f.folder, vec![("tb0", "1", vec!["t0"])]);
     let ls_after = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{folder_s}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#
+        r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#,
+        f.folder
     );
     let not_git = "fatal: not a git repository (or any of the parent directories): .git\n";
 
-    // Ruling 6: restore=false keeps closed tab closed (no HTTP after GET, no herdr) and leaves live tab at index 1 untouched.
-    let noop = ScriptedRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
-    let ctx_noop = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &noop,
-        clock: &clock,
-    };
+    // restore=false keeps closed tab closed (no HTTP after GET, no herdr) and leaves live tab at index 1 untouched.
+    let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
     let http_closed = FakeHttp::new(&[raw(200, &t_json)]);
     assert_eq!(
         ensure_controller(
-            &ctx_noop,
-            &http_closed.store(&home),
+            &f.ctx(&noop),
+            &http_closed.store(&f.home),
             &plain_sp,
             false,
             &listed,
@@ -856,14 +840,14 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     assert_eq!(http_closed.calls().len(), 1);
     let sp_idx1 = mk_space(
         "sp1",
-        &folder_s,
+        &f.folder,
         vec![("tb0", "1", vec!["t0"]), ("tb-cur", "tower", vec!["t1"])],
     );
     let http_live = FakeHttp::new(&[raw(200, &t_json)]);
     assert_eq!(
         ensure_controller(
-            &ctx_noop,
-            &http_live.store(&home),
+            &f.ctx(&noop),
+            &http_live.store(&f.home),
             &sp_idx1,
             false,
             &listed,
@@ -875,40 +859,27 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     );
     assert!(noop.calls.lock().unwrap().is_empty());
 
-    // Ruling 5: claim race lost between check and claim leaves no tab.new, no PATCH, no moved sessions, no token link.
-    let old_p = SpacePaths::new(&home, "sp0").unwrap();
+    // Claim race lost between check and claim leaves no tab.new, no PATCH, no moved sessions, no token link.
+    let old_p = SpacePaths::new(&f.home, "sp0").unwrap();
     fs::create_dir_all(&old_p.omp_sessions).unwrap();
     fs::write(old_p.omp_sessions.join("s.jsonl"), "{}\n").unwrap();
-    let conflict_other = format!(
-        r#"{{"error":"folder_claimed","message":"held","claim":{{"place_key":"{folder_s}","tower_id":"sp-other"}}}}"#
-    );
-    let other_claim = format!(
-        r#"{{"claims":[{{"place_key":"{folder_s}","tower_id":"sp-other","token_id":"tok_o","claimed_at":1000}}]}}"#
-    );
     let http_race = FakeHttp::new(&[
         raw(404, "m"),
         raw(200, r#"{"claims":[]}"#),
         raw(201, &base_json),
         raw(201, &mint),
-        raw(409, &conflict_other),
-        raw(200, &other_claim),
+        raw(409, &f.conflict_json("sp-other")),
+        raw(200, &f.claims_json("sp-other", "tok_o")),
         raw(204, ""),
     ]);
-    let r_git = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+    let r_git = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
         ("git", "rev-parse") => fail(not_git),
         _ => fail("unexpected"),
     });
-    let ctx_git = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &r_git,
-        clock: &clock,
-    };
     assert_eq!(
         ensure_controller(
-            &ctx_git,
-            &http_race.store(&home),
+            &f.ctx(&r_git),
+            &http_race.store(&f.home),
             &plain_sp,
             true,
             &listed,
@@ -922,12 +893,12 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     assert!(r_git.ran("herdr-app", "do").is_empty());
     assert!(!http_race.has("PATCH", "/api/v1/towers/sp1"));
     assert!(old_p.omp_sessions.join("s.jsonl").exists());
-    assert!(fs::symlink_metadata(p.dir.join("controller.token")).is_err());
+    assert!(fs::symlink_metadata(f.p.dir.join("controller.token")).is_err());
 
-    // Ruling 1 & 8: tower with no controller, non-empty sessions, and taken-from=sp0 resumes without GET /api/v1/towers, returns Created, posts take-up after PATCH.
-    fs::create_dir_all(&p.omp_sessions).unwrap();
-    fs::write(p.omp_sessions.join("s.jsonl"), "{}\n").unwrap();
-    fs::write(p.dir.join("taken-from"), "sp0").unwrap();
+    // Tower with no controller, non-empty sessions, and taken-from=sp0 resumes without GET /api/v1/towers, returns Created, posts take-up after PATCH.
+    fs::create_dir_all(&f.p.omp_sessions).unwrap();
+    fs::write(f.p.omp_sessions.join("s.jsonl"), "{}\n").unwrap();
+    fs::write(f.p.dir.join("taken-from"), "sp0").unwrap();
     let http_resume = FakeHttp::new(&[
         raw(200, &base_json),
         raw(200, r#"{"claims":[]}"#),
@@ -939,7 +910,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         raw(204, ""),
         raw(200, r#"{"moved":1}"#),
     ]);
-    let r_open = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+    let r_open = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
         ("herdr-app", "do") if args[1] == "tab.new" => {
             ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
         }
@@ -947,17 +918,10 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         ("herdr-app", "ls") => ok(&ls_after),
         _ => fail("unexpected"),
     });
-    let ctx_open = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &r_open,
-        clock: &clock,
-    };
     assert_eq!(
         ensure_controller(
-            &ctx_open,
-            &http_resume.store(&home),
+            &f.ctx(&r_open),
+            &http_resume.store(&f.home),
             &plain_sp,
             true,
             &listed,
@@ -969,7 +933,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     );
     assert!(!http_resume.has("GET", "/api/v1/towers"));
     assert!(http_resume.has("POST", "/api/v1/towers/sp1/controller/take-up"));
-    assert!(old_p.omp_sessions.join("s.jsonl").exists()); // took no other tower
+    assert!(old_p.omp_sessions.join("s.jsonl").exists());
     assert_eq!(
         r_open
             .ran("herdr-app", "do")
@@ -979,38 +943,31 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         vec!["tab.new", "tab.move", "pane.split"]
     );
 
-    // Ruling 2 & 3: adoption writes exact controller record, and refuses on 409 folder_claimed with no PATCH.
-    let ad_folder = folder_s.clone();
-    let r_ad = ScriptedRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+    // Adoption writes exact controller record, and refuses on 409 folder_claimed with no PATCH.
+    let ad_folder = f.folder.clone();
+    let r_ad = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(&format!(
             r#"{{"cwd":"{ad_folder}","argv":["omp","--system-prompt-template={role}"]}}"#
         )),
         ("git", "rev-parse") => fail(not_git),
         _ => fail("unexpected"),
     });
-    let ctx_ad = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &r_ad,
-        clock: &clock,
-    };
     let sp_ad = mk_space(
         "sp1",
-        &folder_s,
+        &f.folder,
         vec![("tb0", "1", vec!["t0"]), ("tb-ad", "tower", vec!["t-ad"])],
     );
     let http_ad_fail = FakeHttp::new(&[
         raw(404, "m"),
         raw(200, r#"{"claims":[]}"#),
         raw(201, &base_json),
-        raw(409, &conflict_other),
-        raw(200, &other_claim),
+        raw(409, &f.conflict_json("sp-other")),
+        raw(200, &f.claims_json("sp-other", "tok_o")),
     ]);
     assert_eq!(
         ensure_controller(
-            &ctx_ad,
-            &http_ad_fail.store(&home),
+            &f.ctx(&r_ad),
+            &http_ad_fail.store(&f.home),
             &sp_ad,
             false,
             &listed,
@@ -1033,8 +990,8 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     ]);
     assert_eq!(
         ensure_controller(
-            &ctx_ad,
-            &http_ad_ok.store(&home),
+            &f.ctx(&r_ad),
+            &http_ad_ok.store(&f.home),
             &sp_ad,
             false,
             &listed,
@@ -1049,20 +1006,13 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         serde_json::json!({"terminal":"t-ad","tab":"tb-ad","since":5_000,"launched":5_000})
     );
 
-    // Ruling 1 & 2: stale-tab sync writes tab="tb-cur"; marker retry keeps marker on 500, removes on 409/403.
-    let marker = p.dir.join("taken-from");
-    let r_sync = ScriptedRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
+    // Stale-tab sync writes tab="tb-cur"; marker retry keeps marker on 500, removes on 409.
+    let marker = f.p.dir.join("taken-from");
+    let r_sync = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("herdr-app", "do") if args[1] == "tab.move" => ok("{}"),
         ("hc", "get") => ok(r#"{"status":"idle","pid":100,"foreground":{"name":"omp","pid":101}}"#),
         _ => fail("unexpected"),
     });
-    let ctx_sync = TowerTabContext {
-        install: &install,
-        home: &home,
-        user_home: &tmp.0,
-        runner: &r_sync,
-        clock: &clock,
-    };
     fs::write(&marker, "sp0").unwrap();
     let http_500 = FakeHttp::new(&[
         raw(200, &t_json),
@@ -1070,8 +1020,8 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     ]);
     assert!(
         ensure_controller(
-            &ctx_sync,
-            &http_500.store(&home),
+            &f.ctx(&r_sync),
+            &http_500.store(&f.home),
             &sp_idx1,
             true,
             &listed,
@@ -1088,8 +1038,8 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     ]);
     assert_eq!(
         ensure_controller(
-            &ctx_sync,
-            &http_409.store(&home),
+            &f.ctx(&r_sync),
+            &http_409.store(&f.home),
             &sp_idx1,
             true,
             &listed,
@@ -1112,8 +1062,8 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     ]);
     assert_eq!(
         ensure_controller(
-            &ctx_sync,
-            &http_sync.store(&home),
+            &f.ctx(&r_sync),
+            &http_sync.store(&f.home),
             &sp_idx1,
             true,
             &listed,

@@ -1,5 +1,6 @@
-//! Tower tab opening, folder-claim orchestration, companion shell pane, and controller-tab
-//! discovery, matching `program/tower/tower-tab.ts`.
+//! Tower tab folder-claim orchestration (`claim_before_open`, `rollback_claim`,
+//! `check_folder_available`, and lazy once-only `FolderClaimContext`),
+//! matching `program/tower/tower-tab.ts`.
 
 use crate::copies::real;
 use crate::flight_state::tower_label;
@@ -170,6 +171,52 @@ struct SpacesResponse {
     spaces: Vec<AppSpace>,
 }
 
+pub fn check_folder_available<T: Transport + Clone, C: Clock + Clone>(
+    ctx: &TowerTabContext<'_>,
+    store: &TowerClient<T, C>,
+    place_key: &str,
+    space_id: &str,
+    claim_ctx: Option<&FolderClaimContext<'_>>,
+    earlier: Option<&str>,
+) -> Result<(), FolderClaimError> {
+    if let Some(cc) = claim_ctx {
+        return ensure_folder_available(
+            store.admin_client(),
+            place_key,
+            Some(space_id),
+            cc.spaces,
+            cc.known,
+            || cc.live(),
+            earlier,
+            ctx.clock.epoch_ms(),
+        );
+    }
+    let spaces: SpacesResponse = app_json(ctx.runner, &["ls"]).map_err(AirportError::from)?;
+    let known: HashMap<String, KnownTowerEntry> = store
+        .list_towers()?
+        .into_iter()
+        .map(|t| {
+            (
+                t.id.clone(),
+                KnownTowerEntry {
+                    tower: Some(t),
+                    error: None,
+                },
+            )
+        })
+        .collect();
+    ensure_folder_available(
+        store.admin_client(),
+        place_key,
+        Some(space_id),
+        &spaces.spaces,
+        &known,
+        || read_live_terminals(ctx.runner),
+        earlier,
+        ctx.clock.epoch_ms(),
+    )
+}
+
 pub fn fresh_space(runner: &dyn CommandRunner, id: &str) -> Result<AppSpace, AirportError> {
     let resp: SpacesResponse = app_json(runner, &["ls"])?;
     resp.spaces
@@ -328,52 +375,6 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
     let space = fresh_space(ctx.runner, &base.id)?;
     ensure_tower_panes(ctx.runner, &controller, &space)?;
     Ok(())
-}
-
-pub fn check_folder_available<T: Transport + Clone, C: Clock + Clone>(
-    ctx: &TowerTabContext<'_>,
-    store: &TowerClient<T, C>,
-    place_key: &str,
-    space_id: &str,
-    claim_ctx: Option<&FolderClaimContext<'_>>,
-    earlier: Option<&str>,
-) -> Result<(), FolderClaimError> {
-    if let Some(cc) = claim_ctx {
-        return ensure_folder_available(
-            store.admin_client(),
-            place_key,
-            Some(space_id),
-            cc.spaces,
-            cc.known,
-            || cc.live(),
-            earlier,
-            ctx.clock.epoch_ms(),
-        );
-    }
-    let spaces: SpacesResponse = app_json(ctx.runner, &["ls"]).map_err(AirportError::from)?;
-    let known: HashMap<String, KnownTowerEntry> = store
-        .list_towers()?
-        .into_iter()
-        .map(|t| {
-            (
-                t.id.clone(),
-                KnownTowerEntry {
-                    tower: Some(t),
-                    error: None,
-                },
-            )
-        })
-        .collect();
-    ensure_folder_available(
-        store.admin_client(),
-        place_key,
-        Some(space_id),
-        &spaces.spaces,
-        &known,
-        || read_live_terminals(ctx.runner),
-        earlier,
-        ctx.clock.epoch_ms(),
-    )
 }
 
 fn present_status<'de, D: serde::Deserializer<'de>>(
