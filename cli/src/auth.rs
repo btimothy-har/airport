@@ -1,9 +1,9 @@
 //! Server-mode authentication and token-file lookup.
 
 use crate::http::{
-    ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, SERVER_HOME_ENV, SERVER_URL_ENV,
-    SERVER_URL_FILE_ENV, ServerConfig, TOKEN_FILE_ENV, trimmed_env,
+    ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, ServerConfig, TOKEN_FILE_ENV, trimmed_env,
 };
+use crate::server_agent::resolve_path;
 use crate::{AirportError, Env};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -13,6 +13,14 @@ pub(crate) fn is_flight_env(env: &dyn Env) -> bool {
     env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty())
 }
 
+/// True when any airport session marker is present in `env`.
+pub(crate) fn is_session_env(env: &dyn Env) -> bool {
+    is_flight_env(env)
+        || ["AIRPORT_ROLE", "AIRPORT_SPACE", "OMPCODE"]
+            .iter()
+            .any(|k| trimmed_env(env, k).is_some())
+}
+
 pub(crate) fn is_local_space_id(space: &str) -> bool {
     (1..=80).contains(&space.len())
         && space
@@ -20,20 +28,51 @@ pub(crate) fn is_local_space_id(space: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Resolves the canonical `human-token` path through the shared protocol resolver.
+pub fn resolve_human_token(
+    env: &dyn Env,
+    user_home: Option<&Path>,
+    cwd: Option<&Path>,
+    server_home: Option<&Path>,
+) -> Result<airport_protocol::token_path::HumanTokenResolution, AirportError> {
+    let admin = env.get(ADMIN_TOKEN_FILE_ENV);
+    let xdg = env.get("XDG_CONFIG_HOME");
+    let home = user_home_with_override(env, user_home).ok();
+    let resolved_cwd = cwd
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    let res = airport_protocol::token_path::resolve_human_token_path(
+        admin.as_deref(),
+        xdg.as_deref(),
+        home.as_deref(),
+        resolved_cwd.as_deref(),
+        server_home,
+    )
+    .map_err(AirportError::new)?;
+    let path = match resolved_cwd.as_deref() {
+        Some(base) => resolve_path(base, &res.path),
+        None => res.path,
+    };
+    Ok(airport_protocol::token_path::HumanTokenResolution {
+        path,
+        is_explicit_override: res.is_explicit_override,
+    })
+}
+
+/// Resolves the one canonical path for the person's bootstrap token file:
+/// `AIRPORT_ADMIN_TOKEN_FILE`, else `$XDG_CONFIG_HOME/airport/human-token`, else
+/// `<user_home>/.config/airport/human-token`.
+pub fn default_human_token_path(
+    env: &dyn Env,
+    user_home: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Result<PathBuf, AirportError> {
+    Ok(resolve_human_token(env, user_home, cwd, None)?.path)
+}
+
 impl ServerConfig {
     pub fn require_from_env(env: &dyn Env) -> Result<Self, AirportError> {
-        let cfg =
-            Self::from_env(env).ok_or_else(|| AirportError::new("server URL is not configured"))?;
-        if cfg.url_file.is_none()
-            && cfg.admin_token_file.is_none()
-            && trimmed_env(env, SERVER_HOME_ENV).is_none()
-            && !is_flight_env(env)
-        {
-            return Err(AirportError::new(format!(
-                "{SERVER_URL_ENV} requires {SERVER_URL_FILE_ENV} or {SERVER_HOME_ENV} so the host token can be found"
-            )));
-        }
-        Ok(cfg)
+        Self::from_env(env).ok_or_else(|| AirportError::new("server URL is not configured"))
     }
 
     pub fn base_url(&self) -> BaseUrl {
@@ -47,72 +86,58 @@ impl ServerConfig {
         HttpClient::new(self.base_url(), Some(token_file))
     }
 
+    fn session_token_client(&self, env: &dyn Env) -> Result<Option<HttpClient>, AirportError> {
+        if let Some(tok) = &self.token_file {
+            return Ok(Some(self.client(tok.clone())));
+        }
+        if is_flight_env(env) {
+            return Err(AirportError::new(format!(
+                "{TOKEN_FILE_ENV} is required for flight commands in server mode"
+            )));
+        }
+        if is_session_env(env) {
+            return Err(AirportError::new(format!(
+                "{TOKEN_FILE_ENV} is required inside an airport session"
+            )));
+        }
+        Ok(None)
+    }
+
     pub fn resolve_host_token_file(&self, env: &dyn Env) -> Option<PathBuf> {
-        let check = |p: PathBuf| p.exists().then_some(p);
         if let Some(f) = &self.admin_token_file {
             return Some(f.clone());
         }
-        if let Some(p) = self.url_file.as_deref().and_then(Path::parent)
-            && let Some(f) = check(p.join("human-token"))
-        {
-            return Some(f);
-        }
-        trimmed_env(env, SERVER_HOME_ENV).and_then(|h| check(Path::new(&h).join("human-token")))
+        default_human_token_path(env, None, None)
+            .ok()
+            .filter(|p| p.exists())
     }
 
-    pub fn admin_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
+    /// Resolves the person's host token regardless of `AIRPORT_TOKEN_FILE`.
+    /// Sole intentional session caller: `flightplan resume|stop` (`run_flightplan_person`).
+    pub fn person_token_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
         let file = self.resolve_host_token_file(env).ok_or_else(|| {
+            let resolved = default_human_token_path(env, None, None)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "~/.config/airport/human-token".to_string());
             AirportError::new(format!(
-                "{ADMIN_TOKEN_FILE_ENV} or human-token under the server home is required for host operations"
+                "{ADMIN_TOKEN_FILE_ENV} or {resolved} is required for host operations"
             ))
         })?;
         Ok(self.client(file))
     }
 
-    pub fn caller_client(&self, env: &dyn Env, space: &str) -> Result<HttpClient, AirportError> {
-        if is_flight_env(env) {
-            let tok = self.token_file.clone().ok_or_else(|| {
-                AirportError::new(format!(
-                    "{TOKEN_FILE_ENV} is required for flight commands in server mode"
-                ))
-            })?;
-            return Ok(self.client(tok));
+    pub fn admin_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
+        if let Some(client) = self.session_token_client(env)? {
+            return Ok(client);
         }
-        if let Some(tok) = &self.token_file
-            && env.get("AIRPORT_SPACE").as_deref() == Some(space)
-        {
-            return Ok(self.client(tok.clone()));
-        }
-        if let Some(file) = self.resolve_host_token_file(env) {
-            return Ok(self.client(file));
-        }
-        self.token_file
-            .clone()
-            .map(|t| self.client(t))
-            .ok_or_else(|| {
-                AirportError::new(format!(
-                    "{TOKEN_FILE_ENV} or {ADMIN_TOKEN_FILE_ENV} is required in server mode"
-                ))
-            })
+        self.person_token_client(env)
     }
 
-    /// Selects the client for listing towers: host token first; otherwise `caller_client` for a
-    /// space, or the configured token / `admin_client` without one.
-    pub(crate) fn tower_list_client(
-        &self,
-        env: &dyn Env,
-        space: Option<&str>,
-    ) -> Result<HttpClient, AirportError> {
-        if let Some(file) = self.resolve_host_token_file(env) {
-            return Ok(self.client(file));
+    pub fn caller_client(&self, env: &dyn Env, _space: &str) -> Result<HttpClient, AirportError> {
+        if let Some(client) = self.session_token_client(env)? {
+            return Ok(client);
         }
-        match space {
-            Some(space) => self.caller_client(env, space),
-            None => match &self.token_file {
-                Some(tok) => Ok(self.client(tok.clone())),
-                None => self.admin_client(env),
-            },
-        }
+        self.person_token_client(env)
     }
 
     pub fn controller_client(
@@ -120,11 +145,8 @@ impl ServerConfig {
         env: &dyn Env,
         space: &str,
     ) -> Result<HttpClient, AirportError> {
-        if let Some(tok) = &self.token_file
-            && !is_flight_env(env)
-            && env.get("AIRPORT_SPACE").as_deref() == Some(space)
-        {
-            return Ok(self.client(tok.clone()));
+        if let Some(client) = self.session_token_client(env)? {
+            return Ok(client);
         }
         if !is_local_space_id(space) {
             return Err(AirportError::new(format!(
@@ -239,6 +261,7 @@ pub(crate) fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::{SERVER_URL_ENV, SERVER_URL_FILE_ENV};
     use crate::test_env::env_of;
     fn pick(pairs: &[(&str, &str)], role: &str) -> PathBuf {
         let e = env_of(pairs);
@@ -246,6 +269,7 @@ mod tests {
         let client = match role {
             "admin" => c.admin_client(&e),
             "caller" => c.caller_client(&e, "sp1"),
+            "person" => c.person_token_client(&e),
             _ => c.controller_client(&e, "sp1"),
         };
         client.unwrap().token_file().unwrap().to_path_buf()
@@ -258,18 +282,23 @@ mod tests {
                 .message
         };
         assert_eq!(req_err(&[]), "server URL is not configured");
-        assert!(req_err(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]).contains(SERVER_URL_FILE_ENV));
+        assert!(
+            ServerConfig::require_from_env(&env_of(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]))
+                .is_ok()
+        );
         // Untrimmed whitespace counts as flight set.
         assert!(is_flight_env(&env_of(&[("AIRPORT_FLIGHT", " ")])));
         assert!(!is_flight_env(&env_of(&[("AIRPORT_FLIGHT", "")])));
 
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let [uf, hu, fl, ct, mi] =
+        fs::create_dir_all(dir.join("xdg/airport")).unwrap();
+        let [uf, old_hu, fl, ct, mi] =
             ["server-url", "human-token", "f", "c", "m"].map(|n| dir.join(n));
+        let hu = dir.join("xdg/airport/human-token");
         for (p, v) in [
             (&hu, "human"),
+            (&old_hu, "stale-server-home-human"),
             (&fl, "flight"),
             (&ct, "ctrl"),
             (&mi, "minted"),
@@ -307,37 +336,111 @@ mod tests {
         fn s(p: &Path) -> &str {
             p.to_str().unwrap()
         }
-        let (u, h) = (s(&uf), dir.join("home"));
+        let (u, h, xdg) = (s(&uf), dir.join("home"), dir.join("xdg"));
         let adm = [
             (SERVER_URL_ENV, "http://127.0.0.1:9"),
             (ADMIN_TOKEN_FILE_ENV, s(&hu)),
         ];
         assert_eq!(pick(&adm, "admin"), hu);
-        let base = [(SERVER_URL_FILE_ENV, u), ("AIRPORT_HOME", s(&h))];
+        // Plain terminal resolves XDG_CONFIG_HOME/airport/human-token and never reads <server-home>/human-token.
+        let base = [
+            (SERVER_URL_FILE_ENV, u),
+            ("AIRPORT_HOME", s(&h)),
+            ("XDG_CONFIG_HOME", s(&xdg)),
+        ];
         assert_eq!(
             (pick(&base, "admin"), pick(&base, "caller")),
             (hu.clone(), hu.clone())
         );
+        let empty_xdg = dir.join("empty-xdg");
+        let no_xdg_file = [
+            (SERVER_URL_FILE_ENV, u),
+            ("AIRPORT_HOME", s(&h)),
+            ("XDG_CONFIG_HOME", s(&empty_xdg)),
+        ];
+        let cfg_missing = ServerConfig::require_from_env(&env_of(&no_xdg_file)).unwrap();
+        assert!(
+            cfg_missing
+                .resolve_host_token_file(&env_of(&no_xdg_file))
+                .is_none()
+        );
+        assert!(cfg_missing.admin_client(&env_of(&no_xdg_file)).is_err());
+        let person_err = cfg_missing
+            .person_token_client(&env_of(&no_xdg_file))
+            .err()
+            .unwrap();
+        let expected_path = empty_xdg.join("airport/human-token").display().to_string();
+        assert!(
+            person_err.message.contains(&expected_path),
+            "expected resolved path {expected_path} in {:?}",
+            person_err.message
+        );
+        assert!(
+            !person_err.message.contains("~/.config/airport/human-token"),
+            "unexpected hardcoded path in {:?}",
+            person_err.message
+        );
+
+        // Session with AIRPORT_TOKEN_FILE set uses only that token across caller/controller/admin,
+        // even when AIRPORT_SPACE is unset or mismatched and ADMIN_TOKEN_FILE / XDG_CONFIG_HOME exist.
         let flt = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_FLIGHT", "owl-1"),
             ("AIRPORT_SPACE", "sp1"),
             (TOKEN_FILE_ENV, s(&fl)),
+            (ADMIN_TOKEN_FILE_ENV, s(&hu)),
+            ("XDG_CONFIG_HOME", s(&xdg)),
             ("AIRPORT_HOME", s(&h)),
         ];
         assert_eq!(pick(&flt, "caller"), fl);
+        assert_eq!(pick(&flt, "ctrl"), fl);
+        assert_eq!(pick(&flt, "admin"), fl);
+        assert_eq!(pick(&flt, "person"), hu);
+
+        // Flight without AIRPORT_TOKEN_FILE fails closed and never falls back to human-token.
+        let flt_no_tok = [
+            (SERVER_URL_FILE_ENV, u),
+            ("AIRPORT_FLIGHT", "owl-1"),
+            (ADMIN_TOKEN_FILE_ENV, s(&hu)),
+            ("XDG_CONFIG_HOME", s(&xdg)),
+        ];
+        let cfg_flt = ServerConfig::require_from_env(&env_of(&flt_no_tok)).unwrap();
+        for res in [
+            cfg_flt.caller_client(&env_of(&flt_no_tok), "sp1"),
+            cfg_flt.controller_client(&env_of(&flt_no_tok), "sp1"),
+            cfg_flt.admin_client(&env_of(&flt_no_tok)),
+        ] {
+            assert_eq!(
+                res.err().unwrap().message,
+                "AIRPORT_TOKEN_FILE is required for flight commands in server mode"
+            );
+        }
+
         let sp = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_SPACE", "sp1"),
             (TOKEN_FILE_ENV, s(&ct)),
+            (ADMIN_TOKEN_FILE_ENV, s(&hu)),
         ];
-        assert_eq!((pick(&sp, "caller"), pick(&sp, "ctrl")), (ct.clone(), ct));
+        assert_eq!(
+            (pick(&sp, "caller"), pick(&sp, "ctrl"), pick(&sp, "admin")),
+            (ct.clone(), ct.clone(), ct.clone())
+        );
         let wrong_sp = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_SPACE", "sp2"),
-            (TOKEN_FILE_ENV, s(&fl)),
+            (TOKEN_FILE_ENV, s(&ct)),
+            (ADMIN_TOKEN_FILE_ENV, s(&hu)),
+            ("XDG_CONFIG_HOME", s(&xdg)),
         ];
-        assert_eq!(pick(&wrong_sp, "caller"), hu);
+        assert_eq!(
+            (
+                pick(&wrong_sp, "caller"),
+                pick(&wrong_sp, "ctrl"),
+                pick(&wrong_sp, "admin")
+            ),
+            (ct.clone(), ct.clone(), ct)
+        );
 
         let bad = ServerConfig::require_from_env(&env_of(&base)).unwrap();
         for id in ["../x", "remote/sp1"] {
@@ -352,7 +455,6 @@ mod tests {
         let link = h.join("spaces/sp1/controller.token");
         assert_eq!(pick(&base, "ctrl"), link);
         assert_eq!(fs::read_link(&link).unwrap(), mi);
-        assert_eq!(pick(&flt, "ctrl"), link);
 
         // Second mint (for sp2) receives a relative token_file and must be refused.
         let rel_err = bad.controller_client(&env_of(&base), "sp2").err().unwrap();
@@ -360,7 +462,6 @@ mod tests {
             rel_err.message,
             "server returned a non-absolute token_file path"
         );
-
         let captured = srv.join().unwrap();
         let (head, raw) = &captured[0];
         let lo = head.to_ascii_lowercase();

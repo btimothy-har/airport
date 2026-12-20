@@ -31,13 +31,13 @@ On macOS, run this in a terminal outside an airport session to start the server 
 airport server-agent on
 ```
 
-Stop any server for the same home that you started by hand before enabling the agent. On other Unix hosts, run `<herdr home>/airport/bin/airport-server serve` under your service manager, setting `AIRPORT_SERVER_HOME` if needed.
+Stop any server for the same home that you started by hand before enabling the agent. On other Unix hosts, run `<herdr home>/airport/bin/airport-server serve` under your service manager, setting `AIRPORT_SERVER_HOME` (and `AIRPORT_ADMIN_TOKEN_FILE` or `XDG_CONFIG_HOME` whenever the server home is not `~/.local/state/airport-server`) if needed.
 
 With the login agent enabled, the server restarts every four hours by default. It waits up to 75 seconds for in-progress requests to finish (open event streams do not delay the restart), then exits and launchd starts it again. If still busy, it logs the deferral in `<server home>/server.log` and tries again one interval later. Set `AIRPORT_RESTART_INTERVAL_SECS` when running `airport server-agent on` to choose a different interval in seconds (`0` disables scheduled restarts). Each `on` rewrites the agent configuration; pass the setting again to keep it.
 
 ## Upgrade
 
-Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To update the server binary too, use `make airport SERVER=1`, then run `airport server-agent restart` in a plain terminal (or restart the server through your service manager). Copying a new binary does not restart a running server.
+Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To update the server binary too, use `make airport SERVER=1`, then run `airport server-agent on` (required on the first upgrade that moves `human-token` so the launchd plist pins `AIRPORT_ADMIN_TOKEN_FILE`; thereafter `airport server-agent restart` suffices) in a plain terminal, or restart the server through your service manager. Copying a new binary does not restart a running server.
 
 Already running an airport installed from a release? Follow [Switching from an older airport](switching-from-an-older-airport.md) before running `make airport SERVER=1`. Running plain `make airport` over a local-mode release install refuses with `airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)`.
 
@@ -63,6 +63,6 @@ Remove the following:
 - The airport bindings (`airport.yazi`, `airport.lazygit`, `airport.tower`, `airport.tickets`) from `layout:airport` in `<herdr home>/keys.json`, or from the section you moved them to.
 - The `~/.local/bin/airport` (or `$XDG_BIN_HOME/airport`) link, only if it points to this install's wrapper.
 
-To delete your data too, remove the state folder and server home listed in [Where files are kept](where-files-are-kept.md). This deletes server tickets, tokens, and backups in the server home, as well as any data in the state folder you remove. Keep any older state folder you still need. Flight working copies under `~/.airport/wt/` and their branches are not removed.
+To delete your data too, remove the state folder, server home, and person token (`$XDG_CONFIG_HOME/airport/human-token` or `~/.config/airport/human-token`) listed in [Where files are kept](where-files-are-kept.md). This deletes server tickets, tokens, and backups in the server home, as well as any data in the state folder you remove. Keep any older state folder you still need. Flight working copies under `~/.airport/wt/` and their branches are not removed.
 
 The extras are in omp's agent folder (see [Extras](extras.md)). Delete the files `airport-extras.json` lists (each key is a path below the agent folder), or just the ones you want, then delete `airport-extras.json` itself and, when no install is running, `airport-extras.lock`. The roster `WATCHDOG.yml` is one of the listed files. The next install lays a deleted file again but leaves a file of your own in its place.
