@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -146,7 +147,14 @@ describeCli("airport status", target => {
 
 		await mk("unplaced-1", "working", Date.now(), f.repo);
 		await mk("shared-1", "working", Date.now(), sharedWt);
-		await mk("shared-2", "working", Date.now(), sharedWt);
+		const { term: shared2Term } = await mk("shared-2", "working", Date.now(), path.join(path.dirname(f.repo), "wt-shared-2"));
+		// Seed the shared worktree directly in SQLite since POST/PATCH /sessions now refuse a second flight holding the same worktree.
+		const seedDb = new Database(path.join(f.server!.home, "airport.db"));
+		try {
+			seedDb.run("UPDATE sessions SET worktree = ?1 WHERE tower_id = 'sp1' AND key = ?2", [sharedWt, `sp1/shared-2@${shared2Term}`]);
+		} finally {
+			seedDb.close();
+		}
 		await mk("unreg-1", "working", Date.now() - 200_000);
 		await mk("unreg-fresh", "working", Date.now());
 		await mk("blk-1", "blocked", Date.now(), path.join(path.dirname(f.repo), "wt-blk"));

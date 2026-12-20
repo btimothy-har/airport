@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -225,7 +226,13 @@ describeCli("airport send", target => {
 		await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
 		await clientA.agents.updateSession("sp1", `sp1/owl-1@${tA}`, { terminal: tA, worktree: sharedWt });
 		await clientB.agents.registerSession("sp1", { key: `sp1/owl-2@${tB}`, terminal: tB });
-		await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: sharedWt });
+		// Seed the shared worktree directly in SQLite since POST/PATCH /sessions now refuse a second flight holding the same worktree.
+		const seedDb = new Database(path.join(f.server!.home, "airport.db"));
+		try {
+			seedDb.run("UPDATE sessions SET worktree = ?1 WHERE tower_id = 'sp1' AND key = ?2", [sharedWt, `sp1/owl-2@${tB}`]);
+		} finally {
+			seedDb.close();
+		}
 		expect((await f.run(target, ["send", "owl-1", "hi"], { env: ctrlEnv })).stderr).toBe(
 			`flight owl-1 shares its worktree ${sharedWt} with owl-2 (${tB}): bring it to the user\n`,
 		);

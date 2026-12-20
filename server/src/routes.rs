@@ -400,7 +400,17 @@ async fn stream_events(
         _ => None,
     };
     // Register BEFORE verifying token active and session run state in SQLite so a concurrent
-    // revoke or end either closes this registered stream or is observed here.
+    // revoke or end either closes this registered stream or is observed here. Declare
+    // disconnect_guard BEFORE conn_guard so every early return unregisters first and then
+    // triggers disconnect handling if this was the last visible connection.
+    let disconnect_guard = PresenceDisconnectGuard {
+        store: Arc::clone(&state.store),
+        events_tx: state.events_tx.clone(),
+        connections: Arc::clone(&state.connections),
+        shutdown_tx: state.shutdown_tx.clone(),
+        bound: bound_session.clone(),
+        grace_ms: state.presence.disconnect_grace_ms,
+    };
     let (conn_guard, mut close_rx) =
         state
             .connections
@@ -408,7 +418,6 @@ async fn stream_events(
     match auth::store::token_is_active(&state.store, &auth.token_id) {
         Ok(true) => {}
         Ok(false) => {
-            drop(conn_guard);
             return api_error(
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
@@ -416,7 +425,6 @@ async fn stream_events(
             );
         }
         Err(e) => {
-            drop(conn_guard);
             return map_err(e);
         }
     }
@@ -430,7 +438,6 @@ async fn stream_events(
             req_run_id.as_deref(),
         )
     {
-        drop(conn_guard);
         return map_err(e);
     }
     // Subscribe BEFORE reading replay rows so no event committed between replay and live is missed.
@@ -442,7 +449,6 @@ async fn stream_events(
     let plan = match state.store.read_replay(last_id) {
         Ok(plan) => plan,
         Err(e) => {
-            drop(conn_guard);
             return map_err(e);
         }
     };
@@ -497,14 +503,6 @@ async fn stream_events(
         log: state.request_log.clone(),
         identity: identity.clone(),
         started,
-    };
-    let disconnect_guard = PresenceDisconnectGuard {
-        store: Arc::clone(&state.store),
-        events_tx: state.events_tx.clone(),
-        connections: Arc::clone(&state.connections),
-        shutdown_tx: state.shutdown_tx.clone(),
-        bound: bound_session,
-        grace_ms: state.presence.disconnect_grace_ms,
     };
 
     tokio::spawn(async move {

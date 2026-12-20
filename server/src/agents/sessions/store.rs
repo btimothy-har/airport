@@ -158,8 +158,8 @@ fn check_flight_conflicts(
                 )));
             }
         }
-        if let Some(at) = session_key.rfind('@') {
-            let flight_prefix = &session_key[..=at];
+        if let Some((_, flight)) = own_flight {
+            let flight_prefix = format!("{tower_id}/{flight}@");
             tx.execute(
                 "UPDATE sessions
                  SET omp_session_id = NULL
@@ -170,6 +170,17 @@ fn check_flight_conflicts(
         }
     }
     Ok(())
+}
+
+fn map_session_write_err(err: rusqlite::Error) -> StoreError {
+    match err {
+        rusqlite::Error::SqliteFailure(f, _)
+            if matches!(f.code, ErrorCode::ConstraintViolation) =>
+        {
+            StoreError::Conflict("omp_session_id is already held by another session".into())
+        }
+        other => internal(other),
+    }
 }
 
 fn insert_presence_event(
@@ -296,7 +307,7 @@ pub fn register_session(
                         ],
                         row_to_session,
                     )
-                    .map_err(internal)?;
+                    .map_err(map_session_write_err)?;
                 let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
                 (view, true, Some(ev))
             }
@@ -335,7 +346,7 @@ pub fn register_session(
                             ],
                             row_to_session,
                         )
-                        .map_err(internal)?;
+                        .map_err(map_session_write_err)?;
                     let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
                     (view, true, Some(ev))
                 } else {
@@ -360,7 +371,7 @@ pub fn register_session(
                             ],
                             row_to_session,
                         )
-                        .map_err(internal)?;
+                        .map_err(map_session_write_err)?;
                     (view, false, None)
                 }
             }
@@ -394,7 +405,7 @@ pub fn register_session(
                         ],
                         row_to_session,
                     )
-                    .map_err(internal)?;
+                    .map_err(map_session_write_err)?;
                 (view, false, None)
             }
         };
@@ -670,25 +681,33 @@ pub fn on_sse_connect(
 fn mark_out_of_contact_if_live(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
+    connections: &ConnectionRegistry,
     tower_id: &str,
     session_key: &str,
+    update_last_seen: Option<i64>,
 ) {
     let cfg = store.cfg();
     let now = now_ms();
     let event = store
         .with_conn(|conn| {
             let tx = conn.transaction().map_err(internal)?;
+            // Re-check inside the store transaction so an opening SSE stream (which registers
+            // before acquiring the store lock in on_sse_connect) cannot be overwritten.
+            if connections.session_connection_count(tower_id, session_key) > 0 {
+                return Ok(None);
+            }
             let updated: Option<SessionView> = tx
                 .query_row(
                     &format!(
                         "UPDATE sessions
                          SET presence = 'out_of_contact',
                              presence_changed_at = ?3,
-                             grace_until = NULL
+                             grace_until = NULL,
+                             last_seen_at = COALESCE(?4, last_seen_at)
                          WHERE tower_id = ?1 AND key = ?2 AND presence = 'live'
                          RETURNING {SESSION_COLS}"
                     ),
-                    params![tower_id, session_key, now],
+                    params![tower_id, session_key, now, update_last_seen],
                     row_to_session,
                 )
                 .optional()
@@ -721,20 +740,23 @@ pub fn on_last_sse_disconnect(
     }
     let now = now_ms();
     if disconnect_grace_ms == 0 {
-        let _ = store.with_conn(|conn| {
-            conn.execute(
-                "UPDATE sessions SET last_seen_at = ?3 WHERE tower_id = ?1 AND key = ?2 AND presence = 'live'",
-                params![tower_id, session_key, now],
-            )
-            .map_err(internal)
-        });
-        mark_out_of_contact_if_live(&store, &events_tx, &tower_id, &session_key);
+        mark_out_of_contact_if_live(
+            &store,
+            &events_tx,
+            &connections,
+            &tower_id,
+            &session_key,
+            Some(now),
+        );
         return;
     }
 
     let deadline = now.saturating_add(disconnect_grace_ms as i64);
     let armed = store
         .with_conn(|conn| {
+            if connections.session_connection_count(&tower_id, &session_key) > 0 {
+                return Ok(false);
+            }
             let n = conn
                 .execute(
                     "UPDATE sessions
@@ -763,11 +785,17 @@ pub fn on_last_sse_disconnect(
         }
         if *shutdown_rx.borrow()
             || !connections.take_timer_if_current(&tower_id, &session_key, timer_gen)
-            || connections.session_connection_count(&tower_id, &session_key) > 0
         {
             return;
         }
-        mark_out_of_contact_if_live(&store, &events_tx, &tower_id, &session_key);
+        mark_out_of_contact_if_live(
+            &store,
+            &events_tx,
+            &connections,
+            &tower_id,
+            &session_key,
+            None,
+        );
     });
 }
 
