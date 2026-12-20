@@ -317,14 +317,8 @@ fn open_chooser_toggles_replaces_hidden_or_other_handles_failures_tower_seam_and
     );
     assert_eq!(bad_run.calls().len(), 3);
 
-    // Named open tower seam and unknown targets make zero Herdr calls.
+    // Unknown targets make zero Herdr calls.
     let unused = Scripted::new(|_| out(0, "{}"));
-    assert_eq!(
-        open(&ctx(&unused, &clock, &env), Some("tower"))
-            .unwrap_err()
-            .message,
-        "open tower is not implemented yet"
-    );
     for bad in [None, Some("finder")] {
         assert_eq!(
             open(&ctx(&unused, &clock, &env), bad).unwrap_err().message,
