@@ -45,8 +45,8 @@ async function mintClient(
 
 async function createClaimedTicket(ctrl: AirportClient, pilot: AirportClient, placeKey: string, title: string) {
 	const ticket = await ctrl.tickets.create({ place_key: placeKey, place_label: "alpha", title, body: "b" });
-	await ctrl.tickets.postUpdate(ticket.id, { state: "ready", kind: "promote", text: "" });
-	await pilot.tickets.postUpdate(ticket.id, { state: "claimed", kind: "claim", text: "" });
+	await ctrl.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
+	await pilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "" });
 	return ticket;
 }
 
@@ -83,12 +83,12 @@ describeCli("airport status", target => {
 		await pilot.agents.updateSession("sp1", `sp1/owl-1@${tLive}`, { terminal: tLive, worktree: wtOther, omp_session_id: "omp-a" });
 
 		const t1 = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready one", body: "b" });
-		await ctrl.tickets.postUpdate(t1.id, { state: "ready", kind: "promote", text: "" });
+		await ctrl.tickets.postUpdate(t1.id, { state: "ready", text: "" });
 		const t2 = await createClaimedTicket(ctrl, pilot, f.placeKey, "Claimed one");
 		const t3 = await createClaimedTicket(ctrl, pilot, f.placeKey, "Done one");
-		await pilot.tickets.postUpdate(t3.id, { state: "done", kind: "done", text: "finished" });
+		await pilot.tickets.postUpdate(t3.id, { state: "done", text: "finished" });
 		const t4 = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Fresh one", body: "b" });
-		await ctrl.tickets.assign(t1.id, { flight_id: "owl-1", terminal_key: tLive, text: "please take" });
+		await ctrl.tickets.assign(t1.id, { terminal_key: tLive, text: "please take" });
 
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: piDir };
 		const plain = await f.run(target, ["status"], { env });
@@ -157,6 +157,7 @@ describeCli("airport status", target => {
 		await mk("shared-1", "working", Date.now(), sharedWt);
 		await mk("shared-2", "working", Date.now(), sharedWt);
 		await mk("unreg-1", "working", Date.now() - 200_000);
+		await mk("unreg-fresh", "working", Date.now());
 		await mk("blk-1", "blocked", Date.now(), path.join(path.dirname(f.repo), "wt-blk"));
 		await mk("err-1", "error", Date.now(), path.join(path.dirname(f.repo), "wt-err"));
 
@@ -191,6 +192,7 @@ describeCli("airport status", target => {
 		expect(byId["shared-1"].condition).toBe("shared");
 		expect(byId["shared-2"].condition).toBe("shared");
 		expect(byId["unreg-1"].condition).toBe("unregistered");
+		expect(byId["unreg-fresh"].condition).toBeUndefined();
 		expect(byId["blk-1"].condition).toBe("blocked");
 		expect(byId["err-1"].condition).toBe("error");
 		expect(byId["held-1"].condition).toBe("held");

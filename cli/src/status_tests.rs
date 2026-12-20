@@ -317,3 +317,115 @@ fn hc_json_with_timeout_forwards_timeout_to_runner() {
         Some(Duration::from_millis(PROBE_MS))
     );
 }
+
+#[test]
+fn place_resolve_and_plan_lookup_swallow_expected_errors_and_surface_500s() {
+    use crate::SystemClock;
+    use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+
+    struct StaticTransport(u16, &'static str);
+    impl Transport for StaticTransport {
+        fn send(
+            &self,
+            _method: &str,
+            _url: &str,
+            _token: Option<&str>,
+            _body: Option<&str>,
+        ) -> Result<RawResponse, TransportError> {
+            Ok(RawResponse {
+                status: self.0,
+                reason: String::new(),
+                body: self.1.into(),
+            })
+        }
+    }
+    let mk = |status, body| {
+        HttpClient::with_parts(
+            StaticTransport(status, body),
+            SystemClock,
+            BaseUrl::Static("http://127.0.0.1:1".into()),
+            None,
+            RetryPolicy::default(),
+        )
+    };
+
+    assert_eq!(
+        resolve_place_for_status(
+            &mk(404, r#"{"error":"http_error","message":"no route"}"#),
+            "/p"
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!(
+        resolve_place_for_status(
+            &mk(405, r#"{"error":"method_not_allowed","message":"old"}"#),
+            "/p"
+        )
+        .unwrap(),
+        None
+    );
+    assert!(
+        resolve_place_for_status(&mk(500, r#"{"error":"internal","message":"boom"}"#), "/p")
+            .is_err()
+    );
+
+    assert!(
+        plan_of(
+            &mk(404, r#"{"error":"not_found","message":"missing"}"#),
+            Some("omp-1")
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        plan_of(
+            &mk(400, r#"{"error":"unreadable","message":"bad doc"}"#),
+            Some("omp-1")
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        plan_of(
+            &mk(500, r#"{"error":"internal","message":"boom"}"#),
+            Some("omp-1")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn starting_boundary_flips_from_starting_to_ended_at_120_000_ms() {
+    use crate::herdr::TerminalInfo;
+    use std::time::Instant;
+
+    struct FixedClock(i64);
+    impl Clock for FixedClock {
+        fn now(&self) -> Instant {
+            Instant::now()
+        }
+        fn epoch_ms(&self) -> i64 {
+            self.0
+        }
+        fn sleep(&self, _d: Duration) {}
+    }
+
+    let mut live = HashMap::new();
+    live.insert(
+        "t1".into(),
+        TerminalInfo {
+            state: "live".into(),
+            status: None,
+        },
+    );
+    let launched = 1_000_000;
+    assert_eq!(
+        session_state_of("t1", launched, &live, &FixedClock(launched + 119_999)),
+        SessionState::Starting
+    );
+    assert_eq!(
+        session_state_of("t1", launched, &live, &FixedClock(launched + 120_000)),
+        SessionState::Ended
+    );
+}

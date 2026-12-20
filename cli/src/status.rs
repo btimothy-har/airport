@@ -7,7 +7,7 @@ use crate::flight_state::{
     others_in_worktree, session_state_of,
 };
 use crate::herdr::{app_json, hc_json_with_timeout, live_terminals, space_of};
-use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::places::{folder_place_key, resolve_show_client};
 use crate::plan_format::plan_line;
 use crate::run::CommandRunner;
@@ -463,7 +463,10 @@ fn release_all_for_holder(
     Ok(())
 }
 
-fn plan_of(caller: &HttpClient, omp: Option<&str>) -> Result<Option<Plan>, AirportError> {
+fn plan_of<T: Transport, C: Clock>(
+    caller: &HttpClient<T, C>,
+    omp: Option<&str>,
+) -> Result<Option<Plan>, AirportError> {
     let Some(id) = omp.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
@@ -471,6 +474,21 @@ fn plan_of(caller: &HttpClient, omp: Option<&str>) -> Result<Option<Plan>, Airpo
     match caller.request_json::<Plan>("GET", &path, true) {
         Ok(p) => Ok(Some(p)),
         Err(e) if (e.status == 404 && e.code == "not_found") || e.code == "unreadable" => Ok(None),
+        Err(e) => Err(AirportError::new(e.message)),
+    }
+}
+
+fn resolve_place_for_status<T: Transport, C: Clock>(
+    client: &HttpClient<T, C>,
+    place_key: &str,
+) -> Result<Option<PlaceSettings>, AirportError> {
+    let path = format!(
+        "/api/v1/places/resolve?folder={}",
+        encode_segment(place_key)
+    );
+    match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
+        Ok(res) => Ok(res.place),
+        Err(e) if (e.status == 404 && e.code != "not_found") || e.status == 405 => Ok(None),
         Err(e) => Err(AirportError::new(e.message)),
     }
 }
@@ -778,15 +796,7 @@ pub fn run_status(
 
     let place = if !reading {
         let client = resolve_show_client(&cfg, env, Some(&space))?;
-        let path = format!(
-            "/api/v1/places/resolve?folder={}",
-            encode_segment(&tower.place_key)
-        );
-        match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
-            Ok(res) => res.place,
-            Err(e) if (e.status == 404 && e.code != "not_found") || e.status == 405 => None,
-            Err(e) => return Err(AirportError::new(e.message)),
-        }
+        resolve_place_for_status(&client, &tower.place_key)?
     } else {
         None
     };
