@@ -1155,7 +1155,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "resync";
+        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_board_topic_created" | "message_board_post_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "inbox_unread_updated" | "resync";
         /** @enum {string} */
         FlightCondition: "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
         /** @enum {string} */
@@ -1231,6 +1231,13 @@ export interface components {
             conditions: number;
             messages: number;
             total: number;
+            updates: number;
+        };
+        InboxUnreadEventData: {
+            conditions: number;
+            messages: number;
+            total: number;
+            tower_id: string;
             updates: number;
         };
         /** @enum {string} */
@@ -1659,7 +1666,7 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
         /** @enum {string} */
         SessionEndedReason: "goodbye" | "process_gone";
         SessionListResponse: {
