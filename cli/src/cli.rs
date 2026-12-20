@@ -163,9 +163,6 @@ fn dispatch(
         }
         "install" => crate::install::run_install(args, env, runner, &crate::SystemClock, io),
         "flightplan" if matches!(args.first().map(String::as_str), Some("resume" | "stop")) => {
-            if let Err(err) = guards::refuse_from_flight("flightplan", env) {
-                return Some(Err(err));
-            }
             if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
                 return Some(Err(err));
             }
