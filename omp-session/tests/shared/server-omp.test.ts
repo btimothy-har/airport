@@ -160,7 +160,7 @@ async function startWorld(): Promise<TestWorld> {
 		launched: 1_000,
 		copy: { path: worktree, branch: "wt/a", base: "main" },
 	});
-	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: "t0" });
+	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: `controller:${SPACE}` });
 	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
 	const pilot = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: pilotMint.tokenFile });
@@ -375,36 +375,34 @@ describe("a real omp against the real Rust server", () => {
 		expect(topic.posts.map(p => p.text)).toEqual(["Check the lockfile.", "Pilot reply on board."]);
 	}, 120_000);
 
-	test("the controller's timed look counts unread updates from the server and flight updates shows them and moves the cursors", async () => {
+	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
 		const world = await startWorld();
-		await world.controller.agents.updateControllerState(SPACE, { watch_seconds: 1 });
-		// Seed one log entry before spawning so we can wait deterministically on session_start's log_cursor > 0.
-		await world.controller.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Seed", body: "Initial entry." });
-
 		const provider = standInProvider([
 			{ tool: "flight", input: { op: "updates" } },
 			"text",
 		]);
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
-		await until("controller seeded its log cursor", async () => (await world.human.agents.getControllerState(SPACE)).log_cursor > 0);
+		await until("controller SSE stream became live", async () => {
+			const row = (await world.human.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
+			return row?.presence === "live";
+		});
 
 		const beforeState = await world.human.agents.getControllerState(SPACE);
 		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Follow-up work", body: "Spotted during build." });
-		await until("controller look triggered flight updates and completed turn", () => toolTurns(provider.requests).length >= 2);
+		await until("controller pushed count triggered flight updates and completed turn", () => toolTurns(provider.requests).length >= 2);
 		const afterState = await world.human.agents.getControllerState(SPACE);
 		const turnsAfterRead = toolTurns(provider.requests).length;
-		// Let another 1s look tick elapse to confirm no second look fires once cursors moved.
 		await Bun.sleep(1_500);
 		await controller.stop();
 
 		const turns = toolTurns(provider.requests);
-		expect(userTexts(turns[0]).some(t => t.startsWith(`[tower] ${TOWER_LABEL}: 1 unread update from your flights.`))).toBe(true);
+		expect(userTexts(turns[0]).some(t => t.startsWith("1 unread update from your flights."))).toBe(true);
 		const updatesResult = partsOf(turns[1].messages.at(-1))[0];
 		expect(updatesResult?.is_error ?? false).toBe(false);
 		expect(resultText(updatesResult)).toContain(`#${filed.id}`);
 		expect(afterState.log_cursor).toBeGreaterThan(beforeState.log_cursor);
-		expect((await world.human.agents.getControllerNews(SPACE)).updates).toEqual([]);
+		expect((await world.human.agents.getControllerInbox(SPACE)).updates).toEqual([]);
 		expect(turns.slice(turnsAfterRead).map(userTexts)).toEqual([]);
 	}, 120_000);
 
