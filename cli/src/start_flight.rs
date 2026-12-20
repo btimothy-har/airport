@@ -13,9 +13,8 @@ use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{
     LaunchContext, LaunchError, LaunchRestart, LaunchSpec, launch_flight, release_all_tickets,
 };
-use crate::new_flight::write_client;
 use crate::ops::{TowerContext, flight_of};
-use crate::places::{OlderServer, resolve_place, resolve_show_client};
+use crate::places::{OlderServer, resolve_place};
 use crate::run::CommandRunner;
 use crate::status::assigned_tickets;
 use crate::{AirportError, Clock, Env};
@@ -60,7 +59,7 @@ pub fn start(
     let worktree = probe.exists().then(|| PathBuf::from(&flight.copy.path));
 
     if let Some(wt) = worktree.as_deref() {
-        let list_client = cfg.tower_list_client(env, Some(&ctx.space))?;
+        let list_client = cfg.caller_client(env, &ctx.space)?;
         let others = others_in_worktree(runner, &list_client, &ctx.tower, flight, wt, Some(&live))?;
         if !others.is_empty() {
             return Err(AirportError::new(format!(
@@ -85,7 +84,7 @@ pub fn start(
         label: flight.repo.label.clone(),
     };
     let made_copy = if worktree.is_none() {
-        let place_client = resolve_show_client(cfg, env, Some(&ctx.space))?;
+        let place_client = cfg.caller_client(env, &ctx.space)?;
         let place = resolve_place(&place_client, &ctx.tower.place_key, OlderServer::Error)?;
         Some(
             make_copy(
@@ -105,7 +104,7 @@ pub fn start(
 
     let mut back: Vec<String> = Vec::new();
     let outcome: Result<String, LaunchError> = (|| {
-        let writer = write_client(cfg, env, &ctx.space)?;
+        let writer = cfg.caller_client(env, &ctx.space)?;
         if let Some(listed) = live.get(&flight.terminal)
             && let Some(left) = end_terminal(runner, &flight.terminal)
             && listed.state == "live"

@@ -390,6 +390,51 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
 }
 
 #[test]
+fn on_pins_shell_human_token_path_in_plist() {
+    let b = Box_::new("token-path");
+    let plist = b.root.join("agents/com.ex.a.plist");
+    let absolute_cfg = b.root.join("abs-cfg");
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+    let cases: [Case<'_>; 4] = [
+        ("default", &[], "home/.config/airport/human-token"),
+        (
+            "absolute XDG config",
+            &[("XDG_CONFIG_HOME", absolute_cfg.to_str().unwrap())],
+            "abs-cfg/airport/human-token",
+        ),
+        (
+            "relative XDG config",
+            &[("XDG_CONFIG_HOME", "./rel-cfg")],
+            "rel-cfg/airport/human-token",
+        ),
+        (
+            "relative explicit override",
+            &[
+                ("XDG_CONFIG_HOME", "./rel-cfg"),
+                ("AIRPORT_ADMIN_TOKEN_FILE", "./custom/token"),
+            ],
+            "custom/token",
+        ),
+    ];
+    for (case, extra, path) in cases {
+        b.ok(Act::On, &b.env("com.ex.a", extra), |_, a| match a[0] {
+            "print" | "status" => out(1, "", ""),
+            _ => out(0, "", ""),
+        });
+        let xml = fs::read_to_string(&plist).unwrap();
+        let compact: String = xml.lines().map(str::trim).collect();
+        let expected = format!(
+            "<key>AIRPORT_ADMIN_TOKEN_FILE</key><string>{}</string>",
+            b.root.join(path).display()
+        );
+        assert!(
+            compact.contains(&expected),
+            "{case}: missing {expected} in:\n{xml}"
+        );
+    }
+}
+
+#[test]
 fn on_refuses_bad_intervals_external_server_bootout_timeout_and_bootstrap_failure() {
     let b = Box_::new("on-err");
     for bad in ["-1", "abc", "1.5", "+5", "18446744073709551616"] {

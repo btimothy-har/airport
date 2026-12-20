@@ -3,8 +3,8 @@
 use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
 use crate::flight_state::tower_label;
 use crate::http::{
-    BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
-    ServerConfig, TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
+    BaseUrl, HttpClient, RetryPolicy, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
+    TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
 };
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
 use crate::tower::take_up::{server_place_key, tower_folder, tower_space_folder};
@@ -22,6 +22,7 @@ pub struct TowerClient<T = UreqTransport, C = SystemClock> {
     admin: HttpClient<T, C>,
     home: PathBuf,
     launch_env: Vec<(String, String)>,
+    caller_token: Option<PathBuf>,
     caller_controller: Option<(String, PathBuf)>,
 }
 
@@ -54,14 +55,12 @@ impl TowerClient<UreqTransport, SystemClock> {
             launch_env.push((SERVER_URL_FILE_ENV.into(), url_file.display().to_string()));
         } else if let Some(url) = &cfg.url {
             launch_env.push((SERVER_URL_ENV.into(), url.clone()));
-            if let Some(sh) = trimmed_env(env, SERVER_HOME_ENV) {
-                launch_env.push((SERVER_HOME_ENV.into(), sh));
-            }
         }
         Ok(Self {
             admin,
             home,
             launch_env,
+            caller_token: trimmed_env(env, TOKEN_FILE_ENV).map(PathBuf::from),
             caller_controller: caller_controller_from_env(env),
         })
     }
@@ -79,6 +78,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             admin: HttpClient::with_parts(transport, clock, base_url, admin_token, retry),
             home,
             launch_env: Vec::new(),
+            caller_token: None,
             caller_controller: None,
         }
     }
@@ -245,18 +245,23 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     }
 
     pub fn start_news(&self, space: &str) -> Result<(), FolderClaimError> {
-        let token_file = match &self.caller_controller {
-            Some((sp, tok)) if sp == space => tok.clone(),
-            _ => {
-                let link = crate::tower::controller_command::SpacePaths::new(&self.home, space)?
-                    .dir
-                    .join("controller.token");
-                if !link.exists() {
-                    return Err(FolderClaimError::other(format!(
-                        "no controller token for tower {space}"
-                    )));
+        let token_file = if let Some(tok) = &self.caller_token {
+            tok.clone()
+        } else {
+            match &self.caller_controller {
+                Some((sp, tok)) if sp == space => tok.clone(),
+                _ => {
+                    let link =
+                        crate::tower::controller_command::SpacePaths::new(&self.home, space)?
+                            .dir
+                            .join("controller.token");
+                    if !link.exists() {
+                        return Err(FolderClaimError::other(format!(
+                            "no controller token for tower {space}"
+                        )));
+                    }
+                    link
                 }
-                link
             }
         };
         let ctrl = self.admin.with_token_file(token_file);

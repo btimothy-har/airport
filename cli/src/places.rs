@@ -211,24 +211,6 @@ pub(crate) fn resolve_place<T: Transport, C: Clock>(
     }
 }
 
-pub(crate) fn resolve_show_client(
-    cfg: &ServerConfig,
-    env: &dyn Env,
-    space: Option<&str>,
-) -> Result<HttpClient, AirportError> {
-    if env.get("AIRPORT_ROLE").as_deref() == Some(guards::CONTROLLER_ROLE)
-        && let Some(sp) = space
-    {
-        return cfg.controller_client(env, sp);
-    }
-    if cfg.resolve_host_token_file(env).is_some() {
-        return cfg.admin_client(env);
-    }
-    if let Some(sp) = space {
-        return cfg.controller_client(env, sp);
-    }
-    cfg.admin_client(env)
-}
 
 pub fn run_place(
     args: &[String],
@@ -293,7 +275,7 @@ pub fn run_place(
             }
             let cfg = require_server()?;
             let space = env.get("AIRPORT_SPACE").filter(|v| !v.is_empty());
-            let client = resolve_show_client(&cfg, env, space.as_deref())?;
+            let client = cfg.caller_client(env, space.as_deref().unwrap_or(""))?;
             let folder = if rest.is_empty()
                 && env.get("AIRPORT_ROLE").as_deref() == Some(guards::CONTROLLER_ROLE)
                 && let Some(sp) = space.as_deref()

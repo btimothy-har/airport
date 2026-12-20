@@ -1,8 +1,8 @@
 //! Per-user macOS launchd service management for `airport-server`.
 
 use crate::http::{
-    BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_FILE_ENV, Transport,
-    UreqTransport, trimmed_env as trimmed,
+    ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_FILE_ENV,
+    Transport, UreqTransport, trimmed_env as trimmed,
 };
 use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
@@ -325,6 +325,8 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
                     )));
                 }
             }
+            let human_token =
+                crate::auth::default_human_token_path(ctx.env, Some(ctx.user_home), Some(ctx.cwd))?;
             if let Some(agent_dir) = cfg.plist_path.parent() {
                 fs::create_dir_all(agent_dir).map_err(|e| io_fail("create", agent_dir, e))?;
             }
@@ -337,6 +339,10 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
             let mut plist_env = BTreeMap::from([
                 (SERVER_HOME_ENV.into(), home_str),
                 (SERVER_MANAGED_ENV.into(), "1".into()),
+                (
+                    ADMIN_TOKEN_FILE_ENV.into(),
+                    human_token.to_string_lossy().into_owned(),
+                ),
             ]);
             if let Some(bind) = trimmed(ctx.env, "AIRPORT_BIND") {
                 plist_env.insert("AIRPORT_BIND".into(), bind);

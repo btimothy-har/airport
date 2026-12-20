@@ -8,7 +8,6 @@ use crate::flight_state::{
 use crate::herdr::{TerminalInfo, hc_json};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{release_all_tickets, revoke_flight_token};
-use crate::new_flight::write_client;
 use crate::ops::{TowerContext, flight_of};
 use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
@@ -45,7 +44,7 @@ fn remove_flight(
     flight_id: &str,
     expected_terminal: &str,
 ) -> Result<(), AirportError> {
-    let writer = write_client(cfg, env, space)?;
+    let writer = cfg.caller_client(env, space)?;
     let path = format!(
         "/api/v1/towers/{}/flights/{}?expected_terminal={}",
         encode_segment(space),

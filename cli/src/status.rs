@@ -9,7 +9,7 @@ use crate::flight_state::{
 use crate::herdr::{app_json, hc_json_with_timeout, live_terminals, space_of};
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment, get_json};
 use crate::launch::release_all_tickets;
-use crate::places::{OlderServer, folder_place_key, resolve_place, resolve_show_client};
+use crate::places::{OlderServer, folder_place_key, resolve_place};
 use crate::plan_format::plan_line;
 use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
@@ -571,7 +571,7 @@ pub fn run_status(
                         raw_wt.is_some_and(|w| is_main(&flight, Path::new(w))),
                         || {
                             let Some(w) = raw_wt else { return Ok(false) };
-                            let list_client = cfg.tower_list_client(env, None)?;
+                            let list_client = cfg.caller_client(env, &space)?;
                             Ok(!others_in_worktree(
                                 runner,
                                 &list_client,
@@ -633,7 +633,10 @@ pub fn run_status(
                 release_all_tickets(&cfg, env, &space, &holder, SESSION_ENDED)?;
             }
         }
-        closing_errors = crate::tower::earlier_flights::close_earlier_flights(env, runner, clock);
+        if cfg.token_file.is_none() {
+            closing_errors =
+                crate::tower::earlier_flights::close_earlier_flights(env, runner, clock);
+        }
     }
 
     let mut payload = StatusJson {
@@ -739,7 +742,7 @@ pub fn run_status(
         .map(|c| short_commit(c.trim()).to_string());
 
     let place = if !reading {
-        let client = resolve_show_client(&cfg, env, Some(&space))?;
+        let client = cfg.caller_client(env, &space)?;
         resolve_place(&client, &tower.place_key, OlderServer::Ignore)?
     } else {
         None
