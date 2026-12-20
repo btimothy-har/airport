@@ -235,3 +235,6 @@ mod arg_parsing_tests;
 
 #[cfg(test)]
 mod views_scrubbing_tests;
+
+#[cfg(test)]
+mod never_lose_work_tests;

@@ -510,3 +510,7 @@ mod tests {
 #[cfg(test)]
 #[path = "flight_state_edge_tests.rs"]
 mod edge_tests;
+
+#[cfg(test)]
+#[path = "flight_state_safety_tests.rs"]
+mod safety_tests;

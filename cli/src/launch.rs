@@ -553,6 +553,10 @@ where
 mod launch_flight_tests;
 
 #[cfg(test)]
+#[path = "launch_gap_tests.rs"]
+mod gap_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV};
