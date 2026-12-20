@@ -7,7 +7,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createClient, type AirportClient } from "../../../client/index.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { paths } from "../../../core/store/store.ts";
 import { controllerRole, flightRole } from "../../../core/format/text.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
@@ -433,7 +432,7 @@ export default function (pi) {
 		const srv = await startOmpServer(true);
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
-		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, paths(home, SPACE), false).filter(word => word.startsWith("--plugin-dir="));
+		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false).filter(word => word.startsWith("--plugin-dir="));
 		expect(pluginDirs).toHaveLength(2);
 		const controller = firstRequest(dir, await srv.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG, ...pluginDirs]);
 		// A flight's command names the folder of its extension as a plugin root (`--plugin-dir "${6%/*}"`).
@@ -502,11 +501,11 @@ export default function (pi) {
 		fs.writeFileSync(path.join(agent, "config.yml"), `setupVersion: 2\nstartup:\n  setupWizard: false\nworktree:\n  onStart: create\n  base: ${path.join(dir, "wt")}\n`);
 		const srv = await startOmpServer(true);
 		const ctrlEnv = await srv.controllerEnv(home);
-		const p = paths(home, SPACE);
-		fs.mkdirSync(p.dir, { recursive: true });
-		fs.writeFileSync(p.role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
+		const spaceDir = path.join(home, "spaces", SPACE);
+		fs.mkdirSync(spaceDir, { recursive: true });
+		fs.writeFileSync(path.join(spaceDir, "controller.md"), controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
-		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, p, false);
+		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false);
 		const overlay = `--config=${path.join(SOURCE_DIR, "..", "controller", "controller.yml")}`;
 		expect(launch).toContain(overlay);
 		expect(launch).toContain("--continue");

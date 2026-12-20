@@ -332,8 +332,8 @@ describe("session activity report and server clock", () => {
 		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
 		expect(inbox1.body.conditions).toEqual([{ flight_terminal: "f1@p1", condition: "idle" }]);
 		expect(inbox1.body.conditions.some((c) => c.flight_terminal === "f2@p2")).toBe(false);
-		expect(ctrlSse.events.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 1)).toBe(
-			true,
+		await waitFor(async () =>
+			ctrlSse.events.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 1),
 		);
 
 		// Mark idle read -> pushes conditions: 0 and staying idle does not re-announce.
@@ -560,8 +560,8 @@ describe("session activity report and server clock", () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact");
 		});
-		expect(ctrlSse.events.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 1)).toBe(
-			true,
+		await waitFor(async () =>
+			ctrlSse.events.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 1),
 		);
 
 		// Acknowledge out_of_contact, then reconnect -> on_sse_connect clears the mark synchronously.
