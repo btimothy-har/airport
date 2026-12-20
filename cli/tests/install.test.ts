@@ -288,12 +288,14 @@ describeCli("airport install", target => {
 		const wrapperPath = path.join(program, "airport");
 		const expected = expectedLaidPaths(getCheckout());
 		fs.mkdirSync(program, { recursive: true });
-		fs.writeFileSync(
-			wrapperPath,
-			`#!/bin/sh\nexport HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}'\n`,
-			{ mode: 0o755 },
-		);
-
+		const localWrapper = [
+			"#!/bin/sh",
+			"unset AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_SERVER_HOME",
+			`export HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}'`,
+			`PATH='${path.dirname(process.execPath)}:${path.join(sb.root, "stub-bin")}:/usr/bin':"$PATH" exec '${process.execPath}' '${path.join(program, "program", "cli", "cli.ts")}' "$@"`,
+			"",
+		].join("\n");
+		fs.writeFileSync(wrapperPath, localWrapper, { mode: 0o755 });
 		const res = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
 			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
 		});
