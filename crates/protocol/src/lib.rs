@@ -334,6 +334,40 @@ pub struct ReleaseAllTicketsResponse {
     pub tickets: Vec<Ticket>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AssignTicketRequest {
+    pub terminal_key: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub seen_holder: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AssignTicketResponse {
+    pub recorded: bool,
+    pub sent_back: bool,
+    pub ticket: Ticket,
+    pub delivery_id: Option<i64>,
+    pub delivery_outcome: Option<WaitOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreateMessageBoardTopicRequest {
+    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 120))]
+    pub title: String,
+    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 8000))]
+    pub text: String,
+    #[serde(default)]
+    pub ticket_id: Option<i64>,
+    #[serde(default)]
+    pub mentions: Option<Vec<String>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,3 +1,4 @@
+pub use airport_protocol::CreateMessageBoardTopicRequest;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -47,18 +48,6 @@ pub struct MessageBoardTopicView {
     pub created_at: i64,
     pub posts: Vec<MessageBoardPost>,
     pub subscribers: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CreateMessageBoardTopicRequest {
-    #[schema(min_length = 1, max_length = 120)]
-    pub title: String,
-    #[schema(min_length = 1, max_length = 8000)]
-    pub text: String,
-    #[serde(default)]
-    pub ticket_id: Option<i64>,
-    #[serde(default)]
-    pub mentions: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
