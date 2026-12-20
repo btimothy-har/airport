@@ -153,6 +153,14 @@ fn dispatch(
             }
             run_server_agent_process(action, env, install_dir).map(|line| vec![line])
         }
+        "install" => {
+            if let Err(err) =
+                guards::refuse_as_agent(env, "agents do not change the airport installation")
+            {
+                return Some(Err(err));
+            }
+            crate::install::run_install(args, env, runner, &crate::SystemClock, io)
+        }
         "flightplan" if matches!(args.first().map(String::as_str), Some("resume" | "stop")) => {
             if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
                 return Some(Err(err));
@@ -262,9 +270,7 @@ fn dispatch(
         "park" => park::run_park(runner, env).map(|s| vec![s]),
         "place" => places::run_place(args, env, io.cwd, io.user_home),
         "tower" => tower::run_tower(args, env, io.cwd),
-        "open" | "choose" | "install" => {
-            Err(AirportError::new(format!("{cmd} is not implemented yet")))
-        }
+        "open" | "choose" => Err(AirportError::new(format!("{cmd} is not implemented yet"))),
         _ => return None,
     })
 }
