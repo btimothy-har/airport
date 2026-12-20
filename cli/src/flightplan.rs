@@ -1,6 +1,7 @@
 //! `airport flightplan` (controller `show`/`continue`/`approve`/`refuse` and person
 //! `resume`/`stop`), matching `program/flights/flightplan.ts` and `program/cli/cli.ts`.
 
+use crate::delivery::DELIVERY_MS;
 use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::ops::{TowerContext, flight_of};
@@ -14,7 +15,6 @@ use airport_protocol::{
 };
 
 pub const PLAN_USAGE: &str = "flightplan needs show <flight> | continue <flight> <holds> <words...> | approve <flight> <holds> [words...] | refuse <flight> <holds> <reason...>";
-const DELIVERY_MS: i64 = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanAsk {
