@@ -421,3 +421,54 @@ fn on_refuses_bad_intervals_external_server_bootout_timeout_and_bootstrap_failur
     });
     assert!(fail.contains("launchctl bootstrap failed (bootstrap refused)") && plist.exists());
 }
+
+#[test]
+fn all_six_partial_overrides_refused_and_default_plist_and_launchctl_used() {
+    let b = Box_::new("partial-default");
+    let agents_dir = b.root.join("agents").display().to_string();
+    let overrides = [
+        (AGENT_LABEL_ENV, "com.example.test"),
+        (AGENT_DIR_ENV, agents_dir.as_str()),
+        (AGENT_LAUNCHCTL_ENV, "/stub/launchctl"),
+    ];
+    for mask in 1u8..7u8 {
+        let mut env = HashMap::new();
+        for (bit, (k, v)) in overrides.iter().enumerate() {
+            if (mask & (1 << bit)) != 0 {
+                env.insert((*k).into(), (*v).into());
+            }
+        }
+        assert_eq!(
+            b.err(Act::On, &env, |_, _| panic!("ran")),
+            "airport server-agent: AIRPORT_SERVER_AGENT_LABEL, AIRPORT_SERVER_AGENT_DIR, and AIRPORT_SERVER_AGENT_LAUNCHCTL must all be set together",
+            "mask={mask}"
+        );
+    }
+
+    let empty = env_of(&[]);
+    let (res, calls) = b.run(Act::Status, &empty, |_, a| {
+        if a[0] == "print" {
+            out(113, "", "")
+        } else {
+            out(1, "", "")
+        }
+    });
+    let status = res.unwrap();
+    let expected_plist = b
+        .root
+        .join("home/Library/LaunchAgents/com.btimothy-har.airport.server.plist");
+    assert!(
+        status.contains(&format!("absent ({})", expected_plist.display())),
+        "got: {status}"
+    );
+    assert!(status.contains("not loaded"), "got: {status}");
+    assert!(!b.root.join("home/Library").exists());
+    assert_eq!(
+        calls[0].0, "launchctl",
+        "expected default launchctl program"
+    );
+    assert_eq!(
+        calls[0].1,
+        vec!["print", "gui/501/com.btimothy-har.airport.server"]
+    );
+}
