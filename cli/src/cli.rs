@@ -196,6 +196,25 @@ fn dispatch(
                         })
                         .map(|s| vec![s])
                 }
+                "assign" => messages::parse_assign_args(args)
+                    .and_then(|(flight, ticket, text)| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            messages::run_assign(
+                                cfg,
+                                ctx,
+                                &flight,
+                                ticket,
+                                text,
+                                &messages::Runtime {
+                                    runner,
+                                    env,
+                                    clock,
+                                    stop: delivery::stop_flag(),
+                                },
+                            )
+                        })
+                    })
+                    .map(|s| vec![s]),
                 "send" => messages::parse_send_args(args, None)
                     .and_then(|(flight, text)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
