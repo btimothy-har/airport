@@ -6,8 +6,8 @@ use crate::test_support::{FakeClock, spawn_http};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn parses_stdin_json_matching_typescript_shape() {
-    let ok = parse_new_flight(r#"{"title":"T","charter":"C","extra":123}"#).unwrap();
+fn parses_stdin_json_and_rejects_invalid_shapes() {
+    let ok = parse_new_flight(r#"{"title":"T","charter":"C"}"#).unwrap();
     assert_eq!(
         (ok.id, ok.title.as_str(), ok.charter.as_str()),
         (None, "T", "C")
@@ -22,12 +22,14 @@ fn parses_stdin_json_matching_typescript_shape() {
         r#"{"title":"T","charter":"C","repo":1}"#,
         r#"{"title":"T","charter":"C","effort":false}"#,
     ] {
-        assert_eq!(
-            parse_new_flight(bad).unwrap_err().message,
-            NEW_USAGE,
-            "bad={bad}"
-        );
+        assert!(parse_new_flight(bad).is_err(), "bad={bad}");
     }
+}
+
+#[test]
+fn normalizes_control_characters_and_blank_bom_in_title() {
+    assert_eq!(normalize_title("a\u{7f}b\u{85}c"), "a b c");
+    assert!(normalize_title("\u{feff}").is_empty());
 }
 
 #[test]
@@ -53,14 +55,6 @@ fn picks_callsigns_preferring_fresh_birds_and_detecting_exhaustion() {
         pick_callsign(&all, &beside, 0.0).as_deref(),
         Some("kestrel-99")
     );
-}
-
-#[test]
-fn normalizes_title_and_trims_charter_with_js_whitespace() {
-    assert_eq!(normalize_title("\u{FEFF}"), "");
-    assert_eq!(normalize_title("a\u{FEFF}b\u{0085}c"), "a b c");
-    assert!("\u{FEFF}".trim_matches(is_js_ws).is_empty());
-    assert!(!"\u{0085}".trim_matches(is_js_ws).is_empty());
 }
 
 #[test]

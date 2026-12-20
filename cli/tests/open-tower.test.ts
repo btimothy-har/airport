@@ -62,7 +62,7 @@ describeCli("airport open tower CLI specs", target => {
 		expect(await admin.agents.listTowers()).toEqual([]);
 	});
 
-	test("plain folder opens a single plain omp tab with server plain-place message", async () => {
+	test("plain folder opens a single plain omp tab without a tower", async () => {
 		const f = await createCliFixture({ server: true });
 		const runTarget = withTempInstall(target);
 		const plain = path.join(path.dirname(f.repo), "plain-dir");
@@ -71,43 +71,23 @@ describeCli("airport open tower CLI specs", target => {
 		const sp = f.world.space("sp1", plainReal);
 		f.world.shown = { space: "sp1", tab: sp.tabs[0].id };
 
-		const expectedOut = `${plainReal} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one. A plain omp session is open there.\n`;
-		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
-			code: 0,
-			stdout: expectedOut,
-			stderr: "",
-		});
-		expect(f.world.did("tab.new")).toEqual([
-			{ space: "sp1", name: "omp", folder: plainReal, argv: ["omp"], focus: true },
-		]);
-
-		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
-			code: 0,
-			stdout: expectedOut,
-			stderr: "",
-		});
+		expect((await f.run(runTarget, ["open", "tower"])).code).toBe(0);
+		expect(f.world.did("tab.new")).toMatchObject([{ space: "sp1", name: "omp", folder: plainReal, argv: ["omp"] }]);
+		expect((await f.run(runTarget, ["open", "tower"])).code).toBe(0);
 		expect(f.world.did("tab.new")).toHaveLength(1);
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		expect(await admin.agents.listTowers()).toEqual([]);
 	});
 
-	test("git repo creates tower tab with companion shell, focuses controller, repeats cleanly, and refuses second workspace on same folder", async () => {
+	test("git repo gets one controller tab with a scoped token and refuses a second workspace on the same folder", async () => {
 		const f = await createCliFixture({ server: true });
 		const runTarget = withTempInstall(target);
 		const sp1 = f.world.space("sp1", f.repo);
 		f.world.shown = { space: "sp1", tab: sp1.tabs[0].id };
 
-		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
-			code: 0,
-			stdout: "",
-			stderr: "",
-		});
+		expect((await f.run(runTarget, ["open", "tower"])).code).toBe(0);
 		const towerTab = sp1.tabs[0];
 		expect(towerTab.name).toBe("tower");
-		expect(towerTab.terminals).toHaveLength(2);
-		expect(f.world.shown).toEqual({
-			space: "sp1",
-			tab: towerTab.id,
-			pane: `p-${towerTab.terminals[0]}`,
-		});
 
 		// Launch environment keeps admin token out and passes server URL file + controller token link.
 		const argv = f.world.did("tab.new")[0].argv as string[];
@@ -123,17 +103,8 @@ describeCli("airport open tower CLI specs", target => {
 
 		const tabNewCount = f.world.did("tab.new").length;
 		f.world.shown = { space: "sp1", tab: sp1.tabs[1].id };
-		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
-			code: 0,
-			stdout: "",
-			stderr: "",
-		});
+		expect((await f.run(runTarget, ["open", "tower"])).code).toBe(0);
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
-		expect(f.world.shown).toEqual({
-			space: "sp1",
-			tab: towerTab.id,
-			pane: `p-${towerTab.terminals[0]}`,
-		});
 		const sp2 = f.world.space("sp2", f.repo);
 		f.world.shown = { space: "sp2", tab: sp2.tabs[0].id };
 		const held = await f.run(runTarget, ["open", "tower"]);

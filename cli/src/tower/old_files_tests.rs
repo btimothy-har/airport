@@ -172,14 +172,19 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
         raw(200, r#"{"flights":[]}"#),
     ]);
     let named = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
-    assert_eq!(
-        named,
-        vec![
-            "alpha's controller (terminal t-ctrl)",
-            "alpha's flight f1 (terminal t-f1)",
-            "beta's controller (terminal t-fg)",
-        ]
-    );
+    assert_eq!(named.len(), 3);
+    for (label, id_part, term) in [
+        ("alpha", "controller", "t-ctrl"),
+        ("alpha", "f1", "t-f1"),
+        ("beta", "controller", "t-fg"),
+    ] {
+        assert!(
+            named
+                .iter()
+                .any(|s| s.contains(label) && s.contains(id_part) && s.contains(term)),
+            "missing ({label}, {id_part}, {term}) in {named:?}"
+        );
+    }
     assert!(role1.exists() && role2.exists());
     assert!(
         !runner

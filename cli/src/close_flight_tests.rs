@@ -425,7 +425,7 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
     );
     assert!(r_own.0.lock().unwrap().iter().any(|c| c[1] == "kill"));
 
-    // Non-list argv (e.g. string) is treated as own terminal, ended and closed (matches TS Array.isArray).
+    // Non-list argv (e.g. string) is treated as own terminal, ended and closed.
     let r_str_argv = ScriptedRunner::new(|_, a| match a[0] {
         "get" => out(
             0,

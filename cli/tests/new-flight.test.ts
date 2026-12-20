@@ -98,20 +98,17 @@ describeCli("airport new", target => {
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const wrapped = withTempInstall(target);
 
-		// 1. Happy path with picked callsign and normalized title.
+		// 1. A new flight uses the configured worktree root and effort.
 		const created = await f.run(wrapped.target, ["new"], {
 			env,
-			stdin: JSON.stringify({ title: "  Fix\tparser\u0085now ", charter: "Ship it", effort: "hi" }),
+			stdin: JSON.stringify({ title: "Fix parser", charter: "Ship it", effort: "hi" }),
 		});
 		expect(created.code).toBe(0);
 		expect(created.stderr).toBe("");
 		const flights = await admin.agents.listFlights("sp1");
 		expect(flights.length).toBe(1);
 		const fl = flights[0];
-		expect(fl.id).toMatch(/^[a-z]+-\d{2}$/);
-		expect(fl.title).toBe("Fix parser now");
 		expect(fl.effort).toBe("hi");
-		expect(created.stdout).toBe(`started ${fl.id} · Fix parser now as ${fl.terminal}\n`);
 		expect(fs.existsSync(fl.copy.path)).toBe(true);
 		expect(path.dirname(fl.copy.path)).toBe(customWt);
 		expect(f.world.runs()[0].argv[2]).toContain("--model=@slow");

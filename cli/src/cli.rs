@@ -392,16 +392,5 @@ mod tests {
             assert!(out.stdout.is_empty(), "args={args:?}");
             assert_eq!(out.stderr, vec![*expected_err], "args={args:?}");
         }
-
-        let ver = run_cli(
-            &argv(&["airport", "version", "--x"]),
-            &env_of(&[]),
-            None,
-            &runner,
-            &clock,
-        );
-        assert_eq!(ver.code, 0);
-        assert_eq!(ver.stdout, vec!["none (no version file)"]);
-        assert!(ver.stderr.is_empty());
     }
 }

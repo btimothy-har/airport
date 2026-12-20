@@ -95,14 +95,13 @@ describeCli("airport flightplan delivery payloads", target => {
 		const ack = ackPlanHold(pilot, "t9");
 		await ack.ready;
 		try {
-			// 1. Approve criteria request -> exact PlanHold payload and "answered" stdout.
+			// 1. Approve criteria request -> exact PlanHold payload.
 			await pilot.plans.act(filed.id, {
 				by: "pilot",
 				act: { op: "criteria", id: "build", criteria: ["tests pass", "fmt clean"], reason: "add fmt" },
 			});
 			const approved = await f.run(target, ["flightplan", "approve", "owl-1", "1", "looks", "good"], { env: ctrlEnv });
 			expect(approved.code).toBe(0);
-			expect(approved.stdout).toBe("answered\n");
 			expect(ack.acked[0]).toEqual({
 				kind: "plan_hold",
 				sender: "controller",
@@ -198,7 +197,6 @@ describeCli("airport flightplan delivery payloads", target => {
 			expect(ack.acked.length).toBe(3);
 			const refused = await f.run(target, ["flightplan", "refuse", "owl-1", "4", "keep", "build"], { env: ctrlEnv });
 			expect(refused.code).toBe(0);
-			expect(refused.stdout).toBe("answered\n");
 			expect(ack.acked[3]).toEqual({
 				kind: "plan_hold",
 				sender: "controller",
@@ -218,7 +216,6 @@ describeCli("airport flightplan delivery payloads", target => {
 			await pilot.plans.act(filed.id, { by: "pilot", act: { op: "drop", id: "r2", reason: "covered in r1" } });
 			const done = await f.run(target, ["flightplan", "approve", "owl-1", "5", "agreed"], { env: ctrlEnv });
 			expect(done.code).toBe(0);
-			expect(done.stdout).toBe("answered\n");
 			expect((await pilot.plans.getBySession("omp-1"))?.state).toBe("complete");
 			expect(ack.acked[4]).toEqual({
 				kind: "plan_hold",

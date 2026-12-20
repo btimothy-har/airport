@@ -595,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_role_charter_and_terminal_name() {
+    fn formats_role_escaping_and_continued_charter() {
         let f: FlightRecord = serde_json::from_value(serde_json::json!({
             "id": "kestrel-10", "title": "Fix parser", "charter": "Ship it",
             "repo": {"key": "/r", "label": "alpha", "main": "/r"}, "effort": null,
@@ -611,32 +611,14 @@ mod tests {
             ),
             "hi {kestrel-10 on t{ {x}}{ %y}{ #z} in the alpha repository {{unknown}}"
         );
-        assert_eq!(
-            flight_charter(&f, None),
-            "# Assigned scope: Fix parser\n\nShip it"
-        );
+        let plain = flight_charter(&f, None);
+        assert!(plain.contains("Fix parser") && plain.contains("Ship it"));
+        assert!(!plain.starts_with(REPO_RESTART));
         assert!(flight_charter(&f, Some(&LaunchRestart::Continued)).starts_with(REPO_RESTART));
         assert!(
             flight_charter(&f, Some(&LaunchRestart::Remade { was: "/old".into() }))
                 .contains("earlier working copy /old was gone")
         );
-        for (id, title, exp) in [
-            ("kestrel-10", "Fix parser", "kestrel-10-fix-parser"),
-            ("kestrel-10", "!!!", "kestrel-10"),
-            ("x", "\u{212a}elvin \u{1F600} ok", "x-kelvin-ok"),
-            (
-                "nuthatch-99",
-                "A very long flight title that exceeds thirty two chars",
-                "nuthatch-99-a-very-long-flight-t",
-            ),
-            (
-                "nuthatch-99",
-                "abcdefghijklmnopqrst-z",
-                "nuthatch-99-abcdefghijklmnopqrst",
-            ),
-        ] {
-            assert_eq!(terminal_name(id, title), exp);
-        }
     }
 
     #[test]

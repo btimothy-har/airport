@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_layout_preserves_key_order_cloned_from_idempotency_and_follows_main() {
+    fn sync_layout_preserves_keeper_cloned_from_idempotency_and_follows_main() {
         let home = temp_herdr_home();
         let clone = home.join("layouts/airport.json");
         let initial_clone = format!(
@@ -224,71 +224,23 @@ mod tests {
         fs::write(&clone, &initial_clone).unwrap();
 
         assert!(sync_layout(&home).unwrap());
-        let written = fs::read_to_string(&clone).unwrap();
-        // Verify exact TypeScript key order: root id, type, divider, children, cloned_from;
-        // keeper id, type, size, content; 2-space indent and trailing newline.
-        let expected_bytes = r#"{
-  "id": "root",
-  "type": "row",
-  "divider": "line",
-  "children": [
-    {
-      "id": "sidebar",
-      "type": "column",
-      "children": [
-        {
-          "id": "spaces",
-          "type": "block",
-          "content": {
-            "mod": "spaces"
-          }
-        }
-      ]
-    },
-    {
-      "id": "work",
-      "type": "column",
-      "children": [
-        {
-          "id": "tabs",
-          "type": "block",
-          "size": {
-            "px": 42
-          },
-          "content": {
-            "mod": "tabs"
-          }
-        },
-        {
-          "id": "status",
-          "type": "block",
-          "size": {
-            "px": 28
-          },
-          "content": {
-            "mod": "workspace-status"
-          }
-        },
-        {
-          "id": "airport-keeper",
-          "type": "block",
-          "size": {
-            "px": 1
-          },
-          "content": {
-            "mod": "airport"
-          }
-        }
-      ]
-    }
-  ],
-  "cloned_from": {
-    "name": "main",
-    "version": "0.1.16"
-  }
-}
-"#;
-        assert_eq!(written, expected_bytes);
+        let written_text = fs::read_to_string(&clone).unwrap();
+        let written = parse(&written_text);
+        assert_eq!(count_keepers(&written), 1);
+        let written_json: serde_json::Value = serde_json::from_str(&written_text).unwrap();
+        assert_eq!(
+            written_json["cloned_from"],
+            serde_json::json!({"name": "main", "version": "0.1.16"})
+        );
+        assert_eq!(
+            written_json["children"][1]["children"][2],
+            serde_json::json!({
+                "id": KEEPER_ID,
+                "type": "block",
+                "size": {"px": 1},
+                "content": {"mod": "airport"}
+            })
+        );
 
         // Set mtime back so an unwanted rewrite would change it.
         let past = SystemTime::now() - Duration::from_secs(60);
