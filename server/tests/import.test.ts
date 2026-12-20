@@ -3,8 +3,6 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { SCRATCHPAD_FILE } from "../../core/store/scratchpad.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
 import { type ImportFixture, importFixture, type MigrationCopyFixture, migrationCopyFixture, runMigrate, runMigrationCopy, startServed, walLiveFixture } from "./import-fixture.ts";
 import { api, bearer, mintToken } from "./tickets-fixture.ts";
 
@@ -262,9 +260,9 @@ describe("airport-migration-copy CLI", () => {
 	])("leaves an unadmitted copy when scratchpad.db is %s", (_label, contents) => {
 		const fixture = migrationCopyFixture("databases");
 		// With no reader holding the WAL open, a writeable backup connection can checkpoint on close.
-		leaveUncheckpointedWal(path.join(fixture.liveDir, TICKET_FILE), fixture.root);
-		const allowedShm = [`${TICKET_FILE}-shm`];
-		const sourceDb = path.join(fixture.liveDir, SCRATCHPAD_FILE);
+		leaveUncheckpointedWal(path.join(fixture.liveDir, "airport.db"), fixture.root);
+		const allowedShm = ["airport.db-shm"];
+		const sourceDb = path.join(fixture.liveDir, "scratchpad.db");
 		fs.unlinkSync(sourceDb);
 		if (contents !== null) fs.writeFileSync(sourceDb, contents);
 		const before = snapshotTree(fixture.liveDir, allowedShm);
@@ -272,14 +270,14 @@ describe("airport-migration-copy CLI", () => {
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain("SQLite backup: scratchpad.db");
-		expect(fs.readdirSync(fixture.copyDir)).toContain(TICKET_FILE);
+		expect(fs.readdirSync(fixture.copyDir)).toContain("airport.db");
 		expect(snapshotTree(fixture.liveDir, allowedShm)).toEqual(before);
 		expectIncompleteCopy(fixture);
 	});
 
 	test.skipIf(process.getuid?.() === 0)("refuses a WAL source when SQLite cannot create its missing SHM", () => {
 		const fixture = migrationCopyFixture("databases");
-		const sourceDb = path.join(fixture.liveDir, SCRATCHPAD_FILE);
+		const sourceDb = path.join(fixture.liveDir, "scratchpad.db");
 		leaveUncheckpointedWal(sourceDb, fixture.root);
 		fs.unlinkSync(`${sourceDb}-shm`);
 		fs.chmodSync(fixture.liveDir, 0o500);
@@ -423,7 +421,7 @@ describe("airport-server migrate CLI", () => {
 			return `unsafe copy: overlaps a live directory: ${JSON.stringify(root)}`;
 		}],
 		["AIRPORT_SERVER_DB_PATH inside copy", ({ copyDir, env }) => {
-			const dbPath = path.join(copyDir, TICKET_FILE);
+			const dbPath = path.join(copyDir, "airport.db");
 			env.AIRPORT_SERVER_DB_PATH = dbPath;
 			return `unsafe copy: contains the configured server database: ${JSON.stringify(dbPath)}`;
 		}],
@@ -594,7 +592,7 @@ describe("airport-server migrate CLI", () => {
 
 	test("stamped v3 airport.db missing tickets refuses migration without changing source or destination", () => {
 		const fixture = importFixture();
-		const ticketDbPath = path.join(fixture.copyDir, TICKET_FILE);
+		const ticketDbPath = path.join(fixture.copyDir, "airport.db");
 		fs.rmSync(ticketDbPath);
 		{
 			using emptyV3 = new Database(ticketDbPath);
@@ -609,7 +607,7 @@ describe("airport-server migrate CLI", () => {
 		const rootShm = ["airport.db-shm", "scratchpad.db-shm"];
 		fs.writeFileSync(path.join(fixture.home, ".sqliterc"), ".quit\n");
 		try {
-			for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
+			for (const file of ["airport.db", "scratchpad.db"]) {
 				const walPath = path.join(fixture.liveDir, `${file}-wal`);
 				expect(fs.existsSync(walPath)).toBe(true);
 				expect(fs.statSync(walPath).size).toBeGreaterThan(0);
@@ -642,11 +640,11 @@ describe("airport-server migrate CLI", () => {
 		expect(snapshotTree(fixture.destDir)).toEqual([]);
 		expect(fs.readFileSync(path.join(fixture.copyDir, ".airport-import-copy"), "utf8")).toBe("airport-import-copy-v1\n");
 
-		for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
+		for (const file of ["airport.db", "scratchpad.db"]) {
 			using copyDb = new Database(path.join(fixture.copyDir, file), { readonly: true });
 			expect(copyDb.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
 			expect(copyDb.query("PRAGMA journal_mode").values()).toEqual([["delete"]]);
-			const table = file === TICKET_FILE ? "tickets" : "entries";
+			const table = file === "airport.db" ? "tickets" : "entries";
 			expect(copyDb.query(`SELECT id FROM ${table} ORDER BY id`).values()).toEqual([[1], [2]]);
 			for (const suffix of ["-wal", "-journal", "-shm"]) {
 				expect(fs.existsSync(path.join(fixture.copyDir, `${file}${suffix}`))).toBe(false);
