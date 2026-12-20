@@ -311,44 +311,44 @@ async fn stream_events(
             }
             None
         }
-        TokenRole::Pilot => {
-            let Some(own_tower) = auth.identity.tower_id.as_deref() else {
-                return api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "pilot token missing tower_id",
-                );
-            };
-            let Some(own_term) = auth.identity.terminal_key.as_deref() else {
-                return api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "pilot token missing terminal_key",
-                );
-            };
-            match query.session_key.as_deref() {
-                Some(raw) => {
-                    let sk = raw.trim();
-                    if sk.is_empty() {
-                        return api_error(
-                            StatusCode::BAD_REQUEST,
-                            "bad_request",
-                            "session_key must be non-empty",
-                        );
-                    }
-                    if let Err(resp) = agents::require_pilot_session(&auth, own_tower, sk, own_term)
-                    {
-                        return resp;
-                    }
-                    Some(sk.to_string())
+        TokenRole::Pilot => match query.session_key.as_deref() {
+            Some(raw) => {
+                let sk = raw.trim();
+                if sk.is_empty() {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "bad_request",
+                        "session_key must be non-empty",
+                    );
                 }
-                None => auth
-                    .identity
-                    .flight_id
-                    .as_deref()
-                    .map(|f| format!("{own_tower}/{f}@{own_term}")),
+                let Some(own_tower) = auth.identity.tower_id.as_deref() else {
+                    return api_error(
+                        StatusCode::FORBIDDEN,
+                        "forbidden",
+                        "pilot token missing tower_id",
+                    );
+                };
+                let Some(own_term) = auth.identity.terminal_key.as_deref() else {
+                    return api_error(
+                        StatusCode::FORBIDDEN,
+                        "forbidden",
+                        "pilot token missing terminal_key",
+                    );
+                };
+                if let Err(resp) = agents::require_pilot_session(&auth, own_tower, sk, own_term) {
+                    return resp;
+                }
+                Some(sk.to_string())
             }
-        }
+            None => match (
+                auth.identity.tower_id.as_deref(),
+                auth.identity.flight_id.as_deref(),
+                auth.identity.terminal_key.as_deref(),
+            ) {
+                (Some(t), Some(f), Some(k)) => Some(format!("{t}/{f}@{k}")),
+                _ => None,
+            },
+        },
         TokenRole::Controller => match query.session_key.as_deref() {
             Some(raw) => {
                 let sk = raw.trim();
