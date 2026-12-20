@@ -2,7 +2,7 @@ HERDR_HOME ?= $(HOME)/.config/herdr-app
 CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
 OMP_VERSION ?=
-# Set SERVER=1 with `make airport` to build the Rust server in release mode and lay bin/airport-server (required on a first install or when upgrading from local mode); omitted keeps the installed server binary.
+# Server-only install: a first install needs SERVER=1 (builds airport-server in release mode and lays bin/airport-server); omitted keeps an existing server install.
 SERVER ?=
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
 TESTS ?= core/tests $(shell find program/tests omp-session/tests -name '*.test.ts' ! -name 'server.test.ts' ! -name 'server-omp.test.ts' ! -name 'flight-plan.test.ts' | sort) herdr-views/tests prompts/tests $(shell find extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort) imports.test.ts
@@ -16,7 +16,7 @@ RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 
 # The development install: builds the Rust `airport` binary (and `airport-server` when SERVER=1) and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 airport: template
-	cargo build --release -p airport
+	cargo build --release --target-dir "$(CURDIR)/target" -p airport
 	$(if $(SERVER),cd server && AIRPORT_SERVER_COMMIT="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" cargo build --release --target-dir "$(CURDIR)/server/target")
 	./target/release/airport install "$(HERDR_HOME)" $(if $(SERVER),--server "$(CURDIR)/server/target/release/airport-server")
 # Builds prompts/templates/FLIGHT_TEMPLATE.md (git-ignored) in the test image against the pinned omp: the install refuses a checkout without it. The controller's template, CONTROLLER_TEMPLATE.md, is a tracked file beside it and is not built.

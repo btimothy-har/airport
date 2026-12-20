@@ -556,17 +556,24 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
         sb.root.join("rel-state").display()
     )));
 
-    // Replacing bin/airport-server changes inode and an open handle on the old file still reads old bytes.
+    // Replacing bin/airport and bin/airport-server changes inodes and open handles on the old files still read old bytes.
+    let cli_dst = program.join("bin/airport");
+    let old_cli_ino = fs::metadata(&cli_dst).unwrap().ino();
+    let mut open_old_cli = fs::File::open(&cli_dst).unwrap();
+    fs::write(&sb.cli_bin, "#!/bin/sh\necho airport-new\n").unwrap();
     let srv_dst = program.join("bin/airport-server");
     let old_ino = fs::metadata(&srv_dst).unwrap().ino();
     let mut open_old = fs::File::open(&srv_dst).unwrap();
     fs::write(&sb.server_bin, "#!/bin/sh\necho server-new\n").unwrap();
     sb.run_default(&herdr, &rel_env).unwrap();
+    assert_ne!(fs::metadata(&cli_dst).unwrap().ino(), old_cli_ino);
+    let mut old_cli_bytes = String::new();
+    open_old_cli.read_to_string(&mut old_cli_bytes).unwrap();
+    assert_eq!(old_cli_bytes, "#!/bin/sh\necho airport\n");
     assert_ne!(fs::metadata(&srv_dst).unwrap().ino(), old_ino);
     let mut old_bytes = String::new();
     open_old.read_to_string(&mut old_bytes).unwrap();
     assert_eq!(old_bytes, "#!/bin/sh\necho server\n");
-
     // Fresh-sandbox AIRPORT_HOME inside not-yet-existing <home>/airport refuses without creating folders.
     let fresh = Sandbox::new("herdr");
     let fresh_program = fresh.home.join("airport");
@@ -590,12 +597,14 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
     );
     assert_eq!(snapshot_tree(&fresh.root), fresh_before);
 
-    // Wrapper, copied file, server-version, and stray symlinked dir never touch outside files.
+    // Wrapper, bin/airport, copied file, server-version, and stray symlinked dir never touch outside files.
     let out_wrap = sb.root.join("outside-wrap.txt");
+    let out_cli = sb.root.join("outside-cli.txt");
     let out_copy = sb.root.join("outside-copy.txt");
     let out_sver = sb.root.join("outside-sver.txt");
     for (p, dst) in [
         (&out_wrap, program.join("airport")),
+        (&out_cli, program.join("bin/airport")),
         (&out_copy, program.join("client/index.ts")),
         (&out_sver, program.join("server-version")),
     ] {
@@ -610,6 +619,7 @@ fn guards_version_on_copy_failure_atomic_binary_symlink_safety_and_equality() {
     sb.run_default(&herdr, &rel_env).unwrap();
     for (p, dst) in [
         (&out_wrap, program.join("airport")),
+        (&out_cli, program.join("bin/airport")),
         (&out_copy, program.join("client/index.ts")),
         (&out_sver, program.join("server-version")),
     ] {
@@ -1062,6 +1072,36 @@ fn sweep_removes_old_program_dir_and_never_follows_symlinks_outside_install() {
         fs::read_to_string(outside.join("keep.txt")).unwrap(),
         "do not touch"
     );
+}
+
+#[test]
+fn failed_binary_laydown_leaves_prior_typescript_install_and_wrapper_intact() {
+    let sb = Sandbox::new("herdr");
+    let herdr = FakeHerdr::new(&sb.home);
+    let program = sb.home.join("airport");
+    let old_entry = program.join("program/cli/cli.ts");
+    let old_wrapper = program.join("airport");
+    let old_version = program.join("version");
+    fs::create_dir_all(old_entry.parent().unwrap()).unwrap();
+    fs::write(&old_entry, "// old ts cli\n").unwrap();
+    let wrapper_bytes = format!(
+        "#!/bin/sh\nunset AIRPORT_SERVER_URL\nexport HERDR_APP_HOME='{}' AIRPORT_HOME='{}' AIRPORT_SERVER_URL_FILE='{}/server.url'\nPATH='/usr/bin':\"$PATH\" exec '/opt/bun/bin/bun' '{}' \"$@\"\n",
+        sb.home.display(),
+        sb.state.display(),
+        sb.user_home.join(".local/state/airport-server").display(),
+        old_entry.display()
+    );
+    fs::write(&old_wrapper, &wrapper_bytes).unwrap();
+    fs::write(&old_version, "0.1.0 abcdef1\n").unwrap();
+
+    // A non-empty directory at bin/airport forces stage_executable's rename to fail.
+    fs::create_dir_all(program.join("bin/airport")).unwrap();
+    fs::write(program.join("bin/airport/blocker"), "x").unwrap();
+
+    assert!(sb.run_default(&herdr, &sb.base_env()).is_err());
+    assert_eq!(fs::read_to_string(&old_wrapper).unwrap(), wrapper_bytes);
+    assert_eq!(fs::read_to_string(&old_entry).unwrap(), "// old ts cli\n");
+    assert!(!old_version.exists());
 }
 
 pub(crate) fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
