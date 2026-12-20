@@ -626,6 +626,13 @@ pub(crate) mod tests {
         count: usize,
         handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
     ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
+        spawn_http_with_body(count, move |m, p, _| handler(m, p))
+    }
+
+    pub(crate) fn spawn_http_with_body(
+        count: usize,
+        handler: impl Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
+    ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -660,15 +667,16 @@ pub(crate) mod tests {
                         len = v.trim().parse().unwrap_or(0);
                     }
                 }
+                let mut req_body = vec![0u8; len];
                 if len > 0 {
-                    let _ = r.read_exact(&mut vec![0u8; len]);
+                    let _ = r.read_exact(&mut req_body);
                 }
                 let mut it = first.split_whitespace();
                 let (m, p) = (
                     it.next().unwrap_or("").to_string(),
                     it.next().unwrap_or("").to_string(),
                 );
-                let (status, body) = handler(&m, &p);
+                let (status, body) = handler(&m, &p, &req_body);
                 seen.push((m, p));
                 let resp = format!(
                     "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",

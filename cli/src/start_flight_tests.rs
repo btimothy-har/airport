@@ -1,7 +1,7 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
-use crate::launch::tests::{FakeClock, spawn_http};
+use crate::launch::tests::{FakeClock, spawn_http, spawn_http_with_body};
 use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
 use airport_protocol::{FlightRecord, Tower};
@@ -155,6 +155,59 @@ fn start_refuses_running_flight_and_unendable_live_terminal_and_drops_remade_cop
     assert_eq!(e1.message, "flight kestrel-10 is already running as t-old");
     assert_eq!(b1.join().unwrap().len(), 1);
 
+    // 1b. Still-starting flight (live, status: null, launched < 120 s ago) is refused even when session row names main.
+    let main_for_start = repo.display().to_string();
+    let (u1b, b1b) = spawn_http(1, move |m, p| {
+        assert!(m == "GET" && p.starts_with("/api/v1/towers/sp1/sessions?prefix="));
+        (200, serde_json::json!({"sessions":[{"key":"sp1/kestrel-10@t-old","terminal":"t-old","worktree":main_for_start,"omp_session_id":null}]}).to_string())
+    });
+    let env1b = env_of(&[
+        ("AIRPORT_HOME", ahome.to_str().unwrap()),
+        ("AIRPORT_SPACE", "sp1"),
+        (SERVER_URL_ENV, &u1b),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg1b = ServerConfig::require_from_env(&env1b).unwrap();
+    let ctx1b = make_ctx(&cfg1b, &env1b, &repo, &wt, 150_000);
+    let r1b = ScriptedRunner::new(|_, a| match a[0] {
+        "ls" => out(
+            0,
+            r#"{"terminals":[{"address":"t-old","state":"live","status":null}]}"#,
+        ),
+        other => panic!("unexpected hc {other}"),
+    });
+    let e1b = start(
+        &cfg1b,
+        &ctx1b,
+        "kestrel-10",
+        &env1b,
+        &r1b,
+        &FakeClock::new(200_000),
+        None,
+        Some(&uhome),
+    )
+    .unwrap_err();
+    assert_eq!(e1b.message, "flight kestrel-10 is already running as t-old");
+    assert_eq!(b1b.join().unwrap().len(), 1);
+
+    // 1c. Unreadable terminal list fails with hc's error and makes zero HTTP calls or kills.
+    let r1c = ScriptedRunner::new(|_, a| match a[0] {
+        "ls" => out(1, r#"{"error":{"kind":"internal","message":"herdr down"}}"#),
+        other => panic!("unexpected hc {other}"),
+    });
+    let e1c = start(
+        &cfg1,
+        &ctx1,
+        "kestrel-10",
+        &env1,
+        &r1c,
+        &FakeClock::new(200_000),
+        None,
+        Some(&uhome),
+    )
+    .unwrap_err();
+    assert_eq!(e1c.message, "hc ls failed: herdr down");
     // 2. Unplaced live terminal whose hc kill fails refuses AND drops the remade copy without releasing tickets.
     let wt_gone = base.join("gone-wt");
     let wt_root = base.join("wt-root");
@@ -303,13 +356,19 @@ fn start_maps_replace_409_and_appends_back_lines_on_launch_failure() {
             "created_at": 0, "updated_at": 0
         })
     };
-    let (url, bg) = spawn_http(9, move |m, p| {
+    let first_release = std::sync::atomic::AtomicBool::new(true);
+    let (url, bg) = spawn_http_with_body(9, move |m, p, req_body| {
         match (m, p) {
         ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => {
             (200, r#"{"sessions":[]}"#.into())
         }
         ("GET", "/api/v1/towers") => (200, r#"{"towers":[]}"#.into()),
         ("POST", "/api/v1/tickets/release-all") => {
+            if first_release.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let v: serde_json::Value = serde_json::from_slice(req_body).unwrap();
+                assert_eq!(v["holder"], "sp1/kestrel-10@t-old");
+                assert_eq!(v["reason"], "the flight was started again");
+            }
             (200, serde_json::json!({"tickets": [tjson(7)]}).to_string())
         }
         ("GET", p) if p.starts_with("/api/v1/tickets?assigned_to=") => (
@@ -366,5 +425,47 @@ fn start_maps_replace_409_and_appends_back_lines_on_launch_failure() {
             .contains("Assigned to its earlier session and not claimed: #9: assign them again")
     );
     assert_eq!(bg.join().unwrap().len(), 9);
+
+    // Deliberate difference: when assigned_tickets fails after release_all_tickets, the error carries Back in the queue.
+    let (u_af, b_af) = spawn_http(4, move |m, p| match (m, p) {
+        ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => {
+            (200, r#"{"sessions":[]}"#.into())
+        }
+        ("GET", "/api/v1/towers") => (200, r#"{"towers":[]}"#.into()),
+        ("POST", "/api/v1/tickets/release-all") => {
+            (200, serde_json::json!({"tickets": [tjson(7)]}).to_string())
+        }
+        ("GET", p) if p.starts_with("/api/v1/tickets?assigned_to=") => (
+            500,
+            r#"{"error":"internal","message":"tickets down"}"#.into(),
+        ),
+        other => panic!("unexpected {other:?}"),
+    });
+    let env_af = env_of(&[
+        ("AIRPORT_HOME", ahome.to_str().unwrap()),
+        ("AIRPORT_SPACE", "sp1"),
+        (SERVER_URL_ENV, &u_af),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg_af = ServerConfig::require_from_env(&env_af).unwrap();
+    let ctx_af = make_ctx(&cfg_af, &env_af, &repo, &wt, 0);
+    let r_af = ScriptedRunner::new(|_, a| match a[0] {
+        "ls" => out(0, r#"{"terminals":[]}"#),
+        other => panic!("unexpected {other}"),
+    });
+    let e_af = start(
+        &cfg_af,
+        &ctx_af,
+        "kestrel-10",
+        &env_af,
+        &r_af,
+        &FakeClock::new(200_000),
+        Some(&inst),
+        Some(&uhome),
+    )
+    .unwrap_err();
+    assert_eq!(e_af.message, "tickets down\nBack in the queue: #7");
+    assert_eq!(b_af.join().unwrap().len(), 4);
     let _ = fs::remove_dir_all(&base);
 }
