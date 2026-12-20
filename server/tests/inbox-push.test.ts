@@ -276,21 +276,50 @@ describe("pushed controller inbox unread count", () => {
 		});
 		await sse.waitFor((list) => list.length >= 1);
 		const afterPostCount = sse.frames.length;
+		const pushedBefore = (JSON.parse(sse.frames.at(-1)!.data) as InboxUnreadEvent).data;
 
-		// Repeated GET /inbox must emit zero pushes.
-		const inbox1 = await req<{ post_cursor: number }>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+		// Repeated GET /inbox must emit zero pushes and agree with the pushed counts (R2).
+		const inbox1 = await req<{ counts: { total: number; updates: number; messages: number; conditions: number }; post_cursor: number }>(
+			`${url}/api/v1/towers/t1/inbox`,
+			ctrl,
+		);
+		expect(inbox1.body.counts).toEqual({
+			total: pushedBefore.total,
+			updates: pushedBefore.updates,
+			messages: pushedBefore.messages,
+			conditions: pushedBefore.conditions,
+		});
+		expect(inbox1.body.counts.total).toBe(
+			inbox1.body.counts.updates + inbox1.body.counts.messages + inbox1.body.counts.conditions,
+		);
 		await req(`${url}/api/v1/towers/t1/inbox`, ctrl);
 		await Bun.sleep(80);
 		expect(sse.frames.length).toBe(afterPostCount);
 
-		// Marking read emits exactly one push to total=0.
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ post_cursor: inbox1.body.post_cursor }),
-		});
+		// Marking read emits exactly one push to total=0, agreeing with POST /inbox/read and GET /inbox.
+		const readResp = await req<{ total: number; updates: number; messages: number; conditions: number }>(
+			`${url}/api/v1/towers/t1/inbox/read`,
+			ctrl,
+			{
+				method: "POST",
+				body: JSON.stringify({ post_cursor: inbox1.body.post_cursor }),
+			},
+		);
+		expect(readResp.status).toBe(200);
 		await sse.waitFor((list) => list.length === afterPostCount + 1);
 		const zeroEv = JSON.parse(sse.frames.at(-1)!.data) as InboxUnreadEvent;
 		expect(zeroEv.data).toEqual({ tower_id: "t1", total: 0, updates: 0, messages: 0, conditions: 0 });
+		expect(readResp.body).toEqual({
+			total: zeroEv.data.total,
+			updates: zeroEv.data.updates,
+			messages: zeroEv.data.messages,
+			conditions: zeroEv.data.conditions,
+		});
+		const inboxAfter = await req<{ counts: { total: number; updates: number; messages: number; conditions: number } }>(
+			`${url}/api/v1/towers/t1/inbox`,
+			ctrl,
+		);
+		expect(inboxAfter.body.counts).toEqual(readResp.body);
 
 		// Duplicate mark-read with same cursor emits zero pushes.
 		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
@@ -361,7 +390,26 @@ describe("pushed controller inbox unread count", () => {
 			ctrl,
 			{ "Last-Event-ID": "0" },
 		);
-		await Bun.sleep(150);
+		await Bun.sleep(120);
+		expect(sNoCursor.frames).toEqual([]);
+		expect(sWithCursor.frames).toEqual([]);
+
+		// Unrelated FlightUpdated leaving counts unchanged must NOT re-announce total=1 (guards boot seeding).
+		const putF9 = await req(`${second.url}/api/v1/towers/t1/flights/f9`, second.humanToken, {
+			method: "PUT",
+			body: JSON.stringify({
+				id: "f9",
+				title: "unrelated",
+				charter: "c",
+				repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
+				effort: "med",
+				terminal: "p9",
+				launched: 1000,
+				copy: { kind: "full", path: "/work/wt/f9", branch: "feat/y", base: "refs/remotes/origin/main", custom: null },
+			}),
+		});
+		expect(putF9.status).toBe(200);
+		await Bun.sleep(120);
 		expect(sNoCursor.frames).toEqual([]);
 		expect(sWithCursor.frames).toEqual([]);
 
@@ -370,5 +418,19 @@ describe("pushed controller inbox unread count", () => {
 		expect(inbox.status).toBe(200);
 		expect(inbox.body.counts.total).toBe(1);
 		expect(inbox.body.counts.messages).toBe(1);
+
+		// A genuine new unread item after restart pushes total=2 (also fails on base commit without push).
+		await req(`${second.url}/api/v1/towers/t1/message-board/topics`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ title: "after restart", text: "second" }),
+		});
+		await sNoCursor.waitFor((list) => list.length === 1);
+		expect((JSON.parse(sNoCursor.frames[0]!.data) as InboxUnreadEvent).data).toEqual({
+			tower_id: "t1",
+			total: 2,
+			updates: 0,
+			messages: 2,
+			conditions: 0,
+		});
 	});
 });
