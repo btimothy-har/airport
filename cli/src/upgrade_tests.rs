@@ -352,3 +352,28 @@ fn system_interactive_maps_signal_termination_to_128_plus_signal() {
         .unwrap();
     assert_eq!(code, 143);
 }
+
+#[test]
+fn named_prerelease_fetches_tag_install_sh_and_runs_sh_c_with_herdr_home() {
+    let s = Scratch::new("prerelease", true, Some("0.12.0 aaaaaaa\n"));
+    let tag_url =
+        "https://github.com/btimothy-har/airport/releases/download/airport-v0.13.0-rc.1/install.sh";
+    let script = "#!/bin/sh\nversion=0.13.0-rc.1\necho ok\n";
+    let net = FakeNet::new(vec![(tag_url, 200, script)]);
+    let sh = FakeSh(0, RefCell::new(Vec::new()));
+    let (res, _out) = s.call(Some("0.13.0-rc.1"), false, &env_of(&[]), &net, &sh);
+    assert_eq!(res.unwrap(), 0);
+    assert_eq!(*net.1.borrow(), vec![tag_url.to_string()]);
+    let ran = sh.1.borrow();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(
+        ran[0].0,
+        vec![
+            "sh",
+            "-c",
+            script,
+            "sh",
+            &s.0.join("home").to_string_lossy()
+        ]
+    );
+}

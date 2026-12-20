@@ -1,34 +1,12 @@
 use super::tests::{FakeHerdr, Sandbox, snapshot_tree, stub_which};
 use super::*;
+use crate::SystemClock;
 use crate::extras::lay_extras;
-use crate::server_agent::{ServerAgentAction, ServerAgentContext, server_agent};
 use crate::test_env::env_of;
-use crate::test_support::FakeClock;
-use crate::upgrade::{FetchedScript, InteractiveRunner, ScriptFetcher, upgrade};
 use crate::version::{Build, read_build};
-use crate::{SystemClock, http};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::os::unix::fs::symlink;
 use std::sync::Mutex;
-
-fn default_tools<'a>(
-    sb: &Sandbox,
-    which: &'a dyn Fn(&str) -> Option<PathBuf>,
-    bin: Option<PathBuf>,
-) -> InstallTools<'a> {
-    InstallTools {
-        bun: PathBuf::from("/opt/bun/bin/bun"),
-        which,
-        build: Build {
-            version: "dev".into(),
-            commit: "abcdef1234567890".into(),
-        },
-        bin,
-        server: Some(sb.server_bin.clone()),
-        user_home: Some(sb.user_home.clone()),
-    }
-}
 
 struct EnvCheckingHerdr {
     inner: FakeHerdr,
@@ -60,8 +38,15 @@ impl CommandRunner for EnvCheckingHerdr {
     }
 }
 
+fn top_entries(dir: &Path) -> BTreeSet<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 #[test]
-fn install_preserves_foreign_mods_and_sibling_state_and_refuses_symlinked_program_dir_holding_state()
+fn install_preserves_foreign_mods_sibling_state_bin_conflicts_and_refuses_symlinked_program_holding_state()
  {
     let sb = Sandbox::new("herdr");
     let foreign_mod = sb.home.join("mods/other/main.js");
@@ -82,18 +67,9 @@ fn install_preserves_foreign_mods_and_sibling_state_and_refuses_symlinked_progra
         "AIRPORT_HOME".into(),
         sibling_state.to_string_lossy().into_owned(),
     );
-    let which = stub_which(None);
+    let root_before = top_entries(&sb.root);
     let herdr = EnvCheckingHerdr::new(&sb.home);
-    let res = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    let res = sb.run_default(&herdr, &env).unwrap();
 
     // Foreign mod and sibling state folder survive untouched; stray inside airport/ is swept.
     assert_eq!(
@@ -105,17 +81,81 @@ fn install_preserves_foreign_mods_and_sibling_state_and_refuses_symlinked_progra
         "do not delete\n"
     );
     assert!(!stray_inside.exists());
-    // Lock is freed after install.
-    assert!(!sb.home.join("airport/.install.lock").exists());
+    // Real install lock (<home>/airport-install.lock) is freed after install.
+    assert!(!sb.home.join("airport-install.lock").exists());
     // Every herdr-app call received HERDR_APP_HOME=<home>.
-    let seen = herdr.seen_homes.lock().unwrap();
-    assert!(!seen.is_empty());
-    assert!(
-        seen.iter()
-            .all(|v| v.as_deref() == Some(herdr.expected_home.as_str()))
+    {
+        let seen = herdr.seen_homes.lock().unwrap();
+        assert!(!seen.is_empty());
+        assert!(
+            seen.iter()
+                .all(|v| v.as_deref() == Some(herdr.expected_home.as_str()))
+        );
+    }
+    // bin: None produces no non-extras notes and creates no new entry under sb.root.
+    assert_eq!(
+        res.notes
+            .iter()
+            .filter(|n| !n.starts_with("extras:"))
+            .count(),
+        0,
+        "unexpected non-extras notes: {:?}",
+        res.notes
     );
-    // bin: None produced no bin link note.
-    assert!(res.notes.iter().all(|n| !n.contains("PATH")));
+    assert_eq!(top_entries(&sb.root), root_before);
+
+    // P1: install with a bin folder over a foreign symlink and over a foreign plain file
+    // leaves both untouched byte-for-byte.
+    let bin_dir = sb.root.join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let link = bin_dir.join("airport");
+    let which = stub_which(None);
+    let tools = InstallTools {
+        bun: PathBuf::from("/opt/bun/bin/bun"),
+        which: &which,
+        build: Build {
+            version: "dev".into(),
+            commit: "abcdef1234567890".into(),
+        },
+        bin: Some(bin_dir.clone()),
+        server: Some(sb.server_bin.clone()),
+        user_home: Some(sb.user_home.clone()),
+    };
+
+    symlink("/somewhere/else", &link).unwrap();
+    let res_link = install(
+        &sb.home,
+        &sb.source,
+        &tools,
+        &herdr,
+        &env,
+        &SystemClock,
+        &sb.root,
+    )
+    .unwrap();
+    assert!(res_link.notes.iter().any(|n| n.contains("left as it is")));
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("/somewhere/else"));
+
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, "mine").unwrap();
+    let res_file = install(
+        &sb.home,
+        &sb.source,
+        &tools,
+        &herdr,
+        &env,
+        &SystemClock,
+        &sb.root,
+    )
+    .unwrap();
+    assert!(res_file.notes.iter().any(|n| n.contains("left as it is")));
+    assert!(
+        !fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&link).unwrap(), "mine");
 
     // <home>/airport itself being a symlink whose target holds AIRPORT_HOME is refused with zero edits.
     let link_sb = Sandbox::new("herdr-link");
@@ -130,16 +170,9 @@ fn install_preserves_foreign_mods_and_sibling_state_and_refuses_symlinked_progra
         state_inside_target.to_string_lossy().into_owned(),
     );
     let before = snapshot_tree(&link_sb.root);
-    let err = install(
-        &link_sb.home,
-        &link_sb.source,
-        &default_tools(&link_sb, &which, None),
-        &FakeHerdr::new(&link_sb.home),
-        &link_env,
-        &SystemClock,
-        &link_sb.root,
-    )
-    .unwrap_err();
+    let err = link_sb
+        .run_default(&FakeHerdr::new(&link_sb.home), &link_env)
+        .unwrap_err();
     assert!(
         err.message.contains("AIRPORT_HOME is inside")
             && err.message.contains("its files would be deleted"),
@@ -154,18 +187,10 @@ fn install_refuses_controller_only_missing_template_and_clone_failure_frees_lock
  {
     let sb = Sandbox::new("herdr");
     fs::remove_file(sb.source.join(CONTROLLER_TEMPLATE)).unwrap();
-    let which = stub_which(None);
     let before = snapshot_tree(&sb.root);
-    let err = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &FakeHerdr::new(&sb.home),
-        &sb.base_env(),
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap_err();
+    let err = sb
+        .run_default(&FakeHerdr::new(&sb.home), &sb.base_env())
+        .unwrap_err();
     assert!(
         err.message.contains("CONTROLLER_TEMPLATE"),
         "got: {}",
@@ -183,49 +208,24 @@ fn install_refuses_controller_only_missing_template_and_clone_failure_frees_lock
     .unwrap();
     let keys_before = fs::read_to_string(&keys_path).unwrap();
 
-    struct FailingCloneHerdr;
-    impl CommandRunner for FailingCloneHerdr {
-        fn run(&self, program: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
-            assert_eq!(program, "herdr-app");
-            if args == ["status"] {
-                return CommandOutput {
-                    code: 0,
-                    stdout: r#"{"layout":"main","space":null,"tab":null}"#.into(),
-                    stderr: String::new(),
-                };
-            }
-            CommandOutput {
-                code: 0,
-                stdout: r#"{"error":"clone refused"}"#.into(),
-                stderr: String::new(),
-            }
-        }
-    }
-
-    let err = install(
-        &clone_sb.home,
-        &clone_sb.source,
-        &default_tools(&clone_sb, &which, None),
-        &FailingCloneHerdr,
-        &clone_sb.base_env(),
-        &SystemClock,
-        &clone_sb.root,
-    )
-    .unwrap_err();
+    let mut failing = FakeHerdr::new(&clone_sb.home);
+    failing.fail_layout = true;
+    let err = clone_sb
+        .run_default(&failing, &clone_sb.base_env())
+        .unwrap_err();
     assert!(
-        err.message.contains("clone refused"),
+        err.message.contains("no such layout"),
         "got: {}",
         err.message
     );
     assert_eq!(fs::read_to_string(&keys_path).unwrap(), keys_before);
     assert!(!clone_sb.home.join("airport/version").exists());
-    assert!(!clone_sb.home.join("airport/.install.lock").exists());
+    assert!(!clone_sb.home.join("airport-install.lock").exists());
 }
 
 #[test]
 fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space() {
     let sb = Sandbox::new("herdr");
-    let which = stub_which(None);
     let herdr = FakeHerdr::new(&sb.home);
 
     // First install: state_folder_changed is false, XDG_STATE_HOME sets server home.
@@ -236,16 +236,7 @@ fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space(
         "XDG_STATE_HOME".into(),
         xdg_state.to_string_lossy().into_owned(),
     );
-    let first = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    let first = sb.run_default(&herdr, &env).unwrap();
     assert!(!first.state_folder_changed);
     assert_eq!(
         first.server_url_file,
@@ -256,50 +247,50 @@ fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space(
     let dotdot_slash = format!("{}/../state/", sb.state.display());
     let mut env_dotdot = sb.base_env();
     env_dotdot.insert("AIRPORT_HOME".into(), dotdot_slash);
-    let res_dotdot = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env_dotdot,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    let res_dotdot = sb.run_default(&herdr, &env_dotdot).unwrap();
     assert!(!res_dotdot.state_folder_changed);
 
-    // Wrapper had trailing slash; reinstall without trailing slash -> not changed.
-    let res_plain = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &sb.base_env(),
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
-    assert!(!res_plain.state_folder_changed);
+    // Rewrite wrapper to record a trailing slash in AIRPORT_HOME; reinstall without slash -> not changed.
+    let wrapper_path = sb.home.join("airport/airport");
+    let wrapper_text = fs::read_to_string(&wrapper_path).unwrap();
+    let state_str = sb.state.to_string_lossy();
+    let rewritten = wrapper_text.replace(
+        &format!("AIRPORT_HOME='{state_str}'"),
+        &format!("AIRPORT_HOME='{state_str}/'"),
+    );
+    assert_ne!(
+        rewritten, wrapper_text,
+        "expected wrapper to contain AIRPORT_HOME"
+    );
+    fs::write(&wrapper_path, rewritten).unwrap();
+    let res_slash = sb.run_default(&herdr, &sb.base_env()).unwrap();
+    assert!(!res_slash.state_folder_changed);
+    assert_eq!(
+        res_slash.previous_state_folder.as_deref(),
+        Some(Path::new(&format!("{state_str}/")))
+    );
 
-    // Symlink to real state -> not changed.
-    let link_real = sb.root.join("state-link");
-    symlink(&sb.state, &link_real).unwrap();
-    let mut env_link = sb.base_env();
+    // First install through a symlink, then reinstall through the real path -> not changed.
+    let link_sb = Sandbox::new("herdr-link-first");
+    let link_herdr = FakeHerdr::new(&link_sb.home);
+    fs::create_dir_all(&link_sb.state).unwrap();
+    let link_real = link_sb.root.join("state-link");
+    symlink(&link_sb.state, &link_real).unwrap();
+    let mut env_link = link_sb.base_env();
     env_link.insert(
         "AIRPORT_HOME".into(),
         link_real.to_string_lossy().into_owned(),
     );
-    let res_link = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env_link,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
-    assert!(!res_link.state_folder_changed);
+    link_sb.run_default(&link_herdr, &env_link).unwrap();
+    let res_real = link_sb
+        .run_default(&link_herdr, &link_sb.base_env())
+        .unwrap();
+    assert!(!res_real.state_folder_changed);
+    assert_eq!(
+        res_real.previous_state_folder.as_deref(),
+        Some(link_real.as_path())
+    );
+    assert_eq!(res_real.state_folder, link_sb.state);
 
     // Previous state was a symlink whose target was later removed (dangling) -> changed.
     let temp_target = sb.root.join("ephemeral-state");
@@ -311,28 +302,11 @@ fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space(
         "AIRPORT_HOME".into(),
         dangling.to_string_lossy().into_owned(),
     );
-    install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env_dangling,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    sb.run_default(&herdr, &env_dangling).unwrap();
     fs::remove_dir_all(&temp_target).unwrap();
-    let res_after_dangling = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &sb.base_env(),
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    let res_after_dangling = sb.run_default(&herdr, &sb.base_env()).unwrap();
     assert!(res_after_dangling.state_folder_changed);
+
     // read_build accepts double-space separator between version and commit.
     let ver_dir = sb.root.join("ver-check");
     fs::create_dir_all(&ver_dir).unwrap();
@@ -349,21 +323,11 @@ fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space(
 #[test]
 fn install_extras_no_agent_note_written_boundary_and_damaged_manifest_clears_lock() {
     let sb = Sandbox::new("herdr");
-    let which = stub_which(None);
     let herdr = FakeHerdr::new(&sb.home);
 
     // Neither PI_CODING_AGENT_DIR nor HOME set -> no-agent-folder note.
     let env_no_agent = env_of(&[("AIRPORT_HOME", sb.state.to_str().unwrap())]);
-    let res_no_agent = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env_no_agent,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    let res_no_agent = sb.run_default(&herdr, &env_no_agent).unwrap();
     assert!(res_no_agent.notes.iter().any(|n| {
         n == "extras: no omp agent folder (set PI_CODING_AGENT_DIR or HOME): extras were not laid"
     }));
@@ -378,16 +342,7 @@ fn install_extras_no_agent_note_written_boundary_and_damaged_manifest_clears_loc
         "PI_CODING_AGENT_DIR".into(),
         agent_dir.to_string_lossy().into_owned(),
     );
-    let res_agent = install(
-        &sb.home,
-        &sb.source,
-        &default_tools(&sb, &which, None),
-        &herdr,
-        &env_agent,
-        &SystemClock,
-        &sb.root,
-    )
-    .unwrap();
+    let res_agent = sb.run_default(&herdr, &env_agent).unwrap();
     assert!(agent_dir.join("airport-extras.json").exists());
     assert!(agent_dir.join("rules/sample.md").exists());
     assert!(
@@ -402,164 +357,4 @@ fn install_extras_no_agent_note_written_boundary_and_damaged_manifest_clears_loc
     let notes = lay_extras(&sb.source, &bad_agent);
     assert!(notes.iter().any(|n| n.contains("it is not valid JSON")));
     assert!(!bad_agent.join("airport-extras.lock").exists());
-}
-
-#[test]
-fn server_agent_partial_overrides_and_default_plist_path_and_upgrade_prerelease() {
-    let sb = Sandbox::new("herdr");
-    let inst = sb.home.join("airport");
-    fs::create_dir_all(inst.join("bin")).unwrap();
-    fs::write(inst.join("bin/airport-server"), "#!/bin/sh\n").unwrap();
-
-    struct ForbidRunner;
-    impl CommandRunner for ForbidRunner {
-        fn run(&self, program: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
-            panic!("must not invoke {program} {args:?}");
-        }
-    }
-
-    struct FailNet;
-    impl http::Transport for FailNet {
-        fn send(
-            &self,
-            _: &str,
-            _: &str,
-            _: Option<&str>,
-            _: Option<&str>,
-        ) -> Result<http::RawResponse, http::TransportError> {
-            Err(http::TransportError::Fatal(http::ClientError::new(
-                0, "net", "down",
-            )))
-        }
-    }
-
-    // All 6 partial-override combinations of LABEL / DIR / LAUNCHCTL are refused before running.
-    let agents_dir = sb.root.join("agents").to_string_lossy().into_owned();
-    let overrides = [
-        ("AIRPORT_SERVER_AGENT_LABEL", "com.example.test"),
-        ("AIRPORT_SERVER_AGENT_DIR", agents_dir.as_str()),
-        ("AIRPORT_SERVER_AGENT_LAUNCHCTL", "/bin/true"),
-    ];
-    let clock = FakeClock::new(0);
-    for mask in 1u8..7u8 {
-        let mut map: HashMap<String, String> = HashMap::new();
-        map.insert("HOME".into(), sb.user_home.to_string_lossy().into_owned());
-        for (bit, (k, v)) in overrides.iter().enumerate() {
-            if (mask & (1 << bit)) != 0 {
-                map.insert((*k).into(), (*v).into());
-            }
-        }
-        let ctx = ServerAgentContext {
-            install_dir: &inst,
-            user_home: &sb.user_home,
-            cwd: &sb.root,
-            env: &map,
-            runner: &ForbidRunner,
-            transport: &FailNet,
-            clock: &clock,
-            is_macos: true,
-            uid: 501,
-        };
-        let err = server_agent(ServerAgentAction::On, &ctx).unwrap_err();
-        assert_eq!(
-            err.message,
-            "airport server-agent: AIRPORT_SERVER_AGENT_LABEL, AIRPORT_SERVER_AGENT_DIR, and AIRPORT_SERVER_AGENT_LAUNCHCTL must all be set together",
-            "mask={mask}"
-        );
-    }
-
-    // Default plist path lands under $HOME/Library/LaunchAgents/com.btimothy-har.airport.server.plist.
-    struct RecordingLaunchctl(Mutex<Vec<Vec<String>>>);
-    impl CommandRunner for RecordingLaunchctl {
-        fn run(&self, program: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
-            let mut row = vec![program.to_string()];
-            row.extend(args.iter().map(|s| (*s).to_string()));
-            self.0.lock().unwrap().push(row);
-            if args.first() == Some(&"print") {
-                return CommandOutput {
-                    code: 113,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                };
-            }
-            CommandOutput {
-                code: 0,
-                stdout: String::new(),
-                stderr: String::new(),
-            }
-        }
-    }
-    let lc = RecordingLaunchctl(Mutex::new(Vec::new()));
-    let home_env = env_of(&[("HOME", sb.user_home.to_str().unwrap())]);
-    let ctx = ServerAgentContext {
-        install_dir: &inst,
-        user_home: &sb.user_home,
-        cwd: &sb.root,
-        env: &home_env,
-        runner: &lc,
-        transport: &FailNet,
-        clock: &clock,
-        is_macos: true,
-        uid: 501,
-    };
-    let status_out = server_agent(ServerAgentAction::Status, &ctx).unwrap();
-    let expected_plist = sb
-        .user_home
-        .join("Library/LaunchAgents/com.btimothy-har.airport.server.plist");
-    assert!(
-        status_out.contains(&format!("absent ({})", expected_plist.display())),
-        "got: {status_out}"
-    );
-    assert!(status_out.contains("not loaded"), "got: {status_out}");
-    assert!(!sb.user_home.join("Library").exists());
-
-    // Upgrade to a named pre-release fetches its tag install.sh and runs `sh -c <script> sh <home>`.
-    fs::write(inst.join("airport"), "#!/bin/sh\n").unwrap();
-    fs::write(inst.join("version"), "0.12.0 aaaaaaa\n").unwrap();
-    struct PreFetcher(Mutex<Vec<String>>);
-    impl ScriptFetcher for PreFetcher {
-        fn fetch(&self, url: &str) -> Result<FetchedScript, AirportError> {
-            self.0.lock().unwrap().push(url.to_string());
-            Ok(FetchedScript {
-                status: 200,
-                body: "#!/bin/sh\nversion=0.13.0-rc.1\necho ok\n".into(),
-            })
-        }
-    }
-    struct RecordingSh(RefCell<Vec<(Vec<String>, PathBuf)>>);
-    impl InteractiveRunner for RecordingSh {
-        fn run(&self, prog: &str, args: &[&str], cwd: &Path) -> Result<u8, AirportError> {
-            let mut cmd = vec![prog.to_string()];
-            cmd.extend(args.iter().map(|s| (*s).to_string()));
-            self.0.borrow_mut().push((cmd, cwd.to_path_buf()));
-            Ok(0)
-        }
-    }
-    let fetcher = PreFetcher(Mutex::new(Vec::new()));
-    let sh = RecordingSh(RefCell::new(Vec::new()));
-    let mut lines = Vec::new();
-    let code = upgrade(
-        Some(&inst),
-        Some("0.13.0-rc.1"),
-        false,
-        &env_of(&[]),
-        &fetcher,
-        &sh,
-        &mut |s| lines.push(s),
-    )
-    .unwrap();
-    assert_eq!(code, 0);
-    assert_eq!(
-        fetcher.0.lock().unwrap().as_slice(),
-        &[
-            "https://github.com/btimothy-har/airport/releases/download/airport-v0.13.0-rc.1/install.sh"
-        ]
-    );
-    let ran = sh.0.borrow();
-    assert_eq!(ran.len(), 1);
-    assert_eq!(ran[0].0[0], "sh");
-    assert_eq!(ran[0].0[1], "-c");
-    assert!(ran[0].0[2].contains("version=0.13.0-rc.1"));
-    assert_eq!(ran[0].0[3], "sh");
-    assert_eq!(ran[0].0[4], sb.home.to_string_lossy());
 }
