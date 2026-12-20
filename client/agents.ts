@@ -23,8 +23,13 @@ export type TakeUpControllerRequest = components["schemas"]["TakeUpControllerReq
 export type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 export type SessionRecord = components["schemas"]["SessionRecord"];
 export type SessionListResponse = components["schemas"]["SessionListResponse"];
+export type SessionView = components["schemas"]["SessionView"];
+export type SessionViewListResponse = components["schemas"]["SessionViewListResponse"];
+export type SessionPresence = components["schemas"]["SessionPresence"];
+export type SessionEndedReason = components["schemas"]["SessionEndedReason"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
 export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
+export type EndSessionRequest = components["schemas"]["EndSessionRequest"];
 export type FolderClaim = components["schemas"]["FolderClaim"];
 export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
 export type FolderClaimListResponse = components["schemas"]["FolderClaimListResponse"];
@@ -54,9 +59,10 @@ export interface AgentsClient {
 	): Promise<FlightRecord>;
 	deleteFlight(towerId: string, flightId: string, opts?: { expectedTerminal?: string }): Promise<void>;
 
-	listSessions(towerId: string, prefix?: string): Promise<SessionRecord[]>;
-	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionRecord>;
-	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionRecord>;
+	listSessions(towerId: string, prefix?: string): Promise<SessionView[]>;
+	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionView>;
+	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionView>;
+	goodbyeSession(towerId: string, sessionKey: string, req?: EndSessionRequest): Promise<SessionView>;
 	forgetSessions(towerId: string, prefix: string): Promise<void>;
 
 	getControllerState(towerId: string): Promise<ControllerState>;
@@ -137,7 +143,7 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 		},
 
 		async listSessions(towerId, prefix) {
-			const res = await http.request<SessionListResponse>({
+			const res = await http.request<SessionViewListResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
 				query: { prefix },
@@ -147,7 +153,7 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 		},
 
 		registerSession(towerId, req) {
-			return http.request<SessionRecord>({
+			return http.request<SessionView>({
 				method: "POST",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
 				body: req,
@@ -156,10 +162,19 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 		},
 
 		updateSession(towerId, sessionKey, req) {
-			return http.request<SessionRecord>({
+			return http.request<SessionView>({
 				method: "PATCH",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}`,
 				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		goodbyeSession(towerId, sessionKey, req) {
+			return http.request<SessionView>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}/goodbye`,
+				body: req ?? {},
 				errorClass: AirportError,
 			});
 		},
