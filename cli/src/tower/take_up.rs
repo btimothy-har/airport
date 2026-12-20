@@ -22,21 +22,6 @@ pub fn server_place_key(tower: &Tower) -> String {
     folder_place_key(Path::new(tower_space_folder(tower)))
 }
 
-/// Resolved display label for a server tower, matching `toTower` in `core/store/server-map.ts`.
-pub fn tower_label(tower: &Tower) -> String {
-    if let Some(label) = tower.label.as_deref().filter(|s| !s.is_empty()) {
-        return label.to_string();
-    }
-    if let Some(label) = tower.repo_label.as_deref().filter(|s| !s.is_empty()) {
-        return label.to_string();
-    }
-    Path::new(&tower.place_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| tower.place_path.clone())
-}
-
 /// Resolved controller folder for a server tower, falling back to `place_path`.
 pub fn tower_folder(tower: &Tower) -> &str {
     tower.folder.as_deref().unwrap_or(&tower.place_path)

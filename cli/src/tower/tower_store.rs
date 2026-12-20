@@ -2,12 +2,13 @@
 //! matching the tower/claim/take-up slice of `program/server-store.ts`.
 
 use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
+use crate::flight_state::tower_label;
 use crate::http::{
     BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
     ServerConfig, TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
 };
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
-use crate::tower::take_up::{server_place_key, tower_folder, tower_label, tower_space_folder};
+use crate::tower::take_up::{server_place_key, tower_folder, tower_space_folder};
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::{
     ControllerRecord, CreateTowerRequest, MintTokenRequest, MintTokenResponse,
@@ -89,7 +90,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             id: base.id.clone(),
             place_key: place_key.clone(),
             place_path: base.place_path.clone(),
-            repo_label: Some(tower_label(base)),
+            repo_label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
             controller_terminal_key: Some(format!("controller:{}", base.id)),
         };
         match self
@@ -158,7 +159,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         self.ensure_tower_exists(base)?;
         let path = format!("/api/v1/towers/{}", encode_segment(space));
         let req = UpdateTowerRequest {
-            label: Some(tower_label(base)),
+            label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
             folder: Some(tower_folder(base).to_string()),
             space_folder: Some(tower_space_folder(base).to_string()),
             repo: base.repo.clone(),
