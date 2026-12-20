@@ -348,4 +348,41 @@ describe("Rust install server-only refusals", () => {
 		});
 		expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
 	});
+
+	test.skipIf(!rustTarget)("installs without bun on PATH, sweeps an earlier TypeScript program/ tree, and runs version through the installed wrapper", async () => {
+		const f = await createCliFixture({ server: true });
+		const t = checkoutTarget(rustTarget!);
+		const sb = makeSandbox();
+		const srvHome = path.dirname(f.server!.urlFile);
+		const program = path.join(sb.herdrHome, "airport");
+		const wrapperPath = path.join(program, "airport");
+		// Seed an earlier TypeScript install's program/ folder and wrapper.
+		fs.mkdirSync(path.join(program, "program", "cli"), { recursive: true });
+		fs.writeFileSync(path.join(program, "program", "cli", "cli.ts"), "// old ts cli\n");
+		fs.writeFileSync(
+			wrapperPath,
+			`#!/bin/sh\nunset AIRPORT_SERVER_URL\nexport HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}' AIRPORT_SERVER_URL_FILE='${f.server!.urlFile}' AIRPORT_SERVER_HOME='${srvHome}'\nPATH='/usr/bin':"$PATH" exec '/no/bun' '${path.join(program, "program", "cli", "cli.ts")}' "$@"\n`,
+			{ mode: 0o755 },
+		);
+
+		// Run Rust install with a PATH that has stub-bin + /usr/bin:/bin and NO bun.
+		const noBunPath = `${path.join(sb.root, "stub-bin")}:${sb.xdgBin}:/usr/bin:/bin`;
+		const res = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
+			env: sb.env({ PATH: noBunPath, AIRPORT_SERVER_HOME: srvHome }),
+		});
+		expect([res.code, res.stderr]).toEqual([0, ""]);
+		expect(fs.existsSync(path.join(program, "program"))).toBe(false);
+		expect(fs.statSync(path.join(program, "bin", "airport")).mode & 0o777).toBe(0o755);
+		for (const rel of [
+			"omp-session/shared/extension.ts",
+			"omp-session/flight/index.ts",
+			"omp-session/flight/flight.yml",
+			"omp-session/controller/controller.sh",
+			"prompts/skills/flightplan/SKILL.md",
+		]) {
+			expect(fs.existsSync(path.join(program, rel))).toBe(true);
+		}
+		const ver = Bun.spawnSync([wrapperPath, "version"], { stdout: "pipe", stderr: "pipe" });
+		expect([ver.exitCode, ver.stdout.toString("utf8"), ver.stderr.toString("utf8")]).toEqual([0, "dev (unknown)\n", ""]);
+	});
 });
