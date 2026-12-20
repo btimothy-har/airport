@@ -555,6 +555,24 @@ async fn stream_events(
                 }
             }
         }
+        if identity.role == TokenRole::Controller
+            && let Some(ctrl_tower) = identity.tower_id.as_deref()
+            && let Some(ev) =
+                crate::agents::towers::notifier::InboxNotifier::initial_inbox_unread_event(
+                    &store, ctrl_tower,
+                )
+            && matches_event_for_caller(
+                &store,
+                &ev,
+                &identity,
+                own_place.as_deref(),
+                tower_id.as_deref(),
+                scope.as_ref(),
+            )
+            && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
+        {
+            return;
+        }
 
         loop {
             if *shutdown_rx.borrow() || *close_rx.borrow() {

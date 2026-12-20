@@ -369,16 +369,17 @@ describe("pushed controller inbox unread count", () => {
 		});
 	});
 
-	test("restart seeds counts without re-announcing and does not replay stale inbox_unread_updated events", async () => {
+	test("restart with unread items delivers initial count once on reconnect and suppresses unchanged broadcasts", async () => {
 		const home = mkHome("airport-push-restart-");
 		const first = await startServer(home);
 		await createTower(first.url, first.humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(first.url, first.humanToken, "controller", "t1");
 		const pilot = await mintToken(first.url, first.humanToken, "pilot", "t1", "f1");
+		const marker = "SECRET_RESTART_MARKER_7391";
 
 		await req(`${first.url}/api/v1/towers/t1/message-board/topics`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ title: "before restart", text: "unread" }),
+			body: JSON.stringify({ title: `before restart ${marker}`, text: `unread ${marker}` }),
 		});
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
@@ -390,9 +391,23 @@ describe("pushed controller inbox unread count", () => {
 			ctrl,
 			{ "Last-Event-ID": "0" },
 		);
+		await sNoCursor.waitFor((list) => list.length === 1);
+		await sWithCursor.waitFor((list) => list.length === 1);
 		await Bun.sleep(120);
-		expect(sNoCursor.frames).toEqual([]);
-		expect(sWithCursor.frames).toEqual([]);
+		// Delivered once per reconnecting controller stream, with no SSE id and no leaked marker text.
+		expect(sNoCursor.frames.length).toBe(1);
+		expect(sWithCursor.frames.length).toBe(1);
+		expect(sNoCursor.frames[0]!.id).toBeUndefined();
+		expect(sWithCursor.frames[0]!.id).toBeUndefined();
+		expect(sNoCursor.frames[0]!.data).not.toContain(marker);
+		expect(sWithCursor.frames[0]!.data).not.toContain(marker);
+		expect((JSON.parse(sNoCursor.frames[0]!.data) as InboxUnreadEvent).data).toEqual({
+			tower_id: "t1",
+			total: 1,
+			updates: 0,
+			messages: 1,
+			conditions: 0,
+		});
 
 		// Unrelated FlightUpdated leaving counts unchanged must NOT re-announce total=1 (guards boot seeding).
 		const putF9 = await req(`${second.url}/api/v1/towers/t1/flights/f9`, second.humanToken, {
@@ -410,27 +425,76 @@ describe("pushed controller inbox unread count", () => {
 		});
 		expect(putF9.status).toBe(200);
 		await Bun.sleep(120);
-		expect(sNoCursor.frames).toEqual([]);
-		expect(sWithCursor.frames).toEqual([]);
+		expect(sNoCursor.frames.length).toBe(1);
+		expect(sWithCursor.frames.length).toBe(1);
 
-		// GET /inbox still reports total: 1 after restart.
-		const inbox = await req<{ counts: { total: number; messages: number } }>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
-		expect(inbox.status).toBe(200);
-		expect(inbox.body.counts.total).toBe(1);
-		expect(inbox.body.counts.messages).toBe(1);
-
-		// A genuine new unread item after restart pushes total=2 (also fails on base commit without push).
+		// A genuine new unread item after restart pushes total=2.
 		await req(`${second.url}/api/v1/towers/t1/message-board/topics`, pilot, {
 			method: "POST",
 			body: JSON.stringify({ title: "after restart", text: "second" }),
 		});
-		await sNoCursor.waitFor((list) => list.length === 1);
-		expect((JSON.parse(sNoCursor.frames[0]!.data) as InboxUnreadEvent).data).toEqual({
+		await sNoCursor.waitFor((list) => list.length === 2);
+		expect((JSON.parse(sNoCursor.frames[1]!.data) as InboxUnreadEvent).data).toEqual({
 			tower_id: "t1",
 			total: 2,
 			updates: 0,
 			messages: 2,
 			conditions: 0,
 		});
+	});
+
+	test("controller connect sends initial count only when unread > 0, never broadcasts to others, and never sends to pilot", async () => {
+		const { url, humanToken } = await startServer(mkHome("airport-push-connect-"));
+		await createTower(url, humanToken, "t1", "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
+
+		// Zero unread: connecting controller gets nothing.
+		const sZero = await openSseFrames(`${url}/api/v1/events?tower_id=t1&scope=inbox_unread_updated`, ctrl);
+		await Bun.sleep(120);
+		expect(sZero.frames).toEqual([]);
+		sZero.close();
+
+		// Items arrive while no controller connection is open.
+		const markerTicket = "SECRET_OFFLINE_TICKET_8821";
+		const markerMsg = "SECRET_OFFLINE_MSG_9932";
+		const filed = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: markerTicket, body: markerTicket }),
+		});
+		expect(filed.status).toBe(201);
+		await req(`${url}/api/v1/towers/t1/message-board/topics`, pilot, {
+			method: "POST",
+			body: JSON.stringify({ title: markerMsg, text: markerMsg }),
+		});
+
+		// Controller connects: receives current count immediately without any further change, no SSE id, no markers.
+		const s1 = await openSseFrames(`${url}/api/v1/events?tower_id=t1&scope=inbox_unread_updated`, ctrl);
+		await s1.waitFor((list) => list.length === 1);
+		expect(s1.frames[0]!.id).toBeUndefined();
+		expect(s1.frames[0]!.data).not.toContain(markerTicket);
+		expect(s1.frames[0]!.data).not.toContain(markerMsg);
+		expect((JSON.parse(s1.frames[0]!.data) as InboxUnreadEvent).data).toEqual({
+			tower_id: "t1",
+			total: 2,
+			updates: 1,
+			messages: 1,
+			conditions: 0,
+		});
+
+		// Second controller connection opens (reconnect): s2 gets the initial frame, s1 does NOT get a broadcast duplicate.
+		const s2 = await openSseFrames(`${url}/api/v1/events?tower_id=t1&scope=inbox_unread_updated`, ctrl);
+		await s2.waitFor((list) => list.length === 1);
+		await Bun.sleep(120);
+		expect(s1.frames.length).toBe(1);
+		expect(s2.frames.length).toBe(1);
+		expect(s2.frames[0]!.id).toBeUndefined();
+		expect(s2.frames[0]!.data).not.toContain(markerTicket);
+		expect(s2.frames[0]!.data).not.toContain(markerMsg);
+
+		// Pilot connecting while unread > 0 gets nothing.
+		const sPilot = await openSseFrames(`${url}/api/v1/events?tower_id=t1&scope=inbox_unread_updated`, pilot);
+		await Bun.sleep(120);
+		expect(sPilot.frames).toEqual([]);
 	});
 });

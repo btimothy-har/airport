@@ -58,20 +58,20 @@ impl InboxNotifier {
         if prev.is_none() && counts.total == 0 {
             return;
         }
-        let ev = ServerEvent {
-            id: 0,
-            event_type: EventType::InboxUnreadUpdated,
-            tower_id: Some(tower_id.to_string()),
-            at: now_ms(),
-            data: ServerEventData::InboxUnreadUpdated(InboxUnreadEventData {
-                tower_id: tower_id.to_string(),
-                total: counts.total,
-                updates: counts.updates,
-                messages: counts.messages,
-                conditions: counts.conditions,
-            }),
-        };
+        let ev = inbox_unread_event(tower_id, counts);
         let _ = self.events_tx.send(ev);
+    }
+
+    /// Read current unread counts for one tower and build an initial `inbox_unread_updated`
+    /// event for a newly opened controller SSE stream when `total > 0` (never broadcasts).
+    pub fn initial_inbox_unread_event(store: &Store, tower_id: &str) -> Option<ServerEvent> {
+        let counts = store
+            .with_conn(|conn| read_inbox_conn(conn, tower_id).map(|r| r.counts))
+            .ok()?;
+        if counts.total == 0 {
+            return None;
+        }
+        Some(inbox_unread_event(tower_id, counts))
     }
 
     /// Re-evaluate all towers sharing a `place_key`.
@@ -161,5 +161,21 @@ impl InboxNotifier {
             }
             _ => {}
         }
+    }
+}
+
+fn inbox_unread_event(tower_id: &str, counts: InboxUnreadCounts) -> ServerEvent {
+    ServerEvent {
+        id: 0,
+        event_type: EventType::InboxUnreadUpdated,
+        tower_id: Some(tower_id.to_string()),
+        at: now_ms(),
+        data: ServerEventData::InboxUnreadUpdated(InboxUnreadEventData {
+            tower_id: tower_id.to_string(),
+            total: counts.total,
+            updates: counts.updates,
+            messages: counts.messages,
+            conditions: counts.conditions,
+        }),
     }
 }
