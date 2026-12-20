@@ -78,8 +78,8 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 	];
 
 	for (const [sessionKind, arrange] of raceSessions) {
-		for (const op of ["status", "start"] as const) {
-			test(`${op} acts on flight as first read when another command restarts it mid-command (${sessionKind})`, async () => {
+		const op = "start";
+		test(`${op} acts on flight as first read when another command restarts it mid-command (${sessionKind})`, async () => {
 				const f = await createCliFixture({ server: true });
 				const { ctrlTerm, admin } = await seedTower(f);
 				const oldTerm = f.world.shell(f.repo);
@@ -133,12 +133,9 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 				};
 
 				const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
-				const res = await f.run(op === "start" ? withTempInstall(target) : target, op === "status" ? ["status"] : ["start", "a"], { env });
+				const res = await f.run(withTempInstall(target), ["start", "a"], { env });
 				expect(started).toBe(true);
-				if (op === "status") {
-					expect(res.code).toBe(0);
-					expect(res.stdout).toContain(`- a [${sessionKind}] a\n  repo alpha, terminal ${oldTerm}`);
-				} else if (sessionKind === "ended") {
+				if (sessionKind === "ended") {
 					expect(res.code).toBe(1);
 					expect(res.stderr).toContain("flight a was started by another command");
 				} else {
@@ -148,10 +145,9 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 				expect((await admin.tickets.get(tNew.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/a@t900" });
 				expect(f.world.calls.filter(call => call.includes("t900"))).toEqual([]);
 			}, 30_000);
-		}
 	}
 
-	test("exact matching separates prefix-colliding flight ids and terminal addresses across status, close, and --parent", async () => {
+	test("exact matching separates prefix-colliding flight ids and terminal addresses across check, close, and --parent", async () => {
 		const f = await createCliFixture({ server: true });
 		const { sp, admin } = await seedTower(f, "sp1", "t1");
 		const callerTerm = f.world.shell(f.repo);
@@ -194,15 +190,11 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: callerTerm };
 
-		// 1. status: unlisted t1 is ended while t10 is live.
-		const st = await f.run(target, ["status", "--json"], { env });
-		expect(st.code).toBe(0);
-		const parsed = JSON.parse(st.stdout) as { flights: { id: string; session: string }[] };
-		expect(parsed.flights.map(x => [x.id, x.session])).toEqual([
-			["a", "ended"],
-			["ab", "live"],
-		]);
-
+		// 1. check: unlisted t1 is gone while t10 is ok.
+		const chk = await f.run(target, ["check", "--dry-run"], { env });
+		expect(chk.code).toBe(0);
+		expect(chk.stdout).toContain("- a (t1): gone (first sighting; dry run)");
+		expect(chk.stdout).toContain("- ab (t10): ok");
 		// 2. new omits --parent when controller terminal t1 is unlisted even though t10 is live.
 		const made = await f.run(withTempInstall(target), ["new"], {
 			env,

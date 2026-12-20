@@ -158,12 +158,10 @@ pub fn live_terminals(
     Ok(out)
 }
 
-/// Resolves the Herdr workspace id: airport sessions (`AIRPORT_FLIGHT` or `AIRPORT_ROLE` set)
-/// read `AIRPORT_SPACE` without calling `hc`; plain human terminals read `herdr.space` from
-/// `hc get <HC_TERMINAL_ID> --json`.
+/// Resolves the Herdr workspace id: flights read `AIRPORT_SPACE` without calling `hc`;
+/// other callers read `herdr.space` from `hc get <HC_TERMINAL_ID> --json`.
 pub fn space_of(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
-    let is_session = is_flight_env(env) || env.get("AIRPORT_ROLE").is_some_and(|v| !v.is_empty());
-    let space = if is_session {
+    let space = if is_flight_env(env) {
         env.get("AIRPORT_SPACE")
     } else if let Some(terminal) = env.get("HC_TERMINAL_ID").filter(|v| !v.is_empty()) {
         hc_json::<Value>(runner, &["get", &terminal, "--json"])?
@@ -231,14 +229,6 @@ mod tests {
         assert_eq!(ge.message, "hc get failed: boom");
         let f = env_of(&[("AIRPORT_FLIGHT", "owl-1"), ("AIRPORT_SPACE", "sp9")]);
         assert_eq!(space_of(&r, &f).unwrap(), "sp9");
-        let ctrl = env_of(&[
-            ("AIRPORT_ROLE", "controller"),
-            ("AIRPORT_SPACE", "sp8"),
-            ("HC_TERMINAL_ID", "t5"),
-        ]);
-        assert_eq!(space_of(&r, &ctrl).unwrap(), "sp8");
-        let human_with_stale = env_of(&[("AIRPORT_SPACE", "sp_stale"), ("HC_TERMINAL_ID", "t5")]);
-        assert_eq!(space_of(&r, &human_with_stale).unwrap(), "sp1");
         let c = env_of(&[("HC_TERMINAL_ID", "t5")]);
         assert_eq!(space_of(&r, &c).unwrap(), "sp1");
         assert!(
