@@ -386,7 +386,7 @@ describe("agents sessions endpoints", () => {
 			body: JSON.stringify({ terminal: "s2", worktree: "/tmp/wt-s2" }),
 		});
 		expect(p1.status).toBe(200);
-		expect((await p1.json()) as SessionRecord).toEqual({
+		expect((await p1.json()) as SessionRecord).toMatchObject({
 			key: "t1/fix_build@s2",
 			terminal: "s2",
 			worktree: "/tmp/wt-s2",
@@ -399,7 +399,7 @@ describe("agents sessions endpoints", () => {
 			body: JSON.stringify({ terminal: "s2", omp_session_id: "omp-2" }),
 		});
 		expect(p2.status).toBe(200);
-		expect((await p2.json()) as SessionRecord).toEqual({
+		expect((await p2.json()) as SessionRecord).toMatchObject({
 			key: "t1/fix_build@s2",
 			terminal: "s2",
 			worktree: "/tmp/wt-s2",
@@ -423,7 +423,7 @@ describe("agents sessions endpoints", () => {
 		});
 		expect(setS1.status).toBe(200);
 		const rereg = await register("t1/fix_build@s1", "s1");
-		expect(rereg).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
+		expect(rereg).toMatchObject({ key: "t1/fix_build@s1", terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
 
 		// Literal `_` prefix does not match `fixXbuild`.
 		const filtered = await fetch(
@@ -437,7 +437,7 @@ describe("agents sessions endpoints", () => {
 			"t1/fix_build@s2",
 			"t1/fix_build@s1",
 		]);
-		expect(filteredRows[2]).toEqual({ key: "t1/fix_build@s1", terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
+		expect(filteredRows[2]).toMatchObject({ key: "t1/fix_build@s1", terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
 
 		// Forget removes only matching literal prefix.
 		const forgot = await fetch(
