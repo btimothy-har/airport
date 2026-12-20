@@ -58,7 +58,12 @@ export function registerFlight(s: AirportSession): void {
 			if (ctx.hasUI) ctx.ui.notify(scrub(`airport: ${error instanceof Error ? error.message : String(error)}`), "warning");
 		}
 	};
-	const mailbox = createServerMailbox(s);
+	let runEnded = false;
+	const mailbox = createServerMailbox(s, {
+		onRunEnded: () => {
+			runEnded = true;
+		},
+	});
 
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
@@ -137,6 +142,16 @@ export function registerFlight(s: AirportSession): void {
 
 	pi.on("before_agent_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
+		if (runEnded) {
+			s.runId = newRunId();
+			registered = false;
+			identified = undefined;
+			placed = undefined;
+			runEnded = false;
+			await tryRecord(ctx);
+			if (ctx.mode === "tui") mailbox.open(ctx);
+			return undefined;
+		}
 		await tryRecord(ctx);
 		return undefined;
 	});

@@ -42,6 +42,8 @@ export function registerController(s: AirportSession): void {
 	const ctrlTerminal = terminal || self;
 	let registered = false;
 	let ended = false;
+	let runEnded = false;
+	let stoppedByConflict = false;
 	let identified: string | undefined;
 	let tuiOpen = false;
 	let stream: EventStream | undefined;
@@ -70,8 +72,12 @@ export function registerController(s: AirportSession): void {
 				lastEventId,
 				runId: s.runId,
 				onEvent: () => {},
-				onError: () => {
-					// Presence stream reconnects automatically; transient errors should not interrupt the controller.
+				onError: error => {
+					if (gen !== generation) return;
+					if (error instanceof AirportError && error.kind === "conflict") {
+						stoppedByConflict = true;
+						if (error.message === "session run has ended") runEnded = true;
+					}
 				},
 			})
 			.then(
@@ -88,7 +94,7 @@ export function registerController(s: AirportSession): void {
 			);
 	};
 	s.repairMailbox = () => {
-		if (!tuiOpen) return;
+		if (!tuiOpen || stoppedByConflict) return;
 		connectStream(stream?.lastEventId);
 	};
 	const look = registerLook(s);
@@ -97,7 +103,17 @@ export function registerController(s: AirportSession): void {
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		if (!registered) await tryRecord(ctx);
+		if (runEnded) {
+			s.runId = newRunId();
+			registered = false;
+			identified = undefined;
+			runEnded = false;
+			stoppedByConflict = false;
+			await tryRecord(ctx);
+			if (tuiOpen) connectStream();
+		} else if (!registered) {
+			await tryRecord(ctx);
+		}
 		const silent = (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
 		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
 		const read = await store.findScratchpad(space, { limit: MAX_STANDING }).then(

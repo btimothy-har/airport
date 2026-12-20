@@ -99,6 +99,42 @@ describe("the controller's session", () => {
 		}
 	});
 
+	test("a controller whose run was marked ended while still alive registers a new live run at its next turn, while a replaced run stays quiet", async () => {
+		const sessionRow = async (rig: Rig) =>
+			(await rig.server!.admin.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
+		const waitFor = async (rig: Rig, pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
+			for (let i = 0; i < 80; i++) {
+				if (pred(await sessionRow(rig))) return;
+				await Bun.sleep(25); // Poll real Rust server subprocess for async SSE/presence state.
+			}
+		};
+		const ctrl = await boot({ ...CONTROLLER_ENV, HC_TERMINAL_ID: "t1" });
+		await ctrl.fire("session_start");
+		await waitFor(ctrl, r => r?.presence === "live");
+		const run1 = (await sessionRow(ctrl))!.run_id;
+
+		const endedRes = await fetch(`${ctrl.server!.running.url}/api/v1/towers/${SPACE}/sessions/${encodeURIComponent(`controller:${SPACE}`)}/ended`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${ctrl.server!.running.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({ run_id: run1 }),
+		});
+		expect(endedRes.status).toBe(200);
+		await waitFor(ctrl, r => r?.presence === "ended");
+		await Bun.sleep(150); // Let closed SSE reconnect observe 409 "session run has ended".
+
+		await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
+		await waitFor(ctrl, r => r?.presence === "live" && r.run_id !== run1);
+		const afterRecover = await sessionRow(ctrl);
+		expect(afterRecover).toMatchObject({ key: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
+		expect(afterRecover!.run_id).not.toBe(run1);
+
+		// Case A: another process replaces the run -> old controller stays quiet on its next turn.
+		await ctrl.server!.admin.agents.registerSession(SPACE, { key: `controller:${SPACE}`, terminal: "t1", run_id: "run_0000000000000088" });
+		await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
+		await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
+		expect((await sessionRow(ctrl))?.run_id).toBe("run_0000000000000088");
+	});
+
 	test("a non-tui controller registers without opening an event stream, retries when its tower appears, and subagents neither register nor say goodbye", async () => {
 		const sessionRow = async (rig: Rig) =>
 			(await rig.server!.admin.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);

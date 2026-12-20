@@ -2,7 +2,7 @@
 import { type AirportClient, ClientError } from "../../../client/index.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore } from "../store.ts";
-import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
+import { fixedServerErrorMessage, ruleRefusalMessage, sessionAirportError } from "./index.ts";
 
 type DeliveriesDomain = Pick<
 	SessionStore,
@@ -20,7 +20,12 @@ export function serverDeliveries(client: AirportClient): DeliveriesDomain {
 			onEvent: options.onEvent,
 			onResync: options.onResync,
 			onError: options.onError
-				? err => options.onError!(err instanceof ClientError ? new AirportError(fixedServerErrorMessage(err), err.code) : err)
+				? err =>
+						options.onError!(
+							err instanceof ClientError
+								? new AirportError(err.status === 409 ? ruleRefusalMessage(err) : fixedServerErrorMessage(err), err.code)
+								: err,
+						)
 				: undefined,
 		});
 

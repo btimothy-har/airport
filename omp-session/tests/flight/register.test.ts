@@ -5,6 +5,8 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createClient } from "../../../client/index.ts";
+import { mintTokenFile } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { SPACE, CONTROLLER_NAME, SESSION_NAME, ALPHA, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, CRITICAL, type Rig, boot, refused, unchanged, closeRigs } from "../../../testing/extension-rig.ts";
 
@@ -186,6 +188,50 @@ describe("the flight's session", () => {
 		await first.fire("session_shutdown");
 		expect(await sessionRowOf(second)).toMatchObject({ run_id: run2, presence: "live", ended_reason: null });
 		await second.fire("session_shutdown");
+	});
+
+	test("a flight whose run was marked ended while still alive registers a new live run at its next turn and takes deliveries again, while a replaced run stays quiet", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		await flight.fire("session_start");
+		const waitFor = async (pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
+			for (let i = 0; i < 80; i++) {
+				if (pred(await sessionRowOf(flight))) return;
+				await Bun.sleep(25); // Poll real Rust server subprocess for async SSE/presence state.
+			}
+		};
+		await waitFor(r => r?.presence === "live");
+		const run1 = (await sessionRowOf(flight))!.run_id;
+
+		// Case B: server marks the session ended while omp is still running.
+		const endedRes = await fetch(`${flight.server!.running.url}/api/v1/towers/${SPACE}/sessions/${encodeURIComponent(SESSION_NAME)}/ended`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${flight.server!.running.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({ run_id: run1 }),
+		});
+		expect(endedRes.status).toBe(200);
+		await waitFor(r => r?.presence === "ended");
+		await Bun.sleep(150); // Let closed SSE reconnect observe 409 "session run has ended".
+
+		// Next turn registers a fresh run, becomes live again, and drains a pending delivery.
+		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+		await waitFor(r => r?.presence === "live" && r.run_id !== run1);
+		const afterRecover = await sessionRowOf(flight);
+		expect(afterRecover).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir, presence: "live", ended_reason: null });
+		expect(afterRecover!.run_id).not.toBe(run1);
+		const run2 = afterRecover!.run_id;
+
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
+		await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after recovery" });
+		for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
+		expect(flight.sent).toHaveLength(1);
+
+		// Case A: another process replaces run2 with run3 -> old process stays quiet at its next turn.
+		await flight.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7", run_id: "run_0000000000000099" });
+		await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
+		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
+		expect((await sessionRowOf(flight))?.run_id).toBe("run_0000000000000099");
+		expect(run2).not.toBe("run_0000000000000099");
 	});
 
 	test("a non-tui flight registers and says goodbye without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
