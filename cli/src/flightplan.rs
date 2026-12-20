@@ -6,26 +6,15 @@ use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::ops::{TowerContext, flight_of};
 use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text, trim_js};
 use crate::run::CommandRunner;
-use crate::text::scrub;
+use crate::text::{check_text, scrub};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, DeliveryKind, Plan, PlanAct, PlanActRequest,
     PlanActor, PlanAnswerAction, PlanHoldReason, PlanState, SessionListResponse, WaitOutcome,
 };
-use regex::Regex;
-use std::sync::LazyLock;
-use unicode_normalization::UnicodeNormalization;
 
 pub const PLAN_USAGE: &str = "flightplan needs show <flight> | continue <flight> <holds> <words...> | approve <flight> <holds> [words...] | refuse <flight> <holds> <reason...>";
-const MAX_MESSAGE_LENGTH: usize = 2000;
 const DELIVERY_MS: i64 = 5000;
-
-static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?iu)<[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*(?:/[\s\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*)?(?:hc|system-)",
-    )
-    .expect("valid tag regex")
-});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanAsk {
@@ -74,31 +63,6 @@ pub fn parse_plan(args: &[String]) -> Result<(String, PlanAsk), AirportError> {
         }
     }
     Err(AirportError::new(PLAN_USAGE))
-}
-
-fn check_text(op: &str, text: &str, blank: bool) -> Result<(), AirportError> {
-    let has_control = text.chars().any(|c| {
-        (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}')
-    });
-    if (blank && trim_js(text).is_empty())
-        || text.chars().count() > MAX_MESSAGE_LENGTH
-        || has_control
-    {
-        let size = if blank {
-            format!("of 1 to {MAX_MESSAGE_LENGTH} characters, not all blank, ")
-        } else {
-            format!("of at most {MAX_MESSAGE_LENGTH} characters, ")
-        };
-        return Err(AirportError::new(format!(
-            "{op} needs a text {size}with no control character or line separator but newline and tab"
-        )));
-    }
-    if TAG_RE.is_match(text) || TAG_RE.is_match(&text.nfkc().collect::<String>()) {
-        return Err(AirportError::new(format!(
-            "{op} needs a text with no <hc> or <system-…> tag"
-        )));
-    }
-    Ok(())
 }
 
 fn is_open(plan: &Plan) -> bool {
@@ -192,7 +156,7 @@ pub fn run_flightplan(
             "refused your request, so the plan stays as it was",
         ),
     };
-    check_text(op_name, &words, action != PlanAnswerAction::Approve)?;
+    check_text(op_name, &words, action != PlanAnswerAction::Approve, true)?;
 
     let ctrl = cfg.controller_client(env, &ctx.space)?;
     let answered = post_plan_act(
@@ -374,14 +338,14 @@ mod tests {
             assert_eq!(parse_plan(&sv(bad)).unwrap_err().message, PLAN_USAGE);
         }
 
-        assert!(check_text("flightplan approve", "", false).is_ok());
-        assert!(check_text("flightplan continue", "   ", true).is_err());
-        assert!(check_text("flightplan continue", "\u{FEFF}", true).is_err());
-        assert!(check_text("flightplan continue", "a\u{0007}b", true).is_err());
-        assert!(check_text("flightplan continue", "a\u{2028}b", true).is_err());
-        let tag_err = check_text("flightplan continue", "<\u{200B}hc>", true).unwrap_err();
+        assert!(check_text("flightplan approve", "", false, true).is_ok());
+        assert!(check_text("flightplan continue", "   ", true, true).is_err());
+        assert!(check_text("flightplan continue", "\u{FEFF}", true, true).is_err());
+        assert!(check_text("flightplan continue", "a\u{0007}b", true, true).is_err());
+        assert!(check_text("flightplan continue", "a\u{2028}b", true, true).is_err());
+        let tag_err = check_text("flightplan continue", "<\u{200B}hc>", true, true).unwrap_err();
         assert!(tag_err.message.contains("no <hc> or <system-…> tag"));
-        assert!(check_text("flightplan continue", "\u{FF1C}system-note>", true).is_err());
+        assert!(check_text("flightplan continue", "\u{FF1C}system-note>", true, true).is_err());
 
         struct SpaceRunner;
         impl CommandRunner for SpaceRunner {
