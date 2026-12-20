@@ -40,10 +40,16 @@ fn auth_for(mode: &str) -> Option<&'static str> {
 fn resps(items: &[&str]) -> Vec<(u16, String)> {
     items
         .iter()
-        .map(|&s| match s.strip_prefix("201:") {
-            Some(body) => (201, body.into()),
-            None if s.is_empty() => (204, String::new()),
-            None => (200, s.into()),
+        .map(|&s| {
+            if let Some(body) = s.strip_prefix("201:") {
+                (201, body.into())
+            } else if let Some(body) = s.strip_prefix("403:") {
+                (403, body.into())
+            } else if s.is_empty() {
+                (204, String::new())
+            } else {
+                (200, s.into())
+            }
         })
         .collect()
 }
@@ -93,7 +99,7 @@ fn assert_reqs(rec: RecordingHttp, spec: &str, default_auth: Option<&str>) {
     assert_eq!(got, want);
 }
 
-struct Runner(String, bool);
+struct Runner(String, bool, String);
 
 impl CommandRunner for Runner {
     fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
@@ -111,6 +117,7 @@ impl CommandRunner for Runner {
             ("hc", ["run", ..]) => r#"{"address":"t-new"}"#,
             ("hc", ["wait", ..]) => r#"{"reason":"status"}"#,
             ("hc", ["kill" | "rm", ..]) | ("herdr-app", ["do", "terminal.park", _]) => "{}",
+            ("herdr-app", ["ls"]) => &self.2,
             other => panic!("unexpected command {other:?}"),
         };
         CommandOutput {
@@ -129,15 +136,18 @@ impl Fx {
         let dir = format!("airport-caller-tok-{tag}-{}-{n}", std::process::id());
         let base = std::env::temp_dir().join(dir);
         let _ = fs::remove_dir_all(&base);
-        let dirs = "repo ahome/spaces/sp1 uhome install/prompts/templates xdg/airport srv-home";
+        let dirs = "repo ahome/spaces/sp1 uhome install/prompts/templates install/omp-session xdg/airport srv-home";
         for d in dirs.split(' ') {
             fs::create_dir_all(base.join(d)).unwrap();
         }
         let base = fs::canonicalize(&base).unwrap();
         init_git_repo(&base.join("repo"), true);
         let tmpl = "install/prompts/templates/FLIGHT_TEMPLATE.md";
+        let ctrl_tmpl = "install/prompts/templates/CONTROLLER_TEMPLATE.md";
         for (rel, body) in [
             (tmpl, "flight {{flight}} {{tower}} {{where}}\n"),
+            (ctrl_tmpl, "controller {{tower}}\n"),
+            ("install/omp-session/controller.ts", "// controller\n"),
             ("ctrl.token", "ctrl-secret\n"),
             ("pilot.token", "pilot-secret\n"),
             ("admin.token", "human-secret\n"),
@@ -147,7 +157,14 @@ impl Fx {
         ] {
             fs::write(base.join(rel), body).unwrap();
         }
-        Self(base, Runner(format!(r#"{{"terminals":[{terms}]}}"#), tab))
+        let ls_json = format!(
+            r#"{{"spaces":[{{"id":"sp1","folder":{:?},"machine":null,"active":true,"tabs":[]}}]}}"#,
+            base.join("repo").display().to_string()
+        );
+        Self(
+            base,
+            Runner(format!(r#"{{"terminals":[{terms}]}}"#), tab, ls_json),
+        )
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -417,23 +434,45 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
     f.ok("pilot", "flightplan resume omp-1 1 go", &r_rs, s_rs);
     f.ok("pilot", "flightplan stop omp-1 done", &r_sp, s_sp);
 
-    // pilot bypassing env guards: mint, revoke, place list, tower release
-    let (mx, c0) = (f.mint("tok-x", "t-9"), r#"{"claims":[]}"#);
-    let s_rel = format!(
-        "GET /api/v1/folder-claims?place_key={}; GET /api/v1/folder-claims",
-        encode_segment(&f.s("repo"))
-    );
-    f.call("bypass", &[&mx], "POST /api/v1/tokens", |e| {
-        let cfg = ServerConfig::require_from_env(e)?;
-        mint_flight_token(&cfg, e, &ah, "sp1", "owl-9", "t-9")
-    });
+    // pilot bypassing env guards: mint (403), revoke, place list, tower release, open tower
+    let c0 = r#"{"claims":[]}"#;
+    let mint_403 = r#"403:{"error":"forbidden","message":"pilots cannot mint tokens"}"#;
+    let enc_repo = encode_segment(&f.s("repo"));
+    let s_rel =
+        format!("GET /api/v1/folder-claims?place_key={enc_repo}; GET /api/v1/folder-claims");
+    let rec = RecordingHttp::with_responses(resps(&[mint_403]));
+    let env_b = f.env(&rec.url, "bypass");
+    let cfg_b = ServerConfig::require_from_env(&env_b).unwrap();
+    let mint_err = mint_flight_token(&cfg_b, &env_b, &ah, "sp1", "owl-9", "t-9").unwrap_err();
+    assert_eq!(mint_err.message, "pilots cannot mint tokens");
+    assert_reqs(rec, "POST /api/v1/tokens", auth_for("bypass"));
+
+    let id_file = ah.join("spaces/sp1/flight-owl-9.token-id");
+    fs::create_dir_all(id_file.parent().unwrap()).unwrap();
+    fs::write(&id_file, "tok-x\n").unwrap();
     f.call("bypass", &[""], "DELETE /api/v1/tokens/tok-x", |e| {
         let cfg = ServerConfig::require_from_env(e)?;
         revoke_flight_token(&cfg, e, &ah, "sp1", "owl-9")
     });
     f.ok("bypass", "place list", &[P0], "GET /api/v1/places");
     f.ok("bypass", "tower release", &[c0, c0], &s_rel);
+    let hl_v = format!(
+        r#"{{"status":"ok","api_version":{}}}"#,
+        airport_protocol::API_VERSION
+    );
+    let towers_403 = r#"403:{"error":"forbidden","message":"only human tokens can list towers"}"#;
+    let s_open_bypass = "GET /api/v1/health NONE; GET /api/v1/towers";
+    let open_bypass = f.cli("bypass", "open tower", &[&hl_v, towers_403], s_open_bypass);
+    assert_eq!(open_bypass.code, 1);
+    assert!(
+        open_bypass
+            .stderr
+            .iter()
+            .any(|l| l.contains("only human tokens can list towers"))
+    );
 
-    // plain terminal: place list reads XDG_CONFIG_HOME/airport/human-token (ignoring decoy server-home/human-token)
+    // plain terminal: place list and open tower read XDG_CONFIG_HOME/airport/human-token (ignoring decoy server-home/human-token)
     f.ok("plain", "place list", &[P0], "GET /api/v1/places");
+    let open_plain = f.cli("plain", "open tower", &[&hl_v, towers_403], s_open_bypass);
+    assert_eq!(open_plain.code, 1);
 }

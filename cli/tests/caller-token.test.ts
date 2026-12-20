@@ -208,6 +208,21 @@ describeCli("caller-token selection", target => {
 		const releaseRes = await f.run(target, ["tower", "release", f.repo], { env: pilotEnv });
 		expect(releaseRes.code).toBe(1);
 		expect(releaseRes.stderr).toContain("only human tokens can list folder claims");
+
+		f.world.shown = { space: "sp1", tab: f.world.spaces.find(s => s.id === "sp1")!.tabs[0].id };
+		const openTowerRes = await f.run(wrapped, ["open", "tower"], { env: pilotEnv });
+		expect(openTowerRes.code).toBe(1);
+		expect(openTowerRes.stderr).toContain("only human tokens can list");
+
+		// Real server refuses pilot token on POST /api/v1/tokens directly (cli `new` hits places/resolve 403 earlier).
+		const pilotTok = fs.readFileSync(pilotMint.token_file, "utf8").trim();
+		const mintResp = await fetch(`${f.server!.url}/api/v1/tokens`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${pilotTok}`, "content-type": "application/json" },
+			body: JSON.stringify({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-99999", terminal_key: "t9" }),
+		});
+		expect(mintResp.status).toBe(403);
+		expect(await mintResp.text()).toContain("pilots cannot mint tokens");
 	}, 30_000);
 
 	test("controller mint maps older-server 403 human role required to upgrade hint", async () => {
