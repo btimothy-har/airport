@@ -326,14 +326,13 @@ pub fn run_tickets(
     let space = space_of(runner, env)?;
     let client = ServerConfig::require_from_env(env)?.caller_client(env, &space)?;
     let seg = encode_segment(&space);
-    let tower: ServerTower =
-        match client.request_json("GET", &format!("/api/v1/towers/{seg}"), true) {
-            Ok(t) => t,
-            Err(e) if e.status == 404 => {
-                return Err(AirportError::new("this workspace has no tower yet"));
-            }
-            Err(e) => return Err(AirportError::new(e.message)),
-        };
+    let tower: Tower = match client.request_json("GET", &format!("/api/v1/towers/{seg}"), true) {
+        Ok(t) => t,
+        Err(e) if e.status == 404 => {
+            return Err(AirportError::new("this workspace has no tower yet"));
+        }
+        Err(e) => return Err(AirportError::new(e.message)),
+    };
     let flights: FlightListResponse = get_json(&client, &format!("/api/v1/towers/{seg}/flights"))?;
     let mut query = format!("/api/v1/tickets?place={}", encode_segment(&tower.place_key));
     if !closed {
