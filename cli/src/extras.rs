@@ -39,7 +39,12 @@ enum Look {
     File(String),
 }
 
-struct LockGuard(PathBuf);
+pub(crate) struct LockGuard(PathBuf);
+impl LockGuard {
+    pub(crate) fn dir(&self) -> &Path {
+        &self.0
+    }
+}
 impl Drop for LockGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -204,6 +209,14 @@ fn write_manifest(file: &Path, files: &BTreeMap<String, Vec<String>>) -> io::Res
 }
 
 fn try_lock(dir: &Path, stale: Duration) -> io::Result<Option<LockGuard>> {
+    try_lock_at(dir, stale, SystemTime::now())
+}
+
+pub(crate) fn try_lock_at(
+    dir: &Path,
+    stale: Duration,
+    now: SystemTime,
+) -> io::Result<Option<LockGuard>> {
     match fs::create_dir(dir) {
         Ok(()) => return Ok(Some(LockGuard(dir.to_path_buf()))),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
@@ -217,7 +230,7 @@ fn try_lock(dir: &Path, stale: Duration) -> io::Result<Option<LockGuard>> {
     let age = meta
         .modified()
         .ok()
-        .and_then(|m| SystemTime::now().duration_since(m).ok())
+        .and_then(|m| now.duration_since(m).ok())
         .unwrap_or(Duration::ZERO);
     if age < stale {
         return Ok(None);
