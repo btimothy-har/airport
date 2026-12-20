@@ -127,9 +127,10 @@ function listFiles(dir: string, base: string): string[] {
 		.sort();
 }
 
-function expectedLaidPaths(checkout: string): string[] {
+function expectedLaidPaths(checkout: string, targetName: string): string[] {
 	const out: string[] = [
 		"airport/airport",
+		...(targetName === "rust" ? ["airport/bin/airport"] : []),
 		"airport/bin/airport-server",
 		"airport/prompts/templates/CONTROLLER_TEMPLATE.md",
 		"airport/prompts/templates/FLIGHT_TEMPLATE.md",
@@ -151,7 +152,8 @@ function expectedLaidPaths(checkout: string): string[] {
 		};
 		walkDir(folder);
 	};
-	for (const folder of ["client", "core", "program"]) {
+	const codeFolders = targetName === "rust" ? ["client", "core"] : ["client", "core", "program"];
+	for (const folder of codeFolders) {
 		walk(folder, rel => rel !== "program/cli/binary.ts" && rel !== "program/install/payload.ts" && rel.endsWith(".ts"));
 	}
 	walk("omp-session", () => true);
@@ -194,7 +196,7 @@ describeCli("airport install", target => {
 		const wrapperPath = path.join(program, "airport");
 		const laidServer = path.join(program, "bin", "airport-server");
 		const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
-		const expected = expectedLaidPaths(getCheckout());
+		const expected = expectedLaidPaths(getCheckout(), target.name);
 
 		const first = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
 			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
@@ -222,14 +224,22 @@ describeCli("airport install", target => {
 		expect(JSON.parse(fs.readFileSync(path.join(sb.herdrHome, "layouts", "airport.json"), "utf8")).children[0].children).toEqual([
 			{ id: "airport-keeper", type: "block", size: { px: 1 }, content: { mod: "airport" } },
 		]);
+		const expectedExec =
+			target.name === "rust"
+				? `exec '${path.join(program, "bin", "airport")}' "$@"`
+				: `exec '${process.execPath}' '${path.join(program, "program", "cli", "cli.ts")}' "$@"`;
 		const expectedWrapper = [
 			"#!/bin/sh",
 			"unset AIRPORT_SERVER_URL",
 			`export HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}' AIRPORT_SERVER_URL_FILE='${f.server!.urlFile}' AIRPORT_SERVER_HOME='${srvHome}'`,
-			`PATH='${path.dirname(process.execPath)}:${path.join(sb.root, "stub-bin")}:/usr/bin':"$PATH" exec '${process.execPath}' '${path.join(program, "program", "cli", "cli.ts")}' "$@"`,
+			`PATH='${path.dirname(process.execPath)}:${path.join(sb.root, "stub-bin")}:/usr/bin':"$PATH" ${expectedExec}`,
 			"",
 		].join("\n");
 		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(expectedWrapper);
+		if (target.name === "rust") {
+			expect(fs.statSync(path.join(program, "bin", "airport")).mode & 0o777).toBe(0o755);
+			expect(fs.existsSync(path.join(program, "program"))).toBe(false);
+		}
 
 		// Idempotent reinstall without --server or AIRPORT_SERVER_HOME keeps server mode, server home, and byte-equal wrapper.
 		const second = await f.run(t, ["install", sb.herdrHome], {
@@ -286,7 +296,7 @@ describeCli("airport install", target => {
 		const srvHome = path.dirname(f.server!.urlFile);
 		const program = path.join(sb.herdrHome, "airport");
 		const wrapperPath = path.join(program, "airport");
-		const expected = expectedLaidPaths(getCheckout());
+		const expected = expectedLaidPaths(getCheckout(), target.name);
 		fs.mkdirSync(program, { recursive: true });
 		const localWrapper = [
 			"#!/bin/sh",
