@@ -3,45 +3,24 @@ use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp};
-use airport_protocol::{
-    FlightRecord, PlaceRef, Ticket, TicketState, Tower, WorkingCopyKind, WorkingCopyRecord,
-};
+use airport_protocol::{FlightRecord, Ticket, TicketState, Tower};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type RunnerFn = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
 
-struct ScriptedRunner {
-    calls: Mutex<Vec<Vec<String>>>,
-    handler: RunnerFn,
-}
-
+struct ScriptedRunner(RunnerFn);
 impl ScriptedRunner {
     fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
-        Self {
-            calls: Mutex::new(Vec::new()),
-            handler: Box::new(f),
-        }
-    }
-
-    fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
+        Self(Box::new(f))
     }
 }
-
 impl CommandRunner for ScriptedRunner {
-    fn run(&self, prog: &str, args: &[&str], _opts: RunOptions<'_>) -> CommandOutput {
-        self.calls.lock().unwrap().push(
-            std::iter::once(prog)
-                .chain(args.iter().copied())
-                .map(String::from)
-                .collect(),
-        );
-        (self.handler)(prog, args)
+    fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
+        (self.0)(prog, args)
     }
 }
 
@@ -60,56 +39,23 @@ fn info(state: &str, status: Option<&str>) -> TerminalInfo {
     }
 }
 
-fn ctrl_env(url: &str, tok: &str) -> impl Env + use<> {
-    env_of(&[
-        (SERVER_URL_ENV, url),
-        (TOKEN_FILE_ENV, tok),
-        (ADMIN_TOKEN_FILE_ENV, tok),
-        ("AIRPORT_SPACE", "sp1"),
-    ])
-}
-
 fn flight(id: &str, terminal: &str, launched: i64, main: &str, wt: &str) -> FlightRecord {
-    FlightRecord {
-        id: id.into(),
-        title: format!("flight {id}"),
-        charter: "work".into(),
-        repo: PlaceRef {
-            key: main.into(),
-            label: "alpha".into(),
-            main: main.into(),
-            folder: None,
-        },
-        effort: None,
-        terminal: terminal.into(),
-        launched,
-        copy: WorkingCopyRecord {
-            kind: WorkingCopyKind::Full,
-            path: wt.into(),
-            branch: format!("wt/{id}"),
-            base: "refs/heads/main".into(),
-            subfolder: None,
-            custom: None,
-        },
-    }
+    serde_json::from_value(serde_json::json!({
+        "id": id, "title": format!("flight {id}"), "charter": "work",
+        "repo": {"key": main, "label": "alpha", "main": main},
+        "effort": null, "terminal": terminal, "launched": launched,
+        "copy": {"kind": "full", "path": wt, "branch": format!("wt/{id}"), "base": "refs/heads/main"}
+    }))
+    .unwrap()
 }
 
 fn tower_rec(id: &str, label: Option<&str>, place: &str) -> Tower {
-    Tower {
-        id: id.into(),
-        place_key: place.into(),
-        place_path: place.into(),
-        repo_label: label.map(String::from),
-        controller_terminal_key: None,
-        taken_from: None,
-        reports_enabled: false,
-        created_at: 0,
-        label: label.map(String::from),
-        folder: None,
-        space_folder: None,
-        repo: None,
-        controller: None,
-    }
+    serde_json::from_value(serde_json::json!({
+        "id": id, "place_key": place, "place_path": place, "repo_label": label,
+        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "created_at": 0, "label": label
+    }))
+    .unwrap()
 }
 
 fn make_ctx(url: &str, space: &str, main: &str, flights: Vec<FlightRecord>) -> TowerContext {
@@ -145,66 +91,60 @@ fn temp_repo(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
 }
 
 fn hc_ls_json(items: &[(&str, &str, Option<&str>)]) -> String {
-    let arr: Vec<serde_json::Value> = items
+    let arr: Vec<_> = items
         .iter()
-        .map(|(addr, state, status)| {
-            let mut obj = serde_json::json!({ "address": addr, "state": state });
-            if let Some(st) = status {
-                obj["status"] = serde_json::json!(st);
-            }
-            obj
+        .map(|(a, s, st)| match st {
+            Some(v) => serde_json::json!({"address": a, "state": s, "status": v}),
+            None => serde_json::json!({"address": a, "state": s}),
         })
         .collect();
-    serde_json::json!({ "terminals": arr }).to_string()
+    serde_json::json!({"terminals": arr}).to_string()
+}
+
+fn sess_json(key: &str, term: &str, wt: Option<&str>) -> String {
+    serde_json::json!({"sessions":[{"key":key,"terminal":term,"worktree":wt,"omp_session_id":null}]})
+        .to_string()
+}
+
+fn towers_json(items: &[(&str, Option<&str>, &str)]) -> String {
+    let list: Vec<_> = items
+        .iter()
+        .map(|(id, l, p)| tower_rec(id, *l, p))
+        .collect();
+    serde_json::json!({"towers": list}).to_string()
 }
 
 fn ticket_view_json(
     id: i64,
-    place_key: &str,
+    place: &str,
     state: &str,
     holder: Option<&str>,
-    assigned_to: Option<&str>,
-    waits_for: &[i64],
+    waits: &[i64],
 ) -> String {
-    let waits: Vec<serde_json::Value> = waits_for
+    let wf: Vec<_> = waits
         .iter()
-        .map(
-            |w| serde_json::json!({ "id": w, "state": "ready", "title": "dep", "closed_as": null }),
-        )
+        .map(|w| serde_json::json!({"id":w,"state":"ready","title":"dep","closed_as":null}))
         .collect();
     serde_json::json!({
         "ticket": {
-            "id": id, "place_key": place_key, "place_label": "alpha",
-            "title": "t", "body": "b", "state": state, "rank": null,
-            "filed_by": "controller", "holder": holder, "assigned_to": assigned_to,
-            "claimed_at": null, "branch": null, "pull": null, "closed_as": null,
-            "parent": null, "created_at": 1, "updated_at": 1
+            "id": id, "place_key": place, "place_label": "alpha", "title": "t", "body": "b",
+            "state": state, "rank": null, "filed_by": "controller", "holder": holder,
+            "assigned_to": null, "claimed_at": null, "branch": null, "pull": null,
+            "closed_as": null, "parent": null, "created_at": 1, "updated_at": 1
         },
-        "updates": [], "children": [], "parent_ref": null, "waits_for": waits, "labels": []
+        "updates": [], "children": [], "parent_ref": null, "waits_for": wf, "labels": []
     })
     .to_string()
 }
 
 fn sample_ticket(id: i64, state: TicketState, holder: Option<&str>) -> Ticket {
-    Ticket {
-        id,
-        place_key: "/repo".into(),
-        place_label: "alpha".into(),
-        title: "t".into(),
-        body: "b".into(),
-        state,
-        rank: None,
-        filed_by: "controller".into(),
-        holder: holder.map(String::from),
-        assigned_to: None,
-        claimed_at: None,
-        branch: None,
-        pull: None,
-        closed_as: None,
-        parent: None,
-        created_at: 1,
-        updated_at: 1,
-    }
+    serde_json::from_value(serde_json::json!({
+        "id": id, "place_key": "/repo", "place_label": "alpha", "title": "t", "body": "b",
+        "state": state, "rank": null, "filed_by": "controller", "holder": holder,
+        "assigned_to": null, "claimed_at": null, "branch": null, "pull": null,
+        "closed_as": null, "parent": null, "created_at": 1, "updated_at": 1
+    }))
+    .unwrap()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -220,7 +160,12 @@ fn run_op_with(
     runner: &dyn CommandRunner,
     stop: &'static AtomicBool,
 ) -> Result<String, AirportError> {
-    let env = ctrl_env(url, tok);
+    let env = env_of(&[
+        (SERVER_URL_ENV, url),
+        (TOKEN_FILE_ENV, tok),
+        (ADMIN_TOKEN_FILE_ENV, tok),
+        ("AIRPORT_SPACE", "sp1"),
+    ]);
     let cfg = ServerConfig::require_from_env(&env).unwrap();
     let ctx = make_ctx(url, "sp1", repo, flights);
     let clock = FakeClock::new(now_ms);
@@ -262,137 +207,58 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
         ("t-other-done".into(), info("finished", None)),
     ]);
     let clock = FakeClock::new(100_000);
-
-    let cases: &[(&str, TicketState, Option<&str>, Option<&str>)] = &[
+    let held = |h: &str, m: &str| Some(format!("ticket #99999 is held by {h}{m}"));
+    let ask = |h: &str| held(h, ": ask its pilot to let it go");
+    #[rustfmt::skip]
+    let cases = [
         ("unheld ready", TicketState::Ready, None, None),
-        (
-            "done by live listed",
-            TicketState::Done,
-            Some("sp1/owl-2@t2"),
-            None,
-        ),
-        (
-            "done by ended listed",
-            TicketState::Done,
-            Some("sp1/owl-4@t4"),
-            None,
-        ),
-        (
-            "done by closed live",
-            TicketState::Done,
-            Some("sp1/gone@t-closed-live"),
-            None,
-        ),
-        (
-            "own current session",
-            TicketState::Claimed,
-            Some("sp1/owl-1@t1"),
-            None,
-        ),
-        (
-            "own earlier session",
-            TicketState::Claimed,
-            Some("sp1/owl-1@t0"),
-            None,
-        ),
-        (
-            "claimed by live listed",
-            TicketState::Claimed,
-            Some("sp1/owl-2@t2"),
-            Some("ticket #99999 is held by sp1/owl-2@t2: ask its pilot to let it go"),
-        ),
-        (
-            "claimed by starting listed",
-            TicketState::Claimed,
-            Some("sp1/owl-3@t3"),
-            Some("ticket #99999 is held by sp1/owl-3@t3: ask its pilot to let it go"),
-        ),
-        (
-            "claimed by ended listed",
-            TicketState::Claimed,
-            Some("sp1/owl-4@t4"),
-            None,
-        ),
-        (
-            "blocked by ended listed",
-            TicketState::Blocked,
-            Some("sp1/owl-4@t4"),
-            None,
-        ),
-        (
-            "blocked by live listed",
-            TicketState::Blocked,
-            Some("sp1/owl-2@t2"),
-            Some("ticket #99999 is held by sp1/owl-2@t2: ask its pilot to let it go"),
-        ),
-        (
-            "blocked by starting listed",
-            TicketState::Blocked,
-            Some("sp1/owl-3@t3"),
-            Some("ticket #99999 is held by sp1/owl-3@t3: ask its pilot to let it go"),
-        ),
-        (
-            "ready with ended listed holder",
-            TicketState::Ready,
-            Some("sp1/owl-4@t4"),
-            Some(
-                "ticket #99999 is held by sp1/owl-4@t4: the session of flight owl-4 has ended: close that flight, or start it again on the user's yes",
-            ),
-        ),
-        (
-            "claimed by closed flight with live terminal",
-            TicketState::Claimed,
-            Some("sp1/gone@t-closed-live"),
-            Some(
-                "ticket #99999 is held by sp1/gone@t-closed-live, whose terminal t-closed-live may still run: end it in Herdr",
-            ),
-        ),
-        (
-            "claimed by closed finished",
-            TicketState::Claimed,
-            Some("sp1/gone@t-closed-done"),
-            None,
-        ),
-        (
-            "claimed by closed gone",
-            TicketState::Claimed,
-            Some("sp1/gone@t-missing"),
-            None,
-        ),
-        (
-            "claimed by live other tower",
-            TicketState::Claimed,
-            Some("sp2/lark-1@t-other-live"),
-            Some(
-                "ticket #99999 is held by sp2/lark-1@t-other-live, a flight of another tower: bring it to the user",
-            ),
-        ),
-        (
-            "claimed by finished other tower",
-            TicketState::Claimed,
-            Some("sp2/lark-1@t-other-done"),
-            None,
-        ),
-        (
-            "claimed by gone other tower",
-            TicketState::Claimed,
-            Some("sp2/lark-1@t-missing"),
-            None,
-        ),
-        (
-            "claimed by earlier session of another listed flight",
-            TicketState::Claimed,
-            Some("sp1/owl-2@t-earlier"),
-            Some("ticket #99999 is held by sp1/owl-2@t-earlier: ask its pilot to let it go"),
-        ),
+        ("done live", TicketState::Done, Some("sp1/owl-2@t2"), None),
+        ("done ended", TicketState::Done, Some("sp1/owl-4@t4"), None),
+        ("done closed live", TicketState::Done, Some("sp1/gone@t-closed-live"), None),
+        ("own current", TicketState::Claimed, Some("sp1/owl-1@t1"), None),
+        ("own earlier", TicketState::Claimed, Some("sp1/owl-1@t0"), None),
+        ("claimed live", TicketState::Claimed, Some("sp1/owl-2@t2"), ask("sp1/owl-2@t2")),
+        ("claimed starting", TicketState::Claimed, Some("sp1/owl-3@t3"), ask("sp1/owl-3@t3")),
+        ("claimed ended", TicketState::Claimed, Some("sp1/owl-4@t4"), None),
+        ("blocked ended", TicketState::Blocked, Some("sp1/owl-4@t4"), None),
+        ("blocked live", TicketState::Blocked, Some("sp1/owl-2@t2"), ask("sp1/owl-2@t2")),
+        ("blocked starting", TicketState::Blocked, Some("sp1/owl-3@t3"), ask("sp1/owl-3@t3")),
+        ("ready ended listed", TicketState::Ready, Some("sp1/owl-4@t4"), held("sp1/owl-4@t4", ": the session of flight owl-4 has ended: close that flight, or start it again on the user's yes")),
+        ("closed live", TicketState::Claimed, Some("sp1/gone@t-closed-live"), held("sp1/gone@t-closed-live", ", whose terminal t-closed-live may still run: end it in Herdr")),
+        ("closed finished", TicketState::Claimed, Some("sp1/gone@t-closed-done"), None),
+        ("closed gone", TicketState::Claimed, Some("sp1/gone@t-missing"), None),
+        ("other tower live", TicketState::Claimed, Some("sp2/lark-1@t-other-live"), held("sp2/lark-1@t-other-live", ", a flight of another tower: bring it to the user")),
+        ("other tower finished", TicketState::Claimed, Some("sp2/lark-1@t-other-done"), None),
+        ("other tower gone", TicketState::Claimed, Some("sp2/lark-1@t-missing"), None),
+        ("other listed earlier", TicketState::Claimed, Some("sp1/owl-2@t-earlier"), ask("sp1/owl-2@t-earlier")),
     ];
-
     for (label, state, holder, expected) in cases {
-        let got = check_ticket_holder(&ctx, &f1, 99999, *state, *holder, &live, &clock);
+        let got = check_ticket_holder(&ctx, &f1, 99999, state, holder, &live, &clock);
         match expected {
             None => assert!(got.is_ok(), "{label}: expected Ok, got {got:?}"),
-            Some(msg) => assert_eq!(got.unwrap_err().message, *msg, "{label}"),
+            Some(msg) => assert_eq!(got.unwrap_err().message, msg, "{label}"),
         }
+    }
+    let warn = |id: &str| {
+        format!(
+            "; it was assigned to {id} too, which has not claimed it: tell its pilot with `flight send`"
+        )
+    };
+    for (label, assigned_to, expected) in [
+        ("none", None, String::new()),
+        ("own terminal", Some("t1"), String::new()),
+        ("own earlier", Some("sp1/owl-1@t0"), String::new()),
+        ("live rival", Some("t2"), warn("owl-2")),
+        ("starting rival", Some("t3"), warn("owl-3")),
+        ("ended rival", Some("t4"), String::new()),
+        ("closed rival", Some("sp1/gone@t9"), String::new()),
+        ("other tower", Some("sp2/lark-1@t8"), String::new()),
+    ] {
+        assert_eq!(
+            rival_warning_suffix(&ctx, &f1, assigned_to, &live, &clock),
+            expected,
+            "{label}"
+        );
     }
 }
 
@@ -406,90 +272,70 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
     );
     static STOP_OFF: AtomicBool = AtomicBool::new(false);
 
-    // 1. Invalid text refused BEFORE hc ls or HTTP, even for an unknown flight.
-    {
-        let rec = RecordingHttp::start();
-        let runner = ScriptedRunner::new(|_, _| panic!("hc must not run before text validation"));
-        let err = run_op_with(
-            "assign",
-            &rec.url,
-            &tok_s,
-            &repo_s,
+    // 1. Invalid text, 2. prefix flight-id, 3. unreadable hc ls: each sends zero HTTP requests.
+    for (label, fl, target, text, allow_hc, expected) in [
+        (
+            "bad text",
             vec![],
             "nope",
             "bad\x1btext",
-            200_000,
-            &runner,
-            &STOP_OFF,
-        )
-        .unwrap_err();
-        assert!(err.message.contains("no control character"));
-        assert!(runner.calls().is_empty());
-        assert!(rec.finish().is_empty());
-    }
-
-    // 2. Prefix flight-id collision refused before hc ls or HTTP.
-    {
-        let rec = RecordingHttp::start();
-        let runner = ScriptedRunner::new(|_, _| panic!("hc must not run for unknown prefix id"));
-        let err = run_op_with(
-            "assign",
-            &rec.url,
-            &tok_s,
-            &repo_s,
+            false,
+            "no control character",
+        ),
+        (
+            "prefix id",
             vec![flight("owl-10", "t1", 1000, &repo_s, &wt_s)],
             "owl-1",
             "",
-            200_000,
-            &runner,
-            &STOP_OFF,
-        )
-        .unwrap_err();
-        assert_eq!(err.message, "no flight owl-1");
-        assert!(runner.calls().is_empty());
-        assert!(rec.finish().is_empty());
-    }
-
-    // 3. Unreadable hc ls fails and makes zero HTTP calls (releases nothing).
-    {
-        let rec = RecordingHttp::start();
-        let runner = ScriptedRunner::new(|_, _| out(1, "not json"));
-        let err = run_op_with(
-            "assign",
-            &rec.url,
-            &tok_s,
-            &repo_s,
+            false,
+            "no flight owl-1",
+        ),
+        (
+            "bad hc ls",
             vec![flight("owl-1", "t1", 1000, &repo_s, &wt_s)],
             "owl-1",
             "",
-            200_000,
-            &runner,
-            &STOP_OFF,
+            true,
+            "hc ls",
+        ),
+    ] {
+        let rec = RecordingHttp::start();
+        let r = ScriptedRunner::new(move |_, _| {
+            assert!(allow_hc, "{label}: hc must not run");
+            out(1, "not json")
+        });
+        let err = run_op_with(
+            "assign", &rec.url, &tok_s, &repo_s, fl, target, text, 200_000, &r, &STOP_OFF,
         )
         .unwrap_err();
-        assert!(err.message.contains("hc ls"), "got: {}", err.message);
-        assert!(rec.finish().is_empty());
+        assert!(
+            err.message.contains(expected),
+            "{label}: got {}",
+            err.message
+        );
+        assert!(rec.finish().is_empty(), "{label}: expected zero HTTP");
     }
 
-    // 4. Stop arriving while hc ls is read returns STOPPED_SEND with zero writes.
+    // 4. Stop arriving while hc ls is read returns STOPPED_SEND with zero writes (recorded to end).
     {
         static STOP_DURING_LS: AtomicBool = AtomicBool::new(false);
         STOP_DURING_LS.store(false, Ordering::SeqCst);
-        let runner = ScriptedRunner::new(|_, _| {
+        let r = ScriptedRunner::new(|_, _| {
             STOP_DURING_LS.store(true, Ordering::SeqCst);
             out(0, &hc_ls_json(&[("t1", "live", Some("idle"))]))
         });
         let rec = RecordingHttp::with_responses(vec![(200, r#"{"sessions":[]}"#.into())]);
+        let fl = vec![flight("owl-1", "t1", 1000, &repo_s, &wt_s)];
         let err = run_op_with(
             "assign",
             &rec.url,
             &tok_s,
             &repo_s,
-            vec![flight("owl-1", "t1", 1000, &repo_s, &wt_s)],
+            fl,
             "owl-1",
             "",
             200_000,
-            &runner,
+            &r,
             &STOP_DURING_LS,
         )
         .unwrap_err();
@@ -500,63 +346,48 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         assert!(calls[0].1.starts_with("/api/v1/towers/sp1/sessions"));
     }
 
-    // 5. Session row / worktree / shared worktree / place-before-state-holder / 404 / waits_for + seen_holder.
-    let run_case = |launched: i64,
-                    now_ms: i64,
-                    ls_json: String,
-                    flights: Vec<FlightRecord>,
-                    routes: Vec<(String, u16, String)>| {
-        let expected_prefixes: Vec<String> = routes.iter().map(|(p, _, _)| p.clone()).collect();
-        let resps: Vec<(u16, String)> = routes.into_iter().map(|(_, s, b)| (s, b)).collect();
-        let rec = RecordingHttp::with_responses(resps);
-        let runner = ScriptedRunner::new(move |_, _| out(0, &ls_json));
-        let all_flights = if flights.is_empty() {
-            vec![flight("owl-1", "t1", launched, &repo_s, &wt_s)]
-        } else {
-            flights
+    let run_case =
+        |now_ms: i64, ls: String, flights: Vec<FlightRecord>, routes: Vec<(&str, u16, String)>| {
+            let prefixes: Vec<String> = routes.iter().map(|(p, _, _)| (*p).into()).collect();
+            let rec =
+                RecordingHttp::with_responses(routes.into_iter().map(|(_, s, b)| (s, b)).collect());
+            let r = ScriptedRunner::new(move |_, _| out(0, &ls));
+            let fl = if flights.is_empty() {
+                vec![flight("owl-1", "t1", 100_000, &repo_s, &wt_s)]
+            } else {
+                flights
+            };
+            let res = run_op_with(
+                "assign", &rec.url, &tok_s, &repo_s, fl, "owl-1", "", now_ms, &r, &STOP_OFF,
+            );
+            let reqs = rec.finish();
+            assert_eq!(
+                reqs.len(),
+                prefixes.len(),
+                "unexpected HTTP requests: {reqs:?}"
+            );
+            for ((m, p, _), exp) in reqs.iter().zip(&prefixes) {
+                assert!(p.starts_with(exp), "expected {exp}, got {m} {p}");
+            }
+            (res, reqs)
         };
-        let res = run_op_with(
-            "assign",
-            &rec.url,
-            &tok_s,
-            &repo_s,
-            all_flights,
-            "owl-1",
-            "",
-            now_ms,
-            &runner,
-            &STOP_OFF,
-        );
-        let reqs = rec.finish();
-        assert_eq!(
-            reqs.len(),
-            expected_prefixes.len(),
-            "unexpected HTTP requests: {reqs:?}"
-        );
-        for ((m, p, _), exp) in reqs.iter().zip(&expected_prefixes) {
-            assert!(p.starts_with(exp), "expected {exp}, got {m} {p}");
-        }
-        (res, reqs)
-    };
 
     let live_idle = hc_ls_json(&[("t1", "live", Some("idle"))]);
-    let sess_prefix = "/api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t1".to_string();
-    let empty_sess = r#"{"sessions":[]}"#.to_string();
-
-    // 5a-5d: no row (<120s / >=120s), no worktree, main checkout.
-    let no_wt = serde_json::json!({"sessions":[{"key":"sp1/owl-1@t1","terminal":"t1","worktree":null,"omp_session_id":null}]}).to_string();
-    let main_wt = serde_json::json!({"sessions":[{"key":"sp1/owl-1@t1","terminal":"t1","worktree":repo_s,"omp_session_id":null}]}).to_string();
+    let sp = "/api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t1";
+    let empty_s = r#"{"sessions":[]}"#.to_string();
+    let no_wt = sess_json("sp1/owl-1@t1", "t1", None);
+    let main_wt = sess_json("sp1/owl-1@t1", "t1", Some(&repo_s));
     for (label, now_ms, body, expected) in [
         (
             "no row <120s",
             219_999,
-            &empty_sess,
+            &empty_s,
             "flight owl-1 is still starting: try again shortly",
         ),
         (
             "no row >=120s",
             220_000,
-            &empty_sess,
+            &empty_s,
             "flight owl-1's session did not report in: close the flight and make it again",
         ),
         (
@@ -573,30 +404,24 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         ),
     ] {
         let (res, _) = run_case(
-            100_000,
             now_ms,
             live_idle.clone(),
             vec![],
-            vec![
-                (sess_prefix.clone(), 200, body.clone()),
-                (sess_prefix.clone(), 200, body.clone()),
-            ],
+            vec![(sp, 200, body.clone()), (sp, 200, body.clone())],
         );
         assert_eq!(res.unwrap_err().message, expected, "{label}");
     }
 
-    // 5e. Shared worktree with labeled and unlabeled other towers + same flight id in another tower.
-    let wt_sess = serde_json::json!({"sessions":[{"key":"sp1/owl-1@t1","terminal":"t1","worktree":wt_s,"omp_session_id":null}]}).to_string();
-    let sp2_sess = serde_json::json!({"sessions":[{"key":"sp2/owl-1@t8","terminal":"t8","worktree":wt_s,"omp_session_id":null}]}).to_string();
-    let sp3_sess = serde_json::json!({"sessions":[{"key":"sp3/lark-2@t9","terminal":"t9","worktree":wt_s,"omp_session_id":null}]}).to_string();
-    let towers3 = serde_json::json!({"towers":[
-        tower_rec("sp1", Some("alpha"), &repo_s),
-        tower_rec("sp2", Some("beta"), "/other-beta"),
-        tower_rec("sp3", None, ""),
-    ]})
-    .to_string();
+    // Shared worktree with labeled + unlabeled other towers and same flight id in another tower.
+    let wt_row = sess_json("sp1/owl-1@t1", "t1", Some(&wt_s));
+    let sp2_row = sess_json("sp2/owl-1@t8", "t8", Some(&wt_s));
+    let sp3_row = sess_json("sp3/lark-2@t9", "t9", Some(&wt_s));
+    let t3 = towers_json(&[
+        ("sp1", Some("alpha"), &repo_s),
+        ("sp2", Some("beta"), "/other"),
+        ("sp3", None, ""),
+    ]);
     let (res, _) = run_case(
-        100_000,
         300_000,
         hc_ls_json(&[
             ("t1", "live", Some("idle")),
@@ -605,11 +430,11 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         ]),
         vec![],
         vec![
-            (sess_prefix.clone(), 200, wt_sess.clone()),
-            ("/api/v1/towers".into(), 200, towers3),
-            ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
-            ("/api/v1/towers/sp2/sessions".into(), 200, sp2_sess.clone()),
-            ("/api/v1/towers/sp3/sessions".into(), 200, sp3_sess),
+            (sp, 200, wt_row.clone()),
+            ("/api/v1/towers", 200, t3),
+            ("/api/v1/towers/sp1/sessions", 200, wt_row.clone()),
+            ("/api/v1/towers/sp2/sessions", 200, sp2_row.clone()),
+            ("/api/v1/towers/sp3/sessions", 200, sp3_row),
         ],
     );
     assert_eq!(
@@ -619,32 +444,49 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         )
     );
 
-    // 5f. Only an ended row shares worktree -> allowed past shared check; place checked BEFORE closed AND live holder.
+    let t1 = towers_json(&[("sp1", Some("alpha"), &repo_s)]);
+    let base_routes = |tail: Vec<(&'static str, u16, String)>| {
+        let mut v = vec![
+            (sp, 200, wt_row.clone()),
+            ("/api/v1/towers", 200, t1.clone()),
+            ("/api/v1/towers/sp1/sessions", 200, wt_row.clone()),
+            (sp, 200, wt_row.clone()),
+        ];
+        v.extend(tail);
+        v
+    };
+
+    // Ended row sharing worktree passes; place checked BEFORE closed AND live holder.
     let ls_ended = hc_ls_json(&[
         ("t1", "live", Some("idle")),
         ("t2", "live", Some("idle")),
         ("t8", "finished", None),
     ]);
-    let towers2 = serde_json::json!({"towers":[tower_rec("sp1", Some("alpha"), &repo_s), tower_rec("sp2", Some("beta"), "/other")]}).to_string();
+    let two_fl = || {
+        vec![
+            flight("owl-1", "t1", 100_000, &repo_s, &wt_s),
+            flight("owl-2", "t2", 100_000, &repo_s, "/wt-2"),
+        ]
+    };
+    let t2 = towers_json(&[
+        ("sp1", Some("alpha"), &repo_s),
+        ("sp2", Some("beta"), "/other"),
+    ]);
     for (label, state) in [("closed", "closed"), ("live holder", "claimed")] {
         let (res, reqs) = run_case(
-            100_000,
             300_000,
             ls_ended.clone(),
+            two_fl(),
             vec![
-                flight("owl-1", "t1", 100_000, &repo_s, &wt_s),
-                flight("owl-2", "t2", 100_000, &repo_s, "/wt-2"),
-            ],
-            vec![
-                (sess_prefix.clone(), 200, wt_sess.clone()),
-                ("/api/v1/towers".into(), 200, towers2.clone()),
-                ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
-                ("/api/v1/towers/sp2/sessions".into(), 200, sp2_sess.clone()),
-                (sess_prefix.clone(), 200, wt_sess.clone()),
+                (sp, 200, wt_row.clone()),
+                ("/api/v1/towers", 200, t2.clone()),
+                ("/api/v1/towers/sp1/sessions", 200, wt_row.clone()),
+                ("/api/v1/towers/sp2/sessions", 200, sp2_row.clone()),
+                (sp, 200, wt_row.clone()),
                 (
-                    "/api/v1/tickets/99999".into(),
+                    "/api/v1/tickets/99999",
                     200,
-                    ticket_view_json(99999, "/elsewhere", state, Some("sp1/owl-2@t2"), None, &[]),
+                    ticket_view_json(99999, "/elsewhere", state, Some("sp1/owl-2@t2"), &[]),
                 ),
             ],
         );
@@ -653,54 +495,31 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
             "ticket #99999 is in another place",
             "{label}"
         );
-        assert!(
-            reqs.iter().all(|(m, _, _)| m == "GET"),
-            "{label}: no write allowed"
-        );
+        assert!(reqs.iter().all(|(m, _, _)| m == "GET"), "{label}: {reqs:?}");
     }
 
-    // 5g. Unknown ticket 404 passes server error message through.
-    let towers1 =
-        serde_json::json!({"towers":[tower_rec("sp1", Some("alpha"), &repo_s)]}).to_string();
+    // 404 pass-through; live-holder refusal records zero PUT/POST; waits_for non-gating + seen_holder forwarded.
     let (res, _) = run_case(
-        100_000,
         300_000,
         ls_ended.clone(),
         vec![],
-        vec![
-            (sess_prefix.clone(), 200, wt_sess.clone()),
-            ("/api/v1/towers".into(), 200, towers1.clone()),
-            ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
-            (sess_prefix.clone(), 200, wt_sess.clone()),
-            (
-                "/api/v1/tickets/99999".into(),
-                404,
-                r#"{"error":"not_found","message":"ticket #99999 not found"}"#.into(),
-            ),
-        ],
+        base_routes(vec![(
+            "/api/v1/tickets/99999",
+            404,
+            r#"{"error":"not_found","message":"ticket #99999 not found"}"#.into(),
+        )]),
     );
     assert_eq!(res.unwrap_err().message, "ticket #99999 not found");
 
-    // 5h. Live holder in run_assign refuses and records ZERO PUT/POST requests on the server.
     let (res, reqs) = run_case(
-        100_000,
         300_000,
         ls_ended.clone(),
-        vec![
-            flight("owl-1", "t1", 100_000, &repo_s, &wt_s),
-            flight("owl-2", "t2", 100_000, &repo_s, "/wt-2"),
-        ],
-        vec![
-            (sess_prefix.clone(), 200, wt_sess.clone()),
-            ("/api/v1/towers".into(), 200, towers1.clone()),
-            ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
-            (sess_prefix.clone(), 200, wt_sess.clone()),
-            (
-                "/api/v1/tickets/99999".into(),
-                200,
-                ticket_view_json(99999, &repo_s, "claimed", Some("sp1/owl-2@t2"), None, &[]),
-            ),
-        ],
+        two_fl(),
+        base_routes(vec![(
+            "/api/v1/tickets/99999",
+            200,
+            ticket_view_json(99999, &repo_s, "claimed", Some("sp1/owl-2@t2"), &[]),
+        )]),
     );
     assert_eq!(
         res.unwrap_err().message,
@@ -711,41 +530,23 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         "live-holder refusal must send no PUT/POST: {reqs:?}"
     );
 
-    // 5i. waits_for never gates assignment, and seen_holder from GET is forwarded in PUT body.
     let ok_assign = serde_json::json!({
-        "recorded": true, "sent_back": false,
-        "ticket": sample_ticket(99999, TicketState::Ready, None),
+        "recorded": true, "sent_back": false, "ticket": sample_ticket(99999, TicketState::Ready, None),
         "delivery_id": 7, "delivery_outcome": "idle_started"
     })
     .to_string();
     let (res, reqs) = run_case(
-        100_000,
         300_000,
         ls_ended,
         vec![],
-        vec![
-            (sess_prefix.clone(), 200, wt_sess.clone()),
-            ("/api/v1/towers".into(), 200, towers1),
-            ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
-            (sess_prefix, 200, wt_sess),
+        base_routes(vec![
             (
-                "/api/v1/tickets/99999".into(),
+                "/api/v1/tickets/99999",
                 200,
-                ticket_view_json(
-                    99999,
-                    &repo_s,
-                    "claimed",
-                    Some("sp1/gone@t8"),
-                    None,
-                    &[88888],
-                ),
+                ticket_view_json(99999, &repo_s, "claimed", Some("sp1/gone@t8"), &[88888]),
             ),
-            (
-                "/api/v1/tickets/99999/assignment?wait=true".into(),
-                200,
-                ok_assign,
-            ),
-        ],
+            ("/api/v1/tickets/99999/assignment?wait=true", 200, ok_assign),
+        ]),
     );
     assert_eq!(res.unwrap(), "assigned #99999 to owl-1");
     let put = reqs.last().unwrap();
@@ -755,25 +556,18 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         "got {}",
         put.2
     );
-
     let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
 fn format_assign_response_reports_told_but_nothing_recorded_after_delivery() {
-    for (label, state, holder, why) in [
+    for (state, holder, why) in [
         (
-            "claimed by another",
             TicketState::Claimed,
             Some("sp1/owl-2@t2"),
             "sp1/owl-2@t2 holds it now",
         ),
-        (
-            "closed meanwhile",
-            TicketState::Closed,
-            None,
-            "it was closed meanwhile",
-        ),
+        (TicketState::Closed, None, "it was closed meanwhile"),
     ] {
         let res = AssignTicketResponse {
             recorded: false,
@@ -788,57 +582,7 @@ fn format_assign_response_reports_told_but_nothing_recorded_after_delivery() {
                 .message,
             format!(
                 "told owl-1 of #99999, but {why}: nothing was recorded; tell owl-1's pilot with `flight send` that #99999 is not its ticket"
-            ),
-            "{label}"
-        );
-    }
-}
-
-#[test]
-fn rival_warning_suffix_names_only_live_or_starting_rivals_of_this_tower() {
-    let f1 = flight("owl-1", "t1", 1_000, "/repo", "/wt-1");
-    let ctx = make_ctx(
-        "http://127.0.0.1:0",
-        "sp1",
-        "/repo",
-        vec![
-            f1.clone(),
-            flight("owl-2", "t2", 1_000, "/repo", "/wt-2"),
-            flight("owl-3", "t3", 50_000, "/repo", "/wt-3"),
-            flight("owl-4", "t4", 1_000, "/repo", "/wt-4"),
-        ],
-    );
-    let live = HashMap::from([
-        ("t1".into(), info("live", Some("idle"))),
-        ("t2".into(), info("live", Some("idle"))),
-        ("t3".into(), info("live", None)),
-        ("t4".into(), info("finished", None)),
-    ]);
-    let clock = FakeClock::new(100_000);
-
-    let cases: &[(&str, Option<&str>, &str)] = &[
-        ("none", None, ""),
-        ("own terminal", Some("t1"), ""),
-        ("own earlier session key", Some("sp1/owl-1@t0"), ""),
-        (
-            "live rival by terminal",
-            Some("t2"),
-            "; it was assigned to owl-2 too, which has not claimed it: tell its pilot with `flight send`",
-        ),
-        (
-            "starting rival by terminal",
-            Some("t3"),
-            "; it was assigned to owl-3 too, which has not claimed it: tell its pilot with `flight send`",
-        ),
-        ("ended rival omitted", Some("t4"), ""),
-        ("closed flight session omitted", Some("sp1/gone@t9"), ""),
-        ("other tower flight omitted", Some("sp2/lark-1@t8"), ""),
-    ];
-    for (label, assigned_to, expected) in cases {
-        assert_eq!(
-            rival_warning_suffix(&ctx, &f1, *assigned_to, &live, &clock),
-            *expected,
-            "{label}"
+            )
         );
     }
 }
@@ -853,68 +597,61 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
     );
     static STOP_OFF: AtomicBool = AtomicBool::new(false);
 
-    // Case A: flight ended on t-old while another command started t-new (live in hc ls).
-    for op in ["assign", "send"] {
-        let rec = RecordingHttp::with_responses(vec![(200, r#"{"tickets":[]}"#.into())]);
-        let ls = hc_ls_json(&[("t-old", "finished", None), ("t-new", "live", Some("idle"))]);
-        let runner = ScriptedRunner::new(move |_, _| out(0, &ls));
-        let err = run_op_with(
-            op,
-            &rec.url,
-            &tok_s,
-            &repo_s,
-            vec![flight("owl-1", "t-old", 1_000, &repo_s, &wt_s)],
-            "owl-1",
-            "hello",
-            200_000,
-            &runner,
-            &STOP_OFF,
-        )
-        .unwrap_err();
-        assert_eq!(
-            err.message, "flight owl-1's session has ended: start it again, on the user's yes",
-            "{op}"
-        );
-        let reqs = rec.finish();
-        assert_eq!(reqs.len(), 1, "{op}: expected only release-all");
-        assert_eq!(reqs[0].1, "/api/v1/tickets/release-all");
-        assert!(
-            reqs[0].2.contains("sp1/owl-1@t-old") && !reqs[0].2.contains("t-new"),
-            "{op}: {}",
-            reqs[0].2
-        );
+    // Cases A & B: ended on t-old (release-all ONLY for t-old) and starting on t-old (zero HTTP) while t-new is live.
+    for (ended, launched, old_state, expected) in [
+        (
+            true,
+            1_000,
+            "finished",
+            "flight owl-1's session has ended: start it again, on the user's yes",
+        ),
+        (
+            false,
+            150_000,
+            "live",
+            "flight owl-1 is still starting: try again shortly",
+        ),
+    ] {
+        for op in ["assign", "send"] {
+            let resps = if ended {
+                vec![(200, r#"{"tickets":[]}"#.into())]
+            } else {
+                vec![]
+            };
+            let rec = RecordingHttp::with_responses(resps);
+            let ls = hc_ls_json(&[("t-old", old_state, None), ("t-new", "live", Some("idle"))]);
+            let r = ScriptedRunner::new(move |_, _| out(0, &ls));
+            let fl = vec![flight("owl-1", "t-old", launched, &repo_s, &wt_s)];
+            let err = run_op_with(
+                op, &rec.url, &tok_s, &repo_s, fl, "owl-1", "hello", 200_000, &r, &STOP_OFF,
+            )
+            .unwrap_err();
+            assert_eq!(err.message, expected, "{op}");
+            let reqs = rec.finish();
+            if ended {
+                assert_eq!(
+                    reqs.len(),
+                    1,
+                    "{op}: expected only release-all, got {reqs:?}"
+                );
+                assert_eq!(reqs[0].1, "/api/v1/tickets/release-all");
+                assert!(
+                    reqs[0].2.contains("sp1/owl-1@t-old") && !reqs[0].2.contains("t-new"),
+                    "{op}: {}",
+                    reqs[0].2
+                );
+            } else {
+                assert!(
+                    reqs.is_empty(),
+                    "{op}: expected zero HTTP requests, got {reqs:?}"
+                );
+            }
+        }
     }
 
-    // Case B: flight starting on t-old while t-new is live idle -> zero HTTP requests.
-    for op in ["assign", "send"] {
-        let rec = RecordingHttp::start();
-        let ls = hc_ls_json(&[("t-old", "live", None), ("t-new", "live", Some("idle"))]);
-        let runner = ScriptedRunner::new(move |_, _| out(0, &ls));
-        let err = run_op_with(
-            op,
-            &rec.url,
-            &tok_s,
-            &repo_s,
-            vec![flight("owl-1", "t-old", 150_000, &repo_s, &wt_s)],
-            "owl-1",
-            "hello",
-            200_000,
-            &runner,
-            &STOP_OFF,
-        )
-        .unwrap_err();
-        assert_eq!(
-            err.message, "flight owl-1 is still starting: try again shortly",
-            "{op}"
-        );
-        assert!(rec.finish().is_empty(), "{op}: expected zero HTTP requests");
-    }
-
-    // Case C: flight live on t-old while t-new is also live -> delivery targets t-old only.
+    // Case C: live on t-old while t-new is live -> delivery targets t-old only.
     {
-        let wt_sess = serde_json::json!({"sessions":[{"key":"sp1/owl-1@t-old","terminal":"t-old","worktree":wt_s,"omp_session_id":null}]}).to_string();
-        let towers =
-            serde_json::json!({"towers":[tower_rec("sp1", Some("alpha"), &repo_s)]}).to_string();
+        let wt_row = sess_json("sp1/owl-1@t-old", "t-old", Some(&wt_s));
         let ok_deliv = serde_json::json!({
             "delivery": {
                 "id": 1, "tower_id": "sp1", "terminal_key": "t-old", "kind": "direct",
@@ -926,28 +663,20 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
         })
         .to_string();
         let rec = RecordingHttp::with_responses(vec![
-            (200, wt_sess.clone()),
-            (200, towers),
-            (200, wt_sess),
+            (200, wt_row.clone()),
+            (200, towers_json(&[("sp1", Some("alpha"), &repo_s)])),
+            (200, wt_row),
             (200, ok_deliv),
         ]);
         let ls = hc_ls_json(&[
             ("t-old", "live", Some("idle")),
             ("t-new", "live", Some("idle")),
         ]);
-        let runner = ScriptedRunner::new(move |_, _| out(0, &ls));
+        let r = ScriptedRunner::new(move |_, _| out(0, &ls));
+        let fl = vec![flight("owl-1", "t-old", 1_000, &repo_s, &wt_s)];
         assert_eq!(
             run_op_with(
-                "send",
-                &rec.url,
-                &tok_s,
-                &repo_s,
-                vec![flight("owl-1", "t-old", 1_000, &repo_s, &wt_s)],
-                "owl-1",
-                "hi",
-                200_000,
-                &runner,
-                &STOP_OFF,
+                "send", &rec.url, &tok_s, &repo_s, fl, "owl-1", "hi", 200_000, &r, &STOP_OFF
             )
             .unwrap(),
             "sent to owl-1"
@@ -957,6 +686,5 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
         assert_eq!(post.0, "POST");
         assert!(post.2.contains("\"terminal_key\":\"t-old\"") && !post.2.contains("t-new"));
     }
-
     let _ = fs::remove_dir_all(&base);
 }

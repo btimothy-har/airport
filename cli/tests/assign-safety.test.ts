@@ -45,20 +45,21 @@ async function setupAssignFixture(f: CliFixture) {
 	const clientA = await mint("a", tA);
 	const clientAB = await mint("ab", tAB);
 	const clientStart = await mint("st", tStart);
-	return { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint };
+	const fileReady = async (title: string) => {
+		const tk = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title, body: "work" });
+		await admin.tickets.postUpdate(tk.id, { state: "ready", text: "" });
+		return tk;
+	};
+	return { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady };
 }
 
 describeCli("airport assign safety and edge cases", target => {
 	test("exact flight id matching, 60-line text whole, astral 2000/2001 bounds, and mixed-case tags", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tAB, admin, clientA, clientAB } = await setupAssignFixture(f);
+		const { ctrlTerm, tA, tAB, clientA, clientAB, fileReady } = await setupAssignFixture(f);
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
-
-		const t1 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "one", body: "work" });
-		await admin.tickets.postUpdate(t1.id, { state: "ready", text: "" });
-		const t2 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "two", body: "work" });
-		await admin.tickets.postUpdate(t2.id, { state: "ready", text: "" });
-
+		const t1 = await fileReady("one");
+		const t2 = await fileReady("two");
 		// Astral 2001 code points and mixed-case tags refused before delivery.
 		const overAstral = await f.run(target, ["assign", "a", String(t1.id), "\u{1F600}".repeat(2001)], { env: ctrlEnv });
 		expect(overAstral.code).toBe(1);
@@ -95,15 +96,14 @@ describeCli("airport assign safety and edge cases", target => {
 
 	test("refuses starting, closed-live, and other-tower-live holders; reassigns blocked ended holder and done tickets", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint } = await setupAssignFixture(f);
+		const { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady } = await setupAssignFixture(f);
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		const ackA = startAckStream(clientA, tA, "sp1");
 		await ackA.ready;
 		try {
 			// 1. Still-starting holder is NOT put back and nothing is delivered.
-			const tStarting = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "starting", body: "work" });
-			await admin.tickets.postUpdate(tStarting.id, { state: "ready", text: "" });
+			const tStarting = await fileReady("starting");
 			await clientStart.tickets.postUpdate(tStarting.id, { state: "claimed", text: "mine" });
 			const resStarting = await f.run(target, ["assign", "a", String(tStarting.id)], { env: ctrlEnv });
 			expect(resStarting.code).toBe(1);
@@ -117,11 +117,9 @@ describeCli("airport assign safety and edge cases", target => {
 			const tClosedLive = f.world.shell(f.repo);
 			f.world.terminal(tClosedLive).status = { app: "omp", state: "idle" };
 			const clientClosed = await mint("gone", tClosedLive);
-			const tClosedClaimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "closed-claimed", body: "work" });
-			await admin.tickets.postUpdate(tClosedClaimed.id, { state: "ready", text: "" });
+			const tClosedClaimed = await fileReady("closed-claimed");
 			await clientClosed.tickets.postUpdate(tClosedClaimed.id, { state: "claimed", text: "working" });
-			const tClosedDone = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "closed-done", body: "work" });
-			await admin.tickets.postUpdate(tClosedDone.id, { state: "ready", text: "" });
+			const tClosedDone = await fileReady("closed-done");
 			await clientClosed.tickets.postUpdate(tClosedDone.id, { state: "claimed", text: "working" });
 			await clientClosed.tickets.postUpdate(tClosedDone.id, { state: "done", text: "ready" });
 
@@ -145,8 +143,7 @@ describeCli("airport assign safety and edge cases", target => {
 			const tOther = f.world.shell(f.repo);
 			f.world.terminal(tOther).status = { app: "omp", state: "idle" };
 			const clientOther = await mint("lark", tOther, "sp2");
-			const tOtherHeld = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "other-tower", body: "work" });
-			await admin.tickets.postUpdate(tOtherHeld.id, { state: "ready", text: "" });
+			const tOtherHeld = await fileReady("other-tower");
 			await clientOther.tickets.postUpdate(tOtherHeld.id, { state: "claimed", text: "elsewhere" });
 
 			const resOtherLive = await f.run(target, ["assign", "a", String(tOtherHeld.id)], { env: ctrlEnv });
@@ -160,13 +157,10 @@ describeCli("airport assign safety and edge cases", target => {
 			expect(ackA.acked).toHaveLength(1);
 
 			// 4. Blocked ended holder, closed finished holder, and send-back metadata preservation.
-			const tBlocked = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "blocked", body: "work" });
-			await admin.tickets.postUpdate(tBlocked.id, { state: "ready", text: "" });
+			const tBlocked = await fileReady("blocked");
 			await clientAB.tickets.postUpdate(tBlocked.id, { state: "claimed", text: "start" });
 			await clientAB.tickets.postUpdate(tBlocked.id, { state: "blocked", text: "waiting" });
-
-			const tDone = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "done-pr", body: "work" });
-			await admin.tickets.postUpdate(tDone.id, { state: "ready", text: "" });
+			const tDone = await fileReady("done-pr");
 			await clientA.tickets.postUpdate(tDone.id, { state: "claimed", text: "start" });
 			await clientA.tickets.postUpdate(tDone.id, {
 				state: "done",
