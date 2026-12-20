@@ -5,6 +5,7 @@ import type {
 	Delivery,
 	EventStream,
 	EventStreamOptions,
+	EventType,
 	MessageBoardPost,
 	MessageBoardTopicSummary,
 	MessageBoardTopicView,
@@ -40,7 +41,7 @@ export interface MarkReadInput {
 	conditions: ReadCondition[];
 }
 
-export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "onEvent" | "onResync" | "onError">;
+export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "sessionKey" | "runId" | "onEvent" | "onResync" | "onError">;
 
 export interface SessionStoreOptions {
 	/** HTTP request deadline in milliseconds (defaults to `DEFAULT_REQUEST_TIMEOUT_MS`). */
@@ -52,9 +53,10 @@ export interface SessionStore {
 	loadTower(space: string): Promise<Tower | undefined>;
 	needTower(space: string): Promise<Tower>;
 	reportsOff(space: string): Promise<boolean>;
-	registerSession(space: string, row: { key: string; terminal: string }): Promise<void>;
+	registerSession(space: string, row: { key: string; terminal: string; runId?: string }): Promise<void>;
 	placeSession(space: string, key: string, terminal: string, worktree: string): Promise<void>;
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
+	goodbyeSession(space: string, key: string, runId: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	serverCommit(): Promise<string | undefined>;
@@ -76,6 +78,7 @@ export interface SessionStore {
 	claimDelivery(deliveryId: number): Promise<Delivery>;
 	ackDelivery(deliveryId: number, mode: AckMode): Promise<Delivery>;
 	subscribeDeliveries(towerId: string, options: DeliveryStreamOptions): Promise<EventStream>;
+	subscribeTowerEvents(towerId: string, scope: readonly EventType[], options: DeliveryStreamOptions): Promise<EventStream>;
 
 	// Tickets
 	listTickets(space: string, repos: string[], states?: readonly TicketState[]): Promise<ListedTicket[]>;

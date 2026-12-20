@@ -355,7 +355,7 @@ export async function boot(
 			}
 			const { tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
 				? { role: "pilot", tower_id: space, flight_id: env.AIRPORT_FLIGHT ?? "a", terminal_key: env.HC_TERMINAL_ID ?? "t7" }
-				: { role: "controller", tower_id: space, terminal_key: env.HC_TERMINAL_ID ?? "t1" });
+				: { role: "controller", tower_id: space, terminal_key: `controller:${space}` });
 			if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
 			else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
 			serverVars[TOKEN_FILE_ENV] = tokenFile;

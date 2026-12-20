@@ -256,6 +256,53 @@ describe("events stream", () => {
 		await expect(stream.ready).rejects.toMatchObject({ status: 403, code: "forbidden" });
 	});
 
+	test("binds run_id on the event stream and stops reconnecting immediately on 409 for an ended run", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/work/repo-t1" });
+		const pilot = await mintTokenFile(srv, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "f1",
+			terminal_key: "p1",
+		});
+		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
+		await pilotClient.agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000011" });
+
+		const live = pilotClient.events({
+			towerId: "t1",
+			runId: "run_0000000000000011",
+			scope: ["delivery_created"],
+			onEvent: () => {},
+		});
+		try {
+			await live.ready;
+			const rows = await human.agents.listSessions("t1", "t1/f1@p1");
+			expect(rows[0]).toMatchObject({ run_id: "run_0000000000000011", presence: "live" });
+		} finally {
+			live.close();
+			await live.closed;
+		}
+
+		await pilotClient.agents.goodbyeSession("t1", "t1/f1@p1", { run_id: "run_0000000000000011" });
+
+		const errors: Error[] = [];
+		const stale = pilotClient.events({
+			towerId: "t1",
+			runId: "run_0000000000000011",
+			scope: ["delivery_created"],
+			initialRetryMs: 25,
+			maxRetryMs: 50,
+			onEvent: () => {},
+			onError: err => errors.push(err),
+		});
+		await stale.closed;
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toBeInstanceOf(ClientError);
+		await expect(stale.ready).rejects.toMatchObject({ status: 409, code: "conflict" });
+	});
+
 	test("reports unreachable server errors immediately via its own reconnect loop without the HTTP retry delay", async () => {
 		const home = mkHome();
 		const readUrl = readUrlFile(path.join(home, "server.url"));

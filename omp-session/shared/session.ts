@@ -1,6 +1,7 @@
 /**
  * What the airport's omp extension knows of the session it is loaded into: its role, its place and its ticket store, which each part of the extension takes.
  */
+import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { readBuild, type Build } from "../../core/host/build.ts";
@@ -26,6 +27,8 @@ export interface AirportSession {
 	terminal: string;
 	/** The session's name in the ticket store: the controller's, or a flight's `<space>/<flight>@<terminal>`. */
 	self: string;
+	/** Process-scoped run id registered with the server and bound to SSE and goodbye. */
+	runId: string;
 	value: (name: string) => string;
 	store: SessionStore;
 	needTower: () => Promise<Tower>;
@@ -40,6 +43,9 @@ export interface AirportSession {
 	repairMailbox: (() => void) | undefined;
 }
 
+/** Generates a fresh process/run identifier matching the server's `run_<16 hex>` format. */
+export const newRunId = (): string => `run_${randomBytes(8).toString("hex")}`;
+
 /** The session's environment and ticket store, or nothing when this omp is not a controller or a flight of the airport. */
 export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	// Read once, when the extension is loaded: a change of the environment later changes nothing for the session.
@@ -52,7 +58,7 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	const controller = role === CONTROLLER_ROLE;
 	const [home, space, terminal] = ["AIRPORT_HOME", "AIRPORT_SPACE", "HC_TERMINAL_ID"].map(value);
 	const self = controller ? controllerName(space) : sessionName(space, value("AIRPORT_FLIGHT"), terminal);
-
+	const runId = newRunId();
 	const store = openSessionStore(env);
 	const needTower = (): Promise<Tower> => store.needTower(space);
 	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */
@@ -74,5 +80,5 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	};
 	const install = path.join(import.meta.dir, "..", "..");
 	const started = readBuild(install);
-	return { pi, role, controller, home, space, terminal, self, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
+	return { pi, role, controller, home, space, terminal, self, runId, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
 }
