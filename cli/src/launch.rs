@@ -555,7 +555,7 @@ where
 mod launch_flight_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV};
     use crate::test_env::env_of;
@@ -565,9 +565,9 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::time::{Instant, UNIX_EPOCH};
 
-    pub(super) struct FakeClock(pub(super) AtomicI64, pub(super) Mutex<Vec<u64>>);
+    pub(crate) struct FakeClock(pub(super) AtomicI64, pub(super) Mutex<Vec<u64>>);
     impl FakeClock {
-        pub(super) fn new(ms: i64) -> Self {
+        pub(crate) fn new(ms: i64) -> Self {
             Self(AtomicI64::new(ms), Mutex::new(Vec::new()))
         }
     }
@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(unsafe { libc::utimes(cpath.as_ptr(), times.as_ptr()) }, 0);
     }
 
-    pub(super) fn spawn_http(
+    pub(crate) fn spawn_http(
         count: usize,
         handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
     ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
