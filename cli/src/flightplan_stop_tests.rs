@@ -1,28 +1,15 @@
-use crate::Clock;
 use crate::flightplan::{deliver_plan_hold, format_answer_output};
 use crate::http::{
     BaseUrl, ClientError, HttpClient, RawResponse, RetryPolicy, Transport, TransportError,
 };
+use crate::test_support::FakeClock;
 use airport_protocol::{
     CreateDeliveryRequest, DeliveryKind, Plan, PlanActor, PlanAnswerAction, PlanLogEntry,
     PlanLogWhat, PlanState, PlanStep, PlanStepKind, PlanStepState, PlanText,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-struct FixedClock;
-
-impl Clock for FixedClock {
-    fn now(&self) -> Instant {
-        Instant::now()
-    }
-    fn sleep(&self, _: Duration) {}
-    fn epoch_ms(&self) -> i64 {
-        1_000
-    }
-}
-
+use std::time::Duration;
 struct BlockingTransport {
     stop: &'static AtomicBool,
 }
@@ -170,7 +157,7 @@ fn deliver_plan_hold_withdraws_pending_delivery_on_stop_and_formats_typescript_o
     let base = BaseUrl::Static("http://127.0.0.1:7420".to_string());
     let wait_client = HttpClient::with_parts(
         BlockingTransport { stop: &STOP },
-        FixedClock,
+        FakeClock::new(1_000),
         base.clone(),
         None,
         RetryPolicy::default(),
@@ -192,7 +179,7 @@ fn deliver_plan_hold_withdraws_pending_delivery_on_stop_and_formats_typescript_o
     ]);
     let cleanup_client = HttpClient::with_parts(
         cleanup_transport,
-        FixedClock,
+        FakeClock::new(1_000),
         base,
         None,
         RetryPolicy::default(),
@@ -250,14 +237,14 @@ fn deliver_plan_hold_posts_nothing_when_stopped_before_send() {
     let (cleanup_transport, cleanup_calls) = RecordingTransport::new(vec![]);
     let wait_client = HttpClient::with_parts(
         wait_transport,
-        FixedClock,
+        FakeClock::new(1_000),
         base.clone(),
         None,
         RetryPolicy::default(),
     );
     let cleanup_client = HttpClient::with_parts(
         cleanup_transport,
-        FixedClock,
+        FakeClock::new(1_000),
         base,
         None,
         RetryPolicy::default(),

@@ -1,9 +1,9 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
-use crate::launch::tests::{FakeClock, spawn_http, spawn_http_with_body};
 use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
+use crate::test_support::{FakeClock, spawn_http, spawn_http_with_body};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::sync::Mutex;

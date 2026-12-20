@@ -44,6 +44,7 @@ describeCli("airport open and choose CLI specs", target => {
 		expect(f.world.overlays).toEqual([]);
 		const ticketsTab = sp.tabs.find(t => t.name === "Tickets");
 		expect(ticketsTab).toBeDefined();
+		expect(f.world.treeOf(ticketsTab!.id)).toMatchObject({ kind: "mod", mod: "airport-tickets", props: { space: "sp1" } });
 		expect(f.world.shown).toEqual({ space: "sp1", tab: ticketsTab!.id });
 		expect(f.world.calls.at(-1)).toEqual(["herdr-app", "do", "airport-tickets.focus"]);
 
@@ -61,6 +62,19 @@ describeCli("airport open and choose CLI specs", target => {
 		expect(sp.tabs.filter(t => t.name === "Tickets")).toHaveLength(1);
 		expect(f.world.shown).toEqual({ space: "sp1", tab: ticketsTab!.id });
 		expect(f.world.calls.at(-1)).toEqual(["herdr-app", "do", "airport-tickets.focus"]);
+
+		// Closing the Tickets tab lets `open tickets` open the popup again.
+		f.world.closeTab(ticketsTab!.id);
+		expect(await f.run(target, ["open", "tickets"])).toEqual({ code: 0, stdout: "", stderr: "" });
+		expect(f.world.overlays).toEqual(["airport-tickets"]);
+
+		// Refuses again once no workspace is shown, even when a workspace still exists.
+		f.world.shown = { space: null, tab: null };
+		expect(await f.run(target, ["open", "tickets-tab"])).toEqual({
+			code: 1,
+			stdout: "",
+			stderr: "open tickets needs a workspace\n",
+		});
 	});
 
 	test("open yazi|lazygit launches, falls back to HOME, toggles closed, replaces other choosers, and rejects unknown targets", async () => {
