@@ -57,6 +57,7 @@ describeCli("airport start", target => {
 		expect((await runStart(["kestrel-10"], { AIRPORT_FLIGHT: "owl-1" })).stderr).toBe("flights do not change the tower\n");
 		expect((await runStart(["kestrel-10"], { OMPCODE: "1" })).stderr).toBe("start is refused in an agent's shell: use the flight tool\n");
 		expect((await runStart([])).stderr).toBe("start needs flight\n");
+		expect((await runStart([""])).stderr).toBe("start needs flight\n");
 		expect((await runStart(["missing-1"])).stderr).toBe("no flight missing-1\n");
 		const running = await runStart(["kestrel-10"]);
 		expect(running.code).toBe(1);
