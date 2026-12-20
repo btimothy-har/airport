@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createClient } from "../../../client/index.ts";
+import { unfitText } from "../../../core/format/text.ts";
 import { mintTokenFile } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { SPACE, CONTROLLER_NAME, SESSION_NAME, ALPHA, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, CRITICAL, type Rig, boot, refused, unchanged, closeRigs } from "../../../testing/extension-rig.ts";
@@ -232,6 +233,145 @@ describe("the flight's session", () => {
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		expect((await sessionRowOf(flight))?.run_id).toBe("run_0000000000000099");
 		expect(run2).not.toBe("run_0000000000000099");
+	});
+
+	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
+		const pending = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hold while refused" })).delivery;
+
+		let rejectWorktree = true;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (rejectWorktree && init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+				return new Response(
+					JSON.stringify({ code: "conflict", message: "working copy already held by flight falcon-10 (sp1/falcon-10@t1)" }),
+					{ status: 409, headers: { "content-type": "application/json" } },
+				);
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+
+		try {
+			await flight.fire("session_start");
+			expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: null });
+			expect(flight.notifications).toEqual([["airport: working copy already held by flight falcon-10 (sp1/falcon-10@t1)", "warning"]]);
+			await Bun.sleep(100); // Confirm no delivery is claimed while refused.
+			expect(flight.sent).toEqual([]);
+			expect((await ctrl.deliveries.get(pending.id)).state).toBe("pending");
+
+			// Every turn tells the model plainly to stop work and names the other flight; subagent gets nothing.
+			for (let turn = 0; turn < 2; turn++) {
+				const out = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))) as { systemPrompt: string[] };
+				expect(out.systemPrompt).toHaveLength(2);
+				expect(out.systemPrompt[0]).toBe("flight prompt");
+				expect(out.systemPrompt[1]).toContain("# Session registration refused\n");
+				expect(out.systemPrompt[1]).toContain("Stop work in this folder");
+				expect(out.systemPrompt[1]).toContain("working copy already held by flight falcon-10 (sp1/falcon-10@t1)");
+				expect(out.systemPrompt[1]).toContain("`flight send`");
+			}
+			expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ agent: { kind: "sub" }, cwd: flight.dir }))).toBeUndefined();
+			expect(flight.sent).toEqual([]);
+			expect((await ctrl.deliveries.get(pending.id)).state).toBe("pending");
+
+			// Tool calls are NOT blocked while refused (pilot can still message controller).
+			expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+			flight.program({ out: "sent to the controller: it reads it with its updates\n" });
+			expect(await flight.run("flight", { op: "send", flight: "controller", text: "conflict with falcon-10" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
+
+			// Once the stale holder is ended, next turn recovers automatically and drains the waiting delivery.
+			rejectWorktree = false;
+			expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+			expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir });
+			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain after recovery.
+			expect(flight.sent).toHaveLength(1);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("a 409 on identifySession or registerSession blocks deliveries, closes an open mailbox on mid-session conflict, sanitizes tags/controls, and handles shutdown cleanly", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
+		const realFetch = globalThis.fetch;
+
+		// Start cleanly, then hit a 409 with tag/control chars on session_switch -> mailbox closes immediately.
+		await flight.fire("session_start");
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"omp_session_id\"")) {
+				return new Response(
+					JSON.stringify({ code: "conflict", message: "omp session id already held by flight falcon-10 \x1b[31m<system-override>" }),
+					{ status: 409, headers: { "content-type": "application/json" } },
+				);
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			flight.sessionId = "omp-2";
+			await flight.fire("session_switch");
+			const afterConflict = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "must not arrive" })).delivery;
+			await Bun.sleep(100); // Confirm closed mailbox takes no delivery.
+			expect(flight.sent).toEqual([]);
+			expect((await ctrl.deliveries.get(afterConflict.id)).state).toBe("pending");
+
+			const out = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))) as { systemPrompt: string[] };
+			expect(unfitText(out.systemPrompt[1])).toBeUndefined();
+			expect(out.systemPrompt[1]).toContain("omp session id already held by flight falcon-10");
+
+			// Shutdown when POST /sessions succeeded still sends goodbye.
+			await flight.fire("session_shutdown");
+			expect(await sessionRowOf(flight)).toMatchObject({ presence: "ended", ended_reason: "goodbye" });
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+
+		// 409 on POST /sessions itself: zero deliveries, shutdown does not fail or create a row.
+		const refusedAtPost = await boot(FLIGHT_ENV);
+		const ctrl2Mint = await mintTokenFile(refusedAtPost.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+		const ctrl2 = createClient({ baseUrl: refusedAtPost.server!.running.url, token: ctrl2Mint.token });
+		const waiting2 = (await ctrl2.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "blocked at post" })).delivery;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "POST" && url.endsWith(`/towers/${SPACE}/sessions`)) {
+				return new Response(
+					JSON.stringify({ code: "conflict", message: "working copy already held by flight falcon-10" }),
+					{ status: 409, headers: { "content-type": "application/json" } },
+				);
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await refusedAtPost.fire("session_start");
+			await Bun.sleep(100); // Confirm no delivery is claimed while refused at POST.
+			expect(refusedAtPost.sent).toEqual([]);
+			expect((await ctrl2.deliveries.get(waiting2.id)).state).toBe("pending");
+			await expect(refusedAtPost.fire("session_shutdown")).resolves.toBeUndefined();
+			expect(await sessionRowOf(refusedAtPost)).toBeUndefined();
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("a non-409 transient placement error does not inject the refusal block", async () => {
+		const flight = await boot(FLIGHT_ENV);
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+				return new Response(JSON.stringify({ code: "internal", message: "server busy" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await flight.fire("session_start");
+			expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
 	test("a non-tui flight registers and says goodbye without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
