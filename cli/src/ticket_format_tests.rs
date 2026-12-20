@@ -69,10 +69,27 @@ fn links_names_waits_badges_and_time_format_match_contract() {
         pull_text("https://github.com/o/r/pull/40/files"),
         "pull request"
     );
-    let flights = [TitledFlight {
+    let flights = [FlightRecord {
         id: "a".into(),
-        terminal: "t1".into(),
         title: "Fix".into(),
+        charter: String::new(),
+        repo: airport_protocol::PlaceRef {
+            key: "/p".into(),
+            label: "p".into(),
+            main: "/p".into(),
+            folder: None,
+        },
+        effort: None,
+        terminal: "t1".into(),
+        launched: 0,
+        copy: airport_protocol::WorkingCopyRecord {
+            kind: airport_protocol::WorkingCopyKind::Full,
+            path: "/wt".into(),
+            branch: "b".into(),
+            base: "main".into(),
+            subfolder: None,
+            custom: None,
+        },
     }];
     assert_eq!(who("controller:sp1", Some("sp1")), "controller");
     assert_eq!(who("sp1/a@t1", Some("sp1")), "a");
@@ -92,18 +109,28 @@ fn links_names_waits_badges_and_time_format_match_contract() {
     assert_eq!(ago(0, 86_400_000), "1d");
     assert_eq!(ago(0, 30 * 86_400_000), "30d");
 
-    let mut tw = ServerTower {
+    let mut tw = airport_protocol::Tower {
         id: "sp1".into(),
         place_key: "/a/b".into(),
         place_path: "/a/b".into(),
         repo_label: Some("repo".into()),
+        controller_terminal_key: None,
+        taken_from: None,
+        reports_enabled: false,
+        created_at: 0,
         label: Some("explicit".into()),
+        folder: None,
+        space_folder: None,
+        repo: None,
+        controller: None,
     };
-    assert_eq!(tower_label(&tw), "explicit");
+    assert_eq!(crate::flight_state::tower_label(&tw), Some("explicit"));
     tw.label = None;
-    assert_eq!(tower_label(&tw), "repo");
+    assert_eq!(crate::flight_state::tower_label(&tw), Some("repo"));
     tw.repo_label = None;
-    assert_eq!(tower_label(&tw), "b");
+    assert_eq!(crate::flight_state::tower_label(&tw), Some("b"));
+    tw.place_path = "/".into();
+    assert_eq!(crate::flight_state::tower_label(&tw), None);
     assert_eq!(
         state_badge(TicketState::Closed, None),
         closed_badge(CloseReason::Dropped)

@@ -3,11 +3,10 @@
 use crate::auth::{airport_home, is_local_space_id, user_home_with_override};
 use crate::copies::real;
 use crate::flight_state::{flight_session_key, tower_label, tower_session_prefix};
-use crate::http::{ServerConfig, encode_segment};
+use crate::http::{ServerConfig, encode_segment, get_json};
 use crate::ops::TowerContext;
-use crate::text::scrub;
+use crate::text::{fit, scrub};
 use crate::ticket_format::{flight_of_session, stamp};
-use crate::ticket_views::{fit, get_json};
 use crate::{AirportError, Env};
 use airport_protocol::{
     FlightListResponse, SessionListResponse, TicketListResponse, Tower, TowerListResponse,

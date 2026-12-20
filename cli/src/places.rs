@@ -1,9 +1,8 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
-use crate::ticket_format::ServerTower;
 use crate::{AirportError, Clock, Env, auth, guards};
 use airport_protocol::{
     PatchPlaceSettingsRequest, PlaceSettings, PlaceSettingsListResponse,
-    ResolvePlaceSettingsResponse,
+    ResolvePlaceSettingsResponse, Tower,
 };
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -300,7 +299,7 @@ pub fn run_place(
                 && let Some(sp) = space.as_deref()
             {
                 let path = format!("/api/v1/towers/{}", encode_segment(sp));
-                match client.request_json::<ServerTower>("GET", &path, true) {
+                match client.request_json::<Tower>("GET", &path, true) {
                     Ok(t) => t.place_key,
                     Err(e) if e.status == 404 => folder_place_key(&repo_path(".", cwd, user_home)?),
                     Err(e) => return Err(AirportError::new(e.message)),

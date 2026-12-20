@@ -63,9 +63,9 @@ pub struct InstallResult {
     pub state_folder_changed: bool,
 }
 
-struct HerdrHomeRunner<'a> {
-    inner: &'a dyn CommandRunner,
-    herdr_home: String,
+pub(crate) struct HerdrHomeRunner<'a> {
+    pub(crate) inner: &'a dyn CommandRunner,
+    pub(crate) herdr_home: String,
 }
 
 impl CommandRunner for HerdrHomeRunner<'_> {

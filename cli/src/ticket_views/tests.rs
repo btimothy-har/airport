@@ -126,10 +126,27 @@ fn listing_text_renders_facts_more_counts_flight_titles_and_nested_new_children(
         ),
         listed(child_new, &[], vec![], None),
     ];
-    let flights = vec![TitledFlight {
+    let flights = vec![FlightRecord {
         id: "owl-1".into(),
-        terminal: "t1".into(),
         title: "Mend roof".into(),
+        charter: String::new(),
+        repo: airport_protocol::PlaceRef {
+            key: "/repos/alpha".into(),
+            label: "alpha".into(),
+            main: "/repos/alpha".into(),
+            folder: None,
+        },
+        effort: None,
+        terminal: "t1".into(),
+        launched: 0,
+        copy: airport_protocol::WorkingCopyRecord {
+            kind: airport_protocol::WorkingCopyKind::Full,
+            path: "/wt".into(),
+            branch: "b".into(),
+            base: "main".into(),
+            subfolder: None,
+            custom: None,
+        },
     }];
     assert_eq!(
         listing_text("alpha", "sp1", &tickets, &flights, None),
