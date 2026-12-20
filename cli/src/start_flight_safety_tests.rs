@@ -3,7 +3,7 @@ use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, ScriptedRunner, spawn_http, spawn_http_with_body};
+use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner, spawn_http_with_body};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -102,17 +102,14 @@ fn start_stops_on_unendable_no_agent_live_terminal_but_continues_on_unendable_fi
     let flight = flight_of_spec("a", "t1", 1_000, &repo, &wt);
 
     // Case 1: live with no agent for >= 120_000 ms, and hc kill fails -> start MUST stop, releasing nothing.
-    let (u1, h1) = spawn_http(2, |m, p| match (m, p) {
-        ("GET", p) if p.contains("/sessions?prefix=sp1%2Fa%40t1") => {
-            (200, r#"{"sessions":[]}"#.into())
-        }
-        ("GET", "/api/v1/towers") => (200, r#"{"towers":[]}"#.into()),
-        other => panic!("must not release or launch, got {other:?}"),
-    });
+    let rec1 = RecordingHttp::with_responses(vec![
+        (200, r#"{"sessions":[]}"#.into()),
+        (200, r#"{"towers":[]}"#.into()),
+    ]);
     let env1 = env_of(&[
         ("HOME", uhome.to_str().unwrap()),
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
-        (SERVER_URL_ENV, &u1),
+        (SERVER_URL_ENV, &rec1.url),
         (TOKEN_FILE_ENV, tok.to_str().unwrap()),
         (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
     ]);
@@ -121,7 +118,7 @@ fn start_stops_on_unendable_no_agent_live_terminal_but_continues_on_unendable_fi
         space: "sp1".into(),
         tower: tower.clone(),
         flights: vec![flight.clone()],
-        caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(u1), None),
+        caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(rec1.url.clone()), None),
     };
     let r1 = ScriptedRunner::new(|_, args| match args[0] {
         "ls" => out(

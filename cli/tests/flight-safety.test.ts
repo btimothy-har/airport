@@ -253,7 +253,8 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			const t1 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "First", body: "b" });
 			const t2 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Second", body: "b" });
 			const tOther = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Other session", body: "b" });
-			for (const tk of [t1, t2, tOther]) await admin.tickets.postUpdate(tk.id, { state: "ready", text: "ready" });
+			const tEarlier = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Earlier session", body: "b" });
+			for (const tk of [t1, t2, tOther, tEarlier]) await admin.tickets.postUpdate(tk.id, { state: "ready", text: "ready" });
 
 			const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: term });
 			const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
@@ -261,10 +262,13 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			await pilot.tickets.postUpdate(t2.id, { state: "claimed", text: "working" });
 			await pilot.tickets.postUpdate(t1.id, { state: "claimed", text: "working", branch: "b1" });
 
+			const earlierTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: "t3" });
+			const earlierPilot = createClient({ baseUrl: f.server!.url, tokenFile: earlierTok.token_file });
+			await earlierPilot.tickets.postUpdate(tEarlier.id, { state: "claimed", text: "earlier" });
+
 			const otherTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "ab", terminal_key: "t99" });
 			const otherPilot = createClient({ baseUrl: f.server!.url, tokenFile: otherTok.token_file });
 			await otherPilot.tickets.postUpdate(tOther.id, { state: "claimed", text: "other" });
-
 			// Also verify unreadable hc ls does not stop close.
 			f.world.failHc("ls", "internal");
 			f.world.calls.length = 0;
@@ -273,8 +277,11 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			const res = await f.run(target, ["close", "a"], { env });
 			expect(res.code).toBe(0);
 			expect(f.world.ran("hc", "ls")).toEqual([]);
+			expect(f.world.ran("hc", "kill")).toEqual([["hc", "kill", "--json", term]]);
+			expect(f.world.ran("hc", "wait")).toEqual([["hc", "wait", term, "--timeout", "5", "--json"]]);
+			expect(f.world.ran("hc", "rm")).toEqual([["hc", "rm", "--json", term]]);
+			expect(await admin.agents.listFlights("sp1")).toEqual([]);
 			expect(res.stdout).toContain(`closed a\nBack in the queue: #${t1.id}, #${t2.id}\n`);
-
 			const got1 = await admin.tickets.get(t1.id);
 			expect(got1.ticket).toMatchObject({ state: "ready", holder: null, branch: "b1" });
 			expect(got1.updates.at(-1)).toMatchObject({
@@ -289,7 +296,8 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 				author: "controller:sp1",
 				text: "the flight was closed",
 			});
-			// Other flight's claim stays untouched.
+			// Earlier session of the same flight and other flight's claim stay untouched.
+			expect((await admin.tickets.get(tEarlier.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/a@t3" });
 			expect((await admin.tickets.get(tOther.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/ab@t99" });
 		}
 	}, 60_000);
