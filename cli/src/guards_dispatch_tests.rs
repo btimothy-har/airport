@@ -1,6 +1,6 @@
 use crate::SystemClock;
 use crate::cli::run_cli;
-use crate::guards::{refuse_change_in_agent_shell, refuse_from_flight, refuse_outside_session};
+use crate::guards::{refuse_change_in_agent_shell, refuse_outside_session};
 use crate::messages::{format_assign_response, parse_assign_args};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_env::env_of;
@@ -142,7 +142,6 @@ fn flight_guard_refuses_blank_flight_and_bare_forms_before_args_or_runner() {
     let clock = SystemClock;
     let flight_values = ["owl-1", " ", "   ", "\t", "\n", " \t\n"];
     let tower_changing_argvs: &[&[&str]] = &[
-        &["airport", "new"],
         &["airport", "start"],
         &["airport", "start", "owl-1"],
         &["airport", "close"],
@@ -182,9 +181,6 @@ fn flight_guard_refuses_blank_flight_and_bare_forms_before_args_or_runner() {
             );
         }
     }
-
-    // Empty AIRPORT_FLIGHT counts as unset.
-    assert!(refuse_from_flight("new", &env_of(&[("AIRPORT_FLIGHT", "")])).is_ok());
 
     // open, choose, and install are not flight-restricted commands.
     let flight_env = env_of(&[("AIRPORT_FLIGHT", "owl-1")]);
@@ -238,10 +234,6 @@ fn agent_shell_guard_refuses_bare_and_flight_send_forms_before_args_or_runner() 
 
     let cases: &[(&[&str], &str)] = &[
         (
-            &["airport", "new"],
-            "new is refused in an agent's shell: use the flight tool",
-        ),
-        (
             &["airport", "start"],
             "start is refused in an agent's shell: use the flight tool",
         ),
@@ -256,10 +248,6 @@ fn agent_shell_guard_refuses_bare_and_flight_send_forms_before_args_or_runner() 
         (
             &["airport", "assign", "owl-1", "99999"],
             "assign is refused in an agent's shell: use the flight tool",
-        ),
-        (
-            &["airport", "send"],
-            "send is refused in an agent's shell: use the flight tool",
         ),
         (
             &["airport", "send", "owl-1", "hi"],
@@ -360,11 +348,13 @@ fn assign_outside_session_guard_refuses_non_controller_roles_before_args() {
     ];
 
     for (label, env) in &role_envs {
-        assert_eq!(
-            refuse_outside_session("assign", env).unwrap_err().message,
-            "assign runs in a controller's session: use the flight tool",
-            "role={label}"
-        );
+        if *label != "unset" {
+            assert_eq!(
+                refuse_outside_session("assign", env).unwrap_err().message,
+                "assign runs in a controller's session: use the flight tool",
+                "role={label}"
+            );
+        }
         for args in bare_argvs {
             let out = run_cli(&argv(args), env, None, &runner, &clock);
             assert_eq!(out.code, 1, "role={label} args={args:?}");

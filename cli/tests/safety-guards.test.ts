@@ -63,6 +63,7 @@ describeCli("airport safety guards", target => {
 		const { ctrlTerm, tA, admin, pilotA } = await setupTower(f);
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "ready task", body: "work" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
+		const flightsBefore = await admin.agents.listFlights("sp1");
 
 		const blockedArgvs: Array<[string[], string]> = [
 			[["new"], "flights do not change the tower"],
@@ -99,11 +100,11 @@ describeCli("airport safety guards", target => {
 		}
 
 		// Ticket and flights remain untouched.
+		expect(await admin.agents.listFlights("sp1")).toEqual(flightsBefore);
 		const afterTicket = await admin.tickets.get(ticket.id);
 		expect(afterTicket.ticket.state).toBe("ready");
 		expect(afterTicket.ticket.assigned_to).toBeNull();
 		expect(await admin.deliveries.list(tA)).toEqual([]);
-
 		// open and install are not flight-restricted commands.
 		const flightEnv = { AIRPORT_FLIGHT: "owl-1", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const openRes = await f.run(target, ["open", "finder"], { env: flightEnv });

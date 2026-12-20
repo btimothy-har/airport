@@ -219,4 +219,4 @@ pub(crate) mod test_env {
 }
 
 #[cfg(test)]
-mod guards_coverage_tests;
+mod guards_dispatch_tests;
