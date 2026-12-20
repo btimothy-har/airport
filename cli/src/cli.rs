@@ -1,8 +1,9 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, delivery, flightplan, guards, messages, new_flight, ops, page,
-    park, places, scratchpad, sessions, status, ticket_views, tower, upgrade, version,
+    AirportError, Clock, Env, board, close_flight, delivery, flightplan, guards, messages,
+    new_flight, ops, page, park, places, scratchpad, sessions, start_flight, status, ticket_views,
+    tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -203,6 +204,26 @@ fn dispatch(
                         })
                         .map(|s| vec![s])
                 }
+                "start" => args
+                    .iter()
+                    .find(|a| !a.starts_with("--"))
+                    .filter(|a| !a.is_empty())
+                    .ok_or_else(|| AirportError::new("start needs flight"))
+                    .and_then(|id| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            start_flight::start(
+                                cfg,
+                                ctx,
+                                id,
+                                env,
+                                runner,
+                                clock,
+                                install_dir,
+                                io.user_home,
+                            )
+                        })
+                    })
+                    .map(|s| vec![s]),
                 "assign" => messages::parse_assign_args(args)
                     .and_then(|(flight, ticket, text)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
@@ -237,6 +258,17 @@ fn dispatch(
                                     stop: delivery::stop_flag(),
                                 },
                             )
+                        })
+                    })
+                    .map(|s| vec![s]),
+                "close" => args
+                    .iter()
+                    .find(|a| !a.starts_with("--"))
+                    .filter(|a| !a.is_empty())
+                    .ok_or_else(|| AirportError::new("close needs flight"))
+                    .and_then(|id| {
+                        ops::run_flight_op(runner, env, |cfg, ctx| {
+                            close_flight::close(cfg, ctx, id, env, runner, clock, io.user_home)
                         })
                     })
                     .map(|s| vec![s]),
