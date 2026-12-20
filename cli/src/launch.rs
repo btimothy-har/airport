@@ -461,7 +461,7 @@ mod tests {
         fs::write(&admin_tok, "human").unwrap();
         fs::write(&pilot_tok, "pilot").unwrap();
         let pt = pilot_tok.display().to_string();
-        let (url, bg) = spawn_http(4, move |m, p| {
+        let (url, bg) = spawn_http(2, move |m, p| {
             match (m, p) {
             ("POST", "/api/v1/tokens") => (
                 200,
