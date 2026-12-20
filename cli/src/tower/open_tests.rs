@@ -331,5 +331,18 @@ fn open_chooser_toggles_replaces_hidden_or_other_handles_failures_tower_seam_and
             "open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower"
         );
     }
+    let uninstalled = OpenContext {
+        runner: &unused,
+        clock: &clock,
+        env: &env,
+        install_dir: None,
+        user_home: Path::new("/home/u"),
+    };
+    for chooser in ["yazi", "lazygit"] {
+        assert_eq!(
+            open(&uninstalled, Some(chooser)).unwrap_err().message,
+            "cannot read prompts/templates/CONTROLLER_TEMPLATE.md: airport is not installed"
+        );
+    }
     assert!(unused.calls().is_empty());
 }

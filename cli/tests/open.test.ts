@@ -90,13 +90,25 @@ describeCli("airport open and choose CLI specs", target => {
 		for (const tool of ["hc", "herdr-app"]) {
 			writeExe(bin, tool, `exec "${process.execPath}" "${shim}" ${tool} "$@"`);
 		}
+		let runTarget = target;
+		let expectedBin: string | undefined;
+		if (target.name === "rust") {
+			const installDir = path.join(dir, "install");
+			const installBin = path.join(installDir, "bin");
+			fs.mkdirSync(installBin, { recursive: true });
+			const binCopy = path.join(installBin, "airport");
+			fs.copyFileSync(target.cmd[0], binCopy);
+			fs.writeFileSync(path.join(installDir, "airport"), "#!/bin/sh\n", { mode: 0o755 });
+			runTarget = { name: target.name, cmd: [binCopy] };
+			expectedBin = path.join(installDir, "airport");
+		}
 		const runWithShim = async (
 			argv: string[],
 			state: { spaces: unknown[]; overlays: string[]; terminals: unknown[] },
 		) => {
 			fs.writeFileSync(stateFile, JSON.stringify(state));
 			fs.writeFileSync(logFile, "");
-			const res = await f.run(target, argv, {
+			const res = await f.run(runTarget, argv, {
 				env: {
 					PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
 					SHIM_STATE: stateFile,
@@ -142,7 +154,8 @@ describeCli("airport open and choose CLI specs", target => {
 			"hc", "run", "--bg", "--json", "--no-parent", "--rm",
 			"--name", "enter-picks_shift-q-cancels", "--cwd", f.repo,
 		]);
-		expect(path.basename(runCall[dash + 1])).toBe("airport");
+		if (expectedBin) expect(runCall[dash + 1]).toBe(expectedBin);
+		else expect(path.basename(runCall[dash + 1])).toBe("airport");
 		expect(runCall.slice(dash + 2)).toEqual(["choose", "yazi"]);
 		expect(fresh.calls[3]).toEqual(["herdr-app", "do", "terminal.peek", '{"terminal":"t9"}']);
 

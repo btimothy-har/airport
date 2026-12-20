@@ -4,6 +4,7 @@ use crate::auth::user_home;
 use crate::herdr::{app_json, hc_json};
 use crate::run::CommandRunner;
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
+use crate::tower::give_tower::require_install_dir;
 use crate::{AirportError, Clock, Env};
 use serde::Serialize;
 use serde_json::Value;
@@ -106,6 +107,7 @@ pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>,
             "open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower",
         ));
     };
+    let install = require_install_dir(ctx.install_dir)?;
     let listed: Value = app_json(ctx.runner, &["ls"])?;
     let folder = listed["spaces"]
         .as_array()
@@ -139,10 +141,7 @@ pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>,
         return Ok(None);
     }
 
-    let bin = ctx
-        .install_dir
-        .map(|d| d.join("airport"))
-        .unwrap_or_else(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("airport")));
+    let bin = install.join("airport");
     let bin_str = bin.to_string_lossy();
     let started: Value = hc_json(
         ctx.runner,
