@@ -300,11 +300,12 @@ where
     launch()
 }
 
-fn release_all_tickets(
+pub(crate) fn release_all_tickets(
     cfg: &ServerConfig,
     env: &dyn Env,
     space: &str,
     session: &str,
+    reason: &str,
 ) -> Result<(), AirportError> {
     let client = if session.starts_with(&format!("{space}/"))
         || cfg.resolve_host_token_file(env).is_none()
@@ -315,7 +316,7 @@ fn release_all_tickets(
     };
     let req = ReleaseAllTicketsRequest {
         holder: session.into(),
-        reason: "the flight did not start".into(),
+        reason: reason.into(),
     };
     client
         .post_json::<_, ReleaseAllTicketsResponse>("/api/v1/tickets/release-all", &req, true)
@@ -536,7 +537,13 @@ where
                 still_running: true,
             });
         }
-        release_all_tickets(ctx.cfg, ctx.env, &tower.id, &session)?;
+        release_all_tickets(
+            ctx.cfg,
+            ctx.env,
+            &tower.id,
+            &session,
+            "the flight did not start",
+        )?;
         let msg = if revoke_err.is_some() {
             format!("{}{revoke_note}", err.message)
         } else {

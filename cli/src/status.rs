@@ -1,7 +1,7 @@
 //! `airport status [--json [--with-text]]` formatting and JSON schema,
 //! matching `program/flights/status.ts` and `core/format/text.ts`.
 
-use crate::flight_state::{SESSION_ENDED, STARTING_MS};
+use crate::flight_state::STARTING_MS;
 use crate::herdr::{app_json, hc_json_with_timeout};
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::places::{folder_place_key, is_server_older};
@@ -12,8 +12,8 @@ use crate::tower::folder_claim::{FolderClaimErrorKind, folder_held_message, list
 use crate::tower::types::AppSpace;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
-    FlightEffort, FlightRecord, ListedTicket, PlaceSettings, Plan, ReleaseAllTicketsRequest,
-    ReleaseAllTicketsResponse, ResolvePlaceSettingsResponse, TicketListResponse, WorkingCopyKind,
+    FlightEffort, FlightRecord, ListedTicket, PlaceSettings, Plan, ResolvePlaceSettingsResponse,
+    TicketListResponse, WorkingCopyKind,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -390,28 +390,6 @@ pub fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>,
         .into_iter()
         .map(|t| t.ticket.id)
         .collect())
-}
-
-pub fn release_all_for_holder(
-    cfg: &ServerConfig,
-    env: &dyn Env,
-    space: &str,
-    holder: &str,
-) -> Result<(), AirportError> {
-    let client =
-        if holder.starts_with(&format!("{space}/")) || cfg.resolve_host_token_file(env).is_none() {
-            cfg.controller_client(env, space)?
-        } else {
-            cfg.admin_client(env)?
-        };
-    let req = ReleaseAllTicketsRequest {
-        holder: holder.into(),
-        reason: SESSION_ENDED.into(),
-    };
-    let _: ReleaseAllTicketsResponse = client
-        .post_json("/api/v1/tickets/release-all", &req, true)
-        .map_err(|e| AirportError::new(e.message))?;
-    Ok(())
 }
 
 pub fn plan_of<T: Transport, C: Clock>(
