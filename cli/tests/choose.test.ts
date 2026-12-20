@@ -27,11 +27,12 @@ function withRustInstall(target: CliTarget): CliTarget {
 	return { name: "rust", cmd: [bin] };
 }
 
-function writeStubYazi(binDir: string, pickedPath: string): void {
+function writeStubYazi(binDir: string, pickedPath: string, cwdOut?: string): void {
+	const recordCwd = cwdOut ? `pwd > ${JSON.stringify(cwdOut)}\n` : "";
 	fs.writeFileSync(
 		path.join(binDir, "yazi"),
 		`#!/bin/sh
-out=""
+${recordCwd}out=""
 while [ "$#" -gt 0 ]; do
 	if [ "$1" = "--chooser-file" ]; then out="$2"; shift 2; continue; fi
 	shift
@@ -49,12 +50,14 @@ describeCli("airport choose giving a tower CLI specs", target => {
 		const bin = path.join(path.dirname(f.repo), "bin");
 
 		// 1. Git repository: space.new, tower tab, companion shell, focus.
-		writeStubYazi(bin, f.repo);
+		const cwdFile = path.join(path.dirname(f.repo), "yazi.cwd");
+		writeStubYazi(bin, f.repo, cwdFile);
 		expect(await f.run(runTarget, ["choose", "yazi"])).toEqual({
 			code: 0,
 			stdout: "",
 			stderr: "",
 		});
+		expect(fs.realpathSync(fs.readFileSync(cwdFile, "utf8").trim())).toBe(fs.realpathSync(f.repo));
 		const created = f.world.spaces.find(s => s.folder === f.repo);
 		expect(created).toBeDefined();
 		const towerTab = created!.tabs.find(t => t.name === "tower");
