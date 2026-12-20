@@ -196,12 +196,22 @@ async function rig() {
 		if (!row?.omp_session_id) return undefined;
 		return admin.plans.getBySession(row.omp_session_id);
 	};
+	// Print-mode (`omp -p`) skips the TUI mailbox SSE stream, so open the pilot's event stream while status checks live presence.
+	const connectLive = async () => {
+		const sessions = await admin.agents.listSessions("sp1");
+		const row = sessions.find(s => s.key === SESSION);
+		const pilot = createClient({ baseUrl: server.url, tokenFile: pilotTokenFile });
+		const stream = pilot.events({ towerId: "sp1", sessionKey: SESSION, runId: row?.run_id ?? undefined, onEvent: () => {}, onError: () => {} });
+		stops.push(() => stream.close());
+		await stream.ready;
+		return stream;
+	};
 
 	return {
 		worktree,
 		currentPlan,
+		connectLive,
 		fly,
-		/** The controller's Rust `airport` binary, run from its terminal. */
 		airport: async (...args: string[]): Promise<string> => {
 			const proc = Bun.spawn([RUST_BIN, ...args], { env: { ...baseEnv, AIRPORT_ROLE: "controller", AIRPORT_HOME: state, AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: "t0", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: ctrlTokenFile }, stdout: "pipe", stderr: "pipe" });
 			const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -244,7 +254,7 @@ describe("a flight plan, end to end", () => {
 	}, 300_000);
 
 	test("a design that fails two checks holds the plan and the tower shows it held; the controller's continue lets the pilot end the step again and the next check passes", async () => {
-		const { currentPlan, fly, airport } = await rig();
+		const { currentPlan, connectLive, fly, airport } = await rig();
 		const held: Gate = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
 		const flight = fly(
 			[
@@ -270,8 +280,13 @@ describe("a flight plan, end to end", () => {
 
 		await flight.reach(held);
 		expect(await currentPlan()).toMatchObject({ state: "held", holds: 1 });
-		expect(await airport("status")).toMatch(/\n {2}condition: held\n {2}plan \d+ "Export the nightly report" \(no tickets\) · design open · held: failed \d+[sm] · failed checks 2 · holds 1(\n|$)/);
-		expect(JSON.parse(await airport("status", "--json")).flights[0]).toMatchObject({ id: "a", condition: "held", planHolds: 1 });
+		const liveStream = await connectLive();
+		try {
+			expect(await airport("status")).toMatch(/\n {2}condition: held\n {2}plan \d+ "Export the nightly report" \(no tickets\) · design open · held: failed \d+[sm] · failed checks 2 · holds 1(\n|$)/);
+			expect(JSON.parse(await airport("status", "--json")).flights[0]).toMatchObject({ id: "a", condition: "held", planHolds: 1 });
+		} finally {
+			liveStream.close();
+		}
 		expect(await airport("flightplan", "show", "a")).toContain("hold 1: step design failed 2 checks; continued 0 times");
 		// The stub `hc` refuses every send, so the answer applies and says the flight did not take the message.
 		expect(await airport("flightplan", "continue", "a", "1", "carry", "on")).toStartWith("answered, but flight a did not take the message: tell it with flight send");

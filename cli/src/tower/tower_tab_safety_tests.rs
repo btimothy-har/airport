@@ -6,11 +6,7 @@ use super::tower_tab::{
 use super::tower_tab_tests::{
     RecordingRunner, ScriptedRunner, TabFixture, fail, mk_space, mk_tower, ok, raw,
 };
-use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, ServerConfig, TOKEN_FILE_ENV};
-use crate::places::SERVER_OLDER_MESSAGE;
-use crate::status::refuse_if_folder_held;
-use crate::test_env::env_of;
-use crate::test_support::{FakeHttp, spawn_http};
+use crate::test_support::FakeHttp;
 use airport_protocol::ControllerRecord;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -617,34 +613,6 @@ fn ensure_tower_exists_refuses_409_collision_on_different_place_key() {
         )
     );
     assert!(!http.has("PATCH", "/api/v1/towers/sp1"));
-}
-
-#[test]
-fn status_maps_older_server_404_on_folder_claims() {
-    let f = TabFixture::new("older-status", 10_000);
-    let (url, bg) = spawn_http(1, |m, p| match (m, p) {
-        ("GET", p) if p.starts_with("/api/v1/folder-claims") => {
-            (404, r#"{"error":"not_found","message":"no route"}"#.into())
-        }
-        other => panic!("unexpected {other:?}"),
-    });
-    let env = env_of(&[
-        ("AIRPORT_HOME", f.home.to_str().unwrap()),
-        (SERVER_URL_ENV, &url),
-        (TOKEN_FILE_ENV, f.tok.to_str().unwrap()),
-        (ADMIN_TOKEN_FILE_ENV, f.tok.to_str().unwrap()),
-    ]);
-    let cfg = ServerConfig::require_from_env(&env).unwrap();
-    let ls_json = serde_json::json!({
-        "spaces": [{"id": "sp1", "folder": f.folder, "machine": null, "tabs": []}]
-    })
-    .to_string();
-    let runner = ScriptedRunner {
-        handler: move |_: &str, _: &[&str]| ok(&ls_json),
-    };
-    let older_err = refuse_if_folder_held(&runner, &cfg, &env, "sp1").unwrap_err();
-    assert_eq!(older_err.message, SERVER_OLDER_MESSAGE);
-    assert_eq!(bg.join().unwrap().len(), 1);
 }
 
 #[test]

@@ -159,7 +159,6 @@ fn release_all_with(
     Ok(res.tickets.into_iter().map(|t| t.id).collect())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_flight(
     caller: &HttpClient,
     space: &str,
@@ -199,7 +198,13 @@ fn check_flight(
         return Ok(format!("- {} ({}): {outcome}", flight.id, flight.terminal));
     }
 
-    let since = read_marker(&marker, &flight.terminal, now)?;
+    let marker_key = format!(
+        "{}|{}|{}",
+        flight.terminal,
+        flight.launched,
+        flight.presence_changed_at.unwrap_or(0)
+    );
+    let since = read_marker(&marker, &marker_key, now)?;
     let Some(since) = since else {
         if dry_run {
             return Ok(format!(
@@ -207,7 +212,7 @@ fn check_flight(
                 flight.id, flight.terminal
             ));
         }
-        write_marker(&marker, now, &flight.terminal)?;
+        write_marker(&marker, now, &marker_key)?;
         return Ok(format!(
             "- {} ({}): gone (first sighting; run again after 30s to settle)",
             flight.id, flight.terminal
@@ -331,7 +336,6 @@ pub fn run_check(
         if let Some(holder) = item.ticket.holder
             && holder.starts_with(&own_prefix)
             && !active_sessions.contains(&holder)
-            && terminal_of_session(&holder).is_some()
         {
             orphaned.entry(holder).or_default().push(item.ticket.id);
         }
