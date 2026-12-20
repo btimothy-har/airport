@@ -7,7 +7,7 @@ use crate::run::CommandRunner;
 use crate::ticket_format::flight_of_session;
 use crate::{AirportError, Clock};
 use airport_protocol::{
-    FlightRecord, SessionListResponse, SessionRecord, Tower, TowerListResponse,
+    FlightRecord, SessionListResponse, SessionRecord, TicketListResponse, Tower, TowerListResponse,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -246,6 +246,21 @@ pub fn session_row(
         .request_json("GET", &path, true)
         .map_err(|e| AirportError::new(e.message))?;
     Ok(rows.sessions.into_iter().find(|r| r.key == key))
+}
+
+/// Lists open ticket ids assigned to `terminal` via `GET /api/v1/tickets?assigned_to=<terminal>&open=true`.
+pub fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, AirportError> {
+    let path = format!(
+        "/api/v1/tickets?assigned_to={}&open=true",
+        encode_segment(terminal)
+    );
+    Ok(caller
+        .request_json::<TicketListResponse>("GET", &path, true)
+        .map_err(|e| AirportError::new(e.message))?
+        .tickets
+        .into_iter()
+        .map(|t| t.ticket.id)
+        .collect())
 }
 
 #[cfg(test)]

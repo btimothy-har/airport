@@ -72,7 +72,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 		}
 	}, 30_000);
 
-	test("status settles ended flights before listing (even without a session row), spares live/starting holders and done tickets, and is idempotent", async () => {
+	test("status is strictly read-only: leaves ended flights and claims untouched and makes zero Herdr mutations", async () => {
 		const f = await createCliFixture({ server: true });
 		const { ctrlTerm, admin } = await seedTower(f);
 
@@ -135,32 +135,16 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const first = await f.run(target, ["status"], { env });
 		expect(first.code).toBe(0);
 
-		// Settled BEFORE listing: both ended flights' claimed tickets are already in ready: on the first run.
-		const ready = first.stdout.split("\n").find(line => line.startsWith("ready: "));
-		expect(ready?.match(/#\d+/g)).toEqual(expect.arrayContaining([`#${end1Tk}`, `#${end2NoRowTk}`]));
-
-		// Live holder (even with "Blocked" status), starting holder, done ticket, earlier live session of end-1,
-		// and same-id live flight of another tower are all spared.
+		// Read-only: every claimed ticket stays claimed (controller must run `airport check` to settle).
 		expect((await admin.tickets.get(liveTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/live-1@${tLive}` });
 		expect((await admin.tickets.get(startTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/start-1@${tStarting}` });
+		expect((await admin.tickets.get(end1Tk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-1@${tEnded1}` });
 		expect((await admin.tickets.get(end1DoneTk)).ticket).toMatchObject({ state: "done", holder: null });
+		expect((await admin.tickets.get(end2NoRowTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-2@${tEnded2}` });
 		expect((await admin.tickets.get(earlierTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-1@${tEarlierLive}` });
 		expect((await admin.tickets.get(otherTowerTk)).ticket).toMatchObject({ state: "claimed", holder: `sp2/end-1@${tOtherTowerLive}` });
-		// Both ended sessions' tickets released by controller:sp1 with SESSION_ENDED.
-		const end1After = await admin.tickets.get(end1Tk);
-		expect(end1After.ticket).toMatchObject({ state: "ready", holder: null });
-		expect(end1After.updates.at(-1)).toMatchObject({
-			kind: "release_session_end",
-			author: "controller:sp1",
-			text: "the flight's session ended",
-		});
-		const updatesCountBefore = end1After.updates.length;
-
-		// Second status changes nothing (no duplicate release entry).
-		const second = await f.run(target, ["status"], { env });
-		expect(second.code).toBe(0);
-		expect((await admin.tickets.get(end1Tk)).updates.length).toBe(updatesCountBefore);
 		expect(herdrMutations(f)).toEqual([]);
+		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "ls")).toBe(false);
 	}, 30_000);
 
 	test("status does not attribute a different workspace's claims to a same-id flight", async () => {
@@ -189,7 +173,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const res = await f.run(target, ["status", "--json"], { env });
 		expect(res.code).toBe(0);
-		expect(JSON.parse(res.stdout).flights).toContainEqual(expect.objectContaining({ id: "a", terminal: tA, session: "live" }));
+		expect(JSON.parse(res.stdout).flights).toContainEqual(expect.objectContaining({ id: "a", terminal: tA, session: "starting" }));
 
 		const textRes = await f.run(target, ["status"], { env });
 		expect(textRes.code).toBe(0);

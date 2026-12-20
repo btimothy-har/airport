@@ -110,7 +110,8 @@ describeCli("airport check", target => {
 		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toContain("fox-12");
 		expect((await admin.tickets.get(ticket.id)).ticket.state).toBe("claimed");
 		// Age marker past GONE_CONFIRM_MS (30s): dry-run still changes nothing.
-		fs.writeFileSync(marker, `${Date.now() - 35_000}\n${tGone}\n`);
+		const [, markerKey] = fs.readFileSync(marker, "utf8").split("\n");
+		fs.writeFileSync(marker, `${Date.now() - 35_000}\n${markerKey}\n`);
 		const dry2 = await f.run(target, ["check", "--dry-run"], { env });
 		expect(dry2.code).toBe(0);
 		expect(dry2.stdout).toContain(`- fox-12 (${tGone}): gone (would end session; would release #${ticket.id}; dry run)`);

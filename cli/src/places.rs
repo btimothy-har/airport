@@ -189,26 +189,15 @@ pub fn map_place_error(err: ClientError) -> AirportError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OlderServer {
-    Error,
-    Ignore,
-}
-
 pub(crate) fn resolve_place<T: Transport, C: Clock>(
     client: &HttpClient<T, C>,
     folder: &str,
-    older_server: OlderServer,
 ) -> Result<Option<PlaceSettings>, AirportError> {
     let path = format!("/api/v1/places/resolve?folder={}", encode_segment(folder));
-    match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
-        Ok(res) => Ok(res.place),
-        Err(err) => match older_server {
-            OlderServer::Error => Err(map_place_error(err)),
-            OlderServer::Ignore if is_server_older(&err) => Ok(None),
-            OlderServer::Ignore => Err(AirportError::new(err.message)),
-        },
-    }
+    client
+        .request_json::<ResolvePlaceSettingsResponse>("GET", &path, true)
+        .map(|res| res.place)
+        .map_err(map_place_error)
 }
 
 pub fn run_place(
@@ -289,7 +278,7 @@ pub fn run_place(
                 let target = rest.first().map(String::as_str).unwrap_or(".");
                 folder_place_key(&repo_path(target, cwd, user_home)?)
             };
-            let Some(matched) = resolve_place(&client, &folder, OlderServer::Error)? else {
+            let Some(matched) = resolve_place(&client, &folder)? else {
                 return Ok(vec![format!("No place settings apply to {folder}.")]);
             };
             let header = if matched.folder == folder {

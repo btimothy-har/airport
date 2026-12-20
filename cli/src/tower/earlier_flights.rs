@@ -259,7 +259,7 @@ fn remove_marker(path: &Path) -> io::Result<()> {
 }
 
 /// Runs the live earlier-flights clean-up sweep against the configured server using `close_gone`.
-/// Called by `status` and by `give_tower` after releasing `tower.lock`.
+/// Called by `give_tower` after releasing `tower.lock`.
 pub fn close_earlier_flights(
     env: &dyn Env,
     runner: &dyn CommandRunner,

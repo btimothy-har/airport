@@ -414,3 +414,10 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         })
     );
 }
+
+#[test]
+fn extracts_terminal_after_last_at_sign() {
+    assert_eq!(terminal_of_session("sp1/owl-1@t9"), Some("t9"));
+    assert_eq!(terminal_of_session("sp1/a@b@t9"), Some("t9"));
+    assert_eq!(terminal_of_session("controller:sp1"), None);
+}
