@@ -1,8 +1,8 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, flightplan, guards, ops, page, park, places, scratchpad,
-    ticket_views, tower, upgrade, version,
+    AirportError, Clock, Env, board, flightplan, guards, new_flight, ops, page, park, places,
+    scratchpad, ticket_views, tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -20,6 +20,7 @@ pub struct CliIo<'a> {
     pub cwd: Option<&'a Path>,
     pub user_home: Option<&'a Path>,
     pub columns: Option<usize>,
+    pub stdin: Option<&'a str>,
 }
 pub fn run_cli(
     args: &[String],
@@ -173,6 +174,34 @@ fn dispatch(
                 return Some(Err(err));
             }
             match op {
+                "new" => {
+                    let read_res = match io.stdin {
+                        Some(s) => Ok(s.to_string()),
+                        None => {
+                            let mut buf = String::new();
+                            std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                                .map(|_| buf)
+                                .map_err(|e| AirportError::new(e.to_string()))
+                        }
+                    };
+                    read_res
+                        .and_then(|raw| new_flight::parse_new_flight(&raw))
+                        .and_then(|input| {
+                            ops::run_flight_op(runner, env, |cfg, ctx| {
+                                new_flight::create(
+                                    cfg,
+                                    ctx,
+                                    input,
+                                    env,
+                                    runner,
+                                    clock,
+                                    install_dir,
+                                    io.user_home,
+                                )
+                            })
+                        })
+                        .map(|s| vec![s])
+                }
                 "flightplan" => flightplan::parse_plan(args)
                     .and_then(|(flight, ask)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
