@@ -419,3 +419,106 @@ pub fn try_withdraw(
         Ok(Some(row.delivery))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempHome(PathBuf);
+
+    impl TempHome {
+        fn new(label: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "airport-deliveries-{label}-{}-{}-{n}",
+                std::process::id(),
+                now_ms()
+            ));
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        fn open_store(&self) -> Store {
+            Store::open(&self.0.join("airport.db"), &self.0, StoreConfig::default())
+                .expect("open store")
+        }
+    }
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn exact_expiry_cutoff_excludes_equal_timestamp_and_allows_plus_one() {
+        let home = TempHome::new("expiry-cutoff");
+        let store = home.open_store();
+        let (events_tx, _) = broadcast::channel(16);
+        let now = 1_700_000_000_000_i64;
+
+        let at_cutoff = create_delivery(
+            &store,
+            &events_tx,
+            CreateDeliveryInput {
+                tower_id: "t1".into(),
+                terminal_key: "p1".into(),
+                kind: DeliveryKind::Direct,
+                sender: "controller".into(),
+                sender_token_id: None,
+                payload: json!({ "case": "at-cutoff" }),
+                expect_report: false,
+                now: now - 100,
+                expires_at: now,
+            },
+        )
+        .expect("create at_cutoff");
+
+        let just_alive = create_delivery(
+            &store,
+            &events_tx,
+            CreateDeliveryInput {
+                tower_id: "t1".into(),
+                terminal_key: "p1".into(),
+                kind: DeliveryKind::Direct,
+                sender: "controller".into(),
+                sender_token_id: None,
+                payload: json!({ "case": "plus-one" }),
+                expect_report: false,
+                now: now - 100,
+                expires_at: now + 1,
+            },
+        )
+        .expect("create just_alive");
+
+        let listed =
+            list_deliveries_at(&store, "p1", Some("t1"), Some(DeliveryState::Pending), now)
+                .expect("list pending");
+        assert_eq!(
+            listed.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![just_alive.id]
+        );
+
+        let claim_equal =
+            claim_delivery_at(&store, &events_tx, at_cutoff.id, now).expect("claim at_cutoff");
+        assert!(claim_equal.is_none());
+        assert_eq!(
+            fetch_delivery(&store, at_cutoff.id)
+                .expect("fetch at_cutoff")
+                .expect("row present")
+                .delivery
+                .state,
+            DeliveryState::Pending
+        );
+
+        let claim_alive =
+            claim_delivery_at(&store, &events_tx, just_alive.id, now).expect("claim just_alive");
+        let claimed = claim_alive.expect("expires_at == now + 1 must be claimable");
+        assert_eq!(claimed.id, just_alive.id);
+        assert_eq!(claimed.state, DeliveryState::Claimed);
+    }
+}
