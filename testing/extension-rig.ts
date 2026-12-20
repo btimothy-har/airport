@@ -566,7 +566,7 @@ export const unchanged = (returned: unknown): void => expect(returned ?? {}).toE
 /** The last part of a controller's prompt while its scratchpad holds no standing rule. */
 export const NO_RULES = "# Standing rules\nNo standing rule stands.";
 
-/** A git repository with one commit in a folder of `parent` named `name`; its key and label are what `repoFor` finds. */
+/** A git repository with one commit in a folder of `parent` named `name`. */
 export function makeRepo(parent: string, name: string): Repo {
 	const main = path.join(parent, name);
 	fs.mkdirSync(main, { recursive: true });
