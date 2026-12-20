@@ -82,12 +82,7 @@ fn holder_marker_path(space_dir: &Path, holder: &str) -> PathBuf {
     space_dir.join("gone-holders").join(sanitized)
 }
 
-fn read_marker(
-    path: &Path,
-    expected_key: &str,
-    now: i64,
-    not_before: i64,
-) -> Result<Option<i64>, AirportError> {
+fn read_marker(path: &Path, expected_key: &str, now: i64) -> Result<Option<i64>, AirportError> {
     let text = match fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -103,11 +98,7 @@ fn read_marker(
     if second != expected_key || first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(None);
     }
-    let Some(since) = first
-        .parse::<i64>()
-        .ok()
-        .filter(|&v| v <= now && v >= not_before)
-    else {
+    let Some(since) = first.parse::<i64>().ok().filter(|&v| v <= now) else {
         return Ok(None);
     };
     Ok(Some(since))
@@ -207,8 +198,13 @@ fn check_flight(
         return Ok(format!("- {} ({}): {outcome}", flight.id, flight.terminal));
     }
 
-    let not_before = flight.launched.max(flight.presence_changed_at.unwrap_or(0));
-    let since = read_marker(&marker, &flight.terminal, now, not_before)?;
+    let marker_key = format!(
+        "{}|{}|{}",
+        flight.terminal,
+        flight.launched,
+        flight.presence_changed_at.unwrap_or(0)
+    );
+    let since = read_marker(&marker, &marker_key, now)?;
     let Some(since) = since else {
         if dry_run {
             return Ok(format!(
@@ -216,7 +212,7 @@ fn check_flight(
                 flight.id, flight.terminal
             ));
         }
-        write_marker(&marker, now, &flight.terminal)?;
+        write_marker(&marker, now, &marker_key)?;
         return Ok(format!(
             "- {} ({}): gone (first sighting; run again after 30s to settle)",
             flight.id, flight.terminal
@@ -360,7 +356,7 @@ pub fn run_check(
         }
         let short_holder = holder.strip_prefix(&own_prefix).unwrap_or(&holder);
         let ids_str = format_ticket_ids(&ticket_ids);
-        let since = read_marker(&marker, &holder, now, 0)?;
+        let since = read_marker(&marker, &holder, now)?;
         let Some(since) = since else {
             if parsed.dry_run {
                 lines.push(format!(

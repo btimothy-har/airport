@@ -405,7 +405,7 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
             "Tower alpha: 1 flight checked\n- owl-10 (t1): gone (first sighting; run again after 30s to settle)"
         ]
     );
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "100000\nt1\n");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "100000\nt1|10000|0\n");
     assert_eq!(reqs1.len(), 2);
 
     // Waiting at t=112_000: 18s remaining, zero HTTP writes.
@@ -525,7 +525,10 @@ fn restarted_flight_with_new_terminal_resets_confirmation_marker() {
 
     assert_eq!(out.code, 0);
     assert!(out.stdout[0].contains("gone (first sighting; run again after 30s to settle)"));
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "200000\nt_new\n");
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap(),
+        "200000\nt_new|150000|0\n"
+    );
     assert_eq!(
         reqs.len(),
         2,
@@ -548,7 +551,7 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
         (&blocked_marker, "t4"),
         (&skipped_marker, "t5"),
     ] {
-        fs::write(m, format!("100000\n{t}\n")).unwrap();
+        fs::write(m, format!("100000\n{t}|10000|0\n")).unwrap();
     }
 
     let flights = vec![
@@ -641,8 +644,14 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
         "dry-run must not delete skipped marker"
     );
     assert_eq!(reqs.len(), 2, "dry-run must issue zero write requests");
-    assert_eq!(fs::read_to_string(&aged_marker).unwrap(), "100000\nt1\n");
-    assert_eq!(fs::read_to_string(&healthy_marker).unwrap(), "100000\nt2\n");
+    assert_eq!(
+        fs::read_to_string(&aged_marker).unwrap(),
+        "100000\nt1|10000|0\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&healthy_marker).unwrap(),
+        "100000\nt2|10000|0\n"
+    );
     assert!(
         !gone_dir.join("fox-12").exists(),
         "dry-run must not create markers"
@@ -1000,9 +1009,9 @@ fn stale_marker_before_launch_or_presence_change_does_not_settle_on_first_sighti
     fs::create_dir_all(&gone_dir).unwrap();
     fs::create_dir_all(&holders_dir).unwrap();
 
-    // Stale marker predating flight.launched / presence_changed_at must start a fresh first sighting.
+    // Stale marker from an earlier outage (different presence_changed_at) must start a fresh first sighting.
     let marker = gone_dir.join("owl-10");
-    fs::write(&marker, "100000\nt1\n").unwrap();
+    fs::write(&marker, "100000\nt1|120000|110000\n").unwrap();
     let mut fl = make_flight(
         "owl-10",
         "t1",
@@ -1074,7 +1083,10 @@ fn stale_marker_before_launch_or_presence_change_does_not_settle_on_first_sighti
         out_real.stdout[0]
             .contains("- owl-10 (t1): gone (first sighting; run again after 30s to settle)")
     );
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "200000\nt1\n");
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap(),
+        "200000\nt1|120000|125000\n"
+    );
     assert!(!live_holder.exists());
     assert!(!aged_holder.exists());
 }
