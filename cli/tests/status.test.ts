@@ -360,7 +360,9 @@ describeCli("airport status", target => {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-new", HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(res.code).toBe(0);
-		expect(res.stdout).toMatch(/^alpha: (EISDIR|Is a directory)/m);
+		const lines = res.stdout.trimEnd().split("\n");
+		expect(lines.at(-1)).toMatch(/^alpha: (EISDIR|Is a directory)/);
+		expect(fs.statSync(badMarker).isDirectory()).toBe(true);
 		expect((await admin.agents.listFlights("sp-old")).map(fl => fl.id)).toEqual(["f-old"]);
 	}, 30_000);
 });

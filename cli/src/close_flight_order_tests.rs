@@ -1,14 +1,15 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
+use crate::install::tests::snapshot_tree;
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use std::collections::BTreeMap;
+use crate::test_support::spawn_http_with_body;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Timeline = Arc<Mutex<Vec<String>>>;
 type RunnerHandler = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
@@ -47,92 +48,12 @@ fn ok_out(stdout: &str) -> CommandOutput {
     }
 }
 
-type RecordedReq = (String, String, Vec<u8>);
-
-fn spawn_timeline_http<F>(
-    expected: usize,
-    events: Timeline,
-    handler: F,
-) -> (String, JoinHandle<Vec<RecordedReq>>)
-where
-    F: Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
-{
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let handle = std::thread::spawn(move || {
-        let mut seen = Vec::with_capacity(expected);
-        for _ in 0..expected {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 4096];
-            let header_end = loop {
-                let n = stream.read(&mut tmp).unwrap();
-                if n == 0 {
-                    break buf.len();
-                }
-                buf.extend_from_slice(&tmp[..n]);
-                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break pos + 4;
-                }
-            };
-            let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
-            let mut lines = head.lines();
-            let req_line = lines.next().unwrap_or("");
-            let mut parts = req_line.split_whitespace();
-            let method = parts.next().unwrap_or("").to_string();
-            let path = parts.next().unwrap_or("").to_string();
-            let content_len = lines
-                .find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    k.eq_ignore_ascii_case("content-length")
-                        .then(|| v.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            while buf.len() < header_end + content_len {
-                let n = stream.read(&mut tmp).unwrap();
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-            }
-            let body_bytes = buf[header_end..buf.len().min(header_end + content_len)].to_vec();
-            events.lock().unwrap().push(format!("http:{method} {path}"));
-            let (status, resp_body) = handler(&method, &path, &body_bytes);
-            seen.push((method, path, body_bytes));
-            let reason = match status {
-                200 => "OK",
-                404 => "Not Found",
-                409 => "Conflict",
-                _ => "Error",
-            };
-            let resp = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{resp_body}",
-                resp_body.len()
-            );
-            stream.write_all(resp.as_bytes()).unwrap();
-        }
-        seen
-    });
-    (format!("http://{addr}"), handle)
-}
-
-fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
-        for entry in fs::read_dir(dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.is_dir() {
-                walk(base, &path, out);
-            } else {
-                let rel = path.strip_prefix(base).unwrap().to_path_buf();
-                out.insert(rel, fs::read(&path).unwrap());
-            }
-        }
+fn fail_out(stdout: &str) -> CommandOutput {
+    CommandOutput {
+        code: 1,
+        stdout: stdout.into(),
+        stderr: String::new(),
     }
-    let mut map = BTreeMap::new();
-    walk(root, root, &mut map);
-    map
 }
 
 fn mk_fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf, Tower, FlightRecord) {
@@ -184,13 +105,22 @@ fn close_gone_ends_terminal_before_release_removes_flight_last_and_leaves_other_
     let before_wt = snapshot_tree(&wt);
 
     let events: Timeline = Arc::new(Mutex::new(Vec::new()));
-    let (url, server) = spawn_timeline_http(3, Arc::clone(&events), |m, p, _| match (m, p) {
-        ("DELETE", "/api/v1/tokens/tok-99999") => (200, String::new()),
-        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
-        ("DELETE", "/api/v1/towers/sp1/flights/kestrel-10?expected_terminal=t-1") => {
-            (200, String::new())
+    let http_events = Arc::clone(&events);
+    let release_payload: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
+    let cap_release = Arc::clone(&release_payload);
+    let (url, server) = spawn_http_with_body(3, move |m, p, body| {
+        http_events.lock().unwrap().push(format!("http:{m} {p}"));
+        if m == "POST" && p == "/api/v1/tickets/release-all" {
+            *cap_release.lock().unwrap() = serde_json::from_slice(body).ok();
         }
-        other => panic!("unexpected HTTP {other:?}"),
+        match (m, p) {
+            ("DELETE", "/api/v1/tokens/tok-99999") => (200, String::new()),
+            ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+            ("DELETE", "/api/v1/towers/sp1/flights/kestrel-10?expected_terminal=t-1") => {
+                (200, String::new())
+            }
+            other => panic!("unexpected HTTP {other:?}"),
+        }
     });
     let env = env_of(&[
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
@@ -225,7 +155,18 @@ fn close_gone_ends_terminal_before_release_removes_flight_last_and_leaves_other_
         CloseGoneOutcome::Closed
     );
 
-    let reqs = server.join().unwrap();
+    let seen = server.join().unwrap();
+    assert_eq!(
+        seen,
+        vec![
+            ("DELETE".into(), "/api/v1/tokens/tok-99999".into()),
+            ("POST".into(), "/api/v1/tickets/release-all".into()),
+            (
+                "DELETE".into(),
+                "/api/v1/towers/sp1/flights/kestrel-10?expected_terminal=t-1".into()
+            ),
+        ]
+    );
     assert_eq!(
         *events.lock().unwrap(),
         vec![
@@ -239,8 +180,7 @@ fn close_gone_ends_terminal_before_release_removes_flight_last_and_leaves_other_
         ]
     );
 
-    // Release targets only this flight's exact session (leaving other sessions' tickets untouched).
-    let release_body: serde_json::Value = serde_json::from_slice(&reqs[1].2).unwrap();
+    let release_body = release_payload.lock().unwrap().clone().unwrap();
     assert_eq!(release_body["holder"], "sp1/kestrel-10@t-1");
     assert_eq!(
         release_body["reason"],
@@ -259,17 +199,113 @@ fn close_gone_ends_terminal_before_release_removes_flight_last_and_leaves_other_
 }
 
 #[test]
+fn close_gone_aborts_before_revoke_release_or_delete_when_kill_fails() {
+    let (base, ahome, _wt, tower, flight) = mk_fixture("kill-fail");
+    let tok = base.join("tok");
+    let tid_file = ahome.join("spaces/sp1/flight-kestrel-10.token-id");
+    fs::write(&tid_file, "tok-stay\n").unwrap();
+
+    // Live recording server that answers 200 to every request and logs it so a mutant
+    // ignoring HTTP errors after a failed kill is caught.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let recorded_http: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let rec_bg = Arc::clone(&recorded_http);
+    let bg = std::thread::spawn(move || {
+        while !stop_bg.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut s, _)) => {
+                    let _ = s.set_nonblocking(false);
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let mut parts = head.lines().next().unwrap_or("").split_whitespace();
+                    let m = parts.next().unwrap_or("").to_string();
+                    let p = parts.next().unwrap_or("").to_string();
+                    rec_bg.lock().unwrap().push((m, p));
+                    let body = r#"{"tickets":[]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = s.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let events: Timeline = Arc::new(Mutex::new(Vec::new()));
+    let env = env_of(&[
+        ("AIRPORT_HOME", ahome.to_str().unwrap()),
+        (SERVER_URL_ENV, &url),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+    ]);
+    let cfg = ServerConfig::require_from_env(&env).unwrap();
+    let live = HashMap::from([(
+        "t-1".into(),
+        TerminalInfo {
+            state: "live".into(),
+            status: Some("idle".into()),
+        },
+    )]);
+    let own_body = serde_json::json!({
+        "labels": {"flight": "kestrel-10"},
+        "argv": ["sh", "sp1", ahome.to_string_lossy()]
+    })
+    .to_string();
+    let runner = TimelineRunner::new(Arc::clone(&events), move |_, args| match args[0] {
+        "get" => ok_out(&own_body),
+        "kill" => fail_out(r#"{"error":{"kind":"denied","message":"busy"}}"#),
+        "wait" | "rm" => ok_out("{}"),
+        other => panic!("unexpected hc {other}"),
+    });
+
+    let err = close_gone(&cfg, &env, &runner, &tower, &flight, &live, &HashSet::new()).unwrap_err();
+    stop.store(true, Ordering::SeqCst);
+    bg.join().unwrap();
+
+    assert_eq!(
+        err.message,
+        "flight kestrel-10: terminal t-1 could not be ended (hc kill failed: busy)"
+    );
+    assert_eq!(
+        *recorded_http.lock().unwrap(),
+        Vec::<(String, String)>::new(),
+        "must issue zero HTTP requests after kill failure"
+    );
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["hc:get", "hc:kill", "hc:wait", "hc:rm"]
+    );
+    assert!(tid_file.exists(), "token-id file must remain on kill error");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn close_gone_handles_non_live_and_absent_argv_terminals() {
     let (base, ahome, _wt, tower, flight) = mk_fixture("edge-cases");
     let tok = base.join("tok");
 
     let events: Timeline = Arc::new(Mutex::new(Vec::new()));
-    let (url, server) = spawn_timeline_http(6, Arc::clone(&events), |m, p, _| match (m, p) {
-        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
-        ("DELETE", "/api/v1/towers/sp1/flights/kestrel-10?expected_terminal=t-1") => {
-            (200, String::new())
+    let http_events = Arc::clone(&events);
+    let (url, server) = spawn_http_with_body(6, move |m, p, _| {
+        http_events.lock().unwrap().push(format!("http:{m} {p}"));
+        match (m, p) {
+            ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+            ("DELETE", "/api/v1/towers/sp1/flights/kestrel-10?expected_terminal=t-1") => {
+                (200, String::new())
+            }
+            other => panic!("unexpected HTTP {other:?}"),
         }
-        other => panic!("unexpected HTTP {other:?}"),
     });
     let env = env_of(&[
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
