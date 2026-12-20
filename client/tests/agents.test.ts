@@ -82,7 +82,7 @@ describe("agents client", () => {
 		await agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1" });
 		await agents.registerSession("t1", { key: "t1/f2@p2", terminal: "p2" });
 		await agents.updateSession("t1", "t1/f1@p1", { terminal: "p1", omp_session_id: "omp-1" });
-		expect(await agents.listSessions("t1", "t1/f1@")).toEqual([
+		expect(await agents.listSessions("t1", "t1/f1@")).toMatchObject([
 			{ key: "t1/f1@p1", terminal: "p1", omp_session_id: "omp-1", worktree: null },
 		]);
 		await agents.forgetSessions("t1", "t1/f1@");

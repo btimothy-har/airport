@@ -205,3 +205,20 @@ pub struct ConnectionRecord {
 pub struct ConnectionListResponse {
     pub connections: Vec<ConnectionRecord>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionPresence {
+    Live,
+    OutOfContact,
+    Ended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEndedReason {
+    Goodbye,
+    ProcessGone,
+}

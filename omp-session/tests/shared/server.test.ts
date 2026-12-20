@@ -162,7 +162,7 @@ describe("omp-session against the server", () => {
 		await flight.fire("session_start");
 
 		const initial = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
-		expect(initial).toEqual([
+		expect(initial).toMatchObject([
 			{
 				key: SESSION_NAME,
 				terminal: "t7",
@@ -219,7 +219,7 @@ describe("omp-session against the server", () => {
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 
 		const rows = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
-		expect(rows).toEqual([
+		expect(rows).toMatchObject([
 			{
 				key: SESSION_NAME,
 				terminal: "t7",

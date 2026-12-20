@@ -25,7 +25,7 @@ describe("the flight's session", () => {
 		for (const [env, space, key, terminal] of cases) {
 			const flight = await boot({ ...FLIGHT_ENV, ...env });
 			await flight.fire("session_start");
-			expect(await sessionRowOf(flight, space, key)).toEqual({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
+			expect(await sessionRowOf(flight, space, key)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
 		}
 	});
 
@@ -77,7 +77,7 @@ describe("the flight's session", () => {
 		const main = fs.realpathSync(os.tmpdir());
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
-		expect(await sessionRowOf(flight)).toEqual({ key: SESSION_NAME, terminal: "t7", worktree: null, omp_session_id: null });
+		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: null, omp_session_id: null });
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: main }));
 		expect((await sessionRowOf(flight))?.worktree).toBe(main);
 	});

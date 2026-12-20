@@ -215,18 +215,27 @@ describe("ticket: a flight's operations", () => {
 		const namesake = await fileTicket(flight, { place: BRAVO.main, label: ALPHA.label, by: "human" });
 		const renamed = await fileTicket(flight, { label: "an old name" });
 		await admin.tickets.postUpdate(renamed, { state: "ready", text: "" });
+		const refusedIds = [fresh, closed, abroad, abroadReady, abroadHeld, namesake];
+		const before = await Promise.all(refusedIds.map(id => admin.tickets.get(id)));
 
-		expect((await flight.run("ticket", { op: "claim", ticket: fresh })).isError).toBe(true);
+		expect(await flight.run("ticket", { op: "claim", ticket: fresh })).toEqual(refused(`ticket #${fresh} is new; promote to ready first`));
 		expect(await flight.run("ticket", { op: "claim", ticket: ready })).toEqual({ text: `claimed #${ready}` });
 		expect((await admin.tickets.get(ready)).ticket).toMatchObject({ state: "claimed", holder: SESSION_NAME });
-		expect((await flight.run("ticket", { op: "claim", ticket: closed })).isError).toBe(true);
+		expect(await flight.run("ticket", { op: "claim", ticket: closed })).toEqual(refused(`ticket #${closed} is closed`));
 		for (const id of [abroad, abroadReady, abroadHeld, namesake]) expect(await flight.run("ticket", { op: "claim", ticket: id })).toEqual(refused(`ticket #${id} is in another place`));
 		// The place is told by its key: a ticket of another one with this one's label is not this one's, and one of this one under an old label is.
 		expect(await flight.run("ticket", { op: "claim", ticket: renamed })).toEqual({ text: `claimed #${renamed}` });
 		expect(await flight.run("ticket", { op: "claim", ticket: 99 })).toEqual(refused("not found on the airport server"));
-		const states = await Promise.all([fresh, abroad, abroadReady, abroadHeld].map(async id => (await admin.tickets.get(id)).ticket.state));
-		expect(states).toEqual(["new", "new", "ready", "claimed"]);
-		expect((await admin.tickets.get(abroadHeld)).ticket.holder).toBe("sp2/b@t3");
+		expect(await Promise.all(refusedIds.map(id => admin.tickets.get(id)))).toEqual(before);
+	});
+
+	test("a flight that claims a ticket it holds is told so and nothing is written", async () => {
+		const flight = await boot(SERVER_FLIGHT_ENV);
+		const admin = flight.server!.admin;
+		const id = await claimTicket(flight);
+		const before = await admin.tickets.get(id);
+		expect(await flight.run("ticket", { op: "claim", ticket: id })).toEqual({ text: `claimed #${id}` });
+		expect(await admin.tickets.get(id)).toEqual(before);
 	});
 
 	test("a flight takes over a ticket an earlier session of its own flight holds, and is refused one another flight holds", async () => {
@@ -234,10 +243,11 @@ describe("ticket: a flight's operations", () => {
 		const admin = pilot.server!.admin;
 		const earlier = await claimTicket(pilot, "sp1/a@t8");
 		const other = await claimTicket(pilot, "sp1/b@t3");
+		const before = await admin.tickets.get(other);
 		expect(await pilot.run("ticket", { op: "claim", ticket: earlier })).toEqual({ text: `claimed #${earlier}` });
 		expect((await admin.tickets.get(earlier)).ticket).toMatchObject({ state: "claimed", holder: SESSION_NAME });
-		expect((await pilot.run("ticket", { op: "claim", ticket: other })).isError).toBe(true);
-		expect((await admin.tickets.get(other)).ticket).toMatchObject({ state: "claimed", holder: "sp1/b@t3" });
+		expect(await pilot.run("ticket", { op: "claim", ticket: other })).toEqual(refused(`ticket #${other} is held by sp1/b@t3`));
+		expect(await admin.tickets.get(other)).toEqual(before);
 	});
 
 	test("a flight's note and done carry the branch of the folder the call runs in, as git names it, and none when git gives none", async () => {
@@ -330,21 +340,24 @@ describe("ticket: a flight's operations", () => {
 		const admin = flight.server!.admin;
 		const mine = await claimTicket(flight);
 		const elsewhere = await claimTicket(flight, "sp1/b@t3");
+		const abroad = await claimTicket(flight, "sp2/a@t7");
 		const fresh = await fileTicket(flight);
 		const ready = await fileTicket(flight);
 		const closed = await fileTicket(flight);
 		await admin.tickets.postUpdate(ready, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(closed, { state: "closed", closed_as: "dropped", text: "" });
+		const ids = [mine, elsewhere, abroad, fresh, ready, closed];
+		const before = await Promise.all(ids.map(id => admin.tickets.get(id)));
 
-		expect((await flight.run("ticket", { op: "release", ticket: elsewhere, text: "x" })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "release", ticket: fresh, text: "x" })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "release", ticket: ready, text: "x" })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "release", ticket: closed, text: "x" })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "release", ticket: mine, text: " \n " })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "release", ticket: mine, text: "x".repeat(8001) })).isError).toBe(true);
+		expect(await flight.run("ticket", { op: "release", ticket: elsewhere, text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by sp1/b@t3; holder must let go or use release-all`));
+		expect(await flight.run("ticket", { op: "release", ticket: abroad, text: "x" })).toEqual(refused(`ticket #${abroad} is held by another tower's flight`));
+		expect(await flight.run("ticket", { op: "release", ticket: fresh, text: "x" })).toEqual(refused("only controller or human may promote to ready"));
+		expect(await flight.run("ticket", { op: "release", ticket: ready, text: "x" })).toEqual(refused("only controller or human may update a ready ticket"));
+		expect(await flight.run("ticket", { op: "release", ticket: closed, text: "x" })).toEqual(refused(`ticket #${closed} is closed`));
+		expect(await flight.run("ticket", { op: "release", ticket: mine, text: " \n " })).toEqual(refused("an update needs a text of 1 to 8000 characters"));
+		expect(await flight.run("ticket", { op: "release", ticket: mine, text: "x".repeat(8001) })).toEqual(refused("an update needs a text of at most 8000 characters"));
 		expect(await flight.run("ticket", { op: "release", ticket: 99, text: "x" })).toEqual(refused("not found on the airport server"));
-		expect((await admin.tickets.get(elsewhere)).ticket).toMatchObject({ state: "claimed", holder: "sp1/b@t3" });
-		expect((await admin.tickets.get(mine)).ticket).toMatchObject({ state: "claimed", holder: SESSION_NAME });
+		expect(await Promise.all(ids.map(id => admin.tickets.get(id)))).toEqual(before);
 		expect(await flight.run("ticket", { op: "release", ticket: mine, text: "x".repeat(8000) })).toEqual({ text: `released #${mine}: it is back in the queue` });
 	});
 
@@ -362,12 +375,18 @@ describe("ticket: a flight's operations", () => {
 	test("a flight's note and done are refused for a ticket a session of another flight holds, and change nothing", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const admin = flight.server!.admin;
+		const mine = await claimTicket(flight);
 		const elsewhere = await claimTicket(flight, "sp1/b@t9");
+		const abroad = await claimTicket(flight, "sp2/a@t7");
 		const fresh = await fileTicket(flight);
-		expect((await flight.run("ticket", { op: "note", ticket: elsewhere, text: "x" })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "note", ticket: fresh, text: "x" })).isError).toBe(true);
-		expect((await flight.run("ticket", { op: "done", tickets: [elsewhere], text: "x" })).isError).toBe(true);
-		expect((await admin.tickets.get(elsewhere)).ticket).toMatchObject({ state: "claimed", holder: "sp1/b@t9", branch: null, pull: null });
+		const ids = [mine, elsewhere, abroad, fresh];
+		const before = await Promise.all(ids.map(id => admin.tickets.get(id)));
+		expect(await flight.run("ticket", { op: "note", ticket: elsewhere, text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by sp1/b@t9`));
+		expect(await flight.run("ticket", { op: "note", ticket: abroad, text: "x" })).toEqual(refused(`ticket #${abroad} is held by another tower's flight`));
+		expect(await flight.run("ticket", { op: "note", ticket: fresh, text: "x" })).toEqual(refused("only controller or human may update a new ticket"));
+		// The server applies done in order: a first refusal leaves the rest of the batch alone.
+		expect(await flight.run("ticket", { op: "done", tickets: [elsewhere, mine], text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by sp1/b@t9`));
+		expect(await Promise.all(ids.map(id => admin.tickets.get(id)))).toEqual(before);
 	});
 
 	test("a flight cannot ready, under, after or close, whatever else it gives, and the tickets stay as they were", async () => {

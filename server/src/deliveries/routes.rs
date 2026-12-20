@@ -421,6 +421,7 @@ mod tests {
             request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
+            presence: crate::connections::PresenceConfig::default(),
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),

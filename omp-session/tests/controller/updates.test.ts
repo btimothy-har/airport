@@ -1,10 +1,10 @@
 /**
  * The controller's pull of updates with `flight updates`.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createClient, type AirportClient } from "../../../client/index.ts";
+import { createClient, type AirportClient, type ControllerNewsResponse, type ControllerState } from "../../../client/index.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { mintTokenFile } from "../../../testing/server.ts";
 import { SPACE, FOOTER, ALPHA, BRAVO, CONTROLLER_ENV, type FlightStatus, type Rig, boot, polling, unread, blocked, roundOver, closeRigs } from "../../../testing/extension-rig.ts";
@@ -85,6 +85,47 @@ async function doneEntryId(rig: Rig, ticketId: number): Promise<number> {
 }
 
 describe("the poll", () => {
+	test("a pull shows one line for each news entry of a kind it knows, in order, naming the flight as the text between the first / and the last @ of the author, or the whole name when it has no such part", async () => {
+		const controller = await polling();
+		const rows = [
+			["done", "sp1/a@t7", 5, "Flight a reports done on #5."],
+			["release", "sp1/b@t3", 6, "#6 went back to the queue: flight b let it go."],
+			["file", "sp1/a@t7", 7, "Flight a filed #7."],
+			["release_session_end", "sp1/c@t9", 8, "#8 went back to the queue: the session of flight c ended."],
+			["file", "sp2/x@t1", 9, "A flight of another tower filed #9."],
+			["file", "sp10/a@t7", 10, "A flight of another tower filed #10."],
+			["done", "sp1/a@b@t7", 12, "Flight a@b reports done on #12."],
+			["release", "sp1/x/y@t7", 13, "#13 went back to the queue: flight x/y let it go."],
+			["file", "SP1/a@t7", 14, "A flight of another tower filed #14."],
+			["release_session_end", "controller:sp1", 15, "#15 went back to the queue: its flight's session ended."],
+			["done", "sp1/a", 16, "Flight sp1/a (an earlier session) reports done on #16."],
+			["release", "a@t7", 17, "#17 went back to the queue: flight a@t7 let it go."],
+			["done", "lonely", 18, "Flight lonely reports done on #18."],
+			["file", "sp1", 19, "A flight of another tower filed #19."],
+			["file", "xsp1/a@t1", 20, "A flight of another tower filed #20."],
+			["file", "controller:sp1", 21, "A flight of another tower filed #21."],
+			["done", "sp1/a@t2", 22, "Flight a (an earlier session) reports done on #22."],
+		] as const;
+		const entries = rows.map(([kind, author, id]) => ({ id, ticket_id: id, kind, author, at: 1_000, text: "" }));
+		const newsUrl = `${controller.server!.running.url}/api/v1/towers/${SPACE}/controller/news`;
+		const fetchFromServer = globalThis.fetch;
+		// Some author spellings cannot be minted as tokens; script only the news payload and keep the real read cursor.
+		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: URL | RequestInfo, init?: RequestInit) => {
+			const response = await fetchFromServer(input, init);
+			if (String(input) !== newsUrl || !response.ok) return response;
+			const news: ControllerNewsResponse = await response.json();
+			const { log_cursor } = await cursorOf(controller);
+			return Response.json({ ...news, updates: entries.filter(entry => entry.id > log_cursor), cursor: 22 });
+		}) as typeof fetch);
+		try {
+			const flights = listed("a", "b", "c", "a@b", "x/y", "sp1/a");
+			const answers = [await pullOver(controller, flights), await pullOver(controller, flights), await pullOver(controller, flights), await pullOver(controller, flights)];
+			expect(shownLines(answers)).toEqual(rows.map(([, , , line]) => asked(line)));
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
+
 	test("a released entry by the controller whose text starts with `its tower's workspace is gone` shows the line for an earlier tower's closed flight; another text keeps the session line", async () => {
 		const controller = await polling();
 		const admin = controller.server!.admin.tickets;
@@ -163,6 +204,35 @@ describe("the poll", () => {
 		const id = await pilotDone(controller, "a", "t1");
 		expect(await pullOver(controller, flights)).toEqual(pulled(...flights.filter(flight => flight.condition && flight.session !== "unknown").map(conditionLine), `Flight a reports done on #${id}.`));
 		expect(await marked(controller)).toEqual({ "a@t1": "ended", "b@t2": "blocked", "c@t3": "error", "d@t4": "unplaced", "h@t8": "shared", "e@t5": "unregistered", "i@t9": "held", "j@t10": "idle" });
+	});
+
+	test("a condition the answers do not know is named and left to the status, and is still unread once and marked read", async () => {
+		const controller = await polling();
+		const odd: FlightStatus[] = [{ id: "a", terminal: "t1", session: "live", condition: "adrift" }];
+		const stateUrl = `${controller.server!.running.url}/api/v1/towers/${SPACE}/controller`;
+		const fetchFromServer = globalThis.fetch;
+		const marks: unknown[] = [];
+		// The server's enum predates "adrift". Translate at the HTTP boundary so the real server persists the mark.
+		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: URL | RequestInfo, init?: RequestInit) => {
+			if (String(input) === `${stateUrl}/read`) {
+				const body = JSON.parse(String(init?.body));
+				marks.push(...body.conditions);
+				const conditions = body.conditions.map((entry: { condition: string }) => entry.condition === "adrift" ? { ...entry, condition: "idle" } : entry);
+				return fetchFromServer(input, { ...init, body: JSON.stringify({ ...body, conditions }) });
+			}
+			const response = await fetchFromServer(input, init);
+			if (String(input) !== stateUrl || !response.ok) return response;
+			const state: ControllerState = await response.json();
+			return Response.json({ ...state, conditions: state.conditions.map(entry => entry.condition === "idle" ? { ...entry, condition: "adrift" } : entry) });
+		}) as typeof fetch);
+		try {
+			expect(await pullOver(controller, odd)).toBe(pulled("Flight a is adrift, shown in the status above."));
+			expect(marks).toEqual([{ flight_terminal: "a@t1", condition: "adrift" }]);
+			expect(await marked(controller)).toEqual({ "a@t1": "idle" });
+			expect(await pullOver(controller, odd)).toBe(pulled());
+		} finally {
+			fetchSpy.mockRestore();
+		}
 	});
 
 	test("a plan held again after a lift is unread again though no pull saw the flight without the condition between, and the same hold stays read", async () => {

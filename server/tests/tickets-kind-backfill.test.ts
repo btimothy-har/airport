@@ -54,15 +54,15 @@ async function startAt(home: string) {
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
 }
 
-/** Reads `SCHEMA_STEPS` names from `server/src/store.rs`, asserting `ticket_update_kind` is the last step, and returns `{ preKindVersion, kindVersion }`. */
+/** Reads `SCHEMA_STEPS` names from `server/src/store.rs` and returns `{ preKindVersion, kindVersion }`. */
 function schemaVersionsFromSteps(): { preKindVersion: number; kindVersion: number } {
 	const src = fs.readFileSync(path.resolve(import.meta.dir, "../src/store.rs"), "utf8");
 	const block = src.match(/const SCHEMA_STEPS: &\[SchemaStep\] = &\[([\s\S]*?)\];/);
 	expect(block).not.toBeNull();
 	const names = [...block![1]!.matchAll(/name:\s*"([^"]+)"/g)].map(m => m[1]!);
-	expect(names.length).toBeGreaterThan(1);
-	expect(names[names.length - 1]).toBe("ticket_update_kind");
-	return { preKindVersion: names.length - 1, kindVersion: names.length };
+	const idx = names.indexOf("ticket_update_kind");
+	expect(idx).toBeGreaterThan(0);
+	return { preKindVersion: idx, kindVersion: names.length };
 }
 
 /** Seeds a pre-upgrade database (no `kind` column on `ticket_updates`) by starting and stopping the server once, then downgrading `ticket_updates` to the pre-kind schema and inserting fixture rows. */
@@ -79,6 +79,9 @@ async function seedPreKindDatabase(preKindVersion: number, seedExtra?: (db: Data
 	const db = new Database(path.join(home, "airport.db"));
 	try {
 		db.exec("PRAGMA foreign_keys = OFF;");
+		db.exec("DROP TABLE sessions;");
+		db.exec("CREATE TABLE sessions (tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE, key TEXT NOT NULL, terminal TEXT NOT NULL, worktree TEXT, omp_session_id TEXT, PRIMARY KEY (tower_id, key));");
+		db.exec("CREATE UNIQUE INDEX idx_sessions_omp_session_id ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL;");
 		db.exec("DROP TABLE ticket_updates;");
 		db.exec(`
 			CREATE TABLE ticket_updates (

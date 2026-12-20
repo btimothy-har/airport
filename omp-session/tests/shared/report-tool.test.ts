@@ -1,7 +1,7 @@
 /**
  * The `report` tool: the reporter it starts, what it posts, the scrub, the report switch and the rules written for it.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -128,6 +128,23 @@ describe("report", () => {
 		scriptReporter(inRepo, summaryFile({ evidence: raw }));
 		await inRepo.run("report", REPORT);
 		expect(inRepo.ghBody()).toContain(`## Evidence\n\`\`\`\`\n${raw}\n\`\`\`\`\n## Where`);
+	});
+
+	test("a 404 while loading tower data still files a report with the session's scrub and an unknown place", async () => {
+		const rig = await boot(CONTROLLER_ENV);
+		scriptReporter(rig, summaryFile({ evidence: `The failure was in session ${rig.sessionId}.` }));
+		const fetchFromServer = globalThis.fetch;
+		// The report switch still reads the real tower. Simulate the tower disappearing by the time its flights are read.
+		const flights = `${rig.server!.running.url}/api/v1/towers/${SPACE}/flights`;
+		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(((input: URL | RequestInfo, init?: RequestInit) =>
+			String(input) === flights ? Promise.resolve(Response.json({ error: "not_found" }, { status: 404 })) : fetchFromServer(input, init)
+		) as typeof fetch);
+		try {
+			expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		} finally {
+			fetchSpy.mockRestore();
+		}
+		expect(rig.ghBody()).toBe(bodyOf({ ...SUMMARY, evidence: "The failure was in session <session>." }, ["- Place: unknown", "- Session: the controller", "- omp: omp/9.9.9", AIRPORT_FACT]));
 	});
 
 	test("the airport fact names the build the session loaded and, after a comma, the build installed since when it differs in version or commit; a missing version file adds nothing", async () => {

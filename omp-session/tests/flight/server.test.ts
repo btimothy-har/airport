@@ -404,6 +404,7 @@ describe("flight server mailbox", () => {
 			await until("second busy delivery to ack queued_aside", async () => (await ctrl.deliveries.get(second.delivery.id)).state === "delivered");
 			expect((await ctrl.deliveries.get(second.delivery.id)).ack_mode).toBe("queued_aside");
 		}
+		expect(rig.notifications).toEqual([]);
 	});
 
 	test("a claim 409 conflict from the server is skipped silently and the next pending row is delivered", async () => {
@@ -604,10 +605,11 @@ describe("flight server mailbox", () => {
 		}
 	});
 
-	test("pilot flight tool description states the withdrawn timeout and unconfirmed-delivery guidance without armed-mailbox wording", async () => {
+	test("pilot flight tool description states there is no armed state and gives the withdrawn timeout and unconfirmed-delivery guidance", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const flightTool = rig.tools.find(tool => tool.name === "flight")!;
 		expect(flightTool.description).toContain("the message is withdrawn and never arrives");
+		expect(flightTool.description).toContain("There is no armed state on the server: a session that is not listening is not refused at once, and after 5 seconds the send answers `flight <id> did not take the message within 5 s: it was withdrawn and will not arrive; send it to the controller instead`.");
 		expect(flightTool.description).toContain("took the message but did not confirm it: it may have arrived");
 		expect(flightTool.description).toContain("check its status before you send it again");
 		expect(flightTool.description).toContain("do not send it again at once");
