@@ -381,7 +381,8 @@ mod tests {
         ));
         fs::create_dir_all(&home).expect("create temp dir");
         let db_path = home.join("airport.db");
-        let _store = Store::open(&db_path, &home, StoreConfig::default()).expect("open store");
+        let _store =
+            Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("open store");
 
         // Block backups/ initially so the first pass fails, then unblock and verify recovery + next day.
         let backups_dir = home.join("backups");

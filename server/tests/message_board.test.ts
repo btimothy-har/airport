@@ -41,7 +41,7 @@ async function startServer(home: string) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"), AIRPORT_BIND: "127.0.0.1:0" },
 		stdout: "pipe",
 		stderr: "pipe",
 	});

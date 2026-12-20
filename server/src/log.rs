@@ -494,7 +494,8 @@ mod tests {
         let db_dir = dir.join("store");
         std::fs::create_dir_all(&db_dir).unwrap();
         let store = Arc::new(
-            Store::open(&db_dir.join("airport.db"), &db_dir, StoreConfig::default()).unwrap(),
+            Store::open_for_test(&db_dir.join("airport.db"), &db_dir, StoreConfig::default())
+                .unwrap(),
         );
         let blocking_file = dir.join("not-a-directory");
         std::fs::write(&blocking_file, b"file").unwrap();

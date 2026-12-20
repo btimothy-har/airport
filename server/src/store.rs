@@ -297,7 +297,12 @@ pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), Stri
 }
 
 impl Store {
-    pub fn open(path: &Path, home_dir: &Path, cfg: StoreConfig) -> Result<Self, String> {
+    pub fn open(
+        path: &Path,
+        home_dir: &Path,
+        human_token_path: &Path,
+        cfg: StoreConfig,
+    ) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
         let version = schema_version(&conn)?;
         set_mode(path, 0o600)?;
@@ -306,7 +311,7 @@ impl Store {
         )
         .map_err(|e| format!("pragmas: {e}"))?;
         apply_schema_steps(&mut conn, version)?;
-        crate::auth::ensure_bootstrap_human_token(&conn, home_dir)?;
+        crate::auth::ensure_bootstrap_human_token(&conn, home_dir, human_token_path)?;
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
         prune_events_tx(&tx, cfg, now_ms()).map_err(|e| format!("startup prune: {e:?}"))?;
         tx.commit().map_err(|e| format!("prune commit: {e}"))?;
@@ -318,6 +323,14 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_for_test(
+        path: &Path,
+        home_dir: &Path,
+        cfg: StoreConfig,
+    ) -> Result<Self, String> {
+        Self::open(path, home_dir, &home_dir.join("human-token"), cfg)
+    }
     pub fn database_created(&self) -> bool {
         self.created
     }
@@ -704,7 +717,8 @@ mod tests {
                 .expect("set v1");
         }
 
-        let store = Store::open(&db_path, &home, StoreConfig::default()).expect("upgrade v1 -> v2");
+        let store = Store::open_for_test(&db_path, &home, StoreConfig::default())
+            .expect("upgrade v1 -> v2");
         assert!(!store.database_created());
         let towers = store.list_towers().expect("list towers");
         assert_eq!(towers.len(), 1);
@@ -738,7 +752,7 @@ mod tests {
                 .expect("set future version");
         }
         let before = fs::read(&db_path).expect("read before");
-        let err = match Store::open(&db_path, &home, StoreConfig::default()) {
+        let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
             Ok(_) => panic!("future schema version must be refused"),
             Err(err) => err,
         };
@@ -752,11 +766,13 @@ mod tests {
     fn open_reports_created_on_fresh_database_and_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
-        let first = Store::open(&db_path, &home, StoreConfig::default()).expect("open fresh db");
+        let first =
+            Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("open fresh db");
         assert!(first.database_created());
         drop(first);
 
-        let second = Store::open(&db_path, &home, StoreConfig::default()).expect("reopen db");
+        let second =
+            Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("reopen db");
         assert!(!second.database_created());
         let _ = fs::remove_dir_all(&home);
     }
@@ -805,8 +821,8 @@ mod tests {
             }
         }
 
-        let _store =
-            Store::open(&db_path, &home, StoreConfig::default()).expect("upgrade through dedup");
+        let _store = Store::open_for_test(&db_path, &home, StoreConfig::default())
+            .expect("upgrade through dedup");
         let conn = Connection::open(&db_path).expect("reopen upgraded db");
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))

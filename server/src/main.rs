@@ -148,6 +148,59 @@ fn server_db_path(home: &Path) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("airport.db"))
 }
+fn resolve_abs(path: PathBuf) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        let cwd = std::env::current_dir().map_err(|e| format!("current_dir: {e}"))?;
+        Ok(cwd.join(path))
+    }
+}
+
+fn default_server_home_without_override() -> Option<PathBuf> {
+    if let Ok(v) = std::env::var("XDG_STATE_HOME")
+        && !v.trim().is_empty()
+    {
+        return Some(PathBuf::from(v.trim()).join("airport-server"));
+    }
+    std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|h| PathBuf::from(h).join(".local/state/airport-server"))
+}
+
+fn resolve_human_token_path(home: &Path) -> Result<PathBuf, String> {
+    if let Ok(v) = std::env::var("AIRPORT_ADMIN_TOKEN_FILE")
+        && !v.trim().is_empty()
+    {
+        return resolve_abs(PathBuf::from(v.trim()));
+    }
+    if let Ok(v) = std::env::var("XDG_CONFIG_HOME")
+        && !v.trim().is_empty()
+    {
+        return Ok(resolve_abs(PathBuf::from(v.trim()))?
+            .join("airport")
+            .join("human-token"));
+    }
+    if std::env::var("AIRPORT_SERVER_HOME")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+        && default_server_home_without_override().as_deref() != Some(home)
+    {
+        return Err(
+            "AIRPORT_SERVER_HOME is set to a custom folder; set AIRPORT_ADMIN_TOKEN_FILE or XDG_CONFIG_HOME so this server does not touch ~/.config/airport/human-token"
+                .into(),
+        );
+    }
+    let user_home = std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or("AIRPORT_ADMIN_TOKEN_FILE, XDG_CONFIG_HOME, or HOME must be set")?;
+    Ok(PathBuf::from(user_home)
+        .join(".config")
+        .join("airport")
+        .join("human-token"))
+}
 
 async fn serve() -> Result<(), String> {
     let bind_raw = std::env::var("AIRPORT_BIND").unwrap_or_else(|_| "127.0.0.1:7420".into());
@@ -159,8 +212,8 @@ async fn serve() -> Result<(), String> {
     }
 
     let home = server_home()?;
+    let human_token_path = resolve_human_token_path(&home)?;
     let db_path = server_db_path(&home);
-
     let retention_secs = std::env::var("AIRPORT_EVENT_RETENTION_SECS")
         .ok()
         .and_then(|v| v.parse::<i64>().ok())
@@ -180,7 +233,7 @@ async fn serve() -> Result<(), String> {
         set_mode(&home, 0o700)?;
     }
     let mut home_lock = HomeLock::acquire(&home)?;
-    let store = Arc::new(Store::open(&db_path, &home, cfg)?);
+    let store = Arc::new(Store::open(&db_path, &home, &human_token_path, cfg)?);
     if home_existed {
         set_mode(&home, 0o700)?;
     }

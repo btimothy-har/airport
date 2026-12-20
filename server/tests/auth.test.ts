@@ -34,35 +34,46 @@ function mkHome(): string {
 	return dir;
 }
 
-async function startServer(home: string, extraEnv: Record<string, string> = {}) {
+async function waitForServerUrl(home: string, proc: Bun.Subprocess): Promise<string> {
 	const urlFile = path.join(home, "server.url");
-	fs.rmSync(urlFile, { force: true });
-	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	procs.push(proc);
 	const deadline = Date.now() + 5000;
-	while (Date.now() < deadline) {
+	while (Date.now() < deadline && proc.exitCode === null) {
 		if (fs.existsSync(urlFile)) {
 			const url = fs.readFileSync(urlFile, "utf8").trim();
 			if (url) {
 				try {
-					if ((await fetch(`${url}/api/v1/health`)).ok) {
-						const token = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
-						return { url, proc, token };
-					}
+					if ((await fetch(`${url}/api/v1/health`)).ok) return url;
 				} catch {
-					// Wait for socket and bootstrap token file.
+					// Retry while server finishes binding loopback socket.
 				}
 			}
 		}
-		if (proc.exitCode !== null) break;
+		// Subprocess startup poll until server.url and /api/v1/health respond.
 		await Bun.sleep(20);
 	}
 	const stderr = await new Response(proc.stderr as ReadableStream).text().catch(() => "");
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
+}
+
+async function startServer(home: string, extraEnv: Record<string, string> = {}) {
+	const urlFile = path.join(home, "server.url");
+	fs.rmSync(urlFile, { force: true });
+	const tokenFile = extraEnv.AIRPORT_ADMIN_TOKEN_FILE ?? path.join(home, "human-token");
+	const proc = Bun.spawn([BIN, "serve"], {
+		env: {
+			...process.env,
+			AIRPORT_SERVER_HOME: home,
+			AIRPORT_ADMIN_TOKEN_FILE: tokenFile,
+			AIRPORT_BIND: "127.0.0.1:0",
+			...extraEnv,
+		},
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	procs.push(proc);
+	const url = await waitForServerUrl(home, proc);
+	const token = fs.readFileSync(tokenFile, "utf8").trim();
+	return { url, proc, token };
 }
 
 const bearer = (tok: string) => ({ authorization: `Bearer ${tok}` });
@@ -553,5 +564,119 @@ describe("server sign-in tokens and role auth", () => {
 		};
 		expect(t1After.taken_from).toBe("t1-old");
 		expect(t1After.reports_enabled).toBe(false);
+	});
+
+	test("bootstraps 0600 human-token in 0700 XDG_CONFIG_HOME/airport without touching server home", async () => {
+		const home = mkHome();
+		const cfgDir = mkHome();
+		const env: Record<string, string | undefined> = {
+			...process.env,
+			AIRPORT_SERVER_HOME: home,
+			AIRPORT_BIND: "127.0.0.1:0",
+			XDG_CONFIG_HOME: cfgDir,
+		};
+		delete env.AIRPORT_ADMIN_TOKEN_FILE;
+		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
+		procs.push(proc);
+		const url = await waitForServerUrl(home, proc);
+		const tokenDir = path.join(cfgDir, "airport");
+		const tokenFile = path.join(tokenDir, "human-token");
+		expect(fs.existsSync(path.join(home, "human-token"))).toBe(false);
+		expect(fs.existsSync(tokenFile)).toBe(true);
+		expect(fs.statSync(tokenDir).mode & 0o777).toBe(0o700);
+		expect(fs.statSync(tokenFile).mode & 0o777).toBe(0o600);
+		const tok = fs.readFileSync(tokenFile, "utf8").trim();
+		expect(tok).toMatch(/^[0-9a-f]{64}$/);
+		const me = await fetch(`${url}/api/v1/auth/me`, { headers: bearer(tok) });
+		expect(me.status).toBe(200);
+		expect((await me.json()) as AuthIdentity).toEqual({
+			role: "human",
+			tower_id: null,
+			flight_id: null,
+			terminal_key: null,
+		});
+	});
+
+	test("refuses to start with custom AIRPORT_SERVER_HOME when neither AIRPORT_ADMIN_TOKEN_FILE nor XDG_CONFIG_HOME is set", async () => {
+		const home = mkHome();
+		const fakeHome = mkHome();
+		const env: Record<string, string | undefined> = {
+			...process.env,
+			HOME: fakeHome,
+			AIRPORT_SERVER_HOME: home,
+			AIRPORT_BIND: "127.0.0.1:0",
+		};
+		delete env.AIRPORT_ADMIN_TOKEN_FILE;
+		delete env.XDG_CONFIG_HOME;
+		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
+		procs.push(proc);
+		const code = await proc.exited;
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(code).not.toBe(0);
+		expect(stderr).toContain("AIRPORT_ADMIN_TOKEN_FILE");
+		expect(stderr).toContain("XDG_CONFIG_HOME");
+		expect(fs.existsSync(path.join(fakeHome, ".config", "airport", "human-token"))).toBe(false);
+	});
+
+	test("refuses to overwrite an existing human-token file when bootstrapping a fresh database", async () => {
+		const home = mkHome();
+		const cfgDir = mkHome();
+		const tokenFile = path.join(cfgDir, "human-token");
+		fs.writeFileSync(tokenFile, "existing-secret\n", { mode: 0o600 });
+		const proc = Bun.spawn([BIN, "serve"], {
+			env: {
+				...process.env,
+				AIRPORT_SERVER_HOME: home,
+				AIRPORT_ADMIN_TOKEN_FILE: tokenFile,
+				AIRPORT_BIND: "127.0.0.1:0",
+			},
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		procs.push(proc);
+		const code = await proc.exited;
+		expect(code).not.toBe(0);
+		expect(fs.readFileSync(tokenFile, "utf8")).toBe("existing-secret\n");
+	});
+
+	test("does not mint a second person token when database has a bootstrap row and target file is missing", async () => {
+		const home = mkHome();
+		const cfgDir = mkHome();
+		const oldFile = path.join(home, "human-token");
+		const newFile = path.join(cfgDir, "airport", "human-token");
+		// Bootstrap once at oldFile, simulating an existing machine before migration.
+		const first = await startServer(home, { AIRPORT_ADMIN_TOKEN_FILE: oldFile });
+		const firstToken = first.token;
+		first.proc.kill("SIGKILL");
+		await first.proc.exited;
+		expect(fs.existsSync(oldFile)).toBe(true);
+		expect(fs.existsSync(newFile)).toBe(false);
+
+		// Restart pointing at newFile (install has not moved the file yet).
+		fs.rmSync(path.join(home, "server.url"), { force: true });
+		const proc = Bun.spawn([BIN, "serve"], {
+			env: {
+				...process.env,
+				AIRPORT_SERVER_HOME: home,
+				AIRPORT_ADMIN_TOKEN_FILE: newFile,
+				AIRPORT_BIND: "127.0.0.1:0",
+			},
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		procs.push(proc);
+		const url = await waitForServerUrl(home, proc);
+		expect(fs.existsSync(newFile)).toBe(false);
+		// Old token still works and only one human bootstrap token exists.
+		const listed = await fetch(`${url}/api/v1/tokens`, { headers: bearer(firstToken) });
+		expect(listed.status).toBe(200);
+		const body: { tokens: { role: string }[] } = await listed.json();
+		expect(body.tokens.filter((t) => t.role === "human").length).toBe(1);
+		proc.kill("SIGTERM");
+		await proc.exited;
+		const stderr = await new Response(proc.stderr as ReadableStream).text();
+		expect(stderr).toContain(newFile);
+		expect(stderr).toContain(oldFile);
+		expect(stderr).toContain("airport install");
 	});
 });

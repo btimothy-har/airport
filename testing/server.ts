@@ -47,8 +47,15 @@ export async function startServer(home: string, extraEnv: Record<string, string>
 	for (const key of Object.keys(cleanEnv)) {
 		if (key.startsWith("AIRPORT_EVENT_")) delete cleanEnv[key];
 	}
+	const humanTokenFile = extraEnv.AIRPORT_ADMIN_TOKEN_FILE ?? path.join(home, "human-token");
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...cleanEnv, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: {
+			...cleanEnv,
+			AIRPORT_SERVER_HOME: home,
+			AIRPORT_ADMIN_TOKEN_FILE: humanTokenFile,
+			AIRPORT_BIND: "127.0.0.1:0",
+			...extraEnv,
+		},
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -60,7 +67,6 @@ export async function startServer(home: string, extraEnv: Record<string, string>
 			if (url) {
 				try {
 					if ((await fetch(`${url}/api/v1/health`)).ok) {
-						const humanTokenFile = path.join(home, "human-token");
 						const humanToken = fs.readFileSync(humanTokenFile, "utf8").trim();
 						return {
 							home,
