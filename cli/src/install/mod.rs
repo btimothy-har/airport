@@ -40,7 +40,7 @@ use support::{
 const INSTALL_LOCK_STALE: Duration = Duration::from_secs(10 * 60);
 
 pub struct InstallTools<'a> {
-    pub bun: PathBuf,
+    pub binary: PathBuf,
     pub which: &'a dyn Fn(&str) -> Option<PathBuf>,
     pub build: Build,
     pub bin: Option<PathBuf>,
@@ -220,18 +220,14 @@ fn laydown(
             program.display()
         )));
     }
-    let want_code = |file: &str| {
-        file != "program/cli/binary.ts"
-            && file != "program/install/payload.ts"
-            && (file.ends_with(".ts") || file == "program/tower/controller.sh")
-    };
+    let want_code = |file: &str| file.ends_with(".ts");
     for rel in ["mods/airport", "mods/airport-tickets"] {
         check_no_symlink_dir(&real_herdr_home, Path::new(rel))?;
     }
     for rel in ["bin", "prompts/templates"] {
         check_no_symlink_dir(&real_program, Path::new(rel))?;
     }
-    for folder in ["client", "core", "program"] {
+    for folder in ["client", "core"] {
         check_tree_dirs_no_symlinks(source, &real_program, folder, &want_code)?;
     }
     check_tree_dirs_no_symlinks(source, &real_program, "omp-session", &|_| true)?;
@@ -272,7 +268,7 @@ fn laydown(
             &mut written,
         )?;
     }
-    for folder in ["client", "core", "program"] {
+    for folder in ["client", "core"] {
         copy_tree(source, &program, folder, &want_code, &mut written)?;
     }
     copy_tree(source, &program, "omp-session", &|_| true, &mut written)?;
@@ -283,9 +279,13 @@ fn laydown(
         let to_dir = program.join(Path::new(template).parent().unwrap_or(Path::new("")));
         copy_file(&source.join(template), &to_dir, &mut written)?;
     }
-    let controller_sh = program.join("program/tower/controller.sh");
+    let controller_sh = program.join("omp-session/controller/controller.sh");
     fs::set_permissions(&controller_sh, fs::Permissions::from_mode(0o755))
         .map_err(|e| io_err_at("chmod", &controller_sh, e))?;
+
+    let cli_binary = program.join("bin").join("airport");
+    stage_executable(&tools.binary, &cli_binary)?;
+    written.push(cli_binary.clone());
 
     let server_binary = program.join("bin").join("airport-server");
     let server_version = program.join("server-version");
@@ -309,11 +309,7 @@ fn laydown(
         }
     }
 
-    let start = format!(
-        "{} {}",
-        quote_shell(&tools.bun.to_string_lossy()),
-        quote_shell(&program.join("program/cli/cli.ts").to_string_lossy())
-    );
+    let start = quote_shell(&cli_binary.to_string_lossy());
     let mut dirs: Vec<String> = Vec::new();
     let mut push_dir = |file: Option<PathBuf>| {
         if let Some(dir) = file.and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
@@ -322,8 +318,17 @@ fn laydown(
             dirs.push(dir);
         }
     };
-    push_dir(Some(tools.bun.clone()));
-    for name in ["hc", "herdr-app", "git", "omp", "gh", "yazi", "lazygit"] {
+    // Include bun's folder if present (omp installed with bun may start with `#!/usr/bin/env bun`), without requiring bun on PATH.
+    for name in [
+        "bun",
+        "hc",
+        "herdr-app",
+        "git",
+        "omp",
+        "gh",
+        "yazi",
+        "lazygit",
+    ] {
         push_dir((tools.which)(name));
     }
 

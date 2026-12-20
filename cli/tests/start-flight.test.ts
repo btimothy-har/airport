@@ -127,4 +127,17 @@ describeCli("airport start", target => {
 		const afterRemade = (await admin.agents.listFlights("sp1")).find(fl => fl.id === "kestrel-10")!;
 		expect(afterRemade.copy.path.startsWith(customWt)).toBe(true);
 	}, 45_000);
+
+	test("refuses start in a workspace with no tower yet", async () => {
+		const f = await createCliFixture({ server: true });
+		const sp = f.world.space("sp1", f.repo);
+		const t = sp.tabs[0].terminals[0];
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		const res = await f.run(target, ["start", "kestrel-10"], { env: { HC_TERMINAL_ID: t } });
+		expect(res.code).toBe(1);
+		expect(res.stderr).toBe("this workspace has no tower yet\n");
+		expect(f.world.did("tab.new")).toEqual([]);
+		expect(f.world.calls.filter(c => c[0] === "hc" && c[1] === "send")).toEqual([]);
+		expect(await admin.agents.listTowers()).toEqual([]);
+	}, 20_000);
 });

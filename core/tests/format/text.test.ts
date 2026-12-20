@@ -7,7 +7,7 @@ import { TICKET_FILE } from "../../store/tickets/schema.ts";
 import { type Label, LABEL_COLOURS, type ListedTicket, type LogEntry, type Note, type Tickets } from "../../store/tickets/types.ts";
 import type { Flight, Repo } from "../../store/store.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
-import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, listingText, planShowText, promptLine, scrub, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
+import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, listingText, planShowText, promptLine, scrub, since, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
 
 const repo: Repo = { key: "/r/.git", label: "r", main: "/r" };
 const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
@@ -781,5 +781,23 @@ describe("planShowText", () => {
 		);
 		expect(shown).toContain('  - P1 "bug": "a:1" [fixed]');
 		expect(shown).toContain('  - P2 "style": "a:2" [declined: "out of scope"]');
+	});
+});
+
+describe("since", () => {
+	const MINUTE = 60_000;
+	const DAY = 24 * 60 * MINUTE;
+	const NOW = new Date(2026, 10, 19, 17, 0).getTime();
+	const at = (age: number): string => since(NOW - age, NOW);
+
+	test("is just now under a minute, then the age and ago", () => {
+		expect(at(MINUTE - 1)).toBe("just now");
+		expect(at(MINUTE)).toBe("1m ago");
+		expect(at(30 * DAY)).toBe("30d ago");
+	});
+
+	test("is on a date beyond 30 days", () => {
+		const before = new Date(2026, 9, 3, 12).getTime();
+		expect(since(before, before + 30 * DAY + 1)).toBe("on Oct 3");
 	});
 });

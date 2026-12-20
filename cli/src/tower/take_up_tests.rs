@@ -9,9 +9,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -28,14 +28,14 @@ impl Drop for TempDir {
     }
 }
 
-struct FakeRunner<F>(F);
+pub(super) struct FakeRunner<F>(pub(super) F);
 impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for FakeRunner<F> {
     fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
         (self.0)(prog, args)
     }
 }
 
-fn ok(s: &str) -> CommandOutput {
+pub(super) fn ok(s: &str) -> CommandOutput {
     CommandOutput {
         code: 0,
         stdout: s.into(),
@@ -43,7 +43,7 @@ fn ok(s: &str) -> CommandOutput {
     }
 }
 
-fn mk_tower(id: &str, folder: &str, ctrl: Option<(&str, i64)>) -> Tower {
+pub(super) fn mk_tower(id: &str, folder: &str, ctrl: Option<(&str, i64)>) -> Tower {
     Tower {
         id: id.into(),
         place_key: folder.into(),

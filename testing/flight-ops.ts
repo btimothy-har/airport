@@ -9,7 +9,8 @@ import { DELIVERY_FILE, DELIVERY_MS, wakeFolder } from "../core/store/deliveries
 import { type Args } from "../program/flights/ops.ts";
 import { DELIVERY_POLL_MS } from "../program/flights/messages.ts";
 import { AirportError, type Flight, type WorkingCopy, load, paths, update } from "../core/store/store.ts";
-import { type Fixture, type Session, addFlight, asController, deliveriesOf, deliveryRows, fixture, git, giveTowers, register, runOp, sessionOf, staffed, ticketsOf, wakeFiles } from "./world.ts";
+import { type Fixture, type Session, addFlight, asController, deliveriesOf, deliveryRows, fixture, git, register, sessionOf, ticketsOf, wakeFiles } from "./world.ts";
+import { giveTowers, runOp, staffed } from "./program-ops.ts";
 
 export const LOST = "hc ls failed: scripted internal";
 export const ELSEWHERE = "/elsewhere/.git";

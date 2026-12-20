@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AirportClient, createClient } from "../../client/index.ts";
-import { type CliFixture, type CliTarget, cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
+import { createClient } from "../../client/index.ts";
+import { type CliFixture, type CliTarget, cleanupCliFixtures, createCliFixture, describeCli, startAckStream } from "../../testing/cli-spec.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -41,24 +41,6 @@ async function setupTowerWithFlights(f: CliFixture) {
 	const clientA = createClient({ baseUrl: f.server!.url, tokenFile: pilotA.token_file });
 	const clientB = createClient({ baseUrl: f.server!.url, tokenFile: pilotB.token_file });
 	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
-}
-
-function startAckStream(client: AirportClient, terminalKey: string, mode: "idle_started" | "failed" = "idle_started") {
-	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
-	const stream = client.events({
-		towerId: "sp1",
-		scope: ["delivery_created"],
-		onEvent: async () => {
-			const list = await client.deliveries.list(terminalKey);
-			for (const d of list) {
-				if (d.state !== "pending") continue;
-				const claimed = await client.deliveries.claim(d.id);
-				acked.push({ kind: claimed.kind, sender: claimed.sender, payload: claimed.payload });
-				await client.deliveries.ack(d.id, mode);
-			}
-		},
-	});
-	return { acked, ready: stream.ready, stop: () => stream.close() };
 }
 
 describeCli("airport send", target => {
@@ -278,4 +260,17 @@ describeCli("airport send", target => {
 			"flight owl-1 did not take the message within 5 s: it was withdrawn and will not arrive; try again shortly, or bring it to the user\n",
 		);
 	}, 30_000);
+
+	test("refuses send in a workspace with no tower yet", async () => {
+		const f = await createCliFixture({ server: true });
+		const sp = f.world.space("sp1", f.repo);
+		const t = sp.tabs[0].terminals[0];
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		const res = await f.run(target, ["send", "kestrel-10", "hi"], { env: { AIRPORT_ROLE: "controller", HC_TERMINAL_ID: t } });
+		expect(res.code).toBe(1);
+		expect(res.stderr).toBe("this workspace has no tower yet\n");
+		expect(f.world.did("tab.new")).toEqual([]);
+		expect(f.world.calls.filter(c => c[0] === "hc" && c[1] === "send")).toEqual([]);
+		expect(await admin.agents.listTowers()).toEqual([]);
+	}, 20_000);
 });

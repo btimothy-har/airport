@@ -14,9 +14,8 @@ use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::release_all_tickets;
 use crate::ops::{TowerContext, flight_of};
-use crate::plan_format::trim_js;
 use crate::run::CommandRunner;
-use crate::text::{CONTROLLER_SENDER, check_text, unfit_sender};
+use crate::text::{CONTROLLER_SENDER, check_text, trim_js, unfit_sender};
 use crate::ticket_format::{flight_of_session, parse_ticket_id, terminal_of_session};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
@@ -534,3 +533,7 @@ pub fn run_assign(
 #[cfg(test)]
 #[path = "messages_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "assign_safety_tests.rs"]
+mod assign_safety_tests;

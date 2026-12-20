@@ -35,6 +35,41 @@ pub(crate) fn spawn_http(
     spawn_http_with_body(count, move |m, p, _| handler(m, p))
 }
 
+fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
+    s.set_nonblocking(false).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let (mut first, mut len) = (String::new(), 0usize);
+    r.read_line(&mut first).expect("read HTTP request line");
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).expect("read HTTP header") == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            len = v.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut req_body = vec![0u8; len];
+    if len > 0 {
+        r.read_exact(&mut req_body).expect("read HTTP body");
+    }
+    let mut it = first.split_whitespace();
+    (
+        it.next().unwrap_or("").to_string(),
+        it.next().unwrap_or("").to_string(),
+        req_body,
+    )
+}
+
+fn write_http_response(s: &mut std::net::TcpStream, status: u16, body: &str) {
+    let resp = format!(
+        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = s.write_all(resp.as_bytes());
+}
+
 pub(crate) fn spawn_http_with_body(
     count: usize,
     handler: impl Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
@@ -60,35 +95,10 @@ pub(crate) fn spawn_http_with_body(
                     Err(e) => panic!("accept failed: {e}"),
                 }
             };
-            s.set_nonblocking(false).unwrap();
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            let (mut first, mut len) = (String::new(), 0usize);
-            r.read_line(&mut first).unwrap();
-            loop {
-                let mut line = String::new();
-                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
-                }
-                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0);
-                }
-            }
-            let mut req_body = vec![0u8; len];
-            if len > 0 {
-                let _ = r.read_exact(&mut req_body);
-            }
-            let mut it = first.split_whitespace();
-            let (m, p) = (
-                it.next().unwrap_or("").to_string(),
-                it.next().unwrap_or("").to_string(),
-            );
+            let (m, p, req_body) = read_http_request(&mut s);
             let (status, body) = handler(&m, &p, &req_body);
             seen.push((m, p));
-            let resp = format!(
-                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = s.write_all(resp.as_bytes());
+            write_http_response(&mut s, status, &body);
         }
         seen
     });
@@ -125,5 +135,70 @@ impl crate::run::CommandRunner for ScriptedRunner {
             return crate::run::SystemRunner.run(prog, args, opts);
         }
         (self.1)(prog, args)
+    }
+}
+
+/// Recording loopback HTTP server that accepts requests until `finish()` is called
+/// (with a 5 s safety deadline), then drains any late or queued connections for a 200 ms
+/// quiet window before closing. Records `(method, path, body)` and replies with scripted
+/// `(status, body)` responses in order (defaulting to `200 {}`). Proves a guard sent no
+/// forbidden request even when a regressed path ignores HTTP errors or fires asynchronously.
+pub(crate) struct RecordingHttp {
+    pub(crate) url: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    bg: std::thread::JoinHandle<Vec<(String, String, String)>>,
+}
+
+impl RecordingHttp {
+    pub(crate) fn start() -> Self {
+        Self::with_responses(Vec::new())
+    }
+
+    pub(crate) fn with_responses(responses: Vec<(u16, String)>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_c = std::sync::Arc::clone(&stop);
+        let bg = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut queue = std::collections::VecDeque::from(responses);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let quiet_window = Duration::from_millis(200);
+            let mut quiet_since: Option<Instant> = None;
+            loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "RecordingHttp timed out waiting for finish()"
+                );
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        quiet_since = None;
+                        let (m, p, req_body) = read_http_request(&mut s);
+                        seen.push((m, p, String::from_utf8_lossy(&req_body).into_owned()));
+                        let (status, body) =
+                            queue.pop_front().unwrap_or_else(|| (200, "{}".to_string()));
+                        write_http_response(&mut s, status, &body);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        if stop_c.load(Ordering::SeqCst) {
+                            let start = *quiet_since.get_or_insert_with(Instant::now);
+                            if start.elapsed() >= quiet_window {
+                                break;
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("RecordingHttp accept failed: {e}"),
+                }
+            }
+            seen
+        });
+        Self { url, stop, bg }
+    }
+
+    pub(crate) fn finish(self) -> Vec<(String, String, String)> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.bg.join().unwrap()
     }
 }

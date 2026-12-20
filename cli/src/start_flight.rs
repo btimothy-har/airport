@@ -144,14 +144,7 @@ pub fn start(
         };
         let mut next_flight = flight.clone();
         if let Some(c) = &made_copy {
-            next_flight.copy = WorkingCopyRecord {
-                kind: c.kind,
-                path: c.path.to_string_lossy().into_owned(),
-                branch: c.branch.clone(),
-                base: c.base.clone(),
-                subfolder: c.subfolder.clone(),
-                custom: None,
-            };
+            next_flight.copy = WorkingCopyRecord::from(c);
         }
         let wt_path = worktree
             .as_deref()

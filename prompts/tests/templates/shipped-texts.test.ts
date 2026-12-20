@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { controllerRole, envelope } from "../../../core/format/text.ts";
 import { gitSandbox, IN_REPO, NO_REPO } from "../../../testing/world.ts";
 import { builtTemplates, controllerTemplate } from "../../../testing/templates.ts";
-const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "tower");
+const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "templates");
 
 gitSandbox();
 

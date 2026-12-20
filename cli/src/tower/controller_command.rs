@@ -108,7 +108,7 @@ pub fn controller_argv(
     argv.push(format!("AIRPORT_SPACE={space}"));
     argv.push(
         install
-            .join("program/tower/controller.sh")
+            .join("omp-session/controller/controller.sh")
             .display()
             .to_string(),
     );
