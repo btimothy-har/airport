@@ -79,6 +79,7 @@ async function seedPreKindDatabase(preKindVersion: number, seedExtra?: (db: Data
 	const db = new Database(path.join(home, "airport.db"));
 	try {
 		db.exec("PRAGMA foreign_keys = OFF;");
+		db.exec("ALTER TABLE towers DROP COLUMN created_log_cursor;");
 		db.exec("DROP TABLE sessions;");
 		db.exec("CREATE TABLE sessions (tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE, key TEXT NOT NULL, terminal TEXT NOT NULL, worktree TEXT, omp_session_id TEXT, PRIMARY KEY (tower_id, key));");
 		db.exec("CREATE UNIQUE INDEX idx_sessions_omp_session_id ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL;");
