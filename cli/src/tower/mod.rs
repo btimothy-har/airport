@@ -28,6 +28,8 @@ mod open_tests;
 #[cfg(test)]
 mod take_up_tests;
 #[cfg(test)]
+mod tower_misc_tests;
+#[cfg(test)]
 mod tower_tab_rollback_tests;
 #[cfg(test)]
 mod tower_tab_tests;
