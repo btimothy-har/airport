@@ -95,17 +95,22 @@ pub(crate) fn spawn_http_with_body(
     (url, bg)
 }
 
-/// Recording loopback HTTP server that accepts any request until `finish()` is called
-/// (with a 5 s safety deadline), returning `200 {}` so a regressed guard that ignores errors
-/// is still observed by `assert!(rec.finish().is_empty())`.
+/// Recording loopback HTTP server that accepts requests until `finish()` is called
+/// (with a 5 s safety deadline), recording `(method, path, body)` and replying with scripted
+/// `(status, body)` responses in order (defaulting to `200 {}`). Useful for proving zero-request
+/// guards even when a regressed path ignores HTTP errors.
 pub(crate) struct RecordingHttp {
     pub(crate) url: String,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    bg: std::thread::JoinHandle<Vec<(String, String)>>,
+    bg: std::thread::JoinHandle<Vec<(String, String, String)>>,
 }
 
 impl RecordingHttp {
     pub(crate) fn start() -> Self {
+        Self::with_responses(Vec::new())
+    }
+
+    pub(crate) fn with_responses(responses: Vec<(u16, String)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -113,22 +118,44 @@ impl RecordingHttp {
         let stop_c = std::sync::Arc::clone(&stop);
         let bg = std::thread::spawn(move || {
             let mut seen = Vec::new();
+            let mut queue = std::collections::VecDeque::from(responses);
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !stop_c.load(Ordering::SeqCst) && Instant::now() < deadline {
+            while !stop_c.load(Ordering::SeqCst) {
+                assert!(
+                    Instant::now() < deadline,
+                    "RecordingHttp timed out waiting for finish()"
+                );
                 match listener.accept() {
                     Ok((mut s, _)) => {
                         s.set_nonblocking(false).unwrap();
                         let mut r = BufReader::new(s.try_clone().unwrap());
-                        let mut first = String::new();
+                        let (mut first, mut len) = (String::new(), 0usize);
                         let _ = r.read_line(&mut first);
+                        loop {
+                            let mut line = String::new();
+                            if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                                break;
+                            }
+                            if let Some(v) =
+                                line.to_ascii_lowercase().strip_prefix("content-length:")
+                            {
+                                len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        let mut req_body = vec![0u8; len];
+                        if len > 0 {
+                            let _ = r.read_exact(&mut req_body);
+                        }
                         let mut it = first.split_whitespace();
                         seen.push((
                             it.next().unwrap_or("").to_string(),
                             it.next().unwrap_or("").to_string(),
+                            String::from_utf8_lossy(&req_body).into_owned(),
                         ));
                         let _ = s.write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}",
                         );
+                        let _ = s.write_all(resp.as_bytes());
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(5));
@@ -141,7 +168,7 @@ impl RecordingHttp {
         Self { url, stop, bg }
     }
 
-    pub(crate) fn finish(self) -> Vec<(String, String)> {
+    pub(crate) fn finish(self) -> Vec<(String, String, String)> {
         self.stop.store(true, Ordering::SeqCst);
         self.bg.join().unwrap()
     }

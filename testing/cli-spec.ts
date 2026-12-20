@@ -2,6 +2,7 @@ import { describe, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AirportClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../core/host/server-env.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
 import { World } from "./world.ts";
@@ -206,4 +207,22 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 			return { code, stdout, stderr };
 		},
 	};
+}
+
+export function startAckStream(client: AirportClient, terminalKey: string, towerId = "sp1") {
+	const acked: Array<{ kind: string; payload: unknown }> = [];
+	const stream = client.events({
+		towerId,
+		scope: ["delivery_created"],
+		onEvent: async () => {
+			const list = await client.deliveries.list(terminalKey);
+			for (const d of list) {
+				if (d.state !== "pending") continue;
+				const claimed = await client.deliveries.claim(d.id);
+				acked.push({ kind: claimed.kind, payload: claimed.payload });
+				await client.deliveries.ack(d.id, "idle_started");
+			}
+		},
+	});
+	return { acked, ready: stream.ready, stop: () => stream.close() };
 }

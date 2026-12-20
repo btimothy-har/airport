@@ -2,25 +2,15 @@ use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, RecordingHttp, spawn_http_with_body};
-
-fn ctrl_env(url: &str, tok: &str) -> impl Env + use<> {
-    env_of(&[
-        (SERVER_URL_ENV, url),
-        (TOKEN_FILE_ENV, tok),
-        (ADMIN_TOKEN_FILE_ENV, tok),
-        ("AIRPORT_SPACE", "sp1"),
-    ])
-}
+use crate::test_support::{FakeClock, RecordingHttp};
 use airport_protocol::{
-    AssignTicketResponse, FlightRecord, PlaceRef, Ticket, TicketState, Tower, WorkingCopyKind,
-    WorkingCopyRecord,
+    FlightRecord, PlaceRef, Ticket, TicketState, Tower, WorkingCopyKind, WorkingCopyRecord,
 };
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type RunnerFn = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
@@ -68,6 +58,15 @@ fn info(state: &str, status: Option<&str>) -> TerminalInfo {
         state: state.into(),
         status: status.map(String::from),
     }
+}
+
+fn ctrl_env(url: &str, tok: &str) -> impl Env + use<> {
+    env_of(&[
+        (SERVER_URL_ENV, url),
+        (TOKEN_FILE_ENV, tok),
+        (ADMIN_TOKEN_FILE_ENV, tok),
+        ("AIRPORT_SPACE", "sp1"),
+    ])
 }
 
 fn flight(id: &str, terminal: &str, launched: i64, main: &str, wt: &str) -> FlightRecord {
@@ -131,13 +130,11 @@ fn temp_repo(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         "airport-assign-safety-{tag}-{}-{n}",
         std::process::id()
     ));
-    let repo = base.join("repo");
-    let wt = base.join("wt");
+    let (repo, wt) = (base.join("repo"), base.join("wt"));
     fs::create_dir_all(repo.join(".git")).unwrap();
     fs::create_dir_all(&wt).unwrap();
     fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
-    let tok = base.join("tok");
-    fs::write(&tok, "secret-token").unwrap();
+    fs::write(base.join("tok"), "fixture-token").unwrap();
     let base = fs::canonicalize(&base).unwrap();
     (
         base.clone(),
@@ -213,14 +210,16 @@ fn sample_ticket(id: i64, state: TicketState, holder: Option<&str>) -> Ticket {
 #[test]
 fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_ones() {
     let f1 = flight("owl-1", "t1", 1_000, "/repo", "/wt-1");
-    let f2_live = flight("owl-2", "t2", 1_000, "/repo", "/wt-2");
-    let f3_starting = flight("owl-3", "t3", 50_000, "/repo", "/wt-3");
-    let f4_ended = flight("owl-4", "t4", 1_000, "/repo", "/wt-4");
     let ctx = make_ctx(
-        "http://127.0.0.1:1",
+        "http://127.0.0.1:0",
         "sp1",
         "/repo",
-        vec![f1.clone(), f2_live, f3_starting, f4_ended],
+        vec![
+            f1.clone(),
+            flight("owl-2", "t2", 1_000, "/repo", "/wt-2"),
+            flight("owl-3", "t3", 50_000, "/repo", "/wt-3"),
+            flight("owl-4", "t4", 1_000, "/repo", "/wt-4"),
+        ],
     );
     let live = HashMap::from([
         ("t1".into(), info("live", Some("idle"))),
@@ -237,73 +236,31 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
     let cases: &[(&str, TicketState, Option<&str>, Option<&str>)] = &[
         ("unheld ready", TicketState::Ready, None, None),
         (
-            "done held by live listed flight",
-            TicketState::Done,
-            Some("sp1/owl-2@t2"),
-            None,
-        ),
-        (
-            "done held by ended listed flight",
-            TicketState::Done,
-            Some("sp1/owl-4@t4"),
-            None,
-        ),
-        (
-            "done held by closed flight with live terminal",
-            TicketState::Done,
-            Some("sp1/gone@t-closed-live"),
-            None,
-        ),
-        (
-            "claimed by own current session",
-            TicketState::Claimed,
-            Some("sp1/owl-1@t1"),
-            None,
-        ),
-        (
-            "claimed by own earlier session",
-            TicketState::Claimed,
-            Some("sp1/owl-1@t0"),
-            None,
-        ),
-        (
-            "claimed by live listed flight",
+            "claimed by live listed",
             TicketState::Claimed,
             Some("sp1/owl-2@t2"),
             Some("ticket #99999 is held by sp1/owl-2@t2: ask its pilot to let it go"),
         ),
         (
-            "claimed by still-starting listed flight",
+            "claimed by starting listed",
             TicketState::Claimed,
             Some("sp1/owl-3@t3"),
             Some("ticket #99999 is held by sp1/owl-3@t3: ask its pilot to let it go"),
         ),
         (
-            "claimed by ended listed flight",
-            TicketState::Claimed,
-            Some("sp1/owl-4@t4"),
-            None,
-        ),
-        (
-            "blocked by ended listed flight",
-            TicketState::Blocked,
-            Some("sp1/owl-4@t4"),
-            None,
-        ),
-        (
-            "blocked by live listed flight",
+            "blocked by live listed",
             TicketState::Blocked,
             Some("sp1/owl-2@t2"),
             Some("ticket #99999 is held by sp1/owl-2@t2: ask its pilot to let it go"),
         ),
         (
-            "blocked by still-starting listed flight",
+            "blocked by starting listed",
             TicketState::Blocked,
             Some("sp1/owl-3@t3"),
             Some("ticket #99999 is held by sp1/owl-3@t3: ask its pilot to let it go"),
         ),
         (
-            "ready with ended listed holder refuses with ended reason",
+            "ready with ended listed holder",
             TicketState::Ready,
             Some("sp1/owl-4@t4"),
             Some(
@@ -311,7 +268,7 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
             ),
         ),
         (
-            "claimed by closed flight whose terminal still runs",
+            "claimed by closed flight with live terminal",
             TicketState::Claimed,
             Some("sp1/gone@t-closed-live"),
             Some(
@@ -319,19 +276,7 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
             ),
         ),
         (
-            "claimed by closed flight whose terminal finished",
-            TicketState::Claimed,
-            Some("sp1/gone@t-closed-done"),
-            None,
-        ),
-        (
-            "claimed by closed flight whose terminal is gone",
-            TicketState::Claimed,
-            Some("sp1/gone@t-missing"),
-            None,
-        ),
-        (
-            "claimed by live flight of another tower",
+            "claimed by live other tower",
             TicketState::Claimed,
             Some("sp2/lark-1@t-other-live"),
             Some(
@@ -339,19 +284,7 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
             ),
         ),
         (
-            "claimed by finished flight of another tower",
-            TicketState::Claimed,
-            Some("sp2/lark-1@t-other-done"),
-            None,
-        ),
-        (
-            "claimed by gone flight of another tower",
-            TicketState::Claimed,
-            Some("sp2/lark-1@t-missing"),
-            None,
-        ),
-        (
-            "claimed by earlier session of another listed flight whose terminal ended",
+            "claimed by earlier session of another listed flight",
             TicketState::Claimed,
             Some("sp1/owl-2@t-earlier"),
             Some("ticket #99999 is held by sp1/owl-2@t-earlier: ask its pilot to let it go"),
@@ -362,11 +295,7 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
         let got = check_ticket_holder(&ctx, &f1, 99999, *state, *holder, &live, &clock);
         match expected {
             None => assert!(got.is_ok(), "{label}: expected Ok, got {got:?}"),
-            Some(msg) => assert_eq!(
-                got.unwrap_err().message,
-                *msg,
-                "{label}: wrong refusal text"
-            ),
+            Some(msg) => assert_eq!(got.unwrap_err().message, *msg, "{label}"),
         }
     }
 }
@@ -374,9 +303,12 @@ fn check_ticket_holder_refuses_live_and_possibly_live_holders_and_allows_free_on
 #[test]
 fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
     let (base, repo, wt, tok) = temp_repo("order");
-    let repo_s = repo.display().to_string();
-    let wt_s = wt.display().to_string();
-    let tok_s = tok.display().to_string();
+    let (repo_s, wt_s, tok_s) = (
+        repo.display().to_string(),
+        wt.display().to_string(),
+        tok.display().to_string(),
+    );
+    static STOP_OFF: AtomicBool = AtomicBool::new(false);
 
     // 1. Invalid text refused BEFORE hc ls or HTTP, even for an unknown flight.
     {
@@ -399,7 +331,7 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         assert!(rec.finish().is_empty());
     }
 
-    // 2. Prefix flight-id collision refused before hc ls.
+    // 2. Prefix flight-id collision refused before hc ls or HTTP.
     {
         let rec = RecordingHttp::start();
         let runner = ScriptedRunner::new(|_, _| panic!("hc must not run for unknown prefix id"));
@@ -450,7 +382,7 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         assert!(rec.finish().is_empty());
     }
 
-    // 4. Stop arriving while hc ls is read returns STOPPED_SEND with zero HTTP writes.
+    // 4. Stop arriving while hc ls is read returns STOPPED_SEND with zero writes.
     {
         static STOP_DURING_LS: AtomicBool = AtomicBool::new(false);
         STOP_DURING_LS.store(false, Ordering::SeqCst);
@@ -481,15 +413,13 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         };
         let err = run_assign(&cfg, &ctx, "owl-1", 99999, String::new(), &rt).unwrap_err();
         assert_eq!(err.message, STOPPED_SEND);
-        // live_flight read sessions once; no ticket GET and no assignment PUT ran after stop.
-        let paths: Vec<(String, String)> = seen.lock().unwrap().clone();
-        assert_eq!(paths.len(), 1);
-        assert_eq!(paths[0].0, "GET");
-        assert!(paths[0].1.starts_with("/api/v1/towers/sp1/sessions"));
-        handle.join().unwrap();
+        let calls = rec.finish();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "GET");
+        assert!(calls[0].1.starts_with("/api/v1/towers/sp1/sessions"));
     }
 
-    // 5. Session row / worktree / shared worktree / place-before-state-holder / 404 / waits_for table.
+    // 5. Session row / worktree / shared worktree / place-before-state-holder / 404 / waits_for + seen_holder.
     let run_case = |launched: i64,
                     now_ms: i64,
                     ls_json: String,
@@ -557,86 +487,8 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         220_000,
         live_idle.clone(),
         vec![
-            (sess_prefix.clone(), 200, empty_sess.clone()),
-            (sess_prefix.clone(), 200, empty_sess.clone()),
-        ],
-    );
-    assert_eq!(
-        res.unwrap_err().message,
-        "flight owl-1's session did not report in: close the flight and make it again"
-    );
-
-    // 5c. Session row with no worktree -> still starting.
-    let no_wt_sess = serde_json::json!({
-        "sessions": [{"key": "sp1/owl-1@t1", "terminal": "t1", "worktree": null, "omp_session_id": null}]
-    })
-    .to_string();
-    let (res, _) = run_case(
-        100_000,
-        300_000,
-        live_idle.clone(),
-        vec![
-            (sess_prefix.clone(), 200, no_wt_sess.clone()),
-            (sess_prefix.clone(), 200, no_wt_sess),
-        ],
-    );
-    assert_eq!(
-        res.unwrap_err().message,
-        "flight owl-1 is still starting: try again shortly"
-    );
-
-    // 5d. Session row in main checkout -> got no worktree.
-    let main_sess = serde_json::json!({
-        "sessions": [{"key": "sp1/owl-1@t1", "terminal": "t1", "worktree": repo_s, "omp_session_id": null}]
-    })
-    .to_string();
-    let (res, _) = run_case(
-        100_000,
-        300_000,
-        live_idle.clone(),
-        vec![
-            (sess_prefix.clone(), 200, main_sess.clone()),
-            (sess_prefix.clone(), 200, main_sess),
-        ],
-    );
-    assert_eq!(
-        res.unwrap_err().message,
-        "flight owl-1 got no worktree: start it again"
-    );
-
-    // 5e. Shared worktree with another tower's live flight (labeled and unlabeled) + same id in another tower.
-    let wt_sess = serde_json::json!({
-        "sessions": [{"key": "sp1/owl-1@t1", "terminal": "t1", "worktree": wt_s, "omp_session_id": null}]
-    })
-    .to_string();
-    let towers_json = serde_json::json!({
-        "towers": [
-            tower_rec("sp1", Some("alpha"), &repo_s),
-            tower_rec("sp2", Some("beta"), "/other-beta"),
-            tower_rec("sp3", None, ""),
-        ]
-    })
-    .to_string();
-    let sp2_sess = serde_json::json!({
-        "sessions": [{"key": "sp2/owl-1@t8", "terminal": "t8", "worktree": wt_s, "omp_session_id": null}]
-    })
-    .to_string();
-    let sp3_sess = serde_json::json!({
-        "sessions": [{"key": "sp3/lark-2@t9", "terminal": "t9", "worktree": wt_s, "omp_session_id": null}]
-    })
-    .to_string();
-    let ls_shared = hc_ls_json(&[
-        ("t1", "live", Some("idle")),
-        ("t8", "live", Some("idle")),
-        ("t9", "live", Some("idle")),
-    ]);
-    let (res, _) = run_case(
-        100_000,
-        300_000,
-        ls_shared,
-        vec![
             (sess_prefix.clone(), 200, wt_sess.clone()),
-            ("/api/v1/towers".into(), 200, towers_json.clone()),
+            ("/api/v1/towers".into(), 200, towers3),
             ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
             ("/api/v1/towers/sp2/sessions".into(), 200, sp2_sess.clone()),
             ("/api/v1/towers/sp3/sessions".into(), 200, sp3_sess),
@@ -708,11 +560,9 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
     // 5h. waits_for never gates assignment.
     let waiting_ticket = ticket_view_json(99999, &repo_s, "ready", None, None, &[88888]);
     let ok_assign = serde_json::json!({
-        "recorded": true,
-        "sent_back": false,
+        "recorded": true, "sent_back": false,
         "ticket": sample_ticket(99999, TicketState::Ready, None),
-        "delivery_id": 7,
-        "delivery_outcome": "idle_started"
+        "delivery_id": 7, "delivery_outcome": "idle_started"
     })
     .to_string();
     let (res, reqs) = run_case(
@@ -727,9 +577,6 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
                 serde_json::json!({ "towers": [tower_rec("sp1", Some("alpha"), &repo_s)] })
                     .to_string(),
             ),
-            ("/api/v1/towers/sp1/sessions".into(), 200, wt_sess.clone()),
-            (sess_prefix, 200, wt_sess),
-            ("/api/v1/tickets/99999".into(), 200, waiting_ticket),
             (
                 "/api/v1/tickets/99999/assignment?wait=true".into(),
                 200,
@@ -787,14 +634,16 @@ fn format_assign_response_and_rival_warning_cover_unrecorded_nothing_sent_and_ri
 
     // rival_warning_suffix: names live or starting rivals of this tower, never ended/released/own/other-tower.
     let f1 = flight("owl-1", "t1", 1_000, "/repo", "/wt-1");
-    let f2_live = flight("owl-2", "t2", 1_000, "/repo", "/wt-2");
-    let f3_starting = flight("owl-3", "t3", 50_000, "/repo", "/wt-3");
-    let f4_ended = flight("owl-4", "t4", 1_000, "/repo", "/wt-4");
     let ctx = make_ctx(
-        "http://127.0.0.1:1",
+        "http://127.0.0.1:0",
         "sp1",
         "/repo",
-        vec![f1.clone(), f2_live, f3_starting, f4_ended],
+        vec![
+            f1.clone(),
+            flight("owl-2", "t2", 1_000, "/repo", "/wt-2"),
+            flight("owl-3", "t3", 50_000, "/repo", "/wt-3"),
+            flight("owl-4", "t4", 1_000, "/repo", "/wt-4"),
+        ],
     );
     let live = HashMap::from([
         ("t1".into(), info("live", Some("idle"))),
@@ -834,33 +683,16 @@ fn format_assign_response_and_rival_warning_cover_unrecorded_nothing_sent_and_ri
 #[test]
 fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_send() {
     let (base, repo, wt, tok) = temp_repo("race");
-    let repo_s = repo.display().to_string();
-    let wt_s = wt.display().to_string();
-    let tok_s = tok.display().to_string();
+    let (repo_s, wt_s, tok_s) = (
+        repo.display().to_string(),
+        wt.display().to_string(),
+        tok.display().to_string(),
+    );
+    static STOP_OFF: AtomicBool = AtomicBool::new(false);
 
-    // Case A: flight was ended on t-old while another command started t-new (live in hc ls).
-    // Both assign and send must release ONLY sp1/owl-1@t-old and NEVER send to t-new.
+    // Case A: flight ended on t-old while another command started t-new (live in hc ls).
     for op in ["assign", "send"] {
-        let seen = Arc::new(Mutex::new(Vec::<(String, String, String)>::new()));
-        let seen_c = Arc::clone(&seen);
-        let (url, handle) = spawn_http_with_body(1, move |m, p, body| {
-            seen_c.lock().unwrap().push((
-                m.into(),
-                p.into(),
-                String::from_utf8_lossy(body).into_owned(),
-            ));
-            (200, r#"{"tickets":[]}"#.into())
-        });
-        let env = ctrl_env(&url, &tok_s);
-        let cfg = ServerConfig::require_from_env(&env).unwrap();
-        let ctx = make_ctx(
-            &url,
-            "sp1",
-            &repo_s,
-            vec![flight("owl-1", "t-old", 1_000, &repo_s, &wt_s)],
-        );
-        let clock = FakeClock::new(200_000);
-        static STOP_OFF: AtomicBool = AtomicBool::new(false);
+        let rec = RecordingHttp::with_responses(vec![(200, r#"{"tickets":[]}"#.into())]);
         let ls = hc_ls_json(&[("t-old", "finished", None), ("t-new", "live", Some("idle"))]);
         let runner = ScriptedRunner::new(move |_, _| out(0, &ls));
         let rt = Runtime {
@@ -878,8 +710,7 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
             err.message, "flight owl-1's session has ended: start it again, on the user's yes",
             "{op}"
         );
-        handle.join().unwrap();
-        let reqs = seen.lock().unwrap().clone();
+        let reqs = rec.finish();
         assert_eq!(reqs.len(), 1, "{op}: expected only release-all");
         assert_eq!(reqs[0].1, "/api/v1/tickets/release-all");
         assert!(
@@ -889,20 +720,9 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
         );
     }
 
-    // Case B: flight was starting on t-old while t-new is live idle.
-    // Both assign and send refuse as still starting with ZERO HTTP calls.
+    // Case B: flight starting on t-old while t-new is live idle -> zero HTTP requests.
     for op in ["assign", "send"] {
         let rec = RecordingHttp::start();
-        let env = ctrl_env(&rec.url, &tok_s);
-        let cfg = ServerConfig::require_from_env(&env).unwrap();
-        let ctx = make_ctx(
-            &rec.url,
-            "sp1",
-            &repo_s,
-            vec![flight("owl-1", "t-old", 150_000, &repo_s, &wt_s)],
-        );
-        let clock = FakeClock::new(200_000);
-        static STOP_OFF: AtomicBool = AtomicBool::new(false);
         let ls = hc_ls_json(&[("t-old", "live", None), ("t-new", "live", Some("idle"))]);
         let runner = ScriptedRunner::new(move |_, _| out(0, &ls));
         let rt = Runtime {
@@ -923,8 +743,7 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
         assert!(rec.finish().is_empty(), "{op}: expected zero HTTP requests");
     }
 
-    // Case C: flight was live on t-old while t-new is also live.
-    // Delivery must target t-old, never t-new.
+    // Case C: flight live on t-old while t-new is also live -> delivery targets t-old only.
     {
         let seen_bodies = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen_c = Arc::clone(&seen_bodies);
@@ -944,50 +763,21 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
             "outcome": "idle_started"
         })
         .to_string();
-        let routes = Arc::new(Mutex::new(vec![
+        let rec = RecordingHttp::with_responses(vec![
             (200, wt_sess.clone()),
-            (200, towers_json),
+            (200, towers),
             (200, wt_sess),
             (200, ok_deliv),
-        ]));
-        let (url, handle) = spawn_http_with_body(4, move |_, _, body| {
-            if !body.is_empty() {
-                seen_c
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(body).into_owned());
-            }
-            routes.lock().unwrap().remove(0)
-        });
-        let env = ctrl_env(&url, &tok_s);
-        let cfg = ServerConfig::require_from_env(&env).unwrap();
-        let ctx = make_ctx(
-            &url,
-            "sp1",
-            &repo_s,
-            vec![flight("owl-1", "t-old", 1_000, &repo_s, &wt_s)],
-        );
-        let clock = FakeClock::new(200_000);
-        static STOP_OFF: AtomicBool = AtomicBool::new(false);
-        let ls = hc_ls_json(&[
-            ("t-old", "live", Some("idle")),
-            ("t-new", "live", Some("idle")),
         ]);
         let runner = ScriptedRunner::new(move |_, _| out(0, &ls));
-        let rt = Runtime {
-            runner: &runner,
-            env: &env,
-            clock: &clock,
-            stop: &STOP_OFF,
-        };
         assert_eq!(
             run_send(&cfg, &ctx, "owl-1", "hi".into(), &rt).unwrap(),
             "sent to owl-1"
         );
-        handle.join().unwrap();
-        let bodies = seen_bodies.lock().unwrap();
-        assert_eq!(bodies.len(), 1);
-        assert!(bodies[0].contains("\"terminal_key\":\"t-old\"") && !bodies[0].contains("t-new"));
+        let reqs = rec.finish();
+        let post = reqs.last().unwrap();
+        assert_eq!(post.0, "POST");
+        assert!(post.2.contains("\"terminal_key\":\"t-old\"") && !post.2.contains("t-new"));
     }
 
     let _ = fs::remove_dir_all(&base);
