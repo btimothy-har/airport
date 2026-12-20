@@ -148,6 +148,7 @@ fn take_up_and_earlier_tower_never_take_listed_workspace_and_enforce_created_ms(
                 })
                 .collect(),
         }],
+        active: false,
     };
     assert_eq!(
         earlier_tower_of(&runner, &sp, &known, &listed).as_deref(),

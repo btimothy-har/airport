@@ -66,6 +66,7 @@ fn app_space(folder: &Path, terminals: &[&str]) -> AppSpace {
             name: "1".into(),
             terminals: terms,
         }],
+        active: false,
     }
 }
 

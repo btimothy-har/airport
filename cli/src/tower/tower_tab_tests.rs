@@ -404,6 +404,7 @@ fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)>) -> AppSp
         folder: folder.into(),
         machine: None,
         tabs,
+        active: false,
     }
 }
 

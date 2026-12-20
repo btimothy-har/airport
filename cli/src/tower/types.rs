@@ -23,4 +23,6 @@ pub struct AppSpace {
     pub machine: Option<String>,
     #[serde(default)]
     pub tabs: Vec<AppTab>,
+    #[serde(default)]
+    pub active: bool,
 }
