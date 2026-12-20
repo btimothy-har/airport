@@ -239,7 +239,6 @@ fn appends_closing_errors_only_when_non_empty() {
         append_closing_errors("base".into(), &["closing earlier flights: oops".into()]),
         "base\nclosing earlier flights: oops"
     );
-    assert!(close_earlier_flights_seam().is_empty());
 }
 
 #[test]

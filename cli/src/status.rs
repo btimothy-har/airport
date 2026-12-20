@@ -337,12 +337,6 @@ pub fn append_closing_errors(base: String, errors: &[String]) -> String {
     }
 }
 
-/// Named seam for lazy clean-up of earlier towers' flights (`program/tower/earlier-flights.ts`),
-/// which belongs to a later piece. Returns any error lines to append to `status` output.
-pub fn close_earlier_flights_seam() -> Vec<String> {
-    Vec::new()
-}
-
 pub fn refuse_if_folder_held(
     runner: &dyn CommandRunner,
     cfg: &ServerConfig,
@@ -661,7 +655,7 @@ pub fn run_status(
                 release_all_tickets(&cfg, env, &space, &holder, SESSION_ENDED)?;
             }
         }
-        closing_errors = close_earlier_flights_seam();
+        closing_errors = crate::tower::earlier_flights::close_earlier_flights(env, runner, clock);
     }
 
     let mut payload = StatusJson {

@@ -47,9 +47,9 @@ pub fn require_install_dir(install_dir: Option<&Path>) -> Result<&Path, AirportE
     })
 }
 
-/// Named seam for layout sync (`program/install/install.ts`), which belongs to the install layout piece.
-pub fn sync_layout_seam(_herdr_home: &Path) -> Result<(), AirportError> {
-    Ok(())
+/// Syncs `<herdr_home>/layouts/airport.json` from `main.json` (`program/install/install.ts`).
+pub fn sync_layout_seam(herdr_home: &Path) -> Result<(), AirportError> {
+    crate::install::layout::sync_layout(herdr_home).map(|_| ())
 }
 
 const PLAIN_TAB: &str = "omp";
@@ -330,7 +330,7 @@ pub fn run_open_tower(
         runner,
         clock,
         sync_layout_seam,
-        crate::status::close_earlier_flights_seam,
+        || crate::tower::earlier_flights::close_earlier_flights(env, runner, clock),
     )
 }
 

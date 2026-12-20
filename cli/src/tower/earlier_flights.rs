@@ -1,15 +1,17 @@
 //! Closes flights of earlier towers whose workspace is gone,
 //! matching `program/tower/earlier-flights.ts`.
 
+use crate::auth::airport_home;
+use crate::close_flight::close_gone;
 use crate::flight_state::tower_label;
 use crate::herdr::{TerminalInfo, app_json, live_terminals};
-use crate::http::Transport;
+use crate::http::{ServerConfig, Transport};
 use crate::run::CommandRunner;
 use crate::tower::controller_command::SpacePaths;
 use crate::tower::take_up::{tower_folder, tower_space_folder};
 use crate::tower::tower_store::TowerClient;
 use crate::tower::types::AppSpace;
-use crate::{AirportError, Clock};
+use crate::{AirportError, Clock, Env};
 use airport_protocol::{FlightRecord, Tower};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -38,9 +40,6 @@ struct TowerEntry {
 /// and leaves every `gone-since` marker untouched). Never closes flights of a listed workspace,
 /// a live controller, a tower whose terminal sits in any listed tab, or a tower with no local
 /// successor on the same folder.
-///
-/// Not wired into any CLI command yet; a follow-up wires this into
-/// `status::close_earlier_flights_seam` once `close_gone` lands on `main`.
 pub fn close_earlier_flights_with<T, C, F>(
     home: &Path,
     runner: &dyn CommandRunner,
@@ -264,4 +263,34 @@ fn remove_marker(path: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
     }
+}
+
+/// Runs the live earlier-flights clean-up sweep against the configured server using `close_gone`.
+/// Called by `status` and by `give_tower` after releasing `tower.lock`.
+pub fn close_earlier_flights(
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+    clock: &dyn Clock,
+) -> Vec<String> {
+    let home = match airport_home(env) {
+        Ok(h) => h,
+        Err(err) => return vec![format!("closing earlier flights: {}", err.message)],
+    };
+    let cfg = match ServerConfig::require_from_env(env) {
+        Ok(c) => c,
+        Err(err) => return vec![format!("closing earlier flights: {}", err.message)],
+    };
+    let store = match TowerClient::from_config(&cfg, env) {
+        Ok(s) => s,
+        Err(err) => return vec![format!("closing earlier flights: {}", err.message)],
+    };
+    close_earlier_flights_with(
+        &home,
+        runner,
+        clock,
+        &store,
+        |tower, flight, _successor, live, held| {
+            close_gone(&cfg, env, runner, tower, flight, live, held).map(|_| ())
+        },
+    )
 }
