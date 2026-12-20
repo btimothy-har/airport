@@ -18,11 +18,11 @@ fn temp_dir(label: &str) -> PathBuf {
 #[test]
 fn parse_sessions_edge_bounds_and_flags() {
     let ok: &[(&[&str], Option<&str>, usize)] = &[
-        (&[], None, DEFAULT_SESSIONS),
+        (&[], None, 20),
         (&["--limit", "1"], None, 1),
         (&["--limit", "50"], None, 50),
         (&["--other", "f1", "--limit", "3"], Some("f1"), 3),
-        (&[""], None, DEFAULT_SESSIONS),
+        (&[""], None, 20),
     ];
     for &(args, flight, limit) in ok {
         let got = parse_sessions(&argv(args)).unwrap();
@@ -45,9 +45,14 @@ fn parse_instant_ms_validates_calendar_dates_and_leap_years() {
     let nov = parse_instant_ms("2026-11-18T10-00-00-000Z");
     assert_eq!(nov, Some(1_794_996_000_000));
     assert!(parse_instant_ms("2024-02-29T23-59-59-999Z").is_some());
+    assert_eq!(
+        parse_instant_ms("2000-02-29T00-00-00-000Z"),
+        Some(951_782_400_000)
+    );
     for bad in [
         "2026-02-29",
         "2026-02-30",
+        "2100-02-29",
         "2026-04-31",
         "2026-13-01",
         "2026-00-01",
@@ -57,6 +62,7 @@ fn parse_instant_ms_validates_calendar_dates_and_leap_years() {
     for bad in [
         "2026-01-01T24-00-00-000Z",
         "2026-01-01T00-60-00-000Z",
+        "٢٠٢٦-١١-١٨T١٠-٠٠-٠٠-٠٠٠Z",
         "not-a-date",
     ] {
         assert_eq!(parse_instant_ms(bad), None);
@@ -102,10 +108,31 @@ fn first_line_file_title_and_code_point_cap() {
         file_title(&ok).unwrap().as_deref(),
         Some("Fix the\u{fffd}[31m door")
     );
-    let blank = put("blank.jsonl", "{\"type\":\"title\",\"title\":\"   \"}\n");
-    assert_eq!(file_title(&blank).unwrap(), None);
-    let other = put("other.jsonl", "{\"type\":\"message\",\"title\":\"x\"}\n");
-    assert_eq!(file_title(&other).unwrap(), None);
+    assert_eq!(
+        file_title(&put(
+            "blank.jsonl",
+            "{\"type\":\"title\",\"title\":\"   \"}\n"
+        ))
+        .unwrap(),
+        None
+    );
+    assert_eq!(
+        file_title(&put(
+            "other.jsonl",
+            "{\"type\":\"message\",\"title\":\"x\"}\n"
+        ))
+        .unwrap(),
+        None
+    );
+    assert_eq!(
+        file_title(&put(
+            "nel.jsonl",
+            "{\"type\":\"title\",\"title\":\"\\u0085\"}\n"
+        ))
+        .unwrap()
+        .as_deref(),
+        Some("\u{fffd}")
+    );
     let huge = format!(
         "{{\"type\":\"title\",\"title\":\"{}\"}}\n",
         "a".repeat(9000)

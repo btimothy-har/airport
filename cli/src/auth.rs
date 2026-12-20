@@ -13,7 +13,7 @@ pub(crate) fn is_flight_env(env: &dyn Env) -> bool {
     env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty())
 }
 
-fn is_local_space_id(space: &str) -> bool {
+pub(crate) fn is_local_space_id(space: &str) -> bool {
     (1..=80).contains(&space.len())
         && space
             .bytes()

@@ -29,8 +29,10 @@ describeCli("airport sessions", target => {
 		const ctrlTerm = spB.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		for (const [id, p, repo_label] of [["spA", f.repo, "alpha-old"], ["spB", f.repo, "alpha"], ["spC", otherDir, "gamma"]] as const) {
-			await admin.agents.createTower({ id, place_key: p === f.repo ? f.placeKey : p, place_path: p, repo_label });
+		const repoLink = path.join(root, "alpha-link");
+		fs.symlinkSync(f.repo, repoLink);
+		for (const [id, p, repo_label] of [["spA", repoLink, "alpha-old"], ["spB", f.repo, "alpha"], ["spC", otherDir, "gamma"]] as const) {
+			await admin.agents.createTower({ id, place_key: p === otherDir ? p : f.placeKey, place_path: p, repo_label });
 		}
 		await admin.agents.upsertFlight("spB", "f1", {
 			id: "f1",
@@ -63,10 +65,10 @@ describeCli("airport sessions", target => {
 			),
 		);
 		for (const id of [t1.id, t2.id, t3.id]) await admin.tickets.postUpdate(id, { state: "ready", text: "" });
-		await f1Pilot.tickets.postUpdate(t1.id, { state: "claimed", text: "" });
+		await f1Pilot.tickets.postUpdate(t3.id, { state: "claimed", text: "" });
 		await gonePilot.tickets.postUpdate(t2.id, { state: "claimed", text: "" });
 		await gonePilot.tickets.postUpdate(t2.id, { state: "done", text: "SECRET-REPORT" });
-		await f1Pilot.tickets.postUpdate(t3.id, { state: "claimed", text: "" });
+		await f1Pilot.tickets.postUpdate(t1.id, { state: "claimed", text: "" });
 
 		const c1File = put(path.join(state, "spaces/spA/sessions/2026-11-18T10-00-00-000Z_c1.jsonl"), titleLine("NOT SHOWN"), "2026-11-18T12:00:00Z");
 		const c2File = put(path.join(state, "spaces/spB/sessions/2026-11-25T08-00-00-000Z_c2.jsonl"), titleLine("NOT SHOWN"), "2026-11-25T09:00:00Z");
@@ -154,13 +156,15 @@ describeCli("airport sessions", target => {
 		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: sp.tabs[0].terminals[0] };
-		const empty = await f.run(target, ["sessions"], { env: ctrlEnv });
-		expect(empty.code).toBe(0);
-		expect(empty.stdout).toBe("no earlier sessions\n");
+		for (const argv of [["sessions"], ["sessions", "f1"]]) {
+			const empty = await f.run(target, argv, { env: ctrlEnv });
+			expect(empty.code).toBe(0);
+			expect(empty.stdout).toBe("no earlier sessions\n");
+		}
 
 		const cases: [string, string[], Record<string, string>, string][] = [
 			["flight refused first", ["sessions", "--limit", "0"], { ...ctrlEnv, AIRPORT_FLIGHT: "f1", OMPCODE: "1" }, "only the controller lists earlier sessions\n"],
-			["agent shell refused", ["sessions"], { ...ctrlEnv, OMPCODE: "1" }, "sessions is refused in an agent's shell: use the flight tool\n"],
+			["agent shell refused before limit", ["sessions", "--limit", "0"], { ...ctrlEnv, OMPCODE: "1" }, "sessions is refused in an agent's shell: use the flight tool\n"],
 			["limit 0", ["sessions", "--limit", "0"], ctrlEnv, "sessions needs a limit of 1 to 50\n"],
 			["limit 51", ["sessions", "--limit", "51"], ctrlEnv, "sessions needs a limit of 1 to 50\n"],
 			["limit non-digits", ["sessions", "--limit", "abc"], ctrlEnv, "sessions needs a limit of 1 to 50\n"],
@@ -174,5 +178,14 @@ describeCli("airport sessions", target => {
 			expect(res.stderr, label).toBe(expectedErr);
 			expect(f.world.calls, label).toEqual([]);
 		}
+		// Default limit of 20 cuts 21 controller files to 20 and reports 1 more.
+		const ctrlDir = path.join(path.dirname(f.repo), "state/spaces/sp1/sessions");
+		for (let i = 1; i <= 21; i++) {
+			put(path.join(ctrlDir, `2026-11-${String(i).padStart(2, "0")}T10-00-00-000Z_c${i}.jsonl`), "{}\n");
+		}
+		const capped = await f.run(target, ["sessions"], { env: ctrlEnv });
+		expect(capped.code).toBe(0);
+		expect(capped.stdout.split("\n").filter(l => l.startsWith("- "))).toHaveLength(20);
+		expect(capped.stdout).toContain("1 more: name a flight or raise the limit\n");
 	}, 30_000);
 });
