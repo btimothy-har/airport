@@ -280,7 +280,7 @@ mod tests {
     use super::*;
     use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV};
     use crate::test_env::env_of;
-    use std::{fs, io};
+    use std::fs;
 
     #[test]
     fn session_token_locks_start_news_ensure_controller_token_and_omits_server_home_from_launch_env()
@@ -295,30 +295,9 @@ mod tests {
         let session_tok = dir.join("session.token");
         fs::write(&session_tok, "session-secret").unwrap();
 
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let srv = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut br = io::BufReader::new(s.try_clone().unwrap());
-            let mut head = String::new();
-            loop {
-                let mut line = String::new();
-                if io::BufRead::read_line(&mut br, &mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
-                }
-                head.push_str(&line);
-            }
-            let body = "{}";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = io::Write::write_all(&mut s, resp.as_bytes());
-            head
-        });
-
+        let rec = crate::test_support::RecordingHttp::with_responses(vec![(200, "{}".into())]);
         let env = env_of(&[
-            (SERVER_URL_ENV, &url),
+            (SERVER_URL_ENV, &rec.url),
             (SERVER_HOME_ENV, dir.to_str().unwrap()),
             ("AIRPORT_HOME", home.to_str().unwrap()),
             ("AIRPORT_SPACE", "sp1"),
@@ -334,10 +313,18 @@ mod tests {
         );
         assert_eq!(store.ensure_controller_token("other").unwrap(), session_tok);
         store.start_news("other").unwrap();
-        let head = srv.join().unwrap().to_ascii_lowercase();
-        assert!(
-            head.contains("\r\nauthorization: bearer session-secret\r\n"),
-            "expected session-secret bearer header, got: {head:?}"
+        let reqs: Vec<_> = rec
+            .finish_with_auth()
+            .into_iter()
+            .map(|r| (r.method, r.path, r.auth))
+            .collect();
+        assert_eq!(
+            reqs,
+            vec![(
+                "PATCH".into(),
+                "/api/v1/towers/other/controller".into(),
+                Some("Bearer session-secret".into()),
+            )]
         );
         let _ = fs::remove_dir_all(&dir);
     }

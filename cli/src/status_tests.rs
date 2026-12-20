@@ -412,7 +412,11 @@ fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
                 .into(),
         ),
         (200, r#"{"flights":[]}"#.into()),
-        (200, r#"{"tickets":[]}"#.into()),
+        (
+            200,
+            r#"{"tickets":[{"ticket":{"id":99999,"place_key":"/work/alpha","place_label":"alpha","title":"earlier","body":"b","state":"claimed","rank":1,"filed_by":"controller","holder":"othertower/owl-1@t-dead","assigned_to":null,"claimed_at":1,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":1,"updated_at":1},"labels":[],"open_waits_for":[]}]}"#
+                .into(),
+        ),
     ]);
     let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
         ("hc", ["get", "t1", "--json"]) => CommandOutput {

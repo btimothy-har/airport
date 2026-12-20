@@ -45,7 +45,7 @@ When the destination is inside `<server-home>`, `migrate` checks these condition
 - It acquires the exclusive `<server-home>/server.lock` (the same lock `serve` takes) and holds it until `airport.db` is published; if a server is already running for that home, `migrate` refuses with `server already running for this home`. If `migrate` created `server.lock`, it removes that file when it exits; a lock file that already existed is left in place.
 - `<server-home>` holds no `airport.db` and none of its SQLite sidecars (`-wal`, `-shm`, `-journal`).
 
-After migration exits, start the server normally with no extra environment variable (either by hand or via the login agent); on start it prints `airport-server serve: opened existing database in <server-home>` (or `created new empty database in <server-home>` if it created a fresh database):
+After migration exits, start the server (either by hand or via `airport server-agent on`); when `<server-home>` is not `~/.local/state/airport-server`, set `AIRPORT_ADMIN_TOKEN_FILE` or `XDG_CONFIG_HOME` (if a `human-token` file already exists at that target for an earlier database, move it aside first so `serve` does not refuse to overwrite it). On start it prints `airport-server serve: opened existing database in <server-home>` (or `created new empty database in <server-home>` if it created a fresh database):
 
 ```sh
 "$SERVER_BIN" serve

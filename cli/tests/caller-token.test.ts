@@ -145,6 +145,12 @@ describeCli("caller-token selection", target => {
 			expect(shownPlan.stderr).toBe("");
 			expect(shownPlan.stdout).toContain("hold 1:");
 
+			const answeredPlan = await f.run(target, ["flightplan", "approve", "owl-1", "1"], { env: ctrlEnv });
+			expect(answeredPlan.stderr).toBe("");
+			expect(answeredPlan.code).toBe(0);
+			const afterPlan = await f.run(target, ["flightplan", "show", "owl-1"], { env: ctrlEnv });
+			expect(afterPlan.code).toBe(0);
+			expect(afterPlan.stdout).not.toContain("hold 1:");
 			const parked = await f.run(target, ["park"], { env: ctrlEnv });
 			expect(parked.code).toBe(1);
 			expect(parked.stderr).toBe("park is a flight's command: a tower's terminal is a tab\n");

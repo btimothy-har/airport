@@ -1324,6 +1324,39 @@ fn install_wrapper_exports_resolved_xdg_config_home_and_never_admin_token_file()
     assert!(!default_wrapper.contains("XDG_CONFIG_HOME"));
 }
 
+#[test]
+fn install_migrates_human_token_from_previous_wrapper_server_home() {
+    let sb = Sandbox::new("herdr");
+    let herdr = FakeHerdr::new(&sb.home);
+    let srv_a = sb.root.join("srv-a");
+    let srv_b = sb.root.join("srv-b");
+    let xdg_cfg = sb.root.join("xdg-cfg");
+    fs::create_dir_all(&srv_a).unwrap();
+    fs::create_dir_all(&srv_b).unwrap();
+    let mut env_a = sb.base_env();
+    env_a.insert("AIRPORT_SERVER_HOME".into(), srv_a.to_string_lossy().into());
+    env_a.insert("XDG_CONFIG_HOME".into(), xdg_cfg.to_string_lossy().into());
+    sb.run_default(&herdr, &env_a).unwrap();
+
+    // Place an old human-token in srv-a (the previous wrapper's server home).
+    let old_a = srv_a.join("human-token");
+    fs::write(&old_a, "from-srv-a\n").unwrap();
+
+    // Reinstall pointing at srv-b: laydown must still migrate srv-a/human-token.
+    let mut env_b = sb.base_env();
+    env_b.insert("AIRPORT_SERVER_HOME".into(), srv_b.to_string_lossy().into());
+    env_b.insert("XDG_CONFIG_HOME".into(), xdg_cfg.to_string_lossy().into());
+    sb.run_default(&herdr, &env_b).unwrap();
+
+    let target = xdg_cfg.join("airport/human-token");
+    assert!(!old_a.exists());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "from-srv-a\n");
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
 pub(crate) fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, base: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {

@@ -456,7 +456,7 @@ fn laydown(
     })
 }
 
-/// Moves any legacy `human-token` file from `old_paths` into `target` with mode `0600`
+/// Moves any old `human-token` file from `old_paths` into `target` with mode `0600`
 /// inside a `0700` parent directory, failing cleanly before install modifies any files.
 pub fn migrate_human_token(
     old_paths: &[PathBuf],
@@ -488,7 +488,7 @@ pub fn migrate_human_token(
         };
         if !old_meta.is_file() {
             return Err(AirportError::new(format!(
-                "airport install: legacy human-token path is not a regular file: {}",
+                "airport install: old human-token path is not a regular file: {}",
                 old_path.display()
             )));
         }
@@ -507,14 +507,13 @@ pub fn migrate_human_token(
                         .map_err(|e| io_err_at("chmod", target, e))?;
                     fs::remove_file(old_path).map_err(|e| io_err_at("unlink", old_path, e))?;
                 } else {
+                    let q_old = quote_shell(&old_path.to_string_lossy());
+                    let q_target = quote_shell(&target.to_string_lossy());
+                    let q_url = quote_shell(&server_url_file.to_string_lossy());
                     return Err(AirportError::new(format!(
-                        "airport install: conflicting human-token files at {} and {}; check which token is live with:\n  curl -H \"Authorization: Bearer $(cat {})\" \"$(cat {})/api/v1/auth/me\"\n  curl -H \"Authorization: Bearer $(cat {})\" \"$(cat {})/api/v1/auth/me\"\n(200 = live, 401 = stale; remove the stale file and re-run airport install)",
+                        "airport install: conflicting human-token files at {} and {}; check which token is live with:\n  printf 'Authorization: Bearer %s\\n' \"$(cat {q_old})\" | curl -H @- \"$(cat {q_url})/api/v1/auth/me\"\n  printf 'Authorization: Bearer %s\\n' \"$(cat {q_target})\" | curl -H @- \"$(cat {q_url})/api/v1/auth/me\"\n(200 = live, 401 = stale; remove the stale file and re-run airport install)",
                         old_path.display(),
                         target.display(),
-                        old_path.display(),
-                        server_url_file.display(),
-                        target.display(),
-                        server_url_file.display(),
                     )));
                 }
             }

@@ -624,8 +624,10 @@ pub fn run_status(
     {
         let claimed = list_tickets(&caller, &tower.place_key, &["claimed", "blocked"])?;
         let mut seen = HashSet::new();
+        let own_prefix = crate::flight_state::tower_session_prefix(&space);
         for t in claimed {
             if let Some(holder) = t.ticket.holder
+                && (cfg.token_file.is_none() || holder.starts_with(&own_prefix))
                 && let Some(term) = terminal_of_session(&holder)
                 && live_map.get(term).is_none_or(|i| i.state != "live")
                 && seen.insert(holder.clone())
