@@ -1,8 +1,9 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, delivery, flightplan, guards, messages, new_flight, ops, page,
-    park, places, scratchpad, sessions, start_flight, ticket_views, tower, upgrade, version,
+    AirportError, Clock, Env, board, close_flight, delivery, flightplan, guards, messages,
+    new_flight, ops, page, park, places, scratchpad, sessions, start_flight, ticket_views, tower,
+    upgrade, version,
 };
 use std::path::Path;
 
