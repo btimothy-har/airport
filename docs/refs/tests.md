@@ -2,7 +2,7 @@
 
 ## The testing folder
 
-- `testing/world.ts`: the scripted Herdr, herdr-core and omp for the tests, over real git and a real ticket file.
+- `testing/world.ts`: the scripted Herdr, herdr-core and omp for the tests, over real git.
 
 - `testing/templates.ts`: what the tests that need the prompt templates share, since the checkout is read-only in the test image and has no built ones. `controllerTemplate()` reads the controller's template, the tracked file `prompts/templates/CONTROLLER_TEMPLATE.md`, and `builtTemplates()` runs `build.ts` once per process and answers the flight template.
 
@@ -12,8 +12,8 @@
 ## Tests
 
 - `image=$(make -s image) && podman run --rm -v "$PWD":/repo:ro "$image" bun test <folder or file>` runs less than `make check` (`bun test` alone runs everything): the tests of one area (`core/tests`, `omp-session/tests`, `herdr-views/tests`, `prompts/tests`, or `extras/tests`) or one file.
-- `core/tests/store/tickets/*.test.ts` run real SQLite files, with their set-up in `testing/ticket-store.ts`.
-- `omp-session/tests/` tests `omp-session/shared/`, `omp-session/controller/`, and `omp-session/flight/` through `testing/extension-rig.ts` (`server` tests, `server-omp.test.ts`, and `flight-plan.test.ts` run natively under `make server-check` and CI's `rust` job).
+- `server/tests/` exercises the airport server's HTTP API and SQLite persistence (tickets, plans, scratchpad, deliveries, presence, places, message board, auth, backup, and import) against a real scratch `airport-server` through `testing/server.ts`.
+- `omp-session/tests/` tests `omp-session/shared/`, `omp-session/controller/`, and `omp-session/flight/` through `testing/extension-rig.ts` (the offline unit tests run in `make check`; the server-backed tests, `server-omp.test.ts`, and `flight-plan.test.ts` run natively under `make server-check` and CI's `rust` job).
 - `cli/tests/` holds the black-box behaviour specs built on `testing/cli-spec.ts`, and `extras/tests/extras-omp.test.ts` verifies the laid extras through the built Rust `airport install` against pinned `omp`; both run natively under `make server-check` and CI's `rust` job.
 - The mod and everything that needs a real window are checked on the host, in a scratch window.
 
@@ -41,14 +41,14 @@ env -i "PATH=$PATH" HOME=$r/home SHELL=/bin/zsh TMPDIR=$r/tmp \
 - `PI_CONFIG_DIR` (an absolute path; a relative one is taken under your home) keeps the omp plugins you installed (`~/.omp/plugins`) out of the scratch omp: without it their skills would sit beside the extras and every count of what a session lists would be doubled. With it, `omp plugin list` there says `No plugins installed`.
 - `XDG_BIN_HOME` and `TMPDIR` keep an install test off your own machine: without them the install links your `~/.local/bin/airport`, and the install's temporary folders (`airport-install-*`) land in your temp folder. The install lays the extras into `$r/omp` (`PI_CODING_AGENT_DIR`).
 - `make airport` there would run podman with the moved `XDG_*` folders. Run `make template` in a shell with none of the scratch variables first, then `make -o template airport HERDR_HOME=$r/app SERVER=1` in the scratch one.
-- The ticket file is `$r/state/airport/airport.db`: `sqlite3 -header <file> 'select key, terminal, worktree from sessions'` shows the sessions that registered. Any `hc` command there starts a scratch core when none runs, the keeper's included; quit the window before restarting the core.
-- To rehearse server mode in the scratch window without touching the real server home, default port (`7420`), `~/Library/LaunchAgents`, or real `launchctl`:
+- Any `hc` command there starts a scratch core when none runs, the keeper's included; quit the window before restarting the core.
+- To rehearse the airport server in the scratch window without touching the real server home, default port (`7420`), `~/Library/LaunchAgents`, or real `launchctl`:
   1. Create a stub `launchctl` script that logs its arguments and tracks loaded state in `$r/launchctl.loaded`, and export scratch server and all three agent overrides in the scratch shell (never invoke real `launchctl` in a rehearsal):
      `printf '#!/bin/sh\necho "$*" >> %s/launchctl.log\ncase "$1" in\n  bootstrap) touch %s/launchctl.loaded ;;\n  bootout) rm -f %s/launchctl.loaded ;;\n  print) [ -f %s/launchctl.loaded ] || exit 113 ;;\nesac\n' "$r" "$r" "$r" "$r" > "$r/stub-launchctl" && chmod 755 "$r/stub-launchctl"`
      `export AIRPORT_SERVER_HOME=$r/server AIRPORT_BIND=127.0.0.1:0 AIRPORT_SERVER_AGENT_LABEL=com.btimothy-har.airport.server.scratch AIRPORT_SERVER_AGENT_DIR=$r/agents AIRPORT_SERVER_AGENT_LAUNCHCTL=$r/stub-launchctl`
   2. Install with the server (after running `make template` in a clean shell):
      `make -o template airport HERDR_HOME=$r/app SERVER=1`
   3. Rehearse the login agent commands against the stub first (while no server is running outside launchd): `$r/app/airport/airport server-agent on`, `status`, `off`, and inspect `$r/launchctl.log`. Then start the server directly on a free loopback port (`AIRPORT_SERVER_HOME=$r/server AIRPORT_BIND=127.0.0.1:0 $r/app/airport/bin/airport-server serve &`); because `AIRPORT_BIND=127.0.0.1:0` writes the chosen port to `$r/server/server.url`, the default port is never taken.
-  4. To stop and verify nothing is left before cleaning `$r`: run `$r/app/airport/airport server-agent off` (if the agent plist exists), stop any background `airport-server` process, confirm `AIRPORT_SERVER_HOME=$r/server $r/app/airport/bin/airport-server status` exits non-zero, and check `pgrep -fl "$r/app/airport/bin/airport-server"` is empty. To rehearse keeping mode on a plain install, run `make -o template airport HERDR_HOME=$r/app` (or `SERVER=0`).
+  4. To stop and verify nothing is left before cleaning `$r`: run `$r/app/airport/airport server-agent off` (if the agent plist exists), stop any background `airport-server` process, confirm `AIRPORT_SERVER_HOME=$r/server $r/app/airport/bin/airport-server status` exits non-zero, and check `pgrep -fl "$r/app/airport/bin/airport-server"` is empty. To rehearse updating an existing server install without rebuilding the server binary, run `make -o template airport HERDR_HOME=$r/app`.
 - To finish: `herdr-app do app.quit`, then wait for the Herdr process itself to end (`wait`, when it was started with `&`): its socket closes earlier. Then `hc server stop` after comparing `hc server status` with the core id you noted. Then look with `pgrep -fl $r`, not with `hc`: twice a core was running again seconds after the stop, with the tabs' terminals back as shells, each time before the Herdr process had ended. A core launchd started again (`hc --hc-launchd /tmp/hc-launchd-…/ready`) does not name `$r` in its command, though its holder (`herdr-core hold --socket $r/run/…`) does. Find the core with `lsof -p <pid> | grep $r` for each `pgrep -f hc-launchd`, and the holder with `pgrep -fl $r`; then `kill <core pid> <holder pid>`. Nothing came back after that kill (checked at 4 s and 12 s); repeat `pgrep -fl $r` until it is empty. Never stop a core that holds none of `$r`'s files: your own core is an `hc --hc-launchd` too. Remove `$r` last.
 - Run all of this in a shell of its own and close it afterwards. While the variables are exported every `hc` in that shell goes to the scratch core, and a plain `hc` after `$r` is gone starts a stray core under it. The shells of the scratch window share your home, so they add lines to your shell's history file unless `HISTFILE` points elsewhere.
