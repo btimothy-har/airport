@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn run_sessions_succeeds_without_omp_folder_and_orders_newest_first_keeping_tie_order() {
+fn run_sessions_without_omp_folder_keeps_gathering_order_and_filters_other_folders() {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -52,8 +52,8 @@ fn run_sessions_succeeds_without_omp_folder_and_orders_newest_first_keeping_tie_
         }]
     })
     .to_string();
-    // Two closed sessions with no omp files (tie on None timestamp -> keep gathering order: tie-a before tie-b)
-    // plus a listed flight with launched=5000 that sorts ahead of them.
+    // Without an omp sessions folder, every entry has no file timestamp, so ties preserve
+    // gathering order (tie-a, tie-b, newer) while towers of other folders are filtered out.
     let sessions_json = serde_json::json!({
         "sessions": [
             {"key": "sp1/tie-a@t1", "terminal": "t1", "worktree": null, "omp_session_id": "omp-a"},
@@ -72,6 +72,7 @@ fn run_sessions_succeeds_without_omp_folder_and_orders_newest_first_keeping_tie_
     ]));
     let (url, handle) = spawn_http_with_body(4, move |_, _, _| routes.lock().unwrap().remove(0));
     let env = env_of(&[
+        ("HOME", &base.display().to_string()),
         (SERVER_URL_ENV, &url),
         (TOKEN_FILE_ENV, &tok_s),
         (ADMIN_TOKEN_FILE_ENV, &tok_s),

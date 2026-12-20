@@ -156,6 +156,8 @@ fn run_flightplan_isolates_current_session_rejects_blank_words_and_passes_server
     let tok = base.join("tok");
     fs::write(&tok, "fixture-token").unwrap();
     let tok_s = tok.display().to_string();
+    let home_s = base.display().to_string();
+    let air_home = base.join("air-home").display().to_string();
     let clock = FakeClock::new(5000);
 
     // 1. Current session has NO omp_session_id while an earlier session of the SAME flight has one:
@@ -173,6 +175,8 @@ fn run_flightplan_isolates_current_session_rejects_blank_words_and_passes_server
             (SERVER_URL_ENV, &url),
             (TOKEN_FILE_ENV, &tok_s),
             (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("HOME", &home_s),
+            ("AIRPORT_HOME", &air_home),
             ("AIRPORT_SPACE", "sp1"),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
@@ -200,6 +204,8 @@ fn run_flightplan_isolates_current_session_rejects_blank_words_and_passes_server
             (SERVER_URL_ENV, &url),
             (TOKEN_FILE_ENV, &tok_s),
             (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("HOME", &home_s),
+            ("AIRPORT_HOME", &air_home),
             ("AIRPORT_SPACE", "sp1"),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
@@ -236,6 +242,8 @@ fn run_flightplan_isolates_current_session_rejects_blank_words_and_passes_server
             (SERVER_URL_ENV, &url),
             (TOKEN_FILE_ENV, &tok_s),
             (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("HOME", &home_s),
+            ("AIRPORT_HOME", &air_home),
             ("AIRPORT_SPACE", "sp1"),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
