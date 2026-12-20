@@ -45,7 +45,6 @@ async function setupTower(f: CliFixture) {
 	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
 }
 
-
 describeCli("airport assign", target => {
 	test("refuses guards, bad args, 2000-char limit, tags, control chars, wrong place, new, closed, and live-held tickets", async () => {
 		const f = await createCliFixture({ server: true });

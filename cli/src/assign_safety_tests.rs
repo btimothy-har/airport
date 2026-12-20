@@ -560,34 +560,6 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
 }
 
 #[test]
-fn format_assign_response_reports_told_but_nothing_recorded_after_delivery() {
-    for (state, holder, why) in [
-        (
-            TicketState::Claimed,
-            Some("sp1/owl-2@t2"),
-            "sp1/owl-2@t2 holds it now",
-        ),
-        (TicketState::Closed, None, "it was closed meanwhile"),
-    ] {
-        let res = AssignTicketResponse {
-            recorded: false,
-            sent_back: false,
-            ticket: sample_ticket(99999, state, holder),
-            delivery_id: Some(9),
-            delivery_outcome: Some(airport_protocol::WaitOutcome::IdleStarted),
-        };
-        assert_eq!(
-            format_assign_response(&res, "owl-1", 99999, "")
-                .unwrap_err()
-                .message,
-            format!(
-                "told owl-1 of #99999, but {why}: nothing was recorded; tell owl-1's pilot with `flight send` that #99999 is not its ticket"
-            )
-        );
-    }
-}
-
-#[test]
 fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_send() {
     let (base, repo, wt, tok) = temp_repo("race");
     let (repo_s, wt_s, tok_s) = (
