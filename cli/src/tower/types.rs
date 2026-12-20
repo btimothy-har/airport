@@ -40,3 +40,8 @@ impl AppSpace {
         matches!(self.machine, Some(None))
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SpacesResponse {
+    pub spaces: Vec<AppSpace>,
+}

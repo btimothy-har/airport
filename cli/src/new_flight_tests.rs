@@ -59,8 +59,8 @@ fn picks_callsigns_preferring_fresh_birds_and_detecting_exhaustion() {
 fn normalizes_title_and_trims_charter_with_js_whitespace() {
     assert_eq!(normalize_title("\u{FEFF}"), "");
     assert_eq!(normalize_title("a\u{FEFF}b\u{0085}c"), "a b c");
-    assert!("\u{FEFF}".trim_matches(is_js_space).is_empty());
-    assert!(!"\u{0085}".trim_matches(is_js_space).is_empty());
+    assert!("\u{FEFF}".trim_matches(is_js_ws).is_empty());
+    assert!(!"\u{0085}".trim_matches(is_js_ws).is_empty());
 }
 
 #[test]

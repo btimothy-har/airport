@@ -3,7 +3,7 @@
 //! `core/store/server-map.ts`, `program/cli/cli.ts`, and `program/board/board.ts`.
 
 use crate::AirportError;
-use crate::text::scrub;
+use crate::text::{scrub, trim_js};
 use airport_protocol::{
     CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
     TicketUpdateKind,
@@ -341,30 +341,6 @@ impl LatestItem {
     }
 }
 
-/// Matches ECMAScript `String.prototype.trim()` (strips U+FEFF, preserves U+0085).
-pub(crate) fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\t' | '\n'
-                | '\u{000b}'
-                | '\u{000c}'
-                | '\r'
-                | ' '
-                | '\u{00a0}'
-                | '\u{1680}'
-                | '\u{2000}'
-                ..='\u{200a}'
-                    | '\u{2028}'
-                    | '\u{2029}'
-                    | '\u{202f}'
-                    | '\u{205f}'
-                    | '\u{3000}'
-                    | '\u{feff}'
-        )
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MappedUpdate {
     pub note: Option<NoteItem>,
@@ -378,7 +354,7 @@ pub fn map_ticket_update(
     u: &TicketUpdate,
     fallback_closed_as: Option<CloseReason>,
 ) -> MappedUpdate {
-    let has_text = !js_trim(&u.text).is_empty();
+    let has_text = !trim_js(&u.text).is_empty();
     let note = has_text.then(|| NoteItem {
         author: u.author.clone(),
         body: u.text.clone(),
