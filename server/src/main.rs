@@ -263,6 +263,16 @@ async fn serve() -> Result<(), String> {
     );
     let in_flight = InFlightTracker::new();
     let restart_cfg = RestartConfig::from_env();
+    let connections = airport_server::connections::ConnectionRegistry::new();
+    let presence = airport_server::connections::PresenceConfig::from_env();
+    airport_server::agents::sessions::store::transition_sessions_on_boot(
+        Arc::clone(&store),
+        &events_tx,
+        Arc::clone(&connections),
+        shutdown_tx.clone(),
+        request_log.clone(),
+        presence.restart_grace_ms,
+    )?;
     let app = build_router(AppState {
         store,
         events_tx,
@@ -270,9 +280,9 @@ async fn serve() -> Result<(), String> {
         on_delivery_acked: None,
         request_log: request_log.clone(),
         in_flight: in_flight.clone(),
-        connections: airport_server::connections::ConnectionRegistry::new(),
+        connections,
+        presence,
     });
-
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(
             shutdown_tx,

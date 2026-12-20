@@ -110,6 +110,11 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::tickets::TICKET_UPDATE_KIND_DDL],
         migrate: Some(crate::tickets::backfill_ticket_update_kinds),
     },
+    SchemaStep {
+        name: "session_presence",
+        ddl: &[crate::agents::SESSIONS_PRESENCE_DDL],
+        migrate: None,
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]

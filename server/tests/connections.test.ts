@@ -218,6 +218,7 @@ describe("server open event connection registry", () => {
 		expect((await openSse(url, humanToken, "?session_key=t1/f1@p1")).res.status).toBe(400);
 		expect((await openSse(url, ctrl1.raw, "?session_key=%20")).res.status).toBe(400);
 		expect((await openSse(url, pilot1.raw, "?session_key=t1/f2@p2")).res.status).toBe(403);
+		expect((await openSse(url, ctrl1.raw, "?session_key=t1/f1@p1")).res.status).toBe(403);
 		const unboundPilot = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: "t1",

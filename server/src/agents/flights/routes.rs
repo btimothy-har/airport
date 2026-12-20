@@ -1,6 +1,7 @@
-use crate::agents::flights::contract::{FlightListResponse, FlightRecord};
+use crate::agents::flights::contract::{FlightRecord, FlightViewListResponse};
 use crate::agents::flights::store;
 use crate::agents::require_tower_access;
+use crate::agents::sessions::store as sessions_store;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
 use crate::extract::ApiQuery;
@@ -35,8 +36,10 @@ pub async fn list_flights(
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
-    match store::list_flights(&state.store, &tower_id) {
-        Ok(flights) => (StatusCode::OK, Json(FlightListResponse { flights })).into_response(),
+    match store::list_flights(&state.store, &tower_id).and_then(|flights| {
+        sessions_store::attach_flight_presence(&state.store, &tower_id, flights)
+    }) {
+        Ok(flights) => (StatusCode::OK, Json(FlightViewListResponse { flights })).into_response(),
         Err(e) => map_err(e),
     }
 }
@@ -63,7 +66,12 @@ pub async fn upsert_flight(
         req,
         query.expected_terminal.as_deref(),
     ) {
-        Ok(flight) => (StatusCode::OK, Json(flight)).into_response(),
+        Ok(flight) => {
+            match sessions_store::attach_flight_presence(&state.store, &tower_id, vec![flight]) {
+                Ok(mut views) => (StatusCode::OK, Json(views.pop().unwrap())).into_response(),
+                Err(e) => map_err(e),
+            }
+        }
         Err(e) => map_err(e),
     }
 }
