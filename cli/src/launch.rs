@@ -1,7 +1,9 @@
 //! Flight launch helpers (role/charter rendering, terminal naming, pilot tokens, and cross-tower
 //! launch lock).
 
-use crate::auth::{airport_home, atomic_symlink, user_home_with_override, user_shell};
+use crate::auth::{
+    airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
+};
 use crate::copies::mkdir_0700;
 use crate::extras::{LockGuard, try_lock_at};
 use crate::flight_state::{
@@ -9,8 +11,8 @@ use crate::flight_state::{
 };
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
-    ADMIN_TOKEN_FILE_ENV, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
-    TOKEN_FILE_ENV, encode_segment,
+    ADMIN_TOKEN_FILE_ENV, ClientError, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
+    ServerConfig, TOKEN_FILE_ENV, encode_segment,
 };
 use crate::run::CommandRunner;
 use crate::text::escape_braces;
@@ -170,12 +172,31 @@ pub fn flight_role_path(home: &Path, space: &str, id: &str) -> PathBuf {
         .join(format!("flight-{id}.md"))
 }
 
-fn delete_token(admin: &HttpClient, token_id: &str) -> Result<(), AirportError> {
+fn map_token_op_error(err: ClientError, cfg: &ServerConfig, env: &dyn Env) -> AirportError {
+    if err.status == 403
+        && err.message == "human role required"
+        && cfg.token_file.is_some()
+        && !is_flight_env(env)
+    {
+        AirportError::new(
+            "server refused token operation (human role required): upgrade and restart airport-server",
+        )
+    } else {
+        AirportError::new(err.message)
+    }
+}
+
+fn delete_token(
+    client: &HttpClient,
+    cfg: &ServerConfig,
+    env: &dyn Env,
+    token_id: &str,
+) -> Result<(), AirportError> {
     let path = format!("/api/v1/tokens/{}", encode_segment(token_id));
-    match admin.request_json::<IgnoredAny>("DELETE", &path, true) {
+    match client.request_json::<IgnoredAny>("DELETE", &path, true) {
         Ok(_) => Ok(()),
         Err(e) if e.status == 404 => Ok(()),
-        Err(e) => Err(AirportError::new(e.message)),
+        Err(e) => Err(map_token_op_error(e, cfg, env)),
     }
 }
 
@@ -194,7 +215,7 @@ pub fn revoke_flight_token(
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     if !token_id.is_empty() {
-        delete_token(&cfg.admin_client(env)?, &token_id)?;
+        delete_token(&cfg.caller_client(env, space)?, cfg, env, &token_id)?;
     }
     let _ = fs::remove_file(&link);
     let _ = fs::remove_file(&id_file);
@@ -209,19 +230,19 @@ pub fn mint_flight_token(
     id: &str,
     terminal: &str,
 ) -> Result<(), AirportError> {
-    let admin = cfg.admin_client(env)?;
+    let caller = cfg.caller_client(env, space)?;
     let req = MintTokenRequest {
         role: TokenRole::Pilot,
         tower_id: Some(space.into()),
         flight_id: Some(id.into()),
         terminal_key: Some(terminal.into()),
     };
-    let minted: MintTokenResponse = admin
+    let minted: MintTokenResponse = caller
         .post_json("/api/v1/tokens", &req, true)
-        .map_err(|e| AirportError::new(e.message))?;
+        .map_err(|e| map_token_op_error(e, cfg, env))?;
     let target = Path::new(&minted.token_file);
     if !target.is_absolute() {
-        let _ = delete_token(&admin, &minted.token_id);
+        let _ = delete_token(&caller, cfg, env, &minted.token_id);
         return Err(AirportError::new(
             "server returned a non-absolute token_file path",
         ));
@@ -234,7 +255,7 @@ pub fn mint_flight_token(
         .map_err(|e| io_err("write", &id_file, e))
         .and_then(|()| atomic_symlink(target, &link).map_err(|e| io_err("symlink", &link, e)));
     if let Err(err) = write_res {
-        let _ = delete_token(&admin, &minted.token_id);
+        let _ = delete_token(&caller, cfg, env, &minted.token_id);
         let _ = fs::remove_file(&id_file);
         return Err(err);
     }
@@ -309,12 +330,10 @@ pub(crate) fn release_all_tickets(
     session: &str,
     reason: &str,
 ) -> Result<Vec<i64>, AirportError> {
-    let client = if session.starts_with(&tower_session_prefix(space))
-        || cfg.resolve_host_token_file(env).is_none()
-    {
+    let client = if session.starts_with(&tower_session_prefix(space)) {
         cfg.controller_client(env, space)?
     } else {
-        cfg.admin_client(env)?
+        cfg.caller_client(env, space)?
     };
     let req = ReleaseAllTicketsRequest {
         holder: session.into(),
@@ -490,7 +509,7 @@ where
                 .filter(|w| !w.is_empty())
                 && !is_main(flight, Path::new(&wt))
             {
-                let lc = ctx.cfg.tower_list_client(ctx.env, Some(&tower.id))?;
+                let lc = ctx.cfg.caller_client(ctx.env, &tower.id)?;
                 let others =
                     others_in_worktree(ctx.runner, &lc, tower, flight, Path::new(&wt), None)?;
                 if !others.is_empty() {
@@ -730,6 +749,49 @@ mod tests {
         let err = mint_flight_token(&cfg2, &env2, &home, "sp1", "kestrel-10", "t2").unwrap_err();
         assert!(err.message.contains("non-absolute"));
         assert_eq!(bg2.join().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn older_server_403_human_role_required_prints_upgrade_hint_on_mint_and_revoke() {
+        let dir = std::env::temp_dir().join(format!("airport-old-mint-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let ctrl_tok = dir.join("ctrl-token");
+        fs::write(&ctrl_tok, "ctrl-secret").unwrap();
+        let err_body = r#"{"error":"forbidden","message":"human role required"}"#;
+        let rec = crate::test_support::RecordingHttp::with_responses(vec![
+            (403, err_body.into()),
+            (403, err_body.into()),
+        ]);
+        let env = env_of(&[
+            (SERVER_URL_ENV, &rec.url),
+            (TOKEN_FILE_ENV, ctrl_tok.to_str().unwrap()),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let mint_err = mint_flight_token(&cfg, &env, &home, "sp1", "kestrel-10", "t1").unwrap_err();
+        assert_eq!(
+            mint_err.message,
+            "server refused token operation (human role required): upgrade and restart airport-server"
+        );
+        let id_file = flight_token_id_path(&home, "sp1", "kestrel-10");
+        fs::create_dir_all(id_file.parent().unwrap()).unwrap();
+        fs::write(&id_file, "tok-old\n").unwrap();
+        let rev_err = revoke_flight_token(&cfg, &env, &home, "sp1", "kestrel-10").unwrap_err();
+        assert_eq!(
+            rev_err.message,
+            "server refused token operation (human role required): upgrade and restart airport-server"
+        );
+        let seen: Vec<(String, String)> =
+            rec.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("POST".into(), "/api/v1/tokens".into()),
+                ("DELETE".into(), "/api/v1/tokens/tok-old".into()),
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

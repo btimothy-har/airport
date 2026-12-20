@@ -406,7 +406,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("airport.db");
-        let store = Arc::new(Store::open(&db_path, &dir, StoreConfig::default()).unwrap());
+        let store = Arc::new(Store::open_for_test(&db_path, &dir, StoreConfig::default()).unwrap());
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
         let calls = Arc::new(Mutex::new(Vec::<(i64, Option<AckMode>)>::new()));

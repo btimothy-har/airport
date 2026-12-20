@@ -408,7 +408,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&home).expect("create temp dir");
         let store = std::sync::Arc::new(
-            crate::store::Store::open(
+            crate::store::Store::open_for_test(
                 &home.join("airport.db"),
                 &home,
                 crate::store::StoreConfig::default(),

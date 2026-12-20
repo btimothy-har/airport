@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 
 type ScratchpadEntry = components["schemas"]["ScratchpadEntry"];
@@ -50,7 +51,7 @@ async function startServer(home: string) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: testServerEnv(home),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -830,5 +831,102 @@ describe("scratchpad HTTP API", () => {
 		expect(searched.entries.map(e => e.id)).toEqual([created.id]);
 		const struck = await strikeEntry(restarted.url, "t-new", created.id, newCtrl, "superseded after restart");
 		expect(struck.res.status).toBe(200);
+	});
+
+	test("competing creates at the 50th standing slot admit one and reject the other with 409", async () => {
+		const { url, ctrl1 } = await setupWorld();
+		for (let n = 1; n <= 49; n++) {
+			const created = await postEntry(url, "t1", ctrl1, { text: `slot ${n}`, standing_rule: false });
+			expect(created.res.status).toBe(201);
+		}
+
+		const [a, b] = await Promise.all([
+			postEntry(url, "t1", ctrl1, { text: "racer a", standing_rule: false }),
+			postEntry(url, "t1", ctrl1, { text: "racer b", standing_rule: false }),
+		]);
+		expect([a.res.status, b.res.status].sort()).toEqual([201, 409]);
+		const loser = a.res.status === 409 ? a : b;
+		const winner = a.res.status === 201 ? a : b;
+		expect((loser.body as ErrorResponse).error).toBe("conflict");
+		expect((loser.body as ErrorResponse).message).toBe("50 entries stand: strike the ones that are done first");
+
+		const standing = (await listEntries(url, "t1", ctrl1, "limit=50")).body as ScratchpadListResponse;
+		expect(standing.entries).toHaveLength(50);
+		expect(standing.more).toBe(0);
+		expect(standing.entries.some(e => e.id === (winner.body as ScratchpadEntry).id)).toBe(true);
+	});
+
+	test("repeat strike returns 409 and preserves original reason and struck_at on re-read", async () => {
+		const { url, ctrl1 } = await setupWorld();
+		const created = (await postEntry(url, "t1", ctrl1, {
+			text: "keep first strike metadata",
+			standing_rule: false,
+		})).body as ScratchpadEntry;
+
+		const first = await strikeEntry(url, "t1", created.id, ctrl1, "first reason");
+		expect(first.res.status).toBe(200);
+		const struck = first.body as ScratchpadEntry;
+		expect(struck.struck_at).toBeGreaterThan(0);
+		expect(struck.reason).toBe("first reason");
+
+		const repeat = await strikeEntry(url, "t1", created.id, ctrl1, "second reason");
+		expect(repeat.res.status).toBe(409);
+		expect((repeat.body as ErrorResponse).message).toBe(`S${created.id} is struck already`);
+
+		const reread = (await listEntries(url, "t1", ctrl1, `ids=${created.id}`)).body as ScratchpadListResponse;
+		expect(reread.entries).toHaveLength(1);
+		expect(reread.entries[0].reason).toBe("first reason");
+		expect(reread.entries[0].struck_at).toBe(struck.struck_at);
+	});
+
+	test("take-up preserves exact at, struck_at, and reason on moved entries", async () => {
+		const { home, url, human, ctrl1, ctrl2 } = await setupWorld();
+		await seedTower(url, home, human, "t1", "/work/place-preserve");
+		await seedTower(url, home, human, "t2", "/work/place-preserve", "t1");
+
+		const standing = (await postEntry(url, "t1", ctrl1, {
+			text: "still standing",
+			standing_rule: true,
+			evidence: "recorded earlier",
+		})).body as ScratchpadEntry;
+		const toStrike = (await postEntry(url, "t1", ctrl1, {
+			text: "already finished",
+			standing_rule: false,
+		})).body as ScratchpadEntry;
+		const struck = (await strikeEntry(url, "t1", toStrike.id, ctrl1, "settled before handoff"))
+			.body as ScratchpadEntry;
+
+		const moved = await takeUp(url, "t2", ctrl2, "t1");
+		expect(moved.res.status).toBe(200);
+		expect((moved.body as TakeUpScratchpadResponse).moved).toBe(2);
+
+		const all = (await listEntries(url, "t2", ctrl2, "all=true")).body as ScratchpadListResponse;
+		expect(all.entries.map(e => e.id)).toEqual([standing.id, toStrike.id]);
+		expect(all.entries[0].at).toBe(standing.at);
+		expect(all.entries[0].struck_at).toBeNull();
+		expect(all.entries[0].reason).toBeNull();
+		expect(all.entries[1].at).toBe(toStrike.at);
+		expect(all.entries[1].struck_at).toBe(struck.struck_at);
+		expect(all.entries[1].reason).toBe("settled before handoff");
+	});
+
+	test("rejects fractional limit with 400 and rejects overlong text with valid evidence without writing", async () => {
+		const { url, ctrl1 } = await setupWorld();
+
+		const fractional = await listEntries(url, "t1", ctrl1, "limit=2.5");
+		expect(fractional.res.status).toBe(400);
+		expect((fractional.body as ErrorResponse).error).toBe("bad_request");
+
+		const overlong = await postEntry(url, "t1", ctrl1, {
+			text: "x".repeat(1001),
+			standing_rule: false,
+			evidence: "valid evidence string",
+		});
+		expect(overlong.res.status).toBe(400);
+		expect((overlong.body as ErrorResponse).error).toBe("bad_request");
+		expect((overlong.body as ErrorResponse).message).toContain("an entry needs a text of 1 to 1000 characters");
+
+		const all = (await listEntries(url, "t1", ctrl1, "all=true")).body as ScratchpadListResponse;
+		expect(all.entries).toEqual([]);
 	});
 });

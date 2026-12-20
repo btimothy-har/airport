@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 import { importFixture, runMigrate } from "./import-fixture.ts";
 
@@ -53,7 +54,7 @@ async function startServer(home: string, extraEnv: Record<string, string | undef
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -178,7 +179,7 @@ describe("airport HTTP server", () => {
 	test("non-loopback bind address is refused on startup", async () => {
 		const home = mkHome();
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "0.0.0.0:0" },
+			env: testServerEnv(home, { AIRPORT_BIND: "0.0.0.0:0" }),
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -202,7 +203,7 @@ describe("airport HTTP server", () => {
 		const beforeBytes = fs.readFileSync(dbPath);
 
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+			env: testServerEnv(home),
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -307,6 +308,7 @@ describe("airport HTTP server", () => {
 			AIRPORT_HOME: legacyHome,
 			XDG_STATE_HOME: xdgState,
 			AIRPORT_BIND: "127.0.0.1:0",
+			AIRPORT_ADMIN_TOKEN_FILE: path.join(serverHome, "human-token"),
 		};
 		delete env.AIRPORT_SERVER_HOME;
 		delete env.AIRPORT_SERVER_DB_PATH;
@@ -553,7 +555,7 @@ describe("airport HTTP server", () => {
 		const urlFile = path.join(home, "server.url");
 		const beforeDb = fs.readFileSync(dbPath);
 		const beforeUrl = fs.readFileSync(urlFile, "utf8");
-		expect(await runCli(["serve"], { AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" })).toEqual({
+		expect(await runCli(["serve"], { AIRPORT_SERVER_HOME: home, AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"), AIRPORT_BIND: "127.0.0.1:0" })).toEqual({
 			exitCode: 1,
 			stdout: "",
 			stderr: "airport-server serve: server already running for this home\n",
@@ -562,6 +564,7 @@ describe("airport HTTP server", () => {
 		expect(
 			await runCli(["serve"], {
 				AIRPORT_SERVER_HOME: home,
+				AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"),
 				AIRPORT_SERVER_DB_PATH: untouchedDb,
 				AIRPORT_BIND: "127.0.0.1:0",
 			}),
@@ -594,7 +597,7 @@ describe("airport HTTP server", () => {
 		const { url } = await startServer(homeA);
 		const authority = url.replace("http://", "");
 		const homeB = mkHome();
-		const res = await runCli(["serve"], { AIRPORT_SERVER_HOME: homeB, AIRPORT_BIND: authority });
+		const res = await runCli(["serve"], { AIRPORT_SERVER_HOME: homeB, AIRPORT_ADMIN_TOKEN_FILE: path.join(homeB, "human-token"), AIRPORT_BIND: authority });
 		expect(res.exitCode).toBe(1);
 		expect(res.stderr).toContain(`bind ${authority}`);
 		expect(fs.existsSync(path.join(homeB, "server.lock"))).toBe(false);

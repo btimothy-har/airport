@@ -307,7 +307,7 @@ pub fn run_sessions(
 ) -> Result<String, AirportError> {
     let folder_of = |t: &Tower| real(Path::new(t.folder.as_deref().unwrap_or(&t.place_path)));
     let folder = folder_of(&ctx.tower);
-    let list_client = cfg.tower_list_client(env, None)?;
+    let list_client = cfg.caller_client(env, &ctx.space)?;
     let towers = get_json::<TowerListResponse>(&list_client, "/api/v1/towers")?.towers;
     let home = airport_home(env)?;
     let mut places = Vec::new();

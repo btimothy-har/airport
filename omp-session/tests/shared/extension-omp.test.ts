@@ -7,7 +7,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createClient, type AirportClient } from "../../../client/index.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { paths } from "../../../core/store/store.ts";
 import { controllerRole, flightRole } from "../../../core/format/text.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
@@ -194,7 +193,7 @@ describe("an omp of the pinned release", () => {
 
 		expect(controller.system.split("\n").filter(line => line.startsWith("⁂ "))).toEqual(["⁂ Who you are", "⁂ How you decide", "⁂ Your part in the work", "⁂ The standard you hold work to", "⁂ How you write to the user", "⁂ What you work with", "⁂ Check before you send"]);
 		expect(controller.system).toContain("You are the controller in the tower of the Herdr workspace `alpha`");
-		expect(controller.system).toContain("Flights work in this repository unless a flight names another with repo.");
+		expect(controller.system).toContain("Flights work in this repository's folder the tower is opened at; another repository needs a tower of its own.");
 		// omp's live values come from its own data: nothing of the template's code is left, and a variable omp renamed would leave its list empty.
 		expect(controller.system).not.toMatch(/\{\{|\{%/);
 		expect(controller.system.split("### Your tools\n\n")[1].split("\n")[0].split(", ")).toEqual(expect.arrayContaining(["read", "bash", "ticket", "flight", "scratchpad", "report"]));
@@ -433,7 +432,7 @@ export default function (pi) {
 		const srv = await startOmpServer(true);
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
-		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, paths(home, SPACE), false).filter(word => word.startsWith("--plugin-dir="));
+		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false).filter(word => word.startsWith("--plugin-dir="));
 		expect(pluginDirs).toHaveLength(2);
 		const controller = firstRequest(dir, await srv.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG, ...pluginDirs]);
 		// A flight's command names the folder of its extension as a plugin root (`--plugin-dir "${6%/*}"`).
@@ -502,11 +501,11 @@ export default function (pi) {
 		fs.writeFileSync(path.join(agent, "config.yml"), `setupVersion: 2\nstartup:\n  setupWizard: false\nworktree:\n  onStart: create\n  base: ${path.join(dir, "wt")}\n`);
 		const srv = await startOmpServer(true);
 		const ctrlEnv = await srv.controllerEnv(home);
-		const p = paths(home, SPACE);
-		fs.mkdirSync(p.dir, { recursive: true });
-		fs.writeFileSync(p.role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
+		const spaceDir = path.join(home, "spaces", SPACE);
+		fs.mkdirSync(spaceDir, { recursive: true });
+		fs.writeFileSync(path.join(spaceDir, "controller.md"), controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
-		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, p, false);
+		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false);
 		const overlay = `--config=${path.join(SOURCE_DIR, "..", "controller", "controller.yml")}`;
 		expect(launch).toContain(overlay);
 		expect(launch).toContain("--continue");

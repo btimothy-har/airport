@@ -98,6 +98,7 @@ export function makeInstallSandbox(tempDirs: string[]) {
 		PATH: `${stubBin}:${path.dirname(process.execPath)}:${xdgBin}:/usr/bin:/bin`,
 		HOME: userHome,
 		XDG_BIN_HOME: xdgBin,
+		XDG_CONFIG_HOME: path.join(root, "xdg-config"),
 		XDG_STATE_HOME: xdgState,
 		AIRPORT_HOME: state,
 		PI_CODING_AGENT_DIR: path.join(root, "omp-agent"),

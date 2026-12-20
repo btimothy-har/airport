@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 
 type Plan = components["schemas"]["Plan"];
@@ -36,7 +37,7 @@ async function startServer() {
 	temps.push(home);
 	const urlFile = path.join(home, "server.url");
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: testServerEnv(home),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -305,7 +306,7 @@ describe("flight plans access control and SSE visibility", () => {
 				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
 			});
 			expect(patch.status, `PATCH: ${label}`).toBe(409);
-			expect(((await patch.json()) as ErrorResponse).message).toBe("omp_session_id is already held by another session");
+			expect(((await patch.json()) as ErrorResponse).message).toContain("flight f1");
 			const file = await postPlan(url, tok, "sess-f1");
 			expect(file.status, `POST plan: ${label}`).toBe(403);
 		}

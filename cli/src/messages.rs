@@ -113,7 +113,7 @@ pub(crate) fn live_flight<'a>(
         .filter(|w| !w.is_empty())
         && !is_main(flight, Path::new(&wt))
     {
-        let list_client = cfg.tower_list_client(rt.env, Some(&ctx.space))?;
+        let list_client = cfg.caller_client(rt.env, &ctx.space)?;
         let others = others_in_worktree(
             rt.runner,
             &list_client,

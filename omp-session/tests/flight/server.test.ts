@@ -10,7 +10,6 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { AckMode, Delivery, ServerEvent } from "../../../client/index.ts";
 import { assignText } from "../../../core/format/text.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { DELIVERY_FILE, wakeFolder } from "../../../core/store/deliveries.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
@@ -262,8 +261,8 @@ describe("flight server mailbox", () => {
 		await rig.fire("message_start", userStart(parts(expected)));
 		await until("the delivery to ack idle_started", async () => (await ctrl.deliveries.get(created.delivery.id)).state === "delivered");
 		expect((await ctrl.deliveries.get(created.delivery.id)).ack_mode).toBe("idle_started");
-		expect(fs.existsSync(wakeFolder(rig.home))).toBe(false);
-		expect(fs.existsSync(path.join(rig.home, DELIVERY_FILE))).toBe(false);
+		expect(fs.existsSync(path.join(rig.home, "wake"))).toBe(false);
+		expect(fs.existsSync(path.join(rig.home, "deliveries.db"))).toBe(false);
 	});
 
 	test("real ticket assignment, board mention, and peer busy delivery arrive and ack queued_aside over the real server", async () => {

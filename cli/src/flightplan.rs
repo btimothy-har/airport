@@ -318,7 +318,7 @@ pub fn run_flightplan_person(
             PlanAnswerAction::Refuse
         };
         let ctrl = cfg.controller_client(env, &space)?;
-        let admin = cfg.admin_client(env)?;
+        let admin = cfg.person_token_client(env)?;
         let answered = post_plan_act(
             &admin,
             &ctrl,
@@ -333,7 +333,7 @@ pub fn run_flightplan_person(
         Ok(next_text(&answered))
     } else {
         let ctrl = cfg.controller_client(env, &space)?;
-        let admin = cfg.admin_client(env)?;
+        let admin = cfg.person_token_client(env)?;
         post_plan_act(
             &admin,
             &ctrl,
