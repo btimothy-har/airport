@@ -3,11 +3,11 @@ use super::tower_tab::{
     ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext, ensure_controller,
     open_controller,
 };
-use super::tower_tab_tests::{ScriptedRunner, TabFixture, fail, mk_tower, raw};
-use super::types::{AppSpace, AppTab, AppTerminal};
+use super::tower_tab_tests::{
+    RecordingRunner, ScriptedRunner, TabFixture, fail, mk_space, mk_tower, ok, raw,
+};
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, ServerConfig, TOKEN_FILE_ENV};
 use crate::places::SERVER_OLDER_MESSAGE;
-use crate::run::CommandOutput;
 use crate::status::refuse_if_folder_held;
 use crate::test_env::env_of;
 use crate::test_support::{FakeHttp, spawn_http};
@@ -16,38 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-
-fn ok(stdout: &str) -> CommandOutput {
-    CommandOutput {
-        code: 0,
-        stdout: stdout.into(),
-        stderr: String::new(),
-    }
-}
-
-fn empty_space(id: &str, folder: &str, tabs: Vec<AppTab>) -> AppSpace {
-    AppSpace {
-        id: id.into(),
-        folder: folder.into(),
-        machine: None,
-        active: true,
-        tabs,
-    }
-}
-
-fn tab_of(id: &str, name: &str, terminals: &[(&str, &str)]) -> AppTab {
-    AppTab {
-        id: id.into(),
-        name: name.into(),
-        terminals: terminals
-            .iter()
-            .map(|(t, p)| AppTerminal {
-                terminal: (*t).into(),
-                pane: (*p).into(),
-            })
-            .collect(),
-    }
-}
 
 #[test]
 fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_tab() {
@@ -73,12 +41,8 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
     let marker_path = f.p.dir.join("taken-from");
     let marker_at_move: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
     let m_a = Arc::clone(&marker_at_move);
-    let runner_a = ScriptedRunner {
-        handler: move |prog: &str, args: &[&str]| match (
-            prog,
-            args.first().copied(),
-            args.get(1).copied(),
-        ) {
+    let runner_a = RecordingRunner::new(move |prog: &str, args: &[&str]| {
+        match (prog, args.first().copied(), args.get(1).copied()) {
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 ok(r#"{"tab":"tb-ctrl","terminal":"t-ctrl"}"#)
             }
@@ -87,8 +51,8 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
                 fail("move boom")
             }
             other => panic!("unexpected {other:?}"),
-        },
-    };
+        }
+    });
     let base_json = serde_json::to_string(&base).unwrap();
     let http_a = FakeHttp::new(&[
         raw(201, &base_json),
@@ -106,7 +70,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
     )
     .unwrap_err();
     assert!(err.message.contains("move boom"), "got: {}", err.message);
-    assert!(http_a.has("PATCH", "/api/v1/towers/sp1"));
     assert!(http_a.has("POST", "/api/v1/towers/sp1/controller/take-up"));
     assert_eq!(
         *marker_at_move.lock().unwrap(),
@@ -114,35 +77,32 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         "taken-from must be cleared before tab.move"
     );
 
-    // Retry ensure_controller with the saved controller tab still at index 1 -> no second tab.new, moves to index 1.
+    // Build `saved` from the exact PATCH body Part A wrote, so a wrong saved controller fails.
+    let patch_body = http_a
+        .body_of("PATCH", "/api/v1/towers/sp1")
+        .expect("Part A must PATCH /api/v1/towers/sp1 before tab.move");
+    let saved_ctrl: ControllerRecord =
+        serde_json::from_value(patch_body["controller"].clone()).unwrap();
+    assert_eq!(saved_ctrl.terminal, "t-ctrl");
+    assert_eq!(saved_ctrl.tab, "tb-ctrl");
     let mut saved = base.clone();
-    saved.controller = Some(ControllerRecord {
-        terminal: "t-ctrl".into(),
-        tab: "tb-ctrl".into(),
-        since: 10_000,
-        launched: 10_000,
-    });
+    saved.controller = Some(saved_ctrl);
     let saved_json = serde_json::to_string(&saved).unwrap();
-    let calls_retry: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let cr = Arc::clone(&calls_retry);
-    let runner_retry = ScriptedRunner {
-        handler: move |prog: &str, args: &[&str]| {
-            cr.lock()
-                .unwrap()
-                .push(format!("{prog} {}", args.join(" ")));
-            match (prog, args.first().copied(), args.get(1).copied()) {
-                ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
-                ("hc", Some("get"), _) => ok(r#"{"status":{"app":"omp","state":"idle"}}"#),
-                other => panic!("unexpected {other:?}"),
-            }
-        },
-    };
-    let space_idx1 = empty_space(
+
+    // Retry ensure_controller with the saved controller tab at index 1 -> no second tab.new, moves to index 1.
+    let runner_retry = RecordingRunner::new(|prog: &str, args: &[&str]| {
+        match (prog, args.first().copied(), args.get(1).copied()) {
+            ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
+            ("hc", Some("get"), _) => ok(r#"{"status":{"app":"omp","state":"idle"}}"#),
+            other => panic!("unexpected {other:?}"),
+        }
+    });
+    let space_idx1 = mk_space(
         "sp1",
         &f.folder,
         vec![
-            tab_of("tb-other", "work", &[("t-w", "p-w")]),
-            tab_of("tb-ctrl", "tower", &[("t-ctrl", "p-ctrl")]),
+            ("tb-other", "work", vec!["t-w"]),
+            ("tb-ctrl", "tower", vec!["t-ctrl"]),
         ],
     );
     let http_retry = FakeHttp::new(&[raw(200, &saved_json)]);
@@ -157,16 +117,20 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
     )
     .unwrap();
     assert_eq!(outcome, EnsureOutcome::Kept);
-    let retry_log = calls_retry.lock().unwrap();
-    assert!(!retry_log.iter().any(|c| c.contains("tab.new")));
+    let do_calls = runner_retry.ran("herdr-app", "do");
     assert!(
-        retry_log
+        !do_calls
             .iter()
-            .any(|c| c.contains("tab.move") && c.contains(r#""index":1"#))
+            .any(|c| c.get(2).map(String::as_str) == Some("tab.new"))
+    );
+    assert!(
+        do_calls
+            .iter()
+            .any(|c| c.get(2).map(String::as_str) == Some("tab.move")
+                && c.get(3).is_some_and(|p| p.contains(r#""index":1"#)))
     );
 
-    // Part B: open_controller fails at pane.split; retry via give_tower makes only companion shell,
-    // no second tab.new, and focuses controller; also pane.focus error is surfaced.
+    // Part B: open_controller fails at pane.split; retry via give_tower makes only companion shell.
     let sp1_single_pane = serde_json::json!({
         "spaces": [{
             "id": "sp1", "folder": f.folder, "machine": null, "active": true,
@@ -203,23 +167,16 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
     assert!(split_err.message.contains("split boom"));
     assert!(http_split.has("PATCH", "/api/v1/towers/sp1"));
 
-    let retry_cmds: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let rc = Arc::clone(&retry_cmds);
-    let sp1_for_give = sp1_single_pane.clone();
-    let runner_repair = ScriptedRunner {
-        handler: move |prog: &str, args: &[&str]| {
-            rc.lock()
-                .unwrap()
-                .push(format!("{prog} {}", args.join(" ")));
-            match (prog, args.first().copied(), args.get(1).copied()) {
-                ("herdr-app", Some("ls"), _) => ok(&sp1_for_give),
-                ("hc", Some("get"), _) => ok(r#"{"status":{"app":"omp","state":"idle"}}"#),
-                ("herdr-app", Some("do"), Some("pane.split")) => ok("{}"),
-                ("herdr-app", Some("do"), Some("pane.focus")) => ok("{}"),
-                other => panic!("unexpected {other:?}"),
-            }
-        },
-    };
+    let sp1_for_give = sp1_single_pane;
+    let runner_repair = RecordingRunner::new(move |prog: &str, args: &[&str]| {
+        match (prog, args.first().copied(), args.get(1).copied()) {
+            ("herdr-app", Some("ls"), _) => ok(&sp1_for_give),
+            ("hc", Some("get"), _) => ok(r#"{"status":{"app":"omp","state":"idle"}}"#),
+            ("herdr-app", Some("do"), Some("pane.split")) => ok("{}"),
+            ("herdr-app", Some("do"), Some("pane.focus")) => ok("{}"),
+            other => panic!("unexpected {other:?}"),
+        }
+    });
     let towers_list = serde_json::json!({"towers": [saved]}).to_string();
     let http_repair = FakeHttp::new(&[
         raw(200, &towers_list),
@@ -236,10 +193,26 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
     )
     .unwrap();
     assert_eq!(said, None);
-    let log = retry_cmds.lock().unwrap();
-    assert!(!log.iter().any(|c| c.contains("tab.new")));
-    assert_eq!(log.iter().filter(|c| c.contains("pane.split")).count(), 1);
-    assert_eq!(log.iter().filter(|c| c.contains("pane.focus")).count(), 1);
+    let repair_do = runner_repair.ran("herdr-app", "do");
+    assert!(
+        !repair_do
+            .iter()
+            .any(|c| c.get(2).map(String::as_str) == Some("tab.new"))
+    );
+    assert_eq!(
+        repair_do
+            .iter()
+            .filter(|c| c.get(2).map(String::as_str) == Some("pane.split"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        repair_do
+            .iter()
+            .filter(|c| c.get(2).map(String::as_str) == Some("pane.focus"))
+            .count(),
+        1
+    );
 
     // pane.focus failure is surfaced as Err.
     let sp1_two_panes = serde_json::json!({
@@ -298,8 +271,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
     let existing_json = serde_json::to_string(&existing).unwrap();
     f.symlink_token();
 
-    let tab_new_payloads: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
-    let cap = Arc::clone(&tab_new_payloads);
     let sp_after = serde_json::json!({
         "spaces": [{
             "id": "sp1", "folder": f.folder, "machine": null, "active": true,
@@ -310,27 +281,22 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
         }]
     })
     .to_string();
-    let runner = ScriptedRunner {
-        handler: move |prog: &str, args: &[&str]| match (
-            prog,
-            args.first().copied(),
-            args.get(1).copied(),
-        ) {
+    let runner = RecordingRunner::new(move |prog: &str, args: &[&str]| {
+        match (prog, args.first().copied(), args.get(1).copied()) {
             ("herdr-app", Some("do"), Some("tab.new")) => {
-                cap.lock()
-                    .unwrap()
-                    .push(serde_json::from_str(args[2]).unwrap());
                 ok(r#"{"tab":"tb-new","terminal":"t-new"}"#)
             }
             ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
             ("herdr-app", Some("ls"), _) => ok(&sp_after),
             other => panic!("unexpected {other:?}"),
-        },
-    };
+        }
+    });
     let claim_ok = serde_json::json!({
         "place_key": recorded_s, "tower_id": "sp1", "token_id": "tok_1", "claimed_at": 1000
     })
     .to_string();
+    // Extra 200 responses ensure a mutant that calls take-up does not fail on queue exhaustion
+    // and instead fails on the explicit take-up / tower-list assertions below.
     let http = FakeHttp::new(&[
         raw(200, &existing_json),
         raw(200, r#"{"claims":[]}"#),
@@ -338,15 +304,13 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
         raw(200, &claim_ok),
         raw(201, &existing_json),
         raw(200, &existing_json),
+        raw(200, "null"),
+        raw(200, "{}"),
     ]);
     let empty_known = HashMap::new();
     let read_live = || Some(HashMap::new());
     let claim_ctx = FolderClaimContext::new(&[], &empty_known, &read_live);
-    let space = empty_space(
-        "sp1",
-        &f.folder,
-        vec![tab_of("tb-work", "work", &[("t-w", "p-w")])],
-    );
+    let space = mk_space("sp1", &f.folder, vec![("tb-work", "work", vec!["t-w"])]);
     let out = ensure_controller(
         &f.ctx(&runner),
         &http.store(&f.home),
@@ -358,15 +322,27 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
     )
     .unwrap();
     assert_eq!(out, EnsureOutcome::Created);
-    let made = tab_new_payloads.lock().unwrap();
-    assert_eq!(made.len(), 1);
-    assert_eq!(made[0]["folder"], recorded_s);
-    assert_eq!(made[0]["focus"], false);
-    assert!(!http.has("POST", "/api/v1/towers/sp1/take-up"));
+    let tab_news: Vec<serde_json::Value> = runner
+        .ran("herdr-app", "do")
+        .into_iter()
+        .filter(|c| c.get(2).map(String::as_str) == Some("tab.new"))
+        .map(|c| serde_json::from_str(&c[3]).unwrap())
+        .collect();
+    assert_eq!(tab_news.len(), 1);
+    assert_eq!(tab_news[0]["folder"], recorded_s);
+    assert_eq!(tab_news[0]["focus"], false);
+    assert!(
+        !http.calls().iter().any(|(_, p, _)| p.contains("take-up")),
+        "remade closed tab must never call any take-up endpoint"
+    );
+    assert!(
+        !http.has("GET", "/api/v1/towers"),
+        "remade closed tab must not list towers for take-up"
+    );
 }
 
 #[test]
-fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
+fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere() {
     let f = TabFixture::new("allow-home", 50_000);
     let real_home = f.root.join("real-home");
     let link_to_home = f.root.join("home-link");
@@ -381,9 +357,6 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
     let other_s = other_dir.display().to_string();
     f.symlink_token();
 
-    // 1. Symlinked user_home + recorded folder == real_home -> --allow-home present.
-    // 2. Real user_home + recorded folder is a symlink to home -> --allow-home absent.
-    // 3. Space folder is home, recorded folder is elsewhere -> --allow-home absent.
     let cases = [
         (
             "symlinked-user-home",
@@ -411,20 +384,16 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             launched: 1_000,
         });
         let t_json = serde_json::to_string(&tower).unwrap();
-        let sent_line: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-        let cap = Arc::clone(&sent_line);
-        let runner = ScriptedRunner {
-            handler: move |prog: &str, args: &[&str]| match (prog, args.first().copied()) {
-                ("hc", Some("get")) => {
-                    ok(r#"{"status":null,"pid":42,"foreground":{"name":"zsh","pid":42}}"#)
-                }
-                ("hc", Some("send")) => {
-                    *cap.lock().unwrap() = Some(args[3].into());
-                    ok("{}")
-                }
-                other => panic!("unexpected {other:?}"),
-            },
-        };
+        let runner =
+            RecordingRunner::new(
+                |prog: &str, args: &[&str]| match (prog, args.first().copied()) {
+                    ("hc", Some("get")) => {
+                        ok(r#"{"status":null,"pid":42,"foreground":{"name":"zsh","pid":42}}"#)
+                    }
+                    ("hc", Some("send")) => ok("{}"),
+                    other => panic!("unexpected {other:?}"),
+                },
+            );
         let ctx = TowerTabContext {
             install: &f.install,
             home: &f.home,
@@ -447,11 +416,7 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             raw(201, &t_json),
             raw(200, &t_json),
         ]);
-        let sp = empty_space(
-            "sp1",
-            sp_folder,
-            vec![tab_of("tb-ctrl", "tower", &[("t-ctrl", "p-ctrl")])],
-        );
+        let sp = mk_space("sp1", sp_folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
         ensure_controller(
             &ctx,
             &http.store(&f.home),
@@ -462,15 +427,14 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             Some(&claim_ctx),
         )
         .unwrap();
-        let line = sent_line.lock().unwrap().clone().expect(name);
+        let send_calls = runner.ran("hc", "send");
+        assert_eq!(send_calls.len(), 1);
         assert_eq!(
-            line.contains("--allow-home"),
+            send_calls[0][4].contains("--allow-home"),
             expect_allow_home,
-            "case {name}: line={line}"
+            "relaunch case {name}"
         );
-        // Also verify first-launch open_controller argv for the same case.
-        let open_argv: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let cap_argv = Arc::clone(&open_argv);
+
         let sp_after = serde_json::json!({
             "spaces": [{
                 "id": "sp1", "folder": sp_folder, "machine": null, "active": true,
@@ -481,27 +445,16 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             }]
         })
         .to_string();
-        let runner_open = ScriptedRunner {
-            handler: move |prog: &str, args: &[&str]| match (
-                prog,
-                args.first().copied(),
-                args.get(1).copied(),
-            ) {
+        let runner_open = RecordingRunner::new(move |prog: &str, args: &[&str]| {
+            match (prog, args.first().copied(), args.get(1).copied()) {
                 ("herdr-app", Some("do"), Some("tab.new")) => {
-                    let p: serde_json::Value = serde_json::from_str(args[2]).unwrap();
-                    *cap_argv.lock().unwrap() = p["argv"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|v| v.as_str().unwrap().to_string())
-                        .collect();
                     ok(r#"{"tab":"tb-open","terminal":"t-open"}"#)
                 }
                 ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
                 ("herdr-app", Some("ls"), _) => ok(&sp_after),
                 other => panic!("unexpected {other:?}"),
-            },
-        };
+            }
+        });
         let ctx_open = TowerTabContext {
             install: &f.install,
             home: &f.home,
@@ -525,18 +478,21 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             &claimed_open,
         )
         .unwrap();
+        let payload: serde_json::Value =
+            serde_json::from_str(&runner_open.ran("herdr-app", "do")[0][3]).unwrap();
+        let argv = payload["argv"].as_array().unwrap();
         assert_eq!(
-            open_argv
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|w| w == "--allow-home"),
+            argv.iter().any(|w| w.as_str() == Some("--allow-home")),
             expect_allow_home,
             "open_controller case {name}"
         );
     }
+}
 
-    // 4. Failed hc send leaves launched unchanged (no PATCH) and reports error.
+#[test]
+fn failed_hc_send_on_relaunch_leaves_launched_unchanged_and_surfaces_error() {
+    let f = TabFixture::new("send-fail", 50_000);
+    f.symlink_token();
     let mut tower = mk_tower("sp1", &f.folder);
     tower.controller = Some(ControllerRecord {
         terminal: "t-ctrl".into(),
@@ -545,8 +501,8 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
         launched: 1_000,
     });
     let t_json = serde_json::to_string(&tower).unwrap();
-    let runner_send_fail = ScriptedRunner {
-        handler: move |prog: &str, args: &[&str]| match (prog, args.first().copied()) {
+    let runner = ScriptedRunner {
+        handler: |prog: &str, args: &[&str]| match (prog, args.first().copied()) {
             ("hc", Some("get")) => {
                 ok(r#"{"status":null,"pid":99,"foreground":{"name":"bash","pid":99}}"#)
             }
@@ -558,20 +514,19 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
     let read_live = || Some(HashMap::new());
     let claim_ctx = FolderClaimContext::new(&[], &empty_known, &read_live);
     let claim_ok = f.claim_json("sp1", "tok_1");
-    let http_send_fail = FakeHttp::new(&[
+    // Extra 200 responses ensure a mutant ignoring send error fails on our assertions, not queue exhaustion.
+    let http = FakeHttp::new(&[
         raw(200, &t_json),
         raw(200, r#"{"claims":[]}"#),
         raw(201, &t_json),
         raw(200, &claim_ok),
+        raw(201, &t_json),
+        raw(200, &t_json),
     ]);
-    let sp = empty_space(
-        "sp1",
-        &f.folder,
-        vec![tab_of("tb-ctrl", "tower", &[("t-ctrl", "p-ctrl")])],
-    );
+    let sp = mk_space("sp1", &f.folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
     let err = ensure_controller(
-        &f.ctx(&runner_send_fail),
-        &http_send_fail.store(&f.home),
+        &f.ctx(&runner),
+        &http.store(&f.home),
         &sp,
         true,
         &HashSet::from(["sp1".into()]),
@@ -581,28 +536,41 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
     .unwrap_err();
     assert!(err.message.contains("send broken"));
     assert!(
-        !http_send_fail.has("PATCH", "/api/v1/towers/sp1"),
+        !http.has("PATCH", "/api/v1/towers/sp1"),
         "failed hc send must not PATCH launched timestamp"
     );
+}
 
-    // 5. All supported shells (bash, fish, sh, dash, ksh) trigger relaunch when pid matches.
+#[test]
+fn relaunch_triggers_for_all_supported_shells() {
+    let f = TabFixture::new("shells", 50_000);
+    f.symlink_token();
+    let mut tower = mk_tower("sp1", &f.folder);
+    tower.controller = Some(ControllerRecord {
+        terminal: "t-ctrl".into(),
+        tab: "tb-ctrl".into(),
+        since: 1_000,
+        launched: 1_000,
+    });
+    let t_json = serde_json::to_string(&tower).unwrap();
+    let empty_known = HashMap::new();
+    let read_live = || Some(HashMap::new());
+    let claim_ctx = FolderClaimContext::new(&[], &empty_known, &read_live);
+    let claim_ok = f.claim_json("sp1", "tok_1");
+    let sp = mk_space("sp1", &f.folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
+
     for shell in ["bash", "fish", "sh", "dash", "ksh"] {
-        let sent = Arc::new(Mutex::new(false));
-        let s_flag = Arc::clone(&sent);
         let shell_s = shell.to_string();
-        let runner_sh = ScriptedRunner {
-            handler: move |prog: &str, args: &[&str]| match (prog, args.first().copied()) {
+        let runner = RecordingRunner::new(move |prog: &str, args: &[&str]| {
+            match (prog, args.first().copied()) {
                 ("hc", Some("get")) => ok(&format!(
                     r#"{{"status":null,"pid":77,"foreground":{{"name":"{shell_s}","pid":77}}}}"#
                 )),
-                ("hc", Some("send")) => {
-                    *s_flag.lock().unwrap() = true;
-                    ok("{}")
-                }
+                ("hc", Some("send")) => ok("{}"),
                 other => panic!("unexpected {other:?}"),
-            },
-        };
-        let http_sh = FakeHttp::new(&[
+            }
+        });
+        let http = FakeHttp::new(&[
             raw(200, &t_json),
             raw(200, r#"{"claims":[]}"#),
             raw(201, &t_json),
@@ -611,8 +579,8 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             raw(200, &t_json),
         ]);
         ensure_controller(
-            &f.ctx(&runner_sh),
-            &http_sh.store(&f.home),
+            &f.ctx(&runner),
+            &http.store(&f.home),
             &sp,
             true,
             &HashSet::from(["sp1".into()]),
@@ -620,13 +588,16 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             Some(&claim_ctx),
         )
         .unwrap();
-        assert!(*sent.lock().unwrap(), "shell {shell} must trigger relaunch");
+        assert_eq!(
+            runner.ran("hc", "send").len(),
+            1,
+            "shell {shell} must relaunch"
+        );
     }
 }
 
 #[test]
-fn ensure_tower_exists_refuses_409_collision_on_different_place_key_and_status_maps_older_server_404()
- {
+fn ensure_tower_exists_refuses_409_collision_on_different_place_key() {
     let f = TabFixture::new("409-collision", 10_000);
     let base = mk_tower("sp1", &f.folder);
     let mut other = mk_tower("sp1", "/other-place");
@@ -646,8 +617,11 @@ fn ensure_tower_exists_refuses_409_collision_on_different_place_key_and_status_m
         )
     );
     assert!(!http.has("PATCH", "/api/v1/towers/sp1"));
+}
 
-    // status refuse_if_folder_held maps 404 on /api/v1/folder-claims to SERVER_OLDER_MESSAGE.
+#[test]
+fn status_maps_older_server_404_on_folder_claims() {
+    let f = TabFixture::new("older-status", 10_000);
     let (url, bg) = spawn_http(1, |m, p| match (m, p) {
         ("GET", p) if p.starts_with("/api/v1/folder-claims") => {
             (404, r#"{"error":"not_found","message":"no route"}"#.into())
@@ -671,17 +645,17 @@ fn ensure_tower_exists_refuses_409_collision_on_different_place_key_and_status_m
     let older_err = refuse_if_folder_held(&runner, &cfg, &env, "sp1").unwrap_err();
     assert_eq!(older_err.message, SERVER_OLDER_MESSAGE);
     assert_eq!(bg.join().unwrap().len(), 1);
+}
 
-    // Dangling controller.token symlink is replaced cleanly by ensure_controller_token.
+#[test]
+fn ensure_controller_token_replaces_dangling_symlink() {
+    let f = TabFixture::new("dangling-tok", 10_000);
     fs::create_dir_all(&f.p.dir).unwrap();
     let link = f.p.dir.join("controller.token");
     #[cfg(unix)]
     std::os::unix::fs::symlink(PathBuf::from("/nonexistent/dangling-target"), &link).unwrap();
-    let http_tok = FakeHttp::new(&[raw(201, &f.mint_json("tok_fresh"))]);
-    let got = http_tok
-        .store(&f.home)
-        .ensure_controller_token("sp1")
-        .unwrap();
+    let http = FakeHttp::new(&[raw(201, &f.mint_json("tok_fresh"))]);
+    let got = http.store(&f.home).ensure_controller_token("sp1").unwrap();
     assert_eq!(got, link);
     assert_eq!(fs::read_link(&link).unwrap(), f.tok);
 }

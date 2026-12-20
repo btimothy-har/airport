@@ -281,18 +281,18 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
     );
 }
 
-struct RecordingRunner<F> {
-    calls: Mutex<Vec<Vec<String>>>,
-    handler: F,
+pub(super) struct RecordingRunner<F> {
+    pub(super) calls: Mutex<Vec<Vec<String>>>,
+    pub(super) handler: F,
 }
 impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> RecordingRunner<F> {
-    fn new(handler: F) -> Self {
+    pub(super) fn new(handler: F) -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
             handler,
         }
     }
-    fn ran(&self, prog: &str, sub: &str) -> Vec<Vec<String>> {
+    pub(super) fn ran(&self, prog: &str, sub: &str) -> Vec<Vec<String>> {
         self.calls
             .lock()
             .unwrap()
@@ -311,7 +311,7 @@ impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Reco
     }
 }
 
-fn ok(s: &str) -> CommandOutput {
+pub(super) fn ok(s: &str) -> CommandOutput {
     CommandOutput {
         code: 0,
         stdout: s.into(),
@@ -319,7 +319,7 @@ fn ok(s: &str) -> CommandOutput {
     }
 }
 
-fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)>) -> AppSpace {
+pub(super) fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)>) -> AppSpace {
     let tabs = tabs
         .into_iter()
         .map(|(tid, name, terms)| AppTab {
