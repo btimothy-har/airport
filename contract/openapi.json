@@ -3043,6 +3043,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "include_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4186,6 +4194,56 @@
         }
       }
     },
+    "/api/v1/towers/{tower_id}/status": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "get_tower_status",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TowerStatusResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/towers/{tower_id}/workspace/channels": {
       "get": {
         "tags": [
@@ -5061,6 +5119,16 @@
           "post_cursor": {
             "type": "integer",
             "format": "int64"
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TowerStatusResponse"
+              }
+            ]
           },
           "updates": {
             "type": "array",
@@ -8821,6 +8889,295 @@
             "items": {
               "$ref": "#/components/schemas/Tower"
             }
+          }
+        }
+      },
+      "TowerStatusFlight": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "terminal",
+          "launched",
+          "repo",
+          "copy",
+          "holds",
+          "assigned"
+        ],
+        "properties": {
+          "activity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionActivity"
+              }
+            ]
+          },
+          "activity_changed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "assigned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerStatusTicketRef"
+            }
+          },
+          "condition": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InboxCondition"
+              }
+            ]
+          },
+          "copy": {
+            "$ref": "#/components/schemas/WorkingCopyRecord"
+          },
+          "effort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightEffort"
+              }
+            ]
+          },
+          "grace_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "hold_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "holds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerStatusTicketRef"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "launched": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "omp_session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TowerStatusPlanSummary"
+              }
+            ]
+          },
+          "presence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionPresence"
+              }
+            ]
+          },
+          "presence_changed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/PlaceRef"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TowerStatusPlanSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "holds"
+        ],
+        "properties": {
+          "active_step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "holds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PlanState"
+          }
+        }
+      },
+      "TowerStatusQueue": {
+        "type": "object",
+        "required": [
+          "ready",
+          "fresh",
+          "done"
+        ],
+        "properties": {
+          "done": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerStatusTicketRef"
+            }
+          },
+          "fresh": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerStatusTicketRef"
+            }
+          },
+          "ready": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerStatusTicketRef"
+            }
+          }
+        }
+      },
+      "TowerStatusResponse": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "place_key",
+          "place_path",
+          "server_commit",
+          "flights",
+          "queue"
+        ],
+        "properties": {
+          "controller_presence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionPresence"
+              }
+            ]
+          },
+          "flights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TowerStatusFlight"
+            }
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceSettings"
+              }
+            ]
+          },
+          "place_key": {
+            "type": "string"
+          },
+          "place_path": {
+            "type": "string"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/TowerStatusQueue"
+          },
+          "server_commit": {
+            "type": "string"
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "TowerStatusTicketRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "assigned_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "done_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TicketState"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
