@@ -1,5 +1,6 @@
 pub mod choosers;
 pub mod controller_command;
+pub mod earlier_flights;
 pub mod folder_claim;
 pub mod give_tower;
 pub mod open;
@@ -11,6 +12,8 @@ pub mod types;
 
 #[cfg(test)]
 mod controller_command_tests;
+#[cfg(test)]
+mod earlier_flights_tests;
 #[cfg(test)]
 mod folder_claim_tests;
 #[cfg(test)]

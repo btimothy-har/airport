@@ -11,9 +11,9 @@ use crate::tower::folder_claim::{FolderClaimError, claim_folder};
 use crate::tower::take_up::{server_place_key, tower_folder, tower_space_folder};
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::{
-    ControllerRecord, CreateTowerRequest, MintTokenRequest, MintTokenResponse,
-    TakeUpControllerRequest, TakeUpScratchpadRequest, TokenRole, Tower, TowerListResponse,
-    UpdateTowerRequest,
+    ControllerRecord, CreateTowerRequest, FlightListResponse, FlightRecord, MintTokenRequest,
+    MintTokenResponse, TakeUpControllerRequest, TakeUpScratchpadRequest, TokenRole, Tower,
+    TowerListResponse, UpdateTowerRequest,
 };
 use std::path::{Path, PathBuf};
 
@@ -195,6 +195,37 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             },
             true,
         )?;
+        Ok(())
+    }
+
+    pub fn list_flights(&self, space: &str) -> Result<Vec<FlightRecord>, FolderClaimError> {
+        let path = format!("/api/v1/towers/{}/flights", encode_segment(space));
+        let resp: FlightListResponse = self.admin.request_json("GET", &path, true)?;
+        Ok(resp.flights)
+    }
+
+    pub fn list_flights_if_present(
+        &self,
+        space: &str,
+    ) -> Result<Option<Vec<FlightRecord>>, FolderClaimError> {
+        let path = format!("/api/v1/towers/{}/flights", encode_segment(space));
+        match self
+            .admin
+            .request_json::<FlightListResponse>("GET", &path, true)
+        {
+            Ok(resp) => Ok(Some(resp.flights)),
+            Err(err) if err.status == 404 => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub fn start_news(&self, space: &str) -> Result<(), FolderClaimError> {
+        let ctrl = self
+            .admin
+            .with_token_file(self.ensure_controller_token(space)?);
+        let path = format!("/api/v1/towers/{}/controller", encode_segment(space));
+        let _: serde_json::Value =
+            ctrl.patch_json(&path, &serde_json::json!({ "start_news": true }), true)?;
         Ok(())
     }
 }
