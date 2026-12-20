@@ -182,7 +182,10 @@ fn start_refuses_gone_copy_when_main_is_not_repo_or_has_no_commit() {
             space: "sp1".into(),
             tower,
             flights: vec![flight],
-            caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(url), None),
+            caller: crate::http::HttpClient::new(
+                crate::http::BaseUrl::Static(rec.url.clone()),
+                None,
+            ),
         };
         let runner = ScriptedRunner::new(move |_, args| match args[0] {
             "ls" => out(
@@ -208,7 +211,16 @@ fn start_refuses_gone_copy_when_main_is_not_repo_or_has_no_commit() {
             "{label}: {}",
             err.message
         );
-        assert_eq!(http.join().unwrap().len(), 2);
+        let calls: Vec<(String, String)> =
+            rec.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
+        assert_eq!(calls.len(), 2, "{label}: {calls:?}");
+        assert_eq!(calls[0].0, "GET");
+        assert!(
+            calls[0].1.contains("/sessions?prefix=sp1%2Fa%40t1"),
+            "{calls:?}"
+        );
+        assert_eq!(calls[1].0, "GET");
+        assert!(calls[1].1.starts_with("/api/v1/places"), "{calls:?}");
     }
     let _ = fs::remove_dir_all(&base);
 }
@@ -349,6 +361,17 @@ fn start_detects_main_checkout_via_symlink_and_trailing_slash_and_refuses_case_d
     )
     .unwrap_err();
     assert_eq!(err.message, "flight a is already running as t1");
-    assert_eq!(h_ref.join().unwrap().len(), 1);
+    let ref_calls: Vec<(String, String)> = rec_ref
+        .finish()
+        .into_iter()
+        .map(|(m, p, _)| (m, p))
+        .collect();
+    assert_eq!(
+        ref_calls,
+        vec![(
+            "GET".into(),
+            "/api/v1/towers/sp1/sessions?prefix=sp1%2Fa%40t1".into()
+        )]
+    );
     let _ = fs::remove_dir_all(&base);
 }
