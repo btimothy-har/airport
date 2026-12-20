@@ -84,4 +84,4 @@ For one omp session, from the repo root: `omp --plugin-dir extras/engineering` b
 
 These are static checks: they don't prove a model follows the rules.
 
-`/pr <words>` run by a real omp on a laid agent folder sends the command's text with the words in place of `$ARGUMENTS`; `program/tests/install/extras-omp.test.ts` checks it.
+`/pr <words>` run by a real omp on a laid agent folder sends the command's text with the words in place of `$ARGUMENTS`; `extras/tests/extras-omp.test.ts` checks it.

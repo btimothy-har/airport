@@ -15,7 +15,7 @@ Two skills (`pull-request`, `browser-checks`) and the `/pr` command, laid into o
 
 ## omp coupling
 
-- No TypeScript: the folder holds skills and a command file. Install and what the laid files do in a real omp: `program/tests/install/extras-omp.test.ts`.
+- No TypeScript: the folder holds skills and a command file. Install and what the laid files do in a real omp: `extras/tests/extras-omp.test.ts`.
 - Commands: omp reads `commands/*.md` of its agent folder and replaces `$ARGUMENTS`.
 - Skills: omp must list the `pull-request` and `browser-checks` skills by name.
 - Upgrade breakage to expect: skill-description handling (omp rewrites descriptions over 100 characters into a cached summary, so tests match skills by name).
@@ -26,5 +26,5 @@ Two skills (`pull-request`, `browser-checks`) and the `/pr` command, laid into o
 
 - Spawn the real `omp` (`omp -p --no-session --no-title --plugin-dir <dir> -e <capture>`): the last test in each of `pull-request.test.ts` and `browser-checks.test.ts`. The capture extension writes the provider payload to `CAPTURE_OUT` and exits before any model call. Each test makes its own temp dir under `os.tmpdir()`.
 - Pure unit tests: the other tests in the two skill test files.
-- `/pr` itself, run by omp from a laid agent folder, is tested in `program/tests/install/extras-omp.test.ts`.
+- `/pr` itself, run by omp from a laid agent folder, is tested in `extras/tests/extras-omp.test.ts`.
 - A new skill needs its own `<name>.test.ts`, per the README.
