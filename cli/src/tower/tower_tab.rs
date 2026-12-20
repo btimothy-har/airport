@@ -80,6 +80,7 @@ pub struct ClaimTicket {
     pub token_file: PathBuf,
     pub token_id: Option<String>,
     pub minted_here: bool,
+    pub claimed_here: bool,
 }
 
 fn read_link_target(link: &Path) -> io::Result<Option<PathBuf>> {
@@ -107,7 +108,10 @@ pub fn rollback_claim<T: Transport + Clone, C: Clock + Clone>(
         let _ = fs::remove_file(token_link);
         return;
     }
-    if release_if_reused && let Some(tid) = &claimed.token_id {
+    if release_if_reused
+        && claimed.claimed_here
+        && let Some(tid) = &claimed.token_id
+    {
         let _ = release_folder_claim(store.admin_client(), space, Some(tid));
     }
 }
@@ -116,6 +120,15 @@ pub fn claim_before_open<T: Transport + Clone, C: Clock + Clone>(
     store: &TowerClient<T, C>,
     p: &SpacePaths,
     base: &Tower,
+) -> Result<ClaimTicket, FolderClaimError> {
+    claim_before_open_with_held(store, p, base, None)
+}
+
+fn claim_before_open_with_held<T: Transport + Clone, C: Clock + Clone>(
+    store: &TowerClient<T, C>,
+    p: &SpacePaths,
+    base: &Tower,
+    held_token_id: Option<&str>,
 ) -> Result<ClaimTicket, FolderClaimError> {
     let token_link = p.dir.join("controller.token");
     let link_before =
@@ -131,10 +144,13 @@ pub fn claim_before_open<T: Transport + Clone, C: Clock + Clone>(
             .and_then(|n| n.to_str())
             .map(|n| n.strip_suffix(".tok").unwrap_or(n).to_string())
     });
-    let claimed = ClaimTicket {
+    let claimed_here =
+        minted_here || held_token_id.is_none() || token_id.as_deref() != held_token_id;
+    let mut claimed = ClaimTicket {
         token_file,
         token_id,
         minted_here,
+        claimed_here,
     };
     if let Err(err) = store.claim_folder(&base.id) {
         if err.kind == FolderClaimErrorKind::FolderClaimed {
@@ -152,7 +168,10 @@ pub fn claim_before_open<T: Transport + Clone, C: Clock + Clone>(
                 Ok(false)
             })();
             match retry {
-                Ok(true) => return Ok(claimed),
+                Ok(true) => {
+                    claimed.claimed_here = true;
+                    return Ok(claimed);
+                }
                 Ok(false) => {}
                 Err(retry_err) => {
                     rollback_claim(store, p, &base.id, &claimed, false);
@@ -178,7 +197,7 @@ pub fn check_folder_available<T: Transport + Clone, C: Clock + Clone>(
     space_id: &str,
     claim_ctx: Option<&FolderClaimContext<'_>>,
     earlier: Option<&str>,
-) -> Result<(), FolderClaimError> {
+) -> Result<Option<String>, FolderClaimError> {
     if let Some(cc) = claim_ctx {
         return ensure_folder_available(
             store.admin_client(),
@@ -461,7 +480,8 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             .as_ref()
             .map(server_place_key)
             .unwrap_or_else(|| folder_place_key(Path::new(&space.folder)));
-        check_folder_available(ctx, store, &place_key, &space.id, claim_ctx, earlier)?;
+        let held_token =
+            check_folder_available(ctx, store, &place_key, &space.id, claim_ctx, earlier)?;
         let base = match tower {
             Some(t) => t,
             None => {
@@ -494,10 +514,13 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
                 }
             }
         };
+        let claimed = claim_before_open_with_held(store, &p, &base, held_token.as_deref())?;
         if let Some((tab, terminal)) = found {
             let label = tower_label(&base).unwrap_or(&base.place_path);
-            write_role(ctx.install, &p, label, base.repo.is_some())?;
-            let _claimed = claim_before_open(store, &p, &base)?;
+            if let Err(err) = write_role(ctx.install, &p, label, base.repo.is_some()) {
+                rollback_claim(store, &p, &base.id, &claimed, true);
+                return Err(err.into());
+            }
             let now = ctx.clock.epoch_ms();
             let rec = ControllerRecord {
                 terminal,
@@ -508,7 +531,6 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             store.save_controller(&space.id, &base, &rec)?;
             return Ok(EnsureOutcome::Kept);
         }
-        let claimed = claim_before_open(store, &p, &base)?;
         // Skip listing towers when sessions already moved (resuming from taken-from), matching TS.
         let taken_from = if base.controller.is_none() {
             if dir_non_empty(&p.omp_sessions) {
@@ -577,7 +599,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         if ctx.clock.epoch_ms() - ctrl.launched < CONTROLLER_STARTING_MS {
             return Ok(EnsureOutcome::Starting);
         }
-        check_folder_available(
+        let held_token = check_folder_available(
             ctx,
             store,
             &server_place_key(&tower),
@@ -585,9 +607,12 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             claim_ctx,
             earlier,
         )?;
+        let claimed = claim_before_open_with_held(store, &p, &tower, held_token.as_deref())?;
         let label = tower_label(&tower).unwrap_or(&tower.place_path);
-        write_role(ctx.install, &p, label, tower.repo.is_some())?;
-        let claimed = claim_before_open(store, &p, &tower)?;
+        if let Err(err) = write_role(ctx.install, &p, label, tower.repo.is_some()) {
+            rollback_claim(store, &p, &tower.id, &claimed, true);
+            return Err(err.into());
+        }
         let server_env = store.server_env_for_launch(&claimed.token_file);
         let folder = tower_folder(&tower);
         let at_home = Path::new(folder) == real(ctx.user_home);

@@ -280,7 +280,7 @@ pub fn choose(
     name: Option<&str>,
     interactive: InteractiveFn<'_>,
     give_tower: GiveTowerFn<'_>,
-    load_controller: &dyn Fn(&str) -> bool,
+    load_controller: &dyn Fn(&str) -> Result<bool, AirportError>,
 ) -> Result<Option<String>, AirportError> {
     let Some(chooser) = ChooserKind::parse(name) else {
         return Err(AirportError::new("choose needs a chooser: yazi or lazygit"));
@@ -318,7 +318,7 @@ pub fn choose(
                     FolderClaimErrorKind::FolderClaimed | FolderClaimErrorKind::ServerOlder
                 )
             {
-                let layout = if load_controller(&space_id) {
+                let layout = if load_controller(&space_id)? {
                     "made with an incomplete tower layout"
                 } else {
                     "made without its tower"

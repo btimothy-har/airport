@@ -373,7 +373,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             Ok(exit)
         };
         assert_eq!(
-            choose(&cc, name, &run_exit, &unused_give, &|_| false)
+            choose(&cc, name, &run_exit, &unused_give, &|_| Ok(false))
                 .unwrap_err()
                 .message,
             expected
@@ -391,7 +391,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
         Ok(0)
     };
     assert_eq!(
-        choose(&cc, Some("yazi"), &cancel, &unused_give, &|_| false).unwrap(),
+        choose(&cc, Some("yazi"), &cancel, &unused_give, &|_| Ok(false)).unwrap(),
         None
     );
     assert!(!seen_dir.lock().unwrap().exists());
@@ -413,7 +413,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             assert_eq!(make_space()?, "sp9");
             Ok(Some("plain omp".into()))
         },
-        &|_| false,
+        &|_| Ok(false),
     )
     .unwrap();
     assert_eq!(said.as_deref(), Some("plain omp"));
@@ -477,7 +477,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             },
             &move |id| {
                 assert_eq!(id, "sp9");
-                has_ctrl
+                Ok(has_ctrl)
             },
         )
         .unwrap_err();
@@ -487,4 +487,16 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             "temp dir leaked for {label}"
         );
     }
+    let lookup_err = choose(
+        &cc,
+        Some("yazi"),
+        &pick_tmp,
+        &|_, make_space| {
+            let _ = make_space()?;
+            Err(FolderClaimError::other("tab.new failed"))
+        },
+        &|_| Err(crate::AirportError::new("server unreachable")),
+    )
+    .unwrap_err();
+    assert_eq!(lookup_err.message, "server unreachable");
 }

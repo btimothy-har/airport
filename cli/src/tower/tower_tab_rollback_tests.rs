@@ -59,12 +59,12 @@ impl FakeHttp {
             .iter()
             .any(|(m, p)| m == method && p == path)
     }
-    fn has_mutating(&self) -> bool {
+    fn has_delete(&self) -> bool {
         self.calls
             .lock()
             .unwrap()
             .iter()
-            .any(|(m, _)| m == "POST" || m == "PUT")
+            .any(|(m, _)| m == "DELETE")
     }
 }
 impl Transport for FakeHttp {
@@ -81,24 +81,10 @@ impl Transport for FakeHttp {
     }
 }
 
-struct RecordingRunner<F> {
-    calls: Mutex<Vec<Vec<String>>>,
-    handler: F,
-}
-impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> RecordingRunner<F> {
-    fn new(handler: F) -> Self {
-        Self {
-            calls: Mutex::new(Vec::new()),
-            handler,
-        }
-    }
-}
+struct RecordingRunner<F>(F);
 impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for RecordingRunner<F> {
     fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
-        let mut row = vec![prog.to_string()];
-        row.extend(args.iter().map(|s| (*s).to_string()));
-        self.calls.lock().unwrap().push(row);
-        (self.handler)(prog, args)
+        (self.0)(prog, args)
     }
 }
 
@@ -125,7 +111,7 @@ fn fail(s: &str) -> CommandOutput {
 }
 
 #[test]
-fn write_role_failure_leaves_no_claim_on_open_adopt_and_relaunch_paths() {
+fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_relaunch() {
     let ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -178,43 +164,83 @@ fn write_role_failure_leaves_no_claim_on_open_adopt_and_relaunch_paths() {
         launched: 1_000,
     });
     let t_json = serde_json::to_string(&with_ctrl).unwrap();
+    let base_json = serde_json::to_string(&base).unwrap();
+    let claim_held = serde_json::to_string(&serde_json::json!({
+        "claims": [{"place_key": folder, "tower_id": "sp1", "token_id": "tok_1", "claimed_at": 1_000}]
+    }))
+    .unwrap();
+    let claim_resp = serde_json::to_string(&serde_json::json!({
+        "place_key": folder, "tower_id": "sp1", "token_id": "tok_1", "claimed_at": 20_000
+    }))
+    .unwrap();
+    let tok_new = root.join("tok_new.tok");
+    fs::write(&tok_new, "sec").unwrap();
+    let mint_resp = serde_json::to_string(&serde_json::json!({
+        "token_id": "tok_new", "token_file": tok_new.display().to_string(), "role": "controller", "terminal_key": null
+    }))
+    .unwrap();
     let listed = HashSet::from(["sp1".to_string()]);
     let known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &known, &no_live);
-
-    // 1. open_controller rolls back a minted claim and removes controller.token on write_role failure.
     let tok = root.join("tok_1.tok");
     fs::write(&tok, "secret").unwrap();
-    fs::create_dir_all(&p.dir).unwrap();
     let link = p.dir.join("controller.token");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&tok, &link).unwrap();
-    let minted = ClaimTicket {
+    let link_reused = || {
+        fs::create_dir_all(&p.dir).unwrap();
+        let _ = fs::remove_file(&link);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&tok, &link).unwrap();
+    };
+
+    // 1. open_controller: minted claim is revoked & unlinked; pre-held reused claim is NOT deleted.
+    link_reused();
+    let noop = RecordingRunner(|_: &str, _: &[&str]| fail("unexpected"));
+    let h_open_m = FakeHttp::new(&[raw(204, "")]);
+    let t_minted = ClaimTicket {
         token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: true,
+        claimed_here: true,
     };
-    let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
-    let http_open = FakeHttp::new(&[raw(204, "")]);
     assert!(
         open_controller(
             &ctx!(&noop),
-            &http_open.store(&home),
+            &h_open_m.store(&home),
             &p,
             &base,
             None,
-            &minted
+            &t_minted
         )
         .is_err()
     );
-    assert!(http_open.has("DELETE", "/api/v1/tokens/tok_1"));
-    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(h_open_m.has("DELETE", "/api/v1/tokens/tok_1") && fs::symlink_metadata(&link).is_err());
 
-    // 2. Adopt writes role before claiming: missing template fails with zero POST/PUT claim calls.
+    link_reused();
+    let h_open_h = FakeHttp::new(&[]);
+    let t_preheld = ClaimTicket {
+        token_file: link.clone(),
+        token_id: Some("tok_1".into()),
+        minted_here: false,
+        claimed_here: false,
+    };
+    assert!(
+        open_controller(
+            &ctx!(&noop),
+            &h_open_h.store(&home),
+            &p,
+            &base,
+            None,
+            &t_preheld
+        )
+        .is_err()
+    );
+    assert!(!h_open_h.has_delete() && link.exists());
+
+    // 2. Adopt: minted token rolled back; reused pre-held claim survives with zero DELETE.
     let role = p.role.display().to_string();
     let ad_folder = folder.clone();
-    let r_ad = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
+    let r_ad = RecordingRunner(move |prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(&format!(
             r#"{{"cwd":"{ad_folder}","argv":["omp","--system-prompt-template={role}"]}}"#
         )),
@@ -237,11 +263,19 @@ fn write_role_failure_leaves_no_claim_on_open_adopt_and_relaunch_paths() {
             }],
         }],
     };
-    let http_ad = FakeHttp::new(&[raw(404, "m"), raw(200, r#"{"claims":[]}"#)]);
+    let _ = fs::remove_file(&link);
+    let h_ad_m = FakeHttp::new(&[
+        raw(404, "m"),
+        raw(200, r#"{"claims":[]}"#),
+        raw(201, &base_json),
+        raw(201, &mint_resp),
+        raw(200, &claim_resp),
+        raw(204, ""),
+    ]);
     assert!(
         ensure_controller(
             &ctx!(&r_ad),
-            &http_ad.store(&home),
+            &h_ad_m.store(&home),
             &sp_ad,
             false,
             &listed,
@@ -250,10 +284,31 @@ fn write_role_failure_leaves_no_claim_on_open_adopt_and_relaunch_paths() {
         )
         .is_err()
     );
-    assert!(!http_ad.has_mutating());
+    assert!(h_ad_m.has("DELETE", "/api/v1/tokens/tok_new") && fs::symlink_metadata(&link).is_err());
 
-    // 3. Relaunch writes role before claiming: missing template fails with zero POST/PUT claim calls and no hc send.
-    let r_rel = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
+    link_reused();
+    let h_ad_h = FakeHttp::new(&[
+        raw(404, "m"),
+        raw(200, &claim_held),
+        raw(201, &base_json),
+        raw(200, &claim_resp),
+    ]);
+    assert!(
+        ensure_controller(
+            &ctx!(&r_ad),
+            &h_ad_h.store(&home),
+            &sp_ad,
+            false,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .is_err()
+    );
+    assert!(!h_ad_h.has_delete() && link.exists());
+
+    // 3. Relaunch: minted token rolled back; reused pre-held claim survives with zero DELETE.
+    let r_rel = RecordingRunner(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#),
         _ => fail("unexpected"),
     });
@@ -277,11 +332,19 @@ fn write_role_failure_leaves_no_claim_on_open_adopt_and_relaunch_paths() {
             ],
         }],
     };
-    let http_rel = FakeHttp::new(&[raw(200, &t_json), raw(200, r#"{"claims":[]}"#)]);
+    let _ = fs::remove_file(&link);
+    let h_rel_m = FakeHttp::new(&[
+        raw(200, &t_json),
+        raw(200, r#"{"claims":[]}"#),
+        raw(201, &t_json),
+        raw(201, &mint_resp),
+        raw(200, &claim_resp),
+        raw(204, ""),
+    ]);
     assert!(
         ensure_controller(
             &ctx!(&r_rel),
-            &http_rel.store(&home),
+            &h_rel_m.store(&home),
             &sp_rel,
             true,
             &listed,
@@ -290,16 +353,30 @@ fn write_role_failure_leaves_no_claim_on_open_adopt_and_relaunch_paths() {
         )
         .is_err()
     );
-    assert!(!http_rel.has_mutating());
     assert!(
-        !r_rel
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c.first().map(String::as_str) == Some("hc")
-                && c.get(1).map(String::as_str) == Some("send"))
+        h_rel_m.has("DELETE", "/api/v1/tokens/tok_new") && fs::symlink_metadata(&link).is_err()
     );
+
+    link_reused();
+    let h_rel_h = FakeHttp::new(&[
+        raw(200, &t_json),
+        raw(200, &claim_held),
+        raw(201, &t_json),
+        raw(200, &claim_resp),
+    ]);
+    assert!(
+        ensure_controller(
+            &ctx!(&r_rel),
+            &h_rel_h.store(&home),
+            &sp_rel,
+            true,
+            &listed,
+            None,
+            Some(&cc)
+        )
+        .is_err()
+    );
+    assert!(!h_rel_h.has_delete() && link.exists());
 
     let _ = fs::remove_dir_all(&root);
 }

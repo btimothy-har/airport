@@ -79,7 +79,7 @@ fn fail(s: &str) -> CommandOutput {
 }
 
 #[test]
-fn sessions_on_old_files_rewrites_roles_names_owned_live_agents_skips_unreadable_and_never_sends() {
+fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends() {
     let ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -92,23 +92,24 @@ fn sessions_on_old_files_rewrites_roles_names_owned_live_agents_skips_unreadable
     fs::create_dir_all(tpl.parent().unwrap()).unwrap();
     fs::write(&tpl, "controller of {{label}}\n{{scope}}\n").unwrap();
     let home = root.join("state");
-    let role_path = SpacePaths::new(&home, "sp1").unwrap().role;
+    let role1 = SpacePaths::new(&home, "sp1").unwrap().role;
+    let role2 = SpacePaths::new(&home, "sp2").unwrap().role;
 
-    let tower = Tower {
-        id: "sp1".into(),
+    let mk_tower = |id: &str, label: &str, term: &str| Tower {
+        id: id.into(),
         place_key: "/r".into(),
         place_path: "/r".into(),
-        repo_label: Some("alpha".into()),
-        controller_terminal_key: Some("controller:sp1".into()),
+        repo_label: Some(label.into()),
+        controller_terminal_key: Some(format!("controller:{id}")),
         taken_from: None,
         reports_enabled: false,
         created_at: 1_000,
-        label: Some("alpha".into()),
+        label: Some(label.into()),
         folder: Some("/r".into()),
         space_folder: Some("/r".into()),
         repo: None,
         controller: Some(ControllerRecord {
-            terminal: "t-ctrl".into(),
+            terminal: term.into(),
             tab: "tb1".into(),
             since: 1_000,
             launched: 1_000,
@@ -136,45 +137,68 @@ fn sessions_on_old_files_rewrites_roles_names_owned_live_agents_skips_unreadable
             custom: None,
         },
     };
-    let towers_j = serde_json::to_string(&serde_json::json!({ "towers": [tower] })).unwrap();
-    let flights_j = serde_json::to_string(&serde_json::json!({
+    let towers_j = serde_json::to_string(&serde_json::json!({
+        "towers": [mk_tower("sp1", "alpha", "t-ctrl"), mk_tower("sp2", "beta", "t-fg")]
+    }))
+    .unwrap();
+    let flights1 = serde_json::to_string(&serde_json::json!({
         "flights": [
             mk_fl("f1", "t-f1"),
             mk_fl("f2", "t-shell"),
-            mk_fl("f3", "t-bad"),
-            mk_fl("f4", "t-null")
+            mk_fl("f3", "t-exited"),
+            mk_fl("f4", "t-bad"),
+            mk_fl("f5", "t-numlbl")
         ]
     }))
     .unwrap();
 
-    let role_opt = format!("--system-prompt-template={}", role_path.display());
+    let opt1 = format!("--system-prompt-template={}", role1.display());
+    let opt2 = format!("--system-prompt-template={}", role2.display());
     let runner = RecordingRunner {
         calls: Mutex::new(Vec::new()),
         handler: move |_: &str, args: &[&str]| match args[0] {
-            "ls" => ok(
-                r#"{"terminals":[{"address":"t-ctrl","state":"live","status":"idle"},{"address":"t-f1","state":"live","status":"running"},{"address":"t-shell","state":"live","status":null},{"address":"t-bad","state":"live","status":"idle"},{"address":"t-null","state":"live","status":"idle"}]}"#,
-            ),
-            "get" if args[1] == "t-ctrl" => {
-                ok(&format!(r#"{{"argv":["omp","{role_opt}"],"labels":null}}"#))
+            "ls" => ok(r#"{"terminals":[
+                    {"address":"t-ctrl","state":"live","status":"idle"},
+                    {"address":"t-fg","state":"live","status":"running"},
+                    {"address":"t-f1","state":"live","status":"running"},
+                    {"address":"t-shell","state":"live","status":null},
+                    {"address":"t-exited","state":"exited","status":"idle"},
+                    {"address":"t-bad","state":"live","status":"idle"},
+                    {"address":"t-numlbl","state":"live","status":"idle"}
+                ]}"#),
+            // Non-string extra label must not hide controller or flight terminals.
+            "get" if args[1] == "t-ctrl" => ok(&format!(
+                r#"{{"argv":["omp","{opt1}"],"labels":{{"extra":123}}}}"#
+            )),
+            // Role flag only in foreground.argv is still matched.
+            "get" if args[1] == "t-fg" => ok(&format!(
+                r#"{{"argv":["zsh"],"foreground":{{"argv":["omp","{opt2}"]}}}}"#
+            )),
+            "get" if args[1] == "t-f1" => {
+                ok(r#"{"argv":null,"labels":{"flight":"f1","extra":99}}"#)
             }
-            "get" if args[1] == "t-f1" => ok(r#"{"argv":null,"labels":{"flight":"f1"}}"#),
-            "get" if args[1] == "t-null" => ok(r#"{"argv":null,"labels":null}"#),
+            // Readable status-null or non-live terminals would match if queried; must not be named.
+            "get" if args[1] == "t-shell" => ok(r#"{"labels":{"flight":"f2"}}"#),
+            "get" if args[1] == "t-exited" => ok(r#"{"labels":{"flight":"f3"}}"#),
+            "get" if args[1] == "t-numlbl" => ok(r#"{"labels":{"flight":42}}"#),
             _ => fail("gone"),
         },
     };
     let http = FakeHttp(Arc::new(Mutex::new(vec![
         raw(200, &towers_j),
-        raw(200, &flights_j),
+        raw(200, &flights1),
+        raw(200, r#"{"flights":[]}"#),
     ])));
     let named = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
     assert_eq!(
         named,
         vec![
             "alpha's controller (terminal t-ctrl)",
-            "alpha's flight f1 (terminal t-f1)"
+            "alpha's flight f1 (terminal t-f1)",
+            "beta's controller (terminal t-fg)",
         ]
     );
-    assert!(role_path.exists());
+    assert!(role1.exists() && role2.exists());
     assert!(
         !runner
             .calls

@@ -346,7 +346,6 @@ pub fn run_choose_give_tower(
     make_space: &mut dyn FnMut() -> Result<String, AirportError>,
 ) -> Result<Option<String>, FolderClaimError> {
     let install = require_install_dir(install_dir)?;
-    sync_layout_seam(install)?;
     let home = airport_home(env)?;
     let cfg = ServerConfig::require_from_env(env)?;
     let store = TowerClient::from_config(&cfg, env)?;
@@ -364,21 +363,13 @@ pub fn run_choose_give_tower(
         false,
         Some(|| make_space().map_err(FolderClaimError::from)),
         Some(Path::new(folder)),
-        crate::status::close_earlier_flights_seam,
+        || crate::tower::earlier_flights::close_earlier_flights(env, runner, clock),
     )
 }
 
-pub fn has_saved_controller(env: &dyn Env, space_id: &str) -> bool {
-    let Ok(cfg) = ServerConfig::require_from_env(env) else {
-        return false;
-    };
-    let Ok(store) = TowerClient::from_config(&cfg, env) else {
-        return false;
-    };
-    store
-        .load_tower(space_id)
-        .ok()
-        .flatten()
-        .and_then(|t| t.controller)
-        .is_some()
+pub fn has_saved_controller(env: &dyn Env, space_id: &str) -> Result<bool, AirportError> {
+    let cfg = ServerConfig::require_from_env(env)?;
+    let store = TowerClient::from_config(&cfg, env)?;
+    let tower = store.load_tower(space_id).map_err(AirportError::from)?;
+    Ok(tower.and_then(|t| t.controller).is_some())
 }

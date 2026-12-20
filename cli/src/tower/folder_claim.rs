@@ -237,22 +237,22 @@ pub fn ensure_folder_available<T: Transport, C: Clock, F>(
     resolve_live: F,
     earlier: Option<&str>,
     now_ms: i64,
-) -> Result<(), FolderClaimError>
+) -> Result<Option<String>, FolderClaimError>
 where
     F: FnOnce() -> Option<HashMap<String, TerminalInfo>>,
 {
     let claims = list_folder_claims(admin, Some(place_key))?;
     let Some(claim) = claims.first() else {
-        return Ok(());
+        return Ok(None);
     };
     if space_id == Some(claim.tower_id.as_str()) {
-        return Ok(());
+        return Ok(Some(claim.token_id.clone()));
     }
     if earlier == Some(claim.tower_id.as_str())
         || is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms)
     {
         release_folder_claim(admin, &claim.tower_id, Some(&claim.token_id))?;
-        return Ok(());
+        return Ok(None);
     }
     Err(FolderClaimError::folder_claimed(folder_held_message(
         &claim.tower_id,

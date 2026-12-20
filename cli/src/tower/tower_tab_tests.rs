@@ -315,6 +315,7 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
         token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: true,
+        claimed_here: true,
     };
     let http_rb1 = FakeHttp::new(&[raw(204, "")]);
     rollback_claim(&http_rb1.store(&f.home), &f.p, "sp1", &minted_t, true);
@@ -327,6 +328,7 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
         token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: false,
+        claimed_here: true,
     };
     let http_rb2 = FakeHttp::new(&[raw(204, "")]);
     rollback_claim(&http_rb2.store(&f.home), &f.p, "sp1", &reused_t, true);
@@ -420,6 +422,7 @@ fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell(
         token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: true,
+        claimed_here: true,
     };
     let http_rb1 = FakeHttp::new(&[raw(204, "")]);
     assert!(
@@ -441,6 +444,7 @@ fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell(
         token_file: link.clone(),
         token_id: Some("tok_1".into()),
         minted_here: false,
+        claimed_here: true,
     };
     let http_rb2 = FakeHttp::new(&[raw(204, "")]);
     assert!(
