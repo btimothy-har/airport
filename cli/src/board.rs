@@ -585,3 +585,7 @@ pub fn run_board(args: &[String], env: &dyn Env) -> Result<Vec<String>, AirportE
 #[cfg(test)]
 #[path = "board_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "board_contract_tests.rs"]
+mod contract_tests;
