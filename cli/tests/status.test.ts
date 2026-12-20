@@ -195,6 +195,9 @@ describeCli("airport status", target => {
 
 		const { term: idleFreeTerm } = await mk("idle-free", "idle", Date.now(), path.join(path.dirname(f.repo), "wt-free"));
 		f.world.terminal(idleFreeTerm).status_ms = Date.now() - 11 * 60_000;
+		const { term: idleFailTerm, pilot: idleFailPilot } = await mk("idle-fail", "idle", Date.now(), path.join(path.dirname(f.repo), "wt-fail"));
+		f.world.failHc("get", "internal", "stalled", idleFailTerm);
+		await createClaimedTicket(ctrl, idleFailPilot!, f.placeKey, "Held by failing probe");
 
 		const res = await f.run(target, ["status", "--json", "--with-text"], {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
@@ -215,6 +218,7 @@ describeCli("airport status", target => {
 		expect(byId["plan-ok"].planHolds).toBeUndefined();
 		expect(byId["idle-1"].condition).toBe("idle");
 		expect(byId["idle-free"].condition).toBeUndefined();
+		expect(byId["idle-fail"].condition).toBeUndefined();
 		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "get" && c[2] === idleFreeTerm)).toBe(false);
 		expect(parsed.text).toContain("Each plan line below carries its pilot's words");
 	}, 30_000);
