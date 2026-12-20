@@ -514,6 +514,11 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
         .filter(|(p, a)| p == "hc" && a.first().map(String::as_str) == Some("send"))
         .count();
     assert_eq!(
+        sends_after_4,
+        sends_before_4 + 1,
+        "relaunch must send command"
+    );
+    assert_eq!(
         store.patches.lock().unwrap().len(),
         patches_before_4 + 1,
         "relaunch must PATCH launched timestamp"

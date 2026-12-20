@@ -468,6 +468,72 @@ fn allow_home_edge_cases_and_failed_hc_send_and_shell_table() {
             expect_allow_home,
             "case {name}: line={line}"
         );
+        // Also verify first-launch open_controller argv for the same case.
+        let open_argv: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let cap_argv = Arc::clone(&open_argv);
+        let sp_after = serde_json::json!({
+            "spaces": [{
+                "id": "sp1", "folder": sp_folder, "machine": null, "active": true,
+                "tabs": [{"id": "tb-open", "name": "tower", "terminals": [
+                    {"terminal": "t-open", "pane": "p-open"},
+                    {"terminal": "t-sh", "pane": "p-sh"}
+                ]}]
+            }]
+        })
+        .to_string();
+        let runner_open = ScriptedRunner {
+            handler: move |prog: &str, args: &[&str]| match (
+                prog,
+                args.first().copied(),
+                args.get(1).copied(),
+            ) {
+                ("herdr-app", Some("do"), Some("tab.new")) => {
+                    let p: serde_json::Value = serde_json::from_str(args[2]).unwrap();
+                    *cap_argv.lock().unwrap() = p["argv"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_str().unwrap().to_string())
+                        .collect();
+                    ok(r#"{"tab":"tb-open","terminal":"t-open"}"#)
+                }
+                ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
+                ("herdr-app", Some("ls"), _) => ok(&sp_after),
+                other => panic!("unexpected {other:?}"),
+            },
+        };
+        let ctx_open = TowerTabContext {
+            install: &f.install,
+            home: &f.home,
+            user_home: uhome,
+            runner: &runner_open,
+            clock: &f.clock,
+        };
+        let http_open = FakeHttp::new(&[raw(201, &t_json), raw(200, &t_json)]);
+        let claimed_open = ClaimTicket {
+            token_file: f.p.dir.join("controller.token"),
+            token_id: Some("tok_1".into()),
+            minted_here: false,
+            claimed_here: true,
+        };
+        open_controller(
+            &ctx_open,
+            &http_open.store(&f.home),
+            &f.p,
+            &tower,
+            None,
+            &claimed_open,
+        )
+        .unwrap();
+        assert_eq!(
+            open_argv
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|w| w == "--allow-home"),
+            expect_allow_home,
+            "open_controller case {name}"
+        );
     }
 
     // 4. Failed hc send leaves launched unchanged (no PATCH) and reports error.
