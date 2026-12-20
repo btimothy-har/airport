@@ -24,21 +24,24 @@ export function makeInstallCheckout(tempDirs: string[], opts: { gitInit?: boolea
 
 	const gitEnv = {
 		...process.env,
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_AUTHOR_NAME: "Test",
 		GIT_AUTHOR_EMAIL: "test@example.com",
 		GIT_COMMITTER_NAME: "Test",
 		GIT_COMMITTER_EMAIL: "test@example.com",
 	};
+	const gitOpts = { cwd: dir, env: gitEnv, encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], timeout: 20_000 };
 	for (const args of [
 		["init", "-q"],
 		["add", "prompts/templates/FLIGHT_TEMPLATE.md"],
-		["commit", "-q", "-m", "init"],
+		["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
 	]) {
-		const res = spawnSync("git", args, { cwd: dir, env: gitEnv, encoding: "utf8", timeout: 20_000 });
+		const res = spawnSync("git", args, gitOpts);
 		if (res.signal) throw new Error(`git ${args.join(" ")} killed by ${res.signal}`);
 		if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
 	}
-	const headRes = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, env: gitEnv, encoding: "utf8", timeout: 20_000 });
+	const headRes = spawnSync("git", ["rev-parse", "HEAD"], gitOpts);
 	if (headRes.signal || headRes.status !== 0) throw new Error(`git rev-parse failed: ${headRes.stderr}`);
 	return { dir, shortSha: headRes.stdout.trim().slice(0, 7) };
 }

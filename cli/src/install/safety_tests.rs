@@ -104,14 +104,14 @@ fn install_preserves_foreign_mods_sibling_state_bin_conflicts_and_refuses_symlin
     );
     assert_eq!(top_entries(&sb.root), root_before);
 
-    // P1: install with a bin folder over a foreign symlink and over a foreign plain file
+    // Install with a bin folder over a foreign symlink and over a foreign plain file
     // leaves both untouched byte-for-byte.
     let bin_dir = sb.root.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
     let link = bin_dir.join("airport");
     let which = stub_which(None);
     let tools = InstallTools {
-        bun: PathBuf::from("/opt/bun/bin/bun"),
+        binary: sb.cli_bin.clone(),
         which: &which,
         build: Build {
             version: "dev".into(),
