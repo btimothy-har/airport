@@ -342,29 +342,13 @@ pub fn close_earlier_flights_seam() -> Vec<String> {
     Vec::new()
 }
 
-#[derive(Deserialize)]
-struct SpacesResponse {
-    #[serde(default)]
-    spaces: Vec<AppSpace>,
-}
-
-#[derive(Deserialize)]
-struct StatusMsResponse {
-    status_ms: Option<f64>,
-}
-
-fn tower_label(tower: &Tower) -> String {
-    tower
-        .label
-        .clone()
-        .or_else(|| tower.repo_label.clone())
-        .unwrap_or_else(|| {
-            Path::new(&tower.place_path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&tower.place_path)
-                .into()
-        })
+fn get_json<T: serde::de::DeserializeOwned, Tr: Transport, C: Clock>(
+    client: &HttpClient<Tr, C>,
+    path: &str,
+) -> Result<T, AirportError> {
+    client
+        .request_json("GET", path, true)
+        .map_err(|e| AirportError::new(e.message))
 }
 
 fn held_folder_hint(
@@ -373,7 +357,12 @@ fn held_folder_hint(
     env: &dyn Env,
     space: &str,
 ) -> Result<(), AirportError> {
-    let Ok(resp) = app_json::<SpacesResponse>(runner, &["ls"]) else {
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        spaces: Vec<AppSpace>,
+    }
+    let Ok(resp) = app_json::<Resp>(runner, &["ls"]) else {
         return Ok(());
     };
     let Some(found) = resp.spaces.into_iter().find(|s| s.id == space) else {
@@ -382,13 +371,12 @@ fn held_folder_hint(
     let Ok(admin) = cfg.admin_client(env) else {
         return Ok(());
     };
-    let key = folder_place_key(Path::new(&found.folder));
-    match list_folder_claims(&admin, Some(&key)) {
+    match list_folder_claims(&admin, Some(&folder_place_key(Path::new(&found.folder)))) {
         Ok(claims) => {
-            if let Some(claim) = claims.first() {
+            if let Some(c) = claims.first() {
                 return Err(AirportError::new(folder_held_message(
-                    &claim.tower_id,
-                    &claim.place_key,
+                    &c.tower_id,
+                    &c.place_key,
                 )));
             }
         }
@@ -396,22 +384,6 @@ fn held_folder_hint(
         Err(_) => {}
     }
     Ok(())
-}
-
-fn session_row(
-    caller: &HttpClient,
-    space: &str,
-    key: &str,
-) -> Result<Option<SessionRecord>, AirportError> {
-    let path = format!(
-        "/api/v1/towers/{}/sessions?prefix={}",
-        encode_segment(space),
-        encode_segment(key)
-    );
-    let listed: SessionListResponse = caller
-        .request_json("GET", &path, true)
-        .map_err(|e| AirportError::new(e.message))?;
-    Ok(listed.sessions.into_iter().find(|r| r.key == key))
 }
 
 fn list_tickets(
@@ -423,10 +395,7 @@ fn list_tickets(
     for st in states {
         let _ = write!(path, "&state={st}");
     }
-    let listed: TicketListResponse = caller
-        .request_json("GET", &path, true)
-        .map_err(|e| AirportError::new(e.message))?;
-    Ok(listed.tickets)
+    Ok(get_json::<TicketListResponse, _, _>(caller, &path)?.tickets)
 }
 
 fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, AirportError> {
@@ -434,10 +403,11 @@ fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, Air
         "/api/v1/tickets?assigned_to={}&open=true",
         encode_segment(terminal)
     );
-    let listed: TicketListResponse = caller
-        .request_json("GET", &path, true)
-        .map_err(|e| AirportError::new(e.message))?;
-    Ok(listed.tickets.into_iter().map(|t| t.ticket.id).collect())
+    Ok(get_json::<TicketListResponse, _, _>(caller, &path)?
+        .tickets
+        .into_iter()
+        .map(|t| t.ticket.id)
+        .collect())
 }
 
 fn release_all_for_holder(
@@ -447,12 +417,12 @@ fn release_all_for_holder(
     holder: &str,
     reason: &str,
 ) -> Result<(), AirportError> {
-    let own = holder.starts_with(&format!("{space}/"));
-    let client = if own || cfg.resolve_host_token_file(env).is_none() {
-        cfg.controller_client(env, space)?
-    } else {
-        cfg.admin_client(env)?
-    };
+    let client =
+        if holder.starts_with(&format!("{space}/")) || cfg.resolve_host_token_file(env).is_none() {
+            cfg.controller_client(env, space)?
+        } else {
+            cfg.admin_client(env)?
+        };
     let req = ReleaseAllTicketsRequest {
         holder: holder.into(),
         reason: reason.into(),
@@ -470,8 +440,11 @@ fn plan_of<T: Transport, C: Clock>(
     let Some(id) = omp.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let path = format!("/api/v1/plans/by-session/{}", encode_segment(id));
-    match caller.request_json::<Plan>("GET", &path, true) {
+    match caller.request_json::<Plan>(
+        "GET",
+        &format!("/api/v1/plans/by-session/{}", encode_segment(id)),
+        true,
+    ) {
         Ok(p) => Ok(Some(p)),
         Err(e) if (e.status == 404 && e.code == "not_found") || e.code == "unreadable" => Ok(None),
         Err(e) => Err(AirportError::new(e.message)),
@@ -493,6 +466,10 @@ fn resolve_place_for_status<T: Transport, C: Clock>(
     }
 }
 
+fn is_idle_elapsed(status_ms: Option<f64>, now: i64) -> bool {
+    status_ms.is_some_and(|ms| ms.is_finite() && (now as f64) - ms >= IDLE_MS as f64)
+}
+
 fn idle_long(
     runner: &dyn CommandRunner,
     caller: &HttpClient,
@@ -502,36 +479,37 @@ fn idle_long(
     claimed_cache: &mut Option<HashSet<String>>,
     now: i64,
 ) -> Result<bool, AirportError> {
+    #[derive(Deserialize)]
+    struct Resp {
+        status_ms: Option<f64>,
+    }
     let holders = match claimed_cache {
         Some(set) => set,
-        None => {
-            let set = list_tickets(caller, place_key, &["claimed", "blocked"])?
+        None => claimed_cache.insert(
+            list_tickets(caller, place_key, &["claimed", "blocked"])?
                 .into_iter()
                 .filter_map(|t| t.ticket.holder)
-                .collect();
-            claimed_cache.insert(set)
-        }
+                .collect(),
+        ),
     };
     if !holders.contains(name) && assigned_tickets(caller, terminal)?.is_empty() {
         return Ok(false);
     }
-    let Ok(resp) = hc_json_with_timeout::<StatusMsResponse>(
+    let Ok(resp) = hc_json_with_timeout::<Resp>(
         runner,
         &["get", terminal, "--json"],
         Duration::from_millis(PROBE_MS),
     ) else {
         return Ok(false);
     };
-    Ok(resp
-        .status_ms
-        .is_some_and(|ms| ms.is_finite() && (now as f64) - ms >= IDLE_MS as f64))
+    Ok(is_idle_elapsed(resp.status_ms, now))
 }
 
 fn list_towers_client(cfg: &ServerConfig, env: &dyn Env) -> Result<HttpClient, AirportError> {
     if cfg.resolve_host_token_file(env).is_some() {
         cfg.admin_client(env)
-    } else if let Some(token_file) = &cfg.token_file {
-        Ok(HttpClient::new(cfg.base_url(), Some(token_file.clone())))
+    } else if let Some(tf) = &cfg.token_file {
+        Ok(HttpClient::new(cfg.base_url(), Some(tf.clone())))
     } else {
         cfg.admin_client(env)
     }
@@ -559,10 +537,18 @@ pub fn run_status(
         }
         Err(err) => return Err(AirportError::new(err.message)),
     };
-    let listed_flights: FlightListResponse = caller
-        .request_json("GET", &format!("{tower_path}/flights"), true)
-        .map_err(|e| AirportError::new(e.message))?;
-    let label = tower_label(&tower);
+    let listed_flights: FlightListResponse = get_json(&caller, &format!("{tower_path}/flights"))?;
+    let label = tower
+        .label
+        .clone()
+        .or_else(|| tower.repo_label.clone())
+        .unwrap_or_else(|| {
+            Path::new(&tower.place_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&tower.place_path)
+                .into()
+        });
     let live = live_terminals(runner).ok();
     let now = clock.epoch_ms();
     let reading = is_flight_env(env);
@@ -571,7 +557,16 @@ pub fn run_status(
 
     for flight in listed_flights.flights {
         let name = format!("{space}/{}@{}", flight.id, flight.terminal);
-        let row = session_row(&caller, &space, &name)?;
+        let sess_path = format!(
+            "/api/v1/towers/{}/sessions?prefix={}",
+            encode_segment(&space),
+            encode_segment(&name)
+        );
+        let row: Option<SessionRecord> =
+            get_json::<SessionListResponse, _, _>(&caller, &sess_path)?
+                .sessions
+                .into_iter()
+                .find(|r| r.key == name);
         let raw_wt = row
             .as_ref()
             .and_then(|r| r.worktree.as_deref())

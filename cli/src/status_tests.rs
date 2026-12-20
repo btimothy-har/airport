@@ -319,18 +319,20 @@ fn hc_json_with_timeout_forwards_timeout_to_runner() {
 }
 
 #[test]
-fn place_resolve_and_plan_lookup_swallow_expected_errors_and_surface_500s() {
+fn place_resolve_plan_lookup_and_timing_boundaries_match_spec() {
     use crate::SystemClock;
+    use crate::herdr::TerminalInfo;
     use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+    use std::time::Instant;
 
     struct StaticTransport(u16, &'static str);
     impl Transport for StaticTransport {
         fn send(
             &self,
-            _method: &str,
-            _url: &str,
-            _token: Option<&str>,
-            _body: Option<&str>,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
         ) -> Result<RawResponse, TransportError> {
             Ok(RawResponse {
                 status: self.0,
@@ -348,57 +350,32 @@ fn place_resolve_and_plan_lookup_swallow_expected_errors_and_surface_500s() {
             RetryPolicy::default(),
         )
     };
-
-    assert_eq!(
-        resolve_place_for_status(
-            &mk(404, r#"{"error":"http_error","message":"no route"}"#),
-            "/p"
-        )
-        .unwrap(),
-        None
-    );
-    assert_eq!(
-        resolve_place_for_status(
-            &mk(405, r#"{"error":"method_not_allowed","message":"old"}"#),
-            "/p"
-        )
-        .unwrap(),
-        None
-    );
-    assert!(
-        resolve_place_for_status(&mk(500, r#"{"error":"internal","message":"boom"}"#), "/p")
-            .is_err()
-    );
-
-    assert!(
-        plan_of(
-            &mk(404, r#"{"error":"not_found","message":"missing"}"#),
-            Some("omp-1")
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert!(
-        plan_of(
-            &mk(400, r#"{"error":"unreadable","message":"bad doc"}"#),
-            Some("omp-1")
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert!(
-        plan_of(
-            &mk(500, r#"{"error":"internal","message":"boom"}"#),
-            Some("omp-1")
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn starting_boundary_flips_from_starting_to_ended_at_120_000_ms() {
-    use crate::herdr::TerminalInfo;
-    use std::time::Instant;
+    for (status, body, is_ok) in [
+        (404, r#"{"error":"http_error","message":"no route"}"#, true),
+        (
+            405,
+            r#"{"error":"method_not_allowed","message":"old"}"#,
+            true,
+        ),
+        (500, r#"{"error":"internal","message":"boom"}"#, false),
+    ] {
+        let res = resolve_place_for_status(&mk(status, body), "/p");
+        assert_eq!(res.is_ok(), is_ok);
+        if is_ok {
+            assert_eq!(res.unwrap(), None);
+        }
+    }
+    for (status, body, is_ok) in [
+        (404, r#"{"error":"not_found","message":"missing"}"#, true),
+        (400, r#"{"error":"unreadable","message":"bad doc"}"#, true),
+        (500, r#"{"error":"internal","message":"boom"}"#, false),
+    ] {
+        let res = plan_of(&mk(status, body), Some("omp-1"));
+        assert_eq!(res.is_ok(), is_ok);
+        if is_ok {
+            assert!(res.unwrap().is_none());
+        }
+    }
 
     struct FixedClock(i64);
     impl Clock for FixedClock {
@@ -408,9 +385,8 @@ fn starting_boundary_flips_from_starting_to_ended_at_120_000_ms() {
         fn epoch_ms(&self) -> i64 {
             self.0
         }
-        fn sleep(&self, _d: Duration) {}
+        fn sleep(&self, _: Duration) {}
     }
-
     let mut live = HashMap::new();
     live.insert(
         "t1".into(),
@@ -428,4 +404,12 @@ fn starting_boundary_flips_from_starting_to_ended_at_120_000_ms() {
         session_state_of("t1", launched, &live, &FixedClock(launched + 120_000)),
         SessionState::Ended
     );
+
+    assert!(!is_idle_elapsed(
+        Some((launched - 599_999) as f64),
+        launched
+    ));
+    assert!(is_idle_elapsed(Some((launched - 600_000) as f64), launched));
+    assert!(!is_idle_elapsed(None, launched));
+    assert!(!is_idle_elapsed(Some(f64::NAN), launched));
 }

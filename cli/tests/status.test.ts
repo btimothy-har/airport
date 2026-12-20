@@ -106,6 +106,7 @@ describeCli("airport status", target => {
 		expect(plain.stdout).toContain("  condition: ended");
 		expect(plain.stdout).toContain(`- fox-3 [starting] Booting\n  repo alpha, effort med (default role), terminal ${tStart}`);
 		expect(plain.stdout).toContain(`Queue of alpha\nready: #${t1.id}\nnew: #${t4.id}\ndone: #${t3.id} (owl-1)`);
+		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "get" && c[2] === tLive)).toBe(false);
 
 		const jsonOnly = await f.run(target, ["status", "--json"], { env });
 		expect(jsonOnly.code).toBe(0);
@@ -174,6 +175,15 @@ describeCli("airport status", target => {
 		});
 		await heldPilot!.plans.act(plan.id, { by: "pilot", act: { op: "start", id: "build" } });
 		await heldPilot!.plans.act(plan.id, { by: "pilot", act: { op: "criteria", id: "build", criteria: ["new"], reason: "update" } });
+		const { pilot: activePilot } = await mk("plan-ok", "working", Date.now(), path.join(path.dirname(f.repo), "wt-plan-ok"), "omp-active");
+		const activePlan = await activePilot!.plans.create({
+			omp_session_id: "omp-active",
+			base: "main",
+			objectives: ["Active work"],
+			tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }, { id: "review", kind: "review", goal: "Review", criteria: [] }],
+		});
+		await activePilot!.plans.act(activePlan.id, { by: "pilot", act: { op: "start", id: "build" } });
 
 		const { term: idleTerm, pilot: idlePilot } = await mk("idle-1", "idle", Date.now(), idleWt);
 		f.world.terminal(idleTerm).status_ms = Date.now() - 11 * 60_000;
@@ -197,6 +207,8 @@ describeCli("airport status", target => {
 		expect(byId["err-1"].condition).toBe("error");
 		expect(byId["held-1"].condition).toBe("held");
 		expect(byId["held-1"].planHolds).toBe(1);
+		expect(byId["plan-ok"].condition).toBeUndefined();
+		expect(byId["plan-ok"].planHolds).toBeUndefined();
 		expect(byId["idle-1"].condition).toBe("idle");
 		expect(byId["idle-free"].condition).toBeUndefined();
 		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "get" && c[2] === idleFreeTerm)).toBe(false);
@@ -238,6 +250,9 @@ describeCli("airport status", target => {
 		expect(flightRes.code).toBe(0);
 		expect(JSON.parse(flightRes.stdout).text).not.toContain("Place settings from");
 		expect(await ticketStates()).toEqual(["claimed", "claimed"]);
+		const flightJson = JSON.parse(flightRes.stdout);
+		expect(flightJson.flights.find((x: { id: string }) => x.id === "jay-2").condition).toBe("ended");
+		expect(flightJson.text).toContain(`holds: #${ticket.id} claimed`);
 
 		// Unreadable terminals: reports unknown and releases nothing.
 		f.world.failHc("ls", "internal");
