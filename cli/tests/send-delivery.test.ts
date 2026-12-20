@@ -67,7 +67,7 @@ async function setupSendFixture(f: CliFixture) {
 describeCli("airport send and delivery edge cases", target => {
 	test("exact id, 60-line text, astral 2000/2001 bounds, blank-only rules, empty HC_TERMINAL_ID, and no hc send", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tAB, a, ab } = await setupSendFixture(f);
+		const { ctrlTerm, tA, tAB, admin, a, ab } = await setupSendFixture(f);
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const flightAEnv = {
 			AIRPORT_ROLE: "flight",
@@ -96,14 +96,17 @@ describeCli("airport send and delivery edge cases", target => {
 		const prefixBad = await f.run(target, ["send", "a-", "hi"], { env: ctrlEnv });
 		expect(prefixBad.code).toBe(1);
 		expect(prefixBad.stderr).toBe("no flight a-\n");
+		const caseBad = await f.run(target, ["send", "A", "hi"], { env: ctrlEnv });
+		expect(caseBad.code).toBe(1);
+		expect(caseBad.stderr).toBe("no flight A\n");
 		const noTermToCtrl = await f.run(target, ["send", "controller", "help"], {
 			env: { ...flightAEnv, HC_TERMINAL_ID: "" },
 		});
 		expect(noTermToCtrl.code).toBe(1);
 		expect(noTermToCtrl.stderr).toBe("a message to the controller needs HC_TERMINAL_ID\n");
+		expect(await admin.messageBoard.listTopics("sp1")).toEqual([]);
 		expect(await a.client.deliveries.list(tA)).toEqual([]);
 		expect(await ab.client.deliveries.list(tAB)).toEqual([]);
-
 		const ackA = ackStream(a.client, tA);
 		const ackAB = ackStream(ab.client, tAB);
 		await Promise.all([ackA.ready, ackAB.ready]);

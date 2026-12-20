@@ -156,13 +156,50 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
         "send needs a text of 1 to 2000 characters, not all blank, with no control character or line separator but newline and tab"
     );
 
-    // 2. Prefix id refused before hc ls; unreadable hc ls fails cleanly.
+    // 2. Prefix and wrong-case ids refused before hc ls, with zero HTTP requests.
     {
-        let r = ScriptedRunner::new(|_, _| panic!("hc must not run for unknown prefix id"));
+        let stop_srv = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_c = std::sync::Arc::clone(&stop_srv);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let srv = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                        let mut buf = [0u8; 512];
+                        let n = std::io::Read::read(&mut s, &mut buf).unwrap_or(0);
+                        let line = String::from_utf8_lossy(&buf[..n])
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        seen.push(line);
+                        let _ = std::io::Write::write_all(
+                            &mut s,
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                        );
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+            seen
+        });
+        let url = format!("http://{addr}");
+        let home_s = base.display().to_string();
+        let air_home = base.join("air-home").display().to_string();
+        let r = ScriptedRunner::new(|_, _| out(0, r#"{"terminals":[]}"#));
         let env = env_of(&[
-            (SERVER_URL_ENV, "http://127.0.0.1:0"),
+            (SERVER_URL_ENV, &url),
             (TOKEN_FILE_ENV, &tok_s),
             (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("HOME", &home_s),
+            ("AIRPORT_HOME", &air_home),
             ("AIRPORT_SPACE", "sp1"),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
@@ -170,10 +207,7 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
             space: "sp1".into(),
             tower: tower_rec("sp1", &repo_s),
             flights: vec![flight("owl-10", "t1", &repo_s, &wt_s)],
-            caller: crate::http::HttpClient::new(
-                crate::http::BaseUrl::Static("http://127.0.0.1:0".into()),
-                None,
-            ),
+            caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(url), None),
         };
         let rt = Runtime {
             runner: &r,
@@ -235,10 +269,14 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
                 r#"{"terminals":[{"address":"t1","state":"live","status":"idle"}]}"#,
             )
         });
+        let home_s = base.display().to_string();
+        let air_home = base.join("air-home").display().to_string();
         let env = env_of(&[
             (SERVER_URL_ENV, &url),
             (TOKEN_FILE_ENV, &tok_s),
             (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("HOME", &home_s),
+            ("AIRPORT_HOME", &air_home),
             ("AIRPORT_SPACE", "sp1"),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
@@ -260,6 +298,9 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
         );
         handle.join().unwrap();
         let body: serde_json::Value = serde_json::from_str(&posted.lock().unwrap()[0]).unwrap();
+        assert_eq!(body["terminal_key"], "t1");
+        assert_eq!(body["sender"], "controller");
+        assert_eq!(body["kind"], "direct");
         assert_eq!(body["payload"], sixty_exp);
         // Only `hc ls --all --json` ran; never `hc send`.
         assert_eq!(r.calls(), vec![vec!["hc", "ls", "--all", "--json"]]);
