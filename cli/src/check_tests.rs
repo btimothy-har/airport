@@ -430,7 +430,7 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
     );
     assert_eq!(reqs2.len(), 2);
 
-    // Second sighting at t=130_000: settles flight, releases tickets, removes marker, keeps copy.
+    // Second sighting at t=130_000: marks session ended and releases tickets; leaves token, flight record, and copy.
     let token_id_file = f.home.join("spaces/sp1/flight-owl-10.token-id");
     fs::create_dir_all(token_id_file.parent().unwrap()).unwrap();
     fs::write(&token_id_file, "tok_owl\n").unwrap();
@@ -440,7 +440,6 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
         (200, empty_tickets_json()),
         (200, "{}".into()),
         (200, released_tickets_json(&[10002, 10001])),
-        (200, "{}".into()),
     ]);
     let env3 = env_of(&f.controller_env(&http3.url));
     let runner3 = runner_with_terminals(serde_json::json!([]));
@@ -456,10 +455,9 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
     assert_eq!(out3.code, 0);
     assert_eq!(
         out3.stdout,
-        vec![format!(
-            "Tower alpha: 1 flight checked\n- owl-10 (t1): gone, closed (released #10001, #10002; working copy stays at {})",
-            f.copy_dir.display()
-        )]
+        vec![
+            "Tower alpha: 1 flight checked\n- owl-10 (t1): gone (session ended; released #10001, #10002; start it again or close it)"
+        ]
     );
     assert_eq!(
         reqs3
@@ -472,16 +470,19 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
                 "GET",
                 "/api/v1/tickets?place=%2Frepo%2Falpha&state=claimed&state=blocked"
             ),
-            ("DELETE", "/api/v1/tokens/tok_owl"),
-            ("POST", "/api/v1/tickets/release-all"),
             (
-                "DELETE",
-                "/api/v1/towers/sp1/flights/owl-10?expected_terminal=t1"
+                "POST",
+                "/api/v1/towers/sp1/sessions/sp1%2Fowl-10%40t1/ended"
             ),
+            ("POST", "/api/v1/tickets/release-all"),
         ]
     );
     assert!(reqs3[3].2.contains("\"holder\":\"sp1/owl-10@t1\""));
     assert!(reqs3[3].2.contains(SESSION_ENDED));
+    assert!(
+        token_id_file.exists(),
+        "check must never revoke flight token"
+    );
     assert!(!marker.exists());
     assert!(f.copy_dir.exists(), "working copy must never be deleted");
 }
@@ -619,7 +620,7 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
         vec![
             [
                 "Tower alpha: 5 flights checked (dry run)",
-                "- owl-10 (t1): gone, would close (would release #10001, #10002; dry run)",
+                "- owl-10 (t1): gone (would end session; would release #10001, #10002; dry run)",
                 "- jay-11 (t2): ok",
                 "- fox-12 (t3): gone (first sighting; dry run)",
                 "- wren-13 (t4): blocked on a dialog",
@@ -836,129 +837,49 @@ fn check_guards_and_usage_and_older_server_errors() {
 }
 
 #[test]
-fn lingering_live_terminal_identity_guard_spares_unlabeled_and_kills_matching_flight() {
-    let f = CheckFixture::new("lingering");
+fn live_terminal_without_agent_past_starting_window_is_reported_not_killed() {
+    let f = CheckFixture::new("no-agent");
     let gone_dir = f.home.join("spaces/sp1/gone");
     fs::create_dir_all(&gone_dir).unwrap();
     let marker = gone_dir.join("owl-10");
-    let flight = || {
-        make_flight(
-            "owl-10",
-            "t1",
-            10_000,
-            Some(SessionPresence::Ended),
-            None,
-            &f.copy_dir,
-            vec![],
-        )
-    };
-
-    // Unlabeled terminal is left untouched and flight is not closed.
     fs::write(&marker, "100000\nt1\n").unwrap();
-    let http1 = RecordingHttp::with_responses(vec![
-        (200, status_json(vec![flight()])),
+
+    let flight = make_flight(
+        "owl-10",
+        "t1",
+        10_000,
+        Some(SessionPresence::Ended),
+        None,
+        &f.copy_dir,
+        vec![],
+    );
+    let http = RecordingHttp::with_responses(vec![
+        (200, status_json(vec![flight])),
         (200, empty_tickets_json()),
     ]);
-    let env1 = env_of(&f.controller_env(&http1.url));
-    let runner1 = ScriptedRunner::new(|prog, args| match (prog, args) {
+    let env = env_of(&f.controller_env(&http.url));
+    let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
         ("hc", ["get", "t_ctrl", "--json"]) => ok_out(r#"{"labels":{"herdr.space":"sp1"}}"#),
         ("hc", ["ls", "--all", "--json"]) => {
             ok_out(r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":null}]}"#)
         }
-        ("hc", ["get", "t1", "--json"]) => ok_out(r#"{"labels":{},"argv":["sh"]}"#),
-        other => panic!("unexpected command (must not kill unlabeled terminal): {other:?}"),
+        other => panic!("must not kill or inspect lingering terminal: {other:?}"),
     });
-    let out1 = run_cli(
+    let out = run_cli(
         &argv(&["airport", "check"]),
-        &env1,
+        &env,
         None,
-        &runner1,
+        &runner,
         &FakeClock::new(140_000),
     );
-    let reqs1 = http1.finish();
-    assert_eq!(out1.code, 0);
+    let reqs = http.finish();
+    assert_eq!(out.code, 0);
     assert_eq!(
-        out1.stdout,
-        vec![
-            "Tower alpha: 1 flight checked\n- owl-10 (t1): gone, left (terminal has no flight label)"
-        ]
+        out.stdout,
+        vec!["Tower alpha: 1 flight checked\n- owl-10 (t1): no agent running"]
     );
-    assert_eq!(
-        reqs1.len(),
-        2,
-        "must not close flight when terminal identity check fails"
-    );
-
-    // Matching labels.flight + space + home in argv ends terminal and closes flight.
-    fs::write(&marker, "100000\nt1\n").unwrap();
-    let home_str = f.home.display().to_string();
-    let http2 = RecordingHttp::with_responses(vec![
-        (200, status_json(vec![flight()])),
-        (200, empty_tickets_json()),
-        (200, r#"{"tickets":[]}"#.into()),
-        (200, "{}".into()),
-    ]);
-    let env2 = env_of(&f.controller_env(&http2.url));
-    let runner2 = ScriptedRunner::new(move |prog, args| match (prog, args) {
-        ("hc", ["get", "t_ctrl", "--json"]) => ok_out(r#"{"labels":{"herdr.space":"sp1"}}"#),
-        ("hc", ["ls", "--all", "--json"]) => {
-            ok_out(r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":null}]}"#)
-        }
-        ("hc", ["get", "t1", "--json"]) => ok_out(
-            serde_json::json!({
-                "labels": {"flight": "owl-10"},
-                "argv": ["sh", "-c", "...", "sp1", home_str]
-            })
-            .to_string(),
-        ),
-        ("hc", ["kill", "--json", "t1"])
-        | ("hc", ["wait", "t1", "--timeout", "5", "--json"])
-        | ("hc", ["rm", "--json", "t1"]) => ok_out(r#"{"error":false}"#),
-        other => panic!("unexpected command: {other:?}"),
-    });
-    let out2 = run_cli(
-        &argv(&["airport", "check"]),
-        &env2,
-        None,
-        &runner2,
-        &FakeClock::new(140_000),
-    );
-    let reqs2 = http2.finish();
-    assert_eq!(out2.code, 0);
-    assert!(out2.stdout[0].contains("gone, closed (working copy stays at "));
-    assert_eq!(reqs2.len(), 4);
+    assert_eq!(reqs.len(), 2, "must not settle or delete flight");
     assert!(!marker.exists());
-
-    // Reused terminal (different flight label) must NOT be killed, while the flight record still closes.
-    fs::write(&marker, "100000\nt1\n").unwrap();
-    let http3 = RecordingHttp::with_responses(vec![
-        (200, status_json(vec![flight()])),
-        (200, empty_tickets_json()),
-        (200, r#"{"tickets":[]}"#.into()),
-        (200, "{}".into()),
-    ]);
-    let env3 = env_of(&f.controller_env(&http3.url));
-    let runner3 = ScriptedRunner::new(|prog, args| match (prog, args) {
-        ("hc", ["get", "t_ctrl", "--json"]) => ok_out(r#"{"labels":{"herdr.space":"sp1"}}"#),
-        ("hc", ["ls", "--all", "--json"]) => {
-            ok_out(r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":null}]}"#)
-        }
-        ("hc", ["get", "t1", "--json"]) => {
-            ok_out(r#"{"labels":{"flight":"other-99"},"argv":["sh","sp_other"]}"#)
-        }
-        other => panic!("must not kill reused terminal: {other:?}"),
-    });
-    let out3 = run_cli(
-        &argv(&["airport", "check"]),
-        &env3,
-        None,
-        &runner3,
-        &FakeClock::new(140_000),
-    );
-    let reqs3 = http3.finish();
-    assert_eq!(out3.code, 0);
-    assert!(out3.stdout[0].contains("gone, closed (working copy stays at "));
-    assert_eq!(reqs3.len(), 4);
 }
 
 #[test]
@@ -1014,7 +935,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             false,
             2,
             true,
-            "would close",
+            "would end session",
         ),
         OrderStep(
             "live second sighting settles",
@@ -1024,7 +945,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             false,
             4,
             false,
-            "gone, closed",
+            "gone (session ended; start it again or close it)",
         ),
     ];
     for OrderStep(label, cmd, now, presence, live_term, exp_reqs, exp_marker, needle) in &steps {
@@ -1039,8 +960,8 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
         );
         let mut resps = vec![(200, status_json(vec![fl])), (200, empty_tickets_json())];
         if *exp_reqs == 4 {
-            resps.push((200, r#"{"tickets":[]}"#.into()));
             resps.push((200, "{}".into()));
+            resps.push((200, r#"{"tickets":[]}"#.into()));
         }
         let http = RecordingHttp::with_responses(resps);
         let terms = if *live_term {

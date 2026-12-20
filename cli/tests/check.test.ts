@@ -89,21 +89,21 @@ describeCli("airport check", target => {
 		expect(fs.existsSync(marker)).toBe(true);
 		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toContain("fox-12");
 		expect((await admin.tickets.get(ticket.id)).ticket.state).toBe("claimed");
-
 		// Age marker past GONE_CONFIRM_MS (30s): dry-run still changes nothing.
 		fs.writeFileSync(marker, `${Date.now() - 35_000}\n${tGone}\n`);
 		const dry2 = await f.run(target, ["check", "--dry-run"], { env });
 		expect(dry2.code).toBe(0);
-		expect(dry2.stdout).toContain(`- fox-12 (${tGone}): gone, would close (would release #${ticket.id}; dry run)`);
+		expect(dry2.stdout).toContain(`- fox-12 (${tGone}): gone (would end session; would release #${ticket.id}; dry run)`);
 		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toContain("fox-12");
 		expect((await admin.tickets.get(ticket.id)).ticket.state).toBe("claimed");
 
-		// Second real sighting closes flight, releases ticket, removes marker, and preserves working copy.
+		// Second real sighting marks session ended and releases ticket; leaves flight record, token, and working copy.
 		const second = await f.run(target, ["check"], { env });
 		expect(second.code).toBe(0);
-		expect(second.stdout).toContain(`- fox-12 (${tGone}): gone, closed (released #${ticket.id}; working copy stays at ${wtGone})`);
-		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).not.toContain("fox-12");
+		expect(second.stdout).toContain(`- fox-12 (${tGone}): gone (session ended; released #${ticket.id}; start it again or close it)`);
+		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toContain("fox-12");
 		expect((await admin.tickets.get(ticket.id)).ticket.state).toBe("ready");
+		expect(fs.existsSync(path.join(stateSpaceDir, "flight-fox-12.token-id"))).toBe(true);
 		expect(fs.existsSync(marker)).toBe(false);
 		expect(fs.existsSync(wtGone)).toBe(true);
 	}, 30_000);
