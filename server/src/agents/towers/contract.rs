@@ -57,6 +57,15 @@ pub struct InboxUnreadCounts {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InboxUnreadEventData {
+    pub tower_id: String,
+    pub total: usize,
+    pub updates: usize,
+    pub messages: usize,
+    pub conditions: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ControllerInboxResponse {
     pub counts: InboxUnreadCounts,
     pub updates: Vec<TicketUpdate>,

@@ -5571,6 +5571,7 @@
           "flight_updated",
           "plan_updated",
           "session_presence_updated",
+          "inbox_unread_updated",
           "resync"
         ]
       },
@@ -5880,6 +5881,37 @@
           "total": {
             "type": "integer",
             "minimum": 0
+          },
+          "updates": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "InboxUnreadEventData": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "total",
+          "updates",
+          "messages",
+          "conditions"
+        ],
+        "properties": {
+          "conditions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "messages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tower_id": {
+            "type": "string"
           },
           "updates": {
             "type": "integer",
@@ -7790,6 +7822,9 @@
           },
           {
             "$ref": "#/components/schemas/SessionPresenceEventData"
+          },
+          {
+            "$ref": "#/components/schemas/InboxUnreadEventData"
           },
           {
             "$ref": "#/components/schemas/ResyncData"
