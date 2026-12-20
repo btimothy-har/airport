@@ -223,7 +223,7 @@ fn laydown(
     let want_code = |file: &str| {
         file != "program/cli/binary.ts"
             && file != "program/install/payload.ts"
-            && (file.ends_with(".ts") || file == "program/tower/controller.sh")
+            && file.ends_with(".ts")
     };
     for rel in ["mods/airport", "mods/airport-tickets"] {
         check_no_symlink_dir(&real_herdr_home, Path::new(rel))?;
@@ -283,7 +283,7 @@ fn laydown(
         let to_dir = program.join(Path::new(template).parent().unwrap_or(Path::new("")));
         copy_file(&source.join(template), &to_dir, &mut written)?;
     }
-    let controller_sh = program.join("program/tower/controller.sh");
+    let controller_sh = program.join("omp-session/controller/controller.sh");
     fs::set_permissions(&controller_sh, fs::Permissions::from_mode(0o755))
         .map_err(|e| io_err_at("chmod", &controller_sh, e))?;
 

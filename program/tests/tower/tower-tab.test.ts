@@ -347,7 +347,7 @@ describe("the tower tab", () => {
 		f.clock.now += CONTROLLER_STARTING_MS;
 		await giveTowers(f.ctx, true);
 		const p = paths(f.state, "sp1");
-		expect(f.world.sent().map(call => call[4])).toEqual([`env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=sp1 ${path.join(f.install, "program", "tower", "controller.sh")} --allow-home --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`]);
+		expect(f.world.sent().map(call => call[4])).toEqual([`env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=sp1 ${path.join(f.install, "omp-session", "controller", "controller.sh")} --allow-home --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`]);
 	});
 
 	test("a flight another command records while the restart line is typed stays in the store", async () => {
