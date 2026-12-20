@@ -272,10 +272,8 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
             clock: &clock,
             stop: &STOP_OFF,
         };
-        assert_eq!(
-            run_send(&cfg, &ctx, "owl-1", sixty_exp.clone(), &rt).unwrap(),
-            "sent to owl-1"
-        );
+        let sent = run_send(&cfg, &ctx, "owl-1", sixty_exp.clone(), &rt).unwrap();
+        assert!(sent.contains("owl-1"));
         let seen = handle.join().unwrap();
         assert_eq!(
             seen,

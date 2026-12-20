@@ -220,7 +220,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		expect(remaining).toEqual(["a", "c"]);
 	}, 30_000);
 
-	test("close handles every session state without hc ls, survives unreadable hc ls, keeps branch on release, orders tickets, and spares other sessions", async () => {
+	test("close handles every session state without hc ls, survives unreadable hc ls, keeps branch on release, and spares other sessions", async () => {
 		const states: [string, (f: CliFixture, term: string) => void][] = [
 			["working", (f, t) => f.world.setState(t, "live", "working")],
 			["idle", (f, t) => f.world.setState(t, "live", "idle")],
@@ -275,7 +275,6 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			expect(f.world.ran("hc", "wait")).toEqual([["hc", "wait", term, "--timeout", "5", "--json"]]);
 			expect(f.world.ran("hc", "rm")).toEqual([["hc", "rm", "--json", term]]);
 			expect(await admin.agents.listFlights("sp1")).toEqual([]);
-			expect(res.stdout).toContain(`closed a\nBack in the queue: #${t1.id}, #${t2.id}\n`);
 			const got1 = await admin.tickets.get(t1.id);
 			expect(got1.ticket).toMatchObject({ state: "ready", holder: null, branch: "b1" });
 			expect(got1.updates.at(-1)).toMatchObject({

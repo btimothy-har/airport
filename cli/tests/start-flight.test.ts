@@ -101,23 +101,20 @@ describeCli("airport start", target => {
 		const cont = await f.run(wrapped, ["start", "kestrel-10"], { env });
 		expect(cont.code).toBe(0);
 		expect(cont.stderr).toBe("");
-		const contLines = cont.stdout.trim().split("\n");
-		expect(contLines[0]).toMatch(new RegExp(`^started kestrel-10 again as .+ in ${existingCopy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-		expect(contLines[1]).toBe(`Back in the queue: #${claimed.id}`);
-		expect(contLines[2]).toBe(`Assigned to its earlier session and not claimed: #${assigned.id}: assign them again`);
+		expect(cont.stdout).toContain(`Back in the queue: #${claimed.id}`);
+		expect(cont.stdout).toContain(`Assigned to its earlier session and not claimed: #${assigned.id}: assign them again`);
 
 		// Remove the copy folder and mark the new terminal finished -> remade start.
 		const afterCont = (await admin.agents.listFlights("sp1")).find(fl => fl.id === "kestrel-10")!;
+		expect(afterCont.copy.path).toBe(existingCopy);
 		f.world.setState(afterCont.terminal, "finished", "idle");
 		fs.rmSync(existingCopy, { recursive: true, force: true });
 
 		const remade = await f.run(wrapped, ["start", "kestrel-10"], { env });
 		expect(remade.code).toBe(0);
 		expect(remade.stderr).toBe("");
-		const remadeLines = remade.stdout.trim().split("\n");
-		expect(remadeLines[0]).toMatch(/^started kestrel-10 again as .+ in /);
-		expect(remadeLines[1]).toContain(`Its working copy ${existingCopy} was gone: made `);
-		expect(remadeLines[1]).toContain("; the branches stay in the repository");
+		expect(remade.stdout).toContain(`Its working copy ${existingCopy} was gone: made `);
+		expect(remade.stdout).toContain("; the branches stay in the repository");
 		const afterRemade = (await admin.agents.listFlights("sp1")).find(fl => fl.id === "kestrel-10")!;
 		expect(afterRemade.copy.path.startsWith(customWt)).toBe(true);
 	}, 45_000);

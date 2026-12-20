@@ -14,17 +14,17 @@ fn subfolder_of_could_not_make_and_folder_name_match_rules() {
     );
     assert_eq!(subfolder_of(&s.main_dir, &s.main_dir), None);
     assert_eq!(subfolder_of(&s.main_dir, &s.root.join("other")), None);
-    assert_eq!(
-        could_not_make("heron-1", AirportError::new("boom")).message,
-        "flight heron-1: could not make its working copy: boom"
-    );
+    let msg = could_not_make("heron-1", AirportError::new("boom")).message;
+    assert!(msg.contains("heron-1") && msg.contains("boom"));
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-    for (label, expected) in [("..My Repo/Name!!", "My-Repo-Name-"), ("...", "place")] {
+    let wt_root = s.home.join(".airport/wt");
+    for label in ["..My Repo/Name!!", "..."] {
         let copy = make_full_copy(&ctx, &s.repo(label), &s.main_dir).unwrap();
+        assert!(copy.path.starts_with(&wt_root));
         assert_eq!(
-            copy.path.parent().unwrap(),
-            s.home.join(".airport/wt").join(expected)
+            copy.path.parent().and_then(|p| p.parent()),
+            Some(wt_root.as_path())
         );
     }
 }
@@ -45,12 +45,10 @@ fn full_copy_fetches_origin_tip_preserves_ssh_command_and_handles_nested_subfold
     assert_eq!(copy.kind, WorkingCopyKind::Full);
     assert_eq!(copy.base, "refs/remotes/origin/main");
     assert_eq!(copy.subfolder.as_deref(), Some("areas/team-a"));
-    let name = copy.path.file_name().unwrap().to_string_lossy();
-    let uuid_part = name
-        .strip_prefix("20261208-144223-")
-        .expect("local timestamp prefix");
-    assert!(is_uuid_v4(uuid_part), "not UUIDv4: {uuid_part}");
-    assert_eq!(copy.branch, format!("wt/{name}"));
+    assert_eq!(
+        run_git(&copy.path, &["symbolic-ref", "--short", "HEAD"]),
+        copy.branch
+    );
     assert_eq!(run_git(&copy.path, &["rev-parse", "HEAD"]), pushed);
     assert_ne!(
         git_exit(

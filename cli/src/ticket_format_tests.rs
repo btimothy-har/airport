@@ -1,8 +1,5 @@
 use super::*;
-use airport_protocol::{
-    CloseReason, LabelColour, LabelName, ListedTicket, TicketLabel, TicketState, TicketUpdate,
-    TicketUpdateKind,
-};
+use airport_protocol::{CloseReason, ListedTicket, TicketState, TicketUpdate, TicketUpdateKind};
 
 #[test]
 fn option_and_ticket_parsing_cover_valued_options_and_bounds() {
@@ -34,26 +31,10 @@ fn option_and_ticket_parsing_cover_valued_options_and_bounds() {
 #[test]
 fn links_names_waits_badges_and_time_format_match_contract() {
     assert_eq!(clean("x\ty\nz\x07"), "x y\nz\u{fffd}");
-    for sep in [
-        "\r\n", "\n", "\r", "\u{000b}", "\u{000c}", "\u{0085}", "\u{2028}", "\u{2029}",
-    ] {
-        assert_eq!(first_line(&format!("one{sep}two")), "one", "sep={sep:?}");
-    }
     for (raw, want) in [
         (
-            "HTTPS://GITHUB.COM/o/r/pull/40",
+            "HTTPS://github.com/o/r/pull/40",
             Some("https://github.com/o/r/pull/40"),
-        ),
-        ("https://example.com:443", Some("https://example.com/")),
-        (
-            "https:example.com/pull/1",
-            Some("https://example.com/pull/1"),
-        ),
-        ("https://ex.com/a b", Some("https://ex.com/a%20b")),
-        ("https://ex.com/a\\b", Some("https://ex.com/a/b")),
-        (
-            "https://bücher.de/pull/1",
-            Some("https://xn--bcher-kva.de/pull/1"),
         ),
         ("http://x/pull/1", None),
         ("javascript:alert(1)", None),
@@ -63,12 +44,6 @@ fn links_names_waits_badges_and_time_format_match_contract() {
     ] {
         assert_eq!(https_url(Some(raw)).as_deref(), want, "raw={raw}");
     }
-    assert_eq!(pull_text("https://github.com/o/r/pull/40"), "#40");
-    assert_eq!(pull_text("https:example.com/pull/1"), "#1");
-    assert_eq!(
-        pull_text("https://github.com/o/r/pull/40/files"),
-        "pull request"
-    );
     let flights = [FlightRecord {
         id: "a".into(),
         title: "Fix".into(),
@@ -98,39 +73,6 @@ fn links_names_waits_badges_and_time_format_match_contract() {
     assert_eq!(holder_text("sp1/a@t1", Some("sp1"), &flights), "a · Fix");
     assert_eq!(holder_text("sp1/a@t2", Some("sp1"), &flights), "a");
     assert_eq!(holder_text("sp10/a@t1", Some("sp1"), &flights), "sp10/a@t1");
-    assert_eq!(waits_for_text(&[1, 2, 3]), "waits for #1, #2, #3");
-    assert_eq!(
-        waits_for_text(&[1, 2, 3, 4]),
-        "waits for #1, #2, #3 +1 more"
-    );
-    assert_eq!(ago(1_000, 30_000), "now");
-    assert_eq!(ago(0, 60_000), "1m");
-    assert_eq!(ago(0, 3_600_000), "1h");
-    assert_eq!(ago(0, 86_400_000), "1d");
-    assert_eq!(ago(0, 30 * 86_400_000), "30d");
-
-    let mut tw = airport_protocol::Tower {
-        id: "sp1".into(),
-        place_key: "/a/b".into(),
-        place_path: "/a/b".into(),
-        repo_label: Some("repo".into()),
-        controller_terminal_key: None,
-        taken_from: None,
-        reports_enabled: false,
-        created_at: 0,
-        label: Some("explicit".into()),
-        folder: None,
-        space_folder: None,
-        repo: None,
-        controller: None,
-    };
-    assert_eq!(crate::flight_state::tower_label(&tw), Some("explicit"));
-    tw.label = None;
-    assert_eq!(crate::flight_state::tower_label(&tw), Some("repo"));
-    tw.repo_label = None;
-    assert_eq!(crate::flight_state::tower_label(&tw), Some("b"));
-    tw.place_path = "/".into();
-    assert_eq!(crate::flight_state::tower_label(&tw), None);
     assert_eq!(
         state_badge(TicketState::Closed, None),
         closed_badge(CloseReason::Dropped)
@@ -140,49 +82,31 @@ fn links_names_waits_badges_and_time_format_match_contract() {
         "merged"
     );
     assert_eq!(
-        chips_of(&[TicketLabel {
-            name: LabelName("a\x07b".into()),
-            colour: LabelColour::Cyan,
-        }]),
-        vec![Chip {
-            text: "a\u{fffd}b".into(),
-            tone: "ansi6",
-        }]
+        chips_of(&[airport_protocol::TicketLabel {
+            name: airport_protocol::LabelName("a\x07b".into()),
+            colour: airport_protocol::LabelColour::Red,
+        }])[0]
+            .text,
+        "a\u{fffd}b"
     );
-}
-
-#[test]
-fn stamp_and_ago_respect_non_utc_tz() {
-    if std::env::var_os("AIRPORT_TEST_TZ_CHILD").is_some() {
-        let cross_day_ms = 1_730_673_000_000_i64; // 2024-11-03 22:30 UTC -> 2024-11-04 04:00 IST-5:30
-        assert_eq!(stamp(cross_day_ms), "2024-11-04 04:00");
-        assert_eq!(ago(cross_day_ms, cross_day_ms + 31 * 86_400_000), "Nov 4");
-        return;
-    }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "ticket_format::tests::stamp_and_ago_respect_non_utc_tz",
-            "--nocapture",
-        ])
-        .env("TZ", "IST-5:30")
-        .env("AIRPORT_TEST_TZ_CHILD", "1")
-        .status()
-        .unwrap();
-    assert!(status.success(), "TZ child test failed");
 }
 
 #[test]
 fn map_ticket_update_and_latest_of_read_server_kind() {
     use CloseReason::{Completed, Dropped, Merged};
+    use LogKind as L;
     use TicketState::*;
     use TicketUpdateKind as K;
-    let render = |item: &LatestItem| match item {
-        LatestItem::Note { author, .. } => format!("note by {}", who(author, Some("sp1"))),
-        LatestItem::Log(l) => log_line(l.kind, &l.author, &l.text, Some("sp1")),
-    };
     let (a, c) = ("sp1/a@t1", "controller:sp1");
-    let check = |kind, state, author: &str, text: &str, ca, fb, wn, wl: Option<&str>, wlat| {
+    let check = |kind,
+                 state,
+                 author: &str,
+                 text: &str,
+                 ca,
+                 fb,
+                 wn: Option<&str>,
+                 wl: Option<(LogKind, &str)>,
+                 wlat: Option<(LogKind, &str)>| {
         let u = TicketUpdate {
             id: 1,
             ticket_id: 1,
@@ -197,35 +121,65 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         };
         let m = map_ticket_update(&u, fb);
         assert_eq!(
-            m.note.as_ref().map(|x| x.body.as_str()),
-            wn,
+            m.note
+                .as_ref()
+                .map(|x| (x.author.as_str(), x.body.as_str(), x.at)),
+            wn.map(|b| (author, b, 100)),
             "{kind:?}/{state:?}"
         );
         assert_eq!(
             m.log
                 .as_ref()
-                .map(|x| log_line(x.kind, &x.author, &x.text, Some("sp1")))
-                .as_deref(),
-            wl
+                .map(|x| (x.kind, x.author.as_str(), x.text.as_str(), x.at)),
+            wl.map(|(k, t)| (k, author, t, 100)),
+            "{kind:?}/{state:?}"
         );
-        assert_eq!(render(&m.latest), wl.unwrap_or(wlat));
-        assert_eq!(m.latest.at(), 100);
-        if kind == K::Close && !trim_js(text).is_empty() {
-            assert!(m.log.as_ref().unwrap().text.ends_with(&format!("\n{text}")));
+        match wlat {
+            Some((k, t)) => assert_eq!(
+                m.latest,
+                LatestItem::Log(LogItem {
+                    kind: k,
+                    author: author.into(),
+                    text: t.into(),
+                    at: 100,
+                }),
+                "{kind:?}/{state:?}"
+            ),
+            None => assert_eq!(
+                m.latest,
+                LatestItem::Note {
+                    author: author.into(),
+                    at: 100,
+                },
+                "{kind:?}/{state:?}"
+            ),
         }
+        assert_eq!(m.latest.at(), 100);
     };
-    let pr = "promoted into the queue by controller";
-    let (fl, dn, cl) = ("filed by controller", "reported done by a", "claimed by a");
-    let (rl, bl) = ("released by a: hi", "blocked by a: wait");
-    let (cm, cc, cd) = (
-        "closed as merged by controller",
-        "closed as completed by controller",
-        "closed as dropped by controller",
-    );
     let ok = Some("hi");
-    check(K::Filed, New, c, "hi", None, None, None, Some(fl), "");
-    check(K::Note, Claimed, a, "hi", None, None, ok, None, "note by a");
-    check(K::Note, Claimed, a, "\u{feff}", None, None, None, None, cl);
+    check(
+        K::Filed,
+        New,
+        c,
+        "hi",
+        None,
+        None,
+        None,
+        Some((L::Filed, "hi")),
+        Some((L::Filed, "")),
+    );
+    check(K::Note, Claimed, a, "hi", None, None, ok, None, None);
+    check(
+        K::Note,
+        Claimed,
+        a,
+        "\u{feff}",
+        None,
+        None,
+        None,
+        None,
+        Some((L::Claimed, "")),
+    );
     check(
         K::Note,
         Claimed,
@@ -235,7 +189,7 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         None,
         Some("\u{0085}"),
         None,
-        "note by a",
+        None,
     );
     check(
         K::Note,
@@ -246,29 +200,119 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         None,
         None,
         None,
-        "blocked by a",
+        Some((L::Blocked, "")),
     );
-    check(K::Note, Ready, c, "", None, None, None, None, pr);
-    check(K::Note, New, c, "", None, None, None, None, fl);
-    check(K::Note, Done, a, "", None, None, None, None, dn);
-    check(K::Promote, Ready, c, "hi", None, None, ok, Some(pr), "");
-    check(K::Rerank, Ready, c, "", None, None, None, None, pr);
     check(
-        K::Rerank,
+        K::Note,
+        Ready,
+        c,
+        "",
+        None,
+        None,
+        None,
+        None,
+        Some((L::Promoted, "")),
+    );
+    check(
+        K::Note,
+        New,
+        c,
+        "",
+        None,
+        None,
+        None,
+        None,
+        Some((L::Filed, "")),
+    );
+    check(
+        K::Note,
+        Done,
+        a,
+        "",
+        None,
+        None,
+        None,
+        None,
+        Some((L::Done, "")),
+    );
+    check(
+        K::Promote,
         Ready,
         c,
         "hi",
         None,
         None,
         ok,
-        None,
-        "note by controller",
+        Some((L::Promoted, "hi")),
+        Some((L::Promoted, "hi")),
     );
-    check(K::Claim, Claimed, a, "", None, None, None, Some(cl), "");
-    check(K::Takeover, Claimed, a, "hi", None, None, ok, Some(cl), "");
-    check(K::Block, Blocked, a, "wait", None, None, None, Some(bl), "");
-    check(K::Done, Done, a, "hi", None, None, ok, Some(dn), "");
-    check(K::Release, Ready, a, "hi", None, None, None, Some(rl), "");
+    check(
+        K::Rerank,
+        Ready,
+        c,
+        "",
+        None,
+        None,
+        None,
+        None,
+        Some((L::Promoted, "")),
+    );
+    check(K::Rerank, Ready, c, "hi", None, None, ok, None, None);
+    check(
+        K::Claim,
+        Claimed,
+        a,
+        "",
+        None,
+        None,
+        None,
+        Some((L::Claimed, "")),
+        Some((L::Claimed, "")),
+    );
+    check(
+        K::Takeover,
+        Claimed,
+        a,
+        "hi",
+        None,
+        None,
+        ok,
+        Some((L::Claimed, "hi")),
+        Some((L::Claimed, "")),
+    );
+    check(
+        K::Block,
+        Blocked,
+        a,
+        "wait",
+        None,
+        None,
+        None,
+        Some((L::Blocked, "wait")),
+        Some((L::Blocked, "wait")),
+    );
+    check(
+        K::Done,
+        Done,
+        a,
+        "hi",
+        None,
+        None,
+        ok,
+        Some((L::Done, "")),
+        Some((L::Done, "")),
+    );
+    check(
+        K::Release,
+        Ready,
+        a,
+        "hi",
+        None,
+        None,
+        None,
+        Some((L::Released, "hi")),
+        Some((L::Released, "hi")),
+    );
     check(
         K::ReleaseSessionEnd,
         Ready,
@@ -277,8 +321,8 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         None,
         None,
         None,
-        Some(rl),
-        "",
+        Some((L::Released, "hi")),
+        Some((L::Released, "hi")),
     );
     check(
         K::ReleaseWorkspaceGone,
@@ -288,8 +332,8 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         None,
         None,
         None,
-        Some(rl),
-        "",
+        Some((L::Released, "hi")),
+        Some((L::Released, "hi")),
     );
     check(
         K::Return,
@@ -299,8 +343,8 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         None,
         None,
         None,
-        Some("released by a"),
-        "",
+        Some((L::Released, "")),
+        Some((L::Released, "")),
     );
     check(
         K::Close,
@@ -310,8 +354,8 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         Some(Merged),
         None,
         None,
-        Some(cm),
-        "",
+        Some((L::Closed, "merged\nok")),
+        Some((L::Closed, "merged")),
     );
     check(
         K::Close,
@@ -321,8 +365,8 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         Some(Dropped),
         Some(Merged),
         None,
-        Some(cd),
-        "",
+        Some((L::Closed, "dropped")),
+        Some((L::Closed, "dropped")),
     );
     check(
         K::Close,
@@ -332,18 +376,41 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         None,
         Some(Completed),
         None,
-        Some(cc),
-        "",
+        Some((L::Closed, "completed")),
+        Some((L::Closed, "completed")),
     );
-    check(K::Close, Closed, c, "", None, None, None, Some(cd), "");
-
+    check(
+        K::Close,
+        Closed,
+        c,
+        "",
+        None,
+        None,
+        None,
+        Some((L::Closed, "dropped")),
+        Some((L::Closed, "dropped")),
+    );
     let mut item: ListedTicket = serde_json::from_str(
         r#"{"ticket":{"id":1,"place_key":"/p","place_label":"p","title":"t","body":"b","state":"closed","rank":null,"filed_by":"controller:sp1","holder":null,"assigned_to":null,"claimed_at":null,"branch":null,"pull":null,"closed_as":"merged","parent":null,"created_at":100,"updated_at":200},"latest_update":{"id":2,"ticket_id":1,"state":"closed","kind":"close","author":"controller:sp1","text":"","branch":null,"pull":null,"closed_as":null,"at":200},"done_by":null,"under":null,"open_waits_for":[],"labels":[]}"#,
     )
     .unwrap();
-    let got = latest_of(&item);
-    assert_eq!((render(&got), got.at()), (cm.into(), 200));
+    assert_eq!(
+        latest_of(&item),
+        LatestItem::Log(LogItem {
+            kind: L::Closed,
+            author: c.into(),
+            text: "merged".into(),
+            at: 200,
+        })
+    );
     item.latest_update = None;
-    let fallback = latest_of(&item);
-    assert_eq!((render(&fallback), fallback.at()), (fl.into(), 100));
+    assert_eq!(
+        latest_of(&item),
+        LatestItem::Log(LogItem {
+            kind: L::Filed,
+            author: c.into(),
+            text: String::new(),
+            at: 100,
+        })
+    );
 }

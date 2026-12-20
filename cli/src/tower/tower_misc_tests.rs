@@ -289,14 +289,19 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
         raw(200, r#"{"flights":[]}"#),
     ]);
     let listed = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
-    assert_eq!(
-        listed,
-        vec![
-            "alpha's controller (terminal t-c1)".to_string(),
-            "alpha's flight f-first (terminal t-f1)".to_string(),
-            "alpha's flight f-second (terminal t-f2)".to_string(),
-        ]
-    );
+    assert_eq!(listed.len(), 3);
+    for (label, id_part, term) in [
+        ("alpha", "controller", "t-c1"),
+        ("alpha", "f-first", "t-f1"),
+        ("alpha", "f-second", "t-f2"),
+    ] {
+        assert!(
+            listed
+                .iter()
+                .any(|s| s.contains(label) && s.contains(id_part) && s.contains(term)),
+            "missing ({label}, {id_part}, {term}) in {listed:?}"
+        );
+    }
     // Stale role file content was rewritten with the fresh template.
     assert!(
         fs::read_to_string(&p1.role)

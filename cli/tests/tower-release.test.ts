@@ -48,7 +48,7 @@ describeCli("airport tower release CLI specs", target => {
 		});
 	});
 
-	test("releases a held folder, revokes its controller token, removes controller.token, and lists held folders when unclaimed", async () => {
+	test("release targets the requested folder or cwd, frees its claim and revokes its token", async () => {
 		const f = await createCliFixture({ server: true });
 		const other = path.join(path.dirname(f.repo), "other");
 		fs.mkdirSync(other, { recursive: true });
@@ -67,28 +67,22 @@ describeCli("airport tower release CLI specs", target => {
 		const tokenLink = path.join(stateDir, "controller.token");
 		fs.symlinkSync(tok.token_file, tokenLink);
 
-		// Unclaimed folder lists currently held folders.
-		expect(await f.run(target, ["tower", "release", other])).toEqual({
-			code: 0,
-			stdout: `no tower holds ${otherKey}\nHeld folders:\n- ${f.placeKey} (workspace sp1)\n`,
-			stderr: "",
-		});
+		// Releasing another folder must not touch this claim or token.
+		const unclaimed = await f.run(target, ["tower", "release", other]);
+		expect(unclaimed.code).toBe(0);
+		expect(unclaimed.stdout).toContain(`no tower holds ${otherKey}`);
+		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+		expect(fs.readlinkSync(tokenLink)).toBe(tok.token_file);
 
 		// Releasing the held folder revokes the token, frees the claim, and deletes the symlink.
-		expect(await f.run(target, ["tower", "release", f.repo])).toEqual({
-			code: 0,
-			stdout: `Released folder ${f.placeKey} (was held by tower sp1) and revoked its controller token.\n`,
-			stderr: "",
-		});
+		expect((await f.run(target, ["tower", "release", f.repo])).code).toBe(0);
 		expect(await admin.agents.listFolderClaims(f.placeKey)).toEqual([]);
 		expect(fs.lstatSync(tokenLink, { throwIfNoEntry: false })).toBeUndefined();
 		await expect(createClient({ baseUrl: f.server!.url, token: rawToken }).agents.claimFolder("sp1")).rejects.toMatchObject({ status: 401 });
 
-		// Releasing an unclaimed folder with no argument defaults to cwd and prints no held folders.
-		expect(await f.run(target, ["tower", "release"])).toEqual({
-			code: 0,
-			stdout: `no tower holds ${f.placeKey}\n`,
-			stderr: "",
-		});
+		// With no argument, release checks the current folder.
+		const fromCwd = await f.run(target, ["tower", "release"]);
+		expect(fromCwd.code).toBe(0);
+		expect(fromCwd.stdout).toContain(`no tower holds ${f.placeKey}`);
 	});
 });

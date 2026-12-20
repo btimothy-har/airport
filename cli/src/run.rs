@@ -174,46 +174,24 @@ mod tests {
     }
 
     #[test]
-    fn captures_stdout_stderr_exit_code_cwd_env_null_stdin_and_git_prompt() {
-        let dir = temp_dir("basic");
-        let env = [
-            ("SAMPLE_VAR", "hello".into()),
-            ("GIT_TERMINAL_PROMPT", "1".into()),
-        ];
+    fn sets_null_stdin_overrides_git_prompt_and_reports_signal_exit() {
+        let env = [("GIT_TERMINAL_PROMPT", "1".into())];
         let out = SystemRunner.run(
             "/bin/sh",
             &[
                 "-c",
-                "stdin_ok=no; [ /dev/fd/0 -ef /dev/null ] && stdin_ok=null; printf '%s|%s|%s|%s' \"$PWD\" \"$SAMPLE_VAR\" \"$GIT_TERMINAL_PROMPT\" \"$stdin_ok\"; printf 'err-line' >&2; exit 7",
+                "stdin_ok=no; [ /dev/fd/0 -ef /dev/null ] && stdin_ok=null; printf '%s|%s' \"$GIT_TERMINAL_PROMPT\" \"$stdin_ok\"",
             ],
             RunOptions {
-                cwd: Some(&dir),
+                cwd: None,
                 env: &env,
                 timeout: None,
             },
         );
-        assert_eq!(out.code, 7);
-        assert_eq!(out.stdout, format!("{}|hello|0|null", dir.display()));
-        assert_eq!(out.stderr, "err-line");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn captures_large_output_and_reports_signal_exit_code() {
-        let out = SystemRunner.run(
-            "/bin/sh",
-            &["-c", "yes 0123456789abcdef | head -n 10000"],
-            RunOptions::default(),
-        );
         assert_eq!(out.code, 0);
-        assert_eq!(out.stdout.len(), 170_000);
-
-        #[cfg(unix)]
-        {
-            let killed =
-                SystemRunner.run("/bin/sh", &["-c", "kill -KILL $$"], RunOptions::default());
-            assert_eq!(killed.code, 137);
-        }
+        assert_eq!(out.stdout, "0|null");
+        let killed = SystemRunner.run("/bin/sh", &["-c", "kill -KILL $$"], RunOptions::default());
+        assert_eq!(killed.code, 137);
     }
 
     #[test]

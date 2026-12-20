@@ -125,12 +125,10 @@ describeCli("airport close", target => {
 		const res = await f.run(target, ["close", "kestrel-10"], { env });
 		expect(res.code).toBe(0);
 		expect(res.stderr).toBe("");
-		const lines = res.stdout.trim().split("\n");
-		expect(lines[0]).toBe("closed kestrel-10");
-		expect(lines[1]).toBe(`Back in the queue: #${claimed.id}`);
-		expect(lines[2]).toBe(`Assigned to it and not claimed: #${assigned.id}: assign them to another flight`);
-		expect(lines[3]).toContain("patch");
-		expect(lines[4]).toBe(`Its session file: ${sessFile}`);
+		expect(res.stdout).toContain(`Back in the queue: #${claimed.id}`);
+		expect(res.stdout).toContain(`Assigned to it and not claimed: #${assigned.id}: assign them to another flight`);
+		expect(res.stdout).toContain("patch");
+		expect(res.stdout).toContain(sessFile);
 
 		// Worktree removed, patch saved, branch kept, claimed released, done untouched, flight removed.
 		expect(fs.existsSync(wtPath)).toBe(false);

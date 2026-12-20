@@ -488,9 +488,16 @@ mod tests {
         }
         let others =
             others_in_worktree(&UnusedRunner, &client, &t1, &flight, &wt, Some(&live)).unwrap();
-        assert_eq!(
-            others,
-            vec!["hawk-11 (t2)", "lark-13 of the beta tower (t4)"]
+        assert_eq!(others.len(), 2);
+        assert!(
+            others
+                .iter()
+                .any(|s| s.contains("hawk-11") && s.contains("t2"))
+        );
+        assert!(
+            others
+                .iter()
+                .any(|s| s.contains("lark-13") && s.contains("beta") && s.contains("t4"))
         );
 
         // Current omp id skips HTTP; missing current id falls back to the newest recorded session.

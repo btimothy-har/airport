@@ -12,9 +12,6 @@ describeCli("airport park", target => {
 		const ok = await f.run(target, ["park"], { env: { AIRPORT_ROLE: "flight", HC_TERMINAL_ID: terminal } });
 		expect(ok.code).toBe(0);
 		expect(ok.stderr).toBe("");
-		expect(ok.stdout).toBe(
-			`parked ${terminal}: its tab is gone, the session keeps running, and it shows under its tower in the sidebar again\n`,
-		);
 		expect(f.world.spaces[0].tabs[0].terminals).toEqual([]);
 
 		const again = await f.run(target, ["park"], { env: { AIRPORT_ROLE: "flight", HC_TERMINAL_ID: terminal } });

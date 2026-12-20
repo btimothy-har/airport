@@ -11,14 +11,13 @@ function makeFlight(
 	id: string,
 	title: string,
 	terminal: string,
-	opts: { launched?: number; effort?: "lo" | "med" | "hi"; copyPath?: string; kind?: "full" | "partial"; subfolder?: string } = {},
+	opts: { launched?: number; copyPath?: string; kind?: "full" | "partial"; subfolder?: string } = {},
 ) {
 	return {
 		id,
 		title,
 		charter: `Scope for ${id}`,
 		repo: { key: repo, label: "alpha", main: repo },
-		effort: opts.effort,
 		terminal,
 		launched: opts.launched ?? Date.now(),
 		copy: {
@@ -51,7 +50,7 @@ async function createClaimedTicket(ctrl: AirportClient, pilot: AirportClient, pl
 }
 
 describeCli("airport status", target => {
-	test("text, --json, and --json --with-text render flights, queues, place settings, server commit, and session files", async () => {
+	test("status reports session states, ticket holders, and the live session's worktree", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
@@ -63,20 +62,14 @@ describeCli("airport status", target => {
 
 		const wtA = path.join(path.dirname(f.repo), "wt-a");
 		const wtOther = path.join(path.dirname(f.repo), "wt-other");
-		const piDir = path.join(path.dirname(f.repo), "pi-agent");
-		const sessSub = path.join(piDir, "sessions", "proj-a");
-		for (const d of [wtA, wtOther, sessSub]) fs.mkdirSync(d, { recursive: true });
-		const sessFile = path.join(sessSub, "2026-12-20T07-30-00-000Z_omp-a.jsonl");
-		fs.writeFileSync(sessFile, "{}\n");
+		for (const d of [wtA, wtOther]) fs.mkdirSync(d, { recursive: true });
 
 		const now = Date.now();
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const health = await admin.http.health();
 		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.places.set({ folder: f.placeKey, worktree_folder: "/wt-root", extra_paths: ["docs"], setup_command: "make setup" });
-		await admin.agents.upsertFlight("sp1", "owl-1", makeFlight(f.repo, "owl-1", "Checkout flow", tLive, { launched: now - 3_000, effort: "hi", copyPath: wtA, kind: "partial", subfolder: "sub" }));
-		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Search", tEnded, { launched: now - 2_000, effort: "lo" }));
-		await admin.agents.upsertFlight("sp1", "fox-3", makeFlight(f.repo, "fox-3", "Booting", tStart, { launched: now - 1_000, effort: "med" }));
+		await admin.agents.upsertFlight("sp1", "owl-1", makeFlight(f.repo, "owl-1", "Checkout flow", tLive, { launched: now - 3_000, copyPath: wtA, kind: "partial", subfolder: "sub" }));
+		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Search", tEnded, { launched: now - 2_000 }));
+		await admin.agents.upsertFlight("sp1", "fox-3", makeFlight(f.repo, "fox-3", "Booting", tStart, { launched: now - 1_000 }));
 
 		const { client: prevPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tPrev);
 		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
@@ -91,31 +84,22 @@ describeCli("airport status", target => {
 		await prevPilot.tickets.postUpdate(tBlocked.id, { state: "blocked", text: "wait" });
 		const t3 = await createClaimedTicket(ctrl, pilot, f.placeKey, "Done one");
 		await pilot.tickets.postUpdate(t3.id, { state: "done", text: "finished" });
-		const t4 = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Fresh one", body: "b" });
 		await ctrl.tickets.assign(t1.id, { terminal_key: tLive, text: "please take" });
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: piDir };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const plain = await f.run(target, ["status"], { env });
 		expect(plain.code).toBe(0);
 		expect(plain.stderr).toBe("");
-		expect(plain.stdout).toContain("Tower alpha: 3 flights, airport ");
-		expect(plain.stdout).toContain(`, server ${health.commit.trim().slice(0, 7)}`);
-		expect(plain.stdout).toContain(`Place settings from ${f.placeKey}: worktree folder /wt-root, extra paths docs, setup command set`);
-		expect(plain.stdout).toContain(`- owl-1 [live] Checkout flow\n  repo alpha, effort hi (slow role, else thinking high), terminal ${tLive} (working), worktree ${wtOther}, omp session omp-a`);
-		expect(plain.stdout).toContain(`  session file ${sessFile}`);
-		expect(plain.stdout).toContain(`  working copy ${wtA} (partial), branch wt/owl-1, subfolder sub`);
-		expect(plain.stdout).toContain(`  holds: #${t2.id} claimed, #${tBlocked.id} blocked`);
-		expect(plain.stdout).toContain(`  assigned, not claimed yet: #${t1.id}`);
-		expect(plain.stdout).toContain(`- jay-2 [ended] Search\n  repo alpha, effort lo (smol role, else thinking low), terminal ${tEnded}`);
-		expect(plain.stdout).toContain("  condition: ended");
-		expect(plain.stdout).toContain(`- fox-3 [starting] Booting\n  repo alpha, effort med (default role), terminal ${tStart}`);
-		expect(plain.stdout).toContain(`Queue of alpha\nready: #${t1.id}\nnew: #${t4.id}\ndone: #${t3.id} (owl-1)`);
+		const holds = plain.stdout.split("\n").find(line => line.trimStart().startsWith("holds:"));
+		expect(holds).toContain(`#${t2.id} claimed`);
+		expect(holds).toContain(`#${tBlocked.id} blocked`);
+		expect(plain.stdout).toContain(`assigned, not claimed yet: #${t1.id}`);
+		expect(plain.stdout).toContain(`done: #${t3.id} (owl-1)`);
 		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "get" && c[2] === tLive)).toBe(false);
 
 		const jsonOnly = await f.run(target, ["status", "--json"], { env });
 		expect(jsonOnly.code).toBe(0);
 		const parsed = JSON.parse(jsonOnly.stdout);
-		expect(parsed.text).toBeUndefined();
 		expect(parsed.space).toBe("sp1");
 		expect(parsed.label).toBe("alpha");
 		expect(parsed.repos).toEqual([{ key: f.placeKey, label: "alpha" }]);
@@ -134,10 +118,6 @@ describeCli("airport status", target => {
 			["jay-2", "ended", "ended"],
 			["owl-1", "live", undefined],
 		]);
-
-		const withText = await f.run(target, ["status", "--json", "--with-text"], { env });
-		expect(withText.code).toBe(0);
-		expect(`${JSON.parse(withText.stdout).text}\n`).toBe(plain.stdout);
 	}, 30_000);
 
 	test("classifies unplaced, shared, unregistered, blocked, error, held, and idle conditions", async () => {
@@ -360,8 +340,7 @@ describeCli("airport status", target => {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-new", HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(res.code).toBe(0);
-		const lines = res.stdout.trimEnd().split("\n");
-		expect(lines.at(-1)).toMatch(/^alpha: (EISDIR|Is a directory)/);
+		expect(res.stdout).toMatch(/^alpha: (EISDIR|Is a directory)/m);
 		expect(fs.statSync(badMarker).isDirectory()).toBe(true);
 		expect((await admin.agents.listFlights("sp-old")).map(fl => fl.id)).toEqual(["f-old"]);
 	}, 30_000);

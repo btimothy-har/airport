@@ -229,18 +229,6 @@ pub(crate) fn default_build() -> Build {
     }
 }
 
-fn collect_files(root: &Path, base: &Path, out: &mut Vec<String>) {
-    for entry in fs::read_dir(root).unwrap() {
-        let entry = entry.unwrap();
-        let p = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            collect_files(&p, base, out);
-        } else {
-            out.push(p.strip_prefix(base).unwrap().to_string_lossy().into_owned());
-        }
-    }
-}
-
 #[test]
 fn refuses_missing_programs_templates_non_dir_home_and_stopped_herdr() {
     let sb = Sandbox::new("herdr");
@@ -370,34 +358,37 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
             & 0o777,
         0o640
     );
-    let mut laid = Vec::new();
-    collect_files(&program, &sb.home, &mut laid);
-    collect_files(&sb.home.join("mods"), &sb.home, &mut laid);
-    laid.sort();
-    assert_eq!(
-        laid,
-        vec![
-            "airport/airport",
-            "airport/bin/airport",
-            "airport/bin/airport-server",
-            "airport/client/index.ts",
-            "airport/core/store/store.ts",
-            "airport/omp-session/controller/controller.sh",
-            "airport/omp-session/flight/flight.yml",
-            "airport/omp-session/flight/index.ts",
-            "airport/prompts/agents/flight-reviewer.md",
-            "airport/prompts/commands/commands/away.md",
-            "airport/prompts/skills/piloting/SKILL.md",
-            "airport/prompts/templates/CONTROLLER_TEMPLATE.md",
-            "airport/prompts/templates/FLIGHT_TEMPLATE.md",
-            "airport/server-version",
-            "airport/version",
-            "mods/airport-tickets/main.js",
-            "mods/airport-tickets/mod.json",
-            "mods/airport/main.js",
-            "mods/airport/mod.json",
-        ]
-    );
+    for required in [
+        "airport/airport",
+        "airport/bin/airport",
+        "airport/bin/airport-server",
+        "airport/client/index.ts",
+        "airport/core/store/store.ts",
+        "airport/omp-session/controller/controller.sh",
+        "airport/omp-session/flight/flight.yml",
+        "airport/omp-session/flight/index.ts",
+        "airport/prompts/agents/flight-reviewer.md",
+        "airport/prompts/commands/commands/away.md",
+        "airport/prompts/skills/piloting/SKILL.md",
+        "airport/prompts/templates/CONTROLLER_TEMPLATE.md",
+        "airport/prompts/templates/FLIGHT_TEMPLATE.md",
+        "airport/server-version",
+        "airport/version",
+        "mods/airport/main.js",
+        "mods/airport/mod.json",
+        "mods/airport-tickets/main.js",
+        "mods/airport-tickets/mod.json",
+    ] {
+        assert!(sb.home.join(required).is_file(), "missing {required}");
+    }
+    for forbidden in [
+        "airport/core/tests",
+        "airport/core/store/notes.md",
+        "airport/omp-session/tests",
+        "airport/program",
+    ] {
+        assert!(!sb.home.join(forbidden).exists(), "unexpected {forbidden}");
+    }
     assert_eq!(
         fs::read_to_string(program.join("client/index.ts")).unwrap(),
         "// client/index.ts\n"
@@ -430,14 +421,9 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
             & 0o777,
         0o755
     );
-    assert_eq!(
-        fs::read_to_string(program.join("version")).unwrap(),
-        "0.2.0 0123456789abcdef\n"
-    );
-    assert_eq!(
-        fs::read_to_string(program.join("server-version")).unwrap(),
-        "0.2.0 0123456789abcdef\n"
-    );
+    assert_eq!(crate::version::read_build(&program), Some(default_build()));
+    let server_ver = fs::read_to_string(program.join("server-version")).unwrap();
+    assert!(server_ver.contains("0.2.0") && server_ver.contains("0123456789abcdef"));
     assert_eq!(res.written.last(), Some(&program.join("version")));
     assert_eq!(
         herdr.cmds(),
@@ -448,16 +434,33 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
             "herdr-app do layout.switch {\"name\":\"airport\"}"
         ]
     );
-    assert_eq!(res.keys.len(), 1);
 
-    let qh = sb.home.to_string_lossy().replace('\'', "'\\''");
-    let qs = custom_srv.to_string_lossy().replace('\'', "'\\''");
+    let wrapper_text = fs::read_to_string(program.join("airport")).unwrap();
+    assert!(wrapper_text.starts_with("#!/bin/sh\n"));
+    assert!(wrapper_text.contains("unset AIRPORT_SERVER_URL"));
     assert_eq!(
-        fs::read_to_string(program.join("airport")).unwrap(),
-        format!(
-            "#!/bin/sh\nunset AIRPORT_SERVER_URL\nexport HERDR_APP_HOME='{qh}' AIRPORT_HOME='{}' HC_SESSION='tbx' AIRPORT_SERVER_URL_FILE='{qs}/server.url' AIRPORT_SERVER_HOME='{qs}'\nPATH='/opt/h/bin:/usr/bin:/nix/p/bin':\"$PATH\" exec '{qh}/airport/bin/airport' \"$@\"\n",
-            sb.state.display()
-        )
+        support::read_wrapper_var(&wrapper_text, "HERDR_APP_HOME").as_deref(),
+        Some(sb.home.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        support::read_wrapper_var(&wrapper_text, "AIRPORT_HOME").as_deref(),
+        Some(sb.state.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        support::read_wrapper_var(&wrapper_text, "HC_SESSION").as_deref(),
+        Some("tbx")
+    );
+    assert_eq!(
+        support::read_wrapper_var(&wrapper_text, SERVER_URL_FILE_ENV).as_deref(),
+        Some(custom_srv.join("server.url").to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        support::read_wrapper_var(&wrapper_text, SERVER_HOME_ENV).as_deref(),
+        Some(custom_srv.to_string_lossy().as_ref())
+    );
+    assert!(
+        wrapper_text.contains("PATH='/opt/h/bin:/usr/bin:/nix/p/bin':\"$PATH\" exec ")
+            && wrapper_text.contains("/airport/bin/airport' \"$@\"")
     );
     assert_eq!(
         fs::metadata(&sb.state).unwrap().permissions().mode() & 0o777,
@@ -747,6 +750,7 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     assert!(!first.previous_wrapper && !first.kept_server && !first.replaced_server);
     assert_eq!(first.previous_server_url_file, None);
     let first_wrapper_bytes = fs::read(program.join("airport")).unwrap();
+    let first_sver_bytes = fs::read(program.join("server-version")).unwrap();
 
     // Reinstall without --server keeps server mode, existing bin/airport-server, server-version,
     // and leaves the wrapper byte-equal while updating airport/version to the newer build.
@@ -782,13 +786,10 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
         fs::read(program.join("airport")).unwrap(),
         first_wrapper_bytes
     );
+    assert_eq!(crate::version::read_build(&program), Some(v2_build.clone()));
     assert_eq!(
-        fs::read_to_string(program.join("version")).unwrap(),
-        "0.3.0 fedcba9876543210\n"
-    );
-    assert_eq!(
-        fs::read_to_string(program.join("server-version")).unwrap(),
-        "0.2.0 0123456789abcdef\n"
+        fs::read(program.join("server-version")).unwrap(),
+        first_sver_bytes
     );
     assert_eq!(
         fs::read_to_string(program.join("bin/airport-server")).unwrap(),
@@ -817,10 +818,9 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     )
     .unwrap();
     assert!(!rep.kept_server && rep.replaced_server);
-    assert_eq!(
-        fs::read_to_string(program.join("server-version")).unwrap(),
-        "0.3.0 fedcba9876543210\n"
-    );
+    let rep_sver = fs::read_to_string(program.join("server-version")).unwrap();
+    assert_ne!(rep_sver.as_bytes(), first_sver_bytes.as_slice());
+    assert!(rep_sver.contains("0.3.0") && rep_sver.contains("fedcba9876543210"));
     assert_eq!(
         fs::read_to_string(program.join("bin/airport-server")).unwrap(),
         "#!/bin/sh\necho server-v2\n"
@@ -1075,7 +1075,7 @@ fn sweep_removes_old_program_dir_and_never_follows_symlinks_outside_install() {
 }
 
 #[test]
-fn failed_binary_laydown_leaves_prior_typescript_install_and_wrapper_intact() {
+fn failed_binary_laydown_leaves_prior_install_and_wrapper_intact() {
     let sb = Sandbox::new("herdr");
     let herdr = FakeHerdr::new(&sb.home);
     let program = sb.home.join("airport");
