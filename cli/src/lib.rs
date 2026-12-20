@@ -222,7 +222,13 @@ pub(crate) mod test_env {
 }
 
 #[cfg(test)]
+mod guards_dispatch_tests;
+
+#[cfg(test)]
 mod flightplan_stop_tests;
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+mod views_scrubbing_tests;
