@@ -26,6 +26,7 @@ export interface CliResult {
 
 export interface RunOptions {
 	env?: Record<string, string>;
+	stdin?: string;
 }
 
 export interface CliFixture {
@@ -190,7 +191,7 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 			const child = Bun.spawn([...target.cmd, ...argv], {
 				cwd: repo,
 				env,
-				stdin: "ignore",
+				stdin: opts.stdin !== undefined ? new Blob([opts.stdin]) : "ignore",
 				stdout: "pipe",
 				stderr: "pipe",
 			});

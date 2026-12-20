@@ -1,8 +1,8 @@
 use crate::run::CommandRunner;
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, Clock, Env, board, delivery, flightplan, guards, messages, ops, page, park,
-    places, scratchpad, sessions, ticket_views, tower, upgrade, version,
+    AirportError, Clock, Env, board, delivery, flightplan, guards, messages, new_flight, ops, page,
+    park, places, scratchpad, sessions, ticket_views, tower, upgrade, version,
 };
 use std::path::Path;
 
@@ -173,6 +173,29 @@ fn dispatch(
                 return Some(Err(err));
             }
             match op {
+                "new" => {
+                    let mut bytes = Vec::new();
+                    std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)
+                        .map_err(|e| AirportError::new(e.to_string()))
+                        .and_then(|_| {
+                            new_flight::parse_new_flight(&String::from_utf8_lossy(&bytes))
+                        })
+                        .and_then(|input| {
+                            ops::run_flight_op(runner, env, |cfg, ctx| {
+                                new_flight::create(
+                                    cfg,
+                                    ctx,
+                                    input,
+                                    env,
+                                    runner,
+                                    clock,
+                                    install_dir,
+                                    io.user_home,
+                                )
+                            })
+                        })
+                        .map(|s| vec![s])
+                }
                 "assign" => messages::parse_assign_args(args)
                     .and_then(|(flight, ticket, text)| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
