@@ -47,7 +47,6 @@ fn parse_install_args(args: &[String]) -> Result<(PathBuf, Option<PathBuf>), Air
 }
 
 /// CLI entry point for `airport install <herdr home> [--server <path>]`.
-/// Uses a no-op `old_files` seam until the open-tower piece ports `sessionsOnOldFiles`.
 pub fn run_install(
     args: &[String],
     env: &dyn Env,
@@ -91,8 +90,73 @@ pub fn run_install(
         runner,
         clock,
         io,
-        &|_| Ok(Vec::new()),
+        &|req| refresh_and_list_old_sessions(req, env, runner),
     )
+}
+
+struct InstallSessionEnv<'a> {
+    base: &'a dyn Env,
+    home: String,
+    url_file: String,
+}
+
+impl Env for InstallSessionEnv<'_> {
+    fn get(&self, key: &str) -> Option<String> {
+        match key {
+            "AIRPORT_HOME" => Some(self.home.clone()),
+            crate::http::SERVER_URL_FILE_ENV => Some(self.url_file.clone()),
+            crate::http::SERVER_URL_ENV => None,
+            _ => self.base.get(key),
+        }
+    }
+}
+
+struct HerdrHomeRunner<'a> {
+    inner: &'a dyn CommandRunner,
+    herdr_home: String,
+}
+
+impl CommandRunner for HerdrHomeRunner<'_> {
+    fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+        options: RunOptions<'_>,
+    ) -> crate::run::CommandOutput {
+        let mut env = options.env.to_vec();
+        env.push(("HERDR_APP_HOME", self.herdr_home.clone()));
+        self.inner.run(
+            program,
+            args,
+            RunOptions {
+                env: &env,
+                ..options
+            },
+        )
+    }
+}
+
+pub(crate) fn refresh_and_list_old_sessions(
+    req: &OldSessionsRequest<'_>,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<Vec<String>, AirportError> {
+    let Some(url_file) = req.listing_url_file else {
+        return Ok(Vec::new());
+    };
+    let overlay = InstallSessionEnv {
+        base: env,
+        home: req.state_folder.to_string_lossy().into_owned(),
+        url_file: url_file.to_string_lossy().into_owned(),
+    };
+    let cfg = crate::http::ServerConfig::require_from_env(&overlay)?;
+    let store = crate::tower::tower_store::TowerClient::from_config_or_caller(&cfg, &overlay)?;
+    let app = HerdrHomeRunner {
+        inner: runner,
+        herdr_home: req.herdr_home.to_string_lossy().into_owned(),
+    };
+    crate::tower::old_files::sessions_on_old_files(req.install_dir, req.state_folder, &app, &store)
+        .map_err(AirportError::from)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -426,5 +490,103 @@ mod tests {
             out.last().map(String::as_str),
             Some(format!("{MODE_ADVICE}.\n{REOPEN_BOARD}").as_str())
         );
+    }
+
+    #[test]
+    fn refresh_and_list_old_sessions_handles_none_and_wires_herdr_home_url_file_and_role_refresh() {
+        let sb = Sandbox::new("old-sessions");
+        let install_dir = sb.home.join("airport");
+        let tpl = install_dir.join(crate::tower::controller_command::CONTROLLER_TEMPLATE);
+        std::fs::create_dir_all(tpl.parent().unwrap()).unwrap();
+        std::fs::write(&tpl, "controller of {{label}}\n{{scope}}\n").unwrap();
+        let state = sb.root.join("state");
+        let tok = sb.root.join("human-token");
+        std::fs::write(&tok, "secret").unwrap();
+        let url_file = sb.root.join("server-url");
+        let role = crate::tower::controller_command::SpacePaths::new(&state, "sp1")
+            .unwrap()
+            .role;
+
+        struct CapRunner {
+            role_opt: String,
+            saw_herdr_home: std::sync::Mutex<Option<String>>,
+        }
+        impl CommandRunner for CapRunner {
+            fn run(
+                &self,
+                _: &str,
+                args: &[&str],
+                opts: RunOptions<'_>,
+            ) -> crate::run::CommandOutput {
+                if let Some((_, v)) = opts.env.iter().find(|(k, _)| *k == "HERDR_APP_HOME") {
+                    *self.saw_herdr_home.lock().unwrap() = Some((*v).to_string());
+                }
+                let stdout = if args[0] == "ls" {
+                    r#"{"terminals":[{"address":"t1","state":"live","status":"idle"}]}"#.into()
+                } else {
+                    format!(r#"{{"argv":["omp","{}"]}}"#, self.role_opt)
+                };
+                crate::run::CommandOutput {
+                    code: 0,
+                    stdout,
+                    stderr: String::new(),
+                }
+            }
+        }
+
+        let cap = CapRunner {
+            role_opt: format!("--system-prompt-template={}", role.display()),
+            saw_herdr_home: std::sync::Mutex::new(None),
+        };
+        let env_none = crate::test_env::env_of(&[]);
+        let req_none = OldSessionsRequest {
+            herdr_home: &sb.home,
+            state_folder: &state,
+            install_dir: &install_dir,
+            listing_url_file: None,
+        };
+        assert!(
+            refresh_and_list_old_sessions(&req_none, &env_none, &cap)
+                .unwrap()
+                .is_empty()
+        );
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::fs::write(&url_file, format!("http://{addr}\n")).unwrap();
+        let srv = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let towers = r#"{"towers":[{"id":"sp1","place_key":"/r","place_path":"/r","repo_label":"alpha","controller_terminal_key":"controller:sp1","taken_from":null,"reports_enabled":false,"created_at":1000,"label":"alpha","folder":"/r","space_folder":"/r","repo":null,"controller":{"terminal":"t1","tab":"tb1","since":1000,"launched":1000}}]}"#;
+            let flights = r#"{"flights":[]}"#;
+            for body in [towers, flights] {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let env = crate::test_env::env_of(&[
+            ("AIRPORT_SERVER_URL", "http://127.0.0.1:1"),
+            ("AIRPORT_ADMIN_TOKEN_FILE", &tok.display().to_string()),
+        ]);
+        let req = OldSessionsRequest {
+            herdr_home: &sb.home,
+            state_folder: &state,
+            install_dir: &install_dir,
+            listing_url_file: Some(&url_file),
+        };
+        let named = refresh_and_list_old_sessions(&req, &env, &cap).unwrap();
+        srv.join().unwrap();
+        assert_eq!(named, vec!["alpha's controller (terminal t1)"]);
+        assert_eq!(
+            cap.saw_herdr_home.lock().unwrap().as_deref(),
+            Some(sb.home.to_string_lossy().as_ref())
+        );
+        assert!(role.exists());
     }
 }
