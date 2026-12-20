@@ -23,6 +23,8 @@ pub const CLAIM_IN_FLIGHT_MS: i64 = 30_000;
 pub enum FolderClaimErrorKind {
     FolderClaimed,
     ServerOlder,
+    Forbidden,
+    Conflict,
     Other,
 }
 
@@ -61,7 +63,12 @@ impl From<FolderClaimError> for AirportError {
 
 impl From<ClientError> for FolderClaimError {
     fn from(err: ClientError) -> Self {
-        Self::other(err.message)
+        let kind = match err.status {
+            403 => FolderClaimErrorKind::Forbidden,
+            409 => FolderClaimErrorKind::Conflict,
+            _ => FolderClaimErrorKind::Other,
+        };
+        Self::new(kind, err.message)
     }
 }
 

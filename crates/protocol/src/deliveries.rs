@@ -78,3 +78,9 @@ pub struct CreateDeliveryResponse {
     pub delivery: Delivery,
     pub outcome: Option<WaitOutcome>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DeliveryListResponse {
+    pub deliveries: Vec<Delivery>,
+}

@@ -1,4 +1,4 @@
-pub use airport_protocol::{ScratchpadEntry, ScratchpadListResponse};
+pub use airport_protocol::{ScratchpadEntry, ScratchpadListResponse, TakeUpScratchpadRequest};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -20,11 +20,6 @@ pub struct CreateScratchpadEntryRequest {
 pub struct StrikeScratchpadEntryRequest {
     #[schema(min_length = 1, max_length = 200)]
     pub reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TakeUpScratchpadRequest {
-    pub from_tower_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
