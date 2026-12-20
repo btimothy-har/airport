@@ -105,6 +105,39 @@ pub(crate) fn spawn_http_with_body(
     (url, bg)
 }
 
+type RunnerHandler = Box<dyn Fn(&str, &[&str]) -> crate::run::CommandOutput + Send + Sync>;
+
+pub(crate) struct ScriptedRunner(pub(crate) Mutex<Vec<Vec<String>>>, RunnerHandler);
+
+impl ScriptedRunner {
+    pub(crate) fn new<F>(f: F) -> Self
+    where
+        F: Fn(&str, &[&str]) -> crate::run::CommandOutput + Send + Sync + 'static,
+    {
+        Self(Mutex::new(Vec::new()), Box::new(f))
+    }
+}
+
+impl crate::run::CommandRunner for ScriptedRunner {
+    fn run(
+        &self,
+        prog: &str,
+        args: &[&str],
+        opts: crate::run::RunOptions<'_>,
+    ) -> crate::run::CommandOutput {
+        self.0.lock().unwrap().push(
+            std::iter::once(prog)
+                .chain(args.iter().copied())
+                .map(String::from)
+                .collect(),
+        );
+        if prog == "git" {
+            return crate::run::SystemRunner.run(prog, args, opts);
+        }
+        (self.1)(prog, args)
+    }
+}
+
 /// Recording loopback HTTP server that accepts requests until `finish()` is called
 /// (with a 5 s safety deadline), then drains any late or queued connections for a 200 ms
 /// quiet window before closing. Records `(method, path, body)` and replies with scripted
