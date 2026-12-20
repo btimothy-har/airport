@@ -89,3 +89,52 @@ fn parses_assign_args_validates_2000_char_limit_and_checks_may_take() {
     assert!(!may_take("sp1/a@t2", "sp1/b@t9", &["a", "b"]));
     assert!(!may_take("sp1/a@t2", "sp2/c@t9", &["a", "b"]));
 }
+
+#[test]
+fn finish_wait_routes_non_delivered_response_after_stop_through_stopped_handler() {
+    use airport_protocol::WaitOutcome;
+
+    let stopped = AtomicBool::new(true);
+    let err = finish_wait(
+        WaitCall::Finished(Ok(Some(WaitOutcome::Withdrawn))),
+        &stopped,
+        |o| !is_delivered(*o),
+        || AirportError::new(STOPPED_SEND),
+        |o| {
+            throw_for_wait_outcome(o, "a", false)?;
+            Ok("sent to a".into())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.message, STOPPED_SEND);
+
+    // Delivered outcome still succeeds even if stop arrived right after.
+    let ok = finish_wait(
+        WaitCall::Finished(Ok(Some(WaitOutcome::IdleStarted))),
+        &stopped,
+        |o| !is_delivered(*o),
+        || AirportError::new(STOPPED_SEND),
+        |_| Ok("sent to a".into()),
+    )
+    .unwrap();
+    assert_eq!(ok, "sent to a");
+
+    // Without stop, non-delivered outcome uses the normal wait-outcome refusal.
+    let not_stopped = AtomicBool::new(false);
+    let timeout_err = finish_wait(
+        WaitCall::Finished(Ok(Some(WaitOutcome::Withdrawn))),
+        &not_stopped,
+        |o| !is_delivered(*o),
+        || AirportError::new(STOPPED_SEND),
+        |o| {
+            throw_for_wait_outcome(o, "a", false)?;
+            Ok("sent to a".into())
+        },
+    )
+    .unwrap_err();
+    assert!(
+        timeout_err
+            .message
+            .contains("did not take the message within 5 s")
+    );
+}

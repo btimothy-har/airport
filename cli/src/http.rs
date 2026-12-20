@@ -339,9 +339,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
                 Ok(resp) => return Ok(resp),
                 Err(TransportError::Fatal(err)) => return Err(err),
                 Err(TransportError::PreConnect(err)) => {
-                    if stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
-                        return Err(stopped_err());
-                    }
                     let now = self.clock.now();
                     if now >= deadline {
                         return Err(err);

@@ -237,22 +237,41 @@ pub fn run_send(
             delivery_matches_send(d, DeliveryKind::Direct, &sender, &text)
         })
     };
-    match run_wait_interruptible(stop, move || {
+    let call = run_wait_interruptible(stop, move || {
         wait_client.post_json_stop::<_, CreateDeliveryResponse>(
             "/api/v1/deliveries?wait=true",
             &req,
             true,
             stop,
         )
-    }) {
-        WaitCall::StoppedBeforeSend => Err(AirportError::new(STOPPED_SEND)),
-        WaitCall::StoppedInFlight => Err(stopped_err()),
-        WaitCall::Finished(Ok(res)) => {
-            if !is_delivered(res.outcome) && stop.load(Ordering::SeqCst) {
-                return Err(stopped_err());
-            }
+    });
+    finish_wait(
+        call,
+        stop,
+        |res| !is_delivered(res.outcome),
+        stopped_err,
+        |res| {
             throw_for_wait_outcome(res.outcome, &flight.id, from_flight)?;
             Ok(format!("sent to {id}"))
+        },
+    )
+}
+
+pub(crate) fn finish_wait<R>(
+    call: WaitCall<R>,
+    stop: &AtomicBool,
+    is_undelivered: impl FnOnce(&R) -> bool,
+    on_stopped: impl FnOnce() -> AirportError,
+    on_ok: impl FnOnce(R) -> Result<String, AirportError>,
+) -> Result<String, AirportError> {
+    match call {
+        WaitCall::StoppedBeforeSend => Err(AirportError::new(STOPPED_SEND)),
+        WaitCall::StoppedInFlight => Err(on_stopped()),
+        WaitCall::Finished(Ok(res)) => {
+            if is_undelivered(&res) && stop.load(Ordering::SeqCst) {
+                return Err(on_stopped());
+            }
+            on_ok(res)
         }
         WaitCall::Finished(Err(err)) => Err(AirportError::new(err.message)),
     }
@@ -516,22 +535,16 @@ pub fn run_assign(
             delivery_matches_assign(d, ticket)
         })
     };
-    match run_wait_interruptible(stop, move || {
+    let call = run_wait_interruptible(stop, move || {
         wait_client.put_json_stop::<_, AssignTicketResponse>(&path, &req, true, stop)
-    }) {
-        WaitCall::StoppedBeforeSend => Err(AirportError::new(STOPPED_SEND)),
-        WaitCall::StoppedInFlight => Err(stopped_err()),
-        WaitCall::Finished(Ok(res)) => {
-            if res.delivery_outcome.is_some()
-                && !is_delivered(res.delivery_outcome)
-                && stop.load(Ordering::SeqCst)
-            {
-                return Err(stopped_err());
-            }
-            format_assign_response(&res, id, ticket, &also)
-        }
-        WaitCall::Finished(Err(err)) => Err(AirportError::new(err.message)),
-    }
+    });
+    finish_wait(
+        call,
+        stop,
+        |res| res.delivery_outcome.is_some() && !is_delivered(res.delivery_outcome),
+        stopped_err,
+        |res| format_assign_response(&res, id, ticket, &also),
+    )
 }
 
 #[cfg(test)]
