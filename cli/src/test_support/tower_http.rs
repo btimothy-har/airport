@@ -11,6 +11,7 @@ pub(crate) type RecordedCall = (String, String, Option<String>);
 pub(crate) struct FakeHttp {
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     resps: Arc<Mutex<Vec<RawResponse>>>,
+    event_log: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl FakeHttp {
@@ -18,7 +19,13 @@ impl FakeHttp {
         Self {
             calls: Arc::new(Mutex::new(Vec::new())),
             resps: Arc::new(Mutex::new(resps.to_vec())),
+            event_log: None,
         }
+    }
+
+    pub(crate) fn with_event_log(mut self, log: Arc<Mutex<Vec<String>>>) -> Self {
+        self.event_log = Some(log);
+        self
     }
 
     fn zero_retry() -> RetryPolicy {
@@ -100,6 +107,9 @@ impl Transport for FakeHttp {
         body: Option<&str>,
     ) -> Result<RawResponse, TransportError> {
         let path = url.strip_prefix("http://x").unwrap_or(url);
+        if let Some(log) = &self.event_log {
+            log.lock().unwrap().push(format!("http:{m} {path}"));
+        }
         self.calls
             .lock()
             .unwrap()
