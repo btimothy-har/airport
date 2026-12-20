@@ -262,9 +262,8 @@ fn dispatch(
         "park" => park::run_park(runner, env).map(|s| vec![s]),
         "place" => places::run_place(args, env, io.cwd, io.user_home),
         "tower" => tower::run_tower(args, env, io.cwd),
-        "open" | "choose" | "install" => {
-            Err(AirportError::new(format!("{cmd} is not implemented yet")))
-        }
+        "open" => tower::open::run_open(args, env, install_dir, runner, clock, io.user_home),
+        "choose" | "install" => Err(AirportError::new(format!("{cmd} is not implemented yet"))),
         _ => return None,
     })
 }
