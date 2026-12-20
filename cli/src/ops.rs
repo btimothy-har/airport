@@ -54,3 +54,7 @@ where
     };
     body(&cfg, &ctx)
 }
+
+#[cfg(test)]
+#[path = "ops_gap_tests.rs"]
+mod gap_tests;
