@@ -7,7 +7,7 @@ import { CONTROLLER_STARTING_MS, ensureController } from "../../tower/tower-tab.
 import { type Context } from "../../../core/host/run.ts";
 import { load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, fixture, gitSandbox, IN_REPO, flight, launchLine, lose, NO_REPO, controllerOf, three } from "../../../testing/world.ts";
-import { giveTowers, staffed } from "../../../testing/program-world.ts";
+import { giveTowers, staffed } from "../../../testing/program-ops.ts";
 
 gitSandbox();
 

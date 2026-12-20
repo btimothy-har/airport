@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { sessionStateOf } from "../../flights/flight-state.ts";
 import { type Fixture, addFlight, flight, register, gitSandbox, COPY_GONE, DEFAULT_COPY } from "../../../testing/world.ts";
-import { runOp } from "../../../testing/program-world.ts";
+import { runOp } from "../../../testing/program-ops.ts";
 import { copyPath, endedFlight, flightsOf, held, refuses, refusesAfterCopy, tower } from "../../../testing/flight-ops.ts";
 
 gitSandbox();

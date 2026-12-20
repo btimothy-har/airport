@@ -6,7 +6,7 @@ import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
 import { DELIVERY_FILE, DELIVERY_MS, GRACE_MS, wakeFile } from "../../../core/store/deliveries.ts";
 import { DELIVERY_POLL_MS } from "../../flights/messages.ts";
 import { type Fixture, type Session, addFlight, deliveriesOf, deliveryRows, disarm, register, wakeFiles, gitSandbox } from "../../../testing/world.ts";
-import { runOp } from "../../../testing/program-world.ts";
+import { runOp } from "../../../testing/program-ops.ts";
 import { assignText, envelope } from "../../../core/format/text.ts";
 import { CONTROL, COULD_NOT, ENDED, NOT_ARMED, NOT_TAKEN, TAGS, UNCONFIRMED, armed, asFlight, fails, handed, held, queued, refuses, sessionNameOf, tower } from "../../../testing/flight-ops.ts";
 

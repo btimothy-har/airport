@@ -5,7 +5,7 @@ import { sessionName, WORKSPACE_GONE } from "../../../core/store/tickets/names.t
 import { closeEarlierFlights, GONE_CONFIRM_MS } from "../../tower/earlier-flights.ts";
 import { type Flight, load, paths, update } from "../../../core/store/store.ts";
 import { addFlight, type Fixture, gitSandbox, flight, controllerOf } from "../../../testing/world.ts";
-import { staffed } from "../../../testing/program-world.ts";
+import { staffed } from "../../../testing/program-ops.ts";
 import { type Stage, key, withTickets, claim, proves, strand, run, runAfterGiving, markerPath, marker, flightIds, ticket, observe, tree, notDb, heard, released, cursors, newestLog, KILL, WAIT, RM, GONE_TEXT, statusOfSp9, confirmed, leftAlone, endsNothing } from "../../../testing/earlier-flights.ts";
 
 gitSandbox();

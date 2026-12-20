@@ -5,7 +5,7 @@ import { sessionsOnOldFiles } from "../../tower/old-files.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { CONTROLLER_TEMPLATE } from "../../../core/host/templates.ts";
 import { addFlight, type Fixture, fixture, gitSandbox, lose, controllerOf, three } from "../../../testing/world.ts";
-import { giveTowers, staffed } from "../../../testing/program-world.ts";
+import { giveTowers, staffed } from "../../../testing/program-ops.ts";
 
 gitSandbox();
 

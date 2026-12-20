@@ -6,7 +6,7 @@ import { openScratchpad, SCRATCHPAD_FILE } from "../../../core/store/scratchpad.
 import { controllerArgv } from "../../tower/controller-command.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { type Fixture, fixture, gitSandbox, controllerOf, ticketsOf } from "../../../testing/world.ts";
-import { giveTowers, staffed } from "../../../testing/program-world.ts";
+import { giveTowers, staffed } from "../../../testing/program-ops.ts";
 
 gitSandbox();
 

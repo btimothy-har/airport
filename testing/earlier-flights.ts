@@ -8,7 +8,7 @@ import { closeEarlierFlights, GONE_CONFIRM_MS } from "../program/tower/earlier-f
 import { runOp } from "../program/flights/ops.ts";
 import { type Flight, load, paths } from "../core/store/store.ts";
 import { addFlight, type Fixture, register, controllerOf, ticketsOf } from "./world.ts";
-import { giveTowers, staffed } from "./program-world.ts";
+import { giveTowers, staffed } from "./program-ops.ts";
 
 export interface Stage {
 	f: Fixture;

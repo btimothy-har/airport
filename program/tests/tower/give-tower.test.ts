@@ -9,7 +9,7 @@ import { runOp } from "../../flights/ops.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { load, paths } from "../../../core/store/store.ts";
 import { fixture, gitSandbox, controllerOf, three } from "../../../testing/world.ts";
-import { giveTowers, staffed } from "../../../testing/program-world.ts";
+import { giveTowers, staffed } from "../../../testing/program-ops.ts";
 import { files, entries, rows, ENTRIES, ROW, quitIn, refused, shownIn, app, listing, earlierTower, notesOf, returned, pair } from "../../../testing/tower.ts";
 
 gitSandbox();

@@ -12,7 +12,7 @@ import { DEFAULT_SESSIONS, MAX_SESSIONS } from "../../../core/store/store.ts";
 import { SESSIONS_MARK, ompSessionsFolder, sessionFiles } from "../../flights/sessions.ts";
 import { AirportError, type Flight, paths, update } from "../../../core/store/store.ts";
 import { type Fixture, addFlight, asController, fixture, flight, gitSandbox, register, ticketsOf, COPY_GONE } from "../../../testing/world.ts";
-import { staffed } from "../../../testing/program-world.ts";
+import { staffed } from "../../../testing/program-ops.ts";
 import { fit, scrub, stamp } from "../../../core/format/text.ts";
 
 gitSandbox();

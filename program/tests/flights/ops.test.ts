@@ -7,7 +7,7 @@ import { type Args } from "../../flights/ops.ts";
 import { refuseFromFlight } from "../../flights/guards.ts";
 import { type Flight, paths, update } from "../../../core/store/store.ts";
 import { type Fixture, addFlight, asController, deliveryRows, fixture, register, controllerOf, sessionOf, ticketsOf, gitSandbox, COPY_LINE } from "../../../testing/world.ts";
-import { runOp, staffed } from "../../../testing/program-world.ts";
+import { runOp, staffed } from "../../../testing/program-ops.ts";
 import { assignText, flightCharter } from "../../../core/format/text.ts";
 import { ENDED, LOST, STARTING, capitalTwin, copyPath, dump, endedFlight, expectCopy, fails, file, flightsOf, held, inSp2, key, queued, refuses, runCall, sessionNameOf, statusJson, terminalAt, tower } from "../../../testing/flight-ops.ts";
 

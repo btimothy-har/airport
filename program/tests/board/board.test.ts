@@ -11,7 +11,7 @@ import { shownPlaces } from "../../flights/ticket-views.ts";
 import { AirportError, paths, reposOf, type Repo, type Tower } from "../../../core/store/store.ts";
 import { type TitledFlight, ago } from "../../../core/format/text.ts";
 import { addFlight, flight, gitSandbox } from "../../../testing/world.ts";
-import { staffed } from "../../../testing/program-world.ts";
+import { staffed } from "../../../testing/program-ops.ts";
 
 gitSandbox();
 

@@ -5,7 +5,7 @@ import { main } from "../program/cli/cli.ts";
 import { type Run } from "../core/host/run.ts";
 import { type Flight, load, paths } from "../core/store/store.ts";
 import { addFlight, type Fixture, register, ticketsOf } from "./world.ts";
-import { staffed } from "./program-world.ts";
+import { staffed } from "./program-ops.ts";
 
 const tempDirs: string[] = [];
 

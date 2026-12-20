@@ -6,7 +6,7 @@ import { choose, open } from "../../tower/open.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { paths } from "../../../core/store/store.ts";
 import { fixture, gitSandbox } from "../../../testing/world.ts";
-import { staffed } from "../../../testing/program-world.ts";
+import { staffed } from "../../../testing/program-ops.ts";
 
 gitSandbox();
 

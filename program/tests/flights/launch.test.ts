@@ -5,7 +5,7 @@ import { type Tickets } from "../../../core/store/tickets/types.ts";
 import { type Context } from "../../../core/host/run.ts";
 import { type Flight, load, paths } from "../../../core/store/store.ts";
 import { type Fixture, addFlight, flight, register, gitSandbox } from "../../../testing/world.ts";
-import { giveTowers, runOp } from "../../../testing/program-world.ts";
+import { giveTowers, runOp } from "../../../testing/program-ops.ts";
 import { flightCharter } from "../../../core/format/text.ts";
 import { capitalTwin, endedFlight, fails, flightsOf, held, launchFolder, launched, queued, refuses, refusesAfterCopy, roleFile, storeFlights, storeText, terminalAt, tower } from "../../../testing/flight-ops.ts";
 import { isMain, othersInWorktree } from "../../flights/flight-state.ts";

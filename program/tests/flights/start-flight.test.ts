@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type Flight, type Repo, type WorkingCopy } from "../../../core/store/store.ts";
 import { type Fixture, addFlight as addWithCopy, register, controllerOf, gitSandbox } from "../../../testing/world.ts";
-import { runOp } from "../../../testing/program-world.ts";
+import { runOp } from "../../../testing/program-ops.ts";
 import { flightCharter } from "../../../core/format/text.ts";
 import { LOST, capitalTwin, copyPath, expectCopy, fails, file, flightLine, flightsOf, held, key, launched, queued, refuses, refusesAfterCopy, repoAt, runCall, sessionNameOf, storeFlights, tower, trace } from "../../../testing/flight-ops.ts";
 
