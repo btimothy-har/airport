@@ -180,6 +180,43 @@ impl ConnectionRegistry {
             .map_or(0, HashSet::len)
     }
 
+    pub fn arm_timer(&self, tower_id: &str, session_key: &str) -> (u64, watch::Receiver<bool>) {
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.next_timer_gen += 1;
+        let timer_gen = inner.next_timer_gen;
+        let key = (tower_id.to_string(), session_key.to_string());
+        if let Some((_, old_tx)) = inner.pending_timers.insert(key, (timer_gen, cancel_tx)) {
+            let _ = old_tx.send(true);
+        }
+        (timer_gen, cancel_rx)
+    }
+
+    pub fn cancel_timer(&self, tower_id: &str, session_key: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, tx)) = inner
+            .pending_timers
+            .remove(&(tower_id.to_string(), session_key.to_string()))
+        {
+            let _ = tx.send(true);
+        }
+    }
+
+    pub fn take_timer_if_current(&self, tower_id: &str, session_key: &str, timer_gen: u64) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (tower_id.to_string(), session_key.to_string());
+        if inner
+            .pending_timers
+            .get(&key)
+            .is_some_and(|(cur, _)| *cur == timer_gen)
+        {
+            inner.pending_timers.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn list_for_tower(&self, tower_id: &str) -> Vec<ConnectionRecord> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut out: Vec<ConnectionRecord> = inner

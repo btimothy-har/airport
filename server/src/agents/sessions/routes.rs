@@ -58,7 +58,9 @@ pub async fn list_sessions(
         return resp;
     }
     match store::list_sessions(&state.store, &tower_id, query.prefix.as_deref()) {
-        Ok(sessions) => (StatusCode::OK, Json(SessionListResponse { sessions })).into_response(),
+        Ok(sessions) => {
+            (StatusCode::OK, Json(SessionViewListResponse { sessions })).into_response()
+        }
         Err(e) => map_err(e),
     }
 }

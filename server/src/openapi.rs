@@ -498,6 +498,14 @@ mod tests {
             ("put", "/api/v1/places"),
             ("patch", "/api/v1/places"),
             ("delete", "/api/v1/places"),
+            (
+                "post",
+                "/api/v1/towers/{tower_id}/sessions/{session_key}/goodbye",
+            ),
+            (
+                "post",
+                "/api/v1/towers/{tower_id}/sessions/{session_key}/ended",
+            ),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {

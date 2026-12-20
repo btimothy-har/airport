@@ -60,7 +60,14 @@ pub async fn list_towers(State(state): State<AppState>, auth: AuthUser) -> Respo
                 let own = auth.identity.tower_id.as_deref();
                 towers.retain(|t| Some(t.id.as_str()) == own);
             }
-            (StatusCode::OK, Json(TowerListResponse { towers })).into_response()
+            match sessions_store::attach_tower_presence(&state.store, towers) {
+                Ok(views) => (
+                    StatusCode::OK,
+                    Json(TowerViewListResponse { towers: views }),
+                )
+                    .into_response(),
+                Err(e) => map_err(e),
+            }
         }
         Err(e) => map_err(e),
     }
