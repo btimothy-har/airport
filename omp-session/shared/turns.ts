@@ -1,3 +1,4 @@
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 /**
  * How a message reaches a session around its turns: the controller's look times its turn ends with `AFTER_TURN_MS` and `endsTurn`; a flight's mailbox sends mid-turn with `BUSY_DELIVERY`.
  */
@@ -20,3 +21,39 @@ export const turnEndActivity = (
 	}
 	return "idle";
 };
+/**
+ * Tracks open approval and plan-review dialogs for a main session, reporting `"blocked"` when the first opens
+ * and `"working"` when the last closes. Never awaits inside `*_requested` handlers (omp waits on handlers before opening the dialog).
+ */
+export function trackDialogActivity(
+	pi: ExtensionAPI,
+	report: (activity: "blocked" | "working") => Promise<void>,
+): { clear(): void } {
+	const open = new Set<string>();
+	const opened = (key: string): void => {
+		const wasEmpty = open.size === 0;
+		open.add(key);
+		if (wasEmpty) void report("blocked");
+	};
+	const closed = (key: string): void => {
+		if (!open.delete(key) || open.size > 0) return;
+		void report("working");
+	};
+	pi.on("tool_approval_requested", (event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		opened(`approval:${event.approvalId}`);
+	});
+	pi.on("tool_approval_resolved", (event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		closed(`approval:${event.approvalId}`);
+	});
+	pi.on("plan_review_requested", (event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		opened(`plan:${event.reviewId}`);
+	});
+	pi.on("plan_review_resolved", (event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		closed(`plan:${event.reviewId}`);
+	});
+	return { clear: () => open.clear() };
+}
