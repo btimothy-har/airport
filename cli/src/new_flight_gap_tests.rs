@@ -7,6 +7,37 @@ use std::fs;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Recording runner that permits ONLY read-only `git rev-parse` probes; any `hc` or mutating
+/// `git` call (such as `git worktree add`) fails the test immediately.
+struct ReadOnlyGitRunner(Mutex<Vec<Vec<String>>>);
+impl ReadOnlyGitRunner {
+    fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.0.lock().unwrap().clone()
+    }
+}
+impl CommandRunner for ReadOnlyGitRunner {
+    fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
+        let entry: Vec<String> = std::iter::once(prog)
+            .chain(args.iter().copied())
+            .map(String::from)
+            .collect();
+        self.0.lock().unwrap().push(entry.clone());
+        let rest = match args {
+            ["-C", _, rest @ ..] => rest,
+            rest => rest,
+        };
+        let is_read_only_git =
+            prog == "git" && matches!(rest, ["rev-parse", ..] | ["worktree", "list", ..]);
+        assert!(
+            is_read_only_git,
+            "refusal test must never invoke mutating command or hc: {entry:?}"
+        );
+        SystemRunner.run(prog, args, opts)
+    }
+}
 fn init_git(dir: &Path, commit: bool) {
     let runner = SystemRunner;
     assert_eq!(git_in(&runner, dir, &["init", "-b", "main"]).code, 0);
