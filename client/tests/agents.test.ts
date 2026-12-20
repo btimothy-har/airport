@@ -89,6 +89,22 @@ describe("agents client", () => {
 		expect((await agents.listSessions("t1")).map(s => s.key)).toEqual(["t1/f2@p2"]);
 	});
 
+	test("registerSession with run_id and goodbyeSession end only the matching run", async () => {
+		const agents = await agentsAtTower();
+		const first = await agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000001" });
+		expect(first).toMatchObject({ key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000001", presence: "out_of_contact", ended_reason: null });
+
+		const ended = await agents.goodbyeSession("t1", "t1/f1@p1", { run_id: "run_0000000000000001" });
+		expect(ended).toMatchObject({ run_id: "run_0000000000000001", presence: "ended", ended_reason: "goodbye" });
+
+		const second = await agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000002" });
+		expect(second).toMatchObject({ run_id: "run_0000000000000002", presence: "out_of_contact", ended_reason: null });
+
+		// A late goodbye for the earlier run is a no-op and leaves the newer run intact.
+		const late = await agents.goodbyeSession("t1", "t1/f1@p1", { run_id: "run_0000000000000001" });
+		expect(late).toMatchObject({ run_id: "run_0000000000000002", presence: "out_of_contact", ended_reason: null });
+	});
+
 	test("controller news returns recorded read marks, post_cursor, and hold_number conditions", async () => {
 		const agents = await agentsAtTower();
 		const conditions = [{ flight_terminal: "f1@p1", condition: "held", hold_number: 2 }] as const;
