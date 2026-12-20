@@ -176,7 +176,8 @@ pub fn register_session(
                              SET terminal = ?3, worktree = NULL, omp_session_id = NULL,
                                  run_id = ?4, presence = 'out_of_contact',
                                  presence_changed_at = ?5, grace_until = NULL,
-                                 ended_reason = NULL
+                                 ended_reason = NULL, connected_once = 0,
+                                 activity = NULL, activity_changed_at = NULL
                              WHERE tower_id = ?1 AND key = ?2
                              RETURNING {SESSION_COLS}"
                         ),
@@ -200,7 +201,8 @@ pub fn register_session(
                                  SET terminal = ?3, worktree = NULL, omp_session_id = NULL,
                                      run_id = ?4, presence = 'out_of_contact',
                                      presence_changed_at = ?5, grace_until = NULL,
-                                     ended_reason = NULL
+                                     ended_reason = NULL, connected_once = 0,
+                                     activity = NULL, activity_changed_at = NULL
                                  WHERE tower_id = ?1 AND key = ?2
                                  RETURNING {SESSION_COLS}"
                             ),
@@ -482,7 +484,8 @@ pub fn on_sse_connect(
                     "UPDATE sessions
                      SET presence = 'live',
                          grace_until = NULL,
-                         presence_changed_at = ?3
+                         presence_changed_at = ?3,
+                         connected_once = 1
                      WHERE tower_id = ?1 AND key = ?2
                      RETURNING {SESSION_COLS}"
                 ),

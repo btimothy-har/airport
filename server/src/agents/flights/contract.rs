@@ -26,6 +26,26 @@ pub struct ConditionEntry {
     pub hold_number: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxCondition {
+    Ended,
+    OutOfContact,
+    Blocked,
+    Error,
+    Unregistered,
+    Held,
+    Idle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct InboxConditionEntry {
+    pub flight_terminal: String,
+    pub condition: InboxCondition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_number: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FlightEventData {
     pub tower_id: String,
