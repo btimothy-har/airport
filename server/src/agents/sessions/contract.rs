@@ -1,12 +1,40 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub use airport_protocol::{SessionListResponse, SessionRecord, TakeUpControllerRequest};
+pub use airport_protocol::{
+    SessionEndedReason, SessionListResponse, SessionPresence, SessionRecord,
+    TakeUpControllerRequest,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SessionView {
+    pub key: String,
+    pub terminal: String,
+    pub worktree: Option<String>,
+    pub omp_session_id: Option<String>,
+    pub run_id: String,
+    pub presence: SessionPresence,
+    pub presence_changed_at: Option<i64>,
+    pub grace_until: Option<i64>,
+    pub ended_reason: Option<SessionEndedReason>,
+    pub last_seen_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SessionViewListResponse {
+    pub sessions: Vec<SessionView>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegisterSessionRequest {
     pub key: String,
     pub terminal: String,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default)]
+    pub omp_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -16,4 +44,21 @@ pub struct UpdateSessionRequest {
     pub worktree: Option<String>,
     #[serde(default)]
     pub omp_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct EndSessionRequest {
+    #[serde(default)]
+    pub run_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SessionPresenceEventData {
+    pub tower_id: String,
+    pub session_key: String,
+    pub terminal: String,
+    pub run_id: String,
+    pub presence: SessionPresence,
+    pub grace_until: Option<i64>,
+    pub ended_reason: Option<SessionEndedReason>,
 }

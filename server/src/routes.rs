@@ -1,6 +1,6 @@
 use crate::agents;
 use crate::auth::{self, AuthUser, TokenRole};
-use crate::connections::ConnectionRegistry;
+use crate::connections::{ConnectionRegistry, PresenceConfig};
 use crate::contract::{
     EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
 };
@@ -44,6 +44,7 @@ pub struct AppState {
     pub request_log: RequestLog,
     pub in_flight: InFlightTracker,
     pub connections: Arc<ConnectionRegistry>,
+    pub presence: PresenceConfig,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -184,6 +185,7 @@ struct EventsQuery {
     tower_id: Option<String>,
     scope: Option<String>,
     session_key: Option<String>,
+    run_id: Option<String>,
 }
 
 async fn list_connections(
@@ -282,6 +284,31 @@ impl Drop for SseCloseGuard {
     }
 }
 
+struct PresenceDisconnectGuard {
+    store: Arc<Store>,
+    events_tx: broadcast::Sender<ServerEvent>,
+    connections: Arc<ConnectionRegistry>,
+    shutdown_tx: watch::Sender<bool>,
+    bound: Option<(String, String)>,
+    grace_ms: u64,
+}
+
+impl Drop for PresenceDisconnectGuard {
+    fn drop(&mut self) {
+        if let Some((tower_id, session_key)) = self.bound.take() {
+            agents::sessions::store::on_last_sse_disconnect(
+                Arc::clone(&self.store),
+                self.events_tx.clone(),
+                Arc::clone(&self.connections),
+                self.shutdown_tx.clone(),
+                tower_id,
+                session_key,
+                self.grace_ms,
+            );
+        }
+    }
+}
+
 async fn stream_events(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -302,11 +329,11 @@ async fn stream_events(
     }
     let session_key = match auth.identity.role {
         TokenRole::Human => {
-            if query.session_key.is_some() {
+            if query.session_key.is_some() || query.run_id.is_some() {
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     "bad_request",
-                    "human connections cannot bind a session_key",
+                    "human connections cannot bind a session_key or run_id",
                 );
             }
             None
@@ -364,8 +391,16 @@ async fn stream_events(
             None => auth.identity.terminal_key.clone(),
         },
     };
-    // Register BEFORE verifying token active in SQLite so a concurrent revoke either closes this
-    // registered stream or is observed here.
+    let req_run_id = match agents::sessions::store::validate_run_id(query.run_id) {
+        Ok(v) => v,
+        Err(e) => return map_err(e),
+    };
+    let bound_session = match (&auth.identity.tower_id, &session_key) {
+        (Some(tid), Some(sk)) => Some((tid.clone(), sk.clone())),
+        _ => None,
+    };
+    // Register BEFORE verifying token active and session run state in SQLite so a concurrent
+    // revoke or end either closes this registered stream or is observed here.
     let (conn_guard, mut close_rx) =
         state
             .connections
@@ -384,6 +419,19 @@ async fn stream_events(
             drop(conn_guard);
             return map_err(e);
         }
+    }
+    if let Some((tid, sk)) = &bound_session
+        && let Err(e) = agents::sessions::store::on_sse_connect(
+            &state.store,
+            &state.events_tx,
+            &state.connections,
+            tid,
+            sk,
+            req_run_id.as_deref(),
+        )
+    {
+        drop(conn_guard);
+        return map_err(e);
     }
     // Subscribe BEFORE reading replay rows so no event committed between replay and live is missed.
     let mut rx = state.events_tx.subscribe();
@@ -450,9 +498,19 @@ async fn stream_events(
         identity: identity.clone(),
         started,
     };
+    let disconnect_guard = PresenceDisconnectGuard {
+        store: Arc::clone(&state.store),
+        events_tx: state.events_tx.clone(),
+        connections: Arc::clone(&state.connections),
+        shutdown_tx: state.shutdown_tx.clone(),
+        bound: bound_session,
+        grace_ms: state.presence.disconnect_grace_ms,
+    };
 
     tokio::spawn(async move {
         let _close_guard = close_guard;
+        // Drop _conn_guard BEFORE _disconnect_guard so session_connection_count reflects this close.
+        let _disconnect_guard = disconnect_guard;
         let _conn_guard = conn_guard;
         let mut last_sent_id = plan.latest_id;
         if let Some(reason) = plan.resync {
@@ -587,6 +645,7 @@ mod tests {
             request_log: RequestLog::noop(),
             in_flight: InFlightTracker::new(),
             connections: ConnectionRegistry::new(),
+            presence: PresenceConfig::default(),
         });
         let req = Request::builder()
             .uri("/api/v1/events")

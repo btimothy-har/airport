@@ -1,4 +1,4 @@
-use crate::agents::flights::contract::{FlightListResponse, FlightRecord};
+use crate::agents::flights::contract::{FlightRecord, FlightViewListResponse};
 use crate::agents::flights::store;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
@@ -63,11 +63,15 @@ pub async fn upsert_flight(
         req,
         query.expected_terminal.as_deref(),
     ) {
-        Ok(flight) => (StatusCode::OK, Json(flight)).into_response(),
+        Ok(flight) => {
+            match sessions_store::attach_flight_presence(&state.store, &tower_id, vec![flight]) {
+                Ok(mut views) => (StatusCode::OK, Json(views.pop().unwrap())).into_response(),
+                Err(e) => map_err(e),
+            }
+        }
         Err(e) => map_err(e),
     }
 }
-
 pub async fn delete_flight(
     State(state): State<AppState>,
     auth: AuthUser,

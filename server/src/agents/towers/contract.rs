@@ -56,3 +56,16 @@ pub struct ScrubContextResponse {
     pub flight_titles: Vec<String>,
     pub ticket_titles: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TowerView {
+    #[serde(flatten)]
+    pub tower: Tower,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller_presence: Option<airport_protocol::SessionPresence>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TowerViewListResponse {
+    pub towers: Vec<TowerView>,
+}

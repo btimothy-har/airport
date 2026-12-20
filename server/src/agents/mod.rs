@@ -75,6 +75,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_omp_session_id
     WHERE omp_session_id IS NOT NULL;
 ";
 
+pub const SESSIONS_PRESENCE_DDL: &str = "
+ALTER TABLE sessions ADD COLUMN run_id TEXT;
+ALTER TABLE sessions ADD COLUMN presence TEXT NOT NULL DEFAULT 'out_of_contact' CHECK (presence IN ('live', 'out_of_contact', 'ended'));
+ALTER TABLE sessions ADD COLUMN presence_changed_at INTEGER;
+ALTER TABLE sessions ADD COLUMN grace_until INTEGER;
+ALTER TABLE sessions ADD COLUMN ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('goodbye', 'process_gone'));
+ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER;
+UPDATE sessions SET run_id = 'migrated-' || rowid WHERE run_id IS NULL;
+";
+
 pub(crate) fn require_tower_access(
     auth: &AuthUser,
     tower_id: &str,

@@ -1,8 +1,10 @@
 use crate::agents::require_tower_access;
+use crate::agents::sessions::store as sessions_store;
 use crate::agents::towers::store::{self, ClaimOutcome};
 use crate::agents::towers::{
     CreateTowerRequest, FolderClaimConflictResponse, FolderClaimHolder, FolderClaimListResponse,
-    MarkControllerReadRequest, TowerListResponse, UpdateControllerStateRequest, UpdateTowerRequest,
+    MarkControllerReadRequest, TowerViewListResponse, UpdateControllerStateRequest,
+    UpdateTowerRequest,
 };
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -81,7 +83,10 @@ pub async fn create_tower(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     match state.store.create_tower(req, &state.events_tx) {
-        Ok(tower) => (StatusCode::CREATED, Json(tower)).into_response(),
+        Ok(tower) => match sessions_store::attach_single_tower_presence(&state.store, tower) {
+            Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
+            Err(e) => map_err(e),
+        },
         Err(e) => map_err(e),
     }
 }
@@ -96,7 +101,10 @@ pub async fn get_tower(
             if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
                 return resp;
             }
-            (StatusCode::OK, Json(tower)).into_response()
+            match sessions_store::attach_single_tower_presence(&state.store, tower) {
+                Ok(view) => (StatusCode::OK, Json(view)).into_response(),
+                Err(e) => map_err(e),
+            }
         }
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
@@ -128,7 +136,10 @@ pub async fn update_tower(
         );
     }
     match store::update_tower(&state.store, &tower_id, req) {
-        Ok(tower) => (StatusCode::OK, Json(tower)).into_response(),
+        Ok(tower) => match sessions_store::attach_single_tower_presence(&state.store, tower) {
+            Ok(view) => (StatusCode::OK, Json(view)).into_response(),
+            Err(e) => map_err(e),
+        },
         Err(e) => map_err(e),
     }
 }
