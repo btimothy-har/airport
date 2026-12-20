@@ -29,12 +29,7 @@ pub fn require_install_dir(install_dir: Option<&Path>) -> Result<&Path, AirportE
     })
 }
 
-/// Layout-sync hook run before opening a tower.
+/// Named seam for layout sync (`program/install/install.ts`), which belongs to the install layout piece.
 pub fn sync_layout_seam(_herdr_home: &Path) -> Result<(), AirportError> {
     Ok(())
-}
-
-/// Post-lock hook for closing flights of earlier workspaces that are gone.
-pub fn earlier_flights_sweep_seam() -> Vec<String> {
-    Vec::new()
 }
