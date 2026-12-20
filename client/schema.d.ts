@@ -788,6 +788,22 @@ export interface paths {
         patch: operations["update_session"];
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/sessions/{session_key}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_session_activity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/sessions/{session_key}/ended": {
         parameters: {
             query?: never;
@@ -1617,6 +1633,10 @@ export interface components {
         ReleaseAllTicketsResponse: {
             tickets: components["schemas"]["Ticket"][];
         };
+        ReportSessionActivityRequest: {
+            activity: components["schemas"]["SessionActivity"];
+            run_id?: string | null;
+        };
         ResolvePlaceSettingsResponse: {
             place?: null | components["schemas"]["PlaceSettings"];
         };
@@ -1668,6 +1688,8 @@ export interface components {
         };
         ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageBoardPostEventData"] | components["schemas"]["MessageBoardTopicEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
         /** @enum {string} */
+        SessionActivity: "working" | "idle" | "blocked" | "error";
+        /** @enum {string} */
         SessionEndedReason: "goodbye" | "process_gone";
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];
@@ -1691,6 +1713,9 @@ export interface components {
             worktree?: string | null;
         };
         SessionView: {
+            activity?: null | components["schemas"]["SessionActivity"];
+            /** Format: int64 */
+            activity_changed_at?: number | null;
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
             /** Format: int64 */
             grace_until?: number | null;
@@ -4853,6 +4878,64 @@ export interface operations {
                 };
             };
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    report_session_activity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                session_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportSessionActivityRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
