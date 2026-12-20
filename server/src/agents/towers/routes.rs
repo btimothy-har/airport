@@ -47,6 +47,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/towers/{tower_id}/inbox/read",
             post(mark_inbox_read),
         )
+        .route("/api/v1/towers/{tower_id}/status", get(get_tower_status))
         .route(
             "/api/v1/towers/{tower_id}/scrub-context",
             get(get_scrub_context),
@@ -56,6 +57,12 @@ pub fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 pub struct ControllerNewsQuery {
     place: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ControllerInboxQuery {
+    #[serde(default)]
+    include_status: Option<bool>,
 }
 
 pub async fn list_towers(State(state): State<AppState>, auth: AuthUser) -> Response {
@@ -233,12 +240,38 @@ pub async fn get_controller_inbox(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(tower_id): Path<String>,
+    Query(query): Query<ControllerInboxQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    match store::get_controller_inbox(&state.store, &tower_id, state.clock) {
+    let include_status = query.include_status.unwrap_or(false);
+    match store::get_controller_inbox(&state.store, &tower_id, state.clock, include_status) {
         Ok(inbox) => (StatusCode::OK, Json(inbox)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_tower_status(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
+        return resp;
+    }
+    let include_place = auth.identity.role != TokenRole::Pilot;
+    let pilot_flight_id = (auth.identity.role == TokenRole::Pilot)
+        .then_some(auth.identity.flight_id.as_deref())
+        .flatten();
+    match store::get_tower_status(
+        &state.store,
+        &tower_id,
+        state.clock,
+        include_place,
+        pilot_flight_id,
+    ) {
+        Ok(status) => (StatusCode::OK, Json(status)).into_response(),
         Err(e) => map_err(e),
     }
 }

@@ -134,19 +134,23 @@ fn row_to_place(r: &rusqlite::Row<'_>) -> rusqlite::Result<PlaceSettings> {
     })
 }
 
+pub(crate) fn list_places_conn(
+    conn: &rusqlite::Connection,
+) -> Result<Vec<PlaceSettings>, StoreError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT folder, worktree_folder, extra_paths_json, setup_command, updated_at
+             FROM place_settings ORDER BY folder ASC",
+        )
+        .map_err(internal)?;
+    stmt.query_map([], row_to_place)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
+}
+
 pub fn list_places(store: &Store) -> Result<Vec<PlaceSettings>, StoreError> {
-    store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT folder, worktree_folder, extra_paths_json, setup_command, updated_at
-                 FROM place_settings ORDER BY folder ASC",
-            )
-            .map_err(internal)?;
-        stmt.query_map([], row_to_place)
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)
-    })
+    store.with_conn(|conn| list_places_conn(conn))
 }
 
 fn matches_prefix(target: &str, prefix: &str) -> bool {
@@ -155,13 +159,20 @@ fn matches_prefix(target: &str, prefix: &str) -> bool {
         || (target.starts_with(prefix) && target.as_bytes().get(prefix.len()) == Some(&b'/'))
 }
 
-pub fn resolve_place(store: &Store, raw_folder: &str) -> Result<Option<PlaceSettings>, StoreError> {
+pub(crate) fn resolve_place_conn(
+    conn: &rusqlite::Connection,
+    raw_folder: &str,
+) -> Result<Option<PlaceSettings>, StoreError> {
     let target = normalize_abs_folder("folder", raw_folder)?;
-    let all = list_places(store)?;
+    let all = list_places_conn(conn)?;
     Ok(all
         .into_iter()
         .filter(|place| matches_prefix(&target, &place.folder))
         .max_by_key(|place| place.folder.len()))
+}
+
+pub fn resolve_place(store: &Store, raw_folder: &str) -> Result<Option<PlaceSettings>, StoreError> {
+    store.with_conn(|conn| resolve_place_conn(conn, raw_folder))
 }
 
 pub fn put_place(store: &Store, req: PutPlaceSettingsRequest) -> Result<PlaceSettings, StoreError> {
