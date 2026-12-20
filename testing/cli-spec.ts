@@ -2,6 +2,7 @@ import { describe, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AirportClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../core/host/server-env.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
 import { World } from "./world.ts";
@@ -12,6 +13,12 @@ const DEFAULT_RUST_BIN = path.resolve(REPO_ROOT, "target/debug/airport");
 const ENV_ALLOWLIST = ["TERM", "LANG", "LC_ALL", "TZ"] as const;
 
 export const RUST_CLI_BIN_ENV = "AIRPORT_RUST_CLI_BIN";
+export const CLI_TARGETS_ENV = "AIRPORT_CLI_TARGETS";
+
+/** Resolves the built Rust `airport` binary path (`AIRPORT_RUST_CLI_BIN`, defaulting to `target/debug/airport`). */
+export function resolveRustCliBin(env: NodeJS.ProcessEnv = process.env): string {
+	return path.resolve(env[RUST_CLI_BIN_ENV]?.trim() || DEFAULT_RUST_BIN);
+}
 
 export interface CliTarget {
 	name: string;
@@ -51,12 +58,20 @@ export async function cleanupCliFixtures(): Promise<void> {
 export function resolveCliTargets(
 	env: NodeJS.ProcessEnv = process.env,
 	defaultRustBin: string = DEFAULT_RUST_BIN,
+	tsCliPath: string = path.resolve(REPO_ROOT, "program/cli/cli.ts"),
 ): { targets: CliTarget[]; skippedRust?: string } {
-	const targets: CliTarget[] = [{ name: "ts", cmd: [process.execPath, path.resolve(REPO_ROOT, "program/cli/cli.ts")] }];
+	const mode = (env[CLI_TARGETS_ENV] ?? "").trim().toLowerCase();
+	const targets: CliTarget[] = [];
+	if (mode !== "rust" && fs.existsSync(tsCliPath)) {
+		targets.push({ name: "ts", cmd: [process.execPath, tsCliPath] });
+	}
 	const explicit = env[RUST_CLI_BIN_ENV];
 	if (explicit !== undefined) {
 		const trimmed = explicit.trim();
 		if (!trimmed) {
+			if (mode === "rust") {
+				throw new Error(`${CLI_TARGETS_ENV}=rust requires a Rust binary (${RUST_CLI_BIN_ENV} is empty)`);
+			}
 			return { targets, skippedRust: `rust binary skipped (${RUST_CLI_BIN_ENV} is empty)` };
 		}
 		const bin = path.resolve(trimmed);
@@ -69,6 +84,9 @@ export function resolveCliTargets(
 	if (fs.existsSync(defaultRustBin)) {
 		targets.push({ name: "rust", cmd: [defaultRustBin] });
 		return { targets };
+	}
+	if (mode === "rust") {
+		throw new Error(`${CLI_TARGETS_ENV}=rust requires a Rust binary, absent at ${defaultRustBin}`);
 	}
 	return { targets, skippedRust: `rust binary absent at ${defaultRustBin} (set ${RUST_CLI_BIN_ENV} to test it)` };
 }
@@ -206,4 +224,27 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 			return { code, stdout, stderr };
 		},
 	};
+}
+
+export function startAckStream(
+	client: AirportClient,
+	terminalKey: string,
+	mode: "idle_started" | "queued_aside" | "failed" = "idle_started",
+	towerId = "sp1",
+) {
+	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
+	const stream = client.events({
+		towerId,
+		scope: ["delivery_created"],
+		onEvent: async () => {
+			const list = await client.deliveries.list(terminalKey);
+			for (const d of list) {
+				if (d.state !== "pending") continue;
+				const claimed = await client.deliveries.claim(d.id);
+				acked.push({ kind: claimed.kind, sender: claimed.sender, payload: claimed.payload });
+				await client.deliveries.ack(d.id, mode);
+			}
+		},
+	});
+	return { acked, ready: stream.ready, stop: () => stream.close() };
 }

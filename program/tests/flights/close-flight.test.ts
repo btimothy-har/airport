@@ -7,7 +7,8 @@ import { closeGone } from "../../flights/close-flight.ts";
 import { openProgramStore } from "../../store.ts";
 import { liveTerminals } from "../../../core/host/run.ts";
 import { AirportError, type Flight, load, paths } from "../../../core/store/store.ts";
-import { type Fixture, addFlight, asController, git, flight, giveTowers, register, runOp, staffed, ticketsOf, gitSandbox } from "../../../testing/world.ts";
+import { type Fixture, addFlight, asController, git, flight, register, ticketsOf, gitSandbox } from "../../../testing/world.ts";
+import { giveTowers, runOp, staffed } from "../../../testing/program-ops.ts";
 import { fails, file, flightLine, flightsOf, held, key, queued, refuses, storeFlights, storeText, tower, trace } from "../../../testing/flight-ops.ts";
 
 gitSandbox();

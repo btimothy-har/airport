@@ -4,7 +4,7 @@ use crate::guards::refuse_outside_session;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, RawResponse, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, FakeHttp, spawn_http_with_body};
+use crate::test_support::{FakeClock, FakeHttp, RecordingHttp, spawn_http_with_body};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::sync::Mutex;
@@ -158,39 +158,8 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
 
     // 2. Prefix and wrong-case ids refused before hc ls, with zero HTTP requests.
     {
-        let stop_srv = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stop_c = std::sync::Arc::clone(&stop_srv);
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let srv = std::thread::spawn(move || {
-            let mut seen = Vec::new();
-            while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut s, _)) => {
-                        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
-                        let mut buf = [0u8; 512];
-                        let n = std::io::Read::read(&mut s, &mut buf).unwrap_or(0);
-                        let line = String::from_utf8_lossy(&buf[..n])
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .to_string();
-                        seen.push(line);
-                        let _ = std::io::Write::write_all(
-                            &mut s,
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-                        );
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-            seen
-        });
-        let url = format!("http://{addr}");
+        let srv = RecordingHttp::start();
+        let url = srv.url.clone();
         let home_s = base.display().to_string();
         let air_home = base.join("air-home").display().to_string();
         let r = ScriptedRunner::new(|_, _| out(0, r#"{"terminals":[]}"#));
@@ -223,8 +192,7 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
                 format!("no flight {bad}")
             );
         }
-        stop_srv.store(true, std::sync::atomic::Ordering::Relaxed);
-        let seen = srv.join().unwrap();
+        let seen = srv.finish();
         assert!(
             seen.is_empty(),
             "expected zero HTTP requests, saw: {seen:?}"
