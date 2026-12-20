@@ -3,7 +3,7 @@ use super::*;
 use crate::http::ServerConfig;
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 type ReplyFn = Box<dyn Fn(&[&str]) -> CommandOutput + Send + Sync>;
@@ -73,7 +73,7 @@ impl Harness {
         }))
         .unwrap()
     }
-    fn flight(&self, id: &str, effort: Option<FlightEffort>) -> FlightRecord {
+    fn flight(&self, id: &str, effort: Option<FlightEffort>, sub: Option<&str>) -> FlightRecord {
         let (m, w) = (
             self.p("repo").display().to_string(),
             self.p("wt").display().to_string(),
@@ -82,7 +82,7 @@ impl Harness {
             "id": id, "title": "Fix parser", "charter": "Ship it",
             "repo": {"key": m, "label": "alpha", "main": m}, "effort": effort,
             "terminal": "", "launched": 0,
-            "copy": {"kind": "full", "path": w, "branch": "wt/1", "base": "refs/heads/main"}
+            "copy": {"kind": "full", "path": w, "branch": "wt/1", "base": "refs/heads/main", "subfolder": sub}
         }))
         .unwrap()
     }
@@ -92,6 +92,20 @@ impl Harness {
         runner: &dyn CommandRunner,
         clock: &dyn Clock,
         opts: (Option<&str>, Option<FlightEffort>, Option<&LaunchRestart>),
+        record: F,
+    ) -> Result<String, LaunchError>
+    where
+        F: FnOnce(&FlightRecord) -> Result<(), AirportError>,
+    {
+        self.run_launch_ex(url, runner, clock, opts, (true, None), record)
+    }
+    fn run_launch_ex<F>(
+        &self,
+        url: &str,
+        runner: &dyn CommandRunner,
+        clock: &dyn Clock,
+        opts: (Option<&str>, Option<FlightEffort>, Option<&LaunchRestart>),
+        wt_opts: (bool, Option<&str>),
         record: F,
     ) -> Result<String, LaunchError>
     where
@@ -116,11 +130,12 @@ impl Harness {
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let caller = cfg.admin_client(&env).unwrap();
         let (ctrl, effort, restart) = opts;
-        let (tower, flight) = (self.tower(ctrl), self.flight("kestrel-10", effort));
+        let (use_wt, sub) = wt_opts;
+        let (tower, flight) = (self.tower(ctrl), self.flight("kestrel-10", effort, sub));
         let spec = LaunchSpec {
             tower_label: "alpha",
             main: &repo,
-            worktree: Some(&wt),
+            worktree: use_wt.then_some(wt.as_path()),
             restart,
         };
         let ctx = LaunchContext {
@@ -142,64 +157,166 @@ impl Drop for Harness {
 }
 
 #[test]
-fn launch_flight_happy_path_and_missing_template() {
+fn launch_flight_happy_path_shell_execution_cwd_and_missing_template() {
     let h = Harness::new("happy", true);
-    let pt = h.p("pilot-tok").display().to_string();
-    let (url, bg) = spawn_http(1, move |m, p| {
-        assert_eq!((m, p), ("POST", "/api/v1/tokens"));
+    let bin = h.p("stub-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let stub_omp = bin.join("omp");
+    fs::write(
+        &stub_omp,
+        "#!/bin/sh\nif [ \"$1\" = config ]; then printf '%s' \"${STUB_ROLES:-{}}\"; exit 0; fi\nprintf 'pid=%s|%s\\nadmin=%s\\nurl=%s\\ntok=%s\\nflight=%s\\ntitle=%s\\nargs=%s\\n' \"$$\" \"$AIRPORT_PID\" \"${AIRPORT_ADMIN_TOKEN_FILE-UNSET}\" \"$AIRPORT_SERVER_URL\" \"$AIRPORT_TOKEN_FILE\" \"$AIRPORT_FLIGHT\" \"$AIRPORT_FLIGHT_TITLE\" \"$*\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stub_omp, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // Run built shell line in real /bin/sh for (effort, roles, restart) cases.
+    let cases = [
+        (None, "{}", None, "--config "),
         (
+            Some(FlightEffort::Lo),
+            r#"{"smol":"x"}"#,
+            None,
+            "--model=@smol",
+        ),
+        (Some(FlightEffort::Lo), "{}", None, "--thinking=low"),
+        (
+            Some(FlightEffort::Hi),
+            "{}",
+            Some(LaunchRestart::Continued),
+            "--continue --thinking=high",
+        ),
+    ];
+    let pt = h.p("pilot-tok").display().to_string();
+    let (url, bg) = spawn_http(cases.len() + 1, move |m, p| {
+        match (m, p) {
+        ("POST", "/api/v1/tokens") => (
             200,
             serde_json::json!({"token_id": "tok-1", "token_file": pt, "role": "pilot", "terminal_key": "t-new"}).to_string(),
-        )
-    });
-    let runner = ScriptedRunner::new(|a| match a[0] {
-        "ls" => out(
-            0,
-            r#"{"terminals":[{"address":"t-ctrl","state":"live","status":"idle"}]}"#,
         ),
-        "run" => out(0, r#"{"address":"t-new"}"#),
-        "wait" => out(0, r#"{"reason":"timeout"}"#),
-        other => panic!("unexpected hc {other}"),
+        ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => {
+            (200, r#"{"sessions":[]}"#.into())
+        }
+        other => panic!("unexpected {other:?}"),
+    }
     });
-    let mut recorded = None;
-    let addr = h
-        .run_launch(
-            &url,
-            &runner,
-            &FakeClock::new(50_000),
-            (Some("t-ctrl"), Some(FlightEffort::Lo), None),
-            |n| {
-                recorded = Some((n.terminal.clone(), n.launched));
-                Ok(())
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        (addr.as_str(), recorded),
-        ("t-new", Some(("t-new".into(), 50_000)))
-    );
+    for (effort, roles, restart, want_flag) in &cases {
+        let _ = fs::remove_file(flight_token_id_path(&h.p("home"), "sp1", "kestrel-10"));
+        let runner = ScriptedRunner::new(|a| match a[0] {
+            "ls" => out(
+                0,
+                r#"{"terminals":[{"address":"t-ctrl","state":"live","status":"idle"}]}"#,
+            ),
+            "run" => out(0, r#"{"address":"t-new"}"#),
+            "wait" => out(0, r#"{"reason":"timeout"}"#),
+            other => panic!("unexpected hc {other}"),
+        });
+        let mut rec = None;
+        let clock = FakeClock::new(50_000);
+        let addr = h
+            .run_launch(
+                &url,
+                &runner,
+                &clock,
+                (Some("t-ctrl"), *effort, restart.as_ref()),
+                |n| {
+                    rec = Some((n.terminal.clone(), n.launched));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            (addr.as_str(), rec),
+            ("t-new", Some(("t-new".into(), clock.epoch_ms())))
+        );
+        let run_call = runner
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c[1] == "run")
+            .unwrap()
+            .clone();
+        assert!(run_call.windows(2).any(|w| w == ["--parent", "t-ctrl"]));
+        let dash = run_call.iter().position(|a| a == "--").unwrap();
+        let sh_args = &run_call[dash + 3..]; // <line>, "flight", $1..$13
+        let res = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .args(sh_args)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("STUB_ROLES", roles)
+            .env(ADMIN_TOKEN_FILE_ENV, "must-be-unset")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(res.stdout).unwrap();
+        let pid_line = text.lines().next().unwrap();
+        let (p1, p2) = pid_line
+            .strip_prefix("pid=")
+            .unwrap()
+            .split_once('|')
+            .unwrap();
+        assert_eq!(p1, p2, "exec must preserve AIRPORT_PID=$$");
+        assert!(text.contains("admin=UNSET\n"));
+        assert!(text.contains(&format!("url={url}\n")));
+        assert!(text.contains(&format!(
+            "tok={}\n",
+            flight_token_path(&h.p("home"), "sp1", "kestrel-10").display()
+        )));
+        assert!(text.contains("flight=kestrel-10\ntitle=Fix parser\n"));
+        assert!(text.contains(want_flag), "missing {want_flag} in {text}");
+    }
+    assert_eq!(bg.join().unwrap().len(), cases.len() + 1);
     assert_eq!(
         fs::read_to_string(flight_role_path(&h.p("home"), "sp1", "kestrel-10")).unwrap(),
         "flight kestrel-10 of alpha in the alpha repository\n"
     );
-    assert_eq!(
-        fs::read_link(flight_token_path(&h.p("home"), "sp1", "kestrel-10")).unwrap(),
-        h.p("pilot-tok")
-    );
-    let run_call = runner
-        .0
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|c| c[1] == "run")
-        .unwrap()
-        .clone();
-    assert!(
-        run_call.windows(2).any(|w| w == ["--parent", "t-ctrl"])
-            && run_call.iter().any(|a| a.contains("--model=@smol"))
-    );
-    assert_eq!(bg.join().unwrap().len(), 1);
 
+    // Table test for --cwd choice: recorded subfolder dir, file, missing, none, and main checkout.
+    fs::create_dir_all(h.p("wt/pkg")).unwrap();
+    fs::write(h.p("wt/file"), "x").unwrap();
+    let cwd_cases = [
+        (true, Some("pkg"), h.p("wt/pkg")),
+        (true, Some("file"), h.p("wt")),
+        (true, Some("missing"), h.p("wt")),
+        (true, None, h.p("wt")),
+        (false, None, h.p("repo")),
+    ];
+    let pt2 = h.p("pilot-tok").display().to_string();
+    let (u2, b2) = spawn_http(cwd_cases.len(), move |_, _| {
+        (200, serde_json::json!({"token_id": "tok-c", "token_file": pt2, "role": "pilot", "terminal_key": "t-c"}).to_string())
+    });
+    for &(use_wt, sub, ref expected_cwd) in &cwd_cases {
+        let _ = fs::remove_file(flight_token_id_path(&h.p("home"), "sp1", "kestrel-10"));
+        let r = ScriptedRunner::new(|a| match a[0] {
+            "run" => out(0, r#"{"address":"t-c"}"#),
+            "wait" => out(0, r#"{"reason":"timeout"}"#),
+            other => panic!("unexpected {other}"),
+        });
+        h.run_launch_ex(
+            &u2,
+            &r,
+            &FakeClock::new(1000),
+            (None, None, None),
+            (use_wt, sub),
+            |_| Ok(()),
+        )
+        .unwrap();
+        let rc =
+            r.0.lock()
+                .unwrap()
+                .iter()
+                .find(|c| c[1] == "run")
+                .unwrap()
+                .clone();
+        let pos = rc.iter().position(|a| a == "--cwd").unwrap();
+        assert_eq!(&PathBuf::from(&rc[pos + 1]), expected_cwd);
+    }
+    assert_eq!(b2.join().unwrap().len(), cwd_cases.len());
+
+    // Missing template fails naming FLIGHT_TEMPLATE.md before any hc call.
     let no_tpl = Harness::new("notpl", false);
     let err = no_tpl
         .run_launch(
@@ -214,7 +331,7 @@ fn launch_flight_happy_path_and_missing_template() {
 }
 
 #[test]
-fn launch_flight_rollback_covers_early_exit_still_running_record_and_shared_worktree() {
+fn launch_flight_rollback_checks_order_exit_codes_unendable_exit_mint_fail_and_shared_worktree() {
     let h = Harness::new("rollback", true);
     let clock = FakeClock::new(100_000);
     let pt = h.p("pilot-tok").display().to_string();
@@ -223,24 +340,32 @@ fn launch_flight_rollback_covers_early_exit_still_running_record_and_shared_work
             .to_string()
     };
 
-    // 1. Early exit reads last 20 lines, ends terminal, revokes token, releases tickets.
-    let pt1 = pt.clone();
-    let (u1, b1) = spawn_http(3, move |m, p| match (m, p) {
-        ("POST", "/api/v1/tokens") => (200, mint("t1", &pt1)),
-        ("DELETE", "/api/v1/tokens/t1") => (200, String::new()),
-        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
-        other => panic!("unexpected {other:?}"),
+    // 1. Early exit with null exit_code + last 20 lines, kill/wait/rm BEFORE release-all.
+    let seq1 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (seq1_http, pt1) = (Arc::clone(&seq1), pt.clone());
+    let (u1, b1) = spawn_http(3, move |m, p| {
+        seq1_http.lock().unwrap().push(format!("http:{m}:{p}"));
+        match (m, p) {
+            ("POST", "/api/v1/tokens") => (200, mint("t1", &pt1)),
+            ("DELETE", "/api/v1/tokens/t1") => (200, String::new()),
+            ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+            other => panic!("unexpected {other:?}"),
+        }
     });
     let lines25: String = (1..=25)
         .map(|i| format!("line {i}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let r1 = ScriptedRunner::new(move |a| match a[0] {
-        "run" => out(0, r#"{"address":"t-exit"}"#),
-        "wait" => out(0, r#"{"reason":"exit","exit_code":3}"#),
-        "read" => out(0, &serde_json::json!({"text": lines25}).to_string()),
-        "kill" | "rm" => out(0, "{}"),
-        other => panic!("unexpected {other}"),
+    let seq1_hc = Arc::clone(&seq1);
+    let r1 = ScriptedRunner::new(move |a| {
+        seq1_hc.lock().unwrap().push(format!("hc:{}", a[0]));
+        match a[0] {
+            "run" => out(0, r#"{"address":"t-exit"}"#),
+            "wait" => out(0, r#"{"reason":"exit","exit_code":null}"#),
+            "read" => out(0, &serde_json::json!({"text": lines25}).to_string()),
+            "kill" | "rm" => out(0, "{}"),
+            other => panic!("unexpected {other}"),
+        }
     });
     let e1 = h
         .run_launch(&u1, &r1, &clock, (None, None, None), |_| Ok(()))
@@ -250,12 +375,61 @@ fn launch_flight_rollback_covers_early_exit_still_running_record_and_shared_work
             && e1
                 .error
                 .message
-                .starts_with("flight kestrel-10 did not start (exit 3): line 6\n")
+                .starts_with("flight kestrel-10 did not start (exit null): line 6\n")
             && e1.error.message.ends_with("line 25")
     );
-    assert_eq!(b1.join().unwrap()[2].1, "/api/v1/tickets/release-all");
+    assert_eq!(b1.join().unwrap().len(), 3);
+    let log1 = seq1.lock().unwrap().clone();
+    let rm_pos = log1.iter().position(|e| e == "hc:rm").unwrap();
+    let rel_pos = log1
+        .iter()
+        .position(|e| e == "http:POST:/api/v1/tickets/release-all")
+        .unwrap();
+    assert!(log1.contains(&"hc:kill".into()) && rm_pos < rel_pos);
 
-    // 2. hc wait fails and hc kill fails -> still_running=true and NO ticket release.
+    // 2. Early exit whose terminal cannot be ended still returns plain error, still_running=false, releases tickets.
+    let pt1b = pt.clone();
+    let (u1b, b1b) = spawn_http(3, move |m, p| match (m, p) {
+        ("POST", "/api/v1/tokens") => (200, mint("t1b", &pt1b)),
+        ("DELETE", "/api/v1/tokens/t1b") => (200, String::new()),
+        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+        other => panic!("unexpected {other:?}"),
+    });
+    let r1b = ScriptedRunner::new(|a| match a[0] {
+        "run" => out(0, r#"{"address":"t-ex2"}"#),
+        "wait" => out(0, r#"{"reason":"exit"}"#),
+        "read" => out(1, "{}"),
+        "kill" => out(1, r#"{"error":{"kind":"denied","message":"no"}}"#),
+        "rm" => out(0, "{}"),
+        other => panic!("unexpected {other}"),
+    });
+    let e1b = h
+        .run_launch(&u1b, &r1b, &clock, (None, None, None), |_| Ok(()))
+        .unwrap_err();
+    assert!(
+        !e1b.still_running
+            && e1b.error.message == "flight kestrel-10 did not start (exit undefined)"
+    );
+    assert_eq!(b1b.join().unwrap()[2].1, "/api/v1/tickets/release-all");
+
+    // 3. Token mint 500 failure ends terminal and releases tickets without DELETE token.
+    let (u_mint, b_mint) = spawn_http(2, |m, p| match (m, p) {
+        ("POST", "/api/v1/tokens") => (500, r#"{"error":"internal","message":"mint boom"}"#.into()),
+        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
+        other => panic!("unexpected {other:?}"),
+    });
+    let r_mint = ScriptedRunner::new(|a| match a[0] {
+        "run" => out(0, r#"{"address":"t-m"}"#),
+        "kill" | "wait" | "rm" => out(0, "{}"),
+        other => panic!("unexpected {other}"),
+    });
+    let e_mint = h
+        .run_launch(&u_mint, &r_mint, &clock, (None, None, None), |_| Ok(()))
+        .unwrap_err();
+    assert!(!e_mint.still_running && e_mint.error.message == "mint boom");
+    assert_eq!(b_mint.join().unwrap().len(), 2);
+
+    // 4. hc wait fails and hc kill fails -> still_running=true and NO ticket release.
     let pt2 = pt.clone();
     let (u2, b2) = spawn_http(2, move |m, p| match (m, p) {
         ("POST", "/api/v1/tokens") => (200, mint("t2", &pt2)),
@@ -279,7 +453,7 @@ fn launch_flight_rollback_covers_early_exit_still_running_record_and_shared_work
     );
     assert_eq!(b2.join().unwrap().len(), 2);
 
-    // 3. Record fails and token revoke fails -> still_running=false, revoke note appended, tickets released.
+    // 5. Record fails and token revoke fails -> still_running=false, revoke note appended, tickets released.
     let pt3 = pt.clone();
     let (u3, b3) = spawn_http(3, move |m, p| match (m, p) {
         ("POST", "/api/v1/tokens") => (200, mint("t3", &pt3)),
@@ -308,7 +482,7 @@ fn launch_flight_rollback_covers_early_exit_still_running_record_and_shared_work
     assert_eq!(b3.join().unwrap().len(), 3);
     let _ = fs::remove_file(flight_token_id_path(&h.p("home"), "sp1", "kestrel-10"));
 
-    // 4. Continued start into a worktree held by another live flight is refused and rolled back.
+    // 6. Continued start into a worktree held by another live flight is refused and rolled back.
     fs::create_dir_all(h.p("repo/.git")).unwrap();
     fs::write(h.p("wt/.git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
     let (wt_s, pt4) = (h.p("wt").display().to_string(), pt);
@@ -319,15 +493,9 @@ fn launch_flight_rollback_covers_early_exit_still_running_record_and_shared_work
     let (u4, b4) = spawn_http(6, move |m, p| {
         match (m, p) {
         ("POST", "/api/v1/tokens") => (200, mint("t4", &pt4)),
-        ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => (
-            200,
-            serde_json::json!({"sessions":[{"key":"sp1/kestrel-10@t-cont","terminal":"t-cont","worktree":wt_s,"omp_session_id":null}]}).to_string(),
-        ),
+        ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => (200, serde_json::json!({"sessions":[{"key":"sp1/kestrel-10@t-cont","terminal":"t-cont","worktree":wt_s,"omp_session_id":null}]}).to_string()),
         ("GET", "/api/v1/towers") => (200, tower_json.clone()),
-        ("GET", "/api/v1/towers/sp1/sessions") => (
-            200,
-            serde_json::json!({"sessions":[{"key":"sp1/hawk-11@t-other","terminal":"t-other","worktree":wt_s,"omp_session_id":null}]}).to_string(),
-        ),
+        ("GET", "/api/v1/towers/sp1/sessions") => (200, serde_json::json!({"sessions":[{"key":"sp1/hawk-11@t-other","terminal":"t-other","worktree":wt_s,"omp_session_id":null}]}).to_string()),
         ("DELETE", "/api/v1/tokens/t4") => (200, String::new()),
         ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
         other => panic!("unexpected {other:?}"),
