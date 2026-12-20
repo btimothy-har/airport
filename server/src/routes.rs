@@ -1,5 +1,6 @@
 use crate::agents;
 use crate::auth::{self, AuthUser, TokenRole};
+use crate::connections::ConnectionRegistry;
 use crate::contract::{
     EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
 };
@@ -13,9 +14,10 @@ use crate::scratchpad;
 use crate::store::{Store, StoreError, now_ms};
 use crate::tickets;
 use crate::workspace;
+use airport_protocol::ConnectionListResponse;
 use axum::{
     Json, Router,
-    extract::{Query, Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -41,6 +43,7 @@ pub struct AppState {
     pub on_delivery_acked: Option<AckHook>,
     pub request_log: RequestLog,
     pub in_flight: InFlightTracker,
+    pub connections: Arc<ConnectionRegistry>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -142,6 +145,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(plans::routes::routes())
         .merge(places::routes::routes())
         .merge(workspace::routes::router())
+        .route(
+            "/api/v1/towers/{tower_id}/connections",
+            get(list_connections),
+        )
         .layer(middleware::from_fn_with_state(
             state.in_flight.clone(),
             track_in_flight,
@@ -176,8 +183,26 @@ async fn health() -> Json<HealthResponse> {
 struct EventsQuery {
     tower_id: Option<String>,
     scope: Option<String>,
+    session_key: Option<String>,
 }
 
+async fn list_connections(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if let Err(resp) = agents::require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    if let Err(e) = state
+        .store
+        .with_conn(|c| agents::towers::store::require_tower(c, &tower_id))
+    {
+        return map_err(e);
+    }
+    let connections = state.connections.list_for_tower(&tower_id);
+    (StatusCode::OK, Json(ConnectionListResponse { connections })).into_response()
+}
 fn matches_filter(
     ev: &ServerEvent,
     tower_id: Option<&str>,
@@ -275,6 +300,91 @@ async fn stream_events(
             "cannot subscribe to another tower's events",
         );
     }
+    let session_key = match auth.identity.role {
+        TokenRole::Human => {
+            if query.session_key.is_some() {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "human connections cannot bind a session_key",
+                );
+            }
+            None
+        }
+        TokenRole::Pilot => {
+            let Some(own_tower) = auth.identity.tower_id.as_deref() else {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "pilot token missing tower_id",
+                );
+            };
+            let Some(own_term) = auth.identity.terminal_key.as_deref() else {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "pilot token missing terminal_key",
+                );
+            };
+            match query.session_key.as_deref() {
+                Some(raw) => {
+                    let sk = raw.trim();
+                    if sk.is_empty() {
+                        return api_error(
+                            StatusCode::BAD_REQUEST,
+                            "bad_request",
+                            "session_key must be non-empty",
+                        );
+                    }
+                    if let Err(resp) = agents::require_pilot_session(&auth, own_tower, sk, own_term)
+                    {
+                        return resp;
+                    }
+                    Some(sk.to_string())
+                }
+                None => auth
+                    .identity
+                    .flight_id
+                    .as_deref()
+                    .map(|f| format!("{own_tower}/{f}@{own_term}")),
+            }
+        }
+        TokenRole::Controller => match query.session_key.as_deref() {
+            Some(raw) => {
+                let sk = raw.trim();
+                if sk.is_empty() {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "bad_request",
+                        "session_key must be non-empty",
+                    );
+                }
+                Some(sk.to_string())
+            }
+            None => auth.identity.terminal_key.clone(),
+        },
+    };
+    // Register BEFORE verifying token active in SQLite so a concurrent revoke either closes this
+    // registered stream or is observed here.
+    let (conn_guard, mut close_rx) =
+        state
+            .connections
+            .register(&auth.token_id, &auth.identity, session_key);
+    match auth::store::token_is_active(&state.store, &auth.token_id) {
+        Ok(true) => {}
+        Ok(false) => {
+            drop(conn_guard);
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "token has been revoked",
+            );
+        }
+        Err(e) => {
+            drop(conn_guard);
+            return map_err(e);
+        }
+    }
     // Subscribe BEFORE reading replay rows so no event committed between replay and live is missed.
     let mut rx = state.events_tx.subscribe();
     let mut shutdown_rx = state.shutdown_tx.subscribe();
@@ -283,7 +393,10 @@ async fn stream_events(
         .map(|v| v.to_str().unwrap_or(""));
     let plan = match state.store.read_replay(last_id) {
         Ok(plan) => plan,
-        Err(e) => return map_err(e),
+        Err(e) => {
+            drop(conn_guard);
+            return map_err(e);
+        }
     };
     let scope: Option<HashSet<String>> = query.scope.and_then(|s| {
         let set: HashSet<String> = s
@@ -312,13 +425,15 @@ async fn stream_events(
     async fn send_or_shutdown(
         tx: &mpsc::Sender<Result<Event, Infallible>>,
         shutdown_rx: &mut watch::Receiver<bool>,
+        close_rx: &mut watch::Receiver<bool>,
         frame: Event,
     ) -> bool {
-        if *shutdown_rx.borrow() {
+        if *shutdown_rx.borrow() || *close_rx.borrow() {
             return false;
         }
         tokio::select! {
             _ = shutdown_rx.changed() => false,
+            _ = close_rx.changed() => false,
             res = tx.send(Ok(frame)) => res.is_ok(),
         }
     }
@@ -338,11 +453,13 @@ async fn stream_events(
 
     tokio::spawn(async move {
         let _close_guard = close_guard;
+        let _conn_guard = conn_guard;
         let mut last_sent_id = plan.latest_id;
         if let Some(reason) = plan.resync {
             if !send_or_shutdown(
                 &tx,
                 &mut shutdown_rx,
+                &mut close_rx,
                 sse_frame(&resync_event(reason, plan.latest_id)),
             )
             .await
@@ -358,7 +475,8 @@ async fn stream_events(
                     own_place.as_deref(),
                     tower_id.as_deref(),
                     scope.as_ref(),
-                ) && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
+                ) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev))
+                    .await
                 {
                     return;
                 }
@@ -366,11 +484,12 @@ async fn stream_events(
         }
 
         loop {
-            if *shutdown_rx.borrow() {
+            if *shutdown_rx.borrow() || *close_rx.borrow() {
                 break;
             }
             tokio::select! {
                 _ = shutdown_rx.changed() => break,
+                _ = close_rx.changed() => break,
                 _ = tx.closed() => break,
                 msg = rx.recv() => match msg {
                     Ok(ev) => {
@@ -385,7 +504,7 @@ async fn stream_events(
                             own_place.as_deref(),
                             tower_id.as_deref(),
                             scope.as_ref(),
-                        ) && !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&ev)).await
+                        ) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
                         {
                             break;
                         }
@@ -402,7 +521,7 @@ async fn stream_events(
                             }
                         };
                         last_sent_id = latest;
-                        if !send_or_shutdown(&tx, &mut shutdown_rx, sse_frame(&resync_event(ResyncReason::Lagged, latest))).await {
+                        if !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&resync_event(ResyncReason::Lagged, latest))).await {
                             break;
                         }
                     }
@@ -467,8 +586,8 @@ mod tests {
             on_delivery_acked: None,
             request_log: RequestLog::noop(),
             in_flight: InFlightTracker::new(),
+            connections: ConnectionRegistry::new(),
         });
-
         let req = Request::builder()
             .uri("/api/v1/events")
             .header("authorization", format!("Bearer {token}"))

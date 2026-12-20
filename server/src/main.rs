@@ -232,6 +232,7 @@ async fn serve() -> Result<(), String> {
         on_delivery_acked: None,
         request_log: request_log.clone(),
         in_flight: in_flight.clone(),
+        connections: airport_server::connections::ConnectionRegistry::new(),
     });
 
     let serve_result = axum::serve(listener, app)
