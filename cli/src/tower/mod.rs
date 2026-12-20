@@ -24,6 +24,8 @@ mod old_files_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
+mod take_up_safety_tests;
+#[cfg(test)]
 mod take_up_tests;
 #[cfg(test)]
 mod tower_tab_rollback_tests;
