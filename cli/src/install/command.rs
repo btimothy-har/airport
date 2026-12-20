@@ -213,7 +213,8 @@ pub fn run_install_with(
             .unwrap_or(Path::new("/"))
             .display();
         out.push(format!(
-            "Replaced bin/airport-server: a running server keeps the old build until restarted (run `airport server-agent on` on macOS, or stop and start `AIRPORT_SERVER_HOME={srv_home} {} serve`).",
+            "Replaced bin/airport-server: a running server keeps the old build until restarted (run `airport server-agent on` on macOS, or stop and start `AIRPORT_SERVER_HOME={srv_home} AIRPORT_ADMIN_TOKEN_FILE={} {} serve`).",
+            res.human_token_file.display(),
             program.join("bin/airport-server").display()
         ));
     }
@@ -353,6 +354,10 @@ mod tests {
             env.insert(
                 crate::http::SERVER_HOME_ENV.into(),
                 srv_home.to_string_lossy().into(),
+            );
+            env.insert(
+                "XDG_CONFIG_HOME".into(),
+                sb.root.join("xdg-cfg").to_string_lossy().into(),
             );
             run_install_with(
                 &sb.home,

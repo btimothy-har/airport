@@ -6,7 +6,7 @@
 
 | File | Read it before changing |
 |---|---|
-| [layout-core.md](layout-core.md) | the SQLite stores (tickets, scratchpad, deliveries), `core/host/`, `core/format/`, the flight plan's store |
+| [layout-core.md](layout-core.md) | shared types and server-mapping helpers, `core/host/`, `core/format/` |
 | [`cli/src/`](../../cli/src/) | the tower, the ticket board's data, the flight operations, working copies, `airport sessions` |
 | [layout-install.md](layout-install.md) | checkout install, server login agent, upgrades, extras |
 | [layout-omp-session.md](layout-omp-session.md) | the omp extensions, the flight plan engine, the reporter |

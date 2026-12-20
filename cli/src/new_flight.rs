@@ -5,11 +5,11 @@ use crate::copies::{
     CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy, real,
 };
 use crate::flight_state::{flight_session_prefix, tower_session_prefix};
-use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
 use crate::places::{
-    folder_place_key, repo_path, resolve_place, resolve_show_client, server_plain_place_text,
+    folder_place_key, repo_path, resolve_place, server_plain_place_text,
 };
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
@@ -155,18 +155,6 @@ fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     }
 }
 
-pub(crate) fn write_client(
-    cfg: &ServerConfig,
-    env: &dyn Env,
-    space: &str,
-) -> Result<HttpClient, AirportError> {
-    if cfg.resolve_host_token_file(env).is_some() {
-        cfg.admin_client(env)
-    } else {
-        cfg.controller_client(env, space)
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn create(
     cfg: &ServerConfig,
@@ -248,7 +236,7 @@ pub fn create(
     let id = match input.id {
         Some(id) => id,
         None => {
-            let list_client = cfg.tower_list_client(env, Some(&ctx.space))?;
+            let list_client = cfg.caller_client(env, &ctx.space)?;
             let towers: TowerListResponse = list_client
                 .request_json("GET", "/api/v1/towers", true)
                 .map_err(|e| AirportError::new(e.message))?;
@@ -345,7 +333,7 @@ pub fn create(
         )));
     }
 
-    let place_client = resolve_show_client(cfg, env, Some(&ctx.space))?;
+    let place_client = cfg.caller_client(env, &ctx.space)?;
     let place_settings = resolve_place(&place_client, &ctx.tower.place_key)?;
     let shell = user_shell(env);
     let uuid = RandomUuid;
@@ -357,7 +345,7 @@ pub fn create(
         user_home: uhome.clone(),
         shell,
     };
-    let writer = write_client(cfg, env, &ctx.space)?;
+    let writer = cfg.caller_client(env, &ctx.space)?;
     let copy_repo = Repo {
         main: main_path.clone(),
         label: repo.label.clone(),

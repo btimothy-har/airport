@@ -9,8 +9,8 @@ const RAIL = 760;
 /**
  * The ticket board, shown as a popup over the workspace or in a tab of its own: it draws
  * `airport board` and `airport ticket <n> --json` as a list or as columns, one per state. It holds no rules: which tickets,
- * which state, filters, order and colour are the program's. It reads again when the ticket file changes, and
- * every five seconds. Nothing in it changes a ticket.
+ * which state, filters, order and colour are the program's. It reads again every five seconds (and on
+ * folder-watch events when the program supplies `watch` and `watchFile`). Nothing in it changes a ticket.
  */
 export default class Board extends View {
 	init(_props, cx) {
@@ -129,8 +129,7 @@ export default class Board extends View {
 			try {
 				while (this.watched === folder) {
 					const changed = await watchFolder(folder);
-					// The folder holds the controllers' omp sessions too. A write always changes the ticket file or its -wal; a read may rewrite its -shm
-					// (when no other process holds the file open), so -shm is not news. A batch holding the folder itself means everything.
+					// When `watch`/`watchFile` are supplied, ignore sibling files and -shm rewrites; only the watched file, its -wal, or the folder itself triggers a refresh.
 					const mine = changed.some((changedPath) => changedPath === folder || changedPath === file || changedPath === `${file}-wal`);
 					// A change during a read is read again after it (`again`).
 					if (mine && this.watched === folder) this.refresh(cx);

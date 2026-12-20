@@ -570,3 +570,67 @@ fn maps_older_server_404_and_405_and_missing_tower_404() {
         assert_eq!(out.stderr, vec![expected]);
     }
 }
+
+#[test]
+fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
+    use crate::http::{SERVER_URL_ENV, TOKEN_FILE_ENV};
+    use crate::run::CommandOutput;
+    use crate::test_env::env_of;
+    use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner};
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!("airport-status-skip-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let tok = dir.join("ctrl.token");
+    fs::write(&tok, "ctrl-secret").unwrap();
+    let rec = RecordingHttp::with_responses(vec![
+        (
+            200,
+            r#"{"id":"sp1","place_key":"/work/alpha","place_path":"/work/alpha","repo_label":"alpha","reports_enabled":false,"created_at":1}"#
+                .into(),
+        ),
+        (200, r#"{"flights":[]}"#.into()),
+        (
+            200,
+            r#"{"tickets":[{"ticket":{"id":99999,"place_key":"/work/alpha","place_label":"alpha","title":"earlier","body":"b","state":"claimed","rank":1,"filed_by":"controller","holder":"othertower/owl-1@t-dead","assigned_to":null,"claimed_at":1,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":1,"updated_at":1},"labels":[],"open_waits_for":[]}]}"#
+                .into(),
+        ),
+    ]);
+    let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
+        ("hc", ["get", "t1", "--json"]) => CommandOutput {
+            code: 0,
+            stdout: r#"{"labels":{"herdr.space":"sp1"}}"#.into(),
+            stderr: String::new(),
+        },
+        ("hc", ["ls", "--all", "--json"]) => CommandOutput {
+            code: 0,
+            stdout: r#"{"terminals":[]}"#.into(),
+            stderr: String::new(),
+        },
+        other => panic!("unexpected command {other:?}"),
+    });
+    let env = env_of(&[
+        (SERVER_URL_ENV, &rec.url),
+        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        ("HC_TERMINAL_ID", "t1"),
+        ("AIRPORT_SPACE", "sp1"),
+        ("AIRPORT_HOME", dir.to_str().unwrap()),
+    ]);
+    let clock = FakeClock::new(10_000);
+    let out = run_status(&["--json".into()], &env, None, &runner, &clock, None).unwrap();
+    assert!(out.contains(r#""space":"sp1""#));
+    let seen: Vec<(String, String)> = rec.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("GET".into(), "/api/v1/towers/sp1".into()),
+            ("GET".into(), "/api/v1/towers/sp1/flights".into()),
+            (
+                "GET".into(),
+                "/api/v1/tickets?place=%2Fwork%2Falpha&state=claimed&state=blocked".into()
+            ),
+        ]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

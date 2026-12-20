@@ -39,6 +39,10 @@ pub struct RegisterSessionRequest {
     pub terminal: String,
     #[serde(default)]
     pub run_id: Option<String>,
+    #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default)]
+    pub omp_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

@@ -1616,7 +1616,8 @@ mod tests {
             std::env::temp_dir().join(format!("airport-claim-revoked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap();
+        let store =
+            Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap();
         let (tx, _) = broadcast::channel(8);
         store
             .create_tower(

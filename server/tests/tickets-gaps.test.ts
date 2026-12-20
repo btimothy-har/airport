@@ -6,6 +6,7 @@ import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
 import { WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
 import { api, bearer, mintToken, mkTicket, postUpdate } from "./tickets-fixture.ts";
+import { testServerEnv } from "../../testing/server.ts";
 
 type AssignResp = components["schemas"]["AssignTicketResponse"];
 type ControllerNews = components["schemas"]["ControllerNewsResponse"];
@@ -60,7 +61,7 @@ async function startAt(home = mkHome()) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: testServerEnv(home),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -90,7 +91,7 @@ async function startAt(home = mkHome()) {
 
 async function runServeExpectFail(home: string) {
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0" },
+		env: testServerEnv(home),
 		stdout: "pipe",
 		stderr: "pipe",
 	});

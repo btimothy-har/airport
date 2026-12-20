@@ -151,7 +151,7 @@ fn resolve_user_home(env: &dyn Env, user_home: Option<&Path>) -> Result<PathBuf,
 }
 
 /// The server's default home folder under `HOME` (ignoring `AIRPORT_SERVER_HOME` and
-/// `XDG_STATE_HOME`), matching `defaultServerHome` in `core/host/server-env.ts`.
+/// `XDG_STATE_HOME`): `~/.local/state/airport-server`.
 pub fn default_server_home(
     env: &dyn Env,
     user_home: Option<&Path>,
@@ -163,9 +163,8 @@ pub fn default_server_home(
     ))
 }
 
-/// Resolves the server home matching `serverHome` in `core/host/server-env.ts`
-/// (`AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`, else `default_server_home`),
-/// sharing `server_agent::server_home_from_env`.
+/// Resolves the server home (`AIRPORT_SERVER_HOME`, else `$XDG_STATE_HOME/airport-server`,
+/// else `default_server_home`), sharing `server_agent::server_home_from_env`.
 pub fn server_home(
     env: &dyn Env,
     user_home: Option<&Path>,
