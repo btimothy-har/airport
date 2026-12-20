@@ -760,15 +760,13 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let ctrl_tok = dir.join("ctrl-token");
         fs::write(&ctrl_tok, "ctrl-secret").unwrap();
-        let (url, bg) = spawn_http(2, |m, p| match (m, p) {
-            ("POST", "/api/v1/tokens") | ("DELETE", "/api/v1/tokens/tok-old") => (
-                403,
-                r#"{"error":"forbidden","message":"human role required"}"#.into(),
-            ),
-            other => panic!("unexpected {other:?}"),
-        });
+        let err_body = r#"{"error":"forbidden","message":"human role required"}"#;
+        let rec = crate::test_support::RecordingHttp::with_responses(vec![
+            (403, err_body.into()),
+            (403, err_body.into()),
+        ]);
         let env = env_of(&[
-            (SERVER_URL_ENV, &url),
+            (SERVER_URL_ENV, &rec.url),
             (TOKEN_FILE_ENV, ctrl_tok.to_str().unwrap()),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
@@ -785,7 +783,15 @@ mod tests {
             rev_err.message,
             "server refused token operation (human role required): upgrade and restart airport-server"
         );
-        assert_eq!(bg.join().unwrap().len(), 2);
+        let seen: Vec<(String, String)> =
+            rec.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("POST".into(), "/api/v1/tokens".into()),
+                ("DELETE".into(), "/api/v1/tokens/tok-old".into()),
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

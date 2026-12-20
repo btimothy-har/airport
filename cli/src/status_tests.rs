@@ -397,7 +397,7 @@ fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
     use crate::http::{SERVER_URL_ENV, TOKEN_FILE_ENV};
     use crate::run::CommandOutput;
     use crate::test_env::env_of;
-    use crate::test_support::{FakeClock, ScriptedRunner, spawn_http};
+    use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner};
     use std::fs;
 
     let dir = std::env::temp_dir().join(format!("airport-status-skip-{}", std::process::id()));
@@ -405,19 +405,15 @@ fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
     fs::create_dir_all(&dir).unwrap();
     let tok = dir.join("ctrl.token");
     fs::write(&tok, "ctrl-secret").unwrap();
-    let (url, bg) = spawn_http(3, |m, p| {
-        match (m, p) {
-        ("GET", "/api/v1/towers/sp1") => (
+    let rec = RecordingHttp::with_responses(vec![
+        (
             200,
             r#"{"id":"sp1","place_key":"/work/alpha","place_path":"/work/alpha","repo_label":"alpha","reports_enabled":false,"created_at":1}"#
                 .into(),
         ),
-        ("GET", "/api/v1/towers/sp1/flights") => (200, r#"{"flights":[]}"#.into()),
-        ("GET", p) if p.starts_with("/api/v1/tickets?") => (200, r#"{"tickets":[]}"#.into()),
-        ("GET", "/api/v1/towers") => panic!("status must not run close_earlier_flights in a session"),
-        other => panic!("unexpected {other:?}"),
-    }
-    });
+        (200, r#"{"flights":[]}"#.into()),
+        (200, r#"{"tickets":[]}"#.into()),
+    ]);
     let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
         ("hc", ["get", "t1", "--json"]) => CommandOutput {
             code: 0,
@@ -432,7 +428,7 @@ fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
         other => panic!("unexpected command {other:?}"),
     });
     let env = env_of(&[
-        (SERVER_URL_ENV, &url),
+        (SERVER_URL_ENV, &rec.url),
         (TOKEN_FILE_ENV, tok.to_str().unwrap()),
         ("HC_TERMINAL_ID", "t1"),
         ("AIRPORT_SPACE", "sp1"),
@@ -441,7 +437,17 @@ fn run_status_skips_close_earlier_flights_when_session_token_is_set() {
     let clock = FakeClock::new(10_000);
     let out = run_status(&["--json".into()], &env, None, &runner, &clock, None).unwrap();
     assert!(out.contains(r#""space":"sp1""#));
-    let seen = bg.join().unwrap();
-    assert!(!seen.iter().any(|(_, p)| p == "/api/v1/towers"));
+    let seen: Vec<(String, String)> = rec.finish().into_iter().map(|(m, p, _)| (m, p)).collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("GET".into(), "/api/v1/towers/sp1".into()),
+            ("GET".into(), "/api/v1/towers/sp1/flights".into()),
+            (
+                "GET".into(),
+                "/api/v1/tickets?place=%2Fwork%2Falpha&state=claimed&state=blocked".into()
+            ),
+        ]
+    );
     let _ = fs::remove_dir_all(&dir);
 }
