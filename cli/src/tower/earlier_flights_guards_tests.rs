@@ -510,12 +510,15 @@ fn sweep_handles_future_marker_remote_same_id_invalid_successors_and_list_towers
 fn sweep_starts_news_before_first_release_breaks_ties_by_id_and_includes_other_tower_flights_in_held()
  {
     let f = GuardFixture::new("tiebreak", 100_000);
-    let old = mk_tower("sp-old", "/r", "/r", Some(("t-old", 1_000)));
+    let old1 = mk_tower("sp-old1", "/r", "/r", Some(("t-old1", 1_000)));
+    let old2 = mk_tower("sp-old2", "/r", "/r", Some(("t-old2", 1_100)));
     // sp-b and sp-a tie on alive, space_folder, and since -> sp-a wins by id.
     let s_b = mk_tower("sp-b", "/r", "/r", Some(("t-b", 5_000)));
     let s_a = mk_tower("sp-a", "/r", "/r", Some(("t-a", 5_000)));
-    f.ensure_dir("sp-old");
-    fs::write(f.marker("sp-old"), "1000").unwrap();
+    f.ensure_dir("sp-old1");
+    f.ensure_dir("sp-old2");
+    fs::write(f.marker("sp-old1"), "1000").unwrap();
+    fs::write(f.marker("sp-old2"), "1000").unwrap();
     f.link_token("sp-a");
     f.link_token("sp-b");
 
@@ -523,14 +526,13 @@ fn sweep_starts_news_before_first_release_breaks_ties_by_id_and_includes_other_t
     let http = TimelineHttp::new(
         Arc::clone(&events),
         &[
-            raw(200, &j_towers(&[old, s_b, s_a])),
-            raw(
-                200,
-                &j_flights(&[mk_flight("f1", "tf1", "/wt"), mk_flight("f2", "tf2", "/wt")]),
-            ),
+            raw(200, &j_towers(&[old1, old2, s_b, s_a])),
+            raw(200, &j_flights(&[mk_flight("f1", "tf1", "/wt")])),
+            raw(200, &j_flights(&[mk_flight("f2", "tf2", "/wt")])),
             raw(200, &j_flights(&[mk_flight("f-other", "tf-other", "/wt")])),
             raw(200, r#"{"flights":[]}"#),
             raw(200, "{}"),
+            raw(200, r#"{"flights":[]}"#),
             raw(200, r#"{"flights":[]}"#),
         ],
     );
@@ -604,12 +606,27 @@ fn close_earlier_flights_writes_only_marker_and_token_id_and_runs_no_git() {
     let fl_one = j_flights(&[fl]);
     let fl_empty = r#"{"flights":[]}"#.to_string();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let mut count = 0usize;
         let mut flights_listed_old = 0usize;
         while count < 8 {
-            let (mut stream, _) = listener.accept().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "timed out waiting for HTTP request #{count}"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("accept failed: {e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap();
             let head = String::from_utf8_lossy(&buf[..n]);

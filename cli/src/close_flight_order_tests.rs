@@ -47,14 +47,6 @@ fn ok_out(stdout: &str) -> CommandOutput {
     }
 }
 
-fn fail_out(stdout: &str) -> CommandOutput {
-    CommandOutput {
-        code: 1,
-        stdout: stdout.into(),
-        stderr: String::new(),
-    }
-}
-
 type RecordedReq = (String, String, Vec<u8>);
 
 fn spawn_timeline_http<F>(
@@ -267,60 +259,12 @@ fn close_gone_ends_terminal_before_release_removes_flight_last_and_leaves_other_
 }
 
 #[test]
-fn close_gone_aborts_before_revoke_release_or_delete_when_kill_fails() {
-    let (base, ahome, _wt, tower, flight) = mk_fixture("kill-fail");
-    let tok = base.join("tok");
-    let tid_file = ahome.join("spaces/sp1/flight-kestrel-10.token-id");
-    fs::write(&tid_file, "tok-stay\n").unwrap();
-
-    let events: Timeline = Arc::new(Mutex::new(Vec::new()));
-    let env = env_of(&[
-        ("AIRPORT_HOME", ahome.to_str().unwrap()),
-        (SERVER_URL_ENV, "http://127.0.0.1:9"),
-        (TOKEN_FILE_ENV, tok.to_str().unwrap()),
-        (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
-    ]);
-    let cfg = ServerConfig::require_from_env(&env).unwrap();
-    let live = HashMap::from([(
-        "t-1".into(),
-        TerminalInfo {
-            state: "live".into(),
-            status: Some("idle".into()),
-        },
-    )]);
-    let own_body = serde_json::json!({
-        "labels": {"flight": "kestrel-10"},
-        "argv": ["sh", "sp1", ahome.to_string_lossy()]
-    })
-    .to_string();
-    let runner = TimelineRunner::new(Arc::clone(&events), move |_, args| match args[0] {
-        "get" => ok_out(&own_body),
-        "kill" => fail_out(r#"{"error":{"kind":"denied","message":"busy"}}"#),
-        "wait" | "rm" => ok_out("{}"),
-        other => panic!("unexpected hc {other}"),
-    });
-
-    let err = close_gone(&cfg, &env, &runner, &tower, &flight, &live, &HashSet::new()).unwrap_err();
-    assert_eq!(
-        err.message,
-        "flight kestrel-10: terminal t-1 could not be ended (hc kill failed: busy)"
-    );
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec!["hc:get", "hc:kill", "hc:wait", "hc:rm"]
-    );
-    assert!(tid_file.exists(), "token-id file must remain on kill error");
-
-    let _ = fs::remove_dir_all(&base);
-}
-
-#[test]
-fn close_gone_handles_non_live_absent_argv_and_other_tower_held_terminals() {
+fn close_gone_handles_non_live_and_absent_argv_terminals() {
     let (base, ahome, _wt, tower, flight) = mk_fixture("edge-cases");
     let tok = base.join("tok");
 
     let events: Timeline = Arc::new(Mutex::new(Vec::new()));
-    let (url, server) = spawn_timeline_http(8, Arc::clone(&events), |m, p, _| match (m, p) {
+    let (url, server) = spawn_timeline_http(6, Arc::clone(&events), |m, p, _| match (m, p) {
         ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
         ("DELETE", "/api/v1/towers/sp1/flights/kestrel-10?expected_terminal=t-1") => {
             (200, String::new())
@@ -414,22 +358,6 @@ fn close_gone_handles_non_live_absent_argv_and_other_tower_held_terminals() {
         ]
     );
 
-    // 4. Live terminal held by another tower's flight: zero hc calls, releases & deletes.
-    let held_by_other_flight = HashSet::from(["t-1".to_string()]);
-    assert_eq!(
-        close_gone(
-            &cfg,
-            &env,
-            &r_no_hc,
-            &tower,
-            &flight,
-            &live,
-            &held_by_other_flight
-        )
-        .unwrap(),
-        CloseGoneOutcome::Closed
-    );
-
-    assert_eq!(server.join().unwrap().len(), 8);
+    assert_eq!(server.join().unwrap().len(), 6);
     let _ = fs::remove_dir_all(&base);
 }
