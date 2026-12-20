@@ -10,9 +10,9 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type Handler = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
-struct ScriptedRunner(Mutex<Vec<Vec<String>>>, Handler);
+pub(super) struct ScriptedRunner(pub(super) Mutex<Vec<Vec<String>>>, Handler);
 impl ScriptedRunner {
-    fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
+    pub(super) fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
         Self(Mutex::new(Vec::new()), Box::new(f))
     }
 }
@@ -31,7 +31,7 @@ impl CommandRunner for ScriptedRunner {
     }
 }
 
-fn out(code: i32, stdout: &str) -> CommandOutput {
+pub(super) fn out(code: i32, stdout: &str) -> CommandOutput {
     CommandOutput {
         code,
         stdout: stdout.into(),
@@ -55,7 +55,7 @@ fn init_git(repo: &Path) {
     }
 }
 
-fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+pub(super) fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

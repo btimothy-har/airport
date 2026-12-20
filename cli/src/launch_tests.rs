@@ -8,9 +8,9 @@ use std::time::UNIX_EPOCH;
 
 type ReplyFn = Box<dyn Fn(&[&str]) -> CommandOutput + Send + Sync>;
 
-struct ScriptedRunner(Mutex<Vec<Vec<String>>>, ReplyFn);
+pub(super) struct ScriptedRunner(pub(super) Mutex<Vec<Vec<String>>>, ReplyFn);
 impl ScriptedRunner {
-    fn new<F: Fn(&[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
+    pub(super) fn new<F: Fn(&[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
         Self(Mutex::new(Vec::new()), Box::new(f))
     }
 }
@@ -26,7 +26,7 @@ impl CommandRunner for ScriptedRunner {
     }
 }
 
-fn out(code: i32, stdout: &str) -> CommandOutput {
+pub(super) fn out(code: i32, stdout: &str) -> CommandOutput {
     CommandOutput {
         code,
         stdout: stdout.into(),
@@ -34,9 +34,9 @@ fn out(code: i32, stdout: &str) -> CommandOutput {
     }
 }
 
-struct Harness(PathBuf);
+pub(super) struct Harness(PathBuf);
 impl Harness {
-    fn new(tag: &str, with_template: bool) -> Self {
+    pub(super) fn new(tag: &str, with_template: bool) -> Self {
         let n = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -60,7 +60,7 @@ impl Harness {
         fs::write(h.p("pilot-tok"), "pilot").unwrap();
         h
     }
-    fn p(&self, rel: &str) -> PathBuf {
+    pub(super) fn p(&self, rel: &str) -> PathBuf {
         self.0.join(rel)
     }
     fn tower(&self, ctrl: Option<&str>) -> Tower {
@@ -86,7 +86,7 @@ impl Harness {
         }))
         .unwrap()
     }
-    fn run_launch<F>(
+    pub(super) fn run_launch<F>(
         &self,
         url: &str,
         runner: &dyn CommandRunner,
@@ -99,7 +99,7 @@ impl Harness {
     {
         self.run_launch_ex(url, runner, clock, opts, (true, None), record)
     }
-    fn run_launch_ex<F>(
+    pub(super) fn run_launch_ex<F>(
         &self,
         url: &str,
         runner: &dyn CommandRunner,

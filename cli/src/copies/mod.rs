@@ -420,3 +420,6 @@ mod partial_tests;
 
 #[cfg(test)]
 mod setup_rollback_tests;
+
+#[cfg(test)]
+mod gap_tests;
