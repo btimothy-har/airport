@@ -79,8 +79,19 @@ export function registerController(s: AirportSession): void {
 					if (gen !== generation) return;
 					if (event.type === "inbox_unread_updated") {
 						const data = event.data as InboxUnreadEventData;
-						if (data.tower_id === space) look.onUnreadCount(lastCtx, data.total);
+						if (data.tower_id === space) {
+							look.onUnreadCounts(lastCtx, {
+								total: data.total,
+								updates: data.updates,
+								messages: data.messages,
+								conditions: data.conditions,
+							});
+						}
 					}
+				},
+				onResync: () => {
+					if (gen !== generation) return;
+					look.refresh(lastCtx);
 				},
 				onError: error => {
 					if (gen !== generation) return;
@@ -154,6 +165,7 @@ export function registerController(s: AirportSession): void {
 		if (ctx.agent.kind !== "main") return;
 		lastCtx = ctx;
 		await tryRecord(ctx);
+		look.refresh(ctx, true);
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;

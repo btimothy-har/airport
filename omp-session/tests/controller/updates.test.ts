@@ -157,6 +157,50 @@ describe("server-backed flight updates", () => {
 		expect(third).toEqual({ text: "No unread updates." });
 	});
 
+	test("caps partial message pulls at PULL_COUNT and advances post_cursor only past shown messages", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const pilot = await pilotClient(controller);
+		for (let i = 1; i <= PULL_COUNT + 2; i++) {
+			await pilot.messageBoard.createTopic(SPACE, { title: `Thread ${i}`, text: `Message ${i}` });
+		}
+		const first = await controller.run("flight", { op: "updates" });
+		expect(first.text).toStartWith(`${PULL_COUNT} unread updates, now marked read`);
+		expect(first.text).toContain("2 more unread: run `flight updates` again.");
+
+		const second = await controller.run("flight", { op: "updates" });
+		expect(second.text).toStartWith("2 unread updates, now marked read");
+		expect(second.text).not.toContain("more unread");
+
+		const third = await controller.run("flight", { op: "updates" });
+		expect(third).toEqual({ text: "No unread updates." });
+	});
+
+	test("stops showing long multi-byte messages before PULL_LIMIT bytes and reports remaining unread", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const pilot = await pilotClient(controller);
+		const hugeBody = "𐐷".repeat(1950); // 1950 Unicode scalar values = 7800 UTF-8 bytes each; 4 messages exceed 30 KiB PULL_LIMIT
+		for (let i = 1; i <= 6; i++) {
+			await pilot.messageBoard.createTopic(SPACE, { title: `Wide ${i}`, text: hugeBody });
+		}
+		const out = await controller.run("flight", { op: "updates" });
+		const shown = Number(out.text.match(/^(\d+) unread updates?, now marked read/)?.[1] ?? 0);
+		expect(shown).toBeGreaterThan(0);
+		expect(shown).toBeLessThan(PULL_COUNT);
+		expect(Buffer.byteLength(out.text)).toBeLessThan(31_000);
+		expect(out.text).toContain(`${6 - shown} more unread: run \`flight updates\` again.`);
+	});
+
+	test("an earlier-session author never gets a currently listed flight's title when status: true", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		// Flight 'a' is currently listed in terminal t9, while the pilot entry came from an earlier session at t7.
+		await addFlight(controller, "a", "Current session title", "t9");
+		const earlierPilot = await pilotClient(controller, "a", "t7");
+		await earlierPilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Old session work", body: "b" });
+		const out = await controller.run("flight", { op: "updates", status: true });
+		expect(out.text).toContain("Flight a (an earlier session) filed #");
+		expect(out.text).not.toContain("Flight a · Current session title filed");
+	});
+
 	test("an aborted flight updates call throws without marking anything read", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const pilot = await pilotClient(controller);

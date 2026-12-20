@@ -1067,7 +1067,7 @@ describe("omp-session against the server", () => {
 
 	test("flight watch persists the controller's look interval on the server", async () => {
 		const { controller } = await bootPair();
-		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "watching every 45 s" });
+		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "pushed notices are on" });
 		expect((await controller.server!.admin.agents.getControllerState(SPACE)).watch_seconds).toBe(45);
 	});
 
@@ -1171,7 +1171,6 @@ describe("omp-session against the server", () => {
 			text: "filed #2: the controller decides when it is ready",
 		});
 
-		controller.program({ out: statusJson(undefined, undefined, false) });
 		const pull = await controller.run("flight", { op: "updates" });
 		expect(pull.text).toContain("A flight of another tower filed #2:");
 		expect(pull.text).not.toContain("Flight fb reports done");
@@ -1197,7 +1196,6 @@ describe("omp-session against the server", () => {
 			reason: "the flight's session ended",
 		});
 
-		controller.program({ out: statusJson(undefined, undefined, false) });
 		const pull = await controller.run("flight", { op: "updates" });
 		const wentBack = "#1 went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.";
 		expect(pull.text.split(wentBack)).toHaveLength(3);

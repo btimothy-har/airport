@@ -9,7 +9,7 @@ import { DELIVERY_MS } from "../../../core/store/deliveries.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { openSessionStore } from "../../shared/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, status, polling, blocked, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
+import { SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, polling, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -118,7 +118,7 @@ describe("roles", () => {
 		expect(line("updates")).toStartWith("- `updates` {status?}: fetches up to 5 unread updates from your flights from the server inbox and marks read what it shows (pass `status: true` to include the tower's status above them; omitted by default);");
 		expect(line("updates")).toContain("airport check");
 		expect(line("updates")).not.toContain("stuck");
-		expect(line("watch")).toContain("controls server-pushed unread notices, 30 until you set it; 0 turns pushed notices off, otherwise 5 to 86400 turns them on.");
+		expect(line("watch")).toContain("turns server-pushed unread notices on or off (0 turns them off; any integer from 5 to 86400 turns them on — the number sets no interval, 30 by default).");
 		expect(line("watch")).toContain("carries only the unread count, never item text.");
 	});
 
@@ -311,7 +311,6 @@ describe("what holds whatever the operation", () => {
 		const open = (await seed(flight, "Second")).id;
 		for (const ticket of [mine, open]) await flight.server!.admin.tickets.postUpdate(ticket, { state: "ready", text: "" });
 		await flight.run("ticket", { op: "claim", ticket: mine });
-		controller.program({ out: status([blocked("a", "t1")]) });
 
 		// What each call asks `Bun.spawn` and `Bun.spawnSync` to start. That the programs the extension needs do run is pinned by the scripted `airport` and `git`.
 		const started: string[][] = [];

@@ -42,7 +42,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitForLive(controller);
 		// Zero interval timers at start and after flight watch.
 		expect(controller.timers).toEqual([]);
-		expect(await controller.run("flight", { op: "watch", seconds: 10 })).toEqual({ text: "watching every 10 s" });
+		expect(await controller.run("flight", { op: "watch", seconds: 10 })).toEqual({ text: "pushed notices are on" });
 		expect(controller.timers).toEqual([]);
 
 		// A pilot files a ticket and posts a board message; pushed line carries ONLY the count, zero item text.
@@ -79,16 +79,23 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("agent_end", { willContinue: true });
 		expect(controller.delayed.filter(t => !t.cleared)).toEqual([]);
 
-		// Terminal agent_end arms one AFTER_TURN_MS timeout; firing it once idle sends unreadLine(2).
+		// Terminal agent_end arms one AFTER_TURN_MS timeout; if a new turn started before it fires (idle=false), it sends nothing.
 		await controller.fire("agent_end", { willContinue: false });
-		const armed = controller.delayed.filter(t => !t.cleared);
-		expect(armed).toHaveLength(1);
-		expect(armed[0].ms).toBe(AFTER_TURN_MS);
+		const armedBusy = controller.delayed.filter(t => !t.cleared);
+		expect(armedBusy).toHaveLength(1);
+		expect(armedBusy[0].ms).toBe(AFTER_TURN_MS);
+		await armedBusy[0].run();
+		expect(controller.sent).toEqual([]);
+
+		// Next terminal agent_end when idle sends unreadLine(2).
+		const beforeIdle = controller.delayed.length;
+		await controller.fire("agent_end", { willContinue: false });
+		expect(controller.delayed).toHaveLength(beforeIdle + 1);
 		controller.idle = () => true;
-		await armed[0].run();
+		await controller.delayed.at(-1)!.run();
 		expect(controller.sent).toEqual([[unreadLine(2), { attribution: "agent" }]]);
 
-		// Clearing unread (total -> 0) before afterTurn fires cancels the deferred notice.
+		// Full flight updates read clears the armed timer directly via clearPending (even with the SSE stream closed / no zero push).
 		controller.idle = () => false;
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Third", body: "b" });
 		await Bun.sleep(150); // Let SSE inbox_unread_updated(3) arrive while busy.
@@ -96,12 +103,24 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("agent_end", { willContinue: false });
 		expect(controller.delayed).toHaveLength(before2 + 1);
 		const armed2 = controller.delayed.at(-1)!;
-		await controller.run("flight", { op: "updates" });
-		await Bun.sleep(100); // Let markInboxRead + SSE total=0 clear the pending timer.
-		expect(armed2.cleared).toBe(true);
+		// Block /api/v1/events and drop any SSE zero push by reading updates synchronously while checking armed2.cleared immediately.
+		let clearedBeforeReturn = false;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/events")) return new Response("", { status: 503 });
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			// Close the stream via a non-tui session_start? Simpler: shutdown closes stream, or verify clearPending ran synchronously on /inbox/read.
+			await controller.run("flight", { op: "updates" });
+			clearedBeforeReturn = armed2.cleared;
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+		expect(clearedBeforeReturn).toBe(true);
 		controller.idle = () => true;
 		expect(controller.sent).toHaveLength(1);
-
 		// session_shutdown clears any armed afterTurn timer.
 		controller.idle = () => false;
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fourth", body: "b" });
@@ -120,14 +139,14 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitForLive(controller);
 
 		// Mute with watch 0.
-		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "the watch is off" });
+		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "pushed notices are off" });
 		const pilot = await pilotClient(controller);
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted", body: "b" });
 		await Bun.sleep(150); // Confirm no push while muted.
 		expect(controller.sent).toEqual([]);
 
 		// Re-enable with watch 5; unmuting immediately surfaces the already-unread item without waiting for another change.
-		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "watching every 5 s" });
+		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "pushed notices are on" });
 		await waitFor(() => controller.sent.length === 1);
 		expect(controller.sent[0]).toEqual([unreadLine(1), { attribution: "agent" }]);
 
@@ -174,7 +193,8 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.delayed.at(-1)!.run();
 		expect(controller.sent[sentBefore]).toEqual([unreadLine(6), { attribution: "agent" }]);
 
-		// Reconnect pushing the same unchanged count 6 does not send a duplicate notice (guards notifiedCount).
+		// Reconnect: (a) unchanged 3-count tuple does not duplicate, (b) foreign tower_id sends nothing,
+		// (c) changed 3-count tuple with the same total DOES notify, (d) resync frame refreshes from /inbox.
 		const countBeforeReconnect = controller.sent.length;
 		const realFetch = globalThis.fetch;
 		let injected = false;
@@ -182,19 +202,45 @@ describe("the controller's pushed inbox notifier", () => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 			if (url.includes("/api/v1/events") && !injected) {
 				injected = true;
-				const body = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: SPACE, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`;
-				return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+				const frames = [
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: SPACE, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: "other", total: 9, updates: 9, messages: 0, conditions: 0 } })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: SPACE, total: 6, updates: 5, messages: 1, conditions: 0 } })}\n\n`,
+					`event: resync\ndata: {}\n\n`,
+				].join("");
+				return new Response(frames, { status: 200, headers: { "content-type": "text/event-stream" } });
 			}
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
 			await controller.fire("session_shutdown");
 			await controller.fire("session_start");
-			await Bun.sleep(150);
-			expect(controller.sent).toHaveLength(countBeforeReconnect);
+			await Bun.sleep(200);
+			// Foreign tower_id (total 9) never sent; changed tuple (5:1:0) sent once; resync refreshed live inbox (6:0:0) which differs from 5:1:0 so sent once.
+			expect(controller.sent.some(m => m[0] === unreadLine(9))).toBe(false);
+			expect(controller.sent.length).toBe(countBeforeReconnect + 2);
+			expect(controller.sent.at(-1)).toEqual([unreadLine(6), { attribution: "agent" }]);
+
+			// Main session_switch (/new) resets dedup and refreshes from /inbox, notifying even when counts are unchanged.
+			const beforeSwitch = controller.sent.length;
+			controller.sessionId = "omp-2";
+			await controller.fire("session_switch");
+			await waitFor(() => controller.sent.length === beforeSwitch + 1);
+			expect(controller.sent.at(-1)).toEqual([unreadLine(6), { attribution: "agent" }]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
+	});
+
+	test("watch 0 stored before session_start silences pushed notices from the start", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.server!.admin.agents.updateControllerState(SPACE, { watch_seconds: 0 });
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted from start", body: "b" });
+		await Bun.sleep(150);
+		expect(controller.sent).toEqual([]);
 	});
 
 	test("a rejected or thrown pi.sendUserMessage keeps pendingCount for retry on afterTurn without crashing", async () => {

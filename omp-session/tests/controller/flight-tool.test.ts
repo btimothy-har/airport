@@ -136,7 +136,7 @@ describe("flight", () => {
 		const watchOf = async (space: string): Promise<number> => (await admin.getControllerState(space)).watch_seconds;
 		expect(live()).toEqual([]);
 
-		expect(await controller.run("flight", { op: "watch", seconds: 7 })).toEqual({ text: "watching every 7 s" });
+		expect(await controller.run("flight", { op: "watch", seconds: 7 })).toEqual({ text: "pushed notices are on" });
 		expect(live()).toEqual([]);
 		expect(await watchOf(SPACE)).toBe(7);
 		for (const seconds of [4, 3, 1, -1, -5, 0.5, 4.99, 5.5, 7.5, 100.1, 86_401, 100_000]) {
@@ -145,12 +145,12 @@ describe("flight", () => {
 		expect(live()).toEqual([]);
 		expect(await watchOf(SPACE)).toBe(7);
 
-		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "the watch is off" });
+		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "pushed notices are off" });
 		expect(live()).toEqual([]);
 		expect(await watchOf(SPACE)).toBe(0);
-		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "watching every 5 s" });
+		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "pushed notices are on" });
 		expect(live()).toEqual([]);
-		expect(await controller.run("flight", { op: "watch", seconds: 86_400 })).toEqual({ text: "watching every 86400 s" });
+		expect(await controller.run("flight", { op: "watch", seconds: 86_400 })).toEqual({ text: "pushed notices are on" });
 		expect(await watchOf(SPACE)).toBe(86_400);
 		expect(await watchOf("sp2")).toBe(33);
 		expect(controller.calls()).toEqual([]);

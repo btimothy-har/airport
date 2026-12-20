@@ -255,8 +255,6 @@ export interface Rig {
 	reporters: () => Reporter[];
 	/** The extension's `REPORT_LIMITS`, which a test may change. */
 	limits: { seconds: number; dollars: number };
-	/** The extension's `LOOK_STATUS_LIMIT`, which a test may change. */
-	lookLimit: { ms: number };
 	gitCalls: () => string[][];
 	/** What each scripted git call saw in `HC_PROBE`. */
 	gitProbes: () => string[];
@@ -504,7 +502,6 @@ export async function boot(
 			return found;
 		},
 		limits: { seconds: 0, dollars: 0 },
-		lookLimit: { ms: 0 },
 		close: () => {
 			// Run shutdown before tearing down the server so the flight closes its event stream.
 			for (const handler of handlers.get("session_shutdown") ?? []) handler({}, rig.ctx());
@@ -548,9 +545,7 @@ export async function boot(
 		const loaded: { default: (pi: ExtensionAPI) => void } = await import(path.join(dir, "omp-session", "shared", "extension.ts"));
 		loaded.default(pi as unknown as ExtensionAPI);
 		const filing: { REPORT_LIMITS: Rig["limits"] } = await import(path.join(dir, "omp-session", "shared", "report-filing.ts"));
-		const looking: { LOOK_STATUS_LIMIT: Rig["lookLimit"] } = await import(path.join(dir, "omp-session", "controller", "look.ts"));
 		rig.limits = filing.REPORT_LIMITS;
-		rig.lookLimit = looking.LOOK_STATUS_LIMIT;
 		open.push(rig);
 		return rig;
 	} catch (error) {
@@ -575,26 +570,12 @@ export function makeRepo(parent: string, name: string): Repo {
 	return { key: path.join(main, ".git"), label: name, main };
 }
 
-// The real status prints a `space` of its own: the poll must take `<space>` from AIRPORT_SPACE and not from it.
-export const status = (flights: FlightStatus[] = [], repos: string[] = [ALPHA.key], label = "alpha"): string => JSON.stringify({ space: "other", label, repos: repos.map(key => ({ key })), flights });
-/** A controller whose session has started, so its timer runs; the program prints an empty status until a test scripts another. */
+/** A controller whose session has started. */
 export async function polling(): Promise<Rig> {
 	const rig = await boot(CONTROLLER_ENV);
 	await rig.fire("session_start");
-	rig.program({ out: status() });
 	return rig;
 }
-/** The tower's line when `n` updates are unread. */
-export const unread = (n: number): string =>
-	`[tower] alpha: ${n} unread ${n === 1 ? "update" : "updates"} from your flights. Reminder: as controller you think with the user and coordinate your flights. You need not read these updates at once, and you may tell the user to wait.`;
-export const blocked = (id: string, terminal: string): FlightStatus => ({ id, terminal, session: "live", condition: "blocked" });
-/** Scripts the status the program prints, runs one round, and gives the messages it sent. */
-export const roundOver = async (rig: Rig, flights: FlightStatus[]): Promise<string[]> => {
-	rig.program({ out: status(flights) });
-	const before = rig.sent.length;
-	await rig.round();
-	return rig.sent.slice(before).map(args => String(args[0]));
-};
 
 export const REPORT = { title: "The poll sent nothing", happened: "No update came after flight a reported done on #3.", expected: "An update within 120 s.", evidence: "airport status at 10:02 showed #3 done; no [tower] message by 10:10." };
 
