@@ -2,6 +2,8 @@
  * The checks the ticket and flight tools make before an operation runs: role, fields and tower.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
 import { SPACE, LISTING, ALPHA, CONTROLLER_ENV, SERVER_FLIGHT_ENV, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
@@ -153,6 +155,15 @@ describe("ticket and flight checks", () => {
 		expect(await controller.run("ticket", { op: "list" })).toEqual(refused("this workspace has no tower yet"));
 		await controller.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
 		expect((await controller.run("ticket", { op: "list" })).text).toStartWith(LISTING);
+		// The server has no delete-tower API. Remove the row from this rig's disposable database.
+		const db = new Database(path.join(controller.server!.running.home, "airport.db"), { create: false });
+		try {
+			db.run("DELETE FROM towers WHERE id = ?", [SPACE]);
+		} finally {
+			db.close();
+		}
+		expect(await controller.run("ticket", { op: "list" })).toEqual(refused("this workspace has no tower yet"));
+		expect(await controller.run("flight", { op: "status" })).toEqual(refused("this workspace has no tower yet"));
 	});
 
 	test("an unreachable server is refused with a clear message", async () => {

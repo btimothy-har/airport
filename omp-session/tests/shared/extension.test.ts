@@ -44,7 +44,8 @@ describe("roles", () => {
 		expect(steering).toContain("One that a live session of another tower's flight holds is refused too: bring it to the user.");
 		expect(steering).toContain("with your `text` after it when you give one (custom instructions for this assignment)");
 		expect(steering).toContain("A ticket another flight of your tower holds or reported `done` is refused while the tower lists that flight: ask its pilot to let it go with `ticket release`. A claim whose session has ended goes back to the queue once the session took the message and is assigned; an assign the session did not take leaves it held; a `done` ticket of a flight whose session has ended is refused: close that flight, or start it again on the user's yes.");
-		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session, which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. If the session took the message but did not confirm it, it may have arrived; check its status before sending again. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
+		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session, which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. A session that took the message but did not confirm it may still show it (check its status before sending again); one that did not take the message answers `flight <id>'s session could not take the message: not delivered`. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
+		expect(steering).not.toContain("has not armed its mailbox");
 		expect(steering).toContain("and records `given` in the ticket's log (`sent back` for a `done` ticket) only once the session took it: an assign the session did not take records nothing, and its refusals are those of `send`");
 		expect(steering).toContain("`assign` {flight, ticket, text?}: hands a flight's live session the message that a ready ticket is its to claim");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types a message", "unsubmitted", "undefined"]) expect(steering).not.toContain(gone);
@@ -57,7 +58,7 @@ describe("roles", () => {
 		expect(own).toContain("- `status`:");
 		expect(own).toContain("- `send` {flight, text}:");
 		expect(own).toContain("With `controller`, leaves the text for the controller, which the tower tells of it at its next look and which reads it with its updates: for a decision or an answer you need, or what the controller must know, whether or not you hold a ticket.");
-		expect(own).toContain("- `send` {flight, text}: with a flight's id, hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. `sent` means that session took it. If the session does not take it within " + DELIVERY_MS / 1000 + " seconds, the message is withdrawn and never arrives: send it to the controller instead. A session that took the message but did not confirm it answers `flight <id> took the message but did not confirm it: it may have arrived; check its status before you send it again`: do not send it again at once.");
+		expect(own).toContain("- `send` {flight, text}: with a flight's id, hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. `sent` means that session took it; when it did not within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives.");
 		expect(own).toContain("Either way 1 to 2000 characters, with no control character or line separator but newline and tab, and no `<hc>` or `<system-…>` tag.");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types the text", "lines too", "undefined"]) expect(own).not.toContain(gone);
 		expect(own).not.toContain("never to your own flight or to the controller");
@@ -275,6 +276,12 @@ describe("the environment", () => {
 	test("openSessionStore fails when neither AIRPORT_SERVER_URL nor AIRPORT_SERVER_URL_FILE is set", () => {
 		expect(() => openSessionStore({})).toThrow(AirportError);
 		expect(() => openSessionStore({})).toThrow("server configuration is required: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE");
+	});
+
+	test("the main extension refuses to load for a configured role without a server address", async () => {
+		const loading = boot(CONTROLLER_ENV, { server: false });
+		await expect(loading).rejects.toThrow(AirportError);
+		await expect(loading).rejects.toThrow(/^server configuration is required: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE$/);
 	});
 });
 

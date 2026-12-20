@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { type Act, type NewStep, nextText, type Plan, type Who } from "../../../core/store/plans.ts";
+import { AirportError } from "../../../core/store/store.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { CHECKER } from "../../flight/checker.ts";
 import type { Flight } from "../../flight/index.ts";
@@ -370,7 +371,7 @@ test.each<[string, string, NewStep[], (w: World) => Promise<void>, string[]]>([
 });
 
 describe("the entry", () => {
-	const FLIGHT_ENV = ["AIRPORT_PID", "AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV];
+	const FLIGHT_ENV = ["AIRPORT_PID", "AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV];
 
 	/** Loads the entry with exactly `env` of the airport's variables set, as omp does when it loads the extension. */
 	function loadEntry(env: Record<string, string>) {
@@ -388,6 +389,13 @@ describe("the entry", () => {
 		}
 		return pi;
 	}
+
+	test("the flightplan entry refuses to load for a configured pilot without a server address", () => {
+		const home = tempDir("fp-home-");
+		const load = () => loadEntry({ AIRPORT_ROLE: "flight", AIRPORT_HOME: home, AIRPORT_SPACE: "repo", AIRPORT_FLIGHT: "sparrow", HC_TERMINAL_ID: "t1", AIRPORT_REPO: home, AIRPORT_REPO_LABEL: "repo", AIRPORT_MAIN: home });
+		expect(load).toThrow(AirportError);
+		expect(load).toThrow(/^server configuration is required: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE$/);
+	});
 
 	test.each<[string, Record<string, string>, [string[], string[], boolean]]>([
 		["a session with no flight role", { AIRPORT_ROLE: "controller" }, [[], [], false]],
