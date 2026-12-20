@@ -169,7 +169,7 @@ fn start_refuses_running_flight_and_unendable_live_terminal_and_drops_remade_cop
         ),
         ("GET", p) if p.starts_with("/api/v1/places/resolve") => (
             200,
-            serde_json::json!({"settings": {"worktree_folder": wt_root_s}}).to_string(),
+            serde_json::json!({"place": {"folder": "/r", "worktree_folder": wt_root_s, "extra_paths": [], "setup_command": null, "updated_at": 0}}).to_string(),
         ),
         other => panic!("unexpected {other:?}"),
     }

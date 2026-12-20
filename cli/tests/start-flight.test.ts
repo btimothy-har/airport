@@ -83,7 +83,7 @@ describeCli("airport start", target => {
 		// Existing worktree folder (with .git entry) -> continued start.
 		const existingCopy = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-start-copy-")));
 		tempDirs.push(existingCopy);
-		fs.writeFileSync(path.join(existingCopy, ".git"), "gitdir: /tmp/x\n");
+		fs.writeFileSync(path.join(existingCopy, ".git"), "gitdir: ../.git/worktrees/x\n");
 		await admin.agents.upsertFlight("sp1", "kestrel-10", {
 			id: "kestrel-10", title: "Fix parser", charter: "Ship it",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
