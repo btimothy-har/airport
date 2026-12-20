@@ -4,7 +4,7 @@ use crate::auth::user_home;
 use crate::herdr::{app_json, hc_json};
 use crate::run::CommandRunner;
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
-use crate::tower::give_tower::require_install_dir;
+use crate::tower::give_tower::{require_install_dir, run_open_tower};
 use crate::{AirportError, Clock, Env};
 use serde::Serialize;
 use serde_json::Value;
@@ -23,11 +23,6 @@ pub struct OpenContext<'a> {
     pub env: &'a dyn Env,
     pub install_dir: Option<&'a Path>,
     pub user_home: &'a Path,
-}
-
-/// Named seam for `airport open tower`, filled in by the `open tower` piece.
-pub fn open_tower_seam() -> Result<Option<String>, AirportError> {
-    Err(AirportError::new("open tower is not implemented yet"))
 }
 
 fn has_overlay(runner: &dyn CommandRunner, name: &str) -> Result<bool, AirportError> {
@@ -97,7 +92,16 @@ fn open_view(runner: &dyn CommandRunner, as_tab: bool) -> Result<(), AirportErro
 
 pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>, AirportError> {
     match name {
-        Some("tower") => return open_tower_seam(),
+        Some("tower") => {
+            let lines = run_open_tower(
+                ctx.env,
+                ctx.install_dir,
+                Some(ctx.user_home),
+                ctx.runner,
+                ctx.clock,
+            )?;
+            return Ok((!lines.is_empty()).then(|| lines.join("\n")));
+        }
         Some("tickets") => return open_view(ctx.runner, false).map(|()| None),
         Some("tickets-tab") => return open_view(ctx.runner, true).map(|()| None),
         _ => {}
