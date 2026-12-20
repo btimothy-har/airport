@@ -74,6 +74,13 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				sessionAirportError(error);
 			}
 		},
+		async goodbyeSession(space, key, runId) {
+			try {
+				await client.agents.goodbyeSession(space, key, { run_id: runId });
+			} catch (error) {
+				sessionAirportError(error);
+			}
+		},
 		async sessionRow(space, key) {
 			try {
 				const rows = await client.agents.listSessions(space, key);
