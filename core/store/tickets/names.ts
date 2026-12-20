@@ -6,7 +6,7 @@ export function sessionName(space: string, flight: string, terminal: string): st
 export function sessionPrefix(space: string, flight?: string): string {
 	return flight === undefined ? `${space}/` : `${space}/${flight}@`;
 }
-export const CONTROLLER_PREFIX = "controller:";
+const CONTROLLER_PREFIX = "controller:";
 /** The name a controller writes under: `controller:<space>`. */
 export function controllerName(space: string): string {
 	return `${CONTROLLER_PREFIX}${space}`;
