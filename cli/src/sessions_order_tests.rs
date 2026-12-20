@@ -89,7 +89,11 @@ fn run_sessions_without_omp_folder_keeps_gathering_order_and_filters_other_folde
     };
 
     let output = run_sessions(&cfg, &ctx, None, 20, &env, Some(&base)).unwrap();
-    handle.join().unwrap();
+    let seen = handle.join().unwrap();
+    assert!(
+        seen.iter().all(|(m, _)| m == "GET"),
+        "sessions must be read-only (GET only), saw: {seen:?}"
+    );
 
     let pos_tie_a = output.find("tie-a").expect("tie-a listed");
     let pos_tie_b = output.find("tie-b").expect("tie-b listed");

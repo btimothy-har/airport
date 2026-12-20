@@ -46,9 +46,40 @@ describeCli("airport flightplan delivery payloads", target => {
 			terminal_key: "t9",
 		});
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotMint.token_file });
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		// Earlier session of the SAME flight holds a plan; current session t9 has no omp_session_id yet.
+		const oldMint = await admin.http.mintToken({
+			role: "pilot",
+			tower_id: "sp1",
+			flight_id: "owl-1",
+			terminal_key: "t90",
+		});
+		const oldPilot = createClient({ baseUrl: f.server!.url, tokenFile: oldMint.token_file });
+		await oldPilot.agents.registerSession("sp1", { key: "sp1/owl-1@t90", terminal: "t90" });
+		await oldPilot.agents.updateSession("sp1", "sp1/owl-1@t90", { terminal: "t90", omp_session_id: "omp-old" });
+		const oldPlan = await oldPilot.plans.create({
+			omp_session_id: "omp-old",
+			base: "main",
+			objectives: ["Earlier work"],
+			tickets: [99998],
+			steps: [
+				{ id: "build", kind: "build", goal: "Old build", criteria: ["ok"] },
+				{ id: "review", kind: "review", goal: "Old review", criteria: [] },
+			],
+		});
 		await pilot.agents.registerSession("sp1", { key: "sp1/owl-1@t9", terminal: "t9" });
-		await pilot.agents.updateSession("sp1", "sp1/owl-1@t9", { terminal: "t9", omp_session_id: "omp-1" });
+		for (const argv of [
+			["flightplan", "show", "owl-1"],
+			["flightplan", "continue", "owl-1", "1", "go"],
+		]) {
+			const miss = await f.run(target, argv, { env: ctrlEnv });
+			expect(miss.code).toBe(1);
+			expect(miss.stderr).toBe("flight owl-1 has no flight plan\n");
+		}
+		expect((await oldPilot.plans.getBySession("omp-old"))?.id).toBe(oldPlan.id);
+		expect((await oldPilot.plans.getBySession("omp-old"))?.holds).toBe(0);
 
+		await pilot.agents.updateSession("sp1", "sp1/owl-1@t9", { terminal: "t9", omp_session_id: "omp-1" });
 		const filed = await pilot.plans.create({
 			omp_session_id: "omp-1",
 			base: "main",
@@ -61,7 +92,6 @@ describeCli("airport flightplan delivery payloads", target => {
 			],
 		});
 		await pilot.plans.act(filed.id, { by: "pilot", act: { op: "start", id: "build" } });
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const ack = ackPlanHold(pilot, "t9");
 		await ack.ready;
 		try {
@@ -107,6 +137,27 @@ describeCli("airport flightplan delivery payloads", target => {
 					},
 				});
 			}
+			// Blank words on continue refused with exact message; plan stays held, nothing acked.
+			const blankCont = await f.run(target, ["flightplan", "continue", "owl-1", "2", " "], { env: ctrlEnv });
+			expect(blankCont.code).toBe(1);
+			expect(blankCont.stderr).toBe(
+				"flightplan continue needs a text of 1 to 2000 characters, not all blank, with no control character or line separator but newline and tab\n",
+			);
+			expect((await pilot.plans.getBySession("omp-1"))?.state).toBe("held");
+			expect(ack.acked.length).toBe(1);
+
+			// Stale hold count (409) changes nothing and writes no PlanHold delivery row.
+			const beforeStale = await pilot.plans.getBySession("omp-1");
+			const rowsBeforeStale = (await pilot.deliveries.list("t9")).length;
+			const stale = await f.run(target, ["flightplan", "continue", "owl-1", "99", "go"], { env: ctrlEnv });
+			expect(stale.code).toBe(1);
+			expect(stale.stderr).toBe(
+				"the hold changed: this answer is for hold 99, the plan is now on hold 2; read its status and answer again\n",
+			);
+			expect(ack.acked.length).toBe(1);
+			expect((await pilot.deliveries.list("t9")).length).toBe(rowsBeforeStale);
+			expect(await pilot.plans.getBySession("omp-1")).toEqual(beforeStale);
+
 			const cont1 = await f.run(target, ["flightplan", "continue", "owl-1", "2", "cover", "empty", "input"], { env: ctrlEnv });
 			expect(cont1.stderr).toBe("");
 			expect(cont1.code).toBe(0);
@@ -136,8 +187,15 @@ describeCli("airport flightplan delivery payloads", target => {
 				payload: "The controller let the held step of your flight plan continue: split parser\nNext: end build",
 			});
 
-			// 4. Refuse drop request -> plan unchanged + exact PlanHold payload.
+			// 4. Blank words on refuse rejected; then valid refuse leaves plan unchanged + exact PlanHold payload.
 			await pilot.plans.act(filed.id, { by: "pilot", act: { op: "drop", id: "build", reason: "skip it" } });
+			const blankRef = await f.run(target, ["flightplan", "refuse", "owl-1", "4", ""], { env: ctrlEnv });
+			expect(blankRef.code).toBe(1);
+			expect(blankRef.stderr).toBe(
+				"flightplan refuse needs a text of 1 to 2000 characters, not all blank, with no control character or line separator but newline and tab\n",
+			);
+			expect((await pilot.plans.getBySession("omp-1"))?.state).toBe("held");
+			expect(ack.acked.length).toBe(3);
 			const refused = await f.run(target, ["flightplan", "refuse", "owl-1", "4", "keep", "build"], { env: ctrlEnv });
 			expect(refused.code).toBe(0);
 			expect(refused.stdout).toBe("answered\n");

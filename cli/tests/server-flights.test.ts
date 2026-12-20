@@ -26,9 +26,9 @@ describeCli("airport server-mode flight repo and place rules", target => {
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
-		const immutablePlaceKey = "/work/immutable-place";
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: immutablePlaceKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+
 		// Prepare another git repo, a plain folder, and a nested subfolder of f.repo.
 		const parent = path.dirname(f.repo);
 		const otherRepo = path.join(parent, "other-repo");
@@ -38,25 +38,31 @@ describeCli("airport server-mode flight repo and place rules", target => {
 		const nestedDir = path.join(f.repo, "packages", "sub");
 		fs.mkdirSync(nestedDir, { recursive: true });
 
-		for (const [label, dir] of [
-			["another git repo", otherRepo],
-			["plain folder", plainDir],
-			["nested subfolder of same repo", nestedDir],
+		for (const [label, dir, expectedLabel] of [
+			["another git repo", otherRepo, "other-repo"],
+			["plain folder", plainDir, "plain-dir"],
+			["nested subfolder of same repo", nestedDir, "alpha"],
 		] as const) {
 			const res = await f.run(target, ["new"], {
 				env: ctrlEnv,
 				stdin: JSON.stringify({ title: "Try it", charter: "do work", repo: dir }),
 			});
 			expect(res.code, label).toBe(1);
-			expect(res.stderr, label).toContain("tower");
+			expect(res.stderr, label).toMatch(
+				new RegExp(`^flight [a-z]+-\\d+: a tower works in its own folder \\(alpha\\) only, not ${expectedLabel}\\n$`),
+			);
 		}
 		expect(await admin.agents.listFlights("sp1")).toEqual([]);
 
-		// Immutable place_key: tower.place_key differs from tower.place_path/folder; status must read
-		// tickets for tower.place_key and ignore tickets filed under the folder's own key.
+		// Separate tower sp2 whose immutable place_key differs from its folder/place_path:
+		// status must read tickets for tower.place_key and ignore tickets under the folder's own key.
+		const sp2 = f.world.space("sp2", f.repo);
+		const sp2Term = sp2.tabs[0].terminals[0];
+		const immutablePlaceKey = "/work/immutable-place";
+		await admin.agents.createTower({ id: "sp2", place_key: immutablePlaceKey, place_path: f.repo, repo_label: "beta" });
 		const tk = await admin.tickets.create({
 			place_key: immutablePlaceKey,
-			place_label: "alpha",
+			place_label: "beta",
 			title: "tracked work",
 			body: "body",
 		});
@@ -68,7 +74,9 @@ describeCli("airport server-mode flight repo and place rules", target => {
 			body: "body",
 		});
 		await admin.tickets.postUpdate(otherTk.id, { state: "ready", text: "" });
-		const st = await f.run(target, ["status"], { env: ctrlEnv });
+		const st = await f.run(target, ["status"], {
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp2", HC_TERMINAL_ID: sp2Term },
+		});
 		expect(st.code).toBe(0);
 		expect(st.stdout).toContain(`ready: #${tk.id}`);
 		expect(st.stdout).not.toContain(`#${otherTk.id}`);
