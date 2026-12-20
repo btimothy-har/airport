@@ -107,8 +107,9 @@ fn space(id: &str, machine: Option<&str>, terms: &[&str]) -> AppSpace {
     AppSpace {
         id: id.into(),
         folder: "/repos/alpha".into(),
-        machine: machine.map(String::from),
+        machine: Some(machine.map(String::from)),
         tabs: vec![tab],
+        active: false,
     }
 }
 
