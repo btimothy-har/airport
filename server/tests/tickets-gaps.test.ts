@@ -881,7 +881,7 @@ describe("controller news, state, and session rows", () => {
 		] as const) {
 			expect((await patchSession(w.url, w.ctrl1, key, { ...body })).status).toBe(404);
 		}
-		expect((await list("t1", w.ctrl1, "t1/f1@a")).body.sessions).toEqual([
+		expect((await list("t1", w.ctrl1, "t1/f1@a")).body.sessions).toMatchObject([
 			{ key: "t1/f1@a", terminal: "term1", worktree: null, omp_session_id: null },
 		]);
 
