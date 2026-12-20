@@ -37,12 +37,14 @@ async function seedEarlierTower(
 ) {
 	const api = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 	f.world.terminals.set(flightTerm, {
-		address: flightTerm,
 		state: "live",
 		cwd: f.repo,
 		argv: ["omp"],
 		labels: { flight: flightId },
-		status: "idle",
+		status: { app: "omp", state: "idle" },
+		foreground: { name: "omp", cwd: f.repo, argv: ["omp"] },
+		parent: null,
+		name: flightId,
 	});
 	await api.agents.createTower({
 		id,
@@ -50,12 +52,12 @@ async function seedEarlierTower(
 		place_path: f.repo,
 		repo_label: "alpha",
 		controller_terminal_key: `controller:${id}`,
+	});
+	await api.agents.updateTower(id, {
 		label: "alpha",
 		folder: f.repo,
 		space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo, folder: null },
-	});
-	await api.agents.updateTower(id, {
 		controller: { terminal: `t-ctrl-${id}`, tab: `tb-${id}`, since: 1_000, launched: 1_000 },
 	});
 	await api.agents.upsertFlight(id, flightId, {
