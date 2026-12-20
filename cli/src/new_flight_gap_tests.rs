@@ -1,8 +1,8 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::run::{CommandOutput, RunOptions, SystemRunner};
+use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, RecordingHttp, spawn_http};
+use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated, spawn_http};
 use std::fs;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,21 +35,11 @@ impl CommandRunner for ReadOnlyGitRunner {
             is_read_only_git,
             "refusal test must never invoke mutating command or hc: {entry:?}"
         );
-        SystemRunner.run(prog, args, opts)
+        run_git_isolated(args, opts)
     }
 }
 fn init_git(dir: &Path, commit: bool) {
-    let runner = SystemRunner;
-    assert_eq!(git_in(&runner, dir, &["init", "-b", "main"]).code, 0);
-    if commit {
-        for args in [
-            &["config", "user.email", "t@t"][..],
-            &["config", "user.name", "t"],
-            &["commit", "--allow-empty", "-m", "init"],
-        ] {
-            assert_eq!(git_in(&runner, dir, args).code, 0);
-        }
-    }
+    init_git_repo(dir, commit);
 }
 
 fn tower_at(place_path: &Path, folder: Option<bool>) -> Tower {
@@ -107,7 +97,14 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
     fs::write(&tok, "admin").unwrap();
     init_git(&empty, false);
     init_git(&other, true);
-    assert_eq!(git_in(&SystemRunner, &bare, &["init", "--bare"]).code, 0);
+    assert_eq!(
+        run_git_isolated(
+            &["-C", bare.to_str().unwrap(), "init", "--bare"],
+            RunOptions::default()
+        )
+        .code,
+        0
+    );
 
     let env_for = |url: &str| {
         env_of(&[
@@ -508,7 +505,7 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
     impl CommandRunner for RunHc {
         fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
             if prog == "git" {
-                return SystemRunner.run(prog, args, opts);
+                return run_git_isolated(args, opts);
             }
             let out = match args[0] {
                 "run" => r#"{"address":"t50"}"#,

@@ -6,10 +6,10 @@ use crate::http::{
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::new_flight::{NewFlightInput, create};
 use crate::ops::TowerContext;
-use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
+use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::start_flight::start;
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, RecordingHttp};
+use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
 use airport_protocol::{FlightRecord, Tower, WorkingCopyKind};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ impl CommandRunner for RecRunner {
                 .collect(),
         );
         if prog == "git" {
-            return SystemRunner.run(prog, args, opts);
+            return run_git_isolated(args, opts);
         }
         (self.1)(prog, args)
     }
@@ -61,19 +61,7 @@ fn scratch_dir(tag: &str) -> PathBuf {
 }
 
 fn init_git(repo: &Path) {
-    for args in [
-        &["init", "-b", "main"][..],
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &["commit", "--allow-empty", "-m", "init"],
-    ] {
-        let mut full = vec!["-C", repo.to_str().unwrap()];
-        full.extend_from_slice(args);
-        assert_eq!(
-            SystemRunner.run("git", &full, RunOptions::default()).code,
-            0
-        );
-    }
+    init_git_repo(repo, true);
 }
 
 fn tower_at(repo: &Path) -> Tower {
@@ -319,22 +307,20 @@ fn remove_copy_refuses_main_checkout_symlinked_main_other_repo_worktree_and_fake
     init_git(&repo_a);
     init_git(&repo_b);
     assert_eq!(
-        SystemRunner
-            .run(
-                "git",
-                &[
-                    "-C",
-                    repo_b.to_str().unwrap(),
-                    "worktree",
-                    "add",
-                    "-q",
-                    "-b",
-                    "wt/b",
-                    wt_b.to_str().unwrap(),
-                ],
-                RunOptions::default()
-            )
-            .code,
+        run_git_isolated(
+            &[
+                "-C",
+                repo_b.to_str().unwrap(),
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "wt/b",
+                wt_b.to_str().unwrap(),
+            ],
+            RunOptions::default(),
+        )
+        .code,
         0
     );
     fs::write(wt_b.join("marker.txt"), "keep-b").unwrap();

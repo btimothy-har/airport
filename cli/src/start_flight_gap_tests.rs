@@ -1,9 +1,9 @@
 use super::tests::{ScriptedRunner, out, setup};
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::run::{RunOptions, SystemRunner};
+use crate::run::RunOptions;
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, RecordingHttp, spawn_http_with_body};
+use crate::test_support::{FakeClock, RecordingHttp, run_git_isolated, spawn_http_with_body};
 use airport_protocol::{FlightEffort, FlightRecord, Tower};
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -153,13 +153,11 @@ fn start_refuses_gone_copy_when_main_is_not_repo_or_has_no_commit() {
     let empty_repo = base.join("empty-repo");
     fs::create_dir_all(&empty_repo).unwrap();
     assert_eq!(
-        SystemRunner
-            .run(
-                "git",
-                &["-C", empty_repo.to_str().unwrap(), "init", "-b", "main"],
-                RunOptions::default()
-            )
-            .code,
+        run_git_isolated(
+            &["-C", empty_repo.to_str().unwrap(), "init", "-b", "main"],
+            RunOptions::default()
+        )
+        .code,
         0
     );
 

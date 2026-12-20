@@ -1,9 +1,11 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
-use crate::run::{CommandOutput, RunOptions, SystemRunner};
+use crate::run::CommandOutput;
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner, spawn_http_with_body};
+use crate::test_support::{
+    FakeClock, RecordingHttp, ScriptedRunner, init_git_repo, spawn_http_with_body,
+};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,21 +18,6 @@ fn out(code: i32, stdout: &str) -> CommandOutput {
     }
 }
 
-fn init_git(repo: &Path) {
-    for args in [
-        &["init", "-b", "main"][..],
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &["commit", "--allow-empty", "-m", "init"],
-    ] {
-        let mut full = vec!["-C", repo.to_str().unwrap()];
-        full.extend_from_slice(args);
-        assert_eq!(
-            SystemRunner.run("git", &full, RunOptions::default()).code,
-            0
-        );
-    }
-}
 
 fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let n = SystemTime::now()
@@ -58,7 +45,7 @@ fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     .unwrap();
     fs::write(base.join("tok"), "admin").unwrap();
     fs::write(base.join("a/spaces/sp1/controller.token"), "ctrl").unwrap();
-    init_git(&base.join("repo"));
+    init_git_repo(&base.join("repo"), true);
     // Make wt look like an existing git worktree so start continues in it.
     fs::write(base.join("wt/.git"), "gitdir: ../repo/.git\n").unwrap();
     (

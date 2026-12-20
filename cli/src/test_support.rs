@@ -132,9 +132,55 @@ impl crate::run::CommandRunner for ScriptedRunner {
                 .collect(),
         );
         if prog == "git" {
-            return crate::run::SystemRunner.run(prog, args, opts);
+            return run_git_isolated(args, opts);
         }
         (self.1)(prog, args)
+    }
+}
+
+/// Runs real `git` with global and system git config disabled (`GIT_CONFIG_GLOBAL=/dev/null`,
+/// `GIT_CONFIG_NOSYSTEM=1`) and `commit.gpgsign=false` so tests never sign with a user's key
+/// or prompt on user/system git configuration.
+pub(crate) fn run_git_isolated(
+    args: &[&str],
+    opts: crate::run::RunOptions<'_>,
+) -> crate::run::CommandOutput {
+    let mut env: Vec<(&str, String)> = opts.env.iter().map(|(k, v)| (*k, v.clone())).collect();
+    env.push(("GIT_CONFIG_GLOBAL", "/dev/null".into()));
+    env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
+    let mut full = Vec::with_capacity(args.len() + 2);
+    full.push("-c");
+    full.push("commit.gpgsign=false");
+    full.extend_from_slice(args);
+    let isolated = crate::run::RunOptions {
+        cwd: opts.cwd,
+        env: &env,
+        timeout: opts.timeout,
+    };
+    crate::run::CommandRunner::run(&crate::run::SystemRunner, "git", &full, isolated)
+}
+
+pub(crate) fn init_git_repo(dir: &std::path::Path, commit: bool) {
+    let d = dir.to_str().unwrap();
+    assert_eq!(
+        run_git_isolated(
+            &["-C", d, "init", "-b", "main"],
+            crate::run::RunOptions::default()
+        )
+        .code,
+        0
+    );
+    if commit {
+        for args in [
+            &["-C", d, "config", "user.email", "t@t"][..],
+            &["-C", d, "config", "user.name", "t"],
+            &["-C", d, "commit", "--allow-empty", "-m", "init"],
+        ] {
+            assert_eq!(
+                run_git_isolated(args, crate::run::RunOptions::default()).code,
+                0
+            );
+        }
     }
 }
 
