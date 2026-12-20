@@ -836,6 +836,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_tower_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/workspace/channels": {
         parameters: {
             query?: never;
@@ -1028,6 +1044,7 @@ export interface components {
             messages: components["schemas"]["MessageBoardPost"][];
             /** Format: int64 */
             post_cursor: number;
+            status?: null | components["schemas"]["TowerStatusResponse"];
             updates: components["schemas"]["TicketUpdate"][];
         };
         ControllerNewsResponse: {
@@ -1904,6 +1921,65 @@ export interface components {
         };
         TowerListResponse: {
             towers: components["schemas"]["Tower"][];
+        };
+        TowerStatusFlight: {
+            activity?: null | components["schemas"]["SessionActivity"];
+            /** Format: int64 */
+            activity_changed_at?: number | null;
+            assigned: components["schemas"]["TowerStatusTicketRef"][];
+            condition?: null | components["schemas"]["InboxCondition"];
+            copy: components["schemas"]["WorkingCopyRecord"];
+            effort?: null | components["schemas"]["FlightEffort"];
+            /** Format: int64 */
+            grace_until?: number | null;
+            /** Format: int64 */
+            hold_number?: number | null;
+            holds: components["schemas"]["TowerStatusTicketRef"][];
+            id: string;
+            /** Format: int64 */
+            launched: number;
+            omp_session_id?: string | null;
+            plan?: null | components["schemas"]["TowerStatusPlanSummary"];
+            presence?: null | components["schemas"]["SessionPresence"];
+            /** Format: int64 */
+            presence_changed_at?: number | null;
+            repo: components["schemas"]["PlaceRef"];
+            run_id?: string | null;
+            terminal: string;
+            title: string;
+            worktree?: string | null;
+        };
+        TowerStatusPlanSummary: {
+            active_step?: string | null;
+            /** Format: int64 */
+            holds: number;
+            /** Format: int64 */
+            id: number;
+            state: components["schemas"]["PlanState"];
+        };
+        TowerStatusQueue: {
+            done: components["schemas"]["TowerStatusTicketRef"][];
+            fresh: components["schemas"]["TowerStatusTicketRef"][];
+            ready: components["schemas"]["TowerStatusTicketRef"][];
+        };
+        TowerStatusResponse: {
+            controller_presence?: null | components["schemas"]["SessionPresence"];
+            flights: components["schemas"]["TowerStatusFlight"][];
+            label?: string | null;
+            place?: null | components["schemas"]["PlaceSettings"];
+            place_key: string;
+            place_path: string;
+            queue: components["schemas"]["TowerStatusQueue"];
+            server_commit: string;
+            tower_id: string;
+        };
+        TowerStatusTicketRef: {
+            assigned_to?: string | null;
+            done_by?: string | null;
+            /** Format: int64 */
+            id: number;
+            state: components["schemas"]["TicketState"];
+            title: string;
         };
         TowerView: components["schemas"]["Tower"] & {
             controller_presence?: null | components["schemas"]["SessionPresence"];
@@ -4286,7 +4362,9 @@ export interface operations {
     };
     get_controller_inbox: {
         parameters: {
-            query?: never;
+            query?: {
+                include_status?: boolean;
+            };
             header?: never;
             path: {
                 tower_id: string;
@@ -5025,6 +5103,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_tower_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TowerStatusResponse"];
                 };
             };
             403: {
