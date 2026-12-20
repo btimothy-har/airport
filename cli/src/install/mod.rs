@@ -324,8 +324,17 @@ fn laydown(
             dirs.push(dir);
         }
     };
-    push_dir(Some(tools.bun.clone()));
-    for name in ["hc", "herdr-app", "git", "omp", "gh", "yazi", "lazygit"] {
+    // Include bun's folder if present (omp installed with bun may start with `#!/usr/bin/env bun`), without requiring bun on PATH.
+    for name in [
+        "bun",
+        "hc",
+        "herdr-app",
+        "git",
+        "omp",
+        "gh",
+        "yazi",
+        "lazygit",
+    ] {
         push_dir((tools.which)(name));
     }
 

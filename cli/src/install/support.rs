@@ -550,7 +550,10 @@ mod tests {
         );
 
         let checkout = root.join("repo");
-        for rel in ["herdr-views/keeper/main.js", "program/cli/cli.ts"] {
+        for rel in [
+            "herdr-views/keeper/main.js",
+            "omp-session/shared/extension.ts",
+        ] {
             let p = checkout.join(rel);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(&p, "// fixture\n").unwrap();
