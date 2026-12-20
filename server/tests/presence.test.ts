@@ -594,4 +594,61 @@ describe("server session presence", () => {
 		expect(row!.ended_reason).toBeNull();
 		expect(row!.grace_until).toBeNull();
 	});
+
+	test("exposes derived session presence on flights and towers and omits fields when absent", async () => {
+		const home = mkHome("airport-views-");
+		const { url, humanToken } = await startServer(home);
+		await mkTower(url, humanToken, "t1");
+		const ctrl = await mint(url, humanToken, {
+			role: "controller",
+			tower_id: "t1",
+			flight_id: null,
+			terminal_key: "controller:t1",
+		});
+		const pilot = await mint(url, humanToken, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: "falcon-10",
+			terminal_key: "p1",
+		});
+
+		const putRes = await fetch(`${url}/api/v1/towers/t1/flights/falcon-10`, {
+			method: "PUT",
+			headers: jsonBearer(ctrl.raw),
+			body: JSON.stringify({
+				id: "falcon-10",
+				title: "Presence views",
+				charter: "Test views",
+				repo: { key: "/work/r-t1", label: "r", main: "/work/p-t1" },
+				effort: "med",
+				terminal: "p1",
+				launched: 1000,
+				copy: { kind: "full", path: "/work/wt-falcon", branch: "b1", base: "main" },
+			}),
+		});
+		expect(putRes.status).toBe(200);
+		const flightBefore = (await putRes.json()) as Record<string, unknown>;
+		expect("presence" in flightBefore).toBe(false);
+		const towerBefore = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
+		expect("controller_presence" in towerBefore).toBe(false);
+
+		expect((await registerSession(url, pilot.raw, "t1", { key: "t1/falcon-10@p1", terminal: "p1", run_id: "r1" })).status).toBe(201);
+		const pilotSse = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
+		expect(pilotSse.res.status).toBe(200);
+		await waitForSession(url, ctrl.raw, "t1", "t1/falcon-10@p1", (s) => s.presence === "live");
+		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/t1/flights`, { headers: bearer(ctrl.raw) })).json()) as {
+			flights: Array<{ presence?: string; run_id?: string }>;
+		};
+		expect(flightsAfter.flights[0]!.presence).toBe("live");
+		expect(flightsAfter.flights[0]!.run_id).toBe("r1");
+
+		expect((await registerSession(url, ctrl.raw, "t1", { key: "controller:t1", terminal: "controller:t1", run_id: "cr1" })).status).toBe(201);
+		const ctrlSse = await openSse(url, ctrl.raw, "?tower_id=t1&run_id=cr1");
+		expect(ctrlSse.res.status).toBe(200);
+		await waitForSession(url, humanToken, "t1", "controller:t1", (s) => s.presence === "live");
+		const towerAfter = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(humanToken) })).json()) as {
+			controller_presence?: string;
+		};
+		expect(towerAfter.controller_presence).toBe("live");
+	});
 });

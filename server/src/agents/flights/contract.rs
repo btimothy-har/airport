@@ -32,3 +32,22 @@ pub struct FlightEventData {
     pub flight_id: String,
     pub removed: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FlightView {
+    #[serde(flatten)]
+    pub flight: FlightRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence: Option<airport_protocol::SessionPresence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_changed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FlightViewListResponse {
+    pub flights: Vec<FlightView>,
+}
