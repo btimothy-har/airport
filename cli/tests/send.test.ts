@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AirportClient, createClient } from "../../client/index.ts";
-import { type CliFixture, type CliTarget, cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
+import { createClient } from "../../client/index.ts";
+import { type CliFixture, type CliTarget, cleanupCliFixtures, createCliFixture, describeCli, startAckStream } from "../../testing/cli-spec.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -41,24 +41,6 @@ async function setupTowerWithFlights(f: CliFixture) {
 	const clientA = createClient({ baseUrl: f.server!.url, tokenFile: pilotA.token_file });
 	const clientB = createClient({ baseUrl: f.server!.url, tokenFile: pilotB.token_file });
 	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
-}
-
-function startAckStream(client: AirportClient, terminalKey: string, mode: "idle_started" | "failed" = "idle_started") {
-	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
-	const stream = client.events({
-		towerId: "sp1",
-		scope: ["delivery_created"],
-		onEvent: async () => {
-			const list = await client.deliveries.list(terminalKey);
-			for (const d of list) {
-				if (d.state !== "pending") continue;
-				const claimed = await client.deliveries.claim(d.id);
-				acked.push({ kind: claimed.kind, sender: claimed.sender, payload: claimed.payload });
-				await client.deliveries.ack(d.id, mode);
-			}
-		},
-	});
-	return { acked, ready: stream.ready, stop: () => stream.close() };
 }
 
 describeCli("airport send", target => {
