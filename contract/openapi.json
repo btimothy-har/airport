@@ -3930,6 +3930,94 @@
         }
       }
     },
+    "/api/v1/towers/{tower_id}/sessions/{session_key}/activity": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "report_session_activity",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportSessionActivityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/towers/{tower_id}/sessions/{session_key}/ended": {
       "post": {
         "tags": [
@@ -7577,6 +7665,23 @@
           }
         }
       },
+      "ReportSessionActivityRequest": {
+        "type": "object",
+        "required": [
+          "activity"
+        ],
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/SessionActivity"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ResolvePlaceSettingsResponse": {
         "type": "object",
         "properties": {
@@ -7831,6 +7936,15 @@
           }
         ]
       },
+      "SessionActivity": {
+        "type": "string",
+        "enum": [
+          "working",
+          "idle",
+          "blocked",
+          "error"
+        ]
+      },
       "SessionEndedReason": {
         "type": "string",
         "enum": [
@@ -7940,6 +8054,23 @@
           "presence"
         ],
         "properties": {
+          "activity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionActivity"
+              }
+            ]
+          },
+          "activity_changed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "ended_reason": {
             "oneOf": [
               {

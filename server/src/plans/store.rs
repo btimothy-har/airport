@@ -290,6 +290,21 @@ pub fn act_on_plan(
             ],
         )
         .map_err(internal)?;
+        if record.plan.state == PlanState::Held
+            && outcome.plan.state != PlanState::Held
+            && let (Some(tid), Some(fid), Some(term)) = (
+                record.owner.tower_id.as_deref(),
+                record.owner.flight_id.as_deref(),
+                record.owner.terminal_key.as_deref(),
+            )
+        {
+            let ft = format!("{fid}@{term}");
+            tx.execute(
+                "DELETE FROM flight_conditions WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = 'held'",
+                params![tid, ft],
+            )
+            .map_err(internal)?;
+        }
 
         let event = insert_event_tx(
             &tx,

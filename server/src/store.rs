@@ -120,6 +120,11 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::agents::SESSION_ACTIVITY_AND_CONDITIONS_DDL],
         migrate: None,
     },
+    SchemaStep {
+        name: "flight_conditions_per_condition_key",
+        ddl: &[crate::agents::FLIGHT_CONDITIONS_PER_CONDITION_KEY_DDL],
+        migrate: None,
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
