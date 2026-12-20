@@ -420,4 +420,14 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&target_dir);
     }
+
+    #[test]
+    fn duplicate_key_keeps_first_position_with_last_value() {
+        let input = "{\n  \"global\": {\n    \"cmd-n\": \"old\"\n  },\n  \"terminal\": {},\n  \"global\": {\n    \"cmd-n\": \"new\"\n  }\n}\n";
+        let (dir, file) = temp_home(Some(input));
+        assert_eq!(set_up_keys(&dir).len(), 1);
+        let expected = "{\n  \"global\": {\n    \"cmd-n\": \"new\"\n  },\n  \"terminal\": {},\n  \"layout:airport\": {\n    \"cmd-shift-n\": \"airport.yazi\",\n    \"cmd-alt-n\": \"airport.lazygit\",\n    \"cmd-alt-t\": \"airport.tower\",\n    \"cmd-shift-t\": \"airport.tickets\"\n  }\n}\n";
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
