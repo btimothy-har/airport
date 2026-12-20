@@ -535,5 +535,9 @@ pub fn run_assign(
 mod tests;
 
 #[cfg(test)]
+#[path = "send_delivery_tests.rs"]
+mod send_delivery_tests;
+
+#[cfg(test)]
 #[path = "assign_safety_tests.rs"]
 mod assign_safety_tests;
