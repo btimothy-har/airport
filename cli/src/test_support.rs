@@ -94,3 +94,55 @@ pub(crate) fn spawn_http_with_body(
     });
     (url, bg)
 }
+
+/// Recording loopback HTTP server that accepts any request until `finish()` is called
+/// (with a 5 s safety deadline), returning `200 {}` so a regressed guard that ignores errors
+/// is still observed by `assert!(rec.finish().is_empty())`.
+pub(crate) struct RecordingHttp {
+    pub(crate) url: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    bg: std::thread::JoinHandle<Vec<(String, String)>>,
+}
+
+impl RecordingHttp {
+    pub(crate) fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_c = std::sync::Arc::clone(&stop);
+        let bg = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !stop_c.load(Ordering::SeqCst) && Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        s.set_nonblocking(false).unwrap();
+                        let mut r = BufReader::new(s.try_clone().unwrap());
+                        let mut first = String::new();
+                        let _ = r.read_line(&mut first);
+                        let mut it = first.split_whitespace();
+                        seen.push((
+                            it.next().unwrap_or("").to_string(),
+                            it.next().unwrap_or("").to_string(),
+                        ));
+                        let _ = s.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}",
+                        );
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+            seen
+        });
+        Self { url, stop, bg }
+    }
+
+    pub(crate) fn finish(self) -> Vec<(String, String)> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.bg.join().unwrap()
+    }
+}

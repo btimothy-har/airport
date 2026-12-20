@@ -2,9 +2,9 @@ use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, spawn_http_with_body};
+use crate::test_support::{FakeClock, RecordingHttp, spawn_http_with_body};
 
-fn ctrl_env(url: &str, tok: &str) -> impl Env {
+fn ctrl_env(url: &str, tok: &str) -> impl Env + use<> {
     env_of(&[
         (SERVER_URL_ENV, url),
         (TOKEN_FILE_ENV, tok),
@@ -380,10 +380,11 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
 
     // 1. Invalid text refused BEFORE hc ls or HTTP, even for an unknown flight.
     {
+        let rec = RecordingHttp::start();
         let runner = ScriptedRunner::new(|_, _| panic!("hc must not run before text validation"));
-        let env = ctrl_env("http://127.0.0.1:1", &tok_s);
+        let env = ctrl_env(&rec.url, &tok_s);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
-        let ctx = make_ctx("http://127.0.0.1:1", "sp1", &repo_s, vec![]);
+        let ctx = make_ctx(&rec.url, "sp1", &repo_s, vec![]);
         let clock = FakeClock::new(200_000);
         static STOP_OFF: AtomicBool = AtomicBool::new(false);
         let rt = Runtime {
@@ -395,15 +396,17 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         let err = run_assign(&cfg, &ctx, "nope", 99999, "bad\x1btext".into(), &rt).unwrap_err();
         assert!(err.message.contains("no control character"));
         assert!(runner.calls().is_empty());
+        assert!(rec.finish().is_empty());
     }
 
     // 2. Prefix flight-id collision refused before hc ls.
     {
+        let rec = RecordingHttp::start();
         let runner = ScriptedRunner::new(|_, _| panic!("hc must not run for unknown prefix id"));
-        let env = ctrl_env("http://127.0.0.1:1", &tok_s);
+        let env = ctrl_env(&rec.url, &tok_s);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let ctx = make_ctx(
-            "http://127.0.0.1:1",
+            &rec.url,
             "sp1",
             &repo_s,
             vec![flight("owl-10", "t1", 1000, &repo_s, &wt_s)],
@@ -419,15 +422,17 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         let err = run_assign(&cfg, &ctx, "owl-1", 99999, String::new(), &rt).unwrap_err();
         assert_eq!(err.message, "no flight owl-1");
         assert!(runner.calls().is_empty());
+        assert!(rec.finish().is_empty());
     }
 
     // 3. Unreadable hc ls fails and makes zero HTTP calls (releases nothing).
     {
+        let rec = RecordingHttp::start();
         let runner = ScriptedRunner::new(|_, _| out(1, "not json"));
-        let env = ctrl_env("http://127.0.0.1:1", &tok_s);
+        let env = ctrl_env(&rec.url, &tok_s);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let ctx = make_ctx(
-            "http://127.0.0.1:1",
+            &rec.url,
             "sp1",
             &repo_s,
             vec![flight("owl-1", "t1", 1000, &repo_s, &wt_s)],
@@ -442,6 +447,7 @@ fn run_assign_checks_text_id_ls_stop_worktree_shared_and_place_in_order() {
         };
         let err = run_assign(&cfg, &ctx, "owl-1", 99999, String::new(), &rt).unwrap_err();
         assert!(err.message.contains("hc ls"), "got: {}", err.message);
+        assert!(rec.finish().is_empty());
     }
 
     // 4. Stop arriving while hc ls is read returns STOPPED_SEND with zero HTTP writes.
@@ -886,10 +892,11 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
     // Case B: flight was starting on t-old while t-new is live idle.
     // Both assign and send refuse as still starting with ZERO HTTP calls.
     for op in ["assign", "send"] {
-        let env = ctrl_env("http://127.0.0.1:1", &tok_s);
+        let rec = RecordingHttp::start();
+        let env = ctrl_env(&rec.url, &tok_s);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let ctx = make_ctx(
-            "http://127.0.0.1:1",
+            &rec.url,
             "sp1",
             &repo_s,
             vec![flight("owl-1", "t-old", 150_000, &repo_s, &wt_s)],
@@ -913,6 +920,7 @@ fn concurrent_restart_mid_command_acts_on_flight_as_first_read_for_assign_and_se
             err.message, "flight owl-1 is still starting: try again shortly",
             "{op}"
         );
+        assert!(rec.finish().is_empty(), "{op}: expected zero HTTP requests");
     }
 
     // Case C: flight was live on t-old while t-new is also live.
