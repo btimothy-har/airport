@@ -3,12 +3,13 @@ use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, ScriptedRunner, spawn_http, spawn_http_with_body};
+use crate::test_support::{FakeClock, spawn_http, spawn_http_with_body};
+pub(super) use crate::test_support::ScriptedRunner;
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn out(code: i32, stdout: &str) -> CommandOutput {
+pub(super) fn out(code: i32, stdout: &str) -> CommandOutput {
     CommandOutput {
         code,
         stdout: stdout.into(),
@@ -32,7 +33,7 @@ fn init_git(repo: &Path) {
     }
 }
 
-fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+pub(super) fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
