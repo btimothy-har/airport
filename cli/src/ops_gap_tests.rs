@@ -75,7 +75,12 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     ]);
     let err = run_flight_op(&SpaceRunner, &env404, |_, _| Ok("ok".into())).unwrap_err();
     assert_eq!(err.message, "this workspace has no tower yet");
-    assert_eq!(h404.join().unwrap().len(), 1);
+    let calls404: Vec<(String, String)> = rec404
+        .finish()
+        .into_iter()
+        .map(|(m, p, _)| (m, p))
+        .collect();
+    assert_eq!(calls404, vec![("GET".into(), "/api/v1/towers/Sp2".into())]);
 
     // 2. Capitalised workspace Sp2 is preserved in both tower and flights requests.
     let tower_json = serde_json::json!({

@@ -382,7 +382,14 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
             err.message,
             expected
         );
-        assert_eq!(http.join().unwrap().len(), 1);
+        let calls = rec.finish();
+        assert_eq!(
+            calls.len(),
+            1,
+            "{label}: unexpected extra HTTP calls: {calls:?}"
+        );
+        assert_eq!(calls[0].0, "GET");
+        assert!(calls[0].1.starts_with("/api/v1/tickets?"), "{calls:?}");
     }
 
     // Picked callsign is named in subsequent repo refusal.
@@ -421,7 +428,14 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
         "expected picked callsign in refusal: {}",
         err_pick.message
     );
-    assert_eq!(h_pick.join().unwrap().len(), 2);
+    let pick_calls = rec_pick.finish();
+    assert_eq!(pick_calls.len(), 2, "{pick_calls:?}");
+    assert_eq!(pick_calls[0].0, "GET");
+    assert!(pick_calls[0].1.starts_with("/api/v1/tickets?"));
+    assert_eq!(
+        (pick_calls[1].0.as_str(), pick_calls[1].1.as_str()),
+        ("GET", "/api/v1/towers")
+    );
 
     // 409 on PUT /flights/{id}?expected_terminal=none maps to "flight a exists already" and drops fresh copy.
     struct RunHc;
