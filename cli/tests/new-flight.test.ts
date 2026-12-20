@@ -84,7 +84,7 @@ describeCli("airport new", target => {
 		expect(f.world.runs()).toEqual([]);
 	}, 30_000);
 
-	test("launches a new flight, picks a callsign, writes role and token, and rolls back on early exit or still-running", async () => {
+	test("launches a new flight, picks a callsign, honors place settings, and rolls back on early exit or still-running", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];

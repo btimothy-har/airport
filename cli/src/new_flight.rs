@@ -237,16 +237,6 @@ pub fn repo_for(
     }))
 }
 
-fn tower_label(tower: &Tower) -> String {
-    tower
-        .label
-        .as_deref()
-        .or(tower.repo_label.as_deref())
-        .or_else(|| Path::new(&tower.place_path).file_name()?.to_str())
-        .unwrap_or(&tower.place_path)
-        .to_string()
-}
-
 fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     if let Some(repo) = &tower.repo {
         return repo.clone();
@@ -411,7 +401,9 @@ pub fn create(
         Some(p) => p.to_path_buf(),
         None => user_home(env)?,
     };
-    let tlabel = tower_label(&ctx.tower);
+    let tlabel = crate::flight_state::tower_label(&ctx.tower)
+        .unwrap_or(&ctx.tower.place_path)
+        .to_string();
     let mut repo = place_of(&ctx.tower, &tlabel);
     let ask = |dir: &Path| {
         repo_for(dir, runner, &uhome)

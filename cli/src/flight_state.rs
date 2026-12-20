@@ -100,7 +100,7 @@ pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
     normalize_worktree(flight, dir) == real(Path::new(&flight.repo.main))
 }
 
-fn tower_label(tower: &Tower) -> Option<&str> {
+pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
     tower
         .label
         .as_deref()

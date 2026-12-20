@@ -20,7 +20,6 @@ pub struct CliIo<'a> {
     pub cwd: Option<&'a Path>,
     pub user_home: Option<&'a Path>,
     pub columns: Option<usize>,
-    pub stdin: Option<&'a str>,
 }
 pub fn run_cli(
     args: &[String],
@@ -175,17 +174,10 @@ fn dispatch(
             }
             match op {
                 "new" => {
-                    let read_res = match io.stdin {
-                        Some(s) => Ok(s.to_string()),
-                        None => {
-                            let mut buf = String::new();
-                            std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
-                                .map(|_| buf)
-                                .map_err(|e| AirportError::new(e.to_string()))
-                        }
-                    };
-                    read_res
-                        .and_then(|raw| new_flight::parse_new_flight(&raw))
+                    let mut buf = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                        .map_err(|e| AirportError::new(e.to_string()))
+                        .and_then(|_| new_flight::parse_new_flight(&buf))
                         .and_then(|input| {
                             ops::run_flight_op(runner, env, |cfg, ctx| {
                                 new_flight::create(

@@ -146,7 +146,6 @@ pub fn run_process() -> ExitCode {
             cwd: cwd.as_deref(),
             user_home: user_home.as_deref(),
             columns: stdout_columns(),
-            stdin: None,
         },
     );
     let mut stdout = io::stdout().lock();
