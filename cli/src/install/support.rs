@@ -30,14 +30,12 @@ pub fn io_err_copy(from: &Path, to: &Path, err: io::Error) -> AirportError {
     ))
 }
 
-/// Checks `base` and each directory component along `rel` (relative to `base`) with
-/// `symlink_metadata`, refusing if any existing component is a symlink.
+/// Checks each directory component along `rel` (relative to `base`, not `base` itself)
+/// with `symlink_metadata`, refusing if any existing component is a symlink.
 pub fn check_no_symlink_dir(base: &Path, rel: &Path) -> Result<(), AirportError> {
     let mut cur = base.to_path_buf();
-    for step in std::iter::once(None).chain(rel.components().map(Some)) {
-        if let Some(comp) = step {
-            cur.push(comp);
-        }
+    for comp in rel.components() {
+        cur.push(comp);
         match fs::symlink_metadata(&cur) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(AirportError::new(format!(
@@ -587,6 +585,27 @@ mod tests {
                 .contains(&dst_dir.join("absent.txt").display().to_string())
         );
 
+        // Rename failure (non-empty dir at destination) names the destination and leaves no staged file.
+        let blocked_dir = dst_dir.join("blocked");
+        fs::create_dir_all(&blocked_dir).unwrap();
+        let blocking_dst = blocked_dir.join("src.txt");
+        fs::create_dir_all(&blocking_dst).unwrap();
+        fs::write(blocking_dst.join("inside"), "x").unwrap();
+        let err = copy_file(&src, &blocked_dir, &mut written).unwrap_err();
+        assert!(
+            err.message.contains("rename")
+                && err.message.contains(&blocking_dst.display().to_string())
+        );
+        let entries: Vec<_> = fs::read_dir(&blocked_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["src.txt"]);
+
+        // check_no_symlink_dir allows a symlinked base, while refusing a symlinked component in rel.
+        let base_link = root.join("dst-link");
+        symlink(&dst_dir, &base_link).unwrap();
+        check_no_symlink_dir(&base_link, Path::new("fresh/nested")).unwrap();
         let out_dir = root.join("out-dir");
         fs::create_dir_all(&out_dir).unwrap();
         let link_dir = dst_dir.join("sub");

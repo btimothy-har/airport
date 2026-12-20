@@ -186,20 +186,18 @@ fn laydown(
             && file != "program/install/payload.ts"
             && (file.ends_with(".ts") || file == "program/tower/controller.sh")
     };
-    for rel in [
-        "mods/airport",
-        "mods/airport-tickets",
-        "airport/bin",
-        "airport/prompts/templates",
-    ] {
-        check_no_symlink_dir(herdr_home, Path::new(rel))?;
+    for rel in ["mods/airport", "mods/airport-tickets"] {
+        check_no_symlink_dir(&real_herdr_home, Path::new(rel))?;
+    }
+    for rel in ["bin", "prompts/templates"] {
+        check_no_symlink_dir(&real_program, Path::new(rel))?;
     }
     for folder in ["client", "core", "program"] {
-        check_tree_dirs_no_symlinks(source, &program, folder, &want_code)?;
+        check_tree_dirs_no_symlinks(source, &real_program, folder, &want_code)?;
     }
-    check_tree_dirs_no_symlinks(source, &program, "omp-session", &|_| true)?;
+    check_tree_dirs_no_symlinks(source, &real_program, "omp-session", &|_| true)?;
     for folder in ["prompts/commands", "prompts/agents", "prompts/skills"] {
-        check_tree_dirs_no_symlinks(source, &program, folder, &|_| true)?;
+        check_tree_dirs_no_symlinks(source, &real_program, folder, &|_| true)?;
     }
     fs::create_dir_all(&program).map_err(|e| io_err_at("mkdir", &program, e))?;
     mkdir_0700(state).map_err(|e| io_err_at("mkdir", state, e))?;
@@ -236,17 +234,7 @@ fn laydown(
         )?;
     }
     for folder in ["client", "core", "program"] {
-        copy_tree(
-            source,
-            &program,
-            folder,
-            &|file| {
-                file != "program/cli/binary.ts"
-                    && file != "program/install/payload.ts"
-                    && (file.ends_with(".ts") || file == "program/tower/controller.sh")
-            },
-            &mut written,
-        )?;
+        copy_tree(source, &program, folder, &want_code, &mut written)?;
     }
     copy_tree(source, &program, "omp-session", &|_| true, &mut written)?;
     for folder in ["prompts/commands", "prompts/agents", "prompts/skills"] {
