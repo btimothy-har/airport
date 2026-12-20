@@ -453,6 +453,12 @@ fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell(
         .is_err()
     );
     assert!(http_rb2.has("DELETE", "/api/v1/towers/sp1/claim?expected_token_id=tok_1"));
+    assert!(
+        !http_rb2
+            .calls()
+            .iter()
+            .any(|(m, path, _)| m == "DELETE" && path.starts_with("/api/v1/tokens/"))
+    );
     assert!(link.exists());
 
     // 2. Successful open: exact tab.new key order + --allow-home, PATCH controller record, take-up POSTs after PATCH, companion split down.
