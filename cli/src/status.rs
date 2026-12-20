@@ -3,13 +3,14 @@
 
 use crate::auth::is_flight_env;
 use crate::flight_state::{
-    SESSION_ENDED, STARTING_MS, SessionState, flight_omp, is_main, normalize_worktree,
-    others_in_worktree, session_state_of, tower_label,
+    SESSION_ENDED, STARTING_MS, SessionState, flight_omp, flight_session_key,
+    flight_session_prefix, is_main, normalize_worktree, others_in_worktree, session_state_of,
+    tower_label,
 };
 use crate::herdr::{app_json, hc_json_with_timeout, live_terminals, space_of};
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::launch::release_all_tickets;
-use crate::places::{folder_place_key, is_server_older, resolve_show_client};
+use crate::places::{OlderServer, folder_place_key, resolve_place, resolve_show_client};
 use crate::plan_format::plan_line;
 use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
@@ -22,8 +23,7 @@ use crate::version::{build_text, read_build, short_commit};
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightListResponse, FlightRecord, ListedTicket, PlaceSettings, Plan, PlanState,
-    ResolvePlaceSettingsResponse, SessionListResponse, SessionRecord, TicketListResponse,
-    TicketState, Tower, WorkingCopyKind,
+    SessionListResponse, SessionRecord, TicketListResponse, TicketState, Tower, WorkingCopyKind,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -414,21 +414,6 @@ pub fn plan_of<T: Transport, C: Clock>(
     }
 }
 
-pub fn resolve_place_for_status<T: Transport, C: Clock>(
-    client: &HttpClient<T, C>,
-    place_key: &str,
-) -> Result<Option<PlaceSettings>, AirportError> {
-    let path = format!(
-        "/api/v1/places/resolve?folder={}",
-        encode_segment(place_key)
-    );
-    match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
-        Ok(res) => Ok(res.place),
-        Err(e) if is_server_older(&e) => Ok(None),
-        Err(e) => Err(AirportError::new(e.message)),
-    }
-}
-
 pub fn is_idle_elapsed(status_ms: Option<f64>, now_ms: i64) -> bool {
     status_ms.is_some_and(|ms| (now_ms as f64) - ms >= IDLE_MS as f64)
 }
@@ -533,7 +518,7 @@ pub fn run_status(
     let mut views: Vec<FlightView> = Vec::with_capacity(listed_flights.flights.len());
 
     for flight in listed_flights.flights {
-        let name = format!("{space}/{}@{}", flight.id, flight.terminal);
+        let name = flight_session_key(&space, &flight.id, &flight.terminal);
         let sess_path = format!(
             "/api/v1/towers/{}/sessions?prefix={}",
             encode_segment(&space),
@@ -587,13 +572,7 @@ pub fn run_status(
                         raw_wt.is_some_and(|w| is_main(&flight, Path::new(w))),
                         || {
                             let Some(w) = raw_wt else { return Ok(false) };
-                            let list_client = cfg
-                                .resolve_host_token_file(env)
-                                .or_else(|| cfg.token_file.clone())
-                                .map_or_else(
-                                    || cfg.admin_client(env),
-                                    |f| Ok(HttpClient::new(cfg.base_url(), Some(f))),
-                                )?;
+                            let list_client = cfg.tower_list_client(env, None)?;
                             Ok(!others_in_worktree(
                                 runner,
                                 &list_client,
@@ -697,7 +676,7 @@ pub fn run_status(
         .unwrap_or_default();
 
     for (v, omp) in views.iter_mut().zip(omps) {
-        let prefix = format!("{space}/{}@", v.flight.id);
+        let prefix = flight_session_prefix(&space, &v.flight.id);
         v.session_file = omp
             .as_deref()
             .and_then(|id| files.get(id))
@@ -762,7 +741,7 @@ pub fn run_status(
 
     let place = if !reading {
         let client = resolve_show_client(&cfg, env, Some(&space))?;
-        resolve_place_for_status(&client, &tower.place_key)?
+        resolve_place(&client, &tower.place_key, OlderServer::Ignore)?
     } else {
         None
     };

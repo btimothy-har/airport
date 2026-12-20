@@ -1,10 +1,12 @@
 //! Flight launch helpers (role/charter rendering, terminal naming, pilot tokens, and cross-tower
 //! launch lock), matching `program/flights/launch.ts` and `program/server-store.ts`.
 
-use crate::auth::{airport_home, atomic_symlink, user_home};
+use crate::auth::{airport_home, atomic_symlink, user_home_with_override, user_shell};
 use crate::copies::mkdir_0700;
 use crate::extras::{LockGuard, try_lock_at};
-use crate::flight_state::{end_terminal, is_main, others_in_worktree};
+use crate::flight_state::{
+    end_terminal, flight_session_key, is_main, others_in_worktree, tower_session_prefix,
+};
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
@@ -307,7 +309,7 @@ pub(crate) fn release_all_tickets(
     session: &str,
     reason: &str,
 ) -> Result<Vec<i64>, AirportError> {
-    let client = if session.starts_with(&format!("{space}/"))
+    let client = if session.starts_with(&tower_session_prefix(space))
         || cfg.resolve_host_token_file(env).is_none()
     {
         cfg.controller_client(env, space)?
@@ -346,10 +348,7 @@ where
         None => None,
     };
     let home = airport_home(ctx.env)?;
-    let uhome = match ctx.user_home {
-        Some(p) => p.to_path_buf(),
-        None => user_home(ctx.env)?,
-    };
+    let uhome = user_home_with_override(ctx.env, ctx.user_home)?;
     let install = ctx.install_dir.ok_or_else(|| {
         AirportError::new(format!(
             "cannot read {FLIGHT_TEMPLATE}: airport is not installed"
@@ -398,11 +397,7 @@ where
         },
         None => spec.main.to_path_buf(),
     };
-    let shell = ctx
-        .env
-        .get("SHELL")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/zsh".into());
+    let shell = user_shell(ctx.env);
     let charter = flight_charter(flight, spec.restart);
     let ps = |p: PathBuf| p.to_string_lossy().into_owned();
     let (yml, ext) = (
@@ -449,7 +444,7 @@ where
         .as_str()
         .ok_or_else(|| AirportError::new("hc run failed: missing address"))?
         .to_string();
-    let session = format!("{}/{}@{address}", tower.id, flight.id);
+    let session = flight_session_key(&tower.id, &flight.id, &address);
     let mut exited = false;
 
     let outcome: Result<(), AirportError> = (|| {
@@ -495,11 +490,7 @@ where
                 .filter(|w| !w.is_empty())
                 && !is_main(flight, Path::new(&wt))
             {
-                let lc = if ctx.cfg.resolve_host_token_file(ctx.env).is_some() {
-                    ctx.cfg.admin_client(ctx.env)?
-                } else {
-                    ctx.cfg.caller_client(ctx.env, &tower.id)?
-                };
+                let lc = ctx.cfg.tower_list_client(ctx.env, Some(&tower.id))?;
                 let others =
                     others_in_worktree(ctx.runner, &lc, tower, flight, Path::new(&wt), None)?;
                 if !others.is_empty() {
