@@ -10,6 +10,7 @@ use crate::ops::TowerContext;
 use crate::places::{folder_place_key, map_place_error, repo_path};
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::ticket_format::flight_of_session;
+use crate::tower::controller_command::repo_for;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightListResponse, FlightRecord, PlaceRef, PlaceSettings,
@@ -19,7 +20,6 @@ use regex::Regex;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -123,16 +123,33 @@ fn server_plain_place_text(dir: &Path) -> String {
     )
 }
 
-fn git_cannot_read(cwd: &Path, res: &CommandOutput) -> AirportError {
-    let first = res
-        .stderr
-        .trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .unwrap_or_else(|| format!("it ended with {}", res.code));
-    AirportError::new(format!("git cannot read {}: {first}", cwd.display()))
+fn is_js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t'..='\r'
+            | ' '
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+fn normalize_title(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_control() { ' ' } else { c })
+        .collect();
+    cleaned
+        .split(is_js_space)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn git_in(runner: &dyn CommandRunner, dir: &Path, args: &[&str]) -> CommandOutput {
@@ -151,91 +168,6 @@ fn git_in(runner: &dyn CommandRunner, dir: &Path, args: &[&str]) -> CommandOutpu
     )
 }
 
-/// Resolves `cwd` to its Git repository (main checkout) or folder place, ignoring `~/.airport/places.yml`
-/// (server mode). Matches `repoFor(..., { ignorePlacesFile: true })` in `core/host/run.ts`.
-pub fn repo_for(
-    cwd: &Path,
-    runner: &dyn CommandRunner,
-    uhome: &Path,
-) -> Result<Option<PlaceRef>, AirportError> {
-    let Ok(meta) = fs::metadata(cwd) else {
-        return Ok(None);
-    };
-    if !meta.is_dir() {
-        return Ok(None);
-    }
-    let common = runner.run(
-        "git",
-        &["rev-parse", "--git-common-dir"],
-        RunOptions {
-            cwd: Some(cwd),
-            env: &[("LC_ALL", "C".into())],
-            timeout: None,
-        },
-    );
-    if common.code != 0 {
-        if common.stderr.contains("cannot use bare repository") {
-            return Ok(None);
-        }
-        let lower = common.stderr.to_ascii_lowercase();
-        let not_repo = lower.contains("not a git repository (or any of the parent directories")
-            || lower.contains("not a git repository (or any parent up to mount point");
-        if !not_repo {
-            return Err(git_cannot_read(cwd, &common));
-        }
-        let real_dir = real(cwd);
-        let label = if uhome.exists() && real_dir == real(uhome) {
-            "~".to_string()
-        } else {
-            real_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&real_dir.to_string_lossy())
-                .to_string()
-        };
-        let main = real_dir.to_string_lossy().into_owned();
-        return Ok(Some(PlaceRef {
-            key: format!("folder:{main}"),
-            label,
-            main,
-            folder: Some(true),
-        }));
-    }
-    let list = runner.run(
-        "git",
-        &["worktree", "list", "--porcelain"],
-        RunOptions {
-            cwd: Some(cwd),
-            env: &[],
-            timeout: None,
-        },
-    );
-    if list.code != 0 {
-        return Err(git_cannot_read(cwd, &list));
-    }
-    let first = list.stdout.split("\n\n").next().unwrap_or("");
-    if first.lines().any(|l| l == "bare") {
-        return Ok(None);
-    }
-    let Some(main) = first.lines().find_map(|l| l.strip_prefix("worktree ")) else {
-        return Ok(None);
-    };
-    let key = real(&cwd.join(common.stdout.trim()))
-        .to_string_lossy()
-        .into_owned();
-    let label = Path::new(main)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(main)
-        .to_string();
-    Ok(Some(PlaceRef {
-        key,
-        label,
-        main: main.to_string(),
-        folder: None,
-    }))
-}
 
 fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     if let Some(repo) = &tower.repo {
@@ -336,19 +268,16 @@ pub fn create(
         }
     }
 
-    let cleaned: String = input
-        .title
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let title = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = normalize_title(&input.title);
     let title_len = title.encode_utf16().count();
     if !(1..=80).contains(&title_len) {
         return Err(AirportError::new(format!(
             "{who}: title must be one line of 1-80 characters"
         )));
     }
-    if input.charter.trim().is_empty() || input.charter.encode_utf16().count() > 8000 {
+    if input.charter.trim_matches(is_js_space).is_empty()
+        || input.charter.encode_utf16().count() > 8000
+    {
         return Err(AirportError::new(format!(
             "{who}: charter must be 1-8000 characters"
         )));
@@ -486,6 +415,7 @@ pub fn create(
         user_home: uhome.clone(),
         shell,
     };
+    let writer = write_client(cfg, env, &ctx.space)?;
     let copy_repo = Repo {
         main: main_path.clone(),
         label: repo.label.clone(),
@@ -501,7 +431,6 @@ pub fn create(
     )
     .map_err(|e| could_not_make(&id, e))?;
 
-    let writer = write_client(cfg, env, &ctx.space)?;
     let prefix = format!("{}/{id}@", ctx.space);
     writer
         .request_json::<IgnoredAny>(
@@ -619,5 +548,13 @@ mod tests {
             pick_callsign(&all, &beside, 0.0).as_deref(),
             Some("kestrel-99")
         );
+    }
+
+    #[test]
+    fn normalizes_title_and_trims_charter_with_js_whitespace() {
+        assert_eq!(normalize_title("\u{FEFF}"), "");
+        assert_eq!(normalize_title("a\u{FEFF}b\u{0085}c"), "a b\u{0085}c");
+        assert!("\u{FEFF}".trim_matches(is_js_space).is_empty());
+        assert!(!"\u{0085}".trim_matches(is_js_space).is_empty());
     }
 }
