@@ -161,6 +161,7 @@ fn dispatch(
             }
             run_server_agent_process(action, env, install_dir).map(|line| vec![line])
         }
+        "install" => crate::install::run_install(args, env, runner, &crate::SystemClock, io),
         "flightplan" if matches!(args.first().map(String::as_str), Some("resume" | "stop")) => {
             if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
                 return Some(Err(err));
@@ -305,7 +306,6 @@ fn dispatch(
         "choose" => {
             tower::open::run_choose(args, env, install_dir, runner, clock, io.cwd, io.user_home)
         }
-        "install" => Err(AirportError::new(format!("{cmd} is not implemented yet"))),
         _ => return None,
     })
 }
