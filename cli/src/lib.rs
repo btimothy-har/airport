@@ -11,6 +11,7 @@ pub mod herdr;
 pub mod http;
 pub mod launch;
 pub mod messages;
+pub mod new_flight;
 pub mod ops;
 pub mod page;
 pub mod park;
