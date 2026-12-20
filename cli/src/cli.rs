@@ -285,7 +285,7 @@ mod tests {
             (
                 &["airport", "status", "--json"],
                 &[],
-                "status is not implemented yet",
+                "no tower here: run this in a terminal of a Herdr workspace",
             ),
         ];
 
