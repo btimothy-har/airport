@@ -1,5 +1,5 @@
 /**
- * The `board` tool, both roles' (server mode): topics, reading, posting, and subscribing on the tower's message board.
+ * The `board` tool, both roles': topics, reading, posting, and subscribing on the tower's message board.
  * Agent-written text (topic titles and post bodies) is shown only below the marking line, quoted.
  */
 import { AirportError } from "../../core/store/store.ts";

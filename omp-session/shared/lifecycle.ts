@@ -78,7 +78,7 @@ export function registerLifecycle(s: AirportSession): void {
 		pi.appendEntry(NAME_ENTRY, { name });
 	};
 	let footer: Timer | undefined;
-	/** Tells the person when the airport was installed again since this session loaded it and, in server mode, when the running server's build differs from the installed one; an install in the middle of its rewrite has no version file and changes nothing. */
+	/** Tells the person when the airport was installed again since this session loaded it or when the running server's build differs from the installed one; an install in the middle of its rewrite has no version file and changes nothing. */
 	const checkInstall = async (ctx: ExtensionContext): Promise<void> => {
 		const installed = readBuild(install);
 		if (!installed) return;

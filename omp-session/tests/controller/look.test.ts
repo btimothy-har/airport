@@ -4,13 +4,35 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createClient, type AirportClient } from "../../../client/index.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { NOW, SPACE, CONTROLLER_NAME, FIVE_MINUTES, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, boot, filed, claimed, status, newsNote, polling, cursorAt, answerNews, answerPagedNews, unread, blocked, roundOver, closeRigs } from "../../../testing/extension-rig.ts";
-import { newsCalls, pulled, pulledMessages, pullOver, listed, sentText, afterTurnLook } from "../../../testing/extension-poll.ts";
+import { mintTokenFile } from "../../../testing/server.ts";
+import { SPACE, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, type Rig, boot, status, polling, unread, blocked, roundOver, closeRigs } from "../../../testing/extension-rig.ts";
+import { pulled, pulledMessages, pullOver, listed, sentText, afterTurnLook } from "../../../testing/extension-poll.ts";
 
 gitSandbox();
 afterEach(closeRigs);
 afterAll(closeRigs);
+
+async function pilotClient(rig: Rig, flightId: string, terminal: string, towerId = SPACE): Promise<AirportClient> {
+	const { token } = await mintTokenFile(rig.server!.running, { role: "pilot", tower_id: towerId, flight_id: flightId, terminal_key: terminal });
+	return createClient({ baseUrl: rig.server!.running.url, token });
+}
+
+async function pilotDone(rig: Rig, flightId = "a", terminal = "t7"): Promise<number> {
+	const admin = rig.server!.admin.tickets;
+	const pilot = await pilotClient(rig, flightId, terminal);
+	const ticket = await admin.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Task", body: "Body" });
+	await admin.postUpdate(ticket.id, { state: "ready", text: "" });
+	await pilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "" });
+	await pilot.tickets.postUpdate(ticket.id, { state: "done", text: "SECRET report" });
+	return ticket.id;
+}
+
+async function pilotPost(rig: Rig, flightId: string, terminal: string, text: string): Promise<void> {
+	const pilot = await pilotClient(rig, flightId, terminal);
+	await pilot.messageBoard.createTopic(SPACE, { title: "Question", text });
+}
 
 describe("the poll", () => {
 	test("a controller's session shutdown clears its repeating look timer", async () => {
@@ -23,7 +45,8 @@ describe("the poll", () => {
 
 	test("a controller's session start starts one timer at the seconds the store holds for its workspace and none at 0, and a switch starts and stops nothing", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		controller.tickets.setWatch("sp2", 7);
+		await controller.server!.admin.agents.createTower({ id: "sp2", place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label });
+		await controller.server!.admin.agents.updateControllerState("sp2", { watch_seconds: 7 });
 		await controller.fire("session_start");
 		expect(controller.timers.map(timer => [timer.ms, timer.cleared, typeof timer.run])).toEqual([[30_000, false, "function"]]);
 		await controller.fire("session_switch");
@@ -33,14 +56,15 @@ describe("the poll", () => {
 		const watches: [number, number[]][] = [[45, [45_000]], [0, []], [5, [5_000]]];
 		for (const [seconds, intervals] of watches) {
 			const rig = await boot(CONTROLLER_ENV);
-			rig.tickets.setWatch(SPACE, seconds);
+			await rig.server!.admin.agents.updateControllerState(SPACE, { watch_seconds: seconds });
 			await rig.fire("session_start");
 			await rig.fire("session_switch");
 			expect(rig.timers.map(timer => timer.ms)).toEqual(intervals);
 			expect(rig.timers.filter(timer => timer.cleared)).toEqual([]);
 		}
 		const other = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: "sp2" });
-		other.tickets.setWatch(SPACE, 9);
+		await other.server!.admin.agents.createTower({ id: SPACE, place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label });
+		await other.server!.admin.agents.updateControllerState(SPACE, { watch_seconds: 9 });
 		await other.fire("session_start");
 		expect(other.timers.map(timer => timer.ms)).toEqual([30_000]);
 		const flight = await boot(FLIGHT_ENV);
@@ -54,11 +78,11 @@ describe("the poll", () => {
 		controller.idle = () => false;
 		await controller.round();
 		controller.idle = () => true;
-		controller.tower(null);
-		await controller.round();
-		controller.tower({});
+		const noTower = await boot(CONTROLLER_ENV, { tower: false });
+		await noTower.fire("session_start");
+		await noTower.round();
 		// A round that begins while the one before it is still waiting for the controller to take its message.
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		const accepted = Promise.withResolvers<void>();
 		const asked = Promise.withResolvers<void>();
 		controller.deliver = () => {
@@ -89,12 +113,9 @@ describe("the poll", () => {
 			await controller.round();
 		}
 		controller.program({ out: status() });
-		controller.hooks.override.news = () => {
-			throw new Error("database is locked");
-		};
-		await controller.round();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 6)]);
 		controller.deliver = () => Promise.reject(new Error("the session closed"));
+		await controller.round();
+		await controller.server!.running.stop();
 		await controller.round();
 	});
 
@@ -102,7 +123,7 @@ describe("the poll", () => {
 		const controller = await polling();
 		// Room for the fake's steps before it records its child's pid, on a loaded container too.
 		controller.lookLimit.ms = 1500;
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		// A run that was not ended would print this status, whose condition would count as a second update.
 		controller.program({ out: status([blocked("a", "t7")]), hang: true });
 		await controller.round();
@@ -123,6 +144,7 @@ describe("the poll", () => {
 				throw error;
 			}
 		};
+		// Waiting on OS process termination after SIGKILL of a hung subprocess.
 		for (let tries = 0; running() && tries < 100; tries++) await Bun.sleep(20);
 		expect(running()).toBe(false);
 		controller.program({ out: status([blocked("a", "t7")]) });
@@ -131,26 +153,28 @@ describe("the poll", () => {
 		expect(sentText(controller)).toEqual([unread(1), unread(2)]);
 	});
 
-	test("a round does nothing while the controller is busy, or the tower, looked for anew at each round, has no store, runs no command and reads no news, and runs again when they allow it", async () => {
+	test("a round does nothing while the controller is busy, or when the tower does not exist, runs no command, and runs again when idle", async () => {
 		const controller = await polling();
 		await controller.round();
 		expect(controller.calls()).toHaveLength(1);
 		controller.idle = () => false;
 		await controller.round();
-		controller.idle = () => true;
-		controller.tower(null);
-		await controller.round();
 		expect(controller.calls()).toHaveLength(1);
-		expect(newsCalls(controller)).toHaveLength(1);
-		controller.tower({});
+		controller.idle = () => true;
 		await controller.round();
 		expect(controller.calls()).toHaveLength(2);
-		expect(newsCalls(controller)).toHaveLength(2);
+
+		const noTower = await boot(CONTROLLER_ENV, { tower: false });
+		await noTower.fire("session_start");
+		noTower.program({ out: status() });
+		await noTower.round();
+		expect(noTower.calls()).toEqual([]);
 	});
 
 	test("a round that begins while the one before it has not ended does nothing, and rounds go on once it has; no round moves the cursor", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		const initial = await controller.server!.admin.agents.getControllerState(SPACE);
+		await pilotDone(controller, "a", "t7");
 		const accepted = Promise.withResolvers<void>();
 		const asked = Promise.withResolvers<void>();
 		controller.deliver = () => {
@@ -162,36 +186,29 @@ describe("the poll", () => {
 		await controller.round();
 		expect(controller.calls()).toHaveLength(1);
 		expect(controller.sent).toHaveLength(1);
-		expect(newsCalls(controller)).toHaveLength(1);
 		accepted.resolve();
 		await first;
 
 		controller.deliver = async () => {};
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5), newsNote("filed", "sp1/b@t3", 6)], 10);
+		await pilotDone(controller, "b", "t3");
 		await controller.round();
 		expect(controller.calls()).toHaveLength(2);
 		expect(sentText(controller)).toEqual([unread(1), unread(2)]);
-		expect(controller.cursor()).toEqual({ log: 0, messages: 0 });
+		const after = await controller.server!.admin.agents.getControllerState(SPACE);
+		expect({ log_cursor: after.log_cursor, post_cursor: after.post_cursor }).toEqual({ log_cursor: initial.log_cursor, post_cursor: initial.post_cursor });
 	});
 
-	test("a round runs airport status --json, reads the status from its output alone, and reads the news for the repositories the status lists and the workspace of AIRPORT_SPACE, not the one the status prints", async () => {
+	test("a round runs airport status --json and reads the status from its output alone", async () => {
 		const controller = await polling();
 		controller.program({ out: `\n${status([], [ALPHA.key, BRAVO.key])}\n`, err: "warning: noisy\n" });
 		await controller.round();
 		expect(controller.calls().map(call => [call.args, call.stdin, call.env.OMPCODE])).toEqual([[["status", "--json"], "", "unset"]]);
-		expect(newsCalls(controller)).toEqual([["news", SPACE, [ALPHA.key, BRAVO.key]]]);
 		expect(controller.sent).toEqual([]);
-		await roundOver(controller, []);
-		controller.program({ out: status([], []) });
-		await controller.round();
-		expect(newsCalls(controller).map(call => call[2])).toEqual([[ALPHA.key, BRAVO.key], [ALPHA.key], []]);
 	});
 
-	test("a round whose program fails, prints no JSON or cannot be started counts the news for the tower's own places, with no condition; one whose news fail sends nothing", async () => {
+	test("a round whose program fails, prints no JSON or cannot be started counts the news for the tower's own places, with no condition; one whose server is unreachable sends nothing", async () => {
 		const controller = await polling();
-		controller.program({ out: status([], [ALPHA.key, BRAVO.key]) });
-		await controller.round();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		const good = status([blocked("a", "t1")]);
 		for (const reply of [{ out: good, exit: 1 }, { exit: 0 }, { out: "not json" }, { out: "{" }, { err: good }]) {
 			controller.program(reply);
@@ -199,37 +216,39 @@ describe("the poll", () => {
 		}
 		// Each counts the news and no condition.
 		expect(sentText(controller)).toEqual(Array(5).fill(unread(1)));
-		expect(newsCalls(controller).map(call => call[2])).toEqual([[ALPHA.key, BRAVO.key], ...Array(5).fill([ALPHA.key])]);
 		controller.program({ out: good });
-		controller.hooks.override.news = () => {
-			throw new Error("database is locked");
-		};
-		await controller.round();
-		expect(controller.sent).toHaveLength(5);
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
 		await controller.round();
 		expect(sentText(controller)).toEqual([...Array(5).fill(unread(1)), unread(2)]);
-		expect(controller.calls()).toHaveLength(8);
+		expect(controller.calls()).toHaveLength(6);
 		fs.rmSync(path.join(controller.dir, "airport"));
 		await controller.round();
 		expect(sentText(controller).at(-1)).toBe(unread(1));
-		expect(newsCalls(controller).at(-1)).toEqual(["news", SPACE, [ALPHA.key]]);
+		const sentBeforeStop = controller.sent.length;
+		await controller.server!.running.stop();
+		await controller.round();
+		expect(controller.sent).toHaveLength(sentBeforeStop);
 	});
 
 	test("a round with nothing unread sends nothing and records nothing: the cursor stays where it is", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("claimed", "sp1/a@t7", 6)]);
+		const initial = await controller.server!.admin.agents.getControllerState(SPACE);
+		const admin = controller.server!.admin.tickets;
+		const pilot = await pilotClient(controller, "a", "t7");
+		const ticket = await admin.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Claimed only", body: "Body" });
+		await admin.postUpdate(ticket.id, { state: "ready", text: "" });
+		await pilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "" });
 		expect(await roundOver(controller, [{ id: "a", terminal: "t1", session: "live" }, { id: "b", terminal: "t2", session: "unknown", condition: "error" }])).toEqual([]);
 		expect(await roundOver(controller, [])).toEqual([]);
-		expect(controller.cursor()).toEqual({ log: 0, messages: 0 });
+		const after = await controller.server!.admin.agents.getControllerState(SPACE);
+		expect({ log_cursor: after.log_cursor, post_cursor: after.post_cursor }).toEqual({ log_cursor: initial.log_cursor, post_cursor: initial.post_cursor });
 	});
 
 	test("the tower's line is one user message with no options: how many updates are unread, under the tower's own label, not the status's, in the singular for one, and nothing of what they are", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller, "a", "t7");
 		controller.program({ out: status([], [ALPHA.key], "a label only the status uses") });
 		await controller.round();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5), newsNote("filed", "sp1/b@t3", 6)], 10);
+		await pilotDone(controller, "b", "t3");
 		await controller.round();
 		expect(controller.sent).toEqual([
 			["[tower] alpha: 1 unread update from your flights. Reminder: as controller you think with the user and coordinate your flights. You need not read these updates at once, and you may tell the user to wait.", { attribution: "agent" }],
@@ -239,7 +258,7 @@ describe("the poll", () => {
 
 	test("a look counts, then reads the controller's idleness again: busy by then, it sends nothing and queues nothing, and idle, it sends the plain agent message", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)], 41);
+		await pilotDone(controller);
 		for (const [idleAfter, sent] of [[false, []], [true, [unread(2)]]] as const) {
 			let checks = 0;
 			controller.idle = () => ++checks === 1 || idleAfter;
@@ -251,33 +270,35 @@ describe("the poll", () => {
 
 	test("a message counts in the tower's line with the updates, and the line never carries its text, a flight or a ticket", async () => {
 		const controller = await polling();
-		const store = controller.tickets;
-		store.message("sp1/a@t7", "SECRET question", Date.now());
+		await pilotPost(controller, "a", "t7", "SECRET question");
 		expect(await roundOver(controller, listed("a"))).toEqual([unread(1)]);
-		const id = claimed(store, "sp1/a@t7");
-		store.done([id], "sp1/a@t7", "SECRET report", {}, NOW);
-		store.message("sp1/a@t7", "SECRET second question", Date.now());
+		await pilotDone(controller, "a", "t7");
+		await pilotPost(controller, "a", "t7", "SECRET second question");
 		expect(await roundOver(controller, listed("a"))).toEqual([unread(3)]);
 		expect(controller.sent.map(args => String(args[0])).join("\n")).not.toContain("SECRET");
 	});
 
 	test("a controller's session start gives its workspace a log cursor at the newest log entry: an older entry is not news, and what its flights write after it is; a message sent before it is unread", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		const store = controller.tickets;
-		const [before, after] = [filed(store), filed(store)];
-		store.ready(ALPHA.key, [before, after], CONTROLLER_NAME, NOW);
-		store.claim(before, "sp1/a@t7", NOW);
-		store.done([before], "sp1/a@t7", "SECRET old report", {}, NOW);
-		store.message("sp1/a@t7", "Sent before the controller started", Date.now() - FIVE_MINUTES);
+		const admin = controller.server!.admin.tickets;
+		const pilotA = await pilotClient(controller, "a", "t7");
+		const pilotB = await pilotClient(controller, "b", "t3");
+		const before = await admin.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Before", body: "Body" });
+		const after = await admin.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "After", body: "Body" });
+		await admin.postUpdate(before.id, { state: "ready", text: "" });
+		await admin.postUpdate(after.id, { state: "ready", text: "" });
+		await pilotA.tickets.postUpdate(before.id, { state: "claimed", text: "" });
+		await pilotA.tickets.postUpdate(before.id, { state: "done", text: "SECRET old report" });
+		await pilotA.messageBoard.createTopic(SPACE, { title: "Early", text: "Sent before the controller started" });
 		await controller.fire("session_start");
-		store.claim(after, "sp1/b@t3", NOW);
-		store.done([after], "sp1/b@t3", "SECRET new report", {}, NOW);
-		expect(await pullOver(controller, listed("a", "b"))).toEqual(pulledMessages([{ from: "a", ago: "5m ago", text: "Sent before the controller started" }], `Flight b reports done on #${after}.`));
+		await pilotB.tickets.postUpdate(after.id, { state: "claimed", text: "" });
+		await pilotB.tickets.postUpdate(after.id, { state: "done", text: "SECRET new report" });
+		expect(await pullOver(controller, listed("a", "b"))).toEqual(pulledMessages([{ from: "a", ago: "just now", text: "Sent before the controller started" }], `Flight b reports done on #${after.id}.`));
 	});
 
 	test("a look while the controller is idle sends the count as the agent's own message at every look until a pull has read everything", async () => {
 		const controller = await polling();
-		answerPagedNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		expect(await roundOver(controller, listed("a"))).toEqual([unread(1)]);
 		expect(await roundOver(controller, listed("a"))).toEqual([unread(1)]);
 		expect(controller.sent.map(args => args[1])).toEqual([{ attribution: "agent" }, { attribution: "agent" }]);
@@ -287,31 +308,29 @@ describe("the poll", () => {
 
 	test("a look while the controller is busy sends nothing, queues nothing and runs no command", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		expect(await roundOver(controller, [])).toEqual([]);
 		expect(controller.sent).toEqual([]);
 		expect(controller.calls()).toHaveLength(0);
-		expect(newsCalls(controller)).toHaveLength(0);
 	});
 
 	test("a look in a busy turn, then `flight updates` in that turn, then the look a second after the turn ends: it counts, and nothing is sent, as nothing is unread", async () => {
 		const controller = await polling();
-		answerPagedNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		const id = await pilotDone(controller);
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		expect(await roundOver(controller, listed("a"))).toEqual([]);
-		expect(await pullOver(controller, listed("a"))).toBe(pulled("Flight a reports done on #5."));
+		expect(await pullOver(controller, listed("a"))).toBe(pulled(`Flight a reports done on #${id}.`));
 		await controller.fire("agent_end");
-		const [calls, news] = [controller.calls().length, newsCalls(controller).length];
+		const calls = controller.calls().length;
 		expect(await afterTurnLook(controller)).toEqual([]);
 		expect(controller.calls().length).toBe(calls + 1);
-		expect(newsCalls(controller).length).toBe(news + 1);
 		expect(controller.sent).toEqual([]);
 	});
 
 	test("a turn's end arms nothing unless a look was skipped for a turn: a look that sends, then the end of the turn it started, arms no look, so updates left unread are not told in a loop", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		expect(await roundOver(controller, [])).toEqual([unread(1)]);
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		await controller.fire("agent_end");
@@ -324,7 +343,7 @@ describe("the poll", () => {
 
 	test("a look skipped for a turn arms exactly one look 1000 ms after that turn ends, a later skipped one replaces it, and the look sends the count when the controller is then idle and nothing when it is busy", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		expect(await roundOver(controller, [])).toEqual([]);
 		await controller.fire("agent_end");
@@ -348,7 +367,7 @@ describe("the poll", () => {
 
 	test("the end of a turn that the run goes on from arms nothing, unless only a background job resumes it", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		expect(await roundOver(controller, [])).toEqual([]);
 		await controller.fire("agent_end", { willContinue: true });
@@ -361,25 +380,21 @@ describe("the poll", () => {
 
 	test("a look that is idle at its start, with a turn ended before its send, sends nothing, as its count is older than that turn, and the end of the next turn arms the look that makes it up", async () => {
 		const controller = await polling();
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
+		await pilotDone(controller);
 		// The controller goes busy and idle again while the look counts: the turn's end is seen by the extension, and `isIdle()` says idle at both checks.
-		controller.hooks.override.news = () => {
-			for (const handler of controller.handlers.get("agent_end") ?? []) void handler({}, controller.ctx());
-			return { entries: [newsNote("done", "sp1/a@t7", 5)], messages: [], cursor: cursorAt(9) };
-		};
-		expect(await roundOver(controller, [])).toEqual([]);
+		const pending = roundOver(controller, []);
+		await controller.fire("agent_end");
+		expect(await pending).toEqual([]);
 		expect(controller.sent).toEqual([]);
 		expect(controller.delayed).toEqual([]);
 		await controller.fire("agent_end");
 		expect(controller.delayed.map(timer => [timer.ms, timer.cleared])).toEqual([[1000, false]]);
-		delete controller.hooks.override.news;
-		answerNews(controller, [newsNote("done", "sp1/a@t7", 5)]);
 		expect(await afterTurnLook(controller)).toEqual([unread(1)]);
 	});
 
 	test("a turn's end arms no look when the watch is off, for a subagent, and the session's end clears the one armed; `flight watch` clears it too and forgets the skipped look", async () => {
 		const off = await boot(CONTROLLER_ENV);
-		off.tickets.setWatch(SPACE, 0);
+		await off.server!.admin.agents.updateControllerState(SPACE, { watch_seconds: 0 });
 		await off.fire("session_start");
 		await off.fire("agent_end");
 		expect(off.delayed).toEqual([]);
@@ -405,16 +420,13 @@ describe("the poll", () => {
 	});
 
 	test("a controller's session start survives a store it cannot read: the looks run every 30 s, and the first that can read the store counts the news", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		controller.tickets.setWatch(SPACE, 7);
+		const controller = await boot(CONTROLLER_ENV, { tower: false });
 		controller.program({ out: status() });
-		let asked = 0;
-		controller.hooks.override.news = () => {
-			if (asked++ === 0) throw new Error("database is locked");
-			return { entries: [newsNote("done", "sp1/a@t7", 5)], messages: [], cursor: cursorAt(9) };
-		};
 		await controller.fire("session_start");
 		expect(controller.timers.map(timer => timer.ms)).toEqual([30_000]);
+		await controller.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+		await controller.server!.admin.agents.updateTower(SPACE, { label: "alpha", folder: ALPHA.main, space_folder: ALPHA.main, repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main } });
+		await pilotPost(controller, "a", "t7", "ready now");
 		await controller.round();
 		expect(sentText(controller)).toEqual([unread(1)]);
 	});

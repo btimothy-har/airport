@@ -6,25 +6,26 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, CONTROLLER_NAME, SESSION_NAME, ALPHA, CONTROLLER_ENV, FLIGHT_ENV, CRITICAL, type Rig, boot, refused, unchanged, claimed, turnOff, closeRigs } from "../../../testing/extension-rig.ts";
+import { SPACE, CONTROLLER_NAME, SESSION_NAME, ALPHA, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, CRITICAL, type Rig, boot, refused, unchanged, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
 afterAll(closeRigs);
 
+const sessionRowOf = async (rig: Rig, space = SPACE, key = SESSION_NAME) =>
+	(await rig.server!.admin.agents.listSessions(space, key)).find(row => row.key === key);
+
 describe("the flight's session", () => {
 	test("a flight registers itself by its name and terminal when its session starts, and records where it is and its omp session id then", async () => {
 		const cases = [
-			[{}, "sp1/a@t7", "t7"],
-			[{ AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t9" }, "sp1/b-2@t9", "t9"],
-			[{ AIRPORT_SPACE: "sp2" }, "sp2/a@t7", "t7"],
+			[{}, SPACE, "sp1/a@t7", "t7"],
+			[{ AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t9" }, SPACE, "sp1/b-2@t9", "t9"],
+			[{ AIRPORT_SPACE: "sp2" }, "sp2", "sp2/a@t7", "t7"],
 		] as const;
-		for (const [env, key, terminal] of cases) {
+		for (const [env, space, key, terminal] of cases) {
 			const flight = await boot({ ...FLIGHT_ENV, ...env });
 			await flight.fire("session_start");
-			expect(flight.hooks.calls.filter(call => call[0] === "register")).toEqual([["register", { key, terminal }]]);
-			expect(flight.tickets.sessionRow(key)).toEqual({ key, terminal, worktree: flight.dir, omp: "omp-1" });
-			expect(flight.hooks.calls.filter(call => call[0] === "place")).toEqual([["place", key, terminal, flight.dir]]);
+			expect(await sessionRowOf(flight, space, key)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
 		}
 	});
 
@@ -38,57 +39,47 @@ describe("the flight's session", () => {
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
 		await flight.fire("session_start");
-		// What the start recorded is the test above's.
-		flight.hooks.calls.length = 0;
-		flight.tickets.register({ key: "sp1/a@t9", terminal: "t9" });
-		flight.tickets.register({ key: "sp1/b@t7", terminal: "t7" });
-		const placed = (): unknown => flight.tickets.sessionRow(SESSION_NAME)?.worktree;
-		const places = (): unknown[][] => flight.hooks.calls.filter(call => call[0] === "place");
+		await flight.server!.admin.agents.registerSession(SPACE, { key: "sp1/a@t9", terminal: "t9" });
+		await flight.server!.admin.agents.registerSession(SPACE, { key: "sp1/b@t7", terminal: "t7" });
+		const placed = async (): Promise<unknown> => (await sessionRowOf(flight))?.worktree;
 		const turn = (cwd: string) => flight.fire("before_agent_start", { systemPrompt: ["omp's prompt", `tail ${CRITICAL}`] }, flight.ctx({ cwd }));
 
 		expect(await turn(link)).toBeUndefined();
-		expect(placed()).toBe(first);
-		expect(places()).toEqual([["place", SESSION_NAME, "t7", first]]);
+		expect(await placed()).toBe(first);
 		// Another process moves the row: the session compares with what it recorded, not with the row.
-		flight.tickets.place(SESSION_NAME, "t7", "/moved");
+		await flight.server!.admin.agents.updateSession(SPACE, SESSION_NAME, { terminal: "t7", worktree: "/moved" });
 		await turn(first);
 		await turn(link);
-		expect(placed()).toBe("/moved");
+		expect(await placed()).toBe("/moved");
 		await turn(second);
-		expect(placed()).toBe(second);
+		expect(await placed()).toBe(second);
 		await turn(first);
-		expect(placed()).toBe(first);
-		expect(places()).toHaveLength(3);
+		expect(await placed()).toBe(first);
 		// A folder that does not exist is recorded as it is given.
 		await turn("/nonexistent//flight/../flight/worktree/");
-		expect(placed()).toBe("/nonexistent//flight/../flight/worktree/");
+		expect(await placed()).toBe("/nonexistent//flight/../flight/worktree/");
 		expect(await turn("/nonexistent//flight/../flight/worktree/")).toBeUndefined();
-		expect(places()).toHaveLength(4);
 		// The row of this flight in another terminal, and of another flight in this one, are not touched.
-		expect(flight.tickets.sessionRow("sp1/a@t9")?.worktree).toBeNull();
-		expect(flight.tickets.sessionRow("sp1/b@t7")?.worktree).toBeNull();
+		expect((await sessionRowOf(flight, SPACE, "sp1/a@t9"))?.worktree).toBeNull();
+		expect((await sessionRowOf(flight, SPACE, "sp1/b@t7"))?.worktree).toBeNull();
 	});
 
 	test("a worktree whose recording failed is recorded again at the next turn", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		flight.hooks.override.place = () => {
-			throw new Error("database is locked");
-		};
-		// The sheet does not say whether the failure reaches omp.
-		await flight.fire("session_start").catch(() => undefined);
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBeNull();
-		delete flight.hooks.override.place;
+		const flight = await boot(FLIGHT_ENV, { tower: false });
+		await flight.fire("session_start");
+		await flight.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+		expect(await sessionRowOf(flight)).toBeUndefined();
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(flight.dir);
+		expect((await sessionRowOf(flight))?.worktree).toBe(flight.dir);
 	});
 
 	test("a flight in its main checkout records that folder as its worktree like any other, which is how the controller learns that omp made none, but only at a turn: its start may come before omp's move", async () => {
 		const main = fs.realpathSync(os.tmpdir());
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
-		expect(flight.tickets.sessionRow(SESSION_NAME)).toEqual({ key: SESSION_NAME, terminal: "t7", worktree: null });
+		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: null, omp_session_id: null });
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: main }));
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(main);
+		expect((await sessionRowOf(flight))?.worktree).toBe(main);
 	});
 
 	test("a flight is not registered again, nor its worktree forgotten, when its session is switched", async () => {
@@ -96,23 +87,22 @@ describe("the flight's session", () => {
 		await flight.fire("session_start");
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		await flight.fire("session_switch");
-		expect(flight.hooks.calls.filter(call => call[0] === "register")).toHaveLength(1);
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(flight.dir);
+		expect((await sessionRowOf(flight))?.worktree).toBe(flight.dir);
 	});
 
 	test("a flight's turn records the omp session id it runs in, and records it again only when the id has changed", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		await flight.fire("session_start");
 		const turn = () => flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-		const identifies = (): unknown[][] => flight.hooks.calls.filter(call => call[0] === "identify");
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.omp).toBe("omp-1");
+		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-1");
+		// Another process updates the row: the session compares with what it recorded, not with the row.
+		await flight.server!.admin.agents.updateSession(SPACE, SESSION_NAME, { terminal: "t7", omp_session_id: "other" });
 		await turn();
 		await turn();
-		expect(identifies()).toEqual([["identify", SESSION_NAME, "t7", "omp-1"]]);
+		expect((await sessionRowOf(flight))?.omp_session_id).toBe("other");
 		flight.sessionId = "omp-2";
 		await turn();
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.omp).toBe("omp-2");
-		expect(identifies()).toHaveLength(2);
+		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-2");
 	});
 
 	test("a flight's switch to a new omp session records its id at once, without a turn", async () => {
@@ -120,20 +110,19 @@ describe("the flight's session", () => {
 		await flight.fire("session_start");
 		flight.sessionId = "omp-2";
 		await flight.fire("session_switch");
-		expect(flight.tickets.sessionRow(SESSION_NAME)?.omp).toBe("omp-2");
+		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-2");
 	});
 
 	test("a controller's turn records no omp session id", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await controller.fire("before_agent_start", { systemPrompt: [] }, controller.ctx({ cwd: controller.dir }));
-		expect(controller.hooks.calls.filter(call => call[0] === "identify")).toEqual([]);
-		expect(controller.tickets.sessionRow(CONTROLLER_NAME)).toBeUndefined();
+		expect(await sessionRowOf(controller, SPACE, CONTROLLER_NAME)).toBeUndefined();
 	});
 
-	test("a flight's turn changes no part of omp's prompt, with or without no-reports", async () => {
+	test("a flight's turn changes no part of omp's prompt, with reports enabled or disabled", async () => {
 		const turn = (rig: Rig) => rig.fire("before_agent_start", { systemPrompt: ["omp's prompt", `tail ${CRITICAL}`] }, rig.ctx({ cwd: rig.dir }));
 		for (const off of [false, true]) {
-			const rig = await boot(FLIGHT_ENV, { before: off ? home => turnOff(home) : undefined });
+			const rig = await boot(FLIGHT_ENV, { server: { reportsEnabled: !off } });
 			await rig.fire("session_start");
 			expect(await turn(rig)).toBeUndefined();
 		}
@@ -193,16 +182,16 @@ describe("the flight's session", () => {
 		for (const [cwd, expectedRoot] of [[extSub, extWt], [nestedSub, nestedWt]] as const) {
 			const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 			await flight.fire("session_start", {}, flight.ctx({ cwd }));
-			expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(fs.realpathSync(expectedRoot));
+			expect((await sessionRowOf(flight))?.worktree).toBe(fs.realpathSync(expectedRoot));
 			expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd }))).toBeUndefined();
 		}
 
 		const inMainSub = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 		await inMainSub.fire("session_start", {}, inMainSub.ctx({ cwd: mainSub }));
-		expect(inMainSub.tickets.sessionRow(SESSION_NAME)?.worktree).toBeNull();
+		expect((await sessionRowOf(inMainSub))?.worktree).toBeNull();
 		expect(await inMainSub.fire("tool_call", { toolName: "bash", input: {} }, inMainSub.ctx({ cwd: mainSub }))).toEqual({ block: true, reason });
 		await inMainSub.fire("before_agent_start", { systemPrompt: [] }, inMainSub.ctx({ cwd: mainSub }));
-		expect(inMainSub.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(fs.realpathSync(main));
+		expect((await sessionRowOf(inMainSub))?.worktree).toBe(fs.realpathSync(main));
 	});
 
 	test("a custom-command copy (place:) or folder flight (folder:) does not walk up to an ancestor .git entry", async () => {
@@ -213,7 +202,7 @@ describe("the flight's session", () => {
 		for (const repo of [`place:${sub}`, `folder:${sub}`]) {
 			const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: repo, AIRPORT_MAIN: ancestor });
 			await flight.fire("session_start", {}, flight.ctx({ cwd: sub }));
-			expect(flight.tickets.sessionRow(SESSION_NAME)?.worktree).toBe(fs.realpathSync(sub));
+			expect((await sessionRowOf(flight))?.worktree).toBe(fs.realpathSync(sub));
 			expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd: sub }))).toBeUndefined();
 		}
 	});
@@ -230,16 +219,24 @@ describe("the flight's session", () => {
 		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_MAIN: os.tmpdir() });
 		expect(await controller.fire("tool_call", { toolName: "bash" }, controller.ctx({ cwd: os.tmpdir() }))).toBeUndefined();
 
-		const flight = await boot(FLIGHT_ENV);
-		const id = claimed(flight.tickets);
+		const flight = await boot(SERVER_FLIGHT_ENV);
+		const created = await flight.server!.admin.tickets.create({
+			place_key: ALPHA.main,
+			place_label: ALPHA.label,
+			title: "T",
+			body: "Body",
+		});
+		await flight.server!.admin.tickets.postUpdate(created.id, { state: "ready", text: "" });
+		expect(await flight.run("ticket", { op: "claim", ticket: created.id })).toMatchObject({ isError: undefined });
 		await flight.fire("session_start");
 		await flight.fire("before_agent_start", { systemPrompt: [] });
 		await flight.fire("session_switch");
 		await flight.fire("session_shutdown");
 		await flight.fire("session_start", {}, flight.ctx({ agent: { kind: "sub" } }));
 		expect(flight.handlers.get("session_shutdown")).toHaveLength(1);
-		expect(flight.tickets.get(id)).toMatchObject({ state: "claimed", holder: SESSION_NAME });
-		expect(flight.tickets.get(id).log.map(entry => entry.kind)).toEqual(["filed", "promoted", "claimed"]);
+		const detail = await flight.server!.admin.tickets.get(created.id);
+		expect(detail.ticket).toMatchObject({ state: "claimed", holder: SESSION_NAME });
+		expect(detail.updates.map(update => update.state)).toEqual(["new", "ready", "claimed"]);
 	});
 });
 

@@ -6,7 +6,7 @@ import * as os from "node:os";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
 import { spawnRun } from "../../core/host/run.ts";
-import { type Tower, AirportError, reposOf } from "../../core/store/store.ts";
+import { type Tower, AirportError } from "../../core/store/store.ts";
 import { sessionName } from "../../core/store/tickets/names.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import type { Known } from "../reporter/publish.ts";
@@ -33,42 +33,28 @@ The issue is public. Describe the airport's behaviour in its own terms: which co
 - \`evidence\`: what shows it: the airport's own commands and lines, with every name replaced as above.`;
 
 export function registerReportTool(s: AirportSession): void {
-	const { pi, role, controller, home, space, self, value, store, reportable, install, started } = s;
+	const { pi, role, controller, home, space, self, value, store, install, started } = s;
 	// One reporter at a time: two that list the open reports together would each miss what the other files.
 	let reporting: Promise<unknown> = Promise.resolve();
 	/** What the scrub replaces: the paths and names this session knows of, each kind by its placeholder. */
 	const knownOf = async (tower: Tower | undefined, cwd: string, sessionId: string): Promise<{ paths: Known; names: Known }> => {
 		const real = (dir: string): string[] => [dir, ...(fs.existsSync(dir) ? [fs.realpathSync(dir)] : [])];
-		const repos = [...(tower?.repo ? [tower.repo] : []), ...(tower?.flights.map(flight => flight.repo) ?? [])];
+		const flights = tower?.flights ?? [];
+		const repos = [...(tower?.repo ? [tower.repo] : []), ...flights.map(flight => flight.repo)];
 		// The session's own folder too: its checkout's remotes, and, in a folder in no repository, git's global identity.
 		const mains = new Set([cwd, ...repos.filter(repo => !repo.folder).map(repo => repo.main)]);
 		if (!controller) mains.add(value("AIRPORT_MAIN"));
 		const labels = [...repos.map(repo => repo.label), ...(controller ? [] : [value("AIRPORT_REPO_LABEL")])];
-		const titles = tower?.flights.map(flight => flight.title) ?? [];
+		const titles = flights.map(flight => flight.title);
 		const sessions = [sessionId];
-		try {
-			// Without a readable tower a controller still knows the places it filed into. In local mode a flight knows every place
-			// of its tower; in server mode the server limits pilot ticket listings to the pilot's own place.
-			const own = { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
-			const filed = controller ? await store.placesFiledBy(space, self) : [];
-			const places = controller
-				? tower?.placeKey
-					? [{ key: tower.placeKey, label: tower.label }, ...filed.filter(found => found.key !== tower.placeKey)]
-					: tower
-						? reposOf(tower, filed)
-						: filed
-				: [own, ...(tower ? reposOf(tower) : [])];
-			labels.push(...places.map(place => place.label));
-			const ticketPlaces = !controller && store.mode === "server" ? [own.key] : places.map(place => place.key);
-			titles.push(...(await store.listTickets(space, ticketPlaces)).map(found => found.title));
-			for (const flight of tower?.flights ?? []) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
-		} catch (error) {
-			// In server mode fail closed rather than posting a public issue without ticket-title scrubbing.
-			if (store.mode === "server") throw error;
-			// A report may be about the ticket file itself (a newer version, not a database, a missing folder); the scrub then goes
-			// without its titles and session ids. A fault of the code itself is not that.
-			if (error instanceof TypeError || error instanceof ReferenceError) throw error;
-		}
+		// These reads must succeed before filing a public issue: the scrub needs ticket titles and session ids.
+		const own = tower?.placeKey ? [{ key: tower.placeKey, label: tower.label }] : [];
+		const places = controller ? [...own, ...(await store.placesFiledBy(space, self)).filter(found => found.key !== tower?.placeKey)] : own;
+		labels.push(...places.map(place => place.label));
+		// A pilot's token can list tickets only in its own place.
+		const ticketPlaces = controller ? places.map(place => place.key) : [value("AIRPORT_REPO")];
+		titles.push(...(await store.listTickets(space, ticketPlaces)).map(found => found.title));
+		for (const flight of flights) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
 		const users = [os.userInfo().username, value("USER")];
 		const hostname = os.hostname();
 		const hosts = [hostname, hostname.split(".")[0]];
@@ -111,7 +97,7 @@ export function registerReportTool(s: AirportSession): void {
 				["<tower>", [tower?.label ?? ""]],
 				["<repository>", [...labels, ...dashed, ...remoteNames]],
 				["<organisation>", organisations],
-				["<flight>", [...(tower?.flights.map(flight => flight.id) ?? []), value("AIRPORT_FLIGHT")]],
+				["<flight>", [...flights.map(flight => flight.id), value("AIRPORT_FLIGHT")]],
 				["<title>", titles],
 			],
 		};
@@ -124,13 +110,7 @@ export function registerReportTool(s: AirportSession): void {
 		if (await store.reportsOff(space)) throw new AirportError(`reporting is turned off here. ${INSTEAD[role]}`);
 		if (s.reports >= REPORTS_PER_SESSION) throw new AirportError(`this session has made its ${REPORTS_PER_SESSION} reports: ${controller ? "tell the user about any further problem" : `put any further problem ${FLIGHT_INSTEAD}`} instead`);
 		s.reports++;
-		let tower: Tower | undefined;
-		try {
-			tower = await store.loadTower(space);
-		} catch (error) {
-			// In server mode fail closed rather than posting a public issue without tower/flight-title scrubbing.
-			if (!(error instanceof AirportError) || store.mode === "server") throw error;
-		}
+		const tower = await store.loadTower(space);
 		const version = await spawnRun(["omp", "--version"]);
 		const place = controller ? (tower ? (tower.repo ? "a repository" : "a folder") : "unknown") : "a repository";
 		const installed = readBuild(install);
@@ -148,28 +128,26 @@ export function registerReportTool(s: AirportSession): void {
 		return run;
 	};
 
-	if (reportable) {
-		pi.registerTool({
-			name: "report",
-			label: "Report",
-			description: reportTool(role),
-			loadMode: "essential",
-			defaultInactive: true,
-			parameters: pi.zod.object({
-				title: pi.zod.string(),
-				happened: pi.zod.string(),
-				expected: pi.zod.string(),
-				evidence: pi.zod.string(),
-			}),
-			execute: async (_toolCallId, params, signal, _onUpdate, ctx) => {
-				if (ctx.agent.kind !== "main") return reply("Only a tower's controller and its flights file reports.", true);
-				try {
-					return await report(params as RawReport, signal, ctx);
-				} catch (error) {
-					if (error instanceof AirportError || error instanceof TicketError) return reply(error.message, true);
-					throw error;
-				}
-			},
-		});
-	}
+	pi.registerTool({
+		name: "report",
+		label: "Report",
+		description: reportTool(role),
+		loadMode: "essential",
+		defaultInactive: true,
+		parameters: pi.zod.object({
+			title: pi.zod.string(),
+			happened: pi.zod.string(),
+			expected: pi.zod.string(),
+			evidence: pi.zod.string(),
+		}),
+		execute: async (_toolCallId, params, signal, _onUpdate, ctx) => {
+			if (ctx.agent.kind !== "main") return reply("Only a tower's controller and its flights file reports.", true);
+			try {
+				return await report(params as RawReport, signal, ctx);
+			} catch (error) {
+				if (error instanceof AirportError || error instanceof TicketError) return reply(error.message, true);
+				throw error;
+			}
+		},
+	});
 }
