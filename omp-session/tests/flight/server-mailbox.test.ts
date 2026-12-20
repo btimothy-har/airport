@@ -566,7 +566,7 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 			}
 			return realFetch(input, init);
 		}) as typeof fetch;
-		const drainAndRest = async (trigger: () => Promise<unknown>) => {
+		const drainAndRest = async (trigger: () => unknown) => {
 			const before = completedClaims;
 			await trigger();
 			await until("drain settled", () => completedClaims > before && inFlightClaims === 0);
