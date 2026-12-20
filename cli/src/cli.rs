@@ -262,6 +262,9 @@ fn dispatch(
         "park" => park::run_park(runner, env).map(|s| vec![s]),
         "place" => places::run_place(args, env, io.cwd, io.user_home),
         "tower" => tower::run_tower(args, env, io.cwd),
+        "open" if args.first().map(String::as_str) == Some("tower") => {
+            tower::run_open_tower(env, install_dir, io.user_home, runner, clock)
+        }
         "open" | "choose" | "install" => {
             Err(AirportError::new(format!("{cmd} is not implemented yet")))
         }
