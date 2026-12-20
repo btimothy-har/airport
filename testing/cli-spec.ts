@@ -2,7 +2,7 @@ import { describe, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AirportClient } from "../client/index.ts";
+import { type AirportClient, createClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../core/host/server-env.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
 import { World } from "./world.ts";
@@ -135,6 +135,7 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 		bridge.stop(true);
 		fs.rmSync(root, { recursive: true, force: true });
 	});
+	const ctrlTokens = new Map<string, string>();
 
 	return {
 		world,
@@ -167,6 +168,33 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 				env[ADMIN_TOKEN_FILE_ENV] = server.humanTokenFile;
 			}
 			if (opts.env) Object.assign(env, opts.env);
+			const isSession = ["AIRPORT_ROLE", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "OMPCODE"].some(
+				k => typeof env[k] === "string" && env[k].trim().length > 0,
+			);
+			if (server && isSession && !(opts.env && "AIRPORT_TOKEN_FILE" in opts.env)) {
+				const space = env.AIRPORT_SPACE?.trim();
+				if (env.AIRPORT_ROLE === "controller" && space) {
+					let tok = ctrlTokens.get(space);
+					if (!tok) {
+						try {
+							const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
+							const minted = await admin.http.mintToken({
+								role: "controller",
+								tower_id: space,
+								flight_id: null,
+								terminal_key: env.HC_TERMINAL_ID ?? `controller:${space}`,
+							});
+							tok = minted.token_file;
+							ctrlTokens.set(space, tok);
+						} catch {
+							tok = server.humanTokenFile;
+						}
+					}
+					env.AIRPORT_TOKEN_FILE = tok;
+				} else {
+					env.AIRPORT_TOKEN_FILE = server.humanTokenFile;
+				}
+			}
 			const beforeUnexpected = unexpected.length;
 			const child = Bun.spawn([...target.cmd, ...argv], {
 				cwd: repo,

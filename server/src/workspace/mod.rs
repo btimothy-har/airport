@@ -16,7 +16,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("airport-ws-clock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
+        let store =
+            Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
         let (tx, _) = broadcast::channel(16);
         store
             .create_tower(

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 
 interface SessionView {
 	key: string;
@@ -46,7 +47,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -188,6 +189,22 @@ async function waitFor<T>(fn: () => Promise<T | false | undefined>, timeoutMs = 
 	throw new Error("timed out waiting for condition");
 }
 
+async function waitForPresence(
+	baseUrl: string,
+	token: string,
+	towerId: string,
+	key: string,
+	expected: SessionView["presence"],
+) {
+	await waitFor(async () => {
+		const res = await req<{ sessions: SessionView[] }>(
+			`${baseUrl}/api/v1/towers/${encodeURIComponent(towerId)}/sessions`,
+			token,
+		);
+		return res.status === 200 && res.body.sessions.find((s) => s.key === key)?.presence === expected;
+	});
+}
+
 describe("session activity report and server clock", () => {
 	test("activity report enforces auth, idempotency, stale run_id 200 no-op, ended 409, and null default", async () => {
 		const home = mkHome();
@@ -205,7 +222,7 @@ describe("session activity report and server clock", () => {
 		expect(reg.body.activity_changed_at).toBeNull();
 
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Pilot reports idle -> 200 with timestamp.
 		const rIdle1 = await req<SessionView>(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
@@ -287,7 +304,8 @@ describe("session activity report and server clock", () => {
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
 		await connectSse(url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
 		const ctrlSse = await connectSse(url, ctrl, "?tower_id=t1&scope=inbox_unread_updated");
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
+		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "live");
 
 		// Create a ready ticket and assign it to f1 (unclaimed assignment qualifies for idle).
 		// Create a ticket, mark it ready, and assign it to f1 (unclaimed assignment qualifies for idle).
@@ -417,7 +435,8 @@ describe("session activity report and server clock", () => {
 			pilot2,
 			`?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`,
 		);
-		await Bun.sleep(40);
+		await waitForPresence(first.url, first.humanToken, "t1", "t1/f1@p1", "live");
+		await waitForPresence(first.url, first.humanToken, "t1", "t1/f2@p2", "live");
 
 		for (const [title, term] of [
 			["hold-1", "p1"],
@@ -504,7 +523,7 @@ describe("session activity report and server clock", () => {
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
 			method: "POST",
@@ -553,7 +572,7 @@ describe("session activity report and server clock", () => {
 
 		// First spell: connect SSE, drop SSE, wait for grace expiry -> out_of_contact in inbox & pushed.
 		const sse1 = await connectSse(url, pilot, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 		sse1.close();
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
@@ -569,7 +588,7 @@ describe("session activity report and server clock", () => {
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "out_of_contact" }] }),
 		});
 		const sse2 = await connectSse(url, pilot, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 		sse2.close();
 
 		// Second spell must announce again (fails if on_sse_connect mark clearing is reverted).
@@ -613,7 +632,7 @@ describe("session activity report and server clock", () => {
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		const planRes = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
 			method: "POST",
@@ -766,7 +785,7 @@ describe("session activity report and server clock", () => {
 
 		// out_of_contact spell 1: connect -> drop -> wait for out_of_contact -> mark read.
 		const sse1 = await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 		sse1.close();
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
@@ -780,7 +799,7 @@ describe("session activity report and server clock", () => {
 
 		// Recover (reconnect clears out_of_contact mark) -> drop again -> out_of_contact spell 2 MUST announce again.
 		const sse2 = await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 		sse2.close();
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
@@ -789,7 +808,7 @@ describe("session activity report and server clock", () => {
 
 		// Reconnect and stay live for held & activity spell tests.
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Record a machine-only unplaced mark on f1@p1 via /controller/read.
 		expect(
@@ -922,7 +941,7 @@ describe("session activity report and server clock", () => {
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await Bun.sleep(40);
+		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Flight goes idle with NO work and waits past idle_ms (320ms > 250ms).
 		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {

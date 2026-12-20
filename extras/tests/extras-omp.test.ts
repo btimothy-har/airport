@@ -75,7 +75,7 @@ beforeAll(() => {
 	fs.writeFileSync(path.join(stubBin, "hc"), '#!/bin/sh\necho \'{"terminals":[]}\'\n', { mode: 0o755 });
 	const installed = Bun.spawnSync([checkoutBin, "install", herdr, "--server", fakeServer], {
 		cwd: scratch,
-		env: { ...cleanHostEnv(), PATH: `${stubBin}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: scratch, AIRPORT_HOME: state, AIRPORT_SERVER_HOME: srvHome, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir },
+		env: { ...cleanHostEnv(), PATH: `${stubBin}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: scratch, XDG_CONFIG_HOME: cfgDir, AIRPORT_HOME: state, AIRPORT_SERVER_HOME: srvHome, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir },
 	});
 	if (installed.exitCode !== 0) throw new Error(`airport install failed (${installed.exitCode}): ${installed.stderr.toString()}`);
 	fs.writeFileSync(path.join(scratch, "capture.ts"), CAPTURE_EXTENSION);

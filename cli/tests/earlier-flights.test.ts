@@ -156,10 +156,10 @@ describeCli("airport earlier-flights sweep CLI specs", target => {
 		expect((await api.tickets.get(old.ticketId)).ticket.state).toBe("claimed");
 		expect(fs.readFileSync(old.marker, "utf8")).toBe("1000");
 
-		// 2a. Controller `status` closes `sp-old`'s flight (ticket back to ready with workspace-gone text,
+		// 2a. Plain-terminal `status` closes `sp-old`'s flight (ticket back to ready with workspace-gone text,
 		// flight removed, marker cleared) and spares still-listed `sp-still`'s flight (clearing its stale marker).
-		const ctrlStatus = await f.run(runTarget, ["status"], { env: ctrlEnv });
-		expect(ctrlStatus.code).toBe(0);
+		const plainStatus = await f.run(runTarget, ["status"], { env: { HC_TERMINAL_ID: newTower.controller!.terminal } });
+		expect(plainStatus.code).toBe(0);
 		expect(await api.agents.listFlights("sp-old")).toEqual([]);
 		const oldTicket = await api.tickets.get(old.ticketId);
 		expect(oldTicket.ticket.state).toBe("ready");

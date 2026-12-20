@@ -148,6 +148,23 @@ fn server_db_path(home: &Path) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("airport.db"))
 }
+fn resolve_human_token_path(
+    home: &Path,
+) -> Result<airport_protocol::token_path::HumanTokenResolution, String> {
+    let admin = std::env::var("AIRPORT_ADMIN_TOKEN_FILE").ok();
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let user_home = std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from);
+    airport_protocol::token_path::resolve_human_token_path(
+        admin.as_deref(),
+        xdg.as_deref(),
+        user_home.as_deref(),
+        None,
+        Some(home),
+    )
+}
 
 async fn serve() -> Result<(), String> {
     let bind_raw = std::env::var("AIRPORT_BIND").unwrap_or_else(|_| "127.0.0.1:7420".into());
@@ -159,8 +176,8 @@ async fn serve() -> Result<(), String> {
     }
 
     let home = server_home()?;
+    let human_token = resolve_human_token_path(&home)?;
     let db_path = server_db_path(&home);
-
     let retention_secs = std::env::var("AIRPORT_EVENT_RETENTION_SECS")
         .ok()
         .and_then(|v| v.parse::<i64>().ok())
@@ -180,7 +197,13 @@ async fn serve() -> Result<(), String> {
         set_mode(&home, 0o700)?;
     }
     let mut home_lock = HomeLock::acquire(&home)?;
-    let store = Arc::new(Store::open(&db_path, &home, cfg)?);
+    let store = Arc::new(Store::open(
+        &db_path,
+        &home,
+        &human_token.path,
+        !human_token.is_explicit_override,
+        cfg,
+    )?);
     if home_existed {
         set_mode(&home, 0o700)?;
     }

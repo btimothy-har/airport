@@ -193,7 +193,7 @@ describe("an omp of the pinned release", () => {
 
 		expect(controller.system.split("\n").filter(line => line.startsWith("⁂ "))).toEqual(["⁂ Who you are", "⁂ How you decide", "⁂ Your part in the work", "⁂ The standard you hold work to", "⁂ How you write to the user", "⁂ What you work with", "⁂ Check before you send"]);
 		expect(controller.system).toContain("You are the controller in the tower of the Herdr workspace `alpha`");
-		expect(controller.system).toContain("Flights work in this repository unless a flight names another with repo.");
+		expect(controller.system).toContain("Flights work in this repository's folder the tower is opened at; another repository needs a tower of its own.");
 		// omp's live values come from its own data: nothing of the template's code is left, and a variable omp renamed would leave its list empty.
 		expect(controller.system).not.toMatch(/\{\{|\{%/);
 		expect(controller.system.split("### Your tools\n\n")[1].split("\n")[0].split(", ")).toEqual(expect.arrayContaining(["read", "bash", "ticket", "flight", "scratchpad", "report"]));

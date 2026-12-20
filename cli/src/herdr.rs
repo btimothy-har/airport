@@ -1,4 +1,4 @@
-//! Shared runner for Herdr's two CLI tools (`hc` and `herdr-app`), matching `core/host/run.ts`.
+//! Shared runner for Herdr's two CLI tools (`hc` and `herdr-app`).
 
 use crate::auth::is_flight_env;
 use crate::run::{CommandRunner, RunOptions};

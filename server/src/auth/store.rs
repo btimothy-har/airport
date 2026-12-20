@@ -107,7 +107,12 @@ fn write_secret_file(path: &Path, secret: &str, atomic_replace: bool) -> Result<
     }
 }
 
-pub fn ensure_bootstrap_human_token(conn: &Connection, home_dir: &Path) -> Result<(), String> {
+pub fn ensure_bootstrap_human_token(
+    conn: &Connection,
+    home_dir: &Path,
+    human_token_path: &Path,
+    tighten_parent: bool,
+) -> Result<(), String> {
     let exists: Option<String> = conn
         .query_row(
             "SELECT token_id FROM tokens WHERE is_bootstrap = 1 AND revoked_at IS NULL LIMIT 1",
@@ -117,19 +122,50 @@ pub fn ensure_bootstrap_human_token(conn: &Connection, home_dir: &Path) -> Resul
         .optional()
         .map_err(|e| format!("check bootstrap token: {e}"))?;
     if exists.is_some() {
+        if !human_token_path.exists() {
+            let old_path = home_dir.join("human-token");
+            if old_path != human_token_path && old_path.exists() {
+                eprintln!(
+                    "airport-server: person token file missing at {} (found old file at {}); run `airport install` to move it",
+                    human_token_path.display(),
+                    old_path.display()
+                );
+            } else {
+                eprintln!(
+                    "airport-server: person token file missing at {}; run `airport install` to move it from the server home",
+                    human_token_path.display()
+                );
+            }
+        }
         return Ok(());
+    }
+    if let Some(parent) = human_token_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let parent_existed = parent.exists();
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+        if tighten_parent || !parent_existed {
+            crate::store::set_mode(parent, 0o700)?;
+        }
     }
     let token_id = format!("tok_{}", random_hex(8)?);
     let raw = random_hex(32)?;
-    let file_path = home_dir.join("human-token");
-    write_secret_file(&file_path, &raw, true)?;
+    if let Err(err) = write_secret_file(human_token_path, &raw, false) {
+        if human_token_path.exists() {
+            return Err(format!(
+                "a person token already exists at {} for another database: move it aside or set AIRPORT_ADMIN_TOKEN_FILE",
+                human_token_path.display()
+            ));
+        }
+        return Err(err);
+    }
     conn.execute(
         "INSERT INTO tokens (token_id, token_hash, role, token_file, is_bootstrap, is_session, created_at)
          VALUES (?1, ?2, 'human', ?3, 1, 0, ?4)",
         params![
             token_id,
             sha256_hex(&raw),
-            file_path.to_string_lossy().to_string(),
+            human_token_path.to_string_lossy().to_string(),
             now_ms()
         ],
     )

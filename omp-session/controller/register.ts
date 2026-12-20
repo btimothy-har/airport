@@ -10,6 +10,7 @@ import { MAX_STANDING } from "../../core/store/scratchpad.ts";
 import { AirportError } from "../../core/store/store.ts";
 import { standingRulesBlock } from "./scratchpad-show.ts";
 import { newRunId, type AirportSession } from "../shared/session.ts";
+import { endsTurn, trackDialogActivity, turnEndActivity } from "../shared/turns.ts";
 import { registerLook } from "./look.ts";
 import { registerFlightTool } from "./flight-tool.ts";
 import { registerFlightplanTool } from "./flightplan-tool.ts";
@@ -127,6 +128,13 @@ export function registerController(s: AirportSession): void {
 	registerFlightTool(s, look);
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
+	const report = async (activity: "working" | "idle" | "blocked" | "error"): Promise<void> => {
+		if (!registered || ended) return;
+		await store.reportActivity(space, self, activity, s.runId).catch(() => {
+			// Best-effort activity reporting must never block or fail a turn.
+		});
+	};
+	const dialogs = trackDialogActivity(pi, report);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
 		if (runEnded) {
@@ -140,6 +148,7 @@ export function registerController(s: AirportSession): void {
 		} else if (!registered) {
 			await tryRecord(ctx);
 		}
+		await report("working");
 		const silent = (await store.reportsOff(space)) ? reportLines(path.join(import.meta.dir, "..", "..", CONTROLLER_TEMPLATE)) : undefined;
 		const mapped = event.systemPrompt.map(part => (silent ? withoutLines(part.replace(OMP_CRITICAL, ""), silent) : part.replace(OMP_CRITICAL, "")));
 		const read = await store.findScratchpad(space, { limit: MAX_STANDING }).then(
@@ -149,6 +158,11 @@ export function registerController(s: AirportSession): void {
 			},
 		);
 		return { systemPrompt: [...mapped, standingRulesBlock(read)] };
+	});
+	pi.on("agent_end", async (event, ctx) => {
+		if (ctx.agent.kind !== "main" || !endsTurn(event)) return;
+		dialogs.clear();
+		await report(turnEndActivity(event));
 	});
 	registerScratchpadCommand(s);
 	// An agent that can edit would change the checkout the controller sits in, with no worktree, branch or place among the flights;
@@ -164,11 +178,13 @@ export function registerController(s: AirportSession): void {
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		lastCtx = ctx;
+		dialogs.clear();
 		await tryRecord(ctx);
 		look.refresh(ctx, true);
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
+		dialogs.clear();
 		look.stop(ctx);
 		tuiOpen = false;
 		lastCtx = undefined;

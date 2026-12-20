@@ -569,6 +569,7 @@ describe("omp-session against the server", () => {
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
 			// Person `/flightplan resume` slash command routes through `runAirport` -> `airport flightplan resume` using human-token.
+			process.env.AIRPORT_ADMIN_TOKEN_FILE = flight.server!.running.humanTokenFile;
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);
 			expect(sent.some(line => line.includes('continued the plan: "carry on"'))).toBe(true);

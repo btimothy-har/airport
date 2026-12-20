@@ -549,27 +549,53 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 	});
 
 	test("a claimed row cannot be withdrawn, an acked row is not re-sent on switch or tick, and a withdrawn row cannot be acked", async () => {
-		const rig = await startedServer();
-		const ctrl = await mintController(rig);
-		const pilotStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
+		let inFlightClaims = 0;
+		let completedClaims = 0;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+			if (method === "GET" && url.includes("/api/v1/deliveries?")) {
+				inFlightClaims++;
+				try {
+					return await realFetch(input, init);
+				} finally {
+					inFlightClaims--;
+					completedClaims++;
+				}
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		const drainAndRest = async (trigger: () => unknown) => {
+			const before = completedClaims;
+			await trigger();
+			await until("drain settled", () => completedClaims > before && inFlightClaims === 0);
+		};
+		try {
+			const rig = await startedServer();
+			const ctrl = await mintController(rig);
+			const pilotStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
+			const first = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "once" })).delivery;
+			await until("first row claimed", () => rig.sent.length === 1);
+			await expect(ctrl.deliveries.withdraw(first.id)).rejects.toThrow();
 
-		const first = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "once" })).delivery;
-		await until("first row claimed", () => rig.sent.length === 1);
-		await expect(ctrl.deliveries.withdraw(first.id)).rejects.toThrow();
+			await rig.fire("message_start", userStart(parts(MESSAGE(first.nonce, "once"))));
+			await until("first row delivered", async () => (await ctrl.deliveries.get(first.id)).state === "delivered");
+			// Wait for both switch and footer drains to finish so the acked row is checked and no in-flight drain races with the direct insert below.
+			await drainAndRest(() => rig.fire("session_switch"));
+			await drainAndRest(() => rig.footer[0].run());
+			expect(rig.sent).toHaveLength(1);
 
-		await rig.fire("message_start", userStart(parts(MESSAGE(first.nonce, "once"))));
-		await until("first row delivered", async () => (await ctrl.deliveries.get(first.id)).state === "delivered");
-		await rig.fire("session_switch");
-		await rig.footer[0].run();
-		expect(rig.sent).toHaveLength(1);
-
-		const withdrawn = insertDirectRow(rig.server!.running.home, { payload: "recalled" });
-		await ctrl.deliveries.withdraw(withdrawn.id);
-		await rig.fire("session_switch");
-		await rig.footer[0].run();
-		expect(rig.sent).toHaveLength(1);
-		await expect(pilotStore.ackDelivery(withdrawn.id, "idle_started")).rejects.toThrow();
-		expect((await ctrl.deliveries.get(withdrawn.id)).state).toBe("withdrawn");
+			const withdrawn = insertDirectRow(rig.server!.running.home, { payload: "recalled" });
+			await ctrl.deliveries.withdraw(withdrawn.id);
+			await drainAndRest(() => rig.fire("session_switch"));
+			await drainAndRest(() => rig.footer[0].run());
+			expect(rig.sent).toHaveLength(1);
+			await expect(pilotStore.ackDelivery(withdrawn.id, "idle_started")).rejects.toThrow();
+			expect((await ctrl.deliveries.get(withdrawn.id)).state).toBe("withdrawn");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
 	test("drain claims only rows addressed to this tower and terminal, leaving other towers and terminals pending", async () => {

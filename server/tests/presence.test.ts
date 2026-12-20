@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { testServerEnv } from "../../testing/server.ts";
 
 interface SessionView {
 	key: string;
@@ -62,7 +63,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 		// Ignore absent file.
 	}
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: { ...process.env, AIRPORT_SERVER_HOME: home, AIRPORT_BIND: "127.0.0.1:0", ...extraEnv },
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -536,6 +537,7 @@ describe("server session presence", () => {
 		expect(r4.body.ended_reason).toBeNull();
 		const sse4 = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${r4.body.run_id}`);
 		expect(sse4.res.status).toBe(200);
+		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
 		expect(
 			(await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, { method: "DELETE", headers: bearer(ctrl.raw) }))
 				.status,
@@ -563,7 +565,12 @@ describe("server session presence", () => {
 
 		const copyHome = mkHome("airport-v13-copy-");
 		const copyDb = path.join(copyHome, "airport.db");
-		fs.copyFileSync(dbPath, copyDb);
+		const srcDb = new Database(dbPath);
+		try {
+			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
+		} finally {
+			srcDb.close();
+		}
 		fs.copyFileSync(path.join(home, "human-token"), path.join(copyHome, "human-token"));
 
 		const db = new Database(copyDb);
