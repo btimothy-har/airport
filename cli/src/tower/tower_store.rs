@@ -3,8 +3,8 @@
 use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
 use crate::flight_state::tower_label;
 use crate::http::{
-    BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
-    ServerConfig, TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
+    BaseUrl, HttpClient, RetryPolicy, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
+    TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
 };
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
 use crate::tower::take_up::{server_place_key, tower_folder, tower_space_folder};
@@ -22,6 +22,7 @@ pub struct TowerClient<T = UreqTransport, C = SystemClock> {
     admin: HttpClient<T, C>,
     home: PathBuf,
     launch_env: Vec<(String, String)>,
+    caller_token: Option<PathBuf>,
     caller_controller: Option<(String, PathBuf)>,
 }
 
@@ -54,14 +55,12 @@ impl TowerClient<UreqTransport, SystemClock> {
             launch_env.push((SERVER_URL_FILE_ENV.into(), url_file.display().to_string()));
         } else if let Some(url) = &cfg.url {
             launch_env.push((SERVER_URL_ENV.into(), url.clone()));
-            if let Some(sh) = trimmed_env(env, SERVER_HOME_ENV) {
-                launch_env.push((SERVER_HOME_ENV.into(), sh));
-            }
         }
         Ok(Self {
             admin,
             home,
             launch_env,
+            caller_token: trimmed_env(env, TOKEN_FILE_ENV).map(PathBuf::from),
             caller_controller: caller_controller_from_env(env),
         })
     }
@@ -79,6 +78,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             admin: HttpClient::with_parts(transport, clock, base_url, admin_token, retry),
             home,
             launch_env: Vec::new(),
+            caller_token: None,
             caller_controller: None,
         }
     }
@@ -139,6 +139,9 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     }
 
     pub fn ensure_controller_token(&self, space: &str) -> Result<PathBuf, FolderClaimError> {
+        if let Some(tok) = &self.caller_token {
+            return Ok(tok.clone());
+        }
         if !is_local_space_id(space) {
             return Err(FolderClaimError::other(format!(
                 "not a local workspace id: {space}"
@@ -245,18 +248,23 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     }
 
     pub fn start_news(&self, space: &str) -> Result<(), FolderClaimError> {
-        let token_file = match &self.caller_controller {
-            Some((sp, tok)) if sp == space => tok.clone(),
-            _ => {
-                let link = crate::tower::controller_command::SpacePaths::new(&self.home, space)?
-                    .dir
-                    .join("controller.token");
-                if !link.exists() {
-                    return Err(FolderClaimError::other(format!(
-                        "no controller token for tower {space}"
-                    )));
+        let token_file = if let Some(tok) = &self.caller_token {
+            tok.clone()
+        } else {
+            match &self.caller_controller {
+                Some((sp, tok)) if sp == space => tok.clone(),
+                _ => {
+                    let link =
+                        crate::tower::controller_command::SpacePaths::new(&self.home, space)?
+                            .dir
+                            .join("controller.token");
+                    if !link.exists() {
+                        return Err(FolderClaimError::other(format!(
+                            "no controller token for tower {space}"
+                        )));
+                    }
+                    link
                 }
-                link
             }
         };
         let ctrl = self.admin.with_token_file(token_file);
@@ -264,5 +272,60 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         let _: serde_json::Value =
             ctrl.patch_json(&path, &serde_json::json!({ "start_news": true }), true)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV};
+    use crate::test_env::env_of;
+    use std::fs;
+
+    #[test]
+    fn session_token_locks_start_news_ensure_controller_token_and_omits_server_home_from_launch_env()
+     {
+        let dir = std::env::temp_dir().join(format!("airport-tower-store-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let other_dir = home.join("spaces/other");
+        fs::create_dir_all(&other_dir).unwrap();
+        let other_tok = other_dir.join("controller.token");
+        fs::write(&other_tok, "other-ctrl-secret").unwrap();
+        let session_tok = dir.join("session.token");
+        fs::write(&session_tok, "session-secret").unwrap();
+
+        let rec = crate::test_support::RecordingHttp::with_responses(vec![(200, "{}".into())]);
+        let env = env_of(&[
+            (SERVER_URL_ENV, &rec.url),
+            (SERVER_HOME_ENV, dir.to_str().unwrap()),
+            ("AIRPORT_HOME", home.to_str().unwrap()),
+            ("AIRPORT_SPACE", "sp1"),
+            (TOKEN_FILE_ENV, session_tok.to_str().unwrap()),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let store = TowerClient::from_config_or_caller(&cfg, &env).unwrap();
+
+        let launch_env = store.server_env_for_launch(&session_tok);
+        assert!(
+            !launch_env.iter().any(|(k, _)| k == SERVER_HOME_ENV),
+            "launch_env must not forward {SERVER_HOME_ENV}: {launch_env:?}"
+        );
+        assert_eq!(store.ensure_controller_token("other").unwrap(), session_tok);
+        store.start_news("other").unwrap();
+        let reqs: Vec<_> = rec
+            .finish_with_auth()
+            .into_iter()
+            .map(|r| (r.method, r.path, r.auth))
+            .collect();
+        assert_eq!(
+            reqs,
+            vec![(
+                "PATCH".into(),
+                "/api/v1/towers/other/controller".into(),
+                Some("Bearer session-secret".into()),
+            )]
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

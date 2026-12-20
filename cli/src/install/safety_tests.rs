@@ -226,6 +226,10 @@ fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space(
         "XDG_STATE_HOME".into(),
         xdg_state.to_string_lossy().into_owned(),
     );
+    env.insert(
+        "XDG_CONFIG_HOME".into(),
+        sb.root.join("xdg-cfg").to_string_lossy().into_owned(),
+    );
     let first = sb.run_default(&herdr, &env).unwrap();
     assert!(!first.state_folder_changed);
     assert_eq!(
