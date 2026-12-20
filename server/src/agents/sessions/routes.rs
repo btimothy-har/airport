@@ -1,6 +1,6 @@
 use crate::agents::sessions::contract::{
-    EndSessionRequest, RegisterSessionRequest, SessionEndedReason, SessionViewListResponse,
-    TakeUpControllerRequest, UpdateSessionRequest,
+    EndSessionRequest, RegisterSessionRequest, ReportSessionActivityRequest, SessionEndedReason,
+    SessionViewListResponse, TakeUpControllerRequest, UpdateSessionRequest,
 };
 use crate::agents::sessions::store;
 use crate::agents::towers::store as towers_store;
@@ -36,6 +36,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/towers/{tower_id}/sessions/{session_key}/ended",
             post(ended_session),
+        )
+        .route(
+            "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
+            post(report_session_activity),
         )
         .route(
             "/api/v1/towers/{tower_id}/controller/take-up",
@@ -225,6 +229,34 @@ pub async fn ended_session(
         SessionEndedReason::ProcessGone,
     ) {
         Ok(session) => (StatusCode::OK, Json(session)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn report_session_activity(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((tower_id, session_key)): Path<(String, String)>,
+    payload: Result<Json<ReportSessionActivityRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
+        return resp;
+    }
+    if auth.identity.role == TokenRole::Pilot {
+        let own_term = auth.identity.terminal_key.as_deref().unwrap_or("");
+        if let Err(resp) = require_pilot_session(&auth, &tower_id, &session_key, own_term) {
+            return resp;
+        }
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match store::report_activity(&state.store, &tower_id, &session_key, req) {
+        Ok(session) => {
+            state.inbox_notifier.notify_tower(&tower_id);
+            (StatusCode::OK, Json(session)).into_response()
+        }
         Err(e) => map_err(e),
     }
 }

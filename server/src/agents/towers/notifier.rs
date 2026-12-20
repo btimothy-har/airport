@@ -1,5 +1,5 @@
 use crate::agents::towers::contract::{InboxUnreadCounts, InboxUnreadEventData};
-use crate::agents::towers::store::read_inbox_conn;
+use crate::agents::towers::store::{ClockConfig, read_inbox_conn};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, now_ms};
 use rusqlite::params;
@@ -11,14 +11,20 @@ use tokio::sync::{broadcast, watch};
 pub struct InboxNotifier {
     store: Arc<Store>,
     events_tx: broadcast::Sender<ServerEvent>,
+    clock: ClockConfig,
     last_pushed: Mutex<HashMap<String, InboxUnreadCounts>>,
 }
 
 impl InboxNotifier {
-    pub fn new(store: Arc<Store>, events_tx: broadcast::Sender<ServerEvent>) -> Self {
+    pub fn new(
+        store: Arc<Store>,
+        events_tx: broadcast::Sender<ServerEvent>,
+        clock: ClockConfig,
+    ) -> Self {
         Self {
             store,
             events_tx,
+            clock,
             last_pushed: Mutex::new(HashMap::new()),
         }
     }
@@ -30,7 +36,7 @@ impl InboxNotifier {
         for tower_id in tower_ids {
             if let Ok(counts) = self
                 .store
-                .with_conn(|conn| read_inbox_conn(conn, &tower_id).map(|r| r.counts))
+                .with_conn(|conn| read_inbox_conn(conn, &tower_id, self.clock).map(|r| r.counts))
             {
                 guard.insert(tower_id, counts);
             }
@@ -42,7 +48,7 @@ impl InboxNotifier {
         let mut guard = self.last_pushed.lock().unwrap_or_else(|e| e.into_inner());
         let counts = match self
             .store
-            .with_conn(|conn| read_inbox_conn(conn, tower_id).map(|r| r.counts))
+            .with_conn(|conn| read_inbox_conn(conn, tower_id, self.clock).map(|r| r.counts))
         {
             Ok(c) => c,
             Err(_) => {
@@ -64,9 +70,13 @@ impl InboxNotifier {
 
     /// Read current unread counts for one tower and build an initial `inbox_unread_updated`
     /// event for a newly opened controller SSE stream when `total > 0` (never broadcasts).
-    pub fn initial_inbox_unread_event(store: &Store, tower_id: &str) -> Option<ServerEvent> {
+    pub fn initial_inbox_unread_event(
+        store: &Store,
+        tower_id: &str,
+        clock: ClockConfig,
+    ) -> Option<ServerEvent> {
         let counts = store
-            .with_conn(|conn| read_inbox_conn(conn, tower_id).map(|r| r.counts))
+            .with_conn(|conn| read_inbox_conn(conn, tower_id, clock).map(|r| r.counts))
             .ok()?;
         if counts.total == 0 {
             return None;
@@ -93,10 +103,61 @@ impl InboxNotifier {
         }
     }
 
-    /// Re-evaluate every tower (used on broadcast lag recovery or periodic clock ticks).
+    /// Re-evaluate every tower (used on broadcast lag recovery).
     pub fn notify_all_towers(&self) {
         for tower_id in self.all_tower_ids() {
             self.notify_tower(&tower_id);
+        }
+    }
+
+    /// Periodic clock tick: only inspect towers that have at least one flight, and recompute
+    /// only time-dependent condition counts while reusing cached update and message counts.
+    pub fn tick_clock(&self) {
+        let active_towers: Vec<(String, String)> = self
+            .store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT DISTINCT f.tower_id, t.place_key
+                         FROM flights f
+                         JOIN towers t ON t.id = f.tower_id",
+                    )
+                    .map_err(crate::store::internal)?;
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .map_err(crate::store::internal)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(crate::store::internal)
+            })
+            .unwrap_or_default();
+
+        for (tower_id, place_key) in active_towers {
+            let mut guard = self.last_pushed.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(prev) = guard.get(&tower_id).copied() else {
+                drop(guard);
+                self.notify_tower(&tower_id);
+                continue;
+            };
+            let conditions = match self.store.with_conn(|conn| {
+                super::store::unread_conditions_conn(conn, &tower_id, &place_key, self.clock)
+                    .map(|c| c.len())
+            }) {
+                Ok(n) => n,
+                Err(_) => {
+                    guard.remove(&tower_id);
+                    continue;
+                }
+            };
+            if conditions == prev.conditions {
+                continue;
+            }
+            let next = InboxUnreadCounts {
+                total: prev.updates + prev.messages + conditions,
+                updates: prev.updates,
+                messages: prev.messages,
+                conditions,
+            };
+            guard.insert(tower_id.clone(), next);
+            let _ = self.events_tx.send(inbox_unread_event(&tower_id, next));
         }
     }
 
@@ -113,7 +174,6 @@ impl InboxNotifier {
             })
             .unwrap_or_default()
     }
-
     /// Watch `events_tx` for mutations that can change controller inbox counts and fan out pushes.
     pub fn spawn_event_watcher(
         self: Arc<Self>,
@@ -137,6 +197,28 @@ impl InboxNotifier {
         })
     }
 
+    /// Periodic clock loop for time-based flight conditions (`idle`, `unregistered`, startup `out_of_contact`).
+    pub fn spawn_clock_loop(
+        self: Arc<Self>,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
+        let period = std::time::Duration::from_millis(self.clock.clock_tick_ms.max(10));
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(period);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = shutdown_rx.changed() => break,
+                    _ = tick.tick() => {
+                        self.tick_clock();
+                    }
+                }
+            }
+        })
+    }
     fn handle_event(&self, ev: &ServerEvent) {
         match ev.event_type {
             EventType::InboxUnreadUpdated | EventType::Resync => {}
@@ -177,5 +259,113 @@ fn inbox_unread_event(tower_id: &str, counts: InboxUnreadCounts) -> ServerEvent 
             messages: counts.messages,
             conditions: counts.conditions,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Store, StoreConfig};
+    use std::time::Instant;
+
+    #[test]
+    fn tick_clock_inspects_only_towers_with_flights_and_reuses_cached_counts() {
+        let dir = std::env::temp_dir().join(format!(
+            "airport-tick-bench-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let db_path = dir.join("airport.db");
+        let store = Arc::new(Store::open(&db_path, &dir, StoreConfig::default()).expect("open"));
+        let now = now_ms();
+
+        // Seed 50 towers (45 historical towers with 0 flights, 5 active towers with 1 flight each)
+        // and 2,000 tickets + ticket_updates across their places.
+        store
+            .with_conn(|conn| {
+                let tx = conn.transaction().map_err(crate::store::internal)?;
+                for i in 0..50 {
+                    let tid = format!("t{i}");
+                    let place = format!("/work/p{i}");
+                    tx.execute(
+                        "INSERT INTO towers (id, place_key, place_path, created_at, created_log_cursor)
+                         VALUES (?1, ?2, ?3, ?4, 0)",
+                        params![tid, place, place, now],
+                    )
+                    .map_err(crate::store::internal)?;
+                    if i < 5 {
+                        tx.execute(
+                            "INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
+                             VALUES (?1, 'f1', 'flight', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', 'p1', ?2, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}')",
+                            params![tid, now - 300_000],
+                        )
+                        .map_err(crate::store::internal)?;
+                    }
+                    for j in 0..40 {
+                        let ticket_id = (i * 40 + j + 1) as i64;
+                        tx.execute(
+                            "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at, rank)
+                             VALUES (?1, ?2, 'P', 'ticket', 'body', 'ready', 'pilot', ?3, ?3, ?1)",
+                            params![ticket_id, place, now],
+                        )
+                        .map_err(crate::store::internal)?;
+                        let author = format!("{tid}/f1@p1");
+                        tx.execute(
+                            "INSERT INTO ticket_updates (ticket_id, kind, state, author, text, at)
+                             VALUES (?1, 'done', 'done', ?2, 'update', ?3)",
+                            params![ticket_id, author, now],
+                        )
+                        .map_err(crate::store::internal)?;
+                    }
+                }
+                tx.commit().map_err(crate::store::internal)?;
+                Ok(())
+            })
+            .expect("seed 50 towers and 2000 tickets");
+
+        let (tx, mut rx) = broadcast::channel(64);
+        let notifier = InboxNotifier::new(Arc::clone(&store), tx, ClockConfig::default());
+        notifier.seed_at_boot();
+
+        let t_before = Instant::now();
+        notifier.notify_all_towers();
+        let before_us = t_before.elapsed().as_micros();
+
+        let t_after = Instant::now();
+        notifier.tick_clock();
+        let after_us = t_after.elapsed().as_micros();
+        eprintln!("tick_bench_50_towers_2000_tickets: before={before_us}us after={after_us}us");
+
+        // No count changed yet, so nothing broadcast.
+        assert!(rx.try_recv().is_err());
+
+        // Now delete the flight on t0 and verify tick_clock detects the condition change (1 -> 0)
+        // and reuses cached updates=40 without recomputing tickets.
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO sessions (tower_id, key, terminal, run_id, presence, presence_changed_at)
+                     VALUES ('t0', 't0/f1@p1', 'p1', 'r1', 'live', ?1)",
+                    params![now],
+                )
+                .map_err(crate::store::internal)?;
+                Ok(())
+            })
+            .expect("insert live session");
+        notifier.tick_clock();
+        let ev = rx.try_recv().expect("condition change broadcast");
+        match ev.data {
+            ServerEventData::InboxUnreadUpdated(d) => {
+                assert_eq!(d.tower_id, "t0");
+                assert_eq!(d.updates, 40);
+                assert_eq!(d.messages, 0);
+                assert_eq!(d.conditions, 0);
+                assert_eq!(d.total, 40);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

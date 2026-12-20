@@ -419,7 +419,7 @@ describe("pushed controller inbox unread count", () => {
 				repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
 				effort: "med",
 				terminal: "p9",
-				launched: 1000,
+				launched: Date.now(),
 				copy: { kind: "full", path: "/work/wt/f9", branch: "feat/y", base: "refs/remotes/origin/main", custom: null },
 			}),
 		});
