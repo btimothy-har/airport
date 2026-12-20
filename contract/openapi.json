@@ -424,6 +424,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "session_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2404,6 +2412,56 @@
             }
           },
           "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/towers/{tower_id}/connections": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "list_connections",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionListResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "",
             "content": {
               "application/json": {
@@ -4489,6 +4547,70 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "ConnectionListResponse": {
+        "type": "object",
+        "required": [
+          "connections"
+        ],
+        "properties": {
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionRecord"
+            }
+          }
+        }
+      },
+      "ConnectionRecord": {
+        "type": "object",
+        "required": [
+          "connection_id",
+          "token_id",
+          "role",
+          "connected_at"
+        ],
+        "properties": {
+          "connected_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connection_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "flight_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/TokenRole"
+          },
+          "session_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_id": {
+            "type": "string"
+          },
+          "tower_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

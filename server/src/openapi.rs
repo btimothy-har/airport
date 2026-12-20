@@ -10,6 +10,7 @@ use crate::plans::*;
 use crate::scratchpad::*;
 use crate::tickets::*;
 use crate::workspace::*;
+use airport_protocol::{ConnectionListResponse, ConnectionRecord};
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme},
@@ -31,9 +32,11 @@ mod paths {
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), responses((status = 200, body = Tower), (status = 404, body = ErrorResponse)))]
     pub async fn get_tower() {}
 
-    #[utoipa::path(get, path = "/api/v1/events", params(("tower_id" = Option<String>, Query), ("scope" = Option<String>, Query)), responses((status = 200, body = ServerEvent, content_type = "text/event-stream")))]
+    #[utoipa::path(get, path = "/api/v1/events", params(("tower_id" = Option<String>, Query), ("scope" = Option<String>, Query), ("session_key" = Option<String>, Query)), responses((status = 200, body = ServerEvent, content_type = "text/event-stream")))]
     pub async fn stream_events() {}
 
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/connections", params(("tower_id" = String, Path)), responses((status = 200, body = ConnectionListResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn list_connections() {}
     #[utoipa::path(get, path = "/auth", params(("t" = String, Query)), responses((status = 302), (status = 401, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn auth_cookie() {}
 
@@ -273,6 +276,7 @@ impl Modify for SecurityAddon {
     modifiers(&SecurityAddon),
     paths(
         paths::health, paths::list_towers, paths::create_tower, paths::get_tower, paths::stream_events,
+        paths::list_connections,
         paths::auth_cookie, paths::auth_me, paths::auth_logout, paths::list_tokens, paths::mint_token,
         paths::revoke_token, paths::list_deliveries, paths::create_delivery, paths::get_delivery,
         paths::claim_delivery, paths::ack_delivery, paths::withdraw_delivery,
@@ -335,6 +339,7 @@ impl Modify for SecurityAddon {
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
         PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
+        ConnectionRecord, ConnectionListResponse,
     ))
 )]
 pub struct ApiDoc;
@@ -372,7 +377,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 73);
+        assert_eq!(op_count, 74);
     }
 
     #[tokio::test]
@@ -401,12 +406,14 @@ mod tests {
             on_delivery_acked: None,
             request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
+            connections: crate::connections::ConnectionRegistry::new(),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
             ("get", "/api/v1/towers"),
             ("post", "/api/v1/towers"),
             ("get", "/api/v1/towers/{tower_id}"),
+            ("get", "/api/v1/towers/{tower_id}/connections"),
             ("get", "/api/v1/events"),
             ("get", "/auth"),
             ("get", "/api/v1/auth/me"),
@@ -508,9 +515,25 @@ mod tests {
                 }
                 let method =
                     Method::from_bytes(method_name.to_uppercase().as_bytes()).expect("method");
+                let human_token = std::fs::read_to_string(home.join("human-token"))
+                    .expect("read human-token")
+                    .trim()
+                    .to_string();
+                let unauth = Request::builder()
+                    .method(method.clone())
+                    .uri(&concrete)
+                    .body(Body::empty())
+                    .unwrap();
+                let unauth_resp = router.clone().oneshot(unauth).await.unwrap();
+                assert_eq!(
+                    unauth_resp.status(),
+                    StatusCode::UNAUTHORIZED,
+                    "unauth {method_name} {concrete}"
+                );
                 let req = Request::builder()
                     .method(method)
                     .uri(&concrete)
+                    .header("authorization", format!("Bearer {human_token}"))
                     .body(Body::empty())
                     .unwrap();
                 let resp = router.clone().oneshot(req).await.unwrap();

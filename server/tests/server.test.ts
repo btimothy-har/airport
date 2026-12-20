@@ -709,17 +709,17 @@ describe("airport HTTP server", () => {
 			silent.stop(true);
 		}
 	});
-	test("every unimplemented contract endpoint answers 501", async () => {
+	test("every unimplemented contract endpoint requires auth and answers 501 when authorized", async () => {
 		const home = mkHome();
-		const { url } = await startServer(home);
+		const { url, auth } = await startServer(home);
 		const routes: [string, string][] = [
-			// Workspace (actions not yet implemented)
 			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
 			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
 			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
 		];
 		for (const [method, route] of routes) {
-			const res = await fetch(`${url}${route}`, { method });
+			expect((await fetch(`${url}${route}`, { method })).status, `unauth ${method} ${route}`).toBe(401);
+			const res = await fetch(`${url}${route}`, { method, headers: auth });
 			expect(res.status, `${method} ${route}`).toBe(501);
 			expect(await res.json(), `${method} ${route}`).toEqual({
 				error: "not_implemented",

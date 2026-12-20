@@ -509,6 +509,7 @@ mod tests {
             on_delivery_acked: None,
             request_log: log.clone(),
             in_flight: crate::restart::InFlightTracker::new(),
+            connections: crate::connections::ConnectionRegistry::new(),
         });
 
         let req = Request::builder()
