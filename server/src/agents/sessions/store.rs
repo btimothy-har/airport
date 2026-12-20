@@ -179,6 +179,112 @@ pub fn list_sessions(
     })
 }
 
+fn flight_owner_of_key<'a>(tower_id: &'a str, key: &'a str) -> Option<(&'a str, &'a str)> {
+    let rest = key.strip_prefix(tower_id)?.strip_prefix('/')?;
+    let (flight, _) = rest.split_once('@')?;
+    (!flight.is_empty()).then_some((tower_id, flight))
+}
+
+fn format_holder_label(caller_tower: &str, holder_tower: &str, holder_key: &str) -> String {
+    match flight_owner_of_key(holder_tower, holder_key) {
+        Some((_, flight)) if holder_tower == caller_tower => {
+            format!("flight {flight} ({holder_key})")
+        }
+        Some((_, flight)) => format!("flight {flight}"),
+        None if holder_tower == caller_tower => format!("session {holder_key}"),
+        None => "another session".into(),
+    }
+}
+
+fn check_flight_conflicts(
+    tx: &Transaction<'_>,
+    tower_id: &str,
+    session_key: &str,
+    worktree: Option<&str>,
+    omp_session_id: Option<&str>,
+) -> Result<(), StoreError> {
+    let own_flight = flight_owner_of_key(tower_id, session_key);
+    if let (Some(wt), Some(own)) = (worktree, own_flight) {
+        let mut stmt = tx
+            .prepare(
+                "SELECT tower_id, key FROM sessions WHERE worktree = ?1 AND presence <> 'ended'",
+            )
+            .map_err(internal)?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![wt], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        for (ot, ok) in rows {
+            if let Some(other) = flight_owner_of_key(&ot, &ok)
+                && other != own
+            {
+                let label = format_holder_label(tower_id, &ot, &ok);
+                return Err(StoreError::Conflict(format!(
+                    "working copy already held by {label}"
+                )));
+            }
+        }
+    }
+    if let Some(omp) = omp_session_id {
+        let mut stmt = tx
+            .prepare(
+                "SELECT tower_id, key, presence FROM sessions
+                 WHERE omp_session_id = ?1 AND NOT (tower_id = ?2 AND key = ?3)",
+            )
+            .map_err(internal)?;
+        let rows: Vec<(String, String, String)> = stmt
+            .query_map(params![omp, tower_id, session_key], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        for (ot, ok, pres) in &rows {
+            if pres == "ended" {
+                continue;
+            }
+            let other_flight = flight_owner_of_key(ot, ok);
+            let same_flight = own_flight.is_some() && own_flight == other_flight;
+            if !same_flight {
+                let label = format_holder_label(tower_id, ot, ok);
+                return Err(StoreError::Conflict(format!(
+                    "omp session id already held by {label}"
+                )));
+            }
+        }
+        // Clear omp_session_id on ended rows and on earlier terminal rows of the same flight.
+        tx.execute(
+            "UPDATE sessions SET omp_session_id = NULL
+             WHERE omp_session_id = ?1 AND presence = 'ended' AND NOT (tower_id = ?2 AND key = ?3)",
+            params![omp, tower_id, session_key],
+        )
+        .map_err(internal)?;
+        if let Some((_, flight)) = own_flight {
+            let flight_prefix = format!("{tower_id}/{flight}@");
+            tx.execute(
+                "UPDATE sessions
+                 SET omp_session_id = NULL
+                 WHERE tower_id = ?1 AND omp_session_id = ?2 AND key <> ?3 AND instr(key, ?4) = 1",
+                params![tower_id, omp, session_key, flight_prefix],
+            )
+            .map_err(internal)?;
+        }
+    }
+    Ok(())
+}
+
+fn map_session_write_err(err: rusqlite::Error) -> StoreError {
+    match err {
+        rusqlite::Error::SqliteFailure(f, _)
+            if matches!(f.code, ErrorCode::ConstraintViolation) =>
+        {
+            StoreError::Conflict("omp_session_id is already held by another session".into())
+        }
+        other => internal(other),
+    }
+}
+
 pub fn register_session(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -190,10 +296,21 @@ pub fn register_session(
             "session key and terminal must be non-empty".into(),
         ));
     }
+    if req.worktree.as_deref().is_some_and(|w| w.trim().is_empty()) {
+        return Err(StoreError::BadRequest("worktree must be non-empty".into()));
+    }
+    if req
+        .omp_session_id
+        .as_deref()
+        .is_some_and(|o| o.trim().is_empty())
+    {
+        return Err(StoreError::BadRequest(
+            "omp_session_id must be non-empty".into(),
+        ));
+    }
     let req_run_id = validate_run_id(req.run_id)?;
     let cfg = store.cfg();
     let now = now_ms();
-
     let (view, replaced_run, event) = store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
         require_tower(&tx, tower_id)?;
@@ -215,27 +332,50 @@ pub fn register_session(
                     Some(r) => r,
                     None => gen_run_id()?,
                 };
+                check_flight_conflicts(
+                    &tx,
+                    tower_id,
+                    &req.key,
+                    req.worktree.as_deref(),
+                    req.omp_session_id.as_deref(),
+                )?;
                 let view = tx
                     .query_row(
                         &format!(
                             "UPDATE sessions
-                             SET terminal = ?3, worktree = NULL, omp_session_id = NULL,
-                                 run_id = ?4, presence = 'out_of_contact',
-                                 presence_changed_at = ?5, grace_until = NULL,
+                             SET terminal = ?3, worktree = ?4, omp_session_id = ?5,
+                                 run_id = ?6, presence = 'out_of_contact',
+                                 presence_changed_at = ?7, grace_until = NULL,
                                  ended_reason = NULL, connected_once = 0,
                                  activity = NULL, activity_changed_at = NULL
                              WHERE tower_id = ?1 AND key = ?2
                              RETURNING {SESSION_COLS}"
                         ),
-                        params![tower_id, req.key, req.terminal, new_run, now],
+                        params![
+                            tower_id,
+                            req.key,
+                            req.terminal,
+                            req.worktree,
+                            req.omp_session_id,
+                            new_run,
+                            now
+                        ],
                         row_to_session,
                     )
-                    .map_err(internal)?;
+                    .map_err(map_session_write_err)?;
                 clear_condition_marks(
                     &tx,
                     tower_id,
                     &req.key,
-                    &["ended", "out_of_contact", "unregistered", "blocked", "error", "idle"],
+                    &[
+                        "ended",
+                        "out_of_contact",
+                        "unregistered",
+                        "blocked",
+                        "error",
+                        "held",
+                        "idle",
+                    ],
                 )?;
                 let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
                 (view, Some(existing_run), Some(ev))
@@ -244,29 +384,52 @@ pub fn register_session(
                 let is_new_run = req_run_id
                     .as_deref()
                     .is_some_and(|r| r != existing_run.as_str());
+                check_flight_conflicts(
+                    &tx,
+                    tower_id,
+                    &req.key,
+                    req.worktree.as_deref(),
+                    req.omp_session_id.as_deref(),
+                )?;
                 if is_new_run {
                     let new_run = req_run_id.unwrap();
                     let view = tx
                         .query_row(
                             &format!(
                                 "UPDATE sessions
-                                 SET terminal = ?3, worktree = NULL, omp_session_id = NULL,
-                                     run_id = ?4, presence = 'out_of_contact',
-                                     presence_changed_at = ?5, grace_until = NULL,
+                                 SET terminal = ?3, worktree = ?4, omp_session_id = ?5,
+                                     run_id = ?6, presence = 'out_of_contact',
+                                     presence_changed_at = ?7, grace_until = NULL,
                                      ended_reason = NULL, connected_once = 0,
                                      activity = NULL, activity_changed_at = NULL
                                  WHERE tower_id = ?1 AND key = ?2
                                  RETURNING {SESSION_COLS}"
                             ),
-                            params![tower_id, req.key, req.terminal, new_run, now],
+                            params![
+                                tower_id,
+                                req.key,
+                                req.terminal,
+                                req.worktree,
+                                req.omp_session_id,
+                                new_run,
+                                now
+                            ],
                             row_to_session,
                         )
-                        .map_err(internal)?;
+                        .map_err(map_session_write_err)?;
                     clear_condition_marks(
                         &tx,
                         tower_id,
                         &req.key,
-                        &["ended", "out_of_contact", "unregistered", "blocked", "error", "held", "idle"],
+                        &[
+                            "ended",
+                            "out_of_contact",
+                            "unregistered",
+                            "blocked",
+                            "error",
+                            "held",
+                            "idle",
+                        ],
                     )?;
                     let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
                     (view, Some(existing_run), Some(ev))
@@ -275,14 +438,22 @@ pub fn register_session(
                         .query_row(
                             &format!(
                                 "UPDATE sessions
-                                 SET terminal = ?3
+                                 SET terminal = ?3,
+                                     worktree = COALESCE(?4, worktree),
+                                     omp_session_id = COALESCE(?5, omp_session_id)
                                  WHERE tower_id = ?1 AND key = ?2
                                  RETURNING {SESSION_COLS}"
                             ),
-                            params![tower_id, req.key, req.terminal],
+                            params![
+                                tower_id,
+                                req.key,
+                                req.terminal,
+                                req.worktree,
+                                req.omp_session_id
+                            ],
                             row_to_session,
                         )
-                        .map_err(internal)?;
+                        .map_err(map_session_write_err)?;
                     (view, None, None)
                 }
             }
@@ -291,17 +462,32 @@ pub fn register_session(
                     Some(r) => r,
                     None => gen_run_id()?,
                 };
+                check_flight_conflicts(
+                    &tx,
+                    tower_id,
+                    &req.key,
+                    req.worktree.as_deref(),
+                    req.omp_session_id.as_deref(),
+                )?;
                 let view = tx
                     .query_row(
                         &format!(
                             "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason)
-                             VALUES (?1, ?2, ?3, NULL, NULL, ?4, 'out_of_contact', ?5, NULL, NULL)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'out_of_contact', ?7, NULL, NULL)
                              RETURNING {SESSION_COLS}"
                         ),
-                        params![tower_id, req.key, req.terminal, new_run, now],
+                        params![
+                            tower_id,
+                            req.key,
+                            req.terminal,
+                            req.worktree,
+                            req.omp_session_id,
+                            new_run,
+                            now
+                        ],
                         row_to_session,
                     )
-                    .map_err(internal)?;
+                    .map_err(map_session_write_err)?;
                 (view, None, None)
             }
         };
@@ -384,18 +570,13 @@ pub fn update_session(
         }
         // A restarted flight (`--continue`) registers under a new terminal key and transfers its
         // own omp_session_id off its earlier terminal row.
-        if let Some(omp) = req.omp_session_id.as_deref()
-            && let Some(at) = session_key.rfind('@')
-        {
-            let flight_prefix = &session_key[..=at];
-            tx.execute(
-                "UPDATE sessions
-                 SET omp_session_id = NULL
-                 WHERE tower_id = ?1 AND omp_session_id = ?2 AND key <> ?3 AND instr(key, ?4) = 1",
-                params![tower_id, omp, session_key, flight_prefix],
-            )
-            .map_err(internal)?;
-        }
+        check_flight_conflicts(
+            &tx,
+            tower_id,
+            session_key,
+            req.worktree.as_deref(),
+            req.omp_session_id.as_deref(),
+        )?;
         match tx.execute(
             "UPDATE sessions
              SET worktree = COALESCE(?4, worktree),
