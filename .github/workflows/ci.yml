@@ -69,7 +69,7 @@ jobs:
               TESTS="./core/tests"
               ;;
             extras)
-              TESTS="./extras/tests"
+              TESTS=$(find ./extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort | paste -sd ' ' -)
               ;;
             program)
               TESTS=$(find . \( -path './.git' -o -path './node_modules' -o -path './client/node_modules' -o -path './target' -o -path './server/target' \) -prune -o -name '*.test.ts' ! -path './core/tests/*' ! -path './omp-session/tests/*' ! -path './extras/tests/*' ! -path './server/tests/*' ! -path './client/tests/*' ! -path './cli/tests/*' ! -path './program/tests/*/server.test.ts' -print | sort | paste -sd ' ' -)
@@ -124,7 +124,7 @@ jobs:
           fi
           echo "$RUNNER_TEMP/omp/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Run HTTP behaviour and live omp server tests
-        run: bun test server/tests client/tests cli/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts omp-session/tests/flight/flight-plan.test.ts
+        run: bun test server/tests client/tests cli/tests program/tests/tower/server.test.ts program/tests/flights/server.test.ts program/tests/board/server.test.ts omp-session/tests/shared/server.test.ts omp-session/tests/shared/server-omp.test.ts omp-session/tests/flight/server.test.ts omp-session/tests/flight/flight-plan.test.ts extras/tests/extras-omp.test.ts
 
   check:
     needs: [typecheck, test, rust]
