@@ -171,15 +171,19 @@ pub fn folder_place_key(dir: &Path) -> String {
     resolved.to_string_lossy().into_owned()
 }
 
+pub(crate) fn is_server_older(err: &ClientError) -> bool {
+    (err.status == 404 && err.code != "not_found") || err.status == 405
+}
+
 pub fn map_place_error(err: ClientError) -> AirportError {
-    if (err.status == 404 && err.code != "not_found") || err.status == 405 {
+    if is_server_older(&err) {
         AirportError::new(SERVER_OLDER_MESSAGE)
     } else {
         AirportError::new(err.message)
     }
 }
 
-fn resolve_show_client(
+pub(crate) fn resolve_show_client(
     cfg: &ServerConfig,
     env: &dyn Env,
     space: Option<&str>,
