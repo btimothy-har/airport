@@ -209,14 +209,14 @@ async function laydown(herdrHome: string, source: string, tools: InstallTools, r
 		}
 	};
 	// The program: its `.ts` files (the compiled program's entry and its macros are the program itself, not files it runs) and the controller's start script. The omp side, the flight plan engine with its kinds too, which a flight loads with `--extension`.
-	for (const folder of ["client", "core", "program"]) copyTree(folder, file => file !== path.join("program", "cli", "binary.ts") && file !== path.join("program", "install", "payload.ts") && (isProgram(path.basename(file)) || file === path.join("program", "tower", "controller.sh")));
+	for (const folder of ["client", "core", "program"]) copyTree(folder, file => file !== path.join("program", "cli", "binary.ts") && file !== path.join("program", "install", "payload.ts") && isProgram(path.basename(file)));
 	copyTree("omp-session", () => true);
 	// The folders omp reads as plugin roots (`--plugin-dir`), every file in each at the same paths: `prompts/commands/` (skills and commands for controllers alone) and `prompts/` itself, whose `agents/` and `skills/` both roles load.
 	for (const folder of ["commands", "agents", "skills"]) copyTree(path.join("prompts", folder), () => true);
 	// The prompt templates: the flight's is built (a release carries it; a checkout has it after `make template`) and the controller's is a tracked file; both are required and were checked at the start. The rest of prompts/templates/ reaches no machine otherwise.
 	for (const template of [CONTROLLER_TEMPLATE, FLIGHT_TEMPLATE]) copy(path.join(source, template), path.dirname(path.join(program, template)));
 	// Herdr runs the controller's start script as a program, whatever mode the checkout gave it.
-	fs.chmodSync(path.join(program, "program", "tower", "controller.sh"), 0o755);
+	fs.chmodSync(path.join(program, "omp-session", "controller", "controller.sh"), 0o755);
 
 	let start: string;
 	if ("binary" in tools) {
