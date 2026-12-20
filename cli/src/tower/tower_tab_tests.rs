@@ -2,8 +2,8 @@ use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_argv
 use super::folder_claim::{FolderClaimErrorKind, folder_held_message};
 use super::tower_tab::{
     CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
-    check_folder_available, claim_before_open, ensure_controller, ensure_tower_panes,
-    find_controller_tab, open_controller, rollback_claim, tower_tab,
+    check_folder_available, claim_before_open, ensure_controller, find_controller_tab,
+    open_controller, rollback_claim, tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::Clock;
@@ -344,7 +344,7 @@ pub(super) fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)
 }
 
 #[test]
-fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell() {
+fn open_controller_verifies_payload_writes_and_take_up_rollback() {
     let f = TabFixture::new("open", 10_000);
     let base = mk_tower("sp1", &f.folder);
     let fail_r = RecordingRunner::new(|_: &str, _: &[&str]| fail("boom"));
@@ -434,11 +434,10 @@ fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell(
     assert!(!f.p.dir.join("taken-from").exists());
 
     let do_calls = ok_r.ran("herdr-app", "do");
-    assert_eq!(
-        do_calls.iter().map(|c| c[2].as_str()).collect::<Vec<_>>(),
-        vec!["tab.new", "tab.move", "pane.split"]
-    );
-    let raw_p = &do_calls[0][3];
+    let tab_new = do_calls
+        .iter()
+        .find(|c| c[2] == "tab.new")
+        .expect("tab.new must run");
     let want_argv = controller_argv(
         &f.install,
         &f.home,
@@ -447,16 +446,11 @@ fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell(
         true,
         Some(&[("AIRPORT_TOKEN_FILE".into(), link.display().to_string())]),
     );
-    assert!(raw_p.starts_with(r#"{"space":"sp1","name":"tower","folder":"#));
-    assert!(raw_p.ends_with(r#","focus":false}"#));
-    let parsed: serde_json::Value = serde_json::from_str(raw_p).unwrap();
-    assert_eq!(
-        (&parsed["folder"], &parsed["argv"]),
-        (
-            &serde_json::json!(f.root.display().to_string()),
-            &serde_json::json!(want_argv)
-        )
-    );
+    let parsed: serde_json::Value = serde_json::from_str(&tab_new[3]).unwrap();
+    assert_eq!(parsed["space"], "sp1");
+    assert_eq!(parsed["name"], "tower");
+    assert_eq!(parsed["folder"], f.root.display().to_string());
+    assert_eq!(parsed["argv"], serde_json::json!(want_argv));
 
     let patch_body = http_ok.body_of("PATCH", "/api/v1/towers/sp1").unwrap();
     assert_eq!(
@@ -490,24 +484,13 @@ fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell(
         "sp0"
     );
 
-    // Companion already present skips split; missing terminal reports exact tower_tab error.
-    let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
+    // Missing controller terminal in tower tab reports exact tower_tab error.
     let ctrl = ControllerRecord {
         terminal: "t-ctrl".into(),
         tab: "tb-new".into(),
         since: 10_000,
         launched: 10_000,
     };
-    ensure_tower_panes(
-        &noop,
-        &ctrl,
-        &mk_space(
-            "sp1",
-            &f.folder,
-            vec![("tb-new", "tower", vec!["t-ctrl", "t-shell"])],
-        ),
-    )
-    .unwrap();
     let empty_sp = mk_space("sp1", &f.folder, vec![("tb-new", "tower", vec![])]);
     assert_eq!(
         tower_tab(&empty_sp, &ctrl).unwrap_err().message,

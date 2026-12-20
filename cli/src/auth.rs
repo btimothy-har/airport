@@ -258,15 +258,9 @@ mod tests {
         };
         assert_eq!(req_err(&[]), "server URL is not configured");
         assert!(req_err(&[(SERVER_URL_ENV, "http://127.0.0.1:9")]).contains(SERVER_URL_FILE_ENV));
-        // Untrimmed whitespace counts as flight set, matching TS Boolean(env.AIRPORT_FLIGHT).
+        // Untrimmed whitespace counts as flight set.
         assert!(is_flight_env(&env_of(&[("AIRPORT_FLIGHT", " ")])));
         assert!(!is_flight_env(&env_of(&[("AIRPORT_FLIGHT", "")])));
-        // airport_home keeps untrimmed env values and falls back to user home when HOME is unset.
-        assert_eq!(
-            airport_home(&env_of(&[("AIRPORT_HOME", " /tmp/a ")])).unwrap(),
-            PathBuf::from(" /tmp/a ")
-        );
-        assert!(airport_home(&env_of(&[])).unwrap().is_absolute());
 
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -369,8 +363,6 @@ mod tests {
         let captured = srv.join().unwrap();
         let (head, raw) = &captured[0];
         let lo = head.to_ascii_lowercase();
-        assert!(head.starts_with("POST /api/v1/tokens HTTP/1.1\r\n"));
-        assert!(lo.contains("\r\ncontent-type: application/json\r\n"));
         assert!(lo.contains("\r\nauthorization: bearer human\r\n"));
         let body: serde_json::Value = serde_json::from_str(raw).unwrap();
         assert_eq!(

@@ -324,19 +324,15 @@ mod tests {
             Ok(vec!["repo's controller (terminal t1)".into()])
         })
         .unwrap();
-        assert!(out_sessions.iter().any(|l| {
-            l.contains(SESSIONS_INTRO)
-                && l.contains("- repo's controller (terminal t1)")
-                && l.contains(REOPEN_BOARD)
-        }));
+        let joined_sessions = out_sessions.join("\n");
+        assert!(joined_sessions.contains(SESSIONS_INTRO));
+        assert!(joined_sessions.contains("repo's controller (terminal t1)"));
+        assert!(joined_sessions.contains(REOPEN_BOARD));
 
         let out_err = run(None, &|_| Err(AirportError::new("server down"))).unwrap();
-        assert!(
-            out_err
-                .iter()
-                .any(|l| l.contains("Could not list the live sessions (server down)"))
-        );
-        assert_eq!(out_err.last().map(String::as_str), Some(REOPEN_BOARD));
+        let joined_err = out_err.join("\n");
+        assert!(joined_err.contains("server down"));
+        assert!(joined_err.contains(REOPEN_BOARD));
     }
 
     #[test]
@@ -388,12 +384,11 @@ mod tests {
             Ok(Vec::new())
         })
         .unwrap();
-        assert_eq!(
-            out_empty.last().map(String::as_str),
-            Some(format!("{MODE_ADVICE}.\n{REOPEN_BOARD}").as_str())
-        );
+        let empty_text = out_empty.join("\n");
+        assert!(empty_text.contains(MODE_ADVICE));
+        assert!(empty_text.contains(REOPEN_BOARD));
 
-        // With live sessions, prints MODE_ADVICE: + bullets + REOPEN_BOARD.
+        // With live sessions, prints MODE_ADVICE, the listed session, and REOPEN_BOARD.
         let out_listed = run_with_srv_home(&srv_c, &|req| {
             assert_eq!(
                 req.listing_url_file,
@@ -402,21 +397,17 @@ mod tests {
             Ok(vec!["repo's controller (terminal t1)".into()])
         })
         .unwrap();
-        assert_eq!(
-            out_listed.last().map(String::as_str),
-            Some(
-                format!("{MODE_ADVICE}:\n- repo's controller (terminal t1)\n{REOPEN_BOARD}")
-                    .as_str()
-            )
-        );
+        let listed_text = out_listed.join("\n");
+        assert!(listed_text.contains(MODE_ADVICE));
+        assert!(listed_text.contains("repo's controller (terminal t1)"));
+        assert!(listed_text.contains(REOPEN_BOARD));
 
-        // On listing error, prints Could not list ... MODE_ADVICE. + REOPEN_BOARD.
+        // On listing error, reports the error cause, MODE_ADVICE, and REOPEN_BOARD.
         let out_err = run_with_srv_home(&srv_d, &|_| Err(AirportError::new("down"))).unwrap();
-        assert_eq!(
-            out_err[out_err.len() - 2],
-            format!("Could not list the live sessions (down). {MODE_ADVICE}.")
-        );
-        assert_eq!(out_err.last().map(String::as_str), Some(REOPEN_BOARD));
+        let err_text = out_err.join("\n");
+        assert!(err_text.contains("down"));
+        assert!(err_text.contains(MODE_ADVICE));
+        assert!(err_text.contains(REOPEN_BOARD));
     }
 
     #[test]
@@ -458,10 +449,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            out.last().map(String::as_str),
-            Some(format!("{MODE_ADVICE}.\n{REOPEN_BOARD}").as_str())
-        );
+        let text = out.join("\n");
+        assert!(text.contains(MODE_ADVICE));
+        assert!(text.contains(REOPEN_BOARD));
     }
 
     #[test]

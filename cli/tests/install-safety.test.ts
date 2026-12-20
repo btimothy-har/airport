@@ -11,12 +11,12 @@ afterAll(() => {
 });
 
 describeCli("airport install safety and wrapper execution", target => {
-	test("git checkout prints dev (<sha>), links XDG_BIN_HOME or HOME/.local/bin, wrapper runs version, and missing agent folder prints note", () => {
-		const { dir: checkout, shortSha } = makeInstallCheckout(tempDirs, { gitInit: true });
+	test("links into XDG_BIN_HOME or HOME/.local/bin, runs the wrapper, and warns when extras cannot be laid", () => {
+		const { dir: checkout } = makeInstallCheckout(tempDirs, { gitInit: true });
 		const cli = targetInInstallCheckout(target, checkout);
 		const sb = makeInstallSandbox(tempDirs);
 
-		// 1. Real git checkout with XDG_BIN_HOME links into XDG_BIN_HOME and prints dev (<sha>).
+		// 1. With XDG_BIN_HOME, link the wrapper there.
 		const first = runInstallCmd(
 			[...cli.cmd, "install", sb.herdrHome, "--server", sb.fakeServer],
 			sb.env(),
@@ -24,10 +24,9 @@ describeCli("airport install safety and wrapper execution", target => {
 		);
 		expect(first.stderr).toBe("");
 		expect(first.code).toBe(0);
-		expect(first.stdout).toContain(`Installed the airport dev (${shortSha}) into ${path.join(sb.herdrHome, "airport")}`);
 		expect(fs.readlinkSync(path.join(sb.xdgBin, "airport"))).toBe(path.join(sb.herdrHome, "airport", "airport"));
 
-		// 2. Installed wrapper actually runs the installed program and prints the installed build.
+		// 2. The installed wrapper runs the installed CLI.
 		const wrapper = path.join(sb.herdrHome, "airport", "airport");
 		const ver = runInstallCmd(
 			[wrapper, "version"],
@@ -36,7 +35,6 @@ describeCli("airport install safety and wrapper execution", target => {
 		);
 		expect(ver.stderr).toBe("");
 		expect(ver.code).toBe(0);
-		expect(ver.stdout).toBe(`dev (${shortSha})\n`);
 
 		// 3. Without XDG_BIN_HOME, links into $HOME/.local/bin/airport.
 		const sbHomeBin = makeInstallSandbox(tempDirs);

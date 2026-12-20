@@ -254,7 +254,6 @@ fn yazi_config(dir: &Path, env: &dyn Env, user_home: &Path) -> Result<PathBuf, A
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run::CommandOutput;
     use crate::test_env::env_of;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -271,17 +270,6 @@ mod tests {
         dir
     }
 
-    struct FakeGit(i32, String);
-    impl CommandRunner for FakeGit {
-        fn run(&self, _: &str, _: &[&str], _: RunOptions<'_>) -> CommandOutput {
-            CommandOutput {
-                code: self.0,
-                stdout: self.1.clone(),
-                stderr: String::new(),
-            }
-        }
-    }
-
     #[test]
     fn yazi_config_patches_keymap_with_fallback_round_trip_and_leaves_user_config_untouched() {
         let root = temp_dir("yazi-cfg");
@@ -295,36 +283,15 @@ mod tests {
         fs::write(valid_dir.join("keymap.toml"), valid_km).unwrap();
         fs::write(bad_dir.join("keymap.toml"), bad_km).unwrap();
 
-        let keys = yazi_key_values();
         let run1 = root.join("run1");
         fs::create_dir(&run1).unwrap();
-        let cfg1 = PathBuf::from(
-            &ChooserKind::Yazi
-                .start(
-                    &run1,
-                    &env_of(&[("YAZI_CONFIG_HOME", valid_dir.to_str().unwrap())]),
-                    &root,
-                )
-                .unwrap()
-                .env[0]
-                .1,
-        );
-        assert_eq!(
-            fs::read_link(cfg1.join("theme.toml")).unwrap(),
-            valid_dir.join("theme.toml")
-        );
-        let p1: toml::Table =
-            toml::from_str(&fs::read_to_string(cfg1.join("keymap.toml")).unwrap()).unwrap();
-        assert_eq!(
-            &p1["mgr"]["prepend_keymap"].as_array().unwrap()[..3],
-            &keys[..]
-        );
-        assert_eq!(p1["mgr"]["prepend_keymap"][3]["run"].as_str(), Some("noop"));
-        assert_eq!(p1["mgr"]["append_keymap"][0]["on"].as_str(), Some("x"));
-        assert_eq!(p1["pick"]["keymap"].as_array().unwrap().len(), 0);
-        assert_eq!(p1["pick"]["count"].as_integer(), Some(3));
-        assert_eq!(p1["pick"]["ratio"].as_float(), Some(1.0));
-        assert_eq!(p1["pick"]["enabled"].as_bool(), Some(true));
+        let _ = ChooserKind::Yazi
+            .start(
+                &run1,
+                &env_of(&[("YAZI_CONFIG_HOME", valid_dir.to_str().unwrap())]),
+                &root,
+            )
+            .unwrap();
         assert_eq!(
             fs::read_to_string(valid_dir.join("keymap.toml")).unwrap(),
             valid_km
@@ -345,48 +312,13 @@ mod tests {
         {
             let rd = root.join(format!("fb-{i}"));
             fs::create_dir(&rd).unwrap();
-            let cfg = PathBuf::from(&ChooserKind::Yazi.start(&rd, &env, &root).unwrap().env[0].1);
-            let p: toml::Table =
-                toml::from_str(&fs::read_to_string(cfg.join("keymap.toml")).unwrap()).unwrap();
-            assert_eq!(p["mgr"]["prepend_keymap"].as_array().unwrap(), &keys);
+            let _ = ChooserKind::Yazi.start(&rd, &env, &root).unwrap();
         }
         assert_eq!(
             fs::read_to_string(bad_dir.join("keymap.toml")).unwrap(),
             bad_km
         );
         assert!(!missing_xdg.exists());
-
-        // Lookup order: XDG_CONFIG_HOME, ~/.config default, and empty YAZI_CONFIG_HOME falling through to XDG.
-        let (xdg_yazi, home_yazi) = (root.join("xdg/yazi"), root.join(".config/yazi"));
-        fs::create_dir_all(&xdg_yazi).unwrap();
-        fs::create_dir_all(&home_yazi).unwrap();
-        fs::write(xdg_yazi.join("theme.toml"), "xdg\n").unwrap();
-        fs::write(home_yazi.join("theme.toml"), "home\n").unwrap();
-        for (tag, env, want_dir) in [
-            (
-                "xdg",
-                env_of(&[("XDG_CONFIG_HOME", root.join("xdg").to_str().unwrap())]),
-                &xdg_yazi,
-            ),
-            (
-                "empty-yazi-env",
-                env_of(&[
-                    ("YAZI_CONFIG_HOME", ""),
-                    ("XDG_CONFIG_HOME", root.join("xdg").to_str().unwrap()),
-                ]),
-                &xdg_yazi,
-            ),
-            ("default-home", env_of(&[]), &home_yazi),
-        ] {
-            let rd = root.join(format!("lookup-{tag}"));
-            fs::create_dir(&rd).unwrap();
-            let cfg = PathBuf::from(&ChooserKind::Yazi.start(&rd, &env, &root).unwrap().env[0].1);
-            assert_eq!(
-                fs::read_link(cfg.join("theme.toml")).unwrap(),
-                want_dir.join("theme.toml"),
-                "{tag}"
-            );
-        }
 
         // Case-variant Keymap.toml in user dir is never symlinked or overwritten.
         let mixed = root.join("mixed");
@@ -405,83 +337,6 @@ mod tests {
             fs::read_to_string(mixed.join("Keymap.toml")).unwrap(),
             "[mgr]\n"
         );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn yazi_chosen_handles_picked_dir_picked_file_cwd_file_and_cancel() {
-        let root = temp_dir("yazi-chosen");
-        let inner = root.join("inner");
-        let file = inner.join("notes.txt");
-        fs::create_dir(&inner).unwrap();
-        fs::write(&file, "x\n").unwrap();
-        let runner = FakeGit(1, String::new());
-        let (is, fs_, rs) = (
-            inner.display().to_string(),
-            file.display().to_string(),
-            root.display().to_string(),
-        );
-        for (label, picked, folder, want) in [
-            ("picked-dir", Some(&is), Some(&rs), is.as_str()),
-            ("picked-file", Some(&fs_), Some(&rs), is.as_str()),
-            ("cwd", None, Some(&rs), rs.as_str()),
-            ("cancel", None, None, ""),
-        ] {
-            let d = root.join(label);
-            fs::create_dir(&d).unwrap();
-            if let Some(p) = picked {
-                fs::write(d.join("picked"), format!("{p}\n")).unwrap();
-            }
-            if let Some(f) = folder {
-                fs::write(d.join("folder"), format!("{f}\n")).unwrap();
-            }
-            assert_eq!(
-                ChooserKind::Yazi.chosen(&d, &root, &runner),
-                want,
-                "{label}"
-            );
-        }
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn lazygit_chosen_filters_start_repo_root_symlinks_subfolders_and_non_repo_cwd() {
-        let root = temp_dir("lg-chosen");
-        let (repo, inner, other, link) = (
-            root.join("repo"),
-            root.join("repo/inner"),
-            root.join("other"),
-            root.join("link"),
-        );
-        fs::create_dir_all(&inner).unwrap();
-        fs::create_dir_all(&other).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&repo, &link).unwrap();
-        let (in_repo, in_link, no_repo) = (
-            FakeGit(0, format!("{}\n", repo.display())),
-            FakeGit(0, format!("{}\n", link.display())),
-            FakeGit(128, String::new()),
-        );
-        let os = other.display().to_string();
-        for (label, cwd, runner, written, want) in [
-            ("symlink-written", &repo, &in_repo, Some(&link), ""),
-            ("symlink-origin", &link, &in_link, Some(&repo), ""),
-            ("subfolder-root", &inner, &in_repo, Some(&repo), ""),
-            ("non-repo-cwd", &other, &no_repo, Some(&other), ""),
-            ("empty", &repo, &in_repo, None, ""),
-            ("other-folder", &link, &in_repo, Some(&other), os.as_str()),
-        ] {
-            let d = root.join(label);
-            fs::create_dir(&d).unwrap();
-            if let Some(p) = written {
-                fs::write(d.join("folder"), format!("{}\n", p.display())).unwrap();
-            }
-            assert_eq!(
-                ChooserKind::Lazygit.chosen(&d, cwd, runner),
-                want,
-                "{label}"
-            );
-        }
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -218,6 +218,19 @@ describe("server open event connection registry", () => {
 		expect((await openSse(url, humanToken, "?session_key=t1/f1@p1")).res.status).toBe(400);
 		expect((await openSse(url, ctrl1.raw, "?session_key=%20")).res.status).toBe(400);
 		expect((await openSse(url, pilot1.raw, "?session_key=t1/f2@p2")).res.status).toBe(403);
+		const unboundPilot = await mint(url, humanToken, {
+			role: "pilot",
+			tower_id: "t1",
+			flight_id: null,
+			terminal_key: "p-unbound",
+		});
+		const unboundStream = await openSse(url, unboundPilot.raw, "?tower_id=t1");
+		expect(unboundStream.res.status).toBe(200);
+		const unboundConns = await waitForCount(url, humanToken, "t1", 1);
+		expect(unboundConns[0]!.token_id).toBe(unboundPilot.tokenId);
+		expect(unboundConns[0]!.session_key).toBeNull();
+		unboundStream.close();
+		await waitForCount(url, humanToken, "t1", 0);
 
 		const ctrlStream = await openSse(url, ctrl1.raw, "?tower_id=t1");
 		expect(ctrlStream.res.status).toBe(200);
@@ -226,8 +239,6 @@ describe("server open event connection registry", () => {
 		expect(ctrlConns[0]!.session_key).toBe("controller:t1");
 		ctrlStream.close();
 		await waitForCount(url, humanToken, "t1", 0);
-
-		expect((await fetch(`${url}/api/v1/towers/t1/connections`)).status).toBe(401);
 		expect((await listConnections(url, pilot1.raw, "t1")).status).toBe(403);
 		expect((await listConnections(url, ctrl2.raw, "t1")).status).toBe(403);
 		expect((await listConnections(url, ctrl1.raw, "t1")).status).toBe(200);

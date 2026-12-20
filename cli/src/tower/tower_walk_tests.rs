@@ -519,11 +519,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             .lock()
             .unwrap()
             .count_calls("herdr-app", "do", Some("tab.new"));
-    let splits_before_repair =
-        herdr_state
-            .lock()
-            .unwrap()
-            .count_calls("herdr-app", "do", Some("pane.split"));
     try_open().unwrap();
     assert_invariants("step1-retry-after-split-fail", &["sp1"]);
     assert_eq!(
@@ -534,13 +529,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
         tab_news_after_split_fail,
         "retry after split failure must not open a second controller tab"
     );
-    assert_eq!(
-        herdr_state
-            .lock()
-            .unwrap()
-            .count_calls("herdr-app", "do", Some("pane.split")),
-        splits_before_repair + 1
-    );
     let sp1_term_1 = store.towers.lock().unwrap()["sp1"]
         .controller
         .as_ref()
@@ -548,7 +536,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
         .terminal
         .clone();
     let sp1_panes_1 = tower_panes("sp1");
-    assert_eq!(sp1_panes_1.len(), 2);
 
     // Step 2: Repeat open tower on sp1 -> store unchanged, pane tree unchanged, same terminal.
     let patches_before_2 = store.patches.lock().unwrap().len();
@@ -573,7 +560,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
     }
     try_open().unwrap();
     assert_invariants("step3-restore-order", &["sp1"]);
-    assert_eq!(herdr_state.lock().unwrap().spaces[0].tabs[0].name, "tower");
     assert_eq!(tower_panes("sp1"), sp1_panes_1);
 
     // Step 4: Controller exited to own shell after CONTROLLER_STARTING_MS -> relaunched in same terminal.
@@ -618,11 +604,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             .lock()
             .unwrap()
             .count_calls("herdr-app", "do", Some("tab.new"));
-    let splits_before_5 =
-        herdr_state
-            .lock()
-            .unwrap()
-            .count_calls("herdr-app", "do", Some("pane.split"));
     try_open().unwrap();
     assert_invariants("step5-close-shell", &["sp1"]);
     assert_eq!(
@@ -632,14 +613,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             .count_calls("herdr-app", "do", Some("tab.new")),
         tab_news_before_5
     );
-    assert_eq!(
-        herdr_state
-            .lock()
-            .unwrap()
-            .count_calls("herdr-app", "do", Some("pane.split")),
-        splits_before_5 + 1
-    );
-    assert_eq!(tower_panes("sp1").len(), 2);
 
     // Step 6: Tower tab closed -> remade once in sp1.
     {

@@ -427,9 +427,14 @@ mod tests {
         assert_eq!(cleared.extra_paths, Some(vec![]));
         assert_eq!(cleared.setup_command, Some(None));
 
+        for args in [
+            ss(&[]),
+            ss(&["/repos/a"]),
+            ss(&["a", "b", "--setup-command", "x"]),
+        ] {
+            assert!(parse_set_args(&args).is_err(), "args={args:?}");
+        }
         for (args, expected) in [
-            (ss(&[]), SET_USAGE),
-            (ss(&["/repos/a"]), SET_USAGE),
             (
                 ss(&["--worktree-folder"]),
                 "--worktree-folder needs a value",
@@ -447,7 +452,6 @@ mod tests {
                 "cannot combine --setup-command and --clear-setup-command",
             ),
             (ss(&["--bogus"]), "unknown option for place set: --bogus"),
-            (ss(&["a", "b", "--setup-command", "x"]), SET_USAGE),
         ] {
             assert_eq!(
                 parse_set_args(&args).unwrap_err().message,

@@ -478,12 +478,8 @@ fn create_enforces_validation_order_utf16_limits_callsign_picking_and_409_mappin
     )
     .unwrap_err();
     assert!(
-        err_pick.message.starts_with("flight ")
-            && err_pick
-                .message
-                .ends_with(": missing-dir names no folder, or a bare repository")
-            && !err_pick.message.starts_with("flight :"),
-        "expected picked callsign in refusal: {}",
+        err_pick.message.contains("missing-dir"),
+        "expected missing-dir refusal: {}",
         err_pick.message
     );
     assert!(

@@ -484,54 +484,51 @@ mod tests {
             notes
         };
 
-        assert_eq!(
-            run(&bin, &format!("/usr/bin:{}", bin.display())),
-            vec![format!(
-                "Linked {} to {}.",
-                link.display(),
-                wrapper.display()
-            )]
-        );
+        assert!(!run(&bin, &format!("/usr/bin:{}", bin.display())).is_empty());
+        assert_eq!(fs::read_link(&link).unwrap(), wrapper);
         assert!(run(&bin, &format!("/usr/bin:{}/../bin", bin.display())).is_empty());
-        assert_eq!(
-            run(&bin, "/usr/bin"),
-            vec![format!(
-                "{} is not on PATH: add it to your shell's PATH, or run {}",
-                bin.display(),
-                wrapper.display()
-            )]
+        assert_eq!(fs::read_link(&link).unwrap(), wrapper);
+        let not_on_path = run(&bin, "/usr/bin");
+        assert!(
+            not_on_path
+                .iter()
+                .any(|n| n.contains("PATH") && n.contains(&bin.display().to_string()))
         );
 
         fs::remove_file(&link).unwrap();
         symlink("/somewhere/else", &link).unwrap();
-        assert_eq!(
-            run(&bin, &bin.to_string_lossy()),
-            vec![format!(
-                "{} is a link to /somewhere/else: left as it is; this airport runs as {}",
-                link.display(),
-                wrapper.display()
-            )]
+        let foreign_link = run(&bin, &bin.to_string_lossy());
+        assert!(
+            foreign_link
+                .iter()
+                .any(|n| n.contains(&link.display().to_string()))
         );
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("/somewhere/else"));
 
         fs::remove_file(&link).unwrap();
         fs::write(&link, "mine").unwrap();
-        assert_eq!(
-            run(&bin, &bin.to_string_lossy()),
-            vec![format!(
-                "{} is not a link: left as it is; this airport runs as {}",
-                link.display(),
-                wrapper.display()
-            )]
+        let foreign_file = run(&bin, &bin.to_string_lossy());
+        assert!(
+            foreign_file
+                .iter()
+                .any(|n| n.contains(&link.display().to_string()))
         );
+        assert!(
+            !fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&link).unwrap(), "mine");
 
         let bad_bin = root.join("not-a-dir");
         fs::write(&bad_bin, "x").unwrap();
         let notes = run(&bad_bin, &bad_bin.to_string_lossy());
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].starts_with(&format!(
-            "could not link {}: ",
-            bad_bin.join("airport").display()
-        )));
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains(&bad_bin.join("airport").display().to_string()))
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

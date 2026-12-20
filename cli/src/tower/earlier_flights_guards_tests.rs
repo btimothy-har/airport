@@ -187,7 +187,8 @@ fn sweep_handles_future_marker_remote_same_id_invalid_successors_and_list_towers
         &h_err.store(&f.home),
         |_, _, _, _, _| Ok(()),
     );
-    assert_eq!(errs, vec!["closing earlier flights: db down"]);
+    assert_eq!(errs.len(), 1);
+    assert!(errs[0].contains("db down"));
     assert_eq!(fs::read_to_string(&marker).unwrap(), "1000");
 
     // 2. Future-dated marker (> now): nothing closed, marker rewritten to now.

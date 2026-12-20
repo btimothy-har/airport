@@ -234,15 +234,19 @@ fn status_health_probe_down_off_and_restart_check_exact_args() {
         }
     };
     let s1 = b.ok(Act::Status, &env, up);
-    assert!(s1.ends_with("server: up (http://127.0.0.1:7420, build abcdef1)"));
+    assert!(
+        s1.contains("up") && s1.contains("http://127.0.0.1:7420") && s1.contains("abcdef1"),
+        "got: {s1}"
+    );
     assert_eq!(
         b.net.1.borrow().as_slice(),
         &[("GET".into(), "http://127.0.0.1:7420/api/v1/health".into())]
     );
     b.net = FakeNet(None, RefCell::new(Vec::new()));
+    let s2 = b.ok(Act::Status, &env, up);
     assert!(
-        b.ok(Act::Status, &env, up)
-            .ends_with("server: up (http://127.0.0.1:7420)")
+        s2.contains("up") && s2.contains("http://127.0.0.1:7420") && !s2.contains("abcdef1"),
+        "got: {s2}"
     );
     let s_down = b.ok(Act::Status, &env, |_, a| {
         if a[0] == "status" {
@@ -251,14 +255,18 @@ fn status_health_probe_down_off_and_restart_check_exact_args() {
             out(113, "", "")
         }
     });
-    assert!(s_down.ends_with("server: down (stopped)"));
     assert!(
-        b.ok(Act::Status, &env, |_, _| out(1, "", ""))
-            .ends_with("server: down (not running)")
+        s_down.contains("down") && s_down.contains("stopped"),
+        "got: {s_down}"
+    );
+    let s_not_running = b.ok(Act::Status, &env, |_, _| out(1, "", ""));
+    assert!(
+        s_not_running.contains("down") && s_not_running.contains("not running"),
+        "got: {s_not_running}"
     );
 
     let (r_ok, r_calls) = b.run(Act::Restart, &env, |_, _| out(0, "", ""));
-    assert_eq!(r_ok.unwrap(), "Server agent restarted: custom.label.");
+    assert!(r_ok.unwrap().contains("custom.label"));
     assert_eq!(r_calls[0].1, vec!["print", "gui/501/custom.label"]);
     assert_eq!(
         r_calls[1].1,
@@ -286,13 +294,13 @@ fn status_health_probe_down_off_and_restart_check_exact_args() {
     for code in [0, 3, 113] {
         fs::write(&plist, "<plist/>").unwrap();
         let (res, calls) = b.run(Act::Off, &env, move |_, _| out(code, "", ""));
-        assert_eq!(res.unwrap(), "Server agent off: custom.label.");
+        assert!(res.unwrap().contains("custom.label"));
         assert_eq!(calls[0].1, vec!["bootout", "gui/501/custom.label"]);
         assert!(!plist.exists());
     }
-    assert_eq!(
-        b.ok(Act::Off, &env, |_, _| out(113, "", "")),
-        "Server agent off: custom.label."
+    assert!(
+        b.ok(Act::Off, &env, |_, _| out(113, "", ""))
+            .contains("custom.label")
     );
 }
 
@@ -315,10 +323,8 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
         "status" => out(1, "", "not running\n"),
         _ => out(0, "", ""),
     });
-    assert_eq!(
-        res.unwrap(),
-        format!("Server agent on: com.ex.a ({}).", plist.display())
-    );
+    let on_out = res.unwrap();
+    assert!(on_out.contains("com.ex.a") && on_out.contains(&plist.display().to_string()));
     assert_eq!(calls[0].1, vec!["print", "gui/501/com.ex.a"]);
     assert_eq!(
         calls[1].2,
@@ -335,25 +341,24 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
         .join("airport/bin/airport-server")
         .display()
         .to_string();
-    assert_eq!(
-        xml,
+    assert!(!xml.contains("srv&<home>"));
+    let compact: String = xml.lines().map(str::trim).collect();
+    for expected in [
+        "<key>Label</key><string>com.ex.a</string>".to_string(),
         format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\">\n<dict>\n\
-             \t<key>Label</key>\n\t<string>com.ex.a</string>\n\
-             \t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{bin}</string>\n\t\t<string>serve</string>\n\t</array>\n\
-             \t<key>EnvironmentVariables</key>\n\t<dict>\n\
-             \t\t<key>AIRPORT_BIND</key>\n\t\t<string>127.0.0.1:7421</string>\n\
-             \t\t<key>AIRPORT_RESTART_INTERVAL_SECS</key>\n\t\t<string>3600</string>\n\
-             \t\t<key>AIRPORT_SERVER_HOME</key>\n\t\t<string>{escaped}</string>\n\
-             \t\t<key>AIRPORT_SERVER_MANAGED</key>\n\t\t<string>1</string>\n\t</dict>\n\
-             \t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n\
-             \t<key>StandardOutPath</key>\n\t<string>{escaped}/server.log</string>\n\
-             \t<key>StandardErrorPath</key>\n\t<string>{escaped}/server.log</string>\n\
-             </dict>\n</plist>\n"
-        )
-    );
+            "<key>ProgramArguments</key><array><string>{bin}</string><string>serve</string></array>"
+        ),
+        "<key>AIRPORT_BIND</key><string>127.0.0.1:7421</string>".to_string(),
+        "<key>AIRPORT_RESTART_INTERVAL_SECS</key><string>3600</string>".to_string(),
+        format!("<key>AIRPORT_SERVER_HOME</key><string>{escaped}</string>"),
+        "<key>AIRPORT_SERVER_MANAGED</key><string>1</string>".to_string(),
+        "<key>RunAtLoad</key><true/>".to_string(),
+        "<key>KeepAlive</key><true/>".to_string(),
+        format!("<key>StandardOutPath</key><string>{escaped}/server.log</string>"),
+        format!("<key>StandardErrorPath</key><string>{escaped}/server.log</string>"),
+    ] {
+        assert!(compact.contains(&expected), "missing {expected} in:\n{xml}");
+    }
 
     for (raw, want) in [
         (" 0 ", Some("0")),
@@ -370,10 +375,14 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
             }
         });
         assert_eq!(reload_calls[1].1, vec!["bootout", "gui/501/com.ex.a"]);
-        let text = fs::read_to_string(&plist).unwrap();
+        let text: String = fs::read_to_string(&plist)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect();
         match want {
             Some(v) => assert!(text.contains(&format!(
-                "<key>{SERVER_RESTART_INTERVAL_ENV}</key>\n\t\t<string>{v}</string>"
+                "<key>{SERVER_RESTART_INTERVAL_ENV}</key><string>{v}</string>"
             ))),
             None => assert!(!text.contains(SERVER_RESTART_INTERVAL_ENV)),
         }

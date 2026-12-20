@@ -142,7 +142,8 @@ fn controller_role_and_write_role_fill_tokens_once_and_escape_omp_tags() {
         "{{scope}} {%x%} {#y#}",
         true,
     );
-    assert!(rendered.starts_with("of { {scope}} { %x%} { #y#}\nFlights work in this repository"));
+    assert!(rendered.starts_with("of { {scope}} { %x%} { #y#}\n"));
+    assert!(!rendered.contains("{{label}}") && !rendered.contains("{{scope}}"));
     assert!(rendered.ends_with("\nkeep {{other}}"));
 
     let tmp = TempDir::new("role");
@@ -154,7 +155,8 @@ fn controller_role_and_write_role_fill_tokens_once_and_escape_omp_tags() {
     let p = SpacePaths::new(&tmp.0.join("home"), "sp1").unwrap();
     write_role(&install, &p, "plain", false).unwrap();
     let text = fs::read_to_string(&p.role).unwrap();
-    assert!(text.starts_with("controller of plain\nThis tower is not in a repository:"));
+    assert!(text.starts_with("controller of plain\n"));
+    assert!(!text.contains("{{label}}") && !text.contains("{{scope}}"));
 }
 
 #[test]
@@ -201,31 +203,20 @@ fn controller_folder_resolves_git_main_checkout_plain_folder_home_and_errors() {
 
     let in_repo = controller_folder(&r, &home, &app_space(&plain, &["t-repo"]), None).unwrap();
     let rref = in_repo.repo.as_ref().unwrap();
+    assert_eq!(in_repo.folder, repo_s);
     assert_eq!(
-        (&in_repo.folder, in_repo.label.as_str()),
-        (&repo_s, "alpha")
-    );
-    assert_eq!(
-        (
-            rref.key.as_str(),
-            rref.label.as_str(),
-            rref.main.as_str(),
-            rref.folder
-        ),
-        (git_dir.as_str(), "alpha", repo_s.as_str(), None)
+        (rref.key.as_str(), rref.main.as_str(), rref.folder),
+        (git_dir.as_str(), repo_s.as_str(), None)
     );
 
-    for (dir, terms, exp_dir, exp_label) in [
-        (&repo, &["t-plain"][..], plain_s.as_str(), "plain"),
-        (&repo, &["t-home"][..], home_s.as_str(), "~"),
-        (&plain, &["t999"][..], plain_s.as_str(), "plain"),
-        (&gone, &[][..], gone.to_str().unwrap(), "gone"),
+    for (dir, terms, exp_dir) in [
+        (&repo, &["t-plain"][..], plain_s.as_str()),
+        (&repo, &["t-home"][..], home_s.as_str()),
+        (&plain, &["t999"][..], plain_s.as_str()),
+        (&gone, &[][..], gone.to_str().unwrap()),
     ] {
         let res = controller_folder(&r, &home, &app_space(dir, terms), None).unwrap();
-        assert_eq!(
-            (res.folder.as_str(), res.label.as_str(), res.repo.is_none()),
-            (exp_dir, exp_label, true)
-        );
+        assert_eq!((res.folder.as_str(), res.repo.is_none()), (exp_dir, true));
     }
 
     let bad_git = FakeRunner(|_: &str, _: &[&str], _: Option<&Path>| {

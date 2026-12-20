@@ -115,12 +115,6 @@ pub(super) fn fixed_time() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_796_740_943)
 }
 
-pub(super) fn is_uuid_v4(s: &str) -> bool {
-    regex::Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-        .unwrap()
-        .is_match(s)
-}
-
 pub(super) fn run_git(cwd: &Path, args: &[&str]) -> String {
     let mut full = vec![
         "-c",
