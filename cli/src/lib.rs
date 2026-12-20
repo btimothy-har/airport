@@ -217,3 +217,6 @@ pub(crate) mod test_env {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod guards_coverage_tests;
