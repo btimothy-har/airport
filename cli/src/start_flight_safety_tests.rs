@@ -18,7 +18,6 @@ fn out(code: i32, stdout: &str) -> CommandOutput {
     }
 }
 
-
 fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
