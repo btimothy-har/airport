@@ -1,12 +1,22 @@
 //! Flight launch helpers (role/charter rendering, terminal naming, pilot tokens, and cross-tower
 //! launch lock), matching `program/flights/launch.ts` and `program/server-store.ts`.
 
-use crate::auth::atomic_symlink;
+use crate::auth::{airport_home, atomic_symlink, user_home};
 use crate::copies::mkdir_0700;
-use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::flight_state::{end_terminal, is_main, others_in_worktree};
+use crate::herdr::{hc_json, live_terminals};
+use crate::http::{
+    ADMIN_TOKEN_FILE_ENV, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
+    TOKEN_FILE_ENV, encode_segment,
+};
+use crate::run::CommandRunner;
 use crate::{AirportError, Clock, Env};
-use airport_protocol::{FlightRecord, MintTokenRequest, MintTokenResponse, TokenRole};
+use airport_protocol::{
+    FlightEffort, FlightRecord, MintTokenRequest, MintTokenResponse, ReleaseAllTicketsRequest,
+    ReleaseAllTicketsResponse, SessionListResponse, TokenRole, Tower,
+};
 use serde::de::IgnoredAny;
+use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -23,6 +33,39 @@ const REPO_RESTART: &str = "Your session ended and was started again. Your workt
 pub enum LaunchRestart {
     Continued,
     Remade { was: String },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchSpec<'a> {
+    pub tower_label: &'a str,
+    pub main: &'a Path,
+    pub worktree: Option<&'a Path>,
+    pub restart: Option<&'a LaunchRestart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchError {
+    pub error: AirportError,
+    pub still_running: bool,
+}
+
+impl From<AirportError> for LaunchError {
+    fn from(error: AirportError) -> Self {
+        Self {
+            error,
+            still_running: false,
+        }
+    }
+}
+
+pub struct LaunchContext<'a> {
+    pub runner: &'a dyn CommandRunner,
+    pub env: &'a dyn Env,
+    pub clock: &'a dyn Clock,
+    pub cfg: &'a ServerConfig,
+    pub caller: &'a HttpClient,
+    pub install_dir: Option<&'a Path>,
+    pub user_home: Option<&'a Path>,
 }
 
 fn io_err(err: io::Error) -> AirportError {
@@ -277,6 +320,271 @@ where
     result
 }
 
+fn resolve_install(explicit: Option<&Path>) -> Result<PathBuf, AirportError> {
+    if let Some(dir) = explicit {
+        return Ok(dir.to_path_buf());
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe
+            .ancestors()
+            .skip(1)
+            .find(|a| a.join(FLIGHT_TEMPLATE).is_file())
+    {
+        return Ok(dir.to_path_buf());
+    }
+    Err(AirportError::new(format!(
+        "cannot read {FLIGHT_TEMPLATE}: airport is not installed"
+    )))
+}
+
+fn release_all_tickets(
+    cfg: &ServerConfig,
+    env: &dyn Env,
+    space: &str,
+    session: &str,
+) -> Result<(), AirportError> {
+    let client = if session.starts_with(&format!("{space}/"))
+        || cfg.resolve_host_token_file(env).is_none()
+    {
+        cfg.controller_client(env, space)?
+    } else {
+        cfg.admin_client(env)?
+    };
+    let req = ReleaseAllTicketsRequest {
+        holder: session.into(),
+        reason: "the flight did not start".into(),
+    };
+    client
+        .post_json::<_, ReleaseAllTicketsResponse>("/api/v1/tickets/release-all", &req, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(())
+}
+
+/// Writes `flight-<id>.md`, launches omp under the cross-tower lock, mints its pilot token, waits
+/// up to 5 s, checks continued starts against `others_in_worktree`, and records via `record`.
+/// Rolls back terminal, token, and tickets on failure (`still_running = true` when the terminal
+/// could not be ended and did not exit).
+pub fn launch_flight<F>(
+    ctx: &LaunchContext<'_>,
+    tower: &Tower,
+    flight: &FlightRecord,
+    spec: &LaunchSpec<'_>,
+    record: F,
+) -> Result<String, LaunchError>
+where
+    F: FnOnce(&FlightRecord) -> Result<(), AirportError>,
+{
+    let nested_parent = match &tower.controller {
+        Some(c) => live_terminals(ctx.runner)?
+            .get(&c.terminal)
+            .is_some_and(|i| i.state == "live")
+            .then_some(c.terminal.as_str()),
+        None => None,
+    };
+    let home = airport_home(ctx.env)?;
+    let uhome = match ctx.user_home {
+        Some(p) => p.to_path_buf(),
+        None => user_home(ctx.env)?,
+    };
+    let install = resolve_install(ctx.install_dir)?;
+    let tpl_path = install.join(FLIGHT_TEMPLATE);
+    let tpl = fs::read_to_string(&tpl_path)
+        .map_err(|e| AirportError::new(format!("cannot read {}: {e}", tpl_path.display())))?;
+    let role_path = flight_role_path(&home, &tower.id, &flight.id);
+    if let Some(p) = role_path.parent() {
+        mkdir_0700(p).map_err(io_err)?;
+    }
+    fs::write(&role_path, flight_role(&tpl, flight, spec.tower_label)).map_err(io_err)?;
+
+    let term_name = terminal_name(&flight.id, &flight.title);
+    let pick = match flight.effort {
+        Some(FlightEffort::Lo) => Some(("smol", "low")),
+        Some(FlightEffort::Hi) => Some(("slow", "high")),
+        _ => None,
+    };
+    let choose = pick.map_or_else(String::new, |(r, t)| {
+        format!("case \"$(omp config get modelRoles --json 2> /dev/null)\" in *'\"{r}\":'*) effort_flag=--model=@{r} ;; *) effort_flag=--thinking={t} ;; esac; ")
+    });
+    revoke_flight_token(ctx.cfg, ctx.env, &home, &tower.id, &flight.id)?;
+    let (url_var, url_val) = match &ctx.cfg.url_file {
+        Some(uf) => (SERVER_URL_FILE_ENV, uf.to_string_lossy().into_owned()),
+        None => (SERVER_URL_ENV, ctx.cfg.url.clone().unwrap_or_default()),
+    };
+    let cont = if matches!(spec.restart, Some(LaunchRestart::Continued)) {
+        " --continue"
+    } else {
+        ""
+    };
+    let eff = if pick.is_some() {
+        " \"$effort_flag\""
+    } else {
+        ""
+    };
+    let line = format!(
+        "{choose}unset {ADMIN_TOKEN_FILE_ENV}; {url_var}=\"${{12}}\" {TOKEN_FILE_ENV}=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_PID=$$ AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" exec omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
+    );
+    let cwd = match spec.worktree {
+        Some(wt) => match flight.copy.subfolder.as_deref().filter(|s| !s.is_empty()) {
+            Some(sub) if wt.join(sub).is_dir() => wt.join(sub),
+            _ => wt.to_path_buf(),
+        },
+        None => spec.main.to_path_buf(),
+    };
+    let shell = ctx
+        .env
+        .get("SHELL")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/bin/zsh".into());
+    let charter = flight_charter(flight, spec.restart);
+    let ps = |p: PathBuf| p.to_string_lossy().into_owned();
+    let (yml, ext) = (
+        ps(install.join("omp-session/flight/flight.yml")),
+        ps(install.join("omp-session/shared/extension.ts")),
+    );
+    let (home_s, role_s, cwd_s, tok_s) = (
+        ps(home.clone()),
+        ps(role_path),
+        ps(cwd),
+        ps(flight_token_path(&home, &tower.id, &flight.id)),
+    );
+    let label_arg = format!("flight={}", flight.id);
+    let mut args = vec!["run", "--bg", "--json", "--outlive-parent", "--no-notify"];
+    if let Some(p) = nested_parent {
+        args.extend(["--parent", p]);
+    }
+    args.extend([
+        "--name", &term_name, "--cwd", &cwd_s, "--label", &label_arg, "--", &shell, "-lic", &line,
+        "flight",
+    ]);
+    args.extend([
+        charter.as_str(),
+        &flight.id,
+        &yml,
+        &home_s,
+        &tower.id,
+        &ext,
+        &tower.place_key,
+    ]);
+    args.extend([
+        spec.tower_label,
+        &flight.repo.main,
+        &role_s,
+        &flight.title,
+        &url_val,
+        &tok_s,
+    ]);
+
+    let reply: Value = spaced(ctx.clock, &uhome, &flight.id, || {
+        hc_json(ctx.runner, &args).map_err(AirportError::from)
+    })?;
+    let address = reply["address"]
+        .as_str()
+        .ok_or_else(|| AirportError::new("hc run failed: missing address"))?
+        .to_string();
+    let session = format!("{}/{}@{address}", tower.id, flight.id);
+    let mut exited = false;
+
+    let outcome: Result<(), AirportError> = (|| {
+        mint_flight_token(ctx.cfg, ctx.env, &home, &tower.id, &flight.id, &address)?;
+        let waited: Value = hc_json(ctx.runner, &["wait", &address, "--timeout", "5", "--json"])?;
+        exited = waited["reason"].as_str() == Some("exit");
+        if exited {
+            let printed =
+                hc_json::<Value>(ctx.runner, &["read", &address, "--lines", "20", "--json"])
+                    .ok()
+                    .and_then(|r| r["text"].as_str().map(str::to_string))
+                    .map(|t| {
+                        let l: Vec<&str> = t.trim().split('\n').collect();
+                        l[l.len().saturating_sub(20)..].join("\n")
+                    })
+                    .filter(|s| !s.is_empty());
+            let code = waited["exit_code"]
+                .as_i64()
+                .map_or_else(|| "undefined".into(), |c| c.to_string());
+            let tail = printed.map(|p| format!(": {p}")).unwrap_or_default();
+            return Err(AirportError::new(format!(
+                "flight {} did not start (exit {code}){tail}",
+                flight.id
+            )));
+        }
+        if matches!(spec.restart, Some(LaunchRestart::Continued)) {
+            let path = format!(
+                "/api/v1/towers/{}/sessions?prefix={}",
+                encode_segment(&tower.id),
+                encode_segment(&session)
+            );
+            let rows: SessionListResponse = ctx
+                .caller
+                .request_json("GET", &path, true)
+                .map_err(|e| AirportError::new(e.message))?;
+            if let Some(wt) = rows
+                .sessions
+                .into_iter()
+                .find(|r| r.key == session)
+                .and_then(|r| r.worktree)
+                .filter(|w| !w.is_empty())
+                && !is_main(flight, Path::new(&wt))
+            {
+                let lc = if ctx.cfg.resolve_host_token_file(ctx.env).is_some() {
+                    ctx.cfg.admin_client(ctx.env)?
+                } else {
+                    ctx.cfg.caller_client(ctx.env, &tower.id)?
+                };
+                let others =
+                    others_in_worktree(ctx.runner, &lc, tower, flight, Path::new(&wt), None)?;
+                if !others.is_empty() {
+                    return Err(AirportError::new(format!(
+                        "flight {} did not start: it went back into {wt}, the worktree of {}; bring it to the user",
+                        flight.id,
+                        others.join(", ")
+                    )));
+                }
+            }
+        }
+        let mut next = flight.clone();
+        next.terminal = address.clone();
+        next.launched = ctx.clock.epoch_ms();
+        record(&next)
+    })();
+
+    if let Err(err) = outcome {
+        let left = end_terminal(ctx.runner, &address);
+        let revoke_err = revoke_flight_token(ctx.cfg, ctx.env, &home, &tower.id, &flight.id)
+            .err()
+            .map(|e| e.message);
+        let revoke_note = revoke_err
+            .as_deref()
+            .map(|m| format!("; token could not be revoked ({m})"))
+            .unwrap_or_default();
+        if let Some(left_msg) = left
+            && !exited
+        {
+            return Err(LaunchError {
+                error: AirportError::new(format!(
+                    "{}; terminal {address} may still run: it could not be ended ({left_msg}); end it in Herdr{revoke_note}",
+                    err.message
+                )),
+                still_running: true,
+            });
+        }
+        release_all_tickets(ctx.cfg, ctx.env, &tower.id, &session)?;
+        let msg = if revoke_err.is_some() {
+            format!("{}{revoke_note}", err.message)
+        } else {
+            err.message
+        };
+        return Err(LaunchError {
+            error: AirportError::new(msg),
+            still_running: false,
+        });
+    }
+    Ok(address)
+}
+
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod launch_flight_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,9 +596,9 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::time::{Instant, UNIX_EPOCH};
 
-    struct FakeClock(AtomicI64, Mutex<Vec<u64>>);
+    pub(super) struct FakeClock(pub(super) AtomicI64, pub(super) Mutex<Vec<u64>>);
     impl FakeClock {
-        fn new(ms: i64) -> Self {
+        pub(super) fn new(ms: i64) -> Self {
             Self(AtomicI64::new(ms), Mutex::new(Vec::new()))
         }
     }
@@ -321,7 +629,7 @@ mod tests {
         fs::canonicalize(&raw).unwrap()
     }
 
-    fn spawn_http(
+    pub(super) fn spawn_http(
         count: usize,
         handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
     ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
