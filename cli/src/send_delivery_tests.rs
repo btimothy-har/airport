@@ -1,0 +1,269 @@
+use super::*;
+use crate::delivery::throw_for_stopped_delivery;
+use crate::guards::refuse_outside_session;
+use crate::http::{ADMIN_TOKEN_FILE_ENV, RawResponse, SERVER_URL_ENV, TOKEN_FILE_ENV};
+use crate::run::{CommandOutput, RunOptions};
+use crate::test_env::env_of;
+use crate::test_support::{FakeClock, FakeHttp, spawn_http_with_body};
+use airport_protocol::{FlightRecord, Tower};
+use std::fs;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+type RunnerFn = Box<dyn Fn(&str, &[&str]) -> CommandOutput + Send + Sync>;
+
+struct ScriptedRunner(Mutex<Vec<Vec<String>>>, RunnerFn);
+impl ScriptedRunner {
+    fn new<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync + 'static>(f: F) -> Self {
+        Self(Mutex::new(Vec::new()), Box::new(f))
+    }
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.0.lock().unwrap().clone()
+    }
+}
+impl CommandRunner for ScriptedRunner {
+    fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
+        self.0.lock().unwrap().push(
+            std::iter::once(prog)
+                .chain(args.iter().copied())
+                .map(String::from)
+                .collect(),
+        );
+        (self.1)(prog, args)
+    }
+}
+
+fn out(code: i32, stdout: &str) -> CommandOutput {
+    CommandOutput {
+        code,
+        stdout: stdout.into(),
+        stderr: String::new(),
+    }
+}
+
+fn flight(id: &str, terminal: &str, main: &str, wt: &str) -> FlightRecord {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "title": format!("flight {id}"), "charter": "work",
+        "repo": {"key": main, "label": "alpha", "main": main},
+        "effort": null, "terminal": terminal, "launched": 1000,
+        "copy": {"kind": "full", "path": wt, "branch": format!("wt/{id}"), "base": "refs/heads/main"}
+    }))
+    .unwrap()
+}
+
+fn tower_rec(id: &str, place: &str) -> Tower {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "place_key": place, "place_path": place, "repo_label": "alpha",
+        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "created_at": 0, "label": "alpha"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn role_variants_refused_outside_session_and_only_role_is_checked() {
+    // Only exact "controller" (and "flight" for send/status) is accepted; case/whitespace variants refuse.
+    for bad_role in [
+        "",
+        "Controller",
+        "controller ",
+        " controller",
+        "Flight",
+        "admin",
+    ] {
+        let env = env_of(&[("AIRPORT_ROLE", bad_role), ("HC_TERMINAL_ID", "t1")]);
+        assert_eq!(
+            refuse_outside_session("send", &env).unwrap_err().message,
+            "send runs in a controller's or a flight's session: use the flight tool",
+            "role={bad_role:?}"
+        );
+        assert_eq!(
+            refuse_outside_session("assign", &env).unwrap_err().message,
+            "assign runs in a controller's session: use the flight tool",
+            "role={bad_role:?}"
+        );
+    }
+    // Exact "controller" passes even without HC_TERMINAL_ID (only role is checked).
+    let ctrl_only = env_of(&[("AIRPORT_ROLE", "controller")]);
+    assert!(refuse_outside_session("send", &ctrl_only).is_ok());
+    assert!(refuse_outside_session("assign", &ctrl_only).is_ok());
+}
+
+#[test]
+fn stopped_delivery_reports_may_have_arrived_after_withdraw_error_and_failed_reread() {
+    let row = r#"{"id":19,"tower_id":"sp1","terminal_key":"t1","kind":"direct","sender":"controller","nonce":"0123456789ab","payload":"hi","state":"pending","ack_mode":null,"expect_report":false,"created_at":1,"expires_at":5001}"#;
+    let fake = FakeHttp::new(&[
+        RawResponse {
+            status: 200,
+            reason: String::new(),
+            body: format!(r#"{{"deliveries":[{row}]}}"#),
+        },
+        RawResponse {
+            status: 500,
+            reason: String::new(),
+            body: r#"{"error":"internal","message":"boom"}"#.into(),
+        },
+        RawResponse {
+            status: 500,
+            reason: String::new(),
+            body: r#"{"error":"internal","message":"reread failed"}"#.into(),
+        },
+    ]);
+    let client = fake.client();
+    let err = throw_for_stopped_delivery(&client, "t1", "owl-1", |_| true);
+    assert_eq!(
+        err.message,
+        "flight owl-1 took the message but did not confirm it: it may have arrived; check its status before you send it again"
+    );
+    assert_eq!(
+        fake.call_pairs(),
+        vec![
+            ("GET".into(), "/api/v1/deliveries?terminal_key=t1".into()),
+            ("POST".into(), "/api/v1/deliveries/19/withdraw".into()),
+            ("GET".into(), "/api/v1/deliveries/19".into()),
+        ]
+    );
+}
+
+#[test]
+fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
+    let n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("airport-send-deliv-{}-{n}", std::process::id()));
+    let (repo, wt, tok) = (base.join("repo"), base.join("wt"), base.join("tok"));
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+    fs::write(&tok, "fixture-token").unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let (repo_s, wt_s, tok_s) = (
+        base.join("repo").display().to_string(),
+        base.join("wt").display().to_string(),
+        base.join("tok").display().to_string(),
+    );
+    static STOP_OFF: AtomicBool = AtomicBool::new(false);
+    let clock = FakeClock::new(200_000);
+
+    // 1. Flight-send astral 2001 code points refused; 2000 accepted (checked via check_text).
+    assert!(check_text("send", &"\u{1F600}".repeat(2000), true, true).is_ok());
+    assert_eq!(
+        check_text("send", &"\u{1F600}".repeat(2001), true, true)
+            .unwrap_err()
+            .message,
+        "send needs a text of 1 to 2000 characters, not all blank, with no control character or line separator but newline and tab"
+    );
+
+    // 2. Prefix id refused before hc ls; unreadable hc ls fails cleanly.
+    {
+        let r = ScriptedRunner::new(|_, _| panic!("hc must not run for unknown prefix id"));
+        let env = env_of(&[
+            (SERVER_URL_ENV, "http://127.0.0.1:0"),
+            (TOKEN_FILE_ENV, &tok_s),
+            (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("AIRPORT_SPACE", "sp1"),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let ctx = TowerContext {
+            space: "sp1".into(),
+            tower: tower_rec("sp1", &repo_s),
+            flights: vec![flight("owl-10", "t1", &repo_s, &wt_s)],
+            caller: crate::http::HttpClient::new(
+                crate::http::BaseUrl::Static("http://127.0.0.1:0".into()),
+                None,
+            ),
+        };
+        let rt = Runtime {
+            runner: &r,
+            env: &env,
+            clock: &clock,
+            stop: &STOP_OFF,
+        };
+        assert_eq!(
+            run_send(&cfg, &ctx, "owl-1", "hi".into(), &rt)
+                .unwrap_err()
+                .message,
+            "no flight owl-1"
+        );
+        assert!(r.calls().is_empty());
+    }
+
+    // 3. 60-line controller send delivers whole and never invokes `hc send`.
+    {
+        let sixty = (1..=60)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sixty_exp = sixty.clone();
+        let wt_sess = serde_json::json!({
+            "sessions": [{"key": "sp1/owl-1@t1", "terminal": "t1", "worktree": wt_s, "omp_session_id": null}]
+        })
+        .to_string();
+        let towers = serde_json::json!({"towers": [tower_rec("sp1", &repo_s)]}).to_string();
+        let ok_deliv = serde_json::json!({
+            "delivery": {
+                "id": 1, "tower_id": "sp1", "terminal_key": "t1", "kind": "direct",
+                "sender": "controller", "nonce": "0123456789ab", "payload": sixty,
+                "state": "delivered", "ack_mode": "idle_started", "expect_report": false,
+                "created_at": 1, "expires_at": 5001
+            },
+            "outcome": "idle_started"
+        })
+        .to_string();
+        let routes = Mutex::new(vec![
+            (200, wt_sess.clone()),
+            (200, towers),
+            (200, wt_sess),
+            (200, ok_deliv),
+        ]);
+        let posted = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let posted_c = std::sync::Arc::clone(&posted);
+        let (url, handle) = spawn_http_with_body(4, move |m, _, body| {
+            if m == "POST" {
+                posted_c
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(body).into_owned());
+            }
+            routes.lock().unwrap().remove(0)
+        });
+        let r = ScriptedRunner::new(|_, _| {
+            out(
+                0,
+                r#"{"terminals":[{"address":"t1","state":"live","status":"idle"}]}"#,
+            )
+        });
+        let env = env_of(&[
+            (SERVER_URL_ENV, &url),
+            (TOKEN_FILE_ENV, &tok_s),
+            (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("AIRPORT_SPACE", "sp1"),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let ctx = TowerContext {
+            space: "sp1".into(),
+            tower: tower_rec("sp1", &repo_s),
+            flights: vec![flight("owl-1", "t1", &repo_s, &wt_s)],
+            caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(url.clone()), None),
+        };
+        let rt = Runtime {
+            runner: &r,
+            env: &env,
+            clock: &clock,
+            stop: &STOP_OFF,
+        };
+        assert_eq!(
+            run_send(&cfg, &ctx, "owl-1", sixty_exp.clone(), &rt).unwrap(),
+            "sent to owl-1"
+        );
+        handle.join().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&posted.lock().unwrap()[0]).unwrap();
+        assert_eq!(body["payload"], sixty_exp);
+        // Only `hc ls --all --json` ran; never `hc send`.
+        assert_eq!(r.calls(), vec![vec!["hc", "ls", "--all", "--json"]]);
+    }
+
+    let _ = fs::remove_dir_all(&base);
+}
