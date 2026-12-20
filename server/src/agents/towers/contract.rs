@@ -1,40 +1,13 @@
-use crate::agents::flights::{ConditionEntry, PlaceRef};
+use crate::agents::flights::ConditionEntry;
 use crate::message_board::MessageBoardPost;
 use crate::tickets::TicketUpdate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub use airport_protocol::{
-    ControllerRecord, FolderClaim, FolderClaimConflictResponse, FolderClaimHolder,
-    FolderClaimListResponse, Tower, TowerListResponse,
+    ControllerRecord, CreateTowerRequest, FolderClaim, FolderClaimConflictResponse,
+    FolderClaimHolder, FolderClaimListResponse, Tower, TowerListResponse, UpdateTowerRequest,
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CreateTowerRequest {
-    pub id: String,
-    pub place_key: String,
-    pub place_path: String,
-    #[serde(default)]
-    pub repo_label: Option<String>,
-    #[serde(default)]
-    pub controller_terminal_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct UpdateTowerRequest {
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub folder: Option<String>,
-    #[serde(default)]
-    pub space_folder: Option<String>,
-    #[serde(default)]
-    pub repo: Option<PlaceRef>,
-    #[serde(default)]
-    pub controller: Option<ControllerRecord>,
-    #[serde(default)]
-    pub reports_enabled: Option<bool>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ControllerState {

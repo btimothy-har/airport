@@ -1,0 +1,200 @@
+//! Concrete HTTP client for tower lifecycle, claims, and take-up,
+//! matching the tower/claim/take-up slice of `program/server-store.ts`.
+
+use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
+use crate::flight_state::tower_label;
+use crate::http::{
+    BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
+    ServerConfig, TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
+};
+use crate::tower::folder_claim::{FolderClaimError, claim_folder};
+use crate::tower::take_up::{server_place_key, tower_folder, tower_space_folder};
+use crate::{AirportError, Clock, Env, SystemClock};
+use airport_protocol::{
+    ControllerRecord, CreateTowerRequest, MintTokenRequest, MintTokenResponse,
+    TakeUpControllerRequest, TakeUpScratchpadRequest, TokenRole, Tower, TowerListResponse,
+    UpdateTowerRequest,
+};
+use std::path::{Path, PathBuf};
+
+/// Concrete HTTP client for server-mode tower operations, generic over `Transport` and `Clock`
+/// so unit tests inject a fake `Transport` without any extra trait layer.
+pub struct TowerClient<T = UreqTransport, C = SystemClock> {
+    admin: HttpClient<T, C>,
+    home: PathBuf,
+    launch_env: Vec<(String, String)>,
+}
+
+impl TowerClient<UreqTransport, SystemClock> {
+    pub fn from_config(cfg: &ServerConfig, env: &dyn Env) -> Result<Self, AirportError> {
+        let admin = cfg.admin_client(env)?;
+        let home = airport_home(env)?;
+        let mut launch_env = Vec::new();
+        if let Some(url_file) = &cfg.url_file {
+            launch_env.push((SERVER_URL_FILE_ENV.into(), url_file.display().to_string()));
+        } else if let Some(url) = &cfg.url {
+            launch_env.push((SERVER_URL_ENV.into(), url.clone()));
+            if let Some(sh) = trimmed_env(env, SERVER_HOME_ENV) {
+                launch_env.push((SERVER_HOME_ENV.into(), sh));
+            }
+        }
+        Ok(Self {
+            admin,
+            home,
+            launch_env,
+        })
+    }
+}
+
+impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
+    pub fn with_parts(
+        transport: T,
+        clock: C,
+        base_url: BaseUrl,
+        admin_token: Option<PathBuf>,
+        home: PathBuf,
+        retry: RetryPolicy,
+    ) -> Self {
+        Self {
+            admin: HttpClient::with_parts(transport, clock, base_url, admin_token, retry),
+            home,
+            launch_env: Vec::new(),
+        }
+    }
+
+    pub fn admin_client(&self) -> &HttpClient<T, C> {
+        &self.admin
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub fn load_tower(&self, space: &str) -> Result<Option<Tower>, FolderClaimError> {
+        let path = format!("/api/v1/towers/{}", encode_segment(space));
+        match self.admin.request_json::<Tower>("GET", &path, true) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.status == 404 => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn list_towers(&self) -> Result<Vec<Tower>, FolderClaimError> {
+        let resp: TowerListResponse = self.admin.request_json("GET", "/api/v1/towers", true)?;
+        Ok(resp.towers)
+    }
+
+    pub fn ensure_tower_exists(&self, base: &Tower) -> Result<(), FolderClaimError> {
+        let place_key = server_place_key(base);
+        let req = CreateTowerRequest {
+            id: base.id.clone(),
+            place_key: place_key.clone(),
+            place_path: base.place_path.clone(),
+            repo_label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
+            controller_terminal_key: Some(format!("controller:{}", base.id)),
+        };
+        match self
+            .admin
+            .post_json::<_, Tower>("/api/v1/towers", &req, true)
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.status == 409 => {
+                let path = format!("/api/v1/towers/{}", encode_segment(&base.id));
+                let existing: Tower = self.admin.request_json("GET", &path, true)?;
+                if existing.place_key != place_key {
+                    return Err(FolderClaimError::other(format!(
+                        "tower {} already exists for folder {}, not {place_key}",
+                        base.id, existing.place_key
+                    )));
+                }
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn ensure_controller_token(&self, space: &str) -> Result<PathBuf, FolderClaimError> {
+        if !is_local_space_id(space) {
+            return Err(FolderClaimError::other(format!(
+                "not a local workspace id: {space}"
+            )));
+        }
+        let link = self
+            .home
+            .join("spaces")
+            .join(space)
+            .join("controller.token");
+        if link.exists() {
+            return Ok(link);
+        }
+        let req = MintTokenRequest {
+            role: TokenRole::Controller,
+            tower_id: Some(space.to_string()),
+            flight_id: None,
+            terminal_key: Some(format!("controller:{space}")),
+        };
+        let minted: MintTokenResponse = self.admin.post_json("/api/v1/tokens", &req, true)?;
+        let target = Path::new(&minted.token_file);
+        if !target.is_absolute() {
+            return Err(FolderClaimError::other(
+                "server returned a non-absolute token_file path",
+            ));
+        }
+        atomic_symlink(target, &link).map_err(|e| FolderClaimError::other(e.to_string()))?;
+        Ok(link)
+    }
+
+    pub fn server_env_for_launch(&self, token_file: &Path) -> Vec<(String, String)> {
+        let mut out = self.launch_env.clone();
+        out.push((TOKEN_FILE_ENV.into(), token_file.display().to_string()));
+        out
+    }
+
+    pub fn save_controller(
+        &self,
+        space: &str,
+        base: &Tower,
+        controller: &ControllerRecord,
+    ) -> Result<(), FolderClaimError> {
+        self.ensure_tower_exists(base)?;
+        let path = format!("/api/v1/towers/{}", encode_segment(space));
+        let req = UpdateTowerRequest {
+            label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
+            folder: Some(tower_folder(base).to_string()),
+            space_folder: Some(tower_space_folder(base).to_string()),
+            repo: base.repo.clone(),
+            controller: Some(controller.clone()),
+            reports_enabled: None,
+        };
+        let _: Tower = self.admin.patch_json(&path, &req, true)?;
+        Ok(())
+    }
+
+    pub fn claim_folder(&self, space: &str) -> Result<(), FolderClaimError> {
+        let token_file = self.ensure_controller_token(space)?;
+        claim_folder(&self.admin.with_token_file(token_file), space)?;
+        Ok(())
+    }
+
+    pub fn take_up_tower(&self, to_space: &str, from_space: &str) -> Result<(), FolderClaimError> {
+        let ctrl = self
+            .admin
+            .with_token_file(self.ensure_controller_token(to_space)?);
+        let seg = encode_segment(to_space);
+        let _: () = ctrl.post_json(
+            &format!("/api/v1/towers/{seg}/controller/take-up"),
+            &TakeUpControllerRequest {
+                from_tower_id: from_space.to_string(),
+            },
+            true,
+        )?;
+        let _: serde_json::Value = ctrl.post_json(
+            &format!("/api/v1/towers/{seg}/scratchpad/take-up"),
+            &TakeUpScratchpadRequest {
+                from_tower_id: from_space.to_string(),
+            },
+            true,
+        )?;
+        Ok(())
+    }
+}
