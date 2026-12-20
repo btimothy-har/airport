@@ -160,6 +160,49 @@ fn run_flightplan_isolates_current_session_rejects_blank_words_and_passes_server
     let air_home = base.join("air-home").display().to_string();
     let clock = FakeClock::new(5000);
 
+    // 0. Blank words on continue / refuse are rejected by run_flightplan before posting /act.
+    for action in [PlanAnswerAction::Continue, PlanAnswerAction::Refuse] {
+        let sess = serde_json::json!({
+            "sessions": [{"key": "sp1/owl-1@t9", "terminal": "t9", "worktree": "/wt", "omp_session_id": "omp-cur"}]
+        })
+        .to_string();
+        let plan_json = base_plan_json(
+            serde_json::json!({"reason": "failed", "step": "build", "text": "", "value": null, "since": 1000}),
+            serde_json::json!([]),
+            serde_json::json!(["tests pass"]),
+        )
+        .to_string();
+        let routes = Arc::new(Mutex::new(vec![(200, sess), (200, plan_json)]));
+        let (url, handle) =
+            spawn_http_with_body(2, move |_, _, _| routes.lock().unwrap().remove(0));
+        let env = env_of(&[
+            (SERVER_URL_ENV, &url),
+            (TOKEN_FILE_ENV, &tok_s),
+            (ADMIN_TOKEN_FILE_ENV, &tok_s),
+            ("HOME", &home_s),
+            ("AIRPORT_HOME", &air_home),
+            ("AIRPORT_SPACE", "sp1"),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let ctx = make_fp_ctx(&url);
+        let ask = PlanAsk::Answer {
+            action,
+            holds: 2,
+            words: "   \t  ".into(),
+        };
+        let err = run_flightplan(&cfg, &ctx, "owl-1", ask, &env, &clock).unwrap_err();
+        assert!(
+            err.message.contains("not all blank"),
+            "got: {}",
+            err.message
+        );
+        let seen = handle.join().unwrap();
+        assert!(
+            seen.iter().all(|(m, p)| m == "GET" && !p.contains("/act")),
+            "unexpected write on blank words: {seen:?}"
+        );
+    }
+
     // 1. Current session has NO omp_session_id while an earlier session of the SAME flight has one:
     //    must refuse with "flight owl-1 has no flight plan" and NEVER look up the earlier session's plan.
     {
