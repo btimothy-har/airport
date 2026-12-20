@@ -215,13 +215,25 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
             clock: &clock,
             stop: &STOP_OFF,
         };
-        assert_eq!(
-            run_send(&cfg, &ctx, "owl-1", "hi".into(), &rt)
-                .unwrap_err()
-                .message,
-            "no flight owl-1"
+        for bad in ["owl-1", "OWL-10"] {
+            assert_eq!(
+                run_send(&cfg, &ctx, bad, "hi".into(), &rt)
+                    .unwrap_err()
+                    .message,
+                format!("no flight {bad}")
+            );
+        }
+        stop_srv.store(true, std::sync::atomic::Ordering::Relaxed);
+        let seen = srv.join().unwrap();
+        assert!(
+            seen.is_empty(),
+            "expected zero HTTP requests, saw: {seen:?}"
         );
-        assert!(r.calls().is_empty());
+        assert!(
+            r.calls().is_empty(),
+            "expected zero hc calls, saw: {:?}",
+            r.calls()
+        );
     }
 
     // 3. 60-line controller send delivers whole and never invokes `hc send`.
@@ -296,7 +308,19 @@ fn run_send_checks_exact_id_astral_bounds_60_lines_and_never_calls_hc_send() {
             run_send(&cfg, &ctx, "owl-1", sixty_exp.clone(), &rt).unwrap(),
             "sent to owl-1"
         );
-        handle.join().unwrap();
+        let seen = handle.join().unwrap();
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    "GET".into(),
+                    "/api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t1".into()
+                ),
+                ("GET".into(), "/api/v1/towers".into()),
+                ("GET".into(), "/api/v1/towers/sp1/sessions".into(),),
+                ("POST".into(), "/api/v1/deliveries?wait=true".into()),
+            ]
+        );
         let body: serde_json::Value = serde_json::from_str(&posted.lock().unwrap()[0]).unwrap();
         assert_eq!(body["terminal_key"], "t1");
         assert_eq!(body["sender"], "controller");
