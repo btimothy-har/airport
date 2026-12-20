@@ -52,7 +52,6 @@ describeCli("airport check", target => {
 		const goneMint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "fox-12", terminal_key: tGone });
 		const gonePilot = createClient({ baseUrl: f.server!.url, tokenFile: goneMint.token_file });
 		await gonePilot.agents.registerSession("sp1", { key: `sp1/fox-12@${tGone}`, terminal: tGone });
-		await gonePilot.agents.goodbyeSession("sp1", `sp1/fox-12@${tGone}`);
 		const stateSpaceDir = path.join(path.dirname(f.repo), "state", "spaces", "sp1");
 		fs.mkdirSync(stateSpaceDir, { recursive: true });
 		fs.writeFileSync(path.join(stateSpaceDir, "flight-fox-12.token-id"), `${goneMint.token_id}\n`);
@@ -63,15 +62,36 @@ describeCli("airport check", target => {
 		await ctrl.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
 		await gonePilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "" });
 
-		// Controller's own token only (no human/admin token file anywhere).
+		// Flight's own token is refused by the flight guard before touching server or markers.
+		const okMint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-10", terminal_key: tOk });
+		const flightRefused = await f.run(target, ["check"], {
+			env: {
+				AIRPORT_FLIGHT: "owl-10",
+				AIRPORT_SPACE: "sp1",
+				HC_TERMINAL_ID: tOk,
+				AIRPORT_SERVER_URL: f.server!.url,
+				AIRPORT_SERVER_URL_FILE: "",
+				AIRPORT_TOKEN_FILE: okMint.token_file,
+				AIRPORT_ADMIN_TOKEN_FILE: "",
+				AIRPORT_SERVER_HOME: emptyServerHome,
+				XDG_CONFIG_HOME: emptyServerHome,
+			},
+		});
+		expect(flightRefused.code).toBe(1);
+		expect(flightRefused.stderr).toBe("flights do not change the tower\n");
+
+		// Controller's own token only (no human/admin token file or server URL file reachable).
 		const env = {
 			AIRPORT_ROLE: "controller",
 			AIRPORT_SPACE: "sp1",
 			HC_TERMINAL_ID: ctrlTerm,
 			OMPCODE: "1",
+			AIRPORT_SERVER_URL: f.server!.url,
+			AIRPORT_SERVER_URL_FILE: "",
 			AIRPORT_TOKEN_FILE: ctrlMint.token_file,
 			AIRPORT_ADMIN_TOKEN_FILE: "",
 			AIRPORT_SERVER_HOME: emptyServerHome,
+			XDG_CONFIG_HOME: emptyServerHome,
 		};
 		const dry1 = await f.run(target, ["check", "--dry-run"], { env });
 		expect(dry1.code).toBe(0);
@@ -103,6 +123,8 @@ describeCli("airport check", target => {
 		expect(second.stdout).toContain(`- fox-12 (${tGone}): gone (session ended; released #${ticket.id}; start it again or close it)`);
 		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toContain("fox-12");
 		expect((await admin.tickets.get(ticket.id)).ticket.state).toBe("ready");
+		const sessionsAfter = await admin.agents.listSessions("sp1", `sp1/fox-12@${tGone}`);
+		expect(sessionsAfter.find(s => s.key === `sp1/fox-12@${tGone}`)?.presence).toBe("ended");
 		expect(fs.existsSync(path.join(stateSpaceDir, "flight-fox-12.token-id"))).toBe(true);
 		expect(fs.existsSync(marker)).toBe(false);
 		expect(fs.existsSync(wtGone)).toBe(true);
