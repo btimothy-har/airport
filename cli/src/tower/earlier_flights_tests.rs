@@ -116,7 +116,13 @@ fn fail(s: &str) -> CommandOutput {
     }
 }
 
-fn mk_tower(id: &str, folder: &str, space_folder: &str, term: &str, since: i64) -> Tower {
+pub(super) fn mk_tower(
+    id: &str,
+    folder: &str,
+    space_folder: &str,
+    term: &str,
+    since: i64,
+) -> Tower {
     Tower {
         id: id.into(),
         place_key: folder.into(),

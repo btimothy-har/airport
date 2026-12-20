@@ -189,9 +189,11 @@ fn close_gone_ends_terminal_before_release_removes_flight_last_and_leaves_other_
             wt.display()
         )
     );
-
-    // Only the flight's token-id file changed inside AIRPORT_HOME; working copy is untouched.
-    before_home.remove(Path::new("spaces/sp1/flight-kestrel-10.token-id"));
+    assert!(
+        before_home
+            .remove("F:spaces/sp1/flight-kestrel-10.token-id")
+            .is_some()
+    );
     assert_eq!(snapshot_tree(&ahome), before_home);
     assert_eq!(snapshot_tree(&wt), before_wt);
 
