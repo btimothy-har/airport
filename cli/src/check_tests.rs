@@ -575,6 +575,24 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
             &f.copy_dir,
             vec![],
         ),
+        make_flight(
+            "wren-13",
+            "t4",
+            10_000,
+            Some(SessionPresence::Live),
+            None,
+            &f.copy_dir,
+            vec![],
+        ),
+        make_flight(
+            "lark-14",
+            "t5",
+            10_000,
+            Some(SessionPresence::Live),
+            None,
+            &f.copy_dir,
+            vec![],
+        ),
     ];
     let http = RecordingHttp::with_responses(vec![
         (200, status_json(flights)),
@@ -609,6 +627,14 @@ fn dry_run_makes_zero_http_writes_and_touches_no_marker_files() {
             ]
             .join("\n")
         ]
+    );
+    assert!(
+        blocked_marker.exists(),
+        "dry-run must not delete blocked marker"
+    );
+    assert!(
+        skipped_marker.exists(),
+        "dry-run must not delete skipped marker"
     );
     assert_eq!(reqs.len(), 2, "dry-run must issue zero write requests");
     assert_eq!(fs::read_to_string(&aged_marker).unwrap(), "100000\nt1\n");
@@ -902,14 +928,55 @@ fn lingering_live_terminal_identity_guard_spares_unlabeled_and_kills_matching_fl
     assert!(out2.stdout[0].contains("gone, closed (working copy stays at "));
     assert_eq!(reqs2.len(), 4);
     assert!(!marker.exists());
+
+    // Reused terminal (different flight label) must NOT be killed, while the flight record still closes.
+    fs::write(&marker, "100000\nt1\n").unwrap();
+    let http3 = RecordingHttp::with_responses(vec![
+        (200, status_json(vec![flight()])),
+        (200, empty_tickets_json()),
+        (200, r#"{"tickets":[]}"#.into()),
+        (200, "{}".into()),
+    ]);
+    let env3 = env_of(&f.controller_env(&http3.url));
+    let runner3 = ScriptedRunner::new(|prog, args| match (prog, args) {
+        ("hc", ["get", "t_ctrl", "--json"]) => ok_out(r#"{"labels":{"herdr.space":"sp1"}}"#),
+        ("hc", ["ls", "--all", "--json"]) => {
+            ok_out(r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":null}]}"#)
+        }
+        ("hc", ["get", "t1", "--json"]) => {
+            ok_out(r#"{"labels":{"flight":"other-99"},"argv":["sh","sp_other"]}"#)
+        }
+        other => panic!("must not kill reused terminal: {other:?}"),
+    });
+    let out3 = run_cli(
+        &argv(&["airport", "check"]),
+        &env3,
+        None,
+        &runner3,
+        &FakeClock::new(140_000),
+    );
+    let reqs3 = http3.finish();
+    assert_eq!(out3.code, 0);
+    assert!(out3.stdout[0].contains("gone, closed (working copy stays at "));
+    assert_eq!(reqs3.len(), 4);
 }
 
 #[test]
 fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry_run() {
+    struct OrderStep<'a>(
+        &'a str,
+        &'a [&'a str],
+        i64,
+        SessionPresence,
+        bool,
+        usize,
+        bool,
+        &'a str,
+    );
     let f = CheckFixture::new("orders");
     let marker = f.home.join("spaces/sp1/gone/owl-10");
-    let steps: &[(&str, &[&str], i64, SessionPresence, bool, usize, bool, &str)] = &[
-        (
+    let steps = [
+        OrderStep(
             "initial blip",
             &["airport", "check"],
             100_000,
@@ -919,7 +986,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             true,
             "first sighting",
         ),
-        (
+        OrderStep(
             "healthy clears marker",
             &["airport", "check"],
             110_000,
@@ -929,7 +996,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             false,
             ": ok",
         ),
-        (
+        OrderStep(
             "second blip restarts confirmation",
             &["airport", "check"],
             200_000,
@@ -939,7 +1006,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             true,
             "first sighting",
         ),
-        (
+        OrderStep(
             "dry-run leaves marker and skips writes",
             &["airport", "check", "--dry-run"],
             235_000,
@@ -949,7 +1016,7 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
             true,
             "would close",
         ),
-        (
+        OrderStep(
             "live second sighting settles",
             &["airport", "check"],
             235_000,

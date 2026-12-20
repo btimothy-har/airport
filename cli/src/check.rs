@@ -248,41 +248,23 @@ fn check_flight(
     let is_live = term_info.is_some_and(|i| i.state == "live");
     let status = term_info.and_then(|i| i.status.as_deref());
 
-    if is_live {
-        if status == Some("blocked") {
-            if !dry_run {
-                remove_marker(&marker)?;
-            }
-            return Ok(format!(
-                "- {} ({}): blocked on a dialog",
-                flight.id, flight.terminal
-            ));
-        }
-        if status == Some("error") {
-            if !dry_run {
-                remove_marker(&marker)?;
-            }
-            return Ok(format!(
-                "- {} ({}): terminal error",
-                flight.id, flight.terminal
-            ));
-        }
-        if status.is_some() {
-            if !dry_run {
-                remove_marker(&marker)?;
-            }
-            return Ok(format!("- {} ({}): ok", flight.id, flight.terminal));
-        }
-        if now.saturating_sub(flight.launched) < STARTING_MS {
-            if !dry_run {
-                remove_marker(&marker)?;
-            }
-            return Ok(format!("- {} ({}): starting", flight.id, flight.terminal));
-        }
-    }
-
-    // Terminal is gone (absent, non-live, or live without agent status past STARTING_MS).
-    if flight.presence == Some(SessionPresence::Live) {
+    let non_gone = if is_live && status == Some("blocked") {
+        Some("blocked on a dialog")
+    } else if is_live && status == Some("error") {
+        Some("terminal error")
+    } else if is_live && status.is_some() {
+        Some("ok")
+    } else if is_live && now.saturating_sub(flight.launched) < STARTING_MS {
+        Some("starting")
+    } else if flight.presence == Some(SessionPresence::Live) {
+        Some("skipped (server sees session live, terminal not listed)")
+    } else if flight.presence == Some(SessionPresence::OutOfContact) && flight.grace_until.is_some()
+    {
+        Some("skipped (server sees session out of contact; disconnect wait active)")
+    } else {
+        None
+    };
+    if let Some(outcome) = non_gone {
         if !dry_run {
             remove_marker(&marker)?;
         }
