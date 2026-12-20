@@ -179,12 +179,6 @@ fn laydown(
         .and_then(|(_, s)| s.as_ref().map(PathBuf::from));
 
     // Decide server mode and validate all paths BEFORE creating <home>/airport or the state folder.
-    if !fs::metadata(&tools.binary).is_ok_and(|m| m.is_file()) {
-        return Err(AirportError::new(format!(
-            "airport install: airport binary not found: {}",
-            tools.binary.display()
-        )));
-    }
     let kept_server = tools.server.is_none() && previous_server_url_file.is_some();
     let server_src = match &tools.server {
         Some(path) => {
