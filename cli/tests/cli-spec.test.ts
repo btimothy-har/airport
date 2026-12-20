@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
 import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
-import { cleanupCliFixtures, createCliFixture, describeCli, resolveCliTargets, RUST_CLI_BIN_ENV } from "../../testing/cli-spec.ts";
+import { CLI_TARGETS_ENV, cleanupCliFixtures, createCliFixture, describeCli, resolveCliTargets, RUST_CLI_BIN_ENV } from "../../testing/cli-spec.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -310,6 +310,25 @@ describe("cli-spec harness contract", () => {
 
 		expect(() => resolveCliTargets({ [RUST_CLI_BIN_ENV]: "/nonexistent/airport-cli-bin" })).toThrow(
 			"AIRPORT_RUST_CLI_BIN points to missing binary: /nonexistent/airport-cli-bin",
+		);
+	});
+
+	test("resolveCliTargets supports Rust-only mode via AIRPORT_CLI_TARGETS=rust or when the TypeScript CLI is absent", () => {
+		const existingDefault = path.resolve(import.meta.dir, "../../program/cli/cli.ts");
+		const rustOnly = resolveCliTargets({ [CLI_TARGETS_ENV]: "rust" }, existingDefault);
+		expect(rustOnly.skippedRust).toBeUndefined();
+		expect(rustOnly.targets.map(t => t.name)).toEqual(["rust"]);
+		expect(rustOnly.targets[0]?.cmd).toEqual([existingDefault]);
+
+		const noTs = resolveCliTargets({}, existingDefault, "/nonexistent/program/cli/cli.ts");
+		expect(noTs.skippedRust).toBeUndefined();
+		expect(noTs.targets.map(t => t.name)).toEqual(["rust"]);
+
+		expect(() => resolveCliTargets({ [CLI_TARGETS_ENV]: "rust", [RUST_CLI_BIN_ENV]: "  " })).toThrow(
+			`${CLI_TARGETS_ENV}=rust requires a Rust binary (${RUST_CLI_BIN_ENV} is empty)`,
+		);
+		expect(() => resolveCliTargets({ [CLI_TARGETS_ENV]: "rust" }, "/nonexistent/default-airport-bin")).toThrow(
+			`${CLI_TARGETS_ENV}=rust requires a Rust binary, absent at /nonexistent/default-airport-bin`,
 		);
 	});
 });

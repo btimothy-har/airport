@@ -5,7 +5,8 @@ import { DELIVERY_MS, GRACE_MS, wakeFolder } from "../../../core/store/deliverie
 import { DELIVERY_POLL_MS } from "../../flights/messages.ts";
 import { refuseOutsideSession } from "../../flights/guards.ts";
 import { AirportError } from "../../../core/store/store.ts";
-import { type Fixture, type Session, addFlight, deliveryRows, disarm, flight, register, controllerOf, runOp, sessionOf, wakeFiles, gitSandbox } from "../../../testing/world.ts";
+import { type Fixture, type Session, addFlight, deliveryRows, disarm, flight, register, controllerOf, sessionOf, wakeFiles, gitSandbox } from "../../../testing/world.ts";
+import { runOp } from "../../../testing/program-ops.ts";
 import { unfitText } from "../../../core/format/text.ts";
 import { CONTROL, COULD_NOT, NOT_ARMED, NOT_TAKEN, STOPPED, TAGS, UNCONFIRMED, afterPost, answerOf, armed, asFlight, atDeadline, endedFlight, fails, file, givens, held, queued, refuses, sessionNameOf, settleAt, stopWhileClaimed, storeFlights, tower } from "../../../testing/flight-ops.ts";
 

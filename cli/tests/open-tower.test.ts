@@ -115,17 +115,31 @@ describeCli("airport open tower CLI specs", target => {
 			pane: `p-${towerTab.terminals[0]}`,
 		});
 
+		// Launch environment keeps admin token out and passes server URL file + controller token link.
+		const argv = f.world.did("tab.new")[0].argv as string[];
+		const uIdx = argv.indexOf("-u");
+		expect(uIdx).toBeGreaterThan(-1);
+		expect(argv[uIdx + 1]).toBe("AIRPORT_ADMIN_TOKEN_FILE");
+		expect(argv.some(w => w.startsWith("AIRPORT_SERVER_URL_FILE="))).toBe(true);
+		expect(argv.some(w => w.startsWith("AIRPORT_TOKEN_FILE=") && w.endsWith("spaces/sp1/controller.token"))).toBe(true);
+		expect(argv.some(w => w.includes(f.server!.humanTokenFile))).toBe(false);
+
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 
 		const tabNewCount = f.world.did("tab.new").length;
+		f.world.shown = { space: "sp1", tab: sp1.tabs[1].id };
 		expect(await f.run(runTarget, ["open", "tower"])).toEqual({
 			code: 0,
 			stdout: "",
 			stderr: "",
 		});
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
-
+		expect(f.world.shown).toEqual({
+			space: "sp1",
+			tab: towerTab.id,
+			pane: `p-${towerTab.terminals[0]}`,
+		});
 		const sp2 = f.world.space("sp2", f.repo);
 		f.world.shown = { space: "sp2", tab: sp2.tabs[0].id };
 		const held = await f.run(runTarget, ["open", "tower"]);

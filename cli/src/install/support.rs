@@ -196,7 +196,8 @@ pub fn which_in_path(name: &str, path_env: Option<&str>, cwd: &Path) -> Option<P
 }
 
 fn is_checkout_root(dir: &Path) -> bool {
-    dir.join("herdr-views/keeper/main.js").is_file() && dir.join("program/cli/cli.ts").is_file()
+    dir.join("herdr-views/keeper/main.js").is_file()
+        && dir.join("omp-session/shared/extension.ts").is_file()
 }
 
 pub fn resolve_checkout_source(exe: Option<&Path>) -> Result<PathBuf, AirportError> {
@@ -294,6 +295,8 @@ pub fn stage_executable(src: &Path, dst: &Path) -> Result<(), AirportError> {
     res
 }
 
+/// Removes files (and symlinks, without following them) under `dir` that are not in `kept`,
+/// and prunes any real subdirectories strictly inside `dir` that become empty.
 pub fn sweep_stray_files(dir: &Path, kept: &HashSet<PathBuf>) -> Result<(), AirportError> {
     for entry in fs::read_dir(dir).map_err(|e| io_err_at("scandir", dir, e))? {
         let entry = entry.map_err(|e| io_err_at("scandir", dir, e))?;
@@ -303,6 +306,13 @@ pub fn sweep_stray_files(dir: &Path, kept: &HashSet<PathBuf>) -> Result<(), Airp
             .map_err(|e| io_err_at("lstat", &path, e))?;
         if ft.is_dir() {
             sweep_stray_files(&path, kept)?;
+            if fs::read_dir(&path)
+                .map_err(|e| io_err_at("scandir", &path, e))?
+                .next()
+                .is_none()
+            {
+                fs::remove_dir(&path).map_err(|e| io_err_at("rmdir", &path, e))?;
+            }
         } else if !kept.contains(&path) {
             fs::remove_file(&path).map_err(|e| io_err_at("unlink", &path, e))?;
         }
@@ -540,7 +550,10 @@ mod tests {
         );
 
         let checkout = root.join("repo");
-        for rel in ["herdr-views/keeper/main.js", "program/cli/cli.ts"] {
+        for rel in [
+            "herdr-views/keeper/main.js",
+            "omp-session/shared/extension.ts",
+        ] {
             let p = checkout.join(rel);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(&p, "// fixture\n").unwrap();

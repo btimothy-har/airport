@@ -4,11 +4,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { controllerArgv } from "../../../program/tower/controller-command.ts";
 import { paths } from "../../../core/store/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { partsOf, standInProvider } from "../../../testing/provider.ts";
-import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, removeScratch } from "../../../testing/extension-rig.ts";
+import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
 gitSandbox();
