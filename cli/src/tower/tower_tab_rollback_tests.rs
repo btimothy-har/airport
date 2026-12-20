@@ -1,17 +1,15 @@
 use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
-use super::tower_store::TowerClient;
 use super::tower_tab::{
     ClaimTicket, FolderClaimContext, TowerTabContext, ensure_controller, open_controller,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
-use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::Clock;
+use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
-use crate::{Clock, SystemClock};
+use crate::test_support::FakeHttp;
 use airport_protocol::{ControllerRecord, Tower};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct FixedClock(i64);
@@ -22,62 +20,6 @@ impl Clock for FixedClock {
     fn sleep(&self, _: Duration) {}
     fn epoch_ms(&self) -> i64 {
         self.0
-    }
-}
-
-#[derive(Clone)]
-struct FakeHttp {
-    calls: Arc<Mutex<Vec<(String, String)>>>,
-    resps: Arc<Mutex<Vec<RawResponse>>>,
-}
-impl FakeHttp {
-    fn new(resps: &[RawResponse]) -> Self {
-        Self {
-            calls: Arc::new(Mutex::new(Vec::new())),
-            resps: Arc::new(Mutex::new(resps.to_vec())),
-        }
-    }
-    fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        let z = RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        };
-        TowerClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            home.into(),
-            z,
-        )
-    }
-    fn has(&self, method: &str, path: &str) -> bool {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(m, p)| m == method && p == path)
-    }
-    fn has_delete(&self) -> bool {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(m, _)| m == "DELETE")
-    }
-}
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        m: &str,
-        url: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        let path = url.strip_prefix("http://x").unwrap_or(url);
-        self.calls.lock().unwrap().push((m.into(), path.into()));
-        Ok(self.resps.lock().unwrap().remove(0))
     }
 }
 

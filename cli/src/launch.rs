@@ -1,10 +1,12 @@
 //! Flight launch helpers (role/charter rendering, terminal naming, pilot tokens, and cross-tower
 //! launch lock), matching `program/flights/launch.ts` and `program/server-store.ts`.
 
-use crate::auth::{airport_home, atomic_symlink, user_home};
+use crate::auth::{airport_home, atomic_symlink, user_home_with_override, user_shell};
 use crate::copies::mkdir_0700;
 use crate::extras::{LockGuard, try_lock_at};
-use crate::flight_state::{end_terminal, is_main, others_in_worktree};
+use crate::flight_state::{
+    end_terminal, flight_session_key, is_main, others_in_worktree, tower_session_prefix,
+};
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
@@ -307,7 +309,7 @@ pub(crate) fn release_all_tickets(
     session: &str,
     reason: &str,
 ) -> Result<Vec<i64>, AirportError> {
-    let client = if session.starts_with(&format!("{space}/"))
+    let client = if session.starts_with(&tower_session_prefix(space))
         || cfg.resolve_host_token_file(env).is_none()
     {
         cfg.controller_client(env, space)?
@@ -346,10 +348,7 @@ where
         None => None,
     };
     let home = airport_home(ctx.env)?;
-    let uhome = match ctx.user_home {
-        Some(p) => p.to_path_buf(),
-        None => user_home(ctx.env)?,
-    };
+    let uhome = user_home_with_override(ctx.env, ctx.user_home)?;
     let install = ctx.install_dir.ok_or_else(|| {
         AirportError::new(format!(
             "cannot read {FLIGHT_TEMPLATE}: airport is not installed"
@@ -398,11 +397,7 @@ where
         },
         None => spec.main.to_path_buf(),
     };
-    let shell = ctx
-        .env
-        .get("SHELL")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/zsh".into());
+    let shell = user_shell(ctx.env);
     let charter = flight_charter(flight, spec.restart);
     let ps = |p: PathBuf| p.to_string_lossy().into_owned();
     let (yml, ext) = (
@@ -449,7 +444,7 @@ where
         .as_str()
         .ok_or_else(|| AirportError::new("hc run failed: missing address"))?
         .to_string();
-    let session = format!("{}/{}@{address}", tower.id, flight.id);
+    let session = flight_session_key(&tower.id, &flight.id, &address);
     let mut exited = false;
 
     let outcome: Result<(), AirportError> = (|| {
@@ -495,11 +490,7 @@ where
                 .filter(|w| !w.is_empty())
                 && !is_main(flight, Path::new(&wt))
             {
-                let lc = if ctx.cfg.resolve_host_token_file(ctx.env).is_some() {
-                    ctx.cfg.admin_client(ctx.env)?
-                } else {
-                    ctx.cfg.caller_client(ctx.env, &tower.id)?
-                };
+                let lc = ctx.cfg.tower_list_client(ctx.env, Some(&tower.id))?;
                 let others =
                     others_in_worktree(ctx.runner, &lc, tower, flight, Path::new(&wt), None)?;
                 if !others.is_empty() {
@@ -562,35 +553,12 @@ where
 mod launch_flight_tests;
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV};
     use crate::test_env::env_of;
-    use std::io::{BufRead, BufReader, Read};
-    use std::net::TcpListener;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicI64, Ordering};
-    use std::time::{Instant, UNIX_EPOCH};
-
-    pub(crate) struct FakeClock(pub(super) AtomicI64, pub(super) Mutex<Vec<u64>>);
-    impl FakeClock {
-        pub(crate) fn new(ms: i64) -> Self {
-            Self(AtomicI64::new(ms), Mutex::new(Vec::new()))
-        }
-    }
-    impl Clock for FakeClock {
-        fn now(&self) -> Instant {
-            Instant::now()
-        }
-        fn sleep(&self, d: Duration) {
-            let ms = d.as_millis() as u64;
-            self.1.lock().unwrap().push(ms);
-            self.0.fetch_add(ms as i64, Ordering::SeqCst);
-        }
-        fn epoch_ms(&self) -> i64 {
-            self.0.load(Ordering::SeqCst)
-        }
-    }
+    use crate::test_support::{FakeClock, spawn_http};
+    use std::time::UNIX_EPOCH;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let n = SystemTime::now()
@@ -620,73 +588,6 @@ pub(crate) mod tests {
         let times = [tv, tv];
         let cpath = CString::new(path.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::utimes(cpath.as_ptr(), times.as_ptr()) }, 0);
-    }
-
-    pub(crate) fn spawn_http(
-        count: usize,
-        handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
-    ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
-        spawn_http_with_body(count, move |m, p, _| handler(m, p))
-    }
-
-    pub(crate) fn spawn_http_with_body(
-        count: usize,
-        handler: impl Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
-    ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let bg = std::thread::spawn(move || {
-            let mut seen = Vec::with_capacity(count);
-            for _ in 0..count {
-                let deadline = Instant::now() + Duration::from_secs(5);
-                let mut s = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            assert!(
-                                Instant::now() < deadline,
-                                "spawn_http timed out waiting for request #{}",
-                                seen.len() + 1
-                            );
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(e) => panic!("accept failed: {e}"),
-                    }
-                };
-                s.set_nonblocking(false).unwrap();
-                let mut r = BufReader::new(s.try_clone().unwrap());
-                let (mut first, mut len) = (String::new(), 0usize);
-                r.read_line(&mut first).unwrap();
-                loop {
-                    let mut line = String::new();
-                    if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        len = v.trim().parse().unwrap_or(0);
-                    }
-                }
-                let mut req_body = vec![0u8; len];
-                if len > 0 {
-                    let _ = r.read_exact(&mut req_body);
-                }
-                let mut it = first.split_whitespace();
-                let (m, p) = (
-                    it.next().unwrap_or("").to_string(),
-                    it.next().unwrap_or("").to_string(),
-                );
-                let (status, body) = handler(&m, &p, &req_body);
-                seen.push((m, p));
-                let resp = format!(
-                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = s.write_all(resp.as_bytes());
-            }
-            seen
-        });
-        (url, bg)
     }
 
     #[test]

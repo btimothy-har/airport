@@ -357,7 +357,7 @@ fn place_resolve_and_plan_lookup_distinguish_error_codes() {
         (404, r#"{"error":"not_found","message":"missing"}"#, false),
         (500, r#"{"error":"internal","message":"boom"}"#, false),
     ] {
-        let res = resolve_place_for_status(&mk(status, body), "/p");
+        let res = resolve_place(&mk(status, body), "/p", OlderServer::Ignore);
         assert_eq!(res.is_ok(), is_ok);
         if is_ok {
             assert_eq!(res.unwrap(), None);

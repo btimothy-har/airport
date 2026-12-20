@@ -1,16 +1,15 @@
 use super::controller_command::SpacePaths;
 use super::earlier_flights::{GONE_CONFIRM_MS, close_earlier_flights_with};
-use super::tower_store::TowerClient;
-use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
-use crate::{AirportError, Clock, SystemClock};
+use crate::test_support::FakeHttp;
+use crate::{AirportError, Clock};
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
 };
 use std::cell::Cell;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct EfFixture {
@@ -85,50 +84,6 @@ impl Clock for FixedClock {
     fn sleep(&self, _: Duration) {}
     fn epoch_ms(&self) -> i64 {
         self.0.get()
-    }
-}
-
-#[derive(Clone)]
-struct FakeHttp {
-    calls: Arc<Mutex<Vec<(String, String)>>>,
-    resps: Arc<Mutex<Vec<RawResponse>>>,
-}
-impl FakeHttp {
-    fn new(resps: &[RawResponse]) -> Self {
-        Self {
-            calls: Arc::new(Mutex::new(Vec::new())),
-            resps: Arc::new(Mutex::new(resps.to_vec())),
-        }
-    }
-    fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        let z = RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        };
-        TowerClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            home.into(),
-            z,
-        )
-    }
-}
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        m: &str,
-        url: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((m.into(), url.strip_prefix("http://x").unwrap_or(url).into()));
-        Ok(self.resps.lock().unwrap().remove(0))
     }
 }
 
@@ -449,9 +404,7 @@ fn close_earlier_flights_confirms_ranks_handles_errors_and_updates_marker() {
     );
     assert_eq!(errs, vec!["alpha: flight f1: hc kill failed"]);
     assert_eq!(
-        h3.calls
-            .lock()
-            .unwrap()
+        h3.call_pairs()
             .iter()
             .filter(|(m, p)| m == "PATCH" && p == "/api/v1/towers/sp-live/controller")
             .count(),
@@ -560,7 +513,7 @@ fn start_news_uses_caller_controller_token_without_minting_and_sweep_works_witho
         |_, _, _, _, _| Ok(()),
     );
     assert!(errs_no.len() == 1 && errs_no[0].contains("no controller token"));
-    assert!(!h_no.calls.lock().unwrap().iter().any(|(m, _)| m == "POST"));
+    assert!(!h_no.call_pairs().iter().any(|(m, _)| m == "POST"));
 
     // 2. Caller is successor's controller (no controller.token link) -> PATCH succeeds with zero POST.
     let h_own = FakeHttp::new(&[
@@ -581,13 +534,11 @@ fn start_news_uses_caller_controller_token_without_minting_and_sweep_works_witho
     );
     assert!(
         h_own
-            .calls
-            .lock()
-            .unwrap()
+            .call_pairs()
             .iter()
             .any(|(m, p)| m == "PATCH" && p == "/api/v1/towers/sp-succ/controller")
     );
-    assert!(!h_own.calls.lock().unwrap().iter().any(|(m, _)| m == "POST"));
+    assert!(!h_own.call_pairs().iter().any(|(m, _)| m == "POST"));
 
     // 3. close_earlier_flights without host admin token falls back to AIRPORT_TOKEN_FILE with zero errors.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
