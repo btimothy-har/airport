@@ -136,7 +136,7 @@ fn take_up_and_earlier_tower_never_take_listed_workspace_and_enforce_created_ms(
     let sp = AppSpace {
         id: "sp-new".into(),
         folder: folder.into(),
-        machine: None,
+        machine: Some(None),
         tabs: vec![AppTab {
             id: "tb1".into(),
             name: "1".into(),
@@ -148,6 +148,7 @@ fn take_up_and_earlier_tower_never_take_listed_workspace_and_enforce_created_ms(
                 })
                 .collect(),
         }],
+        active: false,
     };
     assert_eq!(
         earlier_tower_of(&runner, &sp, &known, &listed).as_deref(),
