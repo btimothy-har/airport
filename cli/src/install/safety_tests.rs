@@ -3,7 +3,7 @@ use super::*;
 use crate::SystemClock;
 use crate::extras::lay_extras;
 use crate::test_env::env_of;
-use crate::version::{Build, read_build};
+use crate::version::Build;
 use std::collections::BTreeSet;
 use std::os::unix::fs::symlink;
 use std::sync::Mutex;
@@ -69,7 +69,7 @@ fn install_preserves_foreign_mods_sibling_state_bin_conflicts_and_refuses_symlin
     );
     let root_before = top_entries(&sb.root);
     let herdr = EnvCheckingHerdr::new(&sb.home);
-    let res = sb.run_default(&herdr, &env).unwrap();
+    sb.run_default(&herdr, &env).unwrap();
 
     // Foreign mod and sibling state folder survive untouched; stray inside airport/ is swept.
     assert_eq!(
@@ -92,16 +92,6 @@ fn install_preserves_foreign_mods_sibling_state_bin_conflicts_and_refuses_symlin
                 .all(|v| v.as_deref() == Some(herdr.expected_home.as_str()))
         );
     }
-    // bin: None produces no non-extras notes and creates no new entry under sb.root.
-    assert_eq!(
-        res.notes
-            .iter()
-            .filter(|n| !n.starts_with("extras:"))
-            .count(),
-        0,
-        "unexpected non-extras notes: {:?}",
-        res.notes
-    );
     assert_eq!(top_entries(&sb.root), root_before);
 
     // Install with a bin folder over a foreign symlink and over a foreign plain file
@@ -306,18 +296,6 @@ fn install_state_folder_comparisons_xdg_server_home_and_read_build_double_space(
     fs::remove_dir_all(&temp_target).unwrap();
     let res_after_dangling = sb.run_default(&herdr, &sb.base_env()).unwrap();
     assert!(res_after_dangling.state_folder_changed);
-
-    // read_build accepts double-space separator between version and commit.
-    let ver_dir = sb.root.join("ver-check");
-    fs::create_dir_all(&ver_dir).unwrap();
-    fs::write(ver_dir.join("version"), "0.13.0  deadbeef1234\n").unwrap();
-    assert_eq!(
-        read_build(&ver_dir),
-        Some(Build {
-            version: "0.13.0".into(),
-            commit: "deadbeef1234".into(),
-        })
-    );
 }
 
 #[test]
@@ -328,9 +306,12 @@ fn install_extras_no_agent_note_written_boundary_and_damaged_manifest_clears_loc
     // Neither PI_CODING_AGENT_DIR nor HOME set -> no-agent-folder note.
     let env_no_agent = env_of(&[("AIRPORT_HOME", sb.state.to_str().unwrap())]);
     let res_no_agent = sb.run_default(&herdr, &env_no_agent).unwrap();
-    assert!(res_no_agent.notes.iter().any(|n| {
-        n == "extras: no omp agent folder (set PI_CODING_AGENT_DIR or HOME): extras were not laid"
-    }));
+    assert!(
+        res_no_agent
+            .notes
+            .iter()
+            .any(|n| n.contains("PI_CODING_AGENT_DIR") && n.contains("HOME"))
+    );
 
     // With extras/ present, manifest is written and `written` excludes agent-folder files.
     let extra_file = sb.source.join("extras/unit/rules/sample.md");

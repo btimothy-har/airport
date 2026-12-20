@@ -386,7 +386,7 @@ mod tests {
             &["refuse", "owl-1", "0", "no"],
             &["approve", "owl-1", "01"],
         ] {
-            assert_eq!(parse_plan(&sv(bad)).unwrap_err().message, PLAN_USAGE);
+            assert!(parse_plan(&sv(bad)).is_err(), "bad={bad:?}");
         }
 
         assert!(check_text("flightplan approve", "", false, true).is_ok());

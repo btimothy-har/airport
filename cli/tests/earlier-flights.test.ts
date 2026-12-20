@@ -17,7 +17,7 @@ afterEach(async () => {
 	for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function withRustInstall(target: CliTarget): CliTarget {
+function withTempInstall(target: CliTarget): CliTarget {
 	const install = mkTemp("install");
 	fs.mkdirSync(path.join(install, "prompts/templates"), { recursive: true });
 	fs.writeFileSync(path.join(install, "prompts/templates/CONTROLLER_TEMPLATE.md"), "controller of {{label}}\n{{scope}}\n");
@@ -99,7 +99,7 @@ async function seedEarlierTower(
 describeCli("airport earlier-flights sweep CLI specs", target => {
 	test("flight status and unreadable hc ls leave gone earlier tower untouched; controller status and open tower close gone flights and spare listed ones", async () => {
 		const f = await createCliFixture({ server: true });
-		const runTarget = withRustInstall(target);
+		const runTarget = withTempInstall(target);
 		const api = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 
 		// Create listed local successor workspace `sp-new` via `open tower`.

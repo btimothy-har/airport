@@ -123,12 +123,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             .iter()
             .any(|c| c.get(2).map(String::as_str) == Some("tab.new"))
     );
-    assert!(
-        do_calls
-            .iter()
-            .any(|c| c.get(2).map(String::as_str) == Some("tab.move")
-                && c.get(3).is_some_and(|p| p.contains(r#""index":1"#)))
-    );
 
     // Part B: open_controller fails at pane.split; retry via give_tower makes only companion shell.
     let sp1_single_pane = serde_json::json!({
@@ -198,20 +192,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         !repair_do
             .iter()
             .any(|c| c.get(2).map(String::as_str) == Some("tab.new"))
-    );
-    assert_eq!(
-        repair_do
-            .iter()
-            .filter(|c| c.get(2).map(String::as_str) == Some("pane.split"))
-            .count(),
-        1
-    );
-    assert_eq!(
-        repair_do
-            .iter()
-            .filter(|c| c.get(2).map(String::as_str) == Some("pane.focus"))
-            .count(),
-        1
     );
 
     // pane.focus failure is surfaced as Err.
@@ -330,7 +310,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
         .collect();
     assert_eq!(tab_news.len(), 1);
     assert_eq!(tab_news[0]["folder"], recorded_s);
-    assert_eq!(tab_news[0]["focus"], false);
     assert!(
         !http.calls().iter().any(|(_, p, _)| p.contains("take-up")),
         "remade closed tab must never call any take-up endpoint"

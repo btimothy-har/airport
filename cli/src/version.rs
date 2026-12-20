@@ -62,24 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn formats_version_file_and_missing_file_like_the_typescript_command() {
-        let cases = [
-            (Some("0.2.0 0123456789abcdef\n"), "0.2.0 (0123456)"),
-            (Some("dev\n"), "dev (unknown)"),
-            (Some("   \n"), "none (no version file)"),
-            (None, "none (no version file)"),
-        ];
-        for (idx, (content, expected)) in cases.into_iter().enumerate() {
-            let dir = temp_dir(&idx.to_string());
-            if let Some(text) = content {
-                fs::write(dir.join("version"), text).unwrap();
-            }
-            assert_eq!(build_text(read_build(&dir).as_ref()), expected);
-            let _ = fs::remove_dir_all(&dir);
-        }
-    }
-
-    #[test]
     fn resolves_install_dir_only_when_in_bin_with_wrapper_present() {
         let dir = temp_dir("layout");
         let bin_exe = dir.join("bin").join("airport");

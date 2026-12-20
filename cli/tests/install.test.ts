@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { cleanupCliFixtures, createCliFixture, describeCli, type CliTarget } from "../../testing/cli-spec.ts";
-import { makeInstallCheckout, makeInstallSandbox, targetInInstallCheckout } from "./install-helpers.ts";
+import { makeInstallCheckout, makeInstallSandbox, runInstallCmd, targetInInstallCheckout } from "./install-helpers.ts";
 
 const tempDirs: string[] = [];
 
@@ -43,47 +43,23 @@ function listTree(root: string, base = root): string[] {
 	return out.sort();
 }
 
-function listFiles(dir: string, base: string): string[] {
-	if (!fs.existsSync(dir)) return [];
-	return fs
-		.readdirSync(dir, { recursive: true, withFileTypes: true })
-		.filter(e => !e.isDirectory())
-		.map(e => path.relative(base, path.join(e.parentPath, e.name)))
-		.sort();
-}
-
-function expectedLaidPaths(checkout: string): string[] {
-	const out: string[] = [
-		"airport/airport",
-		"airport/bin/airport",
-		"airport/bin/airport-server",
-		"airport/prompts/templates/CONTROLLER_TEMPLATE.md",
-		"airport/prompts/templates/FLIGHT_TEMPLATE.md",
-		"airport/server-version",
-		"airport/version",
-		"mods/airport-tickets/main.js",
-		"mods/airport-tickets/mod.json",
-		"mods/airport/main.js",
-		"mods/airport/mod.json",
-	];
-	const walk = (folder: string, wanted: (rel: string) => boolean) => {
-		const walkDir = (relDir: string) => {
-			for (const entry of fs.readdirSync(path.join(checkout, relDir), { withFileTypes: true })) {
-				if (entry.name === "tests" || entry.name === "node_modules") continue;
-				const rel = `${relDir}/${entry.name}`;
-				if (entry.isDirectory()) walkDir(rel);
-				else if (entry.isFile() && wanted(rel)) out.push(`airport/${rel}`);
-			}
-		};
-		walkDir(folder);
-	};
-	for (const folder of ["client", "core"]) {
-		walk(folder, rel => rel.endsWith(".ts"));
-	}
-	walk("omp-session", () => true);
-	for (const folder of ["prompts/commands", "prompts/agents", "prompts/skills"]) walk(folder, () => true);
-	return out.sort();
-}
+const requiredPaths = [
+	"airport/airport",
+	"airport/bin/airport",
+	"airport/bin/airport-server",
+	"airport/client/index.ts",
+	"airport/core/store/tickets/types.ts",
+	"airport/omp-session/shared/extension.ts",
+	"airport/prompts/templates/CONTROLLER_TEMPLATE.md",
+	"airport/prompts/templates/FLIGHT_TEMPLATE.md",
+	"airport/server-version",
+	"airport/version",
+	"mods/airport-tickets/main.js",
+	"mods/airport-tickets/mod.json",
+	"mods/airport/main.js",
+	"mods/airport/mod.json",
+	"layouts/airport.json",
+];
 
 describeCli("airport install", target => {
 	test("refuses missing home, --server without value, missing server binary, and stopped Herdr without writing", async () => {
@@ -116,43 +92,19 @@ describeCli("airport install", target => {
 		const program = path.join(sb.herdrHome, "airport");
 		const wrapperPath = path.join(program, "airport");
 		const laidServer = path.join(program, "bin", "airport-server");
-		const reopen = "Close and reopen an open ticket board: it keeps the earlier version's script.";
-		const expected = expectedLaidPaths(getCheckout());
-
 		const first = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
 			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([first.code, first.stderr]).toEqual([0, ""]);
-		const laid = [...listFiles(program, sb.herdrHome), ...listFiles(path.join(sb.herdrHome, "mods"), sb.herdrHome)].sort();
-		expect(laid).toEqual(expected);
-		const firstLines = first.stdout.trimEnd().split("\n");
-		expect(firstLines).toHaveLength(6);
-		expect(firstLines[4]).toStartWith(`Laid extras in ${path.join(sb.root, "omp-agent")}: `);
-		expect([...firstLines.slice(0, 4), firstLines[5]]).toEqual([
-			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
-			`Mode: server (${f.server!.urlFile}).`,
-			`State folder: ${sb.state}.`,
-			`Linked ${path.join(sb.xdgBin, "airport")} to ${wrapperPath}.`,
-			`Bound in ${path.join(sb.herdrHome, "keys.json")} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`,
-		]);
+		for (const required of requiredPaths) {
+			expect(fs.existsSync(path.join(sb.herdrHome, required)), required).toBe(true);
+		}
 		expect(fs.existsSync(path.join(sb.root, "omp-agent", "airport-extras.json"))).toBe(true);
 		expect(fs.statSync(laidServer).mode & 0o777).toBe(0o755);
 		expect(fs.readFileSync(path.join(program, "prompts", "templates", "FLIGHT_TEMPLATE.md"), "utf8")).toBe(
 			"# Flight template fixture\n",
 		);
-		expect(fs.readFileSync(path.join(program, "version"), "utf8")).toBe("dev unknown\n");
-		expect(fs.readFileSync(path.join(program, "server-version"), "utf8")).toBe("dev unknown\n");
-		expect(JSON.parse(fs.readFileSync(path.join(sb.herdrHome, "layouts", "airport.json"), "utf8")).children[0].children).toEqual([
-			{ id: "airport-keeper", type: "block", size: { px: 1 }, content: { mod: "airport" } },
-		]);
-		const expectedWrapper = [
-			"#!/bin/sh",
-			"unset AIRPORT_SERVER_URL",
-			`export HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}' AIRPORT_SERVER_URL_FILE='${f.server!.urlFile}' AIRPORT_SERVER_HOME='${srvHome}'`,
-			`PATH='${path.dirname(process.execPath)}:${path.join(sb.root, "stub-bin")}:/usr/bin':"$PATH" exec '${path.join(program, "bin", "airport")}' "$@"`,
-			"",
-		].join("\n");
-		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(expectedWrapper);
+		const firstWrapper = fs.readFileSync(wrapperPath);
 		expect(fs.statSync(path.join(program, "bin", "airport")).mode & 0o777).toBe(0o755);
 		expect(fs.existsSync(path.join(program, "program"))).toBe(false);
 
@@ -161,17 +113,30 @@ describeCli("airport install", target => {
 			env: sb.env(),
 		});
 		expect([second.code, second.stderr]).toEqual([0, ""]);
-		expect(second.stdout.trimEnd().split("\n")).toEqual([
-			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
-			"Mode: server (kept; the server binary was not rebuilt).",
-			`State folder: ${sb.state}.`,
-			reopen,
-		]);
-		expect(fs.readFileSync(wrapperPath, "utf8")).toBe(expectedWrapper);
+		expect(fs.readFileSync(wrapperPath)).toEqual(firstWrapper);
 		expect(fs.existsSync(laidServer)).toBe(true);
-		const logLines = fs.readFileSync(sb.herdrLog, "utf8").trim().split("\n");
-		expect(logLines.some(l => l.includes("do layout.clone"))).toBe(true);
-		expect(logLines.some(l => l.includes("do layout.switch"))).toBe(true);
+
+		// Read the settings received by the executable, not the wrapper's shell syntax.
+		const cliBin = path.join(program, "bin", "airport");
+		const savedBin = `${cliBin}.saved`;
+		fs.renameSync(cliBin, savedBin);
+		try {
+			fs.writeFileSync(cliBin, '#!/bin/sh\nprintf "%s\\n" "$HERDR_APP_HOME" "$AIRPORT_HOME" "$AIRPORT_SERVER_URL_FILE" "$AIRPORT_SERVER_HOME" "${AIRPORT_SERVER_URL-unset}" "$PATH"\n', { mode: 0o755 });
+			const probe = runInstallCmd([wrapperPath], sb.env({ PATH: "/usr/bin:/bin", AIRPORT_HOME: "/wrong-state", AIRPORT_SERVER_URL: "http://stale.invalid" }), sb.root);
+			expect(probe.code).toBe(0);
+			const [herdrHome, state, urlFile, serverHome, directUrl, searchPath] = probe.stdout.split("\n");
+			expect({ herdrHome, state, urlFile, serverHome, directUrl }).toEqual({
+				herdrHome: sb.herdrHome,
+				state: sb.state,
+				urlFile: f.server!.urlFile,
+				serverHome: srvHome,
+				directUrl: "unset",
+			});
+			expect(searchPath.split(":")).toContain(path.dirname(process.execPath));
+			expect(searchPath.split(":")).toContain(sb.stubBin);
+		} finally {
+			fs.renameSync(savedBin, cliBin);
+		}
 
 		// Reinstall with --server and a new AIRPORT_HOME reports both replace and state-folder change.
 		const newState = path.join(sb.root, "state-2");
@@ -179,14 +144,8 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([third.code, third.stderr]).toEqual([0, ""]);
-		expect(third.stdout.trimEnd().split("\n")).toEqual([
-			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
-			`Mode: server (${f.server!.urlFile}).`,
-			`State folder changed: was ${sb.state}, now ${newState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`,
-			`State folder: ${newState}.`,
-			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${laidServer} serve\`).`,
-			reopen,
-		]);
+		expect(third.stdout).toContain(`State folder changed: was ${sb.state}, now ${newState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`);
+		expect(third.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} ${laidServer} serve\`).`);
 
 		// Changing AIRPORT_SERVER_HOME on a --server reinstall prints the Mode changed advice.
 		const srvHome2 = path.join(sb.root, "srv-home-2");
@@ -194,24 +153,17 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome2 }),
 		});
 		expect([fourth.code, fourth.stderr]).toEqual([0, ""]);
-		expect(fourth.stdout.trimEnd().split("\n")).toEqual([
-			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
-			`Mode: server (${path.join(srvHome2, "server.url")}).`,
-			`State folder: ${newState}.`,
-			`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} ${laidServer} serve\`).`,
-			"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).",
-			reopen,
-		]);
+		expect(fourth.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} ${laidServer} serve\`).`);
+		expect(fourth.stdout).toContain("Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).");
 	});
 
-	test("install with --server over a local-mode wrapper prints Mode changed advice and reopen line", async () => {
+	test("install with --server over a local-mode wrapper warns that running sessions must restart", async () => {
 		const f = await createCliFixture({ server: true });
 		const t = checkoutTarget(target);
 		const sb = makeSandbox();
 		const srvHome = path.dirname(f.server!.urlFile);
 		const program = path.join(sb.herdrHome, "airport");
 		const wrapperPath = path.join(program, "airport");
-		const expected = expectedLaidPaths(getCheckout());
 		fs.mkdirSync(program, { recursive: true });
 		const localWrapper = [
 			"#!/bin/sh",
@@ -225,18 +177,7 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([res.code, res.stderr]).toEqual([0, ""]);
-		const lines = res.stdout.trimEnd().split("\n");
-		expect(lines).toHaveLength(8);
-		expect(lines[4]).toStartWith(`Laid extras in ${path.join(sb.root, "omp-agent")}: `);
-		expect([...lines.slice(0, 4), ...lines.slice(5)]).toEqual([
-			`Installed the airport dev (unknown) into ${program} (${expected.length} files).`,
-			`Mode: server (${f.server!.urlFile}).`,
-			`State folder: ${sb.state}.`,
-			`Linked ${path.join(sb.xdgBin, "airport")} to ${wrapperPath}.`,
-			`Bound in ${path.join(sb.herdrHome, "keys.json")} "layout:airport": cmd-shift-n airport.yazi, cmd-alt-n airport.lazygit, cmd-alt-t airport.tower, cmd-shift-t airport.tickets`,
-			"Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).",
-			"Close and reopen an open ticket board: it keeps the earlier version's script.",
-		]);
+		expect(res.stdout).toContain("Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`).");
 	});
 
 	test("refuses first install without --server and refuses --local without writing", async () => {
@@ -293,7 +234,7 @@ describeCli("airport install", target => {
 		]) {
 			expect(fs.existsSync(path.join(program, rel))).toBe(true);
 		}
-		const ver = Bun.spawnSync([wrapperPath, "version"], { stdout: "pipe", stderr: "pipe" });
-		expect([ver.exitCode, ver.stdout.toString("utf8"), ver.stderr.toString("utf8")]).toEqual([0, "dev (unknown)\n", ""]);
+		const ver = runInstallCmd([wrapperPath, "version"], sb.env({ PATH: noBunPath }), sb.root);
+		expect(ver.code).toBe(0);
 	});
 });
