@@ -6,10 +6,26 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { layExtras } from "../../install/extras.ts";
-const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "install");
+const ROOT = path.resolve(import.meta.dir, "..", "..");
 
-const ROOT = path.resolve(SOURCE_DIR, "..", "..");
+const LAID_SHAPE = /^(?:WATCHDOG\.yml|(?:rules|agents|commands)\/[^/]+\.md|skills\/[^/]+\/.+)$/;
+
+function copyShippedExtras(root: string, agentDir: string): void {
+	const extrasRoot = path.join(root, "extras");
+	for (const unit of fs.readdirSync(extrasRoot, { withFileTypes: true })) {
+		if (!unit.isDirectory() || unit.name === "tests") continue;
+		const unitDir = path.join(extrasRoot, unit.name);
+		for (const entry of fs.readdirSync(unitDir, { recursive: true, withFileTypes: true })) {
+			if (!entry.isFile()) continue;
+			const full = path.join(entry.parentPath, entry.name);
+			const rel = path.relative(unitDir, full).split(path.sep).join("/");
+			if (rel.split("/").some(part => part.startsWith(".")) || !LAID_SHAPE.test(rel)) continue;
+			const dest = path.join(agentDir, rel);
+			fs.mkdirSync(path.dirname(dest), { recursive: true });
+			fs.copyFileSync(full, dest);
+		}
+	}
+}
 const CAPTURE_EXTENSION = `
 import * as fs from "node:fs";
 export default function (pi) {
@@ -26,7 +42,7 @@ let agent: string;
 beforeAll(() => {
 	scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "extras-omp-")));
 	agent = path.join(scratch, "agent");
-	layExtras(ROOT, agent);
+	copyShippedExtras(ROOT, agent);
 	fs.writeFileSync(path.join(scratch, "capture.ts"), CAPTURE_EXTENSION);
 });
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
