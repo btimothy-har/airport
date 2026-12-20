@@ -94,6 +94,44 @@ fn herdr(
 }
 
 #[test]
+fn open_tickets_refuses_missing_workspace_and_selects_existing_tab() {
+    let (env, clock) = (env_of(&[]), RecordingClock::new());
+    let ok_kill = (0, r#"{"ok":true}"#);
+
+    // Missing active workspace refuses both targets with zero calls past `herdr-app ls`.
+    for target in ["tickets", "tickets-tab"] {
+        let r = herdr(
+            r#"{"spaces":[{"id":"s1","active":false,"tabs":[]}]}"#,
+            "{}",
+            "{}",
+            ok_kill,
+        );
+        assert!(open(&ctx(&r, &clock, &env), Some(target)).is_err());
+        assert_eq!(r.calls(), vec![vec!["herdr-app", "ls"]]);
+    }
+
+    // `open tickets-tab` selects an existing Tickets tab rather than creating a second one.
+    let r_existing = herdr(
+        r#"{"spaces":[{"id":"s2","active":true,"tabs":[{"id":"tb3","name":"Tickets"}]}]}"#,
+        "{}",
+        r#"{"overlays":[]}"#,
+        ok_kill,
+    );
+    open(&ctx(&r_existing, &clock, &env), Some("tickets-tab")).unwrap();
+    let calls = r_existing.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == &vec!["herdr-app", "do", "tab.select", r#"{"id":"tb3"}"#])
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get(2).map(String::as_str) == Some("tab.new"))
+    );
+}
+
+#[test]
 fn open_chooser_retries_peek_with_injected_clock_and_kills_on_exhaustion() {
     let env = env_of(&[]);
 
@@ -206,6 +244,33 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
     };
 
     let seen_dir = Mutex::new(PathBuf::new());
+    for (name, exit) in [
+        (None, 0),
+        (Some("finder"), 0),
+        (Some("yazi"), 127),
+        (Some("lazygit"), 2),
+    ] {
+        let unused_give = |_: &str, _: &mut dyn FnMut() -> Result<String, crate::AirportError>| {
+            unreachable!("give_tower should not run")
+        };
+        let run_exit = |_: &str, args: &[String], _: &Path, env: &[(String, String)]| {
+            let file = args
+                .get(3)
+                .map(Path::new)
+                .unwrap_or_else(|| Path::new(&env[0].1));
+            *seen_dir.lock().unwrap() = file.parent().unwrap().to_path_buf();
+            Ok(exit)
+        };
+        assert!(
+            choose(&cc, name, &run_exit, &unused_give, &|_| Ok(false)).is_err(),
+            "expected error for {name:?} exit {exit}"
+        );
+        assert!(
+            !seen_dir.lock().unwrap().exists(),
+            "temp dir leaked for {name:?}"
+        );
+        assert!(runner.calls().is_empty());
+    }
     let unused_give = |_: &str, _: &mut dyn FnMut() -> Result<String, crate::AirportError>| {
         unreachable!("give_tower should not run")
     };

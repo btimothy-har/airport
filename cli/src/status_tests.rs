@@ -156,13 +156,13 @@ fn renders_empty_single_and_full_status_text_with_place_plan_and_unreadable_foot
 }
 
 #[test]
-fn appends_closing_errors_only_when_non_empty() {
+fn appends_closing_errors_when_non_empty() {
     let rendered = append_closing_errors("base".into(), &["closing earlier flights: oops".into()]);
     assert!(rendered.contains("closing earlier flights: oops"));
 }
 
 #[test]
-fn serializes_status_json_omitting_absent_optionals_and_keeping_null_activity() {
+fn serializes_status_json_omitting_text_when_unset_and_including_plan_holds() {
     let payload = StatusJson {
         space: "sp1".into(),
         label: "alpha".into(),

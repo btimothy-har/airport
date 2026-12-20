@@ -95,7 +95,7 @@ fn mk_listed(
 }
 
 #[test]
-fn board_queues_contract_names_in_columns_empty_about_and_per_place_ready_numbering() {
+fn board_queues_preserve_per_place_ready_numbering() {
     let t0 = 1_700_000_000_000i64;
     let tower = mk_tower("sp1", "/a", "alpha");
     let places = [
@@ -181,7 +181,7 @@ fn board_queues_contract_names_in_columns_empty_about_and_per_place_ready_number
 }
 
 #[test]
-fn board_nesting_hidden_parent_and_scrubbed_flight_title_and_choices_and_filters() {
+fn board_scrubs_parent_and_flight_titles_and_matches_exact_assignee() {
     let t0 = 1_700_000_000_000i64;
     let tower = mk_tower("sp1", "/a", "alpha");
     let places = [TicketPlace {
@@ -267,7 +267,7 @@ fn board_nesting_hidden_parent_and_scrubbed_flight_title_and_choices_and_filters
 }
 
 #[test]
-fn page_facts_order_minimal_facts_scrubbed_waits_and_future_clock_reads_now() {
+fn page_facts_scrub_wait_titles() {
     let t0 = 1_700_000_000_000i64;
     let full: TicketView = serde_json::from_value(serde_json::json!({
         "ticket": {

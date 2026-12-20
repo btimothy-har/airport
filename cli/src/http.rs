@@ -588,6 +588,7 @@ mod tests {
     struct FakeTransport {
         replies: RefCell<VecDeque<Result<RawResponse, TransportError>>>,
         seen: RefCell<Vec<(String, String, Option<String>)>>,
+        bodies: RefCell<Vec<Option<String>>>,
     }
 
     impl FakeTransport {
@@ -595,6 +596,7 @@ mod tests {
             Self {
                 replies: RefCell::new(replies.into()),
                 seen: RefCell::new(Vec::new()),
+                bodies: RefCell::new(Vec::new()),
             }
         }
     }
@@ -605,13 +607,14 @@ mod tests {
             method: &str,
             url: &str,
             bearer: Option<&str>,
-            _body: Option<&str>,
+            body: Option<&str>,
         ) -> Result<RawResponse, TransportError> {
             self.seen.borrow_mut().push((
                 method.to_string(),
                 url.to_string(),
                 bearer.map(ToString::to_string),
             ));
+            self.bodies.borrow_mut().push(body.map(ToString::to_string));
             self.replies
                 .borrow_mut()
                 .pop_front()
@@ -670,13 +673,20 @@ mod tests {
         let client = HttpClient::with_parts(
             transport,
             FakeClock::new(),
-            BaseUrl::Static("http://127.0.0.1:7420".into()),
+            BaseUrl::Static("http://127.0.0.1:7420///".into()),
             Some(token_file.clone()),
             retry,
         );
         let res: HealthResponse = client.request_json("GET", "/api/v1/health", true).unwrap();
         assert_eq!(res.status, "ok");
-        assert!(!client.clock.sleeps.borrow().is_empty());
+        assert_eq!(
+            *client.clock.sleeps.borrow(),
+            vec![
+                Duration::from_millis(50),
+                Duration::from_millis(100),
+                Duration::from_millis(200),
+            ]
+        );
 
         // Rotate token file and verify empty 204 body decodes to () with the new bearer.
         fs::write(&token_file, "tok-2\n").unwrap();
@@ -684,6 +694,7 @@ mod tests {
             .request_json("POST", "/api/v1/auth/logout", true)
             .unwrap();
         let seen = client.transport.seen.borrow();
+        assert_eq!(seen[0].1, "http://127.0.0.1:7420/api/v1/health");
         assert_eq!(seen[0].2.as_deref(), Some("tok-1"));
         assert_eq!(seen[4].2.as_deref(), Some("tok-2"));
         drop(seen);
@@ -856,6 +867,33 @@ mod tests {
     #[test]
     fn encode_segment_and_post_json_match_contract() {
         assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
+        let r1 = RawResponse {
+            status: 200,
+            reason: "OK".into(),
+            body: r#"{"ok":true}"#.into(),
+        };
+        let r2 = r1.clone();
+        let u = BaseUrl::Static("http://127.0.0.1:9999".into());
+        let t = FakeTransport::new(vec![Ok(r1), Ok(r2)]);
+        let c = HttpClient::with_parts(t, FakeClock::new(), u, None, RetryPolicy::default());
+        let res: serde_json::Value = c
+            .post_json("/t", &serde_json::json!({"a": 1}), false)
+            .unwrap();
+        assert_eq!(res["ok"], true);
+        let put_res: serde_json::Value = c
+            .put_json("/t/1", &serde_json::json!({"b": 2}), false)
+            .unwrap();
+        assert_eq!(put_res["ok"], true);
+        assert_eq!(c.transport.seen.borrow()[0].0, "POST");
+        assert_eq!(c.transport.seen.borrow()[1].0, "PUT");
+        assert_eq!(
+            c.transport.bodies.borrow()[0].as_deref(),
+            Some(r#"{"a":1}"#)
+        );
+        assert_eq!(
+            c.transport.bodies.borrow()[1].as_deref(),
+            Some(r#"{"b":2}"#)
+        );
     }
 
     #[test]

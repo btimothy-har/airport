@@ -27,6 +27,12 @@ fn parses_stdin_json_and_rejects_invalid_shapes() {
 }
 
 #[test]
+fn normalizes_control_characters_and_blank_bom_in_title() {
+    assert_eq!(normalize_title("a\u{7f}b\u{85}c"), "a b c");
+    assert!(normalize_title("\u{feff}").is_empty());
+}
+
+#[test]
 fn picks_callsigns_preferring_fresh_birds_and_detecting_exhaustion() {
     assert_eq!(bird_of("kestrel-10"), "kestrel");
     assert_eq!(bird_of("custom-name"), "custom-name");

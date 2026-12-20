@@ -344,7 +344,7 @@ pub(super) fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)
 }
 
 #[test]
-fn open_controller_verifies_payload_writes_take_up_rollback_and_companion_shell() {
+fn open_controller_verifies_payload_writes_and_take_up_rollback() {
     let f = TabFixture::new("open", 10_000);
     let base = mk_tower("sp1", &f.folder);
     let fail_r = RecordingRunner::new(|_: &str, _: &[&str]| fail("boom"));

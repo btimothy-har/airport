@@ -342,25 +342,22 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
         .display()
         .to_string();
     assert!(!xml.contains("srv&<home>"));
+    let compact: String = xml.lines().map(str::trim).collect();
     for expected in [
-        "<string>com.ex.a</string>",
-        &format!("<string>{bin}</string>"),
-        "<string>serve</string>",
-        "<key>AIRPORT_BIND</key>",
-        "<string>127.0.0.1:7421</string>",
-        "<key>AIRPORT_RESTART_INTERVAL_SECS</key>",
-        "<string>3600</string>",
-        "<key>AIRPORT_SERVER_HOME</key>",
-        &format!("<string>{escaped}</string>"),
-        "<key>AIRPORT_SERVER_MANAGED</key>",
-        "<key>RunAtLoad</key>",
-        "<key>KeepAlive</key>",
-        "<true/>",
-        "<key>StandardOutPath</key>",
-        "<key>StandardErrorPath</key>",
-        &format!("<string>{escaped}/server.log</string>"),
+        "<key>Label</key><string>com.ex.a</string>".to_string(),
+        format!(
+            "<key>ProgramArguments</key><array><string>{bin}</string><string>serve</string></array>"
+        ),
+        "<key>AIRPORT_BIND</key><string>127.0.0.1:7421</string>".to_string(),
+        "<key>AIRPORT_RESTART_INTERVAL_SECS</key><string>3600</string>".to_string(),
+        format!("<key>AIRPORT_SERVER_HOME</key><string>{escaped}</string>"),
+        "<key>AIRPORT_SERVER_MANAGED</key><string>1</string>".to_string(),
+        "<key>RunAtLoad</key><true/>".to_string(),
+        "<key>KeepAlive</key><true/>".to_string(),
+        format!("<key>StandardOutPath</key><string>{escaped}/server.log</string>"),
+        format!("<key>StandardErrorPath</key><string>{escaped}/server.log</string>"),
     ] {
-        assert!(xml.contains(expected), "missing {expected} in:\n{xml}");
+        assert!(compact.contains(&expected), "missing {expected} in:\n{xml}");
     }
 
     for (raw, want) in [
@@ -378,12 +375,15 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
             }
         });
         assert_eq!(reload_calls[1].1, vec!["bootout", "gui/501/com.ex.a"]);
-        let text = fs::read_to_string(&plist).unwrap();
+        let text: String = fs::read_to_string(&plist)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect();
         match want {
-            Some(v) => assert!(
-                text.contains(&format!("<key>{SERVER_RESTART_INTERVAL_ENV}</key>"))
-                    && text.contains(&format!("<string>{v}</string>"))
-            ),
+            Some(v) => assert!(text.contains(&format!(
+                "<key>{SERVER_RESTART_INTERVAL_ENV}</key><string>{v}</string>"
+            ))),
             None => assert!(!text.contains(SERVER_RESTART_INTERVAL_ENV)),
         }
     }

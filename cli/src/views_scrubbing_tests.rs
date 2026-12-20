@@ -76,7 +76,7 @@ fn has_forbidden_control_or_bidi(text: &str) -> bool {
 }
 
 #[test]
-fn scratchpad_text_scrubs_escapes_and_bidi_and_wraps_to_width() {
+fn scratchpad_text_scrubs_escapes_and_bidi_and_hides_struck_by_default() {
     let entries = vec![
         ScratchpadEntry {
             id: 1,
@@ -92,7 +92,7 @@ fn scratchpad_text_scrubs_escapes_and_bidi_and_wraps_to_width() {
             id: 2,
             tower_id: "sp1".into(),
             at: 1_700_000_000_000,
-            text: "aaaa bbbb cccc dddd eeee ffff gggg".into(),
+            text: "bad bbbb cccc dddd eeee ffff gggg".into(),
             standing_rule: false,
             evidence: None,
             struck_at: Some(1_700_000_001_000),
@@ -100,10 +100,15 @@ fn scratchpad_text_scrubs_escapes_and_bidi_and_wraps_to_width() {
         },
     ];
 
+    let standing = scratchpad_text("sp1", Some("alpha"), &entries, false, None);
+    assert!(!standing.contains("bad"));
+
     let wide = scratchpad_text("sp1", Some("alpha"), &entries, true, None);
     assert!(!has_forbidden_control_or_bidi(&wide));
     assert!(wide.contains("\u{fffd}]0;title\u{fffd}\u{fffd}[31mred\u{fffd}[0m\u{fffd}evil"));
     assert!(wide.contains("\u{fffd}[32mok\u{fffd}[0m\u{fffd}ev"));
+    assert!(wide.contains("~~bad bbbb cccc dddd eeee ffff gggg~~"));
+    assert!(wide.contains(", struck "));
     assert!(wide.contains("[\u{fffd}done\u{fffd}]"));
 
     let narrow = scratchpad_text("sp1", Some("alpha"), &entries, true, Some(20));
@@ -111,7 +116,7 @@ fn scratchpad_text_scrubs_escapes_and_bidi_and_wraps_to_width() {
 }
 
 #[test]
-fn listing_and_ticket_text_preserve_queue_order_scrub_escapes_and_fit_or_wrap_to_width() {
+fn listing_and_ticket_text_preserve_queue_order_and_scrub_escapes() {
     let tickets = vec![
         listed(sample_ticket(
             99993,
@@ -147,6 +152,9 @@ fn listing_and_ticket_text_preserve_queue_order_scrub_escapes_and_fit_or_wrap_to
     assert!(pos_third < pos_second && pos_second < pos_first);
     assert!(wide.contains("Evil \u{fffd}]0;x\u{fffd}\u{fffd} title"));
 
+    let narrow = listing_text("alpha", "sp1", &tickets, &[], Some(30));
+    assert!(!has_forbidden_control_or_bidi(&narrow));
+
     let view = TicketView {
         ticket: sample_ticket(
             99996,
@@ -176,6 +184,9 @@ fn listing_and_ticket_text_preserve_queue_order_scrub_escapes_and_fit_or_wrap_to
     assert!(!has_forbidden_control_or_bidi(&full));
     assert!(full.contains("Evil \u{fffd}]0;x\u{fffd}\u{fffd} title"));
     assert!(full.contains("note \u{fffd}[31mred\u{fffd}[0m\u{fffd}end"));
+
+    let wrapped = ticket_text(&view, Some("sp1"), Some(20), &[]);
+    assert!(!has_forbidden_control_or_bidi(&wrapped));
 }
 
 #[test]
