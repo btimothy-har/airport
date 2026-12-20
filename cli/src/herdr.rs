@@ -139,19 +139,21 @@ pub fn live_terminals(
 ) -> Result<HashMap<String, TerminalInfo>, AirportError> {
     let listed: Value = hc_json(runner, &["ls", "--all", "--json"])?;
     let mut out = HashMap::new();
-    if let Some(rows) = listed.get("terminals").and_then(Value::as_array) {
-        for row in rows {
-            let Some(addr) = row.get("address").and_then(Value::as_str) else {
-                continue;
-            };
-            let state = row
-                .get("state")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let status = row.get("status").and_then(Value::as_str).map(String::from);
-            out.insert(addr.to_string(), TerminalInfo { state, status });
-        }
+    let rows = listed
+        .get("terminals")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AirportError::new("hc ls failed: missing terminals array"))?;
+    for row in rows {
+        let Some(addr) = row.get("address").and_then(Value::as_str) else {
+            continue;
+        };
+        let state = row
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let status = row.get("status").and_then(Value::as_str).map(String::from);
+        out.insert(addr.to_string(), TerminalInfo { state, status });
     }
     Ok(out)
 }
