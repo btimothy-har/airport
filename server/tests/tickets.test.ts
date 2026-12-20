@@ -23,9 +23,10 @@ type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsRespons
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-");
 afterEach(cleanup);
 
-async function openSse(url: string, tok: string) {
+async function openSse(url: string, tok: string, scope?: string) {
 	const ac = new AbortController();
-	const res = await fetch(`${url}/api/v1/events`, {
+	const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+	const res = await fetch(`${url}/api/v1/events${qs}`, {
 		headers: { authorization: `Bearer ${tok}` },
 		signal: ac.signal,
 	});
@@ -406,7 +407,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.pilot1a, t3.id, { state: "claimed", text: "c" });
 		await postUpdate(w.url, w.pilot1a, t3.id, { state: "done", text: "d" });
 
-		const sse = await openSse(w.url, w.ctrl1);
+		const sse = await openSse(w.url, w.ctrl1, "ticket_updated");
 		try {
 			const res = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
 				holder: "t1/f1@term1",

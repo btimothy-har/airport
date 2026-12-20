@@ -8,7 +8,7 @@ import { sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "goodbyeSession" | "sessionRow" | "claimFolder"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -41,7 +41,11 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		},
 		async registerSession(space, row) {
 			try {
-				await client.agents.registerSession(space, { key: row.key, terminal: row.terminal });
+				await client.agents.registerSession(space, {
+					key: row.key,
+					terminal: row.terminal,
+					...(row.runId !== undefined ? { run_id: row.runId } : {}),
+				});
 			} catch (error) {
 				sessionAirportError(error);
 			}
@@ -56,6 +60,13 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		async identifySession(space, key, terminal, omp) {
 			try {
 				await client.agents.updateSession(space, key, { terminal, omp_session_id: omp });
+			} catch (error) {
+				sessionAirportError(error);
+			}
+		},
+		async goodbyeSession(space, key, runId) {
+			try {
+				await client.agents.goodbyeSession(space, key, { run_id: runId });
 			} catch (error) {
 				sessionAirportError(error);
 			}

@@ -411,6 +411,10 @@ mod tests {
         let (shutdown_tx, _) = watch::channel(false);
         let calls = Arc::new(Mutex::new(Vec::<(i64, Option<AckMode>)>::new()));
         let calls_ref = Arc::clone(&calls);
+        let inbox_notifier = Arc::new(crate::agents::towers::InboxNotifier::new(
+            Arc::clone(&store),
+            events_tx.clone(),
+        ));
         let state = AppState {
             store,
             events_tx,
@@ -422,6 +426,7 @@ mod tests {
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
             presence: crate::connections::PresenceConfig::default(),
+            inbox_notifier,
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),

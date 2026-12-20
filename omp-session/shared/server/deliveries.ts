@@ -2,14 +2,33 @@
 import { type AirportClient, ClientError } from "../../../client/index.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore } from "../store.ts";
-import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
+import { fixedServerErrorMessage, ruleRefusalMessage, sessionAirportError } from "./index.ts";
 
 type DeliveriesDomain = Pick<
 	SessionStore,
-	"listPendingDeliveries" | "claimDelivery" | "ackDelivery" | "subscribeDeliveries"
+	"listPendingDeliveries" | "claimDelivery" | "ackDelivery" | "subscribeDeliveries" | "subscribeTowerEvents"
 >;
 
 export function serverDeliveries(client: AirportClient): DeliveriesDomain {
+	const subscribeTowerEvents: DeliveriesDomain["subscribeTowerEvents"] = async (towerId, scope, options) =>
+		client.events({
+			towerId,
+			scope,
+			lastEventId: options.lastEventId,
+			sessionKey: options.sessionKey,
+			runId: options.runId,
+			onEvent: options.onEvent,
+			onResync: options.onResync,
+			onError: options.onError
+				? err =>
+						options.onError!(
+							err instanceof ClientError
+								? new AirportError(err.status === 409 ? ruleRefusalMessage(err) : fixedServerErrorMessage(err), err.code)
+								: err,
+						)
+				: undefined,
+		});
+
 	return {
 		async listPendingDeliveries(terminalKey) {
 			try {
@@ -32,17 +51,7 @@ export function serverDeliveries(client: AirportClient): DeliveriesDomain {
 				sessionAirportError(error);
 			}
 		},
-		async subscribeDeliveries(towerId, options) {
-			return client.events({
-				towerId,
-				scope: ["delivery_created"],
-				lastEventId: options.lastEventId,
-				onEvent: options.onEvent,
-				onResync: options.onResync,
-				onError: options.onError
-					? err => options.onError!(err instanceof ClientError ? new AirportError(fixedServerErrorMessage(err), err.code) : err)
-					: undefined,
-			});
-		},
+		subscribeTowerEvents,
+		subscribeDeliveries: (towerId, options) => subscribeTowerEvents(towerId, ["delivery_created"], options),
 	};
 }

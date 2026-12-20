@@ -273,6 +273,13 @@ async fn serve() -> Result<(), String> {
         request_log.clone(),
         presence.restart_grace_ms,
     )?;
+    let inbox_notifier = Arc::new(airport_server::agents::towers::InboxNotifier::new(
+        Arc::clone(&store),
+        events_tx.clone(),
+    ));
+    inbox_notifier.seed_at_boot();
+    let inbox_watcher = Arc::clone(&inbox_notifier)
+        .spawn_event_watcher(events_tx.subscribe(), shutdown_tx.subscribe());
     let app = build_router(AppState {
         store,
         events_tx,
@@ -282,6 +289,7 @@ async fn serve() -> Result<(), String> {
         in_flight: in_flight.clone(),
         connections,
         presence,
+        inbox_notifier,
     });
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(
@@ -295,6 +303,7 @@ async fn serve() -> Result<(), String> {
     if let Some(handle) = backup_task {
         let _ = handle.await;
     }
+    let _ = inbox_watcher.await;
     request_log.log_stop(serve_result.as_ref().err().map(String::as_str));
     request_log.flush();
     // Remove server.url before home_lock drops at scope end: a successor on the same fixed port
