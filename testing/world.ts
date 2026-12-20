@@ -8,7 +8,7 @@ import { openTickets } from "../core/store/tickets/open.ts";
 import { TICKET_FILE } from "../core/store/tickets/schema.ts";
 import type { Tickets } from "../core/store/tickets/types.ts";
 import { type Context, type Run } from "../core/host/run.ts";
-import { type Flight, type WorkingCopy, load, paths, update } from "../core/store/store.ts";
+import { type Flight, type Paths, type WorkingCopy, load, paths, update } from "../core/store/store.ts";
 import { envelope, unfitNonce, unfitSender, unfitText } from "../core/format/text.ts";
 
 const ENV_KEYS = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"] as const;
@@ -797,8 +797,25 @@ export const asController = (f: Fixture, space = "sp1"): void => {
 	f.ctx.env = { ...f.ctx.env, AIRPORT_ROLE: "controller", HC_TERMINAL_ID: controllerOf(f, space).terminal };
 };
 
+/** Controller launch argv matching `cli/src/tower/controller_command.rs`, shared by `launchLine` and live omp tests. */
+export function controllerArgv(install: string, home: string, space: string, p: Paths, atHome: boolean): string[] {
+	return [
+		"env",
+		"AIRPORT_ROLE=controller",
+		`AIRPORT_HOME=${home}`,
+		`AIRPORT_SPACE=${space}`,
+		path.join(install, "omp-session", "controller", "controller.sh"),
+		...(atHome ? ["--allow-home"] : []),
+		`--system-prompt-template=${p.role}`,
+		`--extension=${path.join(install, "omp-session", "shared", "extension.ts")}`,
+		`--plugin-dir=${path.join(install, "prompts", "commands")}`,
+		`--plugin-dir=${path.join(install, "prompts")}`,
+		`--config=${path.join(install, "omp-session", "controller", "controller.yml")}`,
+		`--session-dir=${p.ompSessions}`,
+		"--continue",
+	];
+}
+
 /** The line typed into a controller's own shell to start it again, which is also what the controller's tab runs. */
-export const launchLine = (f: Fixture, space: string): string => {
-	const p = paths(f.state, space);
-	return `env AIRPORT_ROLE=controller AIRPORT_HOME=${f.state} AIRPORT_SPACE=${space} ${path.join(f.install, "omp-session", "controller", "controller.sh")} --system-prompt-template=${p.role} --extension=${path.join(f.install, "omp-session", "shared", "extension.ts")} --plugin-dir=${path.join(f.install, "prompts", "commands")} --plugin-dir=${path.join(f.install, "prompts")} --config=${path.join(f.install, "omp-session", "controller", "controller.yml")} --session-dir=${p.ompSessions} --continue`;
-};
+export const launchLine = (f: Fixture, space: string): string =>
+	controllerArgv(f.install, f.state, space, paths(f.state, space), false).join(" ");

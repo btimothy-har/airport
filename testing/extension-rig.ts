@@ -11,8 +11,9 @@ import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings
 import { type AirportClient, createClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../core/host/server-env.ts";
 import { ACCEPT_MS, DELIVERY_FILE, type Deliveries, LINGER_MS, openDeliveries, WATCH_RETRY_MS } from "../core/store/deliveries.ts";
-import { type Paths, type Tower, paths, type Repo, update as updateStore } from "../core/store/store.ts";
-import { git } from "./world.ts";
+import { type Tower, paths, type Repo, update as updateStore } from "../core/store/store.ts";
+import { controllerArgv, git } from "./world.ts";
+export { controllerArgv };
 import { controllerTemplate } from "./templates.ts";
 import { mintTokenFile, mkHome, type RunningServer, startServer } from "./server.ts";
 import { openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../core/store/scratchpad.ts";
@@ -821,23 +822,4 @@ export const plainEnv = (): Record<string, string | undefined> => Object.fromEnt
 /** Removes the folders `scratch()` made; each test file that makes some runs it after its last test. */
 export function removeScratch(): void {
 	for (const dir of scratchDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
-}
-
-/** Controller launch argv matching `cli/src/tower/controller_command.rs`, for live omp tests against the checkout. */
-export function controllerArgv(install: string, home: string, space: string, p: Paths, atHome: boolean): string[] {
-	return [
-		"env",
-		"AIRPORT_ROLE=controller",
-		`AIRPORT_HOME=${home}`,
-		`AIRPORT_SPACE=${space}`,
-		path.join(install, "omp-session", "controller", "controller.sh"),
-		...(atHome ? ["--allow-home"] : []),
-		`--system-prompt-template=${p.role}`,
-		`--extension=${path.join(install, "omp-session", "shared", "extension.ts")}`,
-		`--plugin-dir=${path.join(install, "prompts", "commands")}`,
-		`--plugin-dir=${path.join(install, "prompts")}`,
-		`--config=${path.join(install, "omp-session", "controller", "controller.yml")}`,
-		`--session-dir=${p.ompSessions}`,
-		"--continue",
-	];
 }
