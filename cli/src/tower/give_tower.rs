@@ -330,6 +330,6 @@ pub fn run_open_tower(
         runner,
         clock,
         sync_layout_seam,
-        crate::status::close_earlier_flights_seam,
+        || crate::tower::earlier_flights::close_earlier_flights(env, runner, clock),
     )
 }
