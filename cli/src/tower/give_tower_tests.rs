@@ -4,12 +4,12 @@ use super::give_tower::{
     check_server_api_version, give_tower, require_install_dir, run_open_tower_with,
 };
 use super::tower_lock::TOWER_LOCK_WAIT_MS;
-use super::tower_store::TowerClient;
 use super::tower_tab::TowerTabContext;
 use super::types::AppSpace;
-use crate::http::{BaseUrl, HttpClient, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
+use crate::test_support::FakeHttp;
 use crate::{Clock, SystemClock};
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;
@@ -17,59 +17,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-#[derive(Clone)]
-struct FakeHttp {
-    calls: Arc<Mutex<Vec<(String, String)>>>,
-    resps: Arc<Mutex<Vec<RawResponse>>>,
-}
-impl FakeHttp {
-    fn new(resps: &[RawResponse]) -> Self {
-        Self {
-            calls: Arc::new(Mutex::new(Vec::new())),
-            resps: Arc::new(Mutex::new(resps.to_vec())),
-        }
-    }
-    fn zero_retry() -> RetryPolicy {
-        RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        }
-    }
-    fn client(&self) -> HttpClient<Self, SystemClock> {
-        HttpClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            Self::zero_retry(),
-        )
-    }
-    fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
-        TowerClient::with_parts(
-            self.clone(),
-            SystemClock,
-            BaseUrl::Static("http://x".into()),
-            None,
-            home.into(),
-            Self::zero_retry(),
-        )
-    }
-}
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        m: &str,
-        url: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        let path = url.strip_prefix("http://x").unwrap_or(url);
-        self.calls.lock().unwrap().push((m.into(), path.into()));
-        Ok(self.resps.lock().unwrap().remove(0))
-    }
-}
 
 fn raw(status: u16, body: &str) -> RawResponse {
     RawResponse {
@@ -293,7 +240,7 @@ fn run_open_tower_enforces_install_layout_order_and_api_version_before_herdr_or_
         assert_eq!(err.message, SERVER_OLDER_MESSAGE);
         assert_eq!(*events.lock().unwrap(), vec!["layout", "store"]);
         assert_eq!(
-            *http.calls.lock().unwrap(),
+            http.call_pairs(),
             vec![("GET".into(), "/api/v1/health".into())]
         );
         assert!(noop.calls.lock().unwrap().is_empty());
@@ -363,7 +310,7 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
         .message,
         "a workspace on another machine gets no tower"
     );
-    assert!(http_om.calls.lock().unwrap().is_empty());
+    assert!(http_om.calls().is_empty());
 
     // Missing named workspace and chosen-folder pre-check before `made`.
     assert_eq!(
@@ -639,7 +586,7 @@ fn give_tower_earlier_tower_take_up_and_cli_exit_code_1_on_older_server() {
         .unwrap(),
         None
     );
-    let calls = http_tu.calls.lock().unwrap();
+    let calls = http_tu.call_pairs();
     assert!(calls.iter().any(
         |(m, p)| m == "DELETE" && p == "/api/v1/towers/sp-old/claim?expected_token_id=tok_old"
     ));
@@ -687,9 +634,7 @@ fn give_tower_earlier_tower_take_up_and_cli_exit_code_1_on_older_server() {
     assert!(r_ex.ran("hc", "get").is_empty());
     assert!(
         !http_ex
-            .calls
-            .lock()
-            .unwrap()
+            .call_pairs()
             .iter()
             .any(|(m, _)| m == "DELETE" || m == "POST")
     );

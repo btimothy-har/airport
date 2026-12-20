@@ -4,55 +4,16 @@ use super::folder_claim::{
     read_live_terminals, revoke_controller_token, run_tower,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
-use crate::SystemClock;
 use crate::herdr::TerminalInfo;
-use crate::http::{BaseUrl, HttpClient, RawResponse, RetryPolicy, Transport, TransportError};
+use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_env::env_of;
+use crate::test_support::FakeHttp;
 use airport_protocol::{ControllerRecord, FolderClaim, Tower};
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-struct FakeHttp {
-    calls: RefCell<Vec<(String, String)>>,
-    resps: RefCell<Vec<RawResponse>>,
-}
-
-impl FakeHttp {
-    fn new(resps: &[RawResponse]) -> Self {
-        Self {
-            calls: RefCell::new(Vec::new()),
-            resps: RefCell::new(resps.to_vec()),
-        }
-    }
-
-    fn client(&self) -> HttpClient<&Self, SystemClock> {
-        let retry = RetryPolicy {
-            window: Duration::ZERO,
-            initial_delay: Duration::ZERO,
-            max_delay: Duration::ZERO,
-        };
-        let url = BaseUrl::Static("http://x".into());
-        HttpClient::with_parts(self, SystemClock, url, None, retry)
-    }
-}
-
-impl Transport for FakeHttp {
-    fn send(
-        &self,
-        m: &str,
-        url: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<RawResponse, TransportError> {
-        let path = url.strip_prefix("http://x").unwrap_or(url);
-        self.calls.borrow_mut().push((m.into(), path.into()));
-        Ok(self.resps.borrow_mut().remove(0))
-    }
-}
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn raw(status: u16, body: &str) -> RawResponse {
     RawResponse {
@@ -218,7 +179,7 @@ fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder
         at_30s,
     );
     assert!(res.is_ok());
-    assert_eq!(stale.calls.borrow()[1], del);
+    assert_eq!(stale.call_pairs()[1], del);
 
     // Rename handoff releases via expected_token_id CAS without reading live terminals.
     let handoff = FakeHttp::new(&[raw(200, body), raw(204, "")]);
@@ -233,7 +194,7 @@ fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder
         1_000,
     );
     assert!(res.is_ok());
-    assert_eq!(handoff.calls.borrow()[1], del);
+    assert_eq!(handoff.call_pairs()[1], del);
 
     // Live/unverifiable holder refuses with folder_claimed and exact message.
     let held = FakeHttp::new(&[raw(200, body)]);
@@ -264,7 +225,7 @@ fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder
         100_000,
     );
     assert!(res.is_ok());
-    assert_eq!(own.calls.borrow().len(), 1);
+    assert_eq!(own.calls().len(), 1);
 }
 
 #[test]
@@ -318,7 +279,7 @@ fn revoke_controller_token_falls_back_to_cas_on_404_and_removes_token_link() {
             "/api/v1/towers/sp1/claim?expected_token_id=tok1".into(),
         ),
     ];
-    assert_eq!(*http.calls.borrow(), expected);
+    assert_eq!(http.call_pairs(), expected);
     assert!(!link.exists());
 
     for bad_id in ["remote/sp1", "/tmp/evil"] {
