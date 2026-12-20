@@ -1,6 +1,6 @@
 import { linesOf, logLine, timeline } from "../store/tickets/entries.ts";
 import { controllerName, flightOfSession, sessionPrefix, terminalOfSession } from "../store/tickets/names.ts";
-import type { Label, ListedTicket, TicketState, Tickets } from "../store/tickets/types.ts";
+import type { Label, ListedTicket, TicketDetail, TicketState } from "../store/tickets/types.ts";
 import { current, type HoldReason, type Plan, planLine, stepName } from "../store/plans.ts";
 import type { Entry } from "../store/scratchpad.ts";
 import { type Condition, type Effort, FLIGHT_ID, type Flight } from "../store/store.ts";
@@ -319,7 +319,7 @@ export function writer(out: string[], width?: number): (text: string, indent?: n
 }
 
 /** The text of `airport ticket <n>`; every line scrubbed, and wrapped to `width` when given. */
-export function ticketText(ticket: ReturnType<Tickets["get"]>, space: string | undefined, width?: number, flights: readonly TitledFlight[] = []): string {
+export function ticketText(ticket: TicketDetail, space: string | undefined, width?: number, flights: readonly TitledFlight[] = []): string {
 	const out: string[] = [];
 	const add = writer(out, width);
 	add(`#${ticket.id} ${ticket.state} ${ticket.title}`);

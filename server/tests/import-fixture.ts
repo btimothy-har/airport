@@ -3,12 +3,58 @@ import { afterEach } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Result as PlanResult } from "../../core/store/plan-store.ts";
-import { openScratchpad, SCRATCHPAD_FILE, type Scratchpad } from "../../core/store/scratchpad.ts";
-import { paths, type Tower, update } from "../../core/store/store.ts";
-import { openTickets } from "../../core/store/tickets/open.ts";
-import { TICKET_FILE } from "../../core/store/tickets/schema.ts";
-import type { Tickets } from "../../core/store/tickets/types.ts";
+const TICKET_FILE = "airport.db";
+const SCRATCHPAD_FILE = "scratchpad.db";
+
+const V3_TICKET_SCHEMA = `
+CREATE TABLE tickets (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, repoLabel TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new', rank INTEGER, filedBy TEXT NOT NULL, holder TEXT, claimedAt INTEGER, branch TEXT, pull TEXT, closedAs TEXT, parent INTEGER, noted INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE notes (id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX notes_ticket ON notes (ticket);
+CREATE INDEX tickets_parent ON tickets (parent);
+CREATE TABLE sessions (key TEXT PRIMARY KEY, terminal TEXT NOT NULL, worktree TEXT, omp TEXT);
+CREATE TABLE controllers (space TEXT PRIMARY KEY, watch INTEGER, logCursor INTEGER, messageCursor INTEGER);
+CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket INTEGER NOT NULL, kind TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE conditions (space TEXT NOT NULL, flight TEXT NOT NULL, condition TEXT NOT NULL, PRIMARY KEY (space, flight));
+CREATE INDEX log_ticket ON log (ticket);
+CREATE TABLE waits (ticket INTEGER NOT NULL, waitsFor INTEGER NOT NULL, PRIMARY KEY (ticket, waitsFor));
+CREATE TABLE labels (name TEXT PRIMARY KEY, colour TEXT NOT NULL);
+CREATE TABLE tagged (ticket INTEGER NOT NULL, label TEXT NOT NULL, PRIMARY KEY (ticket, label));
+CREATE TABLE flight_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, state TEXT NOT NULL, holds INTEGER NOT NULL, doc TEXT NOT NULL);
+CREATE UNIQUE INDEX flight_plans_open ON flight_plans (session) WHERE state IN ('active', 'held');
+CREATE INDEX flight_plans_session ON flight_plans (session);
+`;
+
+const V1_SCRATCHPAD_SCHEMA = `
+CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, standingRule INTEGER NOT NULL DEFAULT 0, struck INTEGER, reason TEXT, evidence TEXT);
+CREATE INDEX entries_space ON entries (space);
+`;
+
+interface TowerFields {
+	repo?: { key: string; label: string; main: string; folder?: true };
+	controller?: { terminal: string; tab: string; since: number; launched: number };
+}
+
+function openFrozenDb(file: string, version: number, schema: string): Database {
+	try { fs.closeSync(fs.openSync(file, "wx", 0o600)); } catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+	}
+	const db = new Database(file, { create: true });
+	try {
+		db.run("PRAGMA journal_mode = WAL");
+		if (db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version === 0) {
+			db.run(schema);
+			db.run(`PRAGMA user_version = ${version}`);
+		}
+		return db;
+	} catch (error) {
+		db.close();
+		throw error;
+	}
+}
+
+const openTicketDb = (file: string): Database => openFrozenDb(file, 3, V3_TICKET_SCHEMA);
+const openScratchpadDb = (file: string): Database => openFrozenDb(file, 1, V1_SCRATCHPAD_SCHEMA);
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const roots: string[] = [];
@@ -23,137 +69,186 @@ const places = { west: ["repo-west", "West"], east: ["folder:/sample/east", "Eas
 type Place = keyof typeof places;
 const westRepo = { key: "repo-west", label: "West", main: "/sample/main" };
 
-function writeTower(liveDir: string, space: Place | "solo", fields: Pick<Tower, "repo" | "controller"> = {}): void {
-	update(paths(liveDir, space), () => ({
-		version: 2,
-		space,
-		label: space === "solo" ? "Solo" : places[space][1],
-		folder: `/sample/${space}`,
-		spaceFolder: `/sample/${space}-space`,
-		flights: [],
-		...fields,
-	}));
+function writeTower(liveDir: string, space: Place | "solo", fields: TowerFields = {}): void {
+	const dir = path.join(liveDir, "spaces", space);
+	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const tower = {
+		version: 2, space, label: space === "solo" ? "Solo" : places[space][1],
+		folder: `/sample/${space}`, spaceFolder: `/sample/${space}-space`, flights: [], ...fields,
+	};
+	fs.writeFileSync(path.join(dir, "store.json"), `${JSON.stringify(tower, null, "\t")}\n`, { mode: 0o600 });
+}
+
+function setLabels(db: Database, id: number, names: string[]): void {
+	db.query("DELETE FROM tagged WHERE ticket = ?").run(id);
+	for (const name of names) {
+		db.query("INSERT OR IGNORE INTO labels (name, colour) VALUES (?, 'red')").run(name);
+		db.query("INSERT INTO tagged (ticket, label) VALUES (?, ?)").run(id, name);
+	}
 }
 
 function fileTicket(
-	tickets: Tickets, by: Place, title: string, body: string, at: number,
-	fields: Pick<Parameters<Tickets["file"]>[0], "parent" | "labels"> = {},
+	db: Database, by: Place, title: string, body: string, at: number,
+	fields: { parent?: number; labels?: string[] } = {},
 ): void {
 	const [repo, repoLabel] = places[by];
-	tickets.file({ repo, repoLabel, title, body, by, ...fields }, at);
+	const { lastInsertRowid } = db
+		.query("INSERT INTO tickets (repo, repoLabel, title, body, filedBy, parent, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+		.run(repo, repoLabel, title, body, by, fields.parent ?? null, at, at);
+	const id = Number(lastInsertRowid);
+	if (fields.labels?.length) setLabels(db, id, fields.labels);
+	db.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'filed', ?, '', ?)").run(id, by, at);
 }
 
-function writePlans(tickets: Tickets): void {
+function readyTicket(db: Database, repo: string, id: number, author: string, at: number): void {
+	const others = db
+		.query<{ id: number }, [string, number]>("SELECT id FROM tickets WHERE repo = ? AND state = 'ready' AND id <> ? ORDER BY rank, id")
+		.all(repo, id)
+		.map(row => row.id);
+	[id, ...others].forEach((ticketId, index) => {
+		db.query("UPDATE tickets SET state = 'ready', rank = ?1, updated = ?2 WHERE id = ?3 AND (state <> 'ready' OR rank IS NOT ?1)").run(index + 1, at, ticketId);
+	});
+	db.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'promoted', ?, '', ?)").run(id, author, at);
+}
+
+function claimTicket(db: Database, id: number, session: string, at: number): void {
+	db.query("UPDATE tickets SET state = 'claimed', holder = ?, claimedAt = ?, noted = 0, updated = ? WHERE id = ?").run(session, at, at, id);
+	db.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'claimed', ?, '', ?)").run(id, session, at);
+}
+
+function putBackTicket(db: Database, id: number, kind: "let go" | "released", author: string, reason: string, at: number): void {
+	const row = db.query<{ repo: string; branch: string | null }, [number]>("SELECT repo, branch FROM tickets WHERE id = ?").get(id)!;
+	db.query(
+		`UPDATE tickets SET state = 'ready', holder = NULL, claimedAt = NULL, updated = ?,
+			rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE repo = ? AND state = 'ready'))
+		WHERE id = ?`,
+	).run(at, row.repo, id);
+	db.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, ?, ?, ?, ?)").run(id, kind, author, reason + (row.branch ? `; branch ${row.branch}` : ""), at);
+}
+
+function writeScratchpad(db: Database, space: string, text: string, standingRule: boolean, at: number, evidence?: string): void {
+	db.query("INSERT INTO entries (space, text, at, standingRule, evidence) VALUES (?, ?, ?, ?, ?)")
+		.run(space, text, at, standingRule ? 1 : 0, evidence ?? null);
+}
+
+function writePlans(db: Database): void {
 	const simpleSteps = [
-		{ id: "research", kind: "research" as const, goal: "Check context", criteria: [] },
-		{ id: "review", kind: "review" as const, goal: "Review", criteria: [] },
+		{ id: "research", kind: "research", state: "planned", goal: "Check context", criteria: [], fails: 0, holdsAt: 2, checks: [] },
+		{ id: "review", kind: "review", state: "planned", goal: "Review", criteria: [], fails: 0, holdsAt: 2, checks: [] },
 	];
-	const completeSteps = [
-		{ id: "research", kind: "research" as const, goal: "Check context", criteria: [] },
-		{ id: "build", kind: "build" as const, goal: "Implement change", criteria: ["Passes checks"] },
-		{ id: "extra", kind: "research" as const, goal: "Optional pass", criteria: [] },
-		{ id: "review", kind: "review" as const, goal: "Review", criteria: [] },
+	const logOf = (entries: readonly (readonly [number, string, string, string | undefined, string])[]) =>
+		entries.map(([at, who, what, step, text], i) => (step === undefined ? { seq: i + 1, at, who, what, text } : { seq: i + 1, at, who, what, step, text }));
+	db.query("INSERT OR REPLACE INTO sessions (key, terminal, worktree, omp) VALUES (?, ?, NULL, ?)").run("west/fern@seat1", "seat1", "sess-complete");
+	const plans = [
+		{
+			session: "sess-complete", state: "complete", base: "abc123", filed: 400, holds: 0,
+			objectives: ["Ship feature"], tickets: [3],
+			steps: [
+				{ id: "research", kind: "research", state: "completed", goal: "Check context", criteria: [], fails: 0, holdsAt: 2, checks: [], started: 405, result: "Found", finished: 408 },
+				{
+					id: "build", kind: "build", state: "completed", goal: "Implement change", criteria: ["Passes checks"], fails: 1, holdsAt: 2,
+					checks: [
+						{ n: 1, started: 412, commits: ["c111111"], findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42", answer: { disposition: "fixed" } }], corrections: ["Add guard"], verdict: "fail", at: 414, explanation: "Missing guard", checker: "chk-1" },
+						{ n: 2, started: 416, commits: ["c222222"], findings: [], corrections: [], verdict: "pass", at: 418, explanation: "Guard verified", checker: "chk-2" },
+					],
+					started: 410, spec: "local://spec.md", result: "Added guard", finished: 418,
+				},
+				{ id: "extra", kind: "research", state: "dropped", goal: "Optional pass", criteria: [], fails: 0, holdsAt: 2, checks: [], dropped: "covered in research", finished: 419 },
+				{ id: "review", kind: "review", state: "completed", goal: "Review", criteria: [], fails: 0, holdsAt: 2, checks: [], started: 420, result: "Clean", finished: 425 },
+			],
+			log: logOf([
+				[400, "pilot", "filed", undefined, "Ship feature"], [405, "pilot", "started", "research", ""], [408, "pilot", "completed", "research", "Found"],
+				[410, "pilot", "started", "build", "local://spec.md"], [412, "pilot", "checking", "build", "First attempt"], [414, "checker", "failed", "build", "Missing guard"],
+				[416, "pilot", "checking", "build", "Added guard"], [418, "checker", "passed", "build", "Guard verified"], [419, "pilot", "dropped", "extra", "covered in research"],
+				[420, "pilot", "started", "review", ""], [425, "pilot", "completed", "review", "Clean"], [425, "pilot", "completed", undefined, ""],
+			]),
+			closed: 425,
+		},
+		{
+			session: "sess-ended", state: "ended", base: "def456", filed: 430, holds: 0,
+			objectives: ["Try approach"], tickets: [5], steps: simpleSteps,
+			log: logOf([[430, "pilot", "filed", undefined, "Try approach"], [440, "controller", "stopped", undefined, "superseded"]]),
+			ended: { by: "controller", reason: "superseded" }, closed: 440,
+		},
+		{
+			session: "sess-active", state: "active", base: "ghi789", filed: 450, holds: 0,
+			objectives: ["In flight"], tickets: [2], steps: simpleSteps,
+			log: logOf([[450, "pilot", "filed", undefined, "In flight"]]),
+		},
+		{
+			session: "sess-held", state: "held", base: "jkl012", filed: 460, holds: 1,
+			objectives: ["Needs approval"], tickets: [1], steps: simpleSteps,
+			log: logOf([[460, "pilot", "filed", undefined, "Needs approval"], [470, "pilot", "asked", undefined, "scope changed"]]),
+			hold: { reason: "objective", text: "scope changed", value: ["Revised"], since: 470 },
+		},
 	];
-	const mustPlan = (r: PlanResult): void => {
-		if ("why" in r) throw new Error(`unexpected plan refusal: ${r.why}`);
-	};
-	const act = (
-		session: string,
-		action: Parameters<Tickets["plans"]["act"]>[1],
-		by: Parameters<Tickets["plans"]["act"]>[2],
-		at: number,
-	) => mustPlan(tickets.plans.act(session, action, by, at));
-	const filePlan = (session: string, objective: string, ticket: number, base: string, at: number, steps: Parameters<Tickets["plans"]["file"]>[1]["steps"] = simpleSteps) =>
-		mustPlan(tickets.plans.file(session, { objectives: [objective], tickets: [ticket], steps, base }, at));
-
-	tickets.register({ key: "west/fern@seat1", terminal: "seat1" });
-	tickets.identify("west/fern@seat1", "seat1", "sess-complete");
-
-	filePlan("sess-complete", "Ship feature", 3, "abc123", 400, completeSteps);
-	act("sess-complete", { do: "start", id: "research" }, "pilot", 405);
-	act("sess-complete", { do: "end", id: "research", result: "Found", commits: [] }, "pilot", 408);
-	act("sess-complete", { do: "start", id: "build", spec: "local://spec.md" }, "pilot", 410);
-	act("sess-complete", { do: "end", id: "build", result: "First attempt", commits: ["c111111"] }, "pilot", 412);
-	act("sess-complete", {
-		do: "verdict", id: "build", n: 1, verdict: "fail", explanation: "Missing guard",
-		findings: [{ priority: "P1", title: "Guard missing", evidence: "line 42" }],
-		corrections: ["Add guard"], checker: "chk-1",
-	}, "checker", 414);
-	act("sess-complete", { do: "end", id: "build", result: "Added guard", commits: ["c222222"], answers: [{ disposition: "fixed" }] }, "pilot", 416);
-	act("sess-complete", {
-		do: "verdict", id: "build", n: 2, verdict: "pass", explanation: "Guard verified",
-		findings: [], corrections: [], checker: "chk-2",
-	}, "checker", 418);
-	act("sess-complete", { do: "drop", id: "extra", reason: "covered in research" }, "pilot", 419);
-	act("sess-complete", { do: "start", id: "review" }, "pilot", 420);
-	act("sess-complete", { do: "end", id: "review", result: "Clean", commits: [] }, "pilot", 425);
-
-	filePlan("sess-ended", "Try approach", 5, "def456", 430);
-	act("sess-ended", { do: "stop", reason: "superseded" }, "controller", 440);
-	filePlan("sess-active", "In flight", 2, "ghi789", 450);
-	filePlan("sess-held", "Needs approval", 1, "jkl012", 460);
-	act("sess-held", { do: "objective", objectives: ["Revised"], reason: "scope changed" }, "pilot", 470);
+	for (const plan of plans) {
+		const { id } = db.query<{ id: number }, [string, string, number]>("INSERT INTO flight_plans (session, state, holds, doc) VALUES (?, ?, ?, '{}') RETURNING id")
+			.get(plan.session, plan.state, plan.holds)!;
+		db.query("UPDATE flight_plans SET doc = ? WHERE id = ?").run(JSON.stringify({ id, ...plan }), id);
+	}
 }
 
-function writeNormal(liveDir: string, tickets: Tickets, scratchpad: Scratchpad): void {
+function writeNormal(liveDir: string, tickets: Database, scratchpad: Database): void {
 	writeTower(liveDir, "west", { repo: westRepo, controller: { terminal: "seat1", tab: "tab1", since: 70, launched: 80 } });
 	writeTower(liveDir, "east");
 	fs.writeFileSync(path.join(liveDir, "reports"), "");
 	fs.writeFileSync(path.join(liveDir, "spaces", "east", "no-reports"), "");
-	tickets.setWatch("east", 100000);
-	tickets.setWatch("west", 45);
-	tickets.setWatch("ghost", 60);
+	for (const [space, watch] of [["east", 100000], ["west", 45], ["ghost", 60]] as const) {
+		tickets.query("INSERT INTO controllers (space, watch) VALUES (?, ?) ON CONFLICT (space) DO UPDATE SET watch = excluded.watch").run(space, watch);
+	}
 
 	fileTicket(tickets, "west", "Parent work", "Top body", 100);
-	tickets.label(1, ["spare"], 105);
-	tickets.colour("spare", "cyan");
-	tickets.label(1, [], 106);
+	setLabels(tickets, 1, ["spare"]);
+	tickets.query("UPDATE labels SET colour = 'cyan' WHERE name = 'spare'").run();
+	setLabels(tickets, 1, []);
+	tickets.query("UPDATE tickets SET updated = 106 WHERE id = 1").run();
 	fileTicket(tickets, "west", "Queued child", "Child body", 110, { parent: 1, labels: ["bug"] });
-	tickets.colour("bug", "red");
-	tickets.ready("repo-west", [2], "west", 120);
-	if (!tickets.give(2, "west/fern@seat1", false, "Try this", 122, null).recorded) {
-		throw new Error("expected initial handover on ticket #2 to record");
-	}
-	tickets.claim(2, "west/fern@seat1", 124);
-	tickets.letGo(2, "west/fern@seat1", "switching", "work/letgo", 126);
-	tickets.claim(2, "west/tern@seat2", 127);
-	if (tickets.release(2, "west/tern@seat2", "controller:west", "flight exited", 128).length !== 1) {
-		throw new Error("expected release on ticket #2 to return one ticket");
-	}
+	tickets.query("UPDATE labels SET colour = 'red' WHERE name = 'bug'").run();
+	readyTicket(tickets, "repo-west", 2, "west", 120);
+	tickets.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (2, 'given', 'west/fern@seat1', 'Try this', 122)").run();
+	claimTicket(tickets, 2, "west/fern@seat1", 124);
+	tickets.query("UPDATE tickets SET branch = COALESCE(branch, 'work/letgo') WHERE id = 2").run();
+	putBackTicket(tickets, 2, "let go", "west/fern@seat1", "switching", 126);
+	claimTicket(tickets, 2, "west/tern@seat2", 127);
+	putBackTicket(tickets, 2, "released", "controller:west", "flight exited", 128);
 
-	for (const [id, by, title, body, holder, note, filed, ready, claimed, done, links] of [
-		[3, "west", "First done", "Done one", "west/fern@seat1", "Shipped one", 130, 140, 150, 160,
-			{ branch: "work/fern", pull: "https://example.test/pull/3" }],
-		[4, "east", "Second done", "Done two", "east/rail@seat2", "Shipped two", 170, 180, 190, 200, {}],
+	for (const [id, by, title, body, holder, note, filed, ready, claimed, done, branch, pull] of [
+		[3, "west", "First done", "Done one", "west/fern@seat1", "Shipped one", 130, 140, 150, 160, "work/fern", "https://example.test/pull/3"],
+		[4, "east", "Second done", "Done two", "east/rail@seat2", "Shipped two", 170, 180, 190, 200, null, null],
 	] as const) {
 		fileTicket(tickets, by, title, body, filed);
-		tickets.ready(places[by][0], [id], by, ready);
-		tickets.claim(id, holder, claimed);
-		tickets.done([id], holder, note, links, done);
+		readyTicket(tickets, places[by][0], id, by, ready);
+		claimTicket(tickets, id, holder, claimed);
+		tickets.query("UPDATE tickets SET state = 'done', noted = 1, pull = COALESCE(?, pull), branch = COALESCE(?, branch), updated = ? WHERE id = ?").run(pull, branch, done, id);
+		tickets.query("INSERT INTO notes (ticket, author, body, at) VALUES (?, ?, ?, ?)").run(id, holder, note, done);
+		tickets.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (?, 'done', ?, '', ?)").run(id, holder, done);
 	}
-	tickets.note(3, "controller:west", "Check edge case", 162);
-	if (!tickets.give(3, "west/fern@seat1", true, "Needs another pass", 164, "west/fern@seat1").recorded) {
-		throw new Error("expected send-back handover on ticket #3 to record");
-	}
-	tickets.closeTicket(4, "controller:east", "merged", 205);
+	tickets.query("UPDATE tickets SET updated = 162 WHERE id = 3").run();
+	tickets.query("INSERT INTO notes (ticket, author, body, at) VALUES (3, 'controller:west', 'Check edge case', 162)").run();
+	tickets.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (3, 'sent back', 'west/fern@seat1', 'Needs another pass', 164)").run();
+	tickets.query("UPDATE tickets SET state = 'closed', closedAs = 'merged', updated = 205 WHERE id = 4").run();
+	tickets.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (4, 'closed', 'controller:east', 'merged', 205)").run();
 	fileTicket(tickets, "east", "Closed item", "Closed body", 210);
-	tickets.closeTicket(5, "east", "dropped", 220);
-	tickets.after(2, [5], 225);
+	tickets.query("UPDATE tickets SET state = 'closed', closedAs = 'dropped', updated = 220 WHERE id = 5").run();
+	tickets.query("INSERT INTO log (ticket, kind, author, text, at) VALUES (5, 'closed', 'east', 'dropped', 220)").run();
+	tickets.query("INSERT INTO waits (ticket, waitsFor) VALUES (2, 5)").run();
+	tickets.query("UPDATE tickets SET updated = 225 WHERE id = 2").run();
 
-	scratchpad.write("west", "Keep rollback backups", true, 300, "from docs");
-	scratchpad.write("east", "Old note", false, 310);
-	scratchpad.strike("east", 2, "obsolete", 320);
+	writeScratchpad(scratchpad, "west", "Keep rollback backups", true, 300, "from docs");
+	writeScratchpad(scratchpad, "east", "Old note", false, 310);
+	scratchpad.query("UPDATE entries SET struck = 320, reason = 'obsolete' WHERE space = 'east' AND id = 2").run();
 	writePlans(tickets);
 }
 
-function writeClaims(tickets: Tickets): void {
+function writeClaims(tickets: Database): void {
 	for (let id = 1; id <= 8; id++) fileTicket(tickets, id === 3 ? "east" : "west", `Ticket ${id}`, `Body ${id}`, 100 + id);
 	for (const [id, by, holder, ready, claimed] of [
 		[8, "west", "west/fern@seat1", 200, 210],
 		[3, "east", "east/rail@seat2", 220, 230],
 	] as const) {
-		tickets.ready(places[by][0], [id], by, ready);
-		tickets.claim(id, holder, claimed);
+		readyTicket(tickets, places[by][0], id, by, ready);
+		claimTicket(tickets, id, holder, claimed);
 	}
 }
 
@@ -181,8 +276,8 @@ export function migrationCopyFixture(seed?: "databases" | "west"): MigrationCopy
 	const home = path.join(root, "home");
 	for (const dir of [liveDir, destDir, home]) fs.mkdirSync(dir);
 	if (seed) {
-		openTickets(path.join(liveDir, TICKET_FILE), () => 0).dispose();
-		openScratchpad(path.join(liveDir, SCRATCHPAD_FILE)).dispose();
+		openTicketDb(path.join(liveDir, TICKET_FILE)).close();
+		openScratchpadDb(path.join(liveDir, SCRATCHPAD_FILE)).close();
 		for (const name of [TICKET_FILE, SCRATCHPAD_FILE]) {
 			const file = path.join(liveDir, name);
 			{
@@ -295,21 +390,21 @@ export function importFixture(seed: "empty" | "normal" | "solo" | "sample" | "cl
 	const copySpaces = path.join(copyDir, "spaces");
 	for (const dir of [liveDir, copySpaces, destDir, unusedHome]) fs.mkdirSync(dir, { recursive: true });
 
-	const tickets = openTickets(path.join(liveDir, TICKET_FILE), () => 0);
-	let scratchpad: Scratchpad | undefined;
+	const tickets = openTicketDb(path.join(liveDir, TICKET_FILE));
+	let scratchpad: Database | undefined;
 	try {
-		scratchpad = openScratchpad(path.join(liveDir, SCRATCHPAD_FILE));
+		scratchpad = openScratchpadDb(path.join(liveDir, SCRATCHPAD_FILE));
 		if (seed === "normal") writeNormal(liveDir, tickets, scratchpad);
 		if (seed === "claims") writeClaims(tickets);
 		if (seed === "solo") writeTower(liveDir, "solo");
 		if (seed === "sample") {
 			writeTower(liveDir, "west", { repo: westRepo });
 			fileTicket(tickets, "west", "Sample", "Body", 100);
-			scratchpad.write("west", "Keep source untouched", false, 110);
+			writeScratchpad(scratchpad, "west", "Keep source untouched", false, 110);
 		}
 	} finally {
-		tickets.dispose();
-		scratchpad?.dispose();
+		tickets.close();
+		scratchpad?.close();
 	}
 
 	for (const file of [TICKET_FILE, SCRATCHPAD_FILE]) {
@@ -365,8 +460,8 @@ export function walLiveFixture(): WalLiveFixture {
 
 	const ticketPath = path.join(liveDir, TICKET_FILE);
 	const scratchPath = path.join(liveDir, SCRATCHPAD_FILE);
-	const tickets = openTickets(ticketPath, () => 0);
-	let scratchpad: Scratchpad | undefined;
+	const tickets = openTicketDb(ticketPath);
+	let scratchpad: Database | undefined;
 	let ticketReader: Database | undefined;
 	let scratchReader: Database | undefined;
 	let ticketWriter: Database | undefined;
@@ -380,11 +475,11 @@ export function walLiveFixture(): WalLiveFixture {
 	};
 	cleanups.push(releaseConnections);
 	try {
-		scratchpad = openScratchpad(scratchPath);
+		scratchpad = openScratchpadDb(scratchPath);
 		writeTower(liveDir, "west", { repo: westRepo });
 		fs.writeFileSync(path.join(liveDir, "reports"), "");
 		fileTicket(tickets, "west", "Main ticket", "Checkpointed body", 100);
-		scratchpad.write("west", "Checkpointed note", false, 105);
+		writeScratchpad(scratchpad, "west", "Checkpointed note", false, 105);
 		for (const file of [ticketPath, scratchPath]) {
 			using db = new Database(file);
 			db.run("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -399,10 +494,10 @@ export function walLiveFixture(): WalLiveFixture {
 		scratchReader.query("SELECT count(*) FROM entries").get();
 
 		fileTicket(tickets, "west", "WAL ticket", "Only in WAL until backed up", 110);
-		scratchpad.write("west", "WAL note", true, 115, "from wal");
+		writeScratchpad(scratchpad, "west", "WAL note", true, 115, "from wal");
 	} finally {
-		tickets.dispose();
-		scratchpad?.dispose();
+		tickets.close();
+		scratchpad?.close();
 	}
 
 	ticketWriter = new Database(ticketPath);
