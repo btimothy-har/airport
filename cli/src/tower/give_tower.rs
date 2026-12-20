@@ -1,6 +1,6 @@
 //! Server `api_version` preflight, install-folder check, and seams for `airport open tower`.
 
-use crate::auth::{airport_home, user_home as resolve_user_home};
+use crate::auth::{airport_home, user_home_with_override};
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, app_json};
 use crate::http::{HttpClient, ServerConfig, Transport};
@@ -315,10 +315,7 @@ pub fn run_open_tower(
     clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
     let home = airport_home(env)?;
-    let user_home = match user_home_override {
-        Some(dir) => dir.to_path_buf(),
-        None => resolve_user_home(env)?,
-    };
+    let user_home = user_home_with_override(env, user_home_override)?;
     run_open_tower_with(
         install_dir,
         &home,

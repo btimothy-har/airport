@@ -96,6 +96,25 @@ impl ServerConfig {
             })
     }
 
+    /// Selects the client for listing towers: host token first; otherwise `caller_client` for a
+    /// space, or the configured token / `admin_client` without one.
+    pub(crate) fn tower_list_client(
+        &self,
+        env: &dyn Env,
+        space: Option<&str>,
+    ) -> Result<HttpClient, AirportError> {
+        if let Some(file) = self.resolve_host_token_file(env) {
+            return Ok(self.client(file));
+        }
+        match space {
+            Some(space) => self.caller_client(env, space),
+            None => match &self.token_file {
+                Some(tok) => Ok(self.client(tok.clone())),
+                None => self.admin_client(env),
+            },
+        }
+    }
+
     pub fn controller_client(
         &self,
         env: &dyn Env,
@@ -169,6 +188,24 @@ pub(crate) fn user_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
         .map(PathBuf::from)
         .or_else(user_home_dir)
         .ok_or_else(|| AirportError::new("cannot locate user home directory"))
+}
+
+/// Returns `home` when provided, otherwise looks up the user's home directory from `env`.
+pub(crate) fn user_home_with_override(
+    env: &dyn Env,
+    home: Option<&Path>,
+) -> Result<PathBuf, AirportError> {
+    match home {
+        Some(dir) => Ok(dir.to_path_buf()),
+        None => user_home(env),
+    }
+}
+
+/// Returns `SHELL` from `env`, falling back to `/bin/zsh` only when unset or empty.
+pub(crate) fn user_shell(env: &dyn Env) -> String {
+    env.get("SHELL")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/bin/zsh".to_string())
 }
 
 /// Mirrors `airportHome` in `core/store/store.ts`: untrimmed non-empty checks for

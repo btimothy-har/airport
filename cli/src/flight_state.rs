@@ -102,6 +102,18 @@ pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
     normalize_worktree(flight, dir) == real(Path::new(&flight.repo.main))
 }
 
+pub(crate) fn flight_session_key(space: &str, flight: &str, terminal: &str) -> String {
+    [space, "/", flight, "@", terminal].concat()
+}
+
+pub(crate) fn flight_session_prefix(space: &str, flight: &str) -> String {
+    [space, "/", flight, "@"].concat()
+}
+
+pub(crate) fn tower_session_prefix(space: &str) -> String {
+    [space, "/"].concat()
+}
+
 pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
     tower
         .label
@@ -122,7 +134,7 @@ pub fn others_in_worktree(
     worktree: &Path,
     live: Option<&HashMap<String, TerminalInfo>>,
 ) -> Result<Vec<String>, AirportError> {
-    let own_prefix = format!("{}/{}@", tower.id, flight.id);
+    let own_prefix = flight_session_prefix(&tower.id, &flight.id);
     let target = normalize_worktree(flight, worktree);
     let towers: TowerListResponse = list_client
         .request_json("GET", "/api/v1/towers", true)
@@ -153,7 +165,7 @@ pub fn others_in_worktree(
             &fetched
         }
     };
-    let own_space = format!("{}/", tower.id);
+    let own_space = tower_session_prefix(&tower.id);
     Ok(matching
         .into_iter()
         .filter(|row| listed.get(&row.terminal).is_some_and(|i| i.state == "live"))
@@ -165,7 +177,7 @@ pub fn others_in_worktree(
                 let label = towers
                     .towers
                     .iter()
-                    .find(|t| row.key.starts_with(&format!("{}/", t.id)))
+                    .find(|t| row.key.starts_with(&tower_session_prefix(&t.id)))
                     .and_then(tower_label);
                 match label {
                     Some(l) => format!("{who} of the {l} tower ({})", row.terminal),
@@ -187,7 +199,7 @@ pub fn flight_omp(
     if let Some(id) = current.filter(|s| !s.is_empty()) {
         return Ok(Some(id.to_string()));
     }
-    let prefix = format!("{space}/{flight_id}@");
+    let prefix = flight_session_prefix(space, flight_id);
     let path = format!(
         "/api/v1/towers/{}/sessions?prefix={}",
         encode_segment(space),
