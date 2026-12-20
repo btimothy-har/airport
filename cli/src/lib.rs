@@ -232,3 +232,6 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 mod views_scrubbing_tests;
+
+#[cfg(test)]
+mod never_lose_work_tests;
