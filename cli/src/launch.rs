@@ -306,7 +306,7 @@ pub(crate) fn release_all_tickets(
     space: &str,
     session: &str,
     reason: &str,
-) -> Result<(), AirportError> {
+) -> Result<Vec<i64>, AirportError> {
     let client = if session.starts_with(&format!("{space}/"))
         || cfg.resolve_host_token_file(env).is_none()
     {
@@ -318,10 +318,10 @@ pub(crate) fn release_all_tickets(
         holder: session.into(),
         reason: reason.into(),
     };
-    client
-        .post_json::<_, ReleaseAllTicketsResponse>("/api/v1/tickets/release-all", &req, true)
+    let res: ReleaseAllTicketsResponse = client
+        .post_json("/api/v1/tickets/release-all", &req, true)
         .map_err(|e| AirportError::new(e.message))?;
-    Ok(())
+    Ok(res.tickets.into_iter().map(|t| t.id).collect())
 }
 
 /// Writes `flight-<id>.md`, launches omp under the cross-tower lock, mints its pilot token, waits
@@ -537,7 +537,7 @@ where
                 still_running: true,
             });
         }
-        release_all_tickets(
+        let _ = release_all_tickets(
             ctx.cfg,
             ctx.env,
             &tower.id,
@@ -626,6 +626,13 @@ pub(crate) mod tests {
         count: usize,
         handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
     ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
+        spawn_http_with_body(count, move |m, p, _| handler(m, p))
+    }
+
+    pub(crate) fn spawn_http_with_body(
+        count: usize,
+        handler: impl Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
+    ) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -660,15 +667,16 @@ pub(crate) mod tests {
                         len = v.trim().parse().unwrap_or(0);
                     }
                 }
+                let mut req_body = vec![0u8; len];
                 if len > 0 {
-                    let _ = r.read_exact(&mut vec![0u8; len]);
+                    let _ = r.read_exact(&mut req_body);
                 }
                 let mut it = first.split_whitespace();
                 let (m, p) = (
                     it.next().unwrap_or("").to_string(),
                     it.next().unwrap_or("").to_string(),
                 );
-                let (status, body) = handler(&m, &p);
+                let (status, body) = handler(&m, &p, &req_body);
                 seen.push((m, p));
                 let resp = format!(
                     "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
