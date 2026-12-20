@@ -318,6 +318,7 @@ fn ensure_controller_moves_sessions_before_tab_new_and_recorded_controller_takes
     let runner_a = FakeRunner(move |prog: &str, args: &[&str]| {
         match (prog, args.first().copied(), args.get(1).copied()) {
             ("hc", Some("ls"), _) => ok(r#"{"terminals":[]}"#),
+            ("hc", Some("get"), _) => ok(r#"{"cwd":""}"#),
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 *flag.lock().unwrap() = Some(expected_session.exists());
                 ok(r#"{"tab":"tb-new","terminal":"t-new"}"#)
@@ -404,6 +405,7 @@ fn ensure_controller_moves_sessions_before_tab_new_and_recorded_controller_takes
     .to_string();
     let runner_b = FakeRunner(move |prog: &str, args: &[&str]| {
         match (prog, args.first().copied(), args.get(1).copied()) {
+            ("hc", Some("ls"), _) => ok(r#"{"terminals":[]}"#),
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 ok(r#"{"tab":"tb-rec","terminal":"t-rec"}"#)
             }
@@ -419,6 +421,10 @@ fn ensure_controller_moves_sessions_before_tab_new_and_recorded_controller_takes
         runner: &runner_b,
         clock: &clock,
     };
+    let other_tower = mk_tower("sp-other", &folder_s, Some(("t-other", 1_000)));
+    let other_list = serde_json::json!({"towers": [other_tower]}).to_string();
+    // Extra responses ensure a mutant removing base.controller.is_none() reaches our assertions
+    // instead of failing on queue exhaustion.
     let http_b = FakeHttp::new(&[
         raw(200, &rec_json),
         raw(200, r#"{"claims":[]}"#),
@@ -426,6 +432,9 @@ fn ensure_controller_moves_sessions_before_tab_new_and_recorded_controller_takes
         raw(200, &claim_rec),
         raw(201, &rec_json),
         raw(200, &rec_json),
+        raw(200, &other_list),
+        raw(200, "null"),
+        raw(200, "{}"),
     ]);
     let sp_b = AppSpace {
         id: "sp-rec".into(),
@@ -452,8 +461,14 @@ fn ensure_controller_moves_sessions_before_tab_new_and_recorded_controller_takes
     )
     .unwrap();
     assert_eq!(out_b, EnsureOutcome::Created);
-    assert!(!http_b.has("POST", "/api/v1/towers/sp-rec/controller/take-up"));
-    assert!(!http_b.has("GET", "/api/v1/towers"));
+    assert!(
+        !http_b.calls().iter().any(|(_, p, _)| p.contains("take-up")),
+        "recorded controller remake must never call any take-up endpoint"
+    );
+    assert!(
+        !http_b.has("GET", "/api/v1/towers"),
+        "recorded controller remake must not list towers for take-up"
+    );
     assert_eq!(
         fs::read_to_string(p_other.omp_sessions.join("s.jsonl")).unwrap(),
         "do-not-steal\n"
