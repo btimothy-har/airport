@@ -16,7 +16,6 @@ use airport_protocol::{
     WorkingCopyKind, WorkingCopyRecord,
 };
 use serde::Serialize;
-use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -222,6 +221,9 @@ fn map_activity(
     presence: Option<SessionPresence>,
     activity: Option<SessionActivity>,
 ) -> Option<String> {
+    if presence == Some(SessionPresence::Ended) {
+        return None;
+    }
     match activity {
         Some(SessionActivity::Working) => Some("working".into()),
         Some(SessionActivity::Idle) => Some("idle".into()),
@@ -322,7 +324,7 @@ pub fn status_text(view: &StatusView) -> String {
             let _ = write!(detail, ", worktree {}", scrub(wt));
         }
         if let Some(omp) = non_empty(&fv.omp) {
-            let _ = write!(detail, ", omp session {omp}");
+            let _ = write!(detail, ", omp session {}", scrub(omp));
         }
         lines.push(detail);
 
@@ -432,12 +434,14 @@ fn flight_view_from_status(f: &TowerStatusFlight) -> FlightView {
             Some(FlightHold { id: t.id, state })
         })
         .collect();
-    let held_ids: HashSet<i64> = holds.iter().map(|h| h.id).collect();
     let given: Vec<i64> = f
         .assigned
         .iter()
         .filter(|t| {
-            matches!(t.state, TicketState::Ready | TicketState::New) && !held_ids.contains(&t.id)
+            matches!(
+                t.state,
+                TicketState::Ready | TicketState::New | TicketState::Done
+            )
         })
         .map(|t| t.id)
         .collect();

@@ -120,7 +120,7 @@ fn status_text_scrubs_title_worktree_activity_and_session_file() {
     fv.activity = Some("working\x1b[32m".into());
     fv.worktree = Some("/wt/\x1b[33mother".into());
     fv.session_file = Some("/s/\x1b[34mfile.jsonl".into());
-
+    fv.omp = Some("omp\x1b[35m\nfake".into());
     let view = StatusView {
         label: "alpha".into(),
         version: "0.1.0".into(),
@@ -133,6 +133,8 @@ fn status_text_scrubs_title_worktree_activity_and_session_file() {
     let rendered = status_text(&view);
     assert!(!rendered.contains('\x1b'));
     assert!(!rendered.contains('\u{202e}'));
+    assert!(!rendered.contains("\nfake"));
     assert!(rendered.contains("server 1234567"));
     assert!(rendered.contains("Fix\u{fffd}[31m\u{fffd}bug"));
+    assert!(rendered.contains(", omp session omp\u{fffd}[35m\u{fffd}fake"));
 }

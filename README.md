@@ -46,7 +46,8 @@ You run these in a terminal of your own (the controller runs the rest through it
 | Command | What it does |
 |---|---|
 | `airport open tower` | Gives the workspace you are in a tower, or puts a closed tab or pane back. |
-| `airport status` | Lists the tower's flights, what each holds and each queue. |
+| `airport status` | Lists the tower's flights, what each holds, and the tower's queue (read-only from the server). |
+| `airport check [--dry-run]` | Inspects this tower's terminals on the machine and settles confirmed-gone sessions. |
 | `airport tickets` / `airport ticket <n>` | Lists the tickets / shows one with its log and notes. |
 | `airport start <flight>` | Starts a flight whose session ended, in the same working copy. |
 | `airport close <flight>` | Ends a flight and removes its working copy, keeping its branch. |

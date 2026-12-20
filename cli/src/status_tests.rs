@@ -100,7 +100,7 @@ impl StatusFixture {
                 "AIRPORT_SERVER_HOME",
                 self.server_home.display().to_string(),
             ),
-            // Stale inherited AIRPORT_SPACE must be ignored by plain human terminals (R10/E10).
+            // Stale inherited AIRPORT_SPACE must be ignored by plain human terminals.
             ("AIRPORT_SPACE", "sp_stale".into()),
             ("HC_TERMINAL_ID", "t_human".into()),
         ]
@@ -354,6 +354,25 @@ fn human_status_uses_hc_get_only_for_space_and_never_runs_hc_ls_or_writes() {
     );
 }
 
+fn snapshot_tree(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    walk(&p, base, out);
+                } else if let Ok(bytes) = fs::read(&p) {
+                    out.push((p.strip_prefix(base).unwrap().to_path_buf(), bytes));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 #[test]
 fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
     let f = StatusFixture::new("ooc");
@@ -364,7 +383,7 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
         Some(SessionActivity::Working),
         Some(InboxCondition::OutOfContact),
     );
-    // E2/R4: OutOfContact with unreported activity must render as unknown (never idle/None).
+    // OutOfContact with unreported activity must render as unknown (never idle/None).
     let fl_unknown_act = sample_status_flight(
         "jay-11",
         "t2",
@@ -372,7 +391,7 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
         None,
         Some(InboxCondition::OutOfContact),
     );
-    // E4: presence None with a condition (e.g. unregistered) must render session as unknown (not starting).
+    // Presence None with a condition (e.g. unregistered) must render session as unknown.
     let fl_unreg = sample_status_flight(
         "fox-12",
         "t3",
@@ -380,10 +399,27 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
         None,
         Some(InboxCondition::Unregistered),
     );
-    let body = serde_json::to_string(&status_response(vec![fl_working, fl_unknown_act, fl_unreg]))
-        .unwrap();
+    // Ended flight holding a claim: controller text status must make zero HTTP or file writes,
+    // and must hide stale last-reported activity.
+    let mut fl_ended = sample_status_flight(
+        "wren-13",
+        "t4",
+        Some(SessionPresence::Ended),
+        Some(SessionActivity::Working),
+        Some(InboxCondition::Ended),
+    );
+    fl_ended.holds = vec![ticket_ref(10009, TicketState::Claimed)];
+    let body = serde_json::to_string(&status_response(vec![
+        fl_working,
+        fl_unknown_act,
+        fl_unreg,
+        fl_ended,
+    ]))
+    .unwrap();
+    let home_before = snapshot_tree(&f.home);
+    let srv_before = snapshot_tree(&f.server_home);
 
-    // Text mode
+    // Text mode (controller)
     let http_txt = RecordingHttp::with_responses(vec![(200, body.clone())]);
     let runner = ScriptedRunner::new(|p, a| panic!("no hc calls: {p} {a:?}"));
     let out_txt = run_cli(
@@ -393,27 +429,29 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
         &runner,
         &FakeClock::new(200_000),
     );
-    let _ = http_txt.finish();
+    let reqs_txt = http_txt.finish();
     assert_eq!(out_txt.code, 0);
-    assert!(
-        out_txt.stdout[0].contains("- owl-10 [out_of_contact] Title owl-10"),
-        "stdout: {}",
-        out_txt.stdout[0]
+    assert_eq!(
+        reqs_txt
+            .iter()
+            .map(|(m, p, _)| (m.as_str(), p.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("GET", "/api/v1/towers/sp1/status")],
+        "controller text status on ended flight with claim must make only one GET"
     );
+    assert_eq!(snapshot_tree(&f.home), home_before);
+    assert_eq!(snapshot_tree(&f.server_home), srv_before);
+    assert!(out_txt.stdout[0].contains("- owl-10 [out_of_contact] Title owl-10"));
     assert!(out_txt.stdout[0].contains("terminal t1 (working)"));
     assert!(out_txt.stdout[0].contains("- jay-11 [out_of_contact] Title jay-11"));
-    assert!(
-        out_txt.stdout[0].contains("terminal t2 (unknown)"),
-        "OutOfContact with unreported activity must render unknown: {}",
-        out_txt.stdout[0]
-    );
-    assert!(
-        out_txt.stdout[0].contains("- fox-12 [unknown] Title fox-12"),
-        "presence None with condition must render session unknown: {}",
-        out_txt.stdout[0]
-    );
+    assert!(out_txt.stdout[0].contains("terminal t2 (unknown)"));
+    assert!(out_txt.stdout[0].contains("- fox-12 [unknown] Title fox-12"));
+    assert!(out_txt.stdout[0].contains("- wren-13 [ended] Title wren-13"));
+    assert!(out_txt.stdout[0].contains("terminal t4, omp session"));
+    assert!(out_txt.stdout[0].contains("holds: #10009 claimed"));
     assert!(out_txt.stdout[0].contains("condition: out_of_contact"));
     assert!(out_txt.stdout[0].contains("condition: unregistered"));
+    assert!(out_txt.stdout[0].contains("condition: ended"));
     assert_eq!(
         out_txt.stdout[0]
             .lines()
@@ -442,6 +480,9 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
     assert_eq!(parsed["flights"][1]["activity"], "unknown");
     assert_eq!(parsed["flights"][2]["session"], "unknown");
     assert_eq!(parsed["flights"][2]["condition"], "unregistered");
+    assert_eq!(parsed["flights"][3]["session"], "ended");
+    assert!(parsed["flights"][3]["activity"].is_null());
+    assert_eq!(parsed["flights"][3]["condition"], "ended");
 }
 
 #[test]
@@ -542,7 +583,7 @@ fn plan_lookup_runs_only_in_text_or_with_text_when_plan_is_present_and_filters_a
     assert!(parsed_json["flights"][1].get("planHolds").is_none());
 
     // --json --with-text fetches ONLY the flight with plan.is_some()
-    let http_wt = RecordingHttp::with_responses(vec![(200, status_body), (200, plan_body)]);
+    let http_wt = RecordingHttp::with_responses(vec![(200, status_body.clone()), (200, plan_body)]);
     let out_wt = run_cli(
         &argv(&["airport", "status", "--json", "--with-text"]),
         &env_of(&f.controller_env(&http_wt.url)),
@@ -572,10 +613,43 @@ fn plan_lookup_runs_only_in_text_or_with_text_when_plan_is_present_and_filters_a
     );
     assert!(text.contains("holds: #10001 claimed, #10002 blocked"));
     assert!(
-        text.contains("assigned, not claimed yet: #10003, #10004"),
-        "assigned must keep only Ready/New not in holds: {text}"
+        text.contains("assigned, not claimed yet: #10003, #10004, #10005"),
+        "assigned must keep Ready/New/Done tickets not in holds: {text}"
     );
-    assert!(!text.contains("#10005"));
+
+    // Fallback plan line when /plans/by-session returns 404 not_found (active_step present and absent).
+    let mut fl_held_no_step = sample_status_flight(
+        "lark-12",
+        "t3",
+        Some(SessionPresence::Live),
+        Some(SessionActivity::Working),
+        Some(InboxCondition::Held),
+    );
+    fl_held_no_step.plan = Some(TowerStatusPlanSummary {
+        id: 2,
+        state: PlanState::Held,
+        holds: 1,
+        active_step: None,
+    });
+    let mut fb_resp: TowerStatusResponse = serde_json::from_str(&status_body).unwrap();
+    fb_resp.flights.push(fl_held_no_step);
+    let not_found = r#"{"error":"not_found","message":"no plan"}"#.to_string();
+    let http_fb = RecordingHttp::with_responses(vec![
+        (200, serde_json::to_string(&fb_resp).unwrap()),
+        (404, not_found.clone()),
+        (404, not_found),
+    ]);
+    let out_fb = run_cli(
+        &argv(&["airport", "status"]),
+        &env_of(&f.controller_env(&http_fb.url)),
+        None,
+        &runner,
+        &FakeClock::new(5_000),
+    );
+    let _ = http_fb.finish();
+    assert_eq!(out_fb.code, 0);
+    assert!(out_fb.stdout[0].contains("plan 1 · build · holds 2"));
+    assert!(out_fb.stdout[0].contains("plan 2 · held · holds 1"));
 }
 
 #[test]

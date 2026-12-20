@@ -82,7 +82,12 @@ fn holder_marker_path(space_dir: &Path, holder: &str) -> PathBuf {
     space_dir.join("gone-holders").join(sanitized)
 }
 
-fn read_marker(path: &Path, expected_key: &str, now: i64) -> Result<Option<i64>, AirportError> {
+fn read_marker(
+    path: &Path,
+    expected_key: &str,
+    now: i64,
+    not_before: i64,
+) -> Result<Option<i64>, AirportError> {
     let text = match fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -98,7 +103,11 @@ fn read_marker(path: &Path, expected_key: &str, now: i64) -> Result<Option<i64>,
     if second != expected_key || first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(None);
     }
-    let Some(since) = first.parse::<i64>().ok().filter(|&v| v <= now) else {
+    let Some(since) = first
+        .parse::<i64>()
+        .ok()
+        .filter(|&v| v <= now && v >= not_before)
+    else {
         return Ok(None);
     };
     Ok(Some(since))
@@ -159,7 +168,6 @@ fn release_all_with(
     Ok(res.tickets.into_iter().map(|t| t.id).collect())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_flight(
     caller: &HttpClient,
     space: &str,
@@ -199,7 +207,8 @@ fn check_flight(
         return Ok(format!("- {} ({}): {outcome}", flight.id, flight.terminal));
     }
 
-    let since = read_marker(&marker, &flight.terminal, now)?;
+    let not_before = flight.launched.max(flight.presence_changed_at.unwrap_or(0));
+    let since = read_marker(&marker, &flight.terminal, now, not_before)?;
     let Some(since) = since else {
         if dry_run {
             return Ok(format!(
@@ -331,7 +340,6 @@ pub fn run_check(
         if let Some(holder) = item.ticket.holder
             && holder.starts_with(&own_prefix)
             && !active_sessions.contains(&holder)
-            && terminal_of_session(&holder).is_some()
         {
             orphaned.entry(holder).or_default().push(item.ticket.id);
         }
@@ -352,7 +360,7 @@ pub fn run_check(
         }
         let short_holder = holder.strip_prefix(&own_prefix).unwrap_or(&holder);
         let ids_str = format_ticket_ids(&ticket_ids);
-        let since = read_marker(&marker, &holder, now)?;
+        let since = read_marker(&marker, &holder, now, 0)?;
         let Some(since) = since else {
             if parsed.dry_run {
                 lines.push(format!(

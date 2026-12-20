@@ -369,7 +369,7 @@ fn live_presence_and_active_disconnect_wait_are_skipped_and_clear_aged_markers()
 fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_copy() {
     let f = CheckFixture::new("two-sight");
     let flight = || {
-        make_flight(
+        let mut fl = make_flight(
             "owl-10",
             "t1",
             10_000,
@@ -377,7 +377,9 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
             None,
             &f.copy_dir,
             vec![10001, 10002],
-        )
+        );
+        fl.run_id = Some("run-1".into());
+        fl
     };
     let marker = f.home.join("spaces/sp1/gone/owl-10");
 
@@ -477,6 +479,7 @@ fn two_sighting_confirmation_records_waits_and_settles_without_removing_working_
             ("POST", "/api/v1/tickets/release-all"),
         ]
     );
+    assert_eq!(reqs3[2].2, r#"{"run_id":"run-1"}"#);
     assert!(reqs3[3].2.contains("\"holder\":\"sp1/owl-10@t1\""));
     assert!(reqs3[3].2.contains(SESSION_ENDED));
     assert!(
@@ -986,4 +989,92 @@ fn state_order_table_enforces_settlement_invariants_across_blip_recovery_and_dry
         assert_eq!(http.finish().len(), *exp_reqs, "step={label}");
         assert_eq!(marker.exists(), *exp_marker, "step={label}");
     }
+}
+
+#[test]
+fn stale_marker_before_launch_or_presence_change_does_not_settle_on_first_sighting_and_orphan_dry_run_and_spares_work()
+ {
+    let f = CheckFixture::new("stale-and-orphan-dry");
+    let gone_dir = f.home.join("spaces/sp1/gone");
+    let holders_dir = f.home.join("spaces/sp1/gone-holders");
+    fs::create_dir_all(&gone_dir).unwrap();
+    fs::create_dir_all(&holders_dir).unwrap();
+
+    // Stale marker predating flight.launched / presence_changed_at must start a fresh first sighting.
+    let marker = gone_dir.join("owl-10");
+    fs::write(&marker, "100000\nt1\n").unwrap();
+    let mut fl = make_flight(
+        "owl-10",
+        "t1",
+        120_000,
+        Some(SessionPresence::OutOfContact),
+        None,
+        &f.copy_dir,
+        vec![],
+    );
+    fl.presence_changed_at = Some(125_000);
+    let fl_live = make_flight(
+        "jay-11",
+        "t2",
+        10_000,
+        Some(SessionPresence::Live),
+        None,
+        &f.copy_dir,
+        vec![10002],
+    );
+    let aged_holder = holders_dir.join("sp1_old-99_t_old");
+    fs::write(&aged_holder, "100000\nsp1/old-99@t_old\n").unwrap();
+    let live_holder = holders_dir.join("sp1_live-88_t_live");
+    fs::write(&live_holder, "100000\nsp1/live-88@t_live\n").unwrap();
+    let tickets = claimed_tickets_json(&[
+        (10002, "sp1/jay-11@t2"),
+        (10005, "sp1/old-99@t_old"),
+        (10006, "sp1/live-88@t_live"),
+    ]);
+    let runner = runner_with_terminals(
+        serde_json::json!([{"address":"t_live","state":"live","status":"working"}]),
+    );
+
+    // Dry run: aged orphan holder reports would release without writes; live holder marker kept; active flight session excluded from orphan path.
+    let http_dry = RecordingHttp::with_responses(vec![
+        (200, status_json(vec![fl.clone(), fl_live.clone()])),
+        (200, tickets.clone()),
+    ]);
+    let out_dry = run_cli(
+        &argv(&["airport", "check", "--dry-run"]),
+        &env_of(&f.controller_env(&http_dry.url)),
+        None,
+        &runner,
+        &FakeClock::new(200_000),
+    );
+    assert_eq!(out_dry.code, 0);
+    assert_eq!(http_dry.finish().len(), 2);
+    assert!(out_dry.stdout[0].contains("- owl-10 (t1): gone (first sighting; dry run)"));
+    assert!(out_dry.stdout[0].contains("- holder old-99@t_old: would release #10005 (dry run)"));
+    assert!(!out_dry.stdout[0].contains("jay-11@t2"));
+    assert!(!out_dry.stdout[0].contains("live-88@t_live"));
+    assert!(live_holder.exists());
+
+    // Real run: owl-10 still only writes fresh first-sighting marker (zero settle), live-88 marker cleared, old-99 released.
+    let http_real = RecordingHttp::with_responses(vec![
+        (200, status_json(vec![fl, fl_live])),
+        (200, tickets),
+        (200, released_tickets_json(&[10005])),
+    ]);
+    let out_real = run_cli(
+        &argv(&["airport", "check"]),
+        &env_of(&f.controller_env(&http_real.url)),
+        None,
+        &runner,
+        &FakeClock::new(200_000),
+    );
+    assert_eq!(out_real.code, 0);
+    assert_eq!(http_real.finish().len(), 3);
+    assert!(
+        out_real.stdout[0]
+            .contains("- owl-10 (t1): gone (first sighting; run again after 30s to settle)")
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "200000\nt1\n");
+    assert!(!live_holder.exists());
+    assert!(!aged_holder.exists());
 }

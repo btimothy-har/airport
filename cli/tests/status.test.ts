@@ -274,8 +274,12 @@ describeCli("airport status", target => {
 		const flightJson = JSON.parse(flightRes.stdout);
 		expect(flightJson.flights.find((x: { id: string }) => x.id === "jay-2").condition).toBe("ended");
 		expect(flightJson.text).toContain(`holds: #${ticket.id} claimed`);
-
-		// Controller status ALSO succeeds without calling hc ls and leaves tickets untouched.
+		// Controller status (both plain text and --json) ALSO succeeds without calling hc ls and leaves tickets untouched.
+		const ctrlText = await f.run(target, ["status"], {
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
+		});
+		expect(ctrlText.code).toBe(0);
+		expect((await ctrl.tickets.get(ticket.id)).ticket.state).toBe("claimed");
 		const ctrlRes = await f.run(target, ["status", "--json"], {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
 		});
