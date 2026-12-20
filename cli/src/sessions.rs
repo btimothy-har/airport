@@ -5,7 +5,7 @@ use crate::copies::real;
 use crate::flight_state::tower_label;
 use crate::http::{HttpClient, ServerConfig, encode_segment, get_json};
 use crate::ops::TowerContext;
-use crate::text::{fit, scrub};
+use crate::text::{fit, scrub, trim_js};
 use crate::ticket_format::{flight_of_session, stamp};
 use crate::{AirportError, Env};
 use airport_protocol::{
@@ -249,10 +249,7 @@ fn file_title(file: &Path) -> Result<Option<String>, AirportError> {
     Ok((map.get("type").and_then(|v| v.as_str()) == Some("title"))
         .then(|| map.get("title").and_then(|v| v.as_str()))
         .flatten()
-        .filter(|t| {
-            !t.trim_matches(|c: char| c != '\u{0085}' && (c.is_whitespace() || c == '\u{feff}'))
-                .is_empty()
-        })
+        .filter(|t| !trim_js(t).is_empty())
         .map(title_of))
 }
 
