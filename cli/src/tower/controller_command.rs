@@ -30,7 +30,7 @@ static NOT_A_GIT_REPO: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid NOT_A_GIT_REPO")
 });
 
-/// Where one local workspace keeps its files, matching `paths` in `core/store/store.ts`.
+/// Where one workspace keeps its local role, session, and tower files under `<home>/spaces/<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpacePaths {
     pub dir: PathBuf,
