@@ -3029,6 +3029,126 @@
         }
       }
     },
+    "/api/v1/towers/{tower_id}/inbox": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "get_controller_inbox",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControllerInboxResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/towers/{tower_id}/inbox/read": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "mark_inbox_read",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkInboxReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxUnreadCounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/towers/{tower_id}/message-board/topics": {
       "get": {
         "tags": [
@@ -4820,6 +4940,48 @@
           }
         }
       },
+      "ControllerInboxResponse": {
+        "type": "object",
+        "required": [
+          "counts",
+          "updates",
+          "messages",
+          "conditions",
+          "cursor",
+          "post_cursor"
+        ],
+        "properties": {
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxConditionEntry"
+            }
+          },
+          "counts": {
+            "$ref": "#/components/schemas/InboxUnreadCounts"
+          },
+          "cursor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBoardPost"
+            }
+          },
+          "post_cursor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketUpdate"
+            }
+          }
+        }
+      },
       "ControllerNewsResponse": {
         "type": "object",
         "required": [
@@ -5664,6 +5826,67 @@
           }
         }
       },
+      "InboxCondition": {
+        "type": "string",
+        "enum": [
+          "ended",
+          "out_of_contact",
+          "blocked",
+          "error",
+          "unregistered",
+          "held",
+          "idle"
+        ]
+      },
+      "InboxConditionEntry": {
+        "type": "object",
+        "required": [
+          "flight_terminal",
+          "condition"
+        ],
+        "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/InboxCondition"
+          },
+          "flight_terminal": {
+            "type": "string"
+          },
+          "hold_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "InboxUnreadCounts": {
+        "type": "object",
+        "required": [
+          "total",
+          "updates",
+          "messages",
+          "conditions"
+        ],
+        "properties": {
+          "conditions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "messages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updates": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "LabelColour": {
         "type": "string",
         "enum": [
@@ -5787,6 +6010,37 @@
           },
           "cursor": {
             "type": "integer",
+            "format": "int64"
+          },
+          "post_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "MarkInboxReadRequest": {
+        "type": "object",
+        "properties": {
+          "cleared_conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxConditionEntry"
+            }
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxConditionEntry"
+            }
+          },
+          "cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           },
           "post_cursor": {

@@ -115,6 +115,11 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         ddl: &[crate::agents::SESSIONS_PRESENCE_DDL],
         migrate: None,
     },
+    SchemaStep {
+        name: "session_activity_and_conditions",
+        ddl: &[crate::agents::SESSION_ACTIVITY_AND_CONDITIONS_DDL],
+        migrate: None,
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]

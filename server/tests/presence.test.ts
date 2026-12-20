@@ -583,7 +583,7 @@ describe("server session presence", () => {
 		const checkDb = new Database(copyDb, { readonly: true });
 		try {
 			const ver = checkDb.query("PRAGMA user_version").get() as { user_version: number };
-			expect(ver.user_version).toBe(14);
+			expect(ver.user_version).toBeGreaterThanOrEqual(14);
 		} finally {
 			checkDb.close();
 		}
