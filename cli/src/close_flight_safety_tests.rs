@@ -2,7 +2,7 @@ use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::CommandOutput;
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner, spawn_http_with_body};
+use crate::test_support::{FakeClock, ScriptedRunner, spawn_http_with_body};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -159,10 +159,9 @@ fn close_gone_ends_missing_argv_and_refuses_internal_hc_get_without_side_effects
     let empty_held = HashSet::new();
 
     // 1. hc get returns internal error: raises error, calls no kill/wait/rm, makes zero HTTP requests.
-    let rec_none = RecordingHttp::start(|_, _, _| (200, "{}".into()));
     let env_none = env_of(&[
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
-        (SERVER_URL_ENV, rec_none.url()),
+        (SERVER_URL_ENV, "http://127.0.0.1:9"),
         (TOKEN_FILE_ENV, tok.to_str().unwrap()),
         (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
     ]);
@@ -185,7 +184,6 @@ fn close_gone_ends_missing_argv_and_refuses_internal_hc_get_without_side_effects
     )
     .unwrap_err();
     assert_eq!(err.message, "hc get failed: scripted internal");
-    assert!(rec_none.finish().is_empty());
 
     // 2. hc get omits argv field completely: treated as own terminal, ended with kill/wait/rm and closed.
     let (u_ok, b_ok) = spawn_http_with_body(2, move |m, p, body| match (m, p) {

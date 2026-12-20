@@ -46,7 +46,7 @@ pub(crate) fn spawn_http_with_body(
         let mut seen = Vec::with_capacity(count);
         for _ in 0..count {
             let deadline = Instant::now() + Duration::from_secs(5);
-            let s = loop {
+            let mut s = loop {
                 match listener.accept() {
                     Ok((stream, _)) => break stream,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -60,108 +60,39 @@ pub(crate) fn spawn_http_with_body(
                     Err(e) => panic!("accept failed: {e}"),
                 }
             };
-            let (m, p, _) = serve_one(s, &handler);
+            s.set_nonblocking(false).unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut first, mut len) = (String::new(), 0usize);
+            r.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut req_body = vec![0u8; len];
+            if len > 0 {
+                let _ = r.read_exact(&mut req_body);
+            }
+            let mut it = first.split_whitespace();
+            let (m, p) = (
+                it.next().unwrap_or("").to_string(),
+                it.next().unwrap_or("").to_string(),
+            );
+            let (status, body) = handler(&m, &p, &req_body);
             seen.push((m, p));
+            let resp = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes());
         }
         seen
     });
     (url, bg)
-}
-
-pub(crate) type RecordedRequest = (String, String, Vec<u8>);
-
-fn serve_one(
-    mut s: std::net::TcpStream,
-    handler: &impl Fn(&str, &str, &[u8]) -> (u16, String),
-) -> RecordedRequest {
-    s.set_nonblocking(false).unwrap();
-    let mut r = BufReader::new(s.try_clone().unwrap());
-    let (mut first, mut len) = (String::new(), 0usize);
-    r.read_line(&mut first).unwrap();
-    loop {
-        let mut line = String::new();
-        if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-            break;
-        }
-        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut req_body = vec![0u8; len];
-    if len > 0 {
-        let _ = r.read_exact(&mut req_body);
-    }
-    let mut it = first.split_whitespace();
-    let (m, p) = (
-        it.next().unwrap_or("").to_string(),
-        it.next().unwrap_or("").to_string(),
-    );
-    let (status, body) = handler(&m, &p, &req_body);
-    let resp = format!(
-        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = s.write_all(resp.as_bytes());
-    (m, p, req_body)
-}
-
-pub(crate) struct RecordingHttp {
-    url: String,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    calls: std::sync::Arc<Mutex<Vec<RecordedRequest>>>,
-    handle: Option<std::thread::JoinHandle<()>>,
-}
-
-impl RecordingHttp {
-    pub(crate) fn start(
-        handler: impl Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
-    ) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let (stop_bg, calls_bg) = (stop.clone(), calls.clone());
-        let handle = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !stop_bg.load(Ordering::SeqCst) && Instant::now() < deadline {
-                match listener.accept() {
-                    Ok((s, _)) => calls_bg.lock().unwrap().push(serve_one(s, &handler)),
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Self {
-            url,
-            stop,
-            calls,
-            handle: Some(handle),
-        }
-    }
-
-    pub(crate) fn url(&self) -> &str {
-        &self.url
-    }
-
-    pub(crate) fn finish(mut self) -> Vec<RecordedRequest> {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(h) = self.handle.take() {
-            h.join().unwrap();
-        }
-        self.calls.lock().unwrap().clone()
-    }
-}
-
-impl Drop for RecordingHttp {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
 }
 
 type RunnerHandler = Box<dyn Fn(&str, &[&str]) -> crate::run::CommandOutput + Send + Sync>;
