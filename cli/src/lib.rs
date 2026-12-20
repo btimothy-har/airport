@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod board;
 pub mod cli;
+pub mod close_flight;
 pub mod copies;
 pub mod delivery;
 pub mod extras;
@@ -23,6 +24,7 @@ pub mod run;
 pub mod scratchpad;
 pub mod server_agent;
 pub mod sessions;
+pub mod start_flight;
 pub mod status;
 pub mod text;
 pub mod ticket_format;
@@ -127,6 +129,28 @@ fn stdout_columns() -> Option<usize> {
     None
 }
 
+fn wait_any_key() {
+    let mut byte = [0u8; 1];
+    #[cfg(unix)]
+    unsafe {
+        if libc::isatty(libc::STDIN_FILENO) != 0 {
+            let mut orig: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(libc::STDIN_FILENO, &mut orig) == 0 {
+                let mut raw = orig;
+                // Clear ISIG too (matching Node/Bun setRawMode) so Ctrl-C counts as a key and restores termios.
+                raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG);
+                raw.c_cc[libc::VMIN] = 1;
+                raw.c_cc[libc::VTIME] = 0;
+                let _ = libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw);
+                let _ = io::Read::read(&mut io::stdin(), &mut byte);
+                let _ = libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &orig);
+                return;
+            }
+        }
+    }
+    let _ = io::Read::read(&mut io::stdin(), &mut byte);
+}
+
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
     let runner = run::SystemRunner;
@@ -167,6 +191,10 @@ pub fn run_process() -> ExitCode {
         if writeln!(stderr, "{line}").is_err() {
             return ExitCode::from(1);
         }
+    }
+    let _ = stderr.flush();
+    if out.code != 0 && args.get(1).map(String::as_str) == Some("choose") {
+        wait_any_key();
     }
     ExitCode::from(out.code)
 }

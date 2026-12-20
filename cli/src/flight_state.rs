@@ -6,7 +6,9 @@ use crate::http::{HttpClient, encode_segment};
 use crate::run::CommandRunner;
 use crate::ticket_format::flight_of_session;
 use crate::{AirportError, Clock};
-use airport_protocol::{FlightRecord, SessionListResponse, Tower, TowerListResponse};
+use airport_protocol::{
+    FlightRecord, SessionListResponse, SessionRecord, Tower, TowerListResponse,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -198,6 +200,40 @@ pub fn flight_omp(
         .sessions
         .into_iter()
         .find_map(|row| row.omp_session_id.filter(|s| !s.is_empty())))
+}
+
+/// The line `start` and `close` add for what the ended session was assigned and had not claimed.
+pub fn assigned_line(ids: &[i64], closed: bool) -> Option<String> {
+    if ids.is_empty() {
+        return None;
+    }
+    let list = ids
+        .iter()
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(if closed {
+        format!("Assigned to it and not claimed: {list}: assign them to another flight")
+    } else {
+        format!("Assigned to its earlier session and not claimed: {list}: assign them again")
+    })
+}
+
+/// Looks up one session row by exact `key` via `GET /api/v1/towers/{space}/sessions?prefix={key}`.
+pub fn session_row(
+    caller: &HttpClient,
+    space: &str,
+    key: &str,
+) -> Result<Option<SessionRecord>, AirportError> {
+    let path = format!(
+        "/api/v1/towers/{}/sessions?prefix={}",
+        encode_segment(space),
+        encode_segment(key)
+    );
+    let rows: SessionListResponse = caller
+        .request_json("GET", &path, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(rows.sessions.into_iter().find(|r| r.key == key))
 }
 
 #[cfg(test)]
