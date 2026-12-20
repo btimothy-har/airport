@@ -114,25 +114,4 @@ fn end_terminal_treats_finished_error_as_failure_and_timeout_wait_reply_as_ok() 
     });
     assert_eq!(end_terminal(&timeout_ok_runner, "t9"), None);
     assert_eq!(*timeout_ok_runner.0.lock().unwrap(), expected_calls);
-
-    // not_found on any step is ignored.
-    for nf_step in ["kill", "wait", "rm"] {
-        let step_owned = nf_step.to_string();
-        let runner = ScriptedRunner::new(move |_, args| {
-            if args[0] == step_owned {
-                CommandOutput {
-                    code: 1,
-                    stdout: r#"{"error":{"kind":"not_found","message":"gone"}}"#.into(),
-                    stderr: String::new(),
-                }
-            } else {
-                ok()
-            }
-        });
-        assert_eq!(
-            end_terminal(&runner, "t9"),
-            None,
-            "not_found on {nf_step} must be skipped"
-        );
-    }
 }

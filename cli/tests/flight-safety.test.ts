@@ -157,7 +157,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		}
 	}
 
-	test("exact matching separates prefix-colliding flight ids and terminal addresses across status, close, start, and --parent", async () => {
+	test("exact matching separates prefix-colliding flight ids and terminal addresses across status, close, and --parent", async () => {
 		const f = await createCliFixture({ server: true });
 		const { sp, admin } = await seedTower(f, "sp1", "t1");
 		const callerTerm = f.world.shell(f.repo);
