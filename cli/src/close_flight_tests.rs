@@ -108,8 +108,14 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
         "flight kestrel-10: terminal t-1 could not be ended (hc kill failed: busy): end it, then close again"
     );
 
-    // 2. DELETE /flights/{id} 409 maps to conflict wording and stops before remove_copy.
-    let (u2, b2) = spawn_http(4, |m, p| match (m, p) {
+    // 2. DELETE /flights/{id} 409 revokes token first, maps conflict wording, and stops before remove_copy.
+    fs::write(
+        ahome.join("spaces/sp1/flight-kestrel-10.token-id"),
+        "tok-close\n",
+    )
+    .unwrap();
+    let (u2, b2) = spawn_http(5, |m, p| match (m, p) {
+        ("DELETE", "/api/v1/tokens/tok-close") => (200, String::new()),
         ("GET", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => {
             (200, r#"{"sessions":[]}"#.into())
         }
@@ -154,7 +160,13 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
         e2.message,
         "flight kestrel-10 was started or closed by another command"
     );
-    assert_eq!(b2.join().unwrap().len(), 4);
+    let seen2 = b2.join().unwrap();
+    assert_eq!(seen2.len(), 5);
+    assert!(
+        seen2
+            .iter()
+            .any(|(m, p)| m == "DELETE" && p == "/api/v1/tokens/tok-close")
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -265,10 +277,61 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         "flight kestrel-10: terminal t-1 could not be ended (hc kill failed: no)"
     );
 
-    let (u_ok, b_ok) = spawn_http(6, |m, p| match (m, p) {
-        ("POST", "/api/v1/tickets/release-all") => (200, r#"{"tickets":[]}"#.into()),
-        ("DELETE", p) if p.contains("/flights/kestrel-10?expected_terminal=t-1") => {
-            (200, String::new())
+    fs::write(
+        ahome.join("spaces/sp1/flight-kestrel-10.token-id"),
+        "tok-gone\n",
+    )
+    .unwrap();
+    let expected_reason = format!(
+        "{WORKSPACE_GONE}: flight kestrel-10 was closed; its working copy stays at {}",
+        flight.copy.path
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let u_ok = format!("http://{}", listener.local_addr().unwrap());
+    let b_ok = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut first, mut len) = (String::new(), 0usize);
+            r.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut req_body = vec![0u8; len];
+            if len > 0 {
+                r.read_exact(&mut req_body).unwrap();
+            }
+            let mut it = first.split_whitespace();
+            let (m, p) = (
+                it.next().unwrap_or("").to_string(),
+                it.next().unwrap_or("").to_string(),
+            );
+            if m == "POST" && p == "/api/v1/tickets/release-all" {
+                let v: serde_json::Value = serde_json::from_slice(&req_body).unwrap();
+                assert_eq!(v["reason"], expected_reason);
+            }
+            let body = match (m.as_str(), p.as_str()) {
+                ("DELETE", "/api/v1/tokens/tok-gone") => String::new(),
+                ("POST", "/api/v1/tickets/release-all") => r#"{"tickets":[]}"#.into(),
+                ("DELETE", p) if p.contains("/flights/kestrel-10?expected_terminal=t-1") => {
+                    String::new()
+                }
+                other => panic!("unexpected {other:?}"),
+            };
+            seen.push((m, p));
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes());
         }
         seen
     });
@@ -323,6 +386,12 @@ fn close_gone_handles_unlabeled_reused_own_not_found_and_held_terminals() {
         close_gone(&cfg_ok, &env_ok, &r_held, &tower, &flight, &live_map, &held).unwrap(),
         CloseGoneOutcome::Closed
     );
-    assert_eq!(b_ok.join().unwrap().len(), 6);
+    let seen_ok = b_ok.join().unwrap();
+    assert_eq!(seen_ok.len(), 7);
+    assert!(
+        seen_ok
+            .iter()
+            .any(|(m, p)| m == "DELETE" && p == "/api/v1/tokens/tok-gone")
+    );
     let _ = fs::remove_dir_all(&base);
 }
