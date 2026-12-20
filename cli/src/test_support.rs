@@ -35,19 +35,26 @@ pub(crate) fn spawn_http(
     spawn_http_with_body(count, move |m, p, _| handler(m, p))
 }
 
-fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
+fn read_http_request_with_auth(
+    s: &mut std::net::TcpStream,
+) -> (String, String, Option<String>, Vec<u8>) {
     s.set_nonblocking(false).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let mut r = BufReader::new(s.try_clone().unwrap());
-    let (mut first, mut len) = (String::new(), 0usize);
+    let (mut first, mut len, mut auth) = (String::new(), 0usize, None);
     r.read_line(&mut first).expect("read HTTP request line");
     loop {
         let mut line = String::new();
         if r.read_line(&mut line).expect("read HTTP header") == 0 || line == "\r\n" {
             break;
         }
-        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+        let lower = line.to_ascii_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
             len = v.trim().parse().unwrap_or(0);
+        } else if lower.starts_with("authorization:")
+            && let Some((_, v)) = line.split_once(':')
+        {
+            auth = Some(v.trim().to_string());
         }
     }
     let mut req_body = vec![0u8; len];
@@ -58,8 +65,14 @@ fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
     (
         it.next().unwrap_or("").to_string(),
         it.next().unwrap_or("").to_string(),
+        auth,
         req_body,
     )
+}
+
+fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
+    let (m, p, _, body) = read_http_request_with_auth(s);
+    (m, p, body)
 }
 
 fn write_http_response(s: &mut std::net::TcpStream, status: u16, body: &str) {
@@ -189,10 +202,18 @@ pub(crate) fn init_git_repo(dir: &std::path::Path, commit: bool) {
 /// quiet window before closing. Records `(method, path, body)` and replies with scripted
 /// `(status, body)` responses in order (defaulting to `200 {}`). Proves a guard sent no
 /// forbidden request even when a regressed path ignores HTTP errors or fires asynchronously.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordedHttpRequest {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) auth: Option<String>,
+    pub(crate) body: String,
+}
+
 pub(crate) struct RecordingHttp {
     pub(crate) url: String,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    bg: std::thread::JoinHandle<Vec<(String, String, String)>>,
+    bg: std::thread::JoinHandle<Vec<RecordedHttpRequest>>,
 }
 
 impl RecordingHttp {
@@ -220,8 +241,13 @@ impl RecordingHttp {
                 match listener.accept() {
                     Ok((mut s, _)) => {
                         quiet_since = None;
-                        let (m, p, req_body) = read_http_request(&mut s);
-                        seen.push((m, p, String::from_utf8_lossy(&req_body).into_owned()));
+                        let (method, path, auth, req_body) = read_http_request_with_auth(&mut s);
+                        seen.push(RecordedHttpRequest {
+                            method,
+                            path,
+                            auth,
+                            body: String::from_utf8_lossy(&req_body).into_owned(),
+                        });
                         let (status, body) =
                             queue.pop_front().unwrap_or_else(|| (200, "{}".to_string()));
                         write_http_response(&mut s, status, &body);
@@ -243,8 +269,15 @@ impl RecordingHttp {
         Self { url, stop, bg }
     }
 
-    pub(crate) fn finish(self) -> Vec<(String, String, String)> {
+    pub(crate) fn finish_with_auth(self) -> Vec<RecordedHttpRequest> {
         self.stop.store(true, Ordering::SeqCst);
         self.bg.join().unwrap()
+    }
+
+    pub(crate) fn finish(self) -> Vec<(String, String, String)> {
+        self.finish_with_auth()
+            .into_iter()
+            .map(|r| (r.method, r.path, r.body))
+            .collect()
     }
 }
