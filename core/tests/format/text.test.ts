@@ -1,10 +1,5 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { openTickets } from "../../store/tickets/open.ts";
-import { TICKET_FILE } from "../../store/tickets/schema.ts";
-import { type Label, LABEL_COLOURS, type ListedTicket, type LogEntry, type Note, type Tickets } from "../../store/tickets/types.ts";
+import { type Label, LABEL_COLOURS, type ListedTicket, type LogEntry, type Note, type TicketDetail } from "../../store/tickets/types.ts";
 import type { Flight, Repo } from "../../store/store.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, listingText, planShowText, promptLine, scrub, since, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
@@ -320,8 +315,6 @@ describe("statusText", () => {
 	});
 });
 
-type Shown = ReturnType<Tickets["get"]>;
-
 // Built from local-time parts so the expected `2026-11-19 12:01` holds in any time zone.
 const at = (hour: number, minute: number): number => new Date(2026, 10, 19, hour, minute).getTime();
 const noteOf = (over: Partial<Note> = {}): Note => ({ type: "note", id: 1, ticket: 1, author: "controller:sp1", body: "", at: at(12, 1), ...over });
@@ -345,7 +338,7 @@ const listedOf = (id: number, over: Partial<ListedTicket> = {}): ListedTicket =>
 	latest: { type: "log", kind: "filed", author: "controller:sp1", text: "", at: at(12, 1) },
 	...over,
 });
-const shownOf = (id: number, over: Partial<Shown> = {}): Shown => {
+const shownOf = (id: number, over: Partial<TicketDetail> = {}): TicketDetail => {
 	const { latest: _latest, ...ticket } = listedOf(id);
 	return { ...ticket, notes: [], log: [logOf({ ticket: id })], children: [], after: [], labels: [], ...over };
 };
@@ -716,24 +709,25 @@ describe("ticketText", () => {
 	});
 
 	test("a log entry's text prints its first line on its own line and any further line below it at the note's indent", () => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-text-"));
-		const store = openTickets(path.join(dir, TICKET_FILE));
-		try {
-			const { id } = store.file({ repo: "/r/.git", repoLabel: "r", title: "Title", body: "Text", by: "controller:sp1" }, at(12, 1));
-			store.ready("/r/.git", [id], "controller:sp1", at(12, 1));
-			store.claim(id, "sp1/alpha@t5", at(12, 2));
-			store.release(id, "sp1/alpha@t5", "controller:sp1", "could not be told\nsecond line\n\nlast", at(12, 3));
-			expect(ticketText(store.get(id), "sp1").split("\n").slice(-5)).toEqual([
-				"  2026-11-19 12:02 claimed by alpha",
-				"  2026-11-19 12:03 released by controller: could not be told",
-				"    second line",
-				"",
-				"    last",
-			]);
-		} finally {
-			store.dispose();
-			fs.rmSync(dir, { recursive: true, force: true });
-		}
+		const ticket = shownOf(1, {
+			title: "Title",
+			body: "Text",
+			created: at(12, 1),
+			updated: at(12, 3),
+			log: [
+				logOf(),
+				logOf({ kind: "promoted" }),
+				logOf({ kind: "claimed", author: "sp1/alpha@t5", at: at(12, 2) }),
+				logOf({ kind: "released", text: "could not be told\nsecond line\n\nlast", at: at(12, 3) }),
+			],
+		});
+		expect(ticketText(ticket, "sp1").split("\n").slice(-5)).toEqual([
+			"  2026-11-19 12:02 claimed by alpha",
+			"  2026-11-19 12:03 released by controller: could not be told",
+			"    second line",
+			"",
+			"    last",
+		]);
 	});
 });
 
