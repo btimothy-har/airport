@@ -157,18 +157,6 @@ fn resolve_abs(path: PathBuf) -> Result<PathBuf, String> {
     }
 }
 
-fn default_server_home_without_override() -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("XDG_STATE_HOME")
-        && !v.trim().is_empty()
-    {
-        return Some(PathBuf::from(v.trim()).join("airport-server"));
-    }
-    std::env::var("HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .map(|h| PathBuf::from(h).join(".local/state/airport-server"))
-}
-
 fn resolve_human_token_path(home: &Path) -> Result<PathBuf, String> {
     if let Ok(v) = std::env::var("AIRPORT_ADMIN_TOKEN_FILE")
         && !v.trim().is_empty()
@@ -182,20 +170,17 @@ fn resolve_human_token_path(home: &Path) -> Result<PathBuf, String> {
             .join("airport")
             .join("human-token"));
     }
-    if std::env::var("AIRPORT_SERVER_HOME")
-        .ok()
-        .is_some_and(|v| !v.trim().is_empty())
-        && default_server_home_without_override().as_deref() != Some(home)
-    {
-        return Err(
-            "AIRPORT_SERVER_HOME is set to a custom folder; set AIRPORT_ADMIN_TOKEN_FILE or XDG_CONFIG_HOME so this server does not touch ~/.config/airport/human-token"
-                .into(),
-        );
-    }
     let user_home = std::env::var("HOME")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .ok_or("AIRPORT_ADMIN_TOKEN_FILE, XDG_CONFIG_HOME, or HOME must be set")?;
+    let default_home = PathBuf::from(&user_home).join(".local/state/airport-server");
+    if home != default_home {
+        return Err(
+            "server home is not the default ~/.local/state/airport-server; set AIRPORT_ADMIN_TOKEN_FILE or XDG_CONFIG_HOME so this server does not touch ~/.config/airport/human-token"
+                .into(),
+        );
+    }
     Ok(PathBuf::from(user_home)
         .join(".config")
         .join("airport")

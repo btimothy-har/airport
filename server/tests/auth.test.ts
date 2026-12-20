@@ -597,17 +597,21 @@ describe("server sign-in tokens and role auth", () => {
 		});
 	});
 
-	test("refuses to start with custom AIRPORT_SERVER_HOME when neither AIRPORT_ADMIN_TOKEN_FILE nor XDG_CONFIG_HOME is set", async () => {
+	test.each([
+		["custom AIRPORT_SERVER_HOME", (home: string) => ({ AIRPORT_SERVER_HOME: home })],
+		["custom XDG_STATE_HOME", (home: string) => ({ XDG_STATE_HOME: home })],
+	])("refuses to start with %s when neither AIRPORT_ADMIN_TOKEN_FILE nor XDG_CONFIG_HOME is set", async (_label, makeHomeEnv) => {
 		const home = mkHome();
 		const fakeHome = mkHome();
 		const env: Record<string, string | undefined> = {
 			...process.env,
 			HOME: fakeHome,
-			AIRPORT_SERVER_HOME: home,
 			AIRPORT_BIND: "127.0.0.1:0",
+			...makeHomeEnv(home),
 		};
 		delete env.AIRPORT_ADMIN_TOKEN_FILE;
 		delete env.XDG_CONFIG_HOME;
+		if (!("AIRPORT_SERVER_HOME" in makeHomeEnv(home))) delete env.AIRPORT_SERVER_HOME;
 		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
 		procs.push(proc);
 		const code = await proc.exited;
