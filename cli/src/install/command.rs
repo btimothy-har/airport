@@ -111,31 +111,6 @@ impl Env for InstallSessionEnv<'_> {
     }
 }
 
-struct HerdrHomeRunner<'a> {
-    inner: &'a dyn CommandRunner,
-    herdr_home: String,
-}
-
-impl CommandRunner for HerdrHomeRunner<'_> {
-    fn run(
-        &self,
-        program: &str,
-        args: &[&str],
-        options: RunOptions<'_>,
-    ) -> crate::run::CommandOutput {
-        let mut env = options.env.to_vec();
-        env.push(("HERDR_APP_HOME", self.herdr_home.clone()));
-        self.inner.run(
-            program,
-            args,
-            RunOptions {
-                env: &env,
-                ..options
-            },
-        )
-    }
-}
-
 pub(crate) fn refresh_and_list_old_sessions(
     req: &OldSessionsRequest<'_>,
     env: &dyn Env,
@@ -151,7 +126,7 @@ pub(crate) fn refresh_and_list_old_sessions(
     };
     let cfg = crate::http::ServerConfig::require_from_env(&overlay)?;
     let store = crate::tower::tower_store::TowerClient::from_config_or_caller(&cfg, &overlay)?;
-    let app = HerdrHomeRunner {
+    let app = super::HerdrHomeRunner {
         inner: runner,
         herdr_home: req.herdr_home.to_string_lossy().into_owned(),
     };
