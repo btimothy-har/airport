@@ -564,4 +564,147 @@ mod tests {
         assert!("\u{FEFF}".trim_matches(is_js_space).is_empty());
         assert!(!"\u{0085}".trim_matches(is_js_space).is_empty());
     }
+
+    #[test]
+    fn drops_fresh_working_copy_when_session_forget_fails() {
+        use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
+        use crate::run::SystemRunner;
+        use crate::test_env::env_of;
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        struct FixedClock;
+        impl Clock for FixedClock {
+            fn now(&self) -> Instant {
+                Instant::now()
+            }
+            fn sleep(&self, _: Duration) {}
+            fn epoch_ms(&self) -> i64 {
+                1_000
+            }
+        }
+
+        let n = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("airport-new-forget-{}-{n}", std::process::id()));
+        let (repo, uhome, ahome, wt_dir) = (
+            base.join("repo"),
+            base.join("u"),
+            base.join("a"),
+            base.join("wt"),
+        );
+        for d in [&repo, &uhome, &ahome, &wt_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let repo = std::fs::canonicalize(&repo).unwrap();
+        let wt_dir = std::fs::canonicalize(&wt_dir).unwrap();
+        let runner = SystemRunner;
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.email", "t@t"],
+            &["config", "user.name", "t"],
+            &["commit", "--allow-empty", "-m", "init"],
+        ] {
+            assert_eq!(git_in(&runner, &repo, args).code, 0);
+        }
+        let tok = base.join("tok");
+        std::fs::write(&tok, "admin").unwrap();
+        let wt_s = wt_dir.display().to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let bg = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut first, mut len) = (String::new(), 0usize);
+                r.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                if len > 0 {
+                    let _ = r.read_exact(&mut vec![0u8; len]);
+                }
+                let mut it = first.split_whitespace();
+                let (m, p) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                let (status, body) = match (m, p) {
+                    ("GET", p) if p.starts_with("/api/v1/tickets") => {
+                        (200, r#"{"tickets":[]}"#.into())
+                    }
+                    ("GET", p) if p.starts_with("/api/v1/places/resolve") => (
+                        200,
+                        serde_json::json!({"settings": {"worktree_folder": wt_s}}).to_string(),
+                    ),
+                    ("DELETE", p) if p.starts_with("/api/v1/towers/sp1/sessions?prefix=") => (
+                        500,
+                        r#"{"error":"internal","message":"forget boom"}"#.into(),
+                    ),
+                    other => panic!("unexpected {other:?}"),
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        let env = env_of(&[
+            ("AIRPORT_HOME", ahome.to_str().unwrap()),
+            ("AIRPORT_SPACE", "sp1"),
+            (SERVER_URL_ENV, &url),
+            (TOKEN_FILE_ENV, tok.to_str().unwrap()),
+            (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
+        ]);
+        let cfg = ServerConfig::require_from_env(&env).unwrap();
+        let key = repo.join(".git").display().to_string();
+        let main_s = repo.display().to_string();
+        let tower: Tower = serde_json::from_value(serde_json::json!({
+            "id": "sp1", "place_key": key, "place_path": main_s, "repo_label": "repo",
+            "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+            "created_at": 0, "label": "repo", "folder": main_s, "space_folder": main_s,
+            "repo": {"key": key, "label": "repo", "main": main_s}, "controller": null
+        }))
+        .unwrap();
+        let ctx = TowerContext {
+            space: "sp1".into(),
+            tower,
+            flights: Vec::new(),
+            caller: cfg.admin_client(&env).unwrap(),
+        };
+        let input = NewFlightInput {
+            id: Some("kestrel-10".into()),
+            title: "T".into(),
+            charter: "C".into(),
+            repo: None,
+            effort: None,
+        };
+        let err = create(
+            &cfg,
+            &ctx,
+            input,
+            &env,
+            &runner,
+            &FixedClock,
+            None,
+            Some(&uhome),
+        )
+        .unwrap_err();
+        assert_eq!(err.message, "forget boom");
+        bg.join().unwrap();
+        assert_eq!(
+            std::fs::read_dir(&wt_dir).unwrap().count(),
+            0,
+            "fresh worktree must be removed"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
