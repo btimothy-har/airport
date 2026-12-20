@@ -163,28 +163,25 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 	test("place show defaults to cwd, clear on unconfigured folder omits remove hint, and second remove says no place settings", async () => {
 		const f = await createCliFixture({ server: true });
 
-		const setRes = await f.run(target, ["place", "set", f.repo, "--setup-command", "bin/setup"], { cwd: f.repo });
+		const setRes = await f.run(target, ["place", "set", f.repo, "--setup-command", "bin/setup"]);
 		expect(setRes.code).toBe(0);
 
-		const showCwd = await f.run(target, ["place", "show"], { cwd: f.repo });
+		const showCwd = await f.run(target, ["place", "show"]);
 		expect(showCwd.code).toBe(0);
 		expect(showCwd.stdout).toContain(`Place settings for ${f.repo}:`);
 		expect(showCwd.stdout).toContain("setup command: bin/setup");
 
-		const clearUnconfigured = await f.run(
-			target,
-			["place", "set", path.join(f.repo, "unconfigured-sub"), "--clear-setup-command"],
-			{ cwd: f.repo },
-		);
+		const unconfigured = path.join(f.repo, "unconfigured-sub");
+		const clearUnconfigured = await f.run(target, ["place", "set", unconfigured, "--clear-setup-command"]);
 		expect(clearUnconfigured.code).toBe(1);
-		expect(clearUnconfigured.stderr).not.toContain("airport place remove");
+		expect(clearUnconfigured.stderr).toBe(`no place settings exist for ${unconfigured}; give at least one setting to save\n`);
 
-		const firstRemove = await f.run(target, ["place", "remove", f.repo], { cwd: f.repo });
+		const firstRemove = await f.run(target, ["place", "remove", f.repo]);
 		expect(firstRemove.code).toBe(0);
 		expect(firstRemove.stdout).toBe(`Removed place settings for ${f.repo}.\n`);
 
-		const secondRemove = await f.run(target, ["place", "remove", f.repo], { cwd: f.repo });
+		const secondRemove = await f.run(target, ["place", "remove", f.repo]);
 		expect(secondRemove.code).toBe(1);
-		expect(secondRemove.stderr).toContain("no place settings");
+		expect(secondRemove.stderr).toBe(`no place settings for '${f.repo}'\n`);
 	}, 30_000);
 });
