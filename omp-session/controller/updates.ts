@@ -1,7 +1,7 @@
 /**
  * What `flight updates` tells the controller: the news and conditions a flight's status and the store hold unread, worded, and how many of them one answer shows.
  */
-import { AirportError, type Condition, reposOf, type StatusJson } from "../../core/store/store.ts";
+import { AirportError, type Condition, type StatusJson } from "../../core/store/store.ts";
 import { since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
 import { flightOfSession, isControllerName, sessionPrefix, terminalOfSession, WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
@@ -85,15 +85,8 @@ const conditionKey = (entry: ReadCondition): string =>
 	entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
 
 export const unreadIn = async (s: AirportSession, status: StatusJson | undefined, read: readonly ReadCondition[]): Promise<Unread> => {
-	const { space, self, store } = s;
-	let repos: string[] = [];
-	if (status) repos = status.repos.map(found => found.key);
-	else {
-		// The places the status would list, as `list` takes them: without them the news of a place no earlier status named are left out, and then marked read.
-		const tower = await store.loadTower(space);
-		if (tower) repos = reposOf(tower, await store.placesFiledBy(space, self)).map(found => found.key);
-	}
-	const heard = await store.news(space, repos);
+	const { space, store } = s;
+	const heard = await store.news(space);
 	const flights = status?.flights ?? [];
 	const titles = new Map(flights.map(flight => [flight.id, flight.title]));
 	const terminals = new Map(flights.map(flight => [flight.id, flight.terminal]));
@@ -109,10 +102,7 @@ export const unreadIn = async (s: AirportSession, status: StatusJson | undefined
 	};
 	// Server board posts carry only the bare flight id (no terminal), so the earlier-session
 	// terminal check above cannot apply; label listed ids with their title and unlisted ones as closed.
-	const postAuthorLabel =
-		store.mode === "server"
-			? (id: string): string => (!status ? id : terminals.has(id) ? labelOf(id) : `${id} (closed)`)
-			: authorLabel;
+	const postAuthorLabel = (id: string): string => (!status ? id : terminals.has(id) ? labelOf(id) : `${id} (closed)`);
 	const news: Unread["news"] = [];
 	for (const entry of heard.entries) {
 		const line = LOG_NEWS[entry.kind]?.(entry, authorLabel, space);
@@ -175,7 +165,7 @@ export async function updatesAnswer(s: AirportSession, signal: AbortSignal | und
 		.filter(message => fits(message.shown.join("\n")));
 	// Read is what this answer shows: a cut log cursor stops just before the first entry of the first news line left out, so no entry of a line not shown is passed
 	// (the stale entries before it are), a message cursor at the last message shown, every condition the status showed;
-	// when everything is shown the cursors go to the newest of the file when it was read, never past one written since. One transaction.
+	// when everything is shown the cursors go to the newest entries when the news was read, never past one written since. One transaction.
 	const cursor = news.length === unread.news.length ? unread.cursor.log : unread.news[news.length].id - 1;
 	const post_cursor = messages.length === unread.messages.length ? unread.cursor.posts : (messages.at(-1)?.id ?? 0);
 	await store.markRead(space, { cursor, post_cursor, conditions: unread.conditions });

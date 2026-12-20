@@ -1,5 +1,5 @@
 /**
- * Server-mode behaviour of the `SessionStore` seam in `omp-session/` against a real Rust server on a temporary home.
+ * Behaviour of the server-backed `SessionStore` seam in `omp-session/` against a real Rust server on a temporary home.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import * as fs from "node:fs";
@@ -17,7 +17,7 @@ import { cleanupTestServers, mkHome, startServer } from "../../../testing/server
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { timedFetch } from "../../shared/server/index.ts";
-import { localSessionStore, openSessionStore } from "../../shared/store.ts";
+import { openSessionStore } from "../../shared/store.ts";
 
 // Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the rig so production files keep static imports.
 mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
@@ -60,7 +60,7 @@ afterAll(async () => {
 	await cleanupTestServers();
 });
 
-describe("omp-session server mode", () => {
+describe("omp-session against the server", () => {
 	test("controller and flight sessions read tower and flights from the server without writing local store.json", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { directUrl: true } });
 		await controller.fire("session_start");
@@ -114,7 +114,7 @@ describe("omp-session server mode", () => {
 		expect(controller.active).not.toContain("report");
 	});
 
-	test("controller report in server mode scrubs ticket titles listed from the server", async () => {
+	test("controller report scrubs ticket titles listed from the server", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
 		expect(await controller.run("ticket", { op: "file", title: "SecretControllerTitle", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
@@ -125,7 +125,7 @@ describe("omp-session server mode", () => {
 		expect(controller.ghBody()).not.toContain("SecretControllerTitle");
 	});
 
-	test("flight report in server mode scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
+	test("flight report scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: { reportsEnabled: true } });
 		await flight.server!.admin.agents.upsertFlight(SPACE, "b", {
 			id: "b",
@@ -152,7 +152,7 @@ describe("omp-session server mode", () => {
 		expect(flight.ghBody()).not.toContain("SecretFlightBlockedTitle");
 	});
 
-	test("report in server mode fails closed when ticket listing is refused and posts nothing", async () => {
+	test("report fails closed when ticket listing is refused and posts nothing", async () => {
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: BRAVO.main, AIRPORT_REPO_LABEL: BRAVO.label }, { server: { reportsEnabled: true } });
 		scriptReporter(flight, summaryFile({ evidence: "saw a secret title" }));
 		expect(await flight.run("report", REPORT)).toEqual(refused("cannot list tickets for another place"));
@@ -183,10 +183,7 @@ describe("omp-session server mode", () => {
 		await flight.server!.admin.agents.registerSession(SPACE, { key: `${SESSION_NAME}0`, terminal: "t70" });
 		await flight.server!.admin.agents.updateSession(SPACE, `${SESSION_NAME}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
 
-		const store = openSessionStore(
-			{ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile },
-			flight.home,
-		);
+		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
 		expect(await store.sessionRow(SPACE, SESSION_NAME)).toEqual({
 			key: SESSION_NAME,
 			terminal: "t7",
@@ -573,15 +570,7 @@ describe("omp-session server mode", () => {
 			expect(wrongTower.code).toBe(1);
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
-			// `airport flightplan resume` in local mode refuses with fixed words.
-			const localEnv: Record<string, string | undefined> = { ...process.env };
-			delete localEnv.OMPCODE;
-			delete localEnv[SERVER_URL_ENV];
-			delete localEnv[SERVER_URL_FILE_ENV];
-			const localRes = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], localEnv);
-			expect(localRes.code).toBe(1);
-			expect(localRes.stderr).toBe("flightplan resume and stop run through the airport program only in server mode");
-			// Person `/flightplan resume` slash command in server mode routes through `runAirport` -> `airport flightplan resume` using human-token.
+			// Person `/flightplan resume` slash command routes through `runAirport` -> `airport flightplan resume` using human-token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);
 			expect(sent.some(line => line.includes('continued the plan: "carry on"'))).toBe(true);
@@ -593,7 +582,7 @@ describe("omp-session server mode", () => {
 			expect(overlays).toHaveLength(1);
 			expect(overlays[0].component.render(120).join("\n")).toContain("Ship server plans");
 
-			// Person `/flightplan stop` slash command in server mode routes through `runAirport` -> `airport flightplan stop` while the screen is open, then tick refresh updates the view.
+			// Person `/flightplan stop` slash command routes through `runAirport` -> `airport flightplan stop` while the screen is open, then tick refresh updates the view.
 			await commands.get("flightplan")!.handler("stop user halted", ctx);
 			expect(sent.some(line => line.includes('ended the plan: "user halted"'))).toBe(true);
 			const refreshed = Promise.withResolvers<void>();
@@ -659,39 +648,6 @@ describe("omp-session server mode", () => {
 		}
 	}, 15_000);
 
-	test("localSessionStore news and conditions round-trip the server ConditionEntry and cursor/post_cursor shape", async () => {
-		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-local-news-"));
-		const store = localSessionStore(tempHome);
-		try {
-			await store.markRead(SPACE, {
-				cursor: 5,
-				post_cursor: 2,
-				conditions: [
-					{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
-					{ flight_terminal: "b@t8", condition: "blocked" },
-				],
-			});
-			expect(await store.readConditions(SPACE)).toEqual([
-				{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
-				{ flight_terminal: "b@t8", condition: "blocked" },
-			]);
-			const batch = await store.news(SPACE, []);
-			expect(batch.cursor).toBe(0);
-			expect(batch.post_cursor).toBe(0);
-			expect(batch.posts).toEqual([]);
-			expect(batch.conditions).toEqual([
-				{ flight_terminal: "a@t7", condition: "held", hold_number: 3 },
-				{ flight_terminal: "b@t8", condition: "blocked" },
-			]);
-
-			await store.forgetConditions(SPACE, [{ flight_terminal: "a@t7", condition: "held", hold_number: 3 }]);
-			expect(await store.readConditions(SPACE)).toEqual([{ flight_terminal: "b@t8", condition: "blocked" }]);
-		} finally {
-			store.dispose();
-			fs.rmSync(tempHome, { recursive: true, force: true });
-		}
-	});
-
 	test("a stalled server that accepts and never responds hits the request deadline and maps to network_error", async () => {
 		const sockets = new Set<net.Socket>();
 		const stalled = net.createServer(socket => {
@@ -708,7 +664,6 @@ describe("omp-session server mode", () => {
 			fs.writeFileSync(tokenFile, "dummy-token");
 			const store = openSessionStore(
 				{ [SERVER_URL_ENV]: `http://127.0.0.1:${port}`, [TOKEN_FILE_ENV]: tokenFile },
-				tempHome,
 				{ timeoutMs: 100 },
 			);
 			let caught: unknown;
@@ -797,10 +752,7 @@ describe("omp-session server mode", () => {
 		const tokenFile = path.join(tempHome, "tok");
 		fs.writeFileSync(tokenFile, "dummy-token");
 		try {
-			const store = openSessionStore(
-				{ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile },
-				tempHome,
-			);
+			const store = openSessionStore({ [SERVER_URL_ENV]: rawServer.url.toString(), [TOKEN_FILE_ENV]: tokenFile });
 			let caught: unknown;
 			try {
 				await store.loadTower(SPACE);
@@ -858,7 +810,7 @@ describe("omp-session server mode", () => {
 		);
 	});
 
-	test("controller ticket file in server mode uses the tower's folder place_key rather than repo.key", async () => {
+	test("controller ticket file uses the tower's folder place_key rather than repo.key", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const tower = await controller.server!.admin.agents.getTower(SPACE);
 		expect(tower.place_key).toBe(ALPHA.main);
@@ -912,7 +864,7 @@ describe("omp-session server mode", () => {
 		expect(readyList.isError).toBeUndefined();
 		expect(readyList.text.indexOf("#5 [ready] Second task")).toBeLessThan(readyList.text.indexOf("#4 [ready] First task"));
 		expect(readyList.text.indexOf("#4 [ready] First task")).toBeLessThan(readyList.text.indexOf("#3 [ready] Earlier ready"));
-		// Server-mode list scopes to the tower's own place_key, excluding another place's ticket even when a flight names it.
+		// Ticket list scopes to the tower's own place_key, excluding another place's ticket even when a flight names it.
 		expect(readyList.text).toMatch(/Labels in use: area-one \([a-z]+, 1 open\)/);
 
 		expect(await controller.run("ticket", { op: "under", tickets: [5], parent: 2 })).toEqual({ text: "#5 is under #2" });
@@ -1274,12 +1226,10 @@ describe("omp-session server mode", () => {
 		expect(pull.text).not.toContain("let it go");
 	});
 
-	test("server mode activates the board tool for both roles, while local mode does not register it", async () => {
+	test("activates the board tool for both roles", async () => {
 		const { controller, flight } = await bootPair();
 		expect(controller.active).toContain("board");
 		expect(flight.active).toContain("board");
-		const local = await boot(CONTROLLER_ENV);
-		expect(local.tools.find(t => t.name === "board")).toBeUndefined();
 	});
 
 	test("board topics and read place agent-written titles and quoted posts strictly below their marking lines", async () => {
@@ -1342,7 +1292,7 @@ describe("omp-session server mode", () => {
 		);
 	});
 
-	test("server-mode controller lists tickets filed by others in its tower folder and scrubs their titles on report", async () => {
+	test("controller lists tickets filed by others in its tower folder and scrubs their titles on report", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
 		await controller.server!.admin.tickets.create({
 			place_key: ALPHA.main,
@@ -1360,7 +1310,7 @@ describe("omp-session server mode", () => {
 		expect(controller.ghBody()).not.toContain("SecretHumanFolderTitle");
 	});
 
-	test("server-mode controller resolves an explicit repo relative to its own nested folder and labels by folder name", async () => {
+	test("controller resolves an explicit repo relative to its own nested folder and labels by folder name", async () => {
 		const base = await boot(CONTROLLER_ENV, { server: true });
 		const mono = makeRepo(base.dir, "mono").main;
 		const appDir = path.join(mono, "packages", "app");
@@ -1466,7 +1416,7 @@ describe("omp-session server mode", () => {
 		expect(listed.isError).toBeUndefined();
 	});
 
-	test("server-mode 60 s timer surfaces server-only and combined build notices and stays quiet on unknown or stopped servers", async () => {
+	test("60 s timer surfaces server-only and combined build notices and stays quiet on unknown or stopped servers", async () => {
 		let healthCommit = "0123456789abcdef";
 		let healthHits = 0;
 		const standIn = Bun.serve({
@@ -1564,12 +1514,9 @@ describe("omp-session server mode", () => {
 		}
 	}, 15_000);
 
-	test("server-mode store reads health commit from a real server and returns undefined once stopped", async () => {
+	test("store reads health commit from a real server and returns undefined once stopped", async () => {
 		const rig = await boot(CONTROLLER_ENV, { server: true });
-		const store = openSessionStore(
-			{ [SERVER_URL_ENV]: rig.server!.running.url, [TOKEN_FILE_ENV]: rig.server!.tokenFile },
-			rig.home,
-		);
+		const store = openSessionStore({ [SERVER_URL_ENV]: rig.server!.running.url, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		expect(await store.serverCommit()).toBe("unknown");
 
 		await rig.server!.running.stop();
