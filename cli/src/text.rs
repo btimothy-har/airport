@@ -1,3 +1,5 @@
+use crate::AirportError;
+use crate::plan_format::trim_js;
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
@@ -15,6 +17,52 @@ static FOLDED_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static CF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cf}").expect("valid CF_RE"));
+
+pub const CONTROLLER_SENDER: &str = "controller";
+pub const MAX_MESSAGE_LENGTH: usize = 2000;
+
+static FLIGHT_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,23}$").expect("valid FLIGHT_ID_RE"));
+
+static UNFIT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?iu)<{GAP}(?:/{GAP})?(?:hc|system-)")).expect("valid UNFIT_TAG_RE")
+});
+
+/// Whether a delivery sender is neither `controller` nor a valid flight id (`^[a-z][a-z0-9-]{0,23}$`).
+pub fn unfit_sender(sender: &str) -> bool {
+    sender != CONTROLLER_SENDER && !FLIGHT_ID_RE.is_match(sender)
+}
+
+/// Refuses text that holds disallowed control characters/line separators, exceeds `MAX_MESSAGE_LENGTH`
+/// code points (when `limited`), is blank (when `blank`), or carries an `<hc>` / `<system-…>` tag.
+pub fn check_text(op: &str, text: &str, blank: bool, limited: bool) -> Result<(), AirportError> {
+    let has_control = text.chars().any(|c| {
+        (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}')
+    });
+    if (blank && trim_js(text).is_empty())
+        || (limited && text.chars().count() > MAX_MESSAGE_LENGTH)
+        || has_control
+    {
+        let size = if limited {
+            if blank {
+                format!("of 1 to {MAX_MESSAGE_LENGTH} characters, not all blank, ")
+            } else {
+                format!("of at most {MAX_MESSAGE_LENGTH} characters, ")
+            }
+        } else {
+            String::new()
+        };
+        return Err(AirportError::new(format!(
+            "{op} needs a text {size}with no control character or line separator but newline and tab"
+        )));
+    }
+    if UNFIT_TAG_RE.is_match(text) || UNFIT_TAG_RE.is_match(&text.nfkc().collect::<String>()) {
+        return Err(AirportError::new(format!(
+            "{op} needs a text with no <hc> or <system-…> tag"
+        )));
+    }
+    Ok(())
+}
 
 /// One line as a terminal may show it, byte-identical to `scrub` in `core/format/text.ts`.
 pub fn scrub(line: &str) -> String {
