@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { logLine } from "../../../store/tickets/entries.ts";
-import { controllerName, flightOfSession, mayTake, sessionName, sessionPrefix, terminalOfSession } from "../../../store/tickets/names.ts";
+import { linesOf, logLine, timeline } from "../../../store/tickets/entries.ts";
+import { controllerName, flightOfSession, sessionName, sessionPrefix, terminalOfSession } from "../../../store/tickets/names.ts";
+import type { LogEntry, Note } from "../../../store/tickets/types.ts";
 
 describe("session and controller names", () => {
 	test("builds a session name from the space, the flight and the terminal, and its prefixes", () => {
@@ -33,35 +34,28 @@ describe("logLine", () => {
 	});
 });
 
-describe("mayTake", () => {
-	test("lets a session take what another session of its own flight holds, whether the tower lists the flight or not", () => {
-		expect(mayTake("sp1/a@t2", "sp1/a@t1", [])).toBe(true);
-		expect(mayTake("sp1/a@t2", "sp1/a@t1", ["a"])).toBe(true);
+test("linesOf splits every supported line break and treats CRLF as one", () => {
+	expect(linesOf("a\r\nb\nc\rd\ve\ff\u0085g\u2028h\u2029i")).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+});
+
+describe("timeline", () => {
+	const entry = (kind: LogEntry["kind"], at: number): LogEntry => ({ type: "log", ticket: 1, kind, author: "sp1/a@t7", text: "", at });
+	const note = (id: number, at: number, body: string): Note => ({ type: "note", id, ticket: 1, author: "sp1/a@t7", body, at });
+
+	test("keeps log order when the clock reverses and puts a note before the first log stamped no earlier than it", () => {
+		const filed = entry("filed", 1_000);
+		const promoted = entry("promoted", 4_000);
+		const claimed = entry("claimed", 2_000);
+		const done = entry("done", 5_000);
+		const midway = note(1, 3_000, "midway");
+		const last = note(2, 9_000, "at the end");
+		expect(timeline({ notes: [last, midway], log: [filed, promoted, claimed, done] })).toEqual([filed, midway, promoted, claimed, done, last]);
 	});
 
-	test("lets a session take what a session of a flight of its workspace holds only when the tower no longer lists that flight", () => {
-		expect(mayTake("sp1/a@t2", "sp1/b@t3", ["c"])).toBe(true);
-		expect(mayTake("sp1/a@t2", "sp1/b@t3", [])).toBe(true);
-		expect(mayTake("sp1/a@t2", "sp1/b@t3", ["b"])).toBe(false);
-	});
-
-	test("keeps a restarted flight live: another flight cannot take what its earlier session holds, and its current session can", () => {
-		expect(mayTake("sp1/a@t1", "sp1/b@t1", ["a", "b"])).toBe(false);
-		expect(mayTake("sp1/b@t2", "sp1/b@t1", ["a", "b"])).toBe(true);
-	});
-
-	test("lets a session take what a closed flight's session holds, whichever of its sessions that was", () => {
-		expect(mayTake("sp1/a@t1", "sp1/b@t1", ["a"])).toBe(true);
-		expect(mayTake("sp1/a@t1", "sp1/b@t2", ["a"])).toBe(true);
-	});
-
-	test("does not take a flight for another whose name it starts", () => {
-		expect(mayTake("sp1/a@t2", "sp1/ab@t3", ["ab"])).toBe(false);
-		expect(mayTake("sp1/c@t2", "sp1/ab@t3", ["a"])).toBe(true);
-	});
-
-	test("never lets a session take from another workspace, even a flight of the same name", () => {
-		expect(mayTake("sp1/a@t2", "sp2/b@t3", [])).toBe(false);
-		expect(mayTake("sp1/a@t2", "sp2/a@t1", [])).toBe(false);
+	test("puts notes before a same-time log entry in their given order", () => {
+		const finished = note(1, 4_000, "finished");
+		const noted = note(2, 4_000, "noted");
+		const done = entry("done", 4_000);
+		expect(timeline({ notes: [finished, noted], log: [done] })).toEqual([finished, noted, done]);
 	});
 });

@@ -510,7 +510,8 @@ export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => (
 });
 
 /** Controller launch argv matching `cli/src/tower/controller_command.rs`, used by live omp tests. */
-export function controllerArgv(install: string, home: string, space: string, p: { role: string; ompSessions: string }, atHome: boolean): string[] {
+export function controllerArgv(install: string, home: string, space: string, atHome: boolean): string[] {
+	const dir = path.join(home, "spaces", space);
 	return [
 		"env",
 		"AIRPORT_ROLE=controller",
@@ -518,12 +519,12 @@ export function controllerArgv(install: string, home: string, space: string, p: 
 		`AIRPORT_SPACE=${space}`,
 		path.join(install, "omp-session", "controller", "controller.sh"),
 		...(atHome ? ["--allow-home"] : []),
-		`--system-prompt-template=${p.role}`,
+		`--system-prompt-template=${path.join(dir, "controller.md")}`,
 		`--extension=${path.join(install, "omp-session", "shared", "extension.ts")}`,
 		`--plugin-dir=${path.join(install, "prompts", "commands")}`,
 		`--plugin-dir=${path.join(install, "prompts")}`,
 		`--config=${path.join(install, "omp-session", "controller", "controller.yml")}`,
-		`--session-dir=${p.ompSessions}`,
+		`--session-dir=${path.join(dir, "sessions")}`,
 		"--continue",
 	];
 }

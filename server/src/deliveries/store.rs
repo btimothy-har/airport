@@ -241,8 +241,17 @@ pub fn list_deliveries(
     tower_filter: Option<&str>,
     state_filter: Option<DeliveryState>,
 ) -> Result<Vec<Delivery>, StoreError> {
+    list_deliveries_at(store, terminal_key, tower_filter, state_filter, now_ms())
+}
+
+fn list_deliveries_at(
+    store: &Store,
+    terminal_key: &str,
+    tower_filter: Option<&str>,
+    state_filter: Option<DeliveryState>,
+    now: i64,
+) -> Result<Vec<Delivery>, StoreError> {
     let state_s = state_filter.map(state_to_str);
-    let now = now_ms();
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(&format!(
@@ -270,7 +279,15 @@ pub fn claim_delivery(
     events_tx: &broadcast::Sender<ServerEvent>,
     id: i64,
 ) -> Result<Option<Delivery>, StoreError> {
-    let now = now_ms();
+    claim_delivery_at(store, events_tx, id, now_ms())
+}
+
+fn claim_delivery_at(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    id: i64,
+    now: i64,
+) -> Result<Option<Delivery>, StoreError> {
     let cfg = store.cfg();
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;

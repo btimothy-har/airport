@@ -504,4 +504,92 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, StoreError::Conflict(msg) if msg.contains("has no open check")));
     }
+
+    struct TempHome(std::path::PathBuf);
+
+    impl TempHome {
+        fn new(label: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "airport-plans-{label}-{}-{}-{n}",
+                std::process::id(),
+                now_ms()
+            ));
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        fn open_store(&self) -> Store {
+            Store::open(
+                &self.0.join("airport.db"),
+                &self.0,
+                crate::store::StoreConfig::default(),
+            )
+            .expect("open store")
+        }
+    }
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn corrupt_plan_json_fails_with_plan_and_session_error_without_affecting_other_sessions() {
+        let home = TempHome::new("corrupt-json");
+        let store = home.open_store();
+        let (events_tx, _) = broadcast::channel(16);
+        let owner = PlanOwner {
+            tower_id: Some("t1".into()),
+            flight_id: Some("f1".into()),
+            terminal_key: Some("term-1".into()),
+        };
+
+        let mut good_req = sample_req();
+        good_req.omp_session_id = "sess-good".into();
+        let good = create_plan(&store, &events_tx, good_req, owner.clone(), false, |_| true)
+            .expect("create good plan");
+
+        let mut bad_req = sample_req();
+        bad_req.omp_session_id = "sess-bad".into();
+        let bad = create_plan(&store, &events_tx, bad_req, owner, false, |_| true)
+            .expect("create bad plan");
+
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE flight_plans SET doc = '{corrupt-json' WHERE id = ?1",
+                    params![bad.id],
+                )
+                .map_err(internal)
+            })
+            .expect("corrupt doc column");
+
+        let err_by_session = get_plan_by_session(&store, "sess-bad").unwrap_err();
+        match err_by_session {
+            StoreError::Internal(msg) => {
+                assert!(
+                    msg.contains(&format!("flight plan {} of sess-bad", bad.id)),
+                    "expected plan and session in error, got: {msg}"
+                );
+                assert!(msg.contains("not JSON"), "expected JSON error, got: {msg}");
+            }
+            other => panic!("expected Internal error for corrupt doc, got: {other:?}"),
+        }
+
+        let err_by_id = get_plan(&store, bad.id).unwrap_err();
+        assert!(matches!(
+            &err_by_id,
+            StoreError::Internal(msg)
+                if msg.contains(&format!("flight plan {} of sess-bad", bad.id))
+        ));
+
+        let read_good = get_plan_by_session(&store, "sess-good")
+            .expect("good session read succeeds")
+            .expect("good plan exists");
+        assert_eq!(read_good.plan.id, good.id);
+        assert_eq!(read_good.plan.omp_session_id, "sess-good");
+    }
 }

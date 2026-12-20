@@ -3,6 +3,8 @@ pub mod metadata;
 pub(crate) mod news;
 pub mod routes;
 pub mod store;
+#[cfg(test)]
+mod store_tests;
 pub mod text;
 pub mod updates;
 

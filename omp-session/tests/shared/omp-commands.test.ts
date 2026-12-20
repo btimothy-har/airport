@@ -4,7 +4,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { paths } from "../../../core/store/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { partsOf, standInProvider } from "../../../testing/provider.ts";
 import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
@@ -101,7 +100,7 @@ describe("the controller's commands in an omp of the pinned release", () => {
 	const controllerFlags = (): string[] => {
 		const home = path.join(scratch(), "home");
 		fs.mkdirSync(home);
-		return controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, paths(home, SPACE), false).filter(word => word.startsWith("--plugin-dir="));
+		return controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false).filter(word => word.startsWith("--plugin-dir="));
 	};
 
 	test.each(NAMES.flatMap(name => [[name, "only docs pull requests"], [name, ""]]))("a controller started with its plugin folders takes /tower:%s with the words %j as the user's own message: the command's text with the words in place", async (name, words) => {

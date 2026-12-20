@@ -1,7 +1,7 @@
 /** Server implementation of the `plans` domain. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
-import { PlanError } from "../../../core/store/plan-store.ts";
+import { PlanError } from "../../../core/store/plans.ts";
 import { actOnServerPlan, toPlan } from "../../../core/store/server-map.ts";
 import type { SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";

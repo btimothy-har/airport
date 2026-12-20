@@ -9,9 +9,7 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ClientError, createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { SCRATCHPAD_FILE } from "../../../core/store/scratchpad.ts";
-import { AirportError, paths } from "../../../core/store/store.ts";
-import { TICKET_FILE } from "../../../core/store/tickets/schema.ts";
+import { AirportError } from "../../../core/store/store.ts";
 import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
@@ -65,7 +63,7 @@ describe("omp-session against the server", () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { directUrl: true } });
 		await controller.fire("session_start");
 		expect(controller.session.name).toBe(TOWER_NAME);
-		expect(fs.existsSync(paths(controller.home, SPACE).store)).toBe(false);
+		expect(fs.existsSync(path.join(controller.home, "spaces", SPACE, "store.json"))).toBe(false);
 
 		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
 			id: "a",
@@ -80,7 +78,7 @@ describe("omp-session against the server", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
 		await flight.fire("session_start");
 		expect(flight.session.name).toBe("\u{f001d} A: Build seam");
-		expect(fs.existsSync(paths(flight.home, SPACE).store)).toBe(false);
+		expect(fs.existsSync(path.join(flight.home, "spaces", SPACE, "store.json"))).toBe(false);
 	});
 
 	test("needTower refuses with fixed words when no tower exists on the server, and reportsOff fails closed", async () => {
@@ -247,7 +245,7 @@ describe("omp-session against the server", () => {
 
 		const noteOut = await controller.run("scratchpad", { op: "write", text: "Wait for report." });
 		expect(noteOut).toEqual({ text: "S2 written", isError: undefined });
-		expect(fs.existsSync(path.join(controller.home, SCRATCHPAD_FILE))).toBe(false);
+		expect(fs.existsSync(path.join(controller.home, "scratchpad.db"))).toBe(false);
 
 		// Standing rules block is injected into the controller's system prompt from the server.
 		const started = (await controller.fire("before_agent_start", { systemPrompt: ["base prompt"] })) as {
@@ -446,7 +444,7 @@ describe("omp-session against the server", () => {
 			});
 			expect(filed.isError).toBeUndefined();
 			expect(filed.content[0].text).toContain("filed");
-			expect(fs.existsSync(path.join(tempHome, TICKET_FILE))).toBe(false);
+			expect(fs.existsSync(path.join(tempHome, "airport.db"))).toBe(false);
 
 			// Control characters in a server 400/409 refusal are scrubbed before reaching the model.
 			const ctrlRefusal = await runFp({ op: "start", id: "bad\x1b[31mid" });
