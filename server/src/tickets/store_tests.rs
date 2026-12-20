@@ -39,7 +39,8 @@ impl TestDb {
         ));
         fs::create_dir_all(&home).expect("create test home dir");
         let db_path = home.join("airport.db");
-        let store = Store::open(&db_path, &home, StoreConfig::default()).expect("open test store");
+        let store =
+            Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("open test store");
         store
             .with_conn(|conn| {
                 conn.execute_batch("PRAGMA synchronous = OFF;")
