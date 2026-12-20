@@ -78,13 +78,13 @@ describeCli("airport assign", target => {
 
 		const fresh = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "fresh", body: "work" });
 		const otherPlace = await admin.tickets.create({ place_key: "/other/place", place_label: "other", title: "elsewhere", body: "work" });
-		await admin.tickets.postUpdate(otherPlace.id, { state: "ready", kind: "promote", text: "" });
+		await admin.tickets.postUpdate(otherPlace.id, { state: "ready", text: "" });
 		const closed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "done", body: "work" });
-		await admin.tickets.postUpdate(closed.id, { state: "ready", kind: "promote", text: "" });
-		await admin.tickets.postUpdate(closed.id, { state: "closed", kind: "close", closed_as: "dropped", text: "nope" });
+		await admin.tickets.postUpdate(closed.id, { state: "ready", text: "" });
+		await admin.tickets.postUpdate(closed.id, { state: "closed", closed_as: "dropped", text: "nope" });
 		const held = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "busy", body: "work" });
-		await admin.tickets.postUpdate(held.id, { state: "ready", kind: "promote", text: "" });
-		await clientB.tickets.postUpdate(held.id, { state: "claimed", kind: "claim", text: "mine" });
+		await admin.tickets.postUpdate(held.id, { state: "ready", text: "" });
+		await clientB.tickets.postUpdate(held.id, { state: "claimed", text: "mine" });
 
 		const cases: Array<[string, string[], Record<string, string>, string]> = [
 			["from flight", ["assign", "owl-1", String(fresh.id)], flightEnv, "flights do not change the tower"],
@@ -116,9 +116,9 @@ describeCli("airport assign", target => {
 		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		const t1 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "first", body: "work" });
-		await admin.tickets.postUpdate(t1.id, { state: "ready", kind: "promote", text: "" });
+		await admin.tickets.postUpdate(t1.id, { state: "ready", text: "" });
 		const t2 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "second", body: "work" });
-		await admin.tickets.postUpdate(t2.id, { state: "ready", kind: "promote", text: "" });
+		await admin.tickets.postUpdate(t2.id, { state: "ready", text: "" });
 
 		const ackA = startAckStream(clientA, tA);
 		const ackB = startAckStream(clientB, tB);
@@ -135,13 +135,13 @@ describeCli("airport assign", target => {
 				`assigned #${t1.id} to owl-2; it was assigned to owl-1 too, which has not claimed it: tell its pilot with \`flight send\`\n`,
 			);
 
-			await clientB.tickets.postUpdate(t1.id, { state: "claimed", kind: "claim", text: "go" });
-			await clientB.tickets.postUpdate(t1.id, { state: "done", kind: "done", text: "finished" });
+			await clientB.tickets.postUpdate(t1.id, { state: "claimed", text: "go" });
+			await clientB.tickets.postUpdate(t1.id, { state: "done", text: "finished" });
 			const back = await f.run(target, ["assign", "owl-2", String(t1.id), "one more fix"], { env: ctrlEnv });
 			expect(back.code).toBe(0);
 			expect(back.stdout).toBe(`sent #${t1.id} back to owl-2\n`);
 
-			await clientB.tickets.postUpdate(t2.id, { state: "claimed", kind: "claim", text: "working" });
+			await clientB.tickets.postUpdate(t2.id, { state: "claimed", text: "working" });
 			f.world.terminal(tB).state = "finished";
 			const takeover = await f.run(target, ["assign", "owl-1", String(t2.id), "take over"], { env: ctrlEnv });
 			expect(takeover.stderr).toBe("");
@@ -153,7 +153,7 @@ describeCli("airport assign", target => {
 		}
 
 		const t3 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "third", body: "work" });
-		await admin.tickets.postUpdate(t3.id, { state: "ready", kind: "promote", text: "" });
+		await admin.tickets.postUpdate(t3.id, { state: "ready", text: "" });
 		for (const sig of ["SIGTERM", "SIGINT"] as const) {
 			const pidFile = path.join(f.repo, `.pid-assign-${sig}`);
 			const watcher = clientA.events({
@@ -181,6 +181,35 @@ describeCli("airport assign", target => {
 				watcher.close();
 				fs.rmSync(pidFile, { force: true });
 			}
+		}
+
+		// Claimed-before-stop reports "may have arrived", never "nothing was delivered".
+		const claimPidFile = path.join(f.repo, ".pid-assign-claimed");
+		const claimWatcher = clientA.events({
+			towerId: "sp1",
+			scope: ["delivery_created"],
+			onEvent: async () => {
+				const pending = (await clientA.deliveries.list(tA)).find(d => d.kind === "assignment" && d.state === "pending");
+				if (!pending || !fs.existsSync(claimPidFile)) return;
+				await clientA.deliveries.claim(pending.id);
+				const pid = Number(fs.readFileSync(claimPidFile, "utf8").trim());
+				if (pid > 0) process.kill(pid, "SIGTERM");
+			},
+		});
+		await claimWatcher.ready;
+		try {
+			const res = await f.run(
+				{ name: `${target.name}-assign-claimed-stop`, cmd: ["/bin/sh", "-c", `echo $$ > ${cmdString({ name: "", cmd: [claimPidFile] }, [])}; exec ${cmdString(target, ["assign", "owl-1", String(t3.id), "claimed-stop"])}`] },
+				[],
+				{ env: ctrlEnv },
+			);
+			expect(res.code).toBe(1);
+			expect(res.stderr).toBe(
+				"flight owl-1 took the message but did not confirm it: it may have arrived; check its status before you send it again\n",
+			);
+		} finally {
+			claimWatcher.close();
+			fs.rmSync(claimPidFile, { force: true });
 		}
 
 		const timedOut = await f.run(target, ["assign", "owl-1", String(t3.id), "nobody"], { env: ctrlEnv });

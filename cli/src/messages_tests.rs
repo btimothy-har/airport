@@ -99,15 +99,24 @@ fn finish_wait_routes_non_delivered_response_after_stop_through_stopped_handler(
         WaitCall::Finished(Ok(Some(WaitOutcome::Withdrawn))),
         &stopped,
         |o| !is_delivered(*o),
-        || AirportError::new(STOPPED_SEND),
+        || AirportError::new("stopped-handler"),
         |o| {
             throw_for_wait_outcome(o, "a", false)?;
             Ok("sent to a".into())
         },
     )
     .unwrap_err();
-    assert_eq!(err.message, STOPPED_SEND);
+    assert_eq!(err.message, "stopped-handler");
 
+    let in_flight_err = finish_wait(
+        WaitCall::<Option<WaitOutcome>>::StoppedInFlight,
+        &stopped,
+        |_| false,
+        || AirportError::new("stopped-handler"),
+        |_| Ok("sent to a".into()),
+    )
+    .unwrap_err();
+    assert_eq!(in_flight_err.message, "stopped-handler");
     // Delivered outcome still succeeds even if stop arrived right after.
     let ok = finish_wait(
         WaitCall::Finished(Ok(Some(WaitOutcome::IdleStarted))),
