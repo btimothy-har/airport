@@ -1,7 +1,7 @@
 use super::launch_flight_tests::{Harness, ScriptedRunner, out};
 use super::*;
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, spawn_http};
+use crate::test_support::{FakeClock, RecordingHttp, spawn_http};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -238,15 +238,15 @@ fn launch_exit_zero_unreadable_screen_role_rewrite_launched_time_and_hc_run_refu
     assert!(rewritten.contains("kestrel-10"));
     assert_eq!(b1.join().unwrap().len(), 3);
 
-    // 2. hc run refusal stores no flight and never calls hc wait.
-    let (u2, b2) = spawn_http(0, |m, p| panic!("no HTTP expected, got {m} {p}"));
+    // 2. hc run refusal stores no flight and never calls hc wait or any server endpoint.
+    let rec2 = RecordingHttp::start();
     let r2 = ScriptedRunner::new(|a| match a[0] {
         "run" => out(1, r#"{"error":{"kind":"internal","message":"no room"}}"#),
         other => panic!("must not call hc {other} after hc run refusal"),
     });
     let err2 = h
         .run_launch(
-            &u2,
+            &rec2.url,
             &r2,
             &FakeClock::new(30_000),
             (None, None, None),
@@ -254,7 +254,10 @@ fn launch_exit_zero_unreadable_screen_role_rewrite_launched_time_and_hc_run_refu
         )
         .unwrap_err();
     assert_eq!(err2.error.message, "hc run failed: no room");
-    assert_eq!(b2.join().unwrap().len(), 0);
+    assert!(
+        rec2.finish().is_empty(),
+        "must make zero HTTP requests after hc run refusal"
+    );
 
     // 3. launched timestamp is the time when launch held (after hc run + hc wait), not when command began.
     let ptok3 = ptok;

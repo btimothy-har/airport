@@ -3,7 +3,7 @@ use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::run::{RunOptions, SystemRunner};
 use crate::test_env::env_of;
-use crate::test_support::{FakeClock, spawn_http, spawn_http_with_body};
+use crate::test_support::{FakeClock, RecordingHttp, spawn_http_with_body};
 use airport_protocol::{FlightEffort, FlightRecord, Tower};
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -166,17 +166,14 @@ fn start_refuses_gone_copy_when_main_is_not_repo_or_has_no_commit() {
     for (label, main_dir) in [("plain folder", uhome.clone()), ("no commit", empty_repo)] {
         let tower = tower_of(&main_dir);
         let flight = flight_of_spec("a", "t1", 1_000, &main_dir, &gone_wt, None);
-        let (url, http) = spawn_http(2, move |m, p| match (m, p) {
-            ("GET", p) if p.contains("/sessions?prefix=sp1%2Fa%40t1") => {
-                (200, r#"{"sessions":[]}"#.into())
-            }
-            ("GET", p) if p.starts_with("/api/v1/places") => (200, r#"{"places":[]}"#.into()),
-            other => panic!("must not release or launch for {label}, got {other:?}"),
-        });
+        let rec = RecordingHttp::with_responses(vec![
+            (200, r#"{"sessions":[]}"#.into()),
+            (200, r#"{"places":[]}"#.into()),
+        ]);
         let env = env_of(&[
             ("HOME", uhome.to_str().unwrap()),
             ("AIRPORT_HOME", ahome.to_str().unwrap()),
-            (SERVER_URL_ENV, &url),
+            (SERVER_URL_ENV, &rec.url),
             (TOKEN_FILE_ENV, tok.to_str().unwrap()),
             (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
         ]);
@@ -315,14 +312,11 @@ fn start_detects_main_checkout_via_symlink_and_trailing_slash_and_refuses_case_d
         "sessions": [{"key": "sp1/a@t1", "terminal": "t1", "worktree": case_twin, "omp_session_id": null}]
     })
     .to_string();
-    let (u_ref, h_ref) = spawn_http(1, move |m, p| match (m, p) {
-        ("GET", p) if p.contains("/sessions?prefix=sp1%2Fa%40t1") => (200, sess_other.clone()),
-        other => panic!("must refuse as running, got {other:?}"),
-    });
+    let rec_ref = RecordingHttp::with_responses(vec![(200, sess_other)]);
     let env_ref = env_of(&[
         ("HOME", uhome.to_str().unwrap()),
         ("AIRPORT_HOME", ahome.to_str().unwrap()),
-        (SERVER_URL_ENV, &u_ref),
+        (SERVER_URL_ENV, &rec_ref.url),
         (TOKEN_FILE_ENV, tok.to_str().unwrap()),
         (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
     ]);
@@ -331,7 +325,10 @@ fn start_detects_main_checkout_via_symlink_and_trailing_slash_and_refuses_case_d
         space: "sp1".into(),
         tower: case_tower,
         flights: vec![case_flight],
-        caller: crate::http::HttpClient::new(crate::http::BaseUrl::Static(u_ref), None),
+        caller: crate::http::HttpClient::new(
+            crate::http::BaseUrl::Static(rec_ref.url.clone()),
+            None,
+        ),
     };
     let r_ref = ScriptedRunner::new(|_, args| match args[0] {
         "ls" => out(
