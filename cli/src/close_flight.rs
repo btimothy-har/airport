@@ -221,3 +221,7 @@ pub fn close_gone(
 #[cfg(test)]
 #[path = "close_flight_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "close_flight_safety_tests.rs"]
+mod safety_tests;

@@ -506,3 +506,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 }
+
+#[cfg(test)]
+#[path = "flight_state_safety_tests.rs"]
+mod safety_tests;
