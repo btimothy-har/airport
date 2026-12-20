@@ -83,7 +83,7 @@ async function mkTower(url: string, humanTok: string, id: string) {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: jsonBearer(humanTok),
-		body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/tmp/${id}` }),
+		body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/work/p-${id}` }),
 	});
 	expect(res.status).toBe(201);
 }
