@@ -1,10 +1,25 @@
 //! `airport status [--json [--with-text]]` formatting and JSON schema,
 //! matching `program/flights/status.ts` and `core/format/text.ts`.
 
+use crate::flight_state::{SESSION_ENDED, STARTING_MS};
+use crate::herdr::{app_json, hc_json_with_timeout};
+use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::places::{folder_place_key, is_server_older};
+use crate::run::CommandRunner;
 use crate::text::scrub;
-use airport_protocol::{FlightEffort, FlightRecord, PlaceSettings, WorkingCopyKind};
-use serde::Serialize;
+use crate::ticket_views::get_json;
+use crate::tower::folder_claim::{FolderClaimErrorKind, folder_held_message, list_folder_claims};
+use crate::tower::types::AppSpace;
+use crate::{AirportError, Clock, Env};
+use airport_protocol::{
+    FlightEffort, FlightRecord, ListedTicket, PlaceSettings, Plan, ReleaseAllTicketsRequest,
+    ReleaseAllTicketsResponse, ResolvePlaceSettingsResponse, TicketListResponse, WorkingCopyKind,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
 
 /// How long a flight's agent may sit at rest while holding/assigned a ticket before `idle`.
 pub const IDLE_MS: i64 = 10 * 60_000;
@@ -316,6 +331,193 @@ pub fn append_closing_errors(base: String, errors: &[String]) -> String {
 /// which belongs to a later piece. Returns any error lines to append to `status` output.
 pub fn close_earlier_flights_seam() -> Vec<String> {
     Vec::new()
+}
+
+pub fn refuse_if_folder_held(
+    runner: &dyn CommandRunner,
+    cfg: &ServerConfig,
+    env: &dyn Env,
+    space: &str,
+) -> Result<(), AirportError> {
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        spaces: Vec<AppSpace>,
+    }
+    let Ok(resp) = app_json::<Resp>(runner, &["ls"]) else {
+        return Ok(());
+    };
+    let Some(found) = resp.spaces.into_iter().find(|s| s.id == space) else {
+        return Ok(());
+    };
+    let Ok(admin) = cfg.admin_client(env) else {
+        return Ok(());
+    };
+    match list_folder_claims(&admin, Some(&folder_place_key(Path::new(&found.folder)))) {
+        Ok(claims) => {
+            if let Some(c) = claims.first() {
+                return Err(AirportError::new(folder_held_message(
+                    &c.tower_id,
+                    &c.place_key,
+                )));
+            }
+        }
+        Err(err) if err.kind == FolderClaimErrorKind::ServerOlder => return Err(err.into()),
+        Err(_) => {}
+    }
+    Ok(())
+}
+
+pub fn list_tickets(
+    caller: &HttpClient,
+    place_key: &str,
+    states: &[&str],
+) -> Result<Vec<ListedTicket>, AirportError> {
+    let mut path = format!("/api/v1/tickets?place={}", encode_segment(place_key));
+    for st in states {
+        let _ = write!(path, "&state={st}");
+    }
+    Ok(get_json::<TicketListResponse>(caller, &path)?.tickets)
+}
+
+pub fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>, AirportError> {
+    let path = format!(
+        "/api/v1/tickets?assigned_to={}&open=true",
+        encode_segment(terminal)
+    );
+    Ok(get_json::<TicketListResponse>(caller, &path)?
+        .tickets
+        .into_iter()
+        .map(|t| t.ticket.id)
+        .collect())
+}
+
+pub fn release_all_for_holder(
+    cfg: &ServerConfig,
+    env: &dyn Env,
+    space: &str,
+    holder: &str,
+) -> Result<(), AirportError> {
+    let client =
+        if holder.starts_with(&format!("{space}/")) || cfg.resolve_host_token_file(env).is_none() {
+            cfg.controller_client(env, space)?
+        } else {
+            cfg.admin_client(env)?
+        };
+    let req = ReleaseAllTicketsRequest {
+        holder: holder.into(),
+        reason: SESSION_ENDED.into(),
+    };
+    let _: ReleaseAllTicketsResponse = client
+        .post_json("/api/v1/tickets/release-all", &req, true)
+        .map_err(|e| AirportError::new(e.message))?;
+    Ok(())
+}
+
+pub fn plan_of<T: Transport, C: Clock>(
+    caller: &HttpClient<T, C>,
+    omp: Option<&str>,
+) -> Result<Option<Plan>, AirportError> {
+    let Some(id) = omp.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match caller.request_json::<Plan>(
+        "GET",
+        &format!("/api/v1/plans/by-session/{}", encode_segment(id)),
+        true,
+    ) {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if (e.status == 404 && e.code == "not_found") || e.code == "unreadable" => Ok(None),
+        Err(e) => Err(AirportError::new(e.message)),
+    }
+}
+
+pub fn resolve_place_for_status<T: Transport, C: Clock>(
+    client: &HttpClient<T, C>,
+    place_key: &str,
+) -> Result<Option<PlaceSettings>, AirportError> {
+    let path = format!(
+        "/api/v1/places/resolve?folder={}",
+        encode_segment(place_key)
+    );
+    match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
+        Ok(res) => Ok(res.place),
+        Err(e) if is_server_older(&e) => Ok(None),
+        Err(e) => Err(AirportError::new(e.message)),
+    }
+}
+
+pub fn is_idle_elapsed(status_ms: Option<f64>, now_ms: i64) -> bool {
+    status_ms.is_some_and(|ms| (now_ms as f64) - ms >= IDLE_MS as f64)
+}
+
+pub fn idle_long(
+    runner: &dyn CommandRunner,
+    caller: &HttpClient,
+    place_key: &str,
+    terminal: &str,
+    name: &str,
+    claimed_cache: &mut Option<HashSet<String>>,
+    now: i64,
+) -> Result<bool, AirportError> {
+    #[derive(Deserialize)]
+    struct Resp {
+        status_ms: Option<f64>,
+    }
+    let holders = match claimed_cache {
+        Some(set) => set,
+        None => claimed_cache.insert(
+            list_tickets(caller, place_key, &["claimed", "blocked"])?
+                .into_iter()
+                .filter_map(|t| t.ticket.holder)
+                .collect(),
+        ),
+    };
+    if !holders.contains(name) && assigned_tickets(caller, terminal)?.is_empty() {
+        return Ok(false);
+    }
+    let Ok(resp) = hc_json_with_timeout::<Resp>(
+        runner,
+        &["get", terminal, "--json"],
+        Duration::from_millis(PROBE_MS),
+    ) else {
+        return Ok(false);
+    };
+    Ok(is_idle_elapsed(resp.status_ms, now))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn classify_live_condition(
+    unplaced: bool,
+    shared: impl FnOnce() -> Result<bool, AirportError>,
+    registered: bool,
+    launched: i64,
+    now: i64,
+    activity: Option<&str>,
+    held_plan_holds: Option<i64>,
+    idle: impl FnOnce() -> Result<bool, AirportError>,
+) -> Result<(Option<StatusCondition>, Option<i64>), AirportError> {
+    if unplaced {
+        return Ok((Some(StatusCondition::Unplaced), None));
+    }
+    if shared()? {
+        return Ok((Some(StatusCondition::Shared), None));
+    }
+    if !registered && now - launched >= STARTING_MS {
+        return Ok((Some(StatusCondition::Unregistered), None));
+    }
+    match activity {
+        Some("blocked") => return Ok((Some(StatusCondition::Blocked), None)),
+        Some("error") => return Ok((Some(StatusCondition::Error), None)),
+        _ => {}
+    }
+    if let Some(holds) = held_plan_holds {
+        return Ok((Some(StatusCondition::Held), Some(holds)));
+    }
+    if activity.is_some_and(|a| a != "working") && idle()? {
+        return Ok((Some(StatusCondition::Idle), None));
+    }
+    Ok((None, None))
 }
 
 #[cfg(test)]
