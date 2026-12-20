@@ -35,5 +35,6 @@ describeCli("airport park", target => {
 		const missing = await f.run(target, ["park"], { env: { AIRPORT_ROLE: "flight", HC_TERMINAL_ID: "t999" } });
 		expect(missing.code).toBe(1);
 		expect(missing.stderr).toContain("hc get failed:");
+		expect(f.world.did("terminal.park")).toHaveLength(1);
 	});
 });
