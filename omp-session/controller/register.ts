@@ -49,6 +49,7 @@ export function registerController(s: AirportSession): void {
 	let tuiOpen = false;
 	let lastCtx: ExtensionContext | undefined;
 	let stream: EventStream | undefined;
+	let streamHealthy = false;
 	let generation = 0;
 	const tryRecord = async (ctx: { sessionManager: { getSessionId(): string } }): Promise<void> => {
 		try {
@@ -67,6 +68,7 @@ export function registerController(s: AirportSession): void {
 	};
 	const connectStream = (lastEventId?: string): void => {
 		const gen = ++generation;
+		streamHealthy = false;
 		stream?.close();
 		stream = undefined;
 		void store
@@ -82,6 +84,7 @@ export function registerController(s: AirportSession): void {
 				},
 				onError: error => {
 					if (gen !== generation) return;
+					streamHealthy = false;
 					if (error instanceof AirportError && error.kind === "conflict") {
 						stoppedByConflict = true;
 						if (error.message === "session run has ended") runEnded = true;
@@ -95,14 +98,18 @@ export function registerController(s: AirportSession): void {
 						return;
 					}
 					stream = opened;
+					streamHealthy = true;
+					void opened.closed.then(() => {
+						if (gen === generation) streamHealthy = false;
+					});
 				},
 				() => {
-					// Presence stream open is best-effort; the 60 s repair tick retries if it failed to start.
+					if (gen === generation) streamHealthy = false;
 				},
 			);
 	};
 	s.repairMailbox = () => {
-		if (!tuiOpen || stoppedByConflict) return;
+		if (!tuiOpen || stoppedByConflict || streamHealthy) return;
 		connectStream(stream?.lastEventId);
 	};
 	const look = registerLook(s);

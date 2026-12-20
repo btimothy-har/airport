@@ -288,7 +288,7 @@ describe("what holds whatever the operation", () => {
 	test("no text a flight wrote reaches the model through the flight tool or the poll's message, which name flights and ticket numbers only", async () => {
 		const controller = await polling();
 		const admin = controller.server!.admin;
-		await admin.agents.markControllerRead(SPACE, { cursor: 0, conditions: [] });
+		await admin.agents.markInboxRead(SPACE, { cursor: 0, conditions: [] });
 		const id = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" })).id;
 		await admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "" });

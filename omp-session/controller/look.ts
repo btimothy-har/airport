@@ -20,6 +20,7 @@ export function registerLook(s: AirportSession): Look {
 	const { pi, space, store, activate } = s;
 	let muted = false;
 	let pendingCount = 0;
+	let notifiedCount = 0;
 	let afterTurn: Timer | undefined;
 	let afterTurnCtx: ExtensionContext | undefined;
 
@@ -31,18 +32,33 @@ export function registerLook(s: AirportSession): Look {
 	};
 
 	const deliver = (ctx: ExtensionContext, count: number): void => {
-		if (muted || count <= 0 || !ctx.isIdle()) return;
-		pendingCount = 0;
-		pi.sendUserMessage(unreadLine(count), { attribution: "agent" });
+		if (muted || count <= 0 || count === notifiedCount || !ctx.isIdle()) return;
+		notifiedCount = count;
+		try {
+			void Promise.resolve(pi.sendUserMessage(unreadLine(count), { attribution: "agent" })).then(
+				() => {
+					if (pendingCount === count) pendingCount = 0;
+				},
+				() => {
+					if (notifiedCount === count) notifiedCount = 0;
+					pendingCount = Math.max(pendingCount, count);
+				},
+			);
+		} catch {
+			if (notifiedCount === count) notifiedCount = 0;
+			pendingCount = Math.max(pendingCount, count);
+		}
 	};
 
 	const onUnreadCount = (ctx: ExtensionContext | undefined, total: number): void => {
 		if (muted) return;
 		if (total <= 0) {
 			pendingCount = 0;
+			notifiedCount = 0;
 			cancelTimer(ctx);
 			return;
 		}
+		if (total === notifiedCount) return;
 		if (!ctx) {
 			pendingCount = total;
 			return;
@@ -56,15 +72,25 @@ export function registerLook(s: AirportSession): Look {
 	};
 
 	const setMuted = (ctx: ExtensionContext, next: boolean): void => {
+		const wasMuted = muted;
 		muted = next;
 		if (muted) {
 			pendingCount = 0;
+			notifiedCount = 0;
 			cancelTimer(ctx);
+		} else if (wasMuted) {
+			void store.inbox(space).then(
+				res => onUnreadCount(ctx, res.counts.total),
+				() => {
+					// Best-effort refresh on unmute; next server push still delivers.
+				},
+			);
 		}
 	};
 
 	const clearPending = (ctx?: ExtensionContext): void => {
 		pendingCount = 0;
+		notifiedCount = 0;
 		cancelTimer(ctx);
 	};
 

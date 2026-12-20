@@ -126,10 +126,14 @@ describe("the controller's pushed inbox notifier", () => {
 		await Bun.sleep(150); // Confirm no push while muted.
 		expect(controller.sent).toEqual([]);
 
-		// Re-enable with watch 5; next unread item pushes.
+		// Re-enable with watch 5; unmuting immediately surfaces the already-unread item without waiting for another change.
 		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "watching every 5 s" });
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Unmuted", body: "b" });
 		await waitFor(() => controller.sent.length === 1);
-		expect(controller.sent[0]).toEqual([unreadLine(2), { attribution: "agent" }]);
+		expect(controller.sent[0]).toEqual([unreadLine(1), { attribution: "agent" }]);
+
+		// Firing the 60 s footer/repair tick while healthy does NOT reconnect or re-send the same unread count.
+		for (const timer of controller.footer) await timer.run();
+		await Bun.sleep(150);
+		expect(controller.sent).toHaveLength(1);
 	});
 });
