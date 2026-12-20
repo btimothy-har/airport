@@ -333,3 +333,52 @@ pub fn run_open_tower(
         crate::status::close_earlier_flights_seam,
     )
 }
+
+/// Runs `give_tower` for `airport choose` on a picked `folder`, using `make_space` only after
+/// folder/claim pre-checks pass.
+pub fn run_choose_give_tower(
+    env: &dyn Env,
+    install_dir: Option<&Path>,
+    user_home: &Path,
+    runner: &dyn CommandRunner,
+    clock: &dyn Clock,
+    folder: &str,
+    make_space: &mut dyn FnMut() -> Result<String, AirportError>,
+) -> Result<Option<String>, FolderClaimError> {
+    let install = require_install_dir(install_dir)?;
+    sync_layout_seam(install)?;
+    let home = airport_home(env)?;
+    let cfg = ServerConfig::require_from_env(env)?;
+    let store = TowerClient::from_config(&cfg, env)?;
+    check_server_api_version(store.admin_client())?;
+    let ctx = TowerTabContext {
+        install,
+        home: &home,
+        user_home,
+        runner,
+        clock,
+    };
+    give_tower(
+        &ctx,
+        &store,
+        false,
+        Some(|| make_space().map_err(FolderClaimError::from)),
+        Some(Path::new(folder)),
+        crate::status::close_earlier_flights_seam,
+    )
+}
+
+pub fn has_saved_controller(env: &dyn Env, space_id: &str) -> bool {
+    let Ok(cfg) = ServerConfig::require_from_env(env) else {
+        return false;
+    };
+    let Ok(store) = TowerClient::from_config(&cfg, env) else {
+        return false;
+    };
+    store
+        .load_tower(space_id)
+        .ok()
+        .flatten()
+        .and_then(|t| t.controller)
+        .is_some()
+}

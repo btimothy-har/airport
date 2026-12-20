@@ -5,7 +5,9 @@ use crate::herdr::{app_json, hc_json};
 use crate::run::{CommandRunner, exit_code};
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
 use crate::tower::folder_claim::{FolderClaimError, FolderClaimErrorKind};
-use crate::tower::give_tower::{require_install_dir, run_open_tower};
+use crate::tower::give_tower::{
+    has_saved_controller, require_install_dir, run_choose_give_tower, run_open_tower,
+};
 use crate::{AirportError, Clock, Env};
 use serde::Serialize;
 use serde_json::Value;
@@ -34,14 +36,6 @@ pub type GiveTowerFn<'a> = &'a dyn Fn(
     &str,
     &mut dyn FnMut() -> Result<String, AirportError>,
 ) -> Result<Option<String>, FolderClaimError>;
-
-/// Named seam for `choose`'s `giveTower` hand-off, filled in by the `open tower` piece.
-pub fn unimplemented_give_tower(
-    _folder: &str,
-    _make_space: &mut dyn FnMut() -> Result<String, AirportError>,
-) -> Result<Option<String>, FolderClaimError> {
-    Err(FolderClaimError::other("open tower is not implemented yet"))
-}
 
 fn system_interactive(
     program: &str,
@@ -342,7 +336,9 @@ pub fn choose(
 pub fn run_choose(
     args: &[String],
     env: &dyn Env,
+    install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
+    clock: &dyn Clock,
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Vec<String>, AirportError> {
@@ -357,12 +353,16 @@ pub fn run_choose(
         user_home: &uhome,
         cwd: &current,
     };
+    let give = |folder: &str, make_space: &mut dyn FnMut() -> Result<String, AirportError>| {
+        run_choose_give_tower(env, install_dir, &uhome, runner, clock, folder, make_space)
+    };
+    let load_ctrl = |space_id: &str| has_saved_controller(env, space_id);
     Ok(choose(
         &ctx,
         args.first().map(String::as_str),
         &system_interactive,
-        &unimplemented_give_tower,
-        &|_| false,
+        &give,
+        &load_ctrl,
     )?
     .into_iter()
     .collect())

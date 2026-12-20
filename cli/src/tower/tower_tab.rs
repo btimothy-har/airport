@@ -330,7 +330,10 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
     claimed: &ClaimTicket,
 ) -> Result<(), FolderClaimError> {
     let label = tower_label(base).unwrap_or(&base.place_path);
-    write_role(ctx.install, p, label, base.repo.is_some())?;
+    if let Err(err) = write_role(ctx.install, p, label, base.repo.is_some()) {
+        rollback_claim(store, p, &base.id, claimed, true);
+        return Err(err.into());
+    }
     let server_env = store.server_env_for_launch(&claimed.token_file);
     let folder = tower_folder(base);
     let at_home = Path::new(folder) == real(ctx.user_home);
@@ -491,10 +494,10 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
                 }
             }
         };
-        let claimed = claim_before_open(store, &p, &base)?;
         if let Some((tab, terminal)) = found {
             let label = tower_label(&base).unwrap_or(&base.place_path);
             write_role(ctx.install, &p, label, base.repo.is_some())?;
+            let _claimed = claim_before_open(store, &p, &base)?;
             let now = ctx.clock.epoch_ms();
             let rec = ControllerRecord {
                 terminal,
@@ -505,6 +508,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             store.save_controller(&space.id, &base, &rec)?;
             return Ok(EnsureOutcome::Kept);
         }
+        let claimed = claim_before_open(store, &p, &base)?;
         // Skip listing towers when sessions already moved (resuming from taken-from), matching TS.
         let taken_from = if base.controller.is_none() {
             if dir_non_empty(&p.omp_sessions) {
@@ -581,9 +585,9 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             claim_ctx,
             earlier,
         )?;
-        let claimed = claim_before_open(store, &p, &tower)?;
         let label = tower_label(&tower).unwrap_or(&tower.place_path);
         write_role(ctx.install, &p, label, tower.repo.is_some())?;
+        let claimed = claim_before_open(store, &p, &tower)?;
         let server_env = store.server_env_for_launch(&claimed.token_file);
         let folder = tower_folder(&tower);
         let at_home = Path::new(folder) == real(ctx.user_home);
