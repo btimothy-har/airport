@@ -21,7 +21,7 @@ fn remove_copy_saves_binary_patches_counts_ignored_handles_detached_head_and_exp
     let (env, clock, tracer) = (env_of(&[]), FixedClock(now), Intercept::new(|_, _, _| None));
     let ctx = s.ctx(&tracer, &env, &clock, &RandomUuid);
 
-    // Clean copy with committed work and an ignored file: no patch saved, default status timeout, fsmonitor stopped.
+    // Clean copy with committed work and an ignored file: no patch saved, fsmonitor stopped.
     let clean = make_full_copy(&ctx, &s.repo("alpha"), &s.main_dir).unwrap();
     let head = commit_file(&clean.path, "c.txt", "committed");
     fs::write(clean.path.join("x.log"), "noise").unwrap();

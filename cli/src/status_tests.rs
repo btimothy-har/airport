@@ -192,6 +192,47 @@ fn serializes_status_json_omitting_text_when_unset_and_including_plan_holds() {
 }
 
 #[test]
+fn idle_long_passes_probe_timeout_to_runner() {
+    use crate::run::{CommandOutput, CommandRunner, RunOptions};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    struct CaptureTimeout(Mutex<Option<Option<Duration>>>);
+    impl CommandRunner for CaptureTimeout {
+        fn run(&self, _program: &str, _args: &[&str], options: RunOptions<'_>) -> CommandOutput {
+            *self.0.lock().unwrap() = Some(options.timeout);
+            CommandOutput {
+                code: 0,
+                stdout: r#"{"status_ms":1000}"#.into(),
+                stderr: String::new(),
+            }
+        }
+    }
+
+    let runner = CaptureTimeout(Mutex::new(None));
+    let client = HttpClient::new(
+        crate::http::BaseUrl::Static("http://127.0.0.1:1".into()),
+        None,
+    );
+    let mut cache = Some(std::collections::HashSet::from(["sp1/a@t1".to_string()]));
+    let idle = idle_long(
+        &runner,
+        &client,
+        "/p",
+        "t1",
+        "sp1/a@t1",
+        &mut cache,
+        1000 + IDLE_MS,
+    )
+    .unwrap();
+    assert!(idle);
+    assert_eq!(
+        *runner.0.lock().unwrap(),
+        Some(Some(Duration::from_millis(PROBE_MS)))
+    );
+}
+
+#[test]
 fn place_resolve_and_plan_lookup_distinguish_error_codes() {
     use crate::SystemClock;
     use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};

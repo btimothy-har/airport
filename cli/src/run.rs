@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn sets_null_stdin_and_overrides_git_terminal_prompt() {
+    fn sets_null_stdin_overrides_git_prompt_and_reports_signal_exit() {
         let env = [("GIT_TERMINAL_PROMPT", "1".into())];
         let out = SystemRunner.run(
             "/bin/sh",
@@ -190,6 +190,8 @@ mod tests {
         );
         assert_eq!(out.code, 0);
         assert_eq!(out.stdout, "0|null");
+        let killed = SystemRunner.run("/bin/sh", &["-c", "kill -KILL $$"], RunOptions::default());
+        assert_eq!(killed.code, 137);
     }
 
     #[test]

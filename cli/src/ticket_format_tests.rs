@@ -81,6 +81,14 @@ fn links_names_waits_badges_and_time_format_match_contract() {
         state_badge(TicketState::Closed, Some(CloseReason::Merged)).text,
         "merged"
     );
+    assert_eq!(
+        chips_of(&[airport_protocol::TicketLabel {
+            name: airport_protocol::LabelName("a\x07b".into()),
+            colour: airport_protocol::LabelColour::Red,
+        }])[0]
+            .text,
+        "a\u{fffd}b"
+    );
 }
 
 #[test]

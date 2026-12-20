@@ -459,7 +459,8 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         Some(custom_srv.to_string_lossy().as_ref())
     );
     assert!(
-        wrapper_text.contains("exec ") && wrapper_text.contains("/airport/bin/airport' \"$@\"")
+        wrapper_text.contains("PATH='/opt/h/bin:/usr/bin:/nix/p/bin':\"$PATH\" exec ")
+            && wrapper_text.contains("/airport/bin/airport' \"$@\"")
     );
     assert_eq!(
         fs::metadata(&sb.state).unwrap().permissions().mode() & 0o777,
