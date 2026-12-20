@@ -884,4 +884,51 @@ mod tests {
             Some(r#"{"b":2}"#)
         );
     }
+
+    #[test]
+    fn stop_flag_cancels_pre_connect_retry_without_further_attempts() {
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        struct StopOnFirst {
+            calls: std::cell::Cell<usize>,
+            stop: std::sync::Arc<AtomicBool>,
+        }
+        impl Transport for StopOnFirst {
+            fn send(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+                _: Option<&str>,
+            ) -> Result<RawResponse, TransportError> {
+                self.calls.set(self.calls.get() + 1);
+                self.stop.store(true, Ordering::SeqCst);
+                Err(TransportError::PreConnect(ClientError::new(
+                    0,
+                    "network_error",
+                    "refused",
+                )))
+            }
+        }
+        let t = StopOnFirst {
+            calls: std::cell::Cell::new(0),
+            stop: stop.clone(),
+        };
+        let c = HttpClient::with_parts(
+            t,
+            FakeClock::new(),
+            BaseUrl::Static("http://127.0.0.1:9999".into()),
+            None,
+            RetryPolicy::default(),
+        );
+        let err = c
+            .post_json_stop::<_, serde_json::Value>(
+                "/api/v1/deliveries?wait=true",
+                &1,
+                false,
+                &stop,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "stopped");
+        assert_eq!(c.transport.calls.get(), 1);
+    }
 }
