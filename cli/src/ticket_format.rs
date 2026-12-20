@@ -5,11 +5,10 @@
 use crate::AirportError;
 use crate::text::scrub;
 use airport_protocol::{
-    CloseReason, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
+    CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
     TicketUpdateKind,
 };
-use serde::{Deserialize, Serialize};
-use std::path::Path;
+use serde::Serialize;
 
 pub const SHOWN: usize = 3;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -24,30 +23,6 @@ const VALUED_OPTIONS: &[&str] = &[
     "--head",
     "--server",
 ];
-
-/// Minimal read subset of the server's `Tower` record (avoids pulling controller/working-copy
-/// sub-records into `crates/protocol` for read-only views).
-#[derive(Debug, Clone, Deserialize)]
-pub struct ServerTower {
-    pub id: String,
-    pub place_key: String,
-    pub place_path: String,
-    pub repo_label: Option<String>,
-    pub label: Option<String>,
-}
-
-/// Minimal read subset of the server's `FlightRecord` used for holder display.
-#[derive(Debug, Clone, Deserialize)]
-pub struct TitledFlight {
-    pub id: String,
-    pub terminal: String,
-    pub title: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FlightListResponse {
-    pub flights: Vec<TitledFlight>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Badge {
@@ -153,7 +128,7 @@ pub fn who<'a>(name: &'a str, space: Option<&str>) -> &'a str {
     }
 }
 
-pub fn holder_text(name: &str, space: Option<&str>, flights: &[TitledFlight]) -> String {
+pub fn holder_text(name: &str, space: Option<&str>, flights: &[FlightRecord]) -> String {
     let short = who(name, space);
     if let Some(sp) = space
         && name.starts_with(sp)
@@ -166,20 +141,6 @@ pub fn holder_text(name: &str, space: Option<&str>, flights: &[TitledFlight]) ->
         return format!("{short} · {}", f.title);
     }
     short.into()
-}
-
-pub fn tower_label(tower: &ServerTower) -> String {
-    tower
-        .label
-        .clone()
-        .or_else(|| tower.repo_label.clone())
-        .unwrap_or_else(|| {
-            Path::new(&tower.place_path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&tower.place_path)
-                .into()
-        })
 }
 
 fn local_tm(at_ms: i64) -> libc::tm {

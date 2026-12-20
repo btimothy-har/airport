@@ -1,9 +1,8 @@
-use crate::http::{ClientError, HttpClient, ServerConfig, encode_segment};
-use crate::ticket_format::ServerTower;
-use crate::{AirportError, Env, auth, guards};
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
+use crate::{AirportError, Clock, Env, auth, guards};
 use airport_protocol::{
     PatchPlaceSettingsRequest, PlaceSettings, PlaceSettingsListResponse,
-    ResolvePlaceSettingsResponse,
+    ResolvePlaceSettingsResponse, Tower,
 };
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -190,6 +189,28 @@ pub fn map_place_error(err: ClientError) -> AirportError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OlderServer {
+    Error,
+    Ignore,
+}
+
+pub(crate) fn resolve_place<T: Transport, C: Clock>(
+    client: &HttpClient<T, C>,
+    folder: &str,
+    older_server: OlderServer,
+) -> Result<Option<PlaceSettings>, AirportError> {
+    let path = format!("/api/v1/places/resolve?folder={}", encode_segment(folder));
+    match client.request_json::<ResolvePlaceSettingsResponse>("GET", &path, true) {
+        Ok(res) => Ok(res.place),
+        Err(err) => match older_server {
+            OlderServer::Error => Err(map_place_error(err)),
+            OlderServer::Ignore if is_server_older(&err) => Ok(None),
+            OlderServer::Ignore => Err(AirportError::new(err.message)),
+        },
+    }
+}
+
 pub(crate) fn resolve_show_client(
     cfg: &ServerConfig,
     env: &dyn Env,
@@ -278,7 +299,7 @@ pub fn run_place(
                 && let Some(sp) = space.as_deref()
             {
                 let path = format!("/api/v1/towers/{}", encode_segment(sp));
-                match client.request_json::<ServerTower>("GET", &path, true) {
+                match client.request_json::<Tower>("GET", &path, true) {
                     Ok(t) => t.place_key,
                     Err(e) if e.status == 404 => folder_place_key(&repo_path(".", cwd, user_home)?),
                     Err(e) => return Err(AirportError::new(e.message)),
@@ -287,11 +308,7 @@ pub fn run_place(
                 let target = rest.first().map(String::as_str).unwrap_or(".");
                 folder_place_key(&repo_path(target, cwd, user_home)?)
             };
-            let path = format!("/api/v1/places/resolve?folder={}", encode_segment(&folder));
-            let res: ResolvePlaceSettingsResponse = client
-                .request_json("GET", &path, true)
-                .map_err(map_place_error)?;
-            let Some(matched) = res.place else {
+            let Some(matched) = resolve_place(&client, &folder, OlderServer::Error)? else {
                 return Ok(vec![format!("No place settings apply to {folder}.")]);
             };
             let header = if matched.folder == folder {

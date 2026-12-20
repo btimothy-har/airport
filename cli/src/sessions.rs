@@ -1,13 +1,12 @@
 //! Read-only listing of earlier sessions of the tower's folder, matching `program/flights/sessions.ts`.
 
-use crate::auth::{airport_home, is_local_space_id, user_home};
+use crate::auth::{airport_home, is_local_space_id, user_home_with_override};
 use crate::copies::real;
-use crate::flight_state::tower_label;
-use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::flight_state::{flight_session_key, tower_label, tower_session_prefix};
+use crate::http::{ServerConfig, encode_segment, get_json};
 use crate::ops::TowerContext;
-use crate::text::scrub;
+use crate::text::{fit, scrub};
 use crate::ticket_format::{flight_of_session, stamp};
-use crate::ticket_views::{fit, get_json};
 use crate::{AirportError, Env};
 use airport_protocol::{
     FlightListResponse, SessionListResponse, TicketListResponse, Tower, TowerListResponse,
@@ -110,9 +109,7 @@ pub fn omp_sessions_folder(
             return Ok(omp.join("sessions"));
         }
     }
-    let home = override_home
-        .map(Path::to_path_buf)
-        .map_or_else(|| user_home(env), Ok)?;
+    let home = user_home_with_override(env, override_home)?;
     Ok(home.join(".omp/agent/sessions"))
 }
 
@@ -313,13 +310,7 @@ pub fn run_sessions(
 ) -> Result<String, AirportError> {
     let folder_of = |t: &Tower| real(Path::new(t.folder.as_deref().unwrap_or(&t.place_path)));
     let folder = folder_of(&ctx.tower);
-    let list_client = cfg
-        .resolve_host_token_file(env)
-        .or_else(|| cfg.token_file.clone())
-        .map_or_else(
-            || cfg.admin_client(env),
-            |t| Ok(HttpClient::new(cfg.base_url(), Some(t))),
-        )?;
+    let list_client = cfg.tower_list_client(env, None)?;
     let towers = get_json::<TowerListResponse>(&list_client, "/api/v1/towers")?.towers;
     let home = airport_home(env)?;
     let mut places = Vec::new();
@@ -328,7 +319,7 @@ pub fn run_sessions(
         let flights =
             get_json::<FlightListResponse>(&list_client, &format!("/api/v1/towers/{enc}/flights"))?
                 .flights;
-        let prefix = encode_segment(&format!("{}/", t.id));
+        let prefix = encode_segment(&tower_session_prefix(&t.id));
         let rows = get_json::<SessionListResponse>(
             &cfg.caller_client(env, &t.id)?,
             &format!("/api/v1/towers/{enc}/sessions?prefix={prefix}"),
@@ -371,7 +362,7 @@ pub fn run_sessions(
             let name = flight_of_session(&row.key).to_string();
             let stored = flights.iter().find(|f| f.id == name);
             let current =
-                stored.filter(|f| format!("{}/{}@{}", listed.id, f.id, f.terminal) == row.key);
+                stored.filter(|f| flight_session_key(&listed.id, &f.id, &f.terminal) == row.key);
             let state = match (stored, current) {
                 (None, _) => "closed",
                 (Some(_), Some(_)) => "listed",
