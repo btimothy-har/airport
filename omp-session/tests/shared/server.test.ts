@@ -1360,7 +1360,7 @@ describe("omp-session against the server", () => {
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 	});
 
-	test("controller session_start sets a status warning with both recovery paths without throwing when another tower holds the folder", async () => {
+	test("controller session_start sets a status warning with both recovery paths without throwing when another controller session holds the folder", async () => {
 		const first = await boot(CONTROLLER_ENV, { server: true });
 		const admin = first.server!.admin;
 		await first.fire("session_start");

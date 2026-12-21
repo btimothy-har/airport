@@ -438,7 +438,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "self release" })).status).toBe(201);
 
-		// 5. Pilot of t1b claims tOtherTower in shared place repo-t1, then human calls release-all -> news for t1b, silent for t1.
+		// 5. Pilot of t1b claims tOtherTower in repo-t1b, then human calls release-all -> news for t1b, silent for t1.
 		expect((await postUpdate(w.url, pilot1bOther, tOtherTower.id, { state: "claimed", text: "claim other" })).status).toBe(201);
 		expect(
 			(

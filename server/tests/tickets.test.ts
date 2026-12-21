@@ -734,7 +734,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 	test("closing a held ticket succeeds for the holding tower's controller and any human, and is refused for another tower's controller", async () => {
 		const w = await setupWorld();
-		// Create a third tower t1b sharing repo-t1 so its controller can reach t1's tickets in the same place.
+		// Create a third tower t1b in its own place whose controller still cannot close a ticket held by t1.
 		expect(
 			(
 				await api(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {

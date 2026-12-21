@@ -155,10 +155,10 @@ async function openSse(url: string, tok: string, query = "", extraHeaders: Recor
 	return { nextEvent, close: () => ac.abort() };
 }
 
-async function setupPlacesWorld(t2Place = "/work/place-other") {
+async function setupPlacesWorld() {
 	const s = await startServer();
 	await mkTower(s.url, s.humanToken, "t1", "/work/place-main");
-	await mkTower(s.url, s.humanToken, "t2", t2Place);
+	await mkTower(s.url, s.humanToken, "t2", "/work/place-other");
 	await mkTower(s.url, s.humanToken, "t3", "/work/place-third");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
 	const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
@@ -168,7 +168,7 @@ async function setupPlacesWorld(t2Place = "/work/place-other") {
 	return { ...s, ctrl1, pilot1, ctrl2, pilot2, ctrl3 };
 }
 
-describe("single-place towers, cross-place controller access, and shared-place isolation", () => {
+describe("single-place towers, cross-place controller access, and between-tower isolation", () => {
 	test("controller defaults plain list, places list, and labels to the tower's own place (and human ?tower_id= matches)", async () => {
 		const w = await setupPlacesWorld();
 		const tMain = await mkTicket(w.url, w.ctrl1, { place_key: "/work/place-main", title: "Main", labels: ["core"] });

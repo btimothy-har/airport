@@ -359,6 +359,7 @@ describe("pushed controller inbox unread count", () => {
 			messages: 0,
 			conditions: 0,
 		});
+		await Bun.sleep(80);
 		expect(s2.frames).toEqual([]);
 	});
 
