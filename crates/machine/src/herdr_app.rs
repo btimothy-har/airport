@@ -62,8 +62,8 @@ impl AppSpace {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SpacesResponse {
-    pub spaces: Vec<AppSpace>,
+struct SpacesResponse {
+    spaces: Vec<AppSpace>,
 }
 
 /// Runs `herdr-app <args>` with `env` overlaid on the process environment and decodes its JSON

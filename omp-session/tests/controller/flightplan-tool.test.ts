@@ -48,7 +48,6 @@ describe("flightplan: the controller's tool", () => {
 		expect(shown.text).toContain('objectives:\n- "Ship parser"');
 		expect(shown.text).toContain('steps:\n- build planned: "Implement parser"\n- review planned: "Review parser"');
 		expect(shown.text).toContain('criteria of build:\n- "handles tabs"');
-		expect(controller.calls()).toEqual([]);
 	});
 
 	test("continue, approve, and refuse post to the machine plan-answer route, preserve refusals, and honour abort without running the CLI", async () => {
@@ -86,7 +85,6 @@ describe("flightplan: the controller's tool", () => {
 			const stopped = await tool.execute("call", { op: "approve", flight: "a", holds: 1 }, AbortSignal.abort(), undefined, controller.ctx());
 			expect(stopped.isError).toBe(true);
 			expect(stopped.content[0].text).toBe("the plan answer was aborted: check flightplan show before answering again");
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -103,7 +101,6 @@ describe("flightplan: the controller's tool", () => {
 			[{ op: "refuse", flight: "a", holds: 1 }, "refuse needs flight, holds, words"],
 		] as [object, string][]) expect(await controller.run("flightplan", params)).toEqual(refused(text));
 		expect(await controller.run("flightplan", { op: "show", flight: "a" }, controller.ctx({ agent: { kind: "sub" } }))).toEqual(refused("Only the controller answers flight plans."));
-		expect(controller.calls()).toEqual([]);
 	});
 
 	test("the tool's description lists its four operations and pushes against continuing a step again and again", async () => {

@@ -1,7 +1,6 @@
 use crate::http::{BaseUrl, HttpClient, RawResponse, RetryPolicy, Transport, TransportError};
 use crate::tower::tower_store::TowerClient;
 use airport_machine::SystemClock;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,13 +38,12 @@ impl FakeHttp {
         )
     }
 
-    pub(crate) fn store(&self, home: &Path) -> TowerClient<Self, SystemClock> {
+    pub(crate) fn store(&self) -> TowerClient<Self, SystemClock> {
         TowerClient::with_parts(
             self.clone(),
             SystemClock,
             BaseUrl::Static("http://x".into()),
             None,
-            home.into(),
             Self::zero_retry(),
         )
     }
@@ -61,33 +59,6 @@ impl FakeHttp {
             .iter()
             .map(|(m, p, _)| (m.clone(), p.clone()))
             .collect()
-    }
-
-    pub(crate) fn has(&self, m: &str, path: &str) -> bool {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(cm, cp, _)| cm == m && cp == path)
-    }
-
-    pub(crate) fn has_delete(&self) -> bool {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(m, _, _)| m == "DELETE")
-    }
-
-    pub(crate) fn body_of(&self, m: &str, path: &str) -> Option<serde_json::Value> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|(cm, cp, _)| cm == m && cp == path)
-            .and_then(|(_, _, b)| b.as_deref())
-            .and_then(|s| serde_json::from_str(s).ok())
     }
 }
 

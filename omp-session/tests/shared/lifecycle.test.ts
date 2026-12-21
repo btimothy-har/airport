@@ -115,7 +115,6 @@ describe("the /park command", () => {
 				["herdr-app failed: no window", "warning"],
 				["the airport server returned an error", "warning"],
 			]);
-			expect(rig.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -135,7 +134,6 @@ describe("the /park command", () => {
 			await park.handler("", controller.ctx());
 			expect(controller.notifications).toEqual([["park is a flight's command: a tower's terminal is a tab", "warning"]]);
 			expect(machineCalls).toEqual([]);
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}

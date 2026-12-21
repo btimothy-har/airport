@@ -196,7 +196,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
         raw(200, r#"{"flights":[]}"#),
         raw(200, r#"{"flights":[]}"#),
     ]);
-    let named = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
+    let named = sessions_on_old_files(&install, &home, &runner, &http.store()).unwrap();
     assert_eq!(named.len(), 3);
     for (label, id_part, term) in [
         ("alpha", "controller", "t-ctrl"),

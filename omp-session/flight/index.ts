@@ -131,7 +131,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 				try {
 					updated = await planOf(ctx);
 				} catch {
-					// Best-effort widget refresh after the CLI already updated the plan.
+					// Best-effort widget refresh after the server already updated the plan.
 				}
 				return { next: done.next, plan: updated };
 			};

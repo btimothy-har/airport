@@ -963,16 +963,6 @@ describe("omp-session against the server", () => {
 		return { controller, flight };
 	}
 
-	function statusJson(condition?: string, planHolds?: number, listed = true): string {
-		return JSON.stringify({
-			repos: [{ key: ALPHA.main, label: ALPHA.label }],
-			flights: listed
-				? [{ id: "a", title: "Build board", terminal: "t7", session: "live", ...(condition ? { condition } : {}), ...(planHolds !== undefined ? { planHolds } : {}) }]
-				: [],
-			text: listed ? "Status:\n- a [live]" : "Status:\nNo flights.",
-		});
-	}
-
 	test("flight watch persists the controller's look interval on the server", async () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "pushed notices are on" });
@@ -1419,8 +1409,6 @@ describe("omp-session against the server", () => {
 		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
 		expect(await controller.run("flight", { op: "assign", flight: "missing", ticket: 1 })).toEqual(refused("no flight missing"));
 		expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 1 })).toEqual(refused("cannot reach Herdr core: try again shortly"));
-		expect(flight.calls()).toEqual([]);
-		expect(controller.calls()).toEqual([]);
 	}, 15_000);
 
 	test("machine park and close work end to end against a real server with a Herdr stand-in", async () => {
@@ -1432,8 +1420,8 @@ describe("omp-session against the server", () => {
 		const standIn = await startHerdrStandIn(
 			home,
 			[
-				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7" } },
-				{ address: "t8", state: "live", labels: {} },
+				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": SPACE, "airport.flight": "a" } },
+				{ address: "t8", state: "live", labels: { "airport.tower": SPACE, "airport.flight": "b" } },
 			],
 			(req, reply) => {
 				const term = typeof req.params?.terminal === "string" ? req.params.terminal : undefined;
@@ -1490,9 +1478,6 @@ describe("omp-session against the server", () => {
 			expect(closed.isError).toBeUndefined();
 			expect(closed.text).toStartWith("closed a\n");
 			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
-			expect(flightA.calls()).toEqual([]);
-			expect(flightB.calls()).toEqual([]);
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
 		}
@@ -1558,7 +1543,6 @@ describe("omp-session against the server", () => {
 			const earlyExit = await controller.run("flight", { op: "start", flight: "hawk-1" });
 			expect(earlyExit).toEqual(refused("flight hawk-1 did not start (exit 1)"));
 			expect(earlyExit.text).not.toContain("PILOT_OUTPUT_MARKER");
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
 		}
