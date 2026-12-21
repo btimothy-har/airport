@@ -111,14 +111,14 @@ pub fn next_text(plan: &Plan) -> String {
     }
 }
 
-pub fn continues_count(plan: &Plan, step: Option<&str>) -> usize {
+fn continues_count(plan: &Plan, step: Option<&str>) -> usize {
     plan.log
         .iter()
         .filter(|e| e.what == PlanLogWhat::Continued && e.step.as_deref() == step)
         .count()
 }
 
-pub fn times(count: usize) -> String {
+fn times(count: usize) -> String {
     format!("{count} {}", if count == 1 { "time" } else { "times" })
 }
 
@@ -163,5 +163,110 @@ pub fn continued_text(plan: &Plan, step: &str) -> String {
             "Step {step} has now been continued {} and keeps failing: stop. Bring it to the user now with what failed on each try and what you would do; do not continue it again.",
             times(count)
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airport_protocol::{PlanActor, PlanFinding, PlanFindingAnswer, PlanLogEntry, PlanPriority};
+
+    fn sample_plan(log: Vec<PlanLogEntry>, findings: Vec<PlanFinding>) -> Plan {
+        let mut plan: Plan = serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "omp_session_id": "omp-1",
+            "base": "main",
+            "filed": 1000,
+            "closed": null,
+            "objectives": ["Ship parser"],
+            "tickets": [42],
+            "state": "active",
+            "holds": 1,
+            "hold": null,
+            "ended": null,
+            "steps": [{
+                "id": "build",
+                "kind": "build",
+                "goal": "Write parser",
+                "state": "open",
+                "criteria": ["tests pass"],
+                "checks": [{
+                    "n": 1,
+                    "started": 900,
+                    "commits": ["abc1234"],
+                    "verdict": "fail",
+                    "explanation": "issues",
+                    "at": 1000,
+                    "corrections": [],
+                    "commands": [],
+                    "findings": []
+                }],
+                "fails": 1,
+                "holds_at": 2,
+                "result": "tried",
+                "dropped": null
+            }],
+            "log": []
+        }))
+        .unwrap();
+        plan.steps[0].checks[0].findings = findings;
+        plan.log = log;
+        plan
+    }
+
+    #[test]
+    fn continued_text_at_one_and_two_continues() {
+        let entry = |seq: i64, text: &str| PlanLogEntry {
+            seq,
+            what: PlanLogWhat::Continued,
+            who: PlanActor::Controller,
+            step: Some("build".into()),
+            text: text.into(),
+            at: 1500 + seq,
+        };
+        let once = sample_plan(vec![entry(1, "first")], vec![]);
+        assert_eq!(
+            continued_text(&once, "build"),
+            "Step build has now been continued 1 time. Its next failed check holds the plan again; when it does, bring the step to the user instead of continuing it again."
+        );
+        let twice = sample_plan(vec![entry(1, "first"), entry(2, "second")], vec![]);
+        assert_eq!(
+            continued_text(&twice, "build"),
+            "Step build has now been continued 2 times and keeps failing: stop. Bring it to the user now with what failed on each try and what you would do; do not continue it again."
+        );
+    }
+
+    #[test]
+    fn declined_section_lists_declined_findings_only() {
+        let none = sample_plan(
+            vec![],
+            vec![PlanFinding {
+                priority: PlanPriority::P1,
+                title: "bug".into(),
+                evidence: "a:1".into(),
+                answer: Some(PlanFindingAnswer {
+                    disposition: PlanFindingDisposition::Fixed,
+                    reason: None,
+                }),
+            }],
+        );
+        assert_eq!(declined_section(&none), "");
+
+        let declined = sample_plan(
+            vec![],
+            vec![PlanFinding {
+                priority: PlanPriority::P2,
+                title: "style".into(),
+                evidence: "a:2".into(),
+                answer: Some(PlanFindingAnswer {
+                    disposition: PlanFindingDisposition::Declined,
+                    reason: Some("out of scope".into()),
+                }),
+            }],
+        );
+        assert_eq!(
+            declined_section(&declined),
+            "\nDeclined findings (include in your done report):\n- build#1 P2 style — out of scope"
+        );
     }
 }
