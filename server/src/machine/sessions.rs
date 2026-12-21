@@ -151,6 +151,7 @@ fn build_sessions(
 
     let mut entries = Vec::new();
     for (listed, flights, rows) in places {
+        let shown_space = listed.workspace_id.as_deref().unwrap_or(&listed.id);
         if (1..=80).contains(&listed.id.len())
             && listed
                 .id
@@ -175,6 +176,7 @@ fn build_sessions(
                         session_file: Some(file.to_string_lossy().into_owned()),
                         held_tickets: Vec::new(),
                     },
+                    shown_space.to_string(),
                     None,
                     Some(file),
                 ));
@@ -212,16 +214,17 @@ fn build_sessions(
                     session_file: file.as_ref().map(|p| p.to_string_lossy().into_owned()),
                     held_tickets: Vec::new(),
                 },
+                shown_space.to_string(),
                 Some(row.key),
                 file,
             ));
         }
     }
 
-    entries.sort_by_key(|(e, _, _)| std::cmp::Reverse(e.started_at));
+    entries.sort_by_key(|(e, _, _, _)| std::cmp::Reverse(e.started_at));
     let any = !entries.is_empty();
     if let Some(f) = flight {
-        entries.retain(|(e, _, _)| {
+        entries.retain(|(e, _, _, _)| {
             if f == "controller" {
                 e.kind == MachineSessionKind::Controller
             } else {
@@ -249,7 +252,7 @@ fn build_sessions(
         scrub(tower_label(&tower))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
-    for (mut entry, key, path) in entries {
+    for (mut entry, workspace, key, path) in entries {
         if matches!(
             entry.kind,
             MachineSessionKind::Closed | MachineSessionKind::Earlier
@@ -265,7 +268,7 @@ fn build_sessions(
         if let Some(ids) = key.as_deref().and_then(|k| held.get(k)) {
             entry.held_tickets = ids.clone();
         }
-        lines.extend(entry_lines(&entry));
+        lines.extend(entry_lines(&entry, &workspace));
         sessions.push(entry);
     }
     if more > 0 {
