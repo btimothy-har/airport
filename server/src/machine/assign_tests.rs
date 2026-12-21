@@ -120,6 +120,19 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             ),
         ),
         (
+            "t3".into(),
+            term(
+                "t3",
+                TerminalState::Finished,
+                None,
+                Some(("tw_1", "lark-3")),
+            ),
+        ),
+        (
+            "t4".into(),
+            term("t4", TerminalState::Live, None, Some(("tw_1", "hawk-4"))),
+        ),
+        (
             "t9".into(),
             term(
                 "t9",
