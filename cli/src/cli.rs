@@ -1,13 +1,13 @@
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, close_flight, delivery, flightplan, guards, messages, new_flight, ops, park,
-    places, scratchpad, sessions, start_flight, status, ticket_views, tower, version,
+    AirportError, close_flight, guards, new_flight, ops, park, places, scratchpad, start_flight,
+    status, ticket_views, tower, version,
 };
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> | scratchpad [--space <id>] [--struck] | open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | close <flight> | status [--json [--with-text]] | tickets [--closed] | ticket <n> | scratchpad [--space <id>] [--struck] | open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -126,23 +126,12 @@ fn dispatch(
         "install" => {
             crate::install::run_install(args, env, runner, &airport_machine::SystemClock, io)
         }
-        "flightplan" if matches!(args.first().map(String::as_str), Some("resume" | "stop")) => {
-            if let Err(err) = guards::refuse_change_in_agent_shell("flightplan", env) {
-                return Some(Err(err));
-            }
-            flightplan::run_flightplan_person(args, runner, env).map(|s| vec![s])
-        }
-        op @ ("new" | "start" | "assign" | "send" | "close" | "status" | "sessions"
-        | "flightplan") => {
-            // Accident guards, not barriers; run in this order before reading arguments or stdin,
-            // so a flight's `assign` keeps "flights do not change the tower".
+        op @ ("new" | "start" | "close" | "status") => {
+            // Accident guards, not barriers; run in this order before reading arguments or stdin.
             if let Err(err) = guards::refuse_from_flight(op, env) {
                 return Some(Err(err));
             }
             if let Err(err) = guards::refuse_change_in_agent_shell(op, env) {
-                return Some(Err(err));
-            }
-            if let Err(err) = guards::refuse_outside_session(op, env) {
                 return Some(Err(err));
             }
             match op {
@@ -189,43 +178,6 @@ fn dispatch(
                         })
                     })
                     .map(|s| vec![s]),
-                "assign" => messages::parse_assign_args(args)
-                    .and_then(|(flight, ticket, text)| {
-                        ops::run_flight_op(runner, env, |cfg, ctx| {
-                            messages::run_assign(
-                                cfg,
-                                ctx,
-                                &flight,
-                                ticket,
-                                text,
-                                &messages::Runtime {
-                                    runner,
-                                    env,
-                                    clock,
-                                    stop: delivery::stop_flag(),
-                                },
-                            )
-                        })
-                    })
-                    .map(|s| vec![s]),
-                "send" => messages::parse_send_args(args, None)
-                    .and_then(|(flight, text)| {
-                        ops::run_flight_op(runner, env, |cfg, ctx| {
-                            messages::run_send(
-                                cfg,
-                                ctx,
-                                &flight,
-                                text,
-                                &messages::Runtime {
-                                    runner,
-                                    env,
-                                    clock,
-                                    stop: delivery::stop_flag(),
-                                },
-                            )
-                        })
-                    })
-                    .map(|s| vec![s]),
                 "close" => args
                     .iter()
                     .find(|a| !a.starts_with("--"))
@@ -234,27 +186,6 @@ fn dispatch(
                     .and_then(|id| {
                         ops::run_flight_op(runner, env, |cfg, ctx| {
                             close_flight::close(cfg, ctx, id, env, runner, clock, io.user_home)
-                        })
-                    })
-                    .map(|s| vec![s]),
-                "flightplan" => flightplan::parse_plan(args)
-                    .and_then(|(flight, ask)| {
-                        ops::run_flight_op(runner, env, |cfg, ctx| {
-                            flightplan::run_flightplan(cfg, ctx, &flight, ask, env, clock)
-                        })
-                    })
-                    .map(|s| vec![s]),
-                "sessions" => sessions::parse_sessions(args)
-                    .and_then(|(flight, limit)| {
-                        ops::run_flight_op(runner, env, |cfg, ctx| {
-                            sessions::run_sessions(
-                                cfg,
-                                ctx,
-                                flight.as_deref(),
-                                limit,
-                                env,
-                                io.user_home,
-                            )
                         })
                     })
                     .map(|s| vec![s]),
@@ -286,24 +217,14 @@ mod tests {
         type DispatchCase<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a str);
         let cases: &[DispatchCase<'_>] = &[
             (
-                &["airport", "assign", "a", "1"],
+                &["airport", "start", "owl-1"],
                 &[("AIRPORT_FLIGHT", "owl-1")],
                 "flights do not change the tower",
             ),
             (
-                &["airport", "flightplan", "--", "stop", "s", "why"],
-                &[("AIRPORT_FLIGHT", "owl-1")],
-                "flights do not change the tower",
-            ),
-            (
-                &["airport", "flightplan", "resume", "s", "1"],
-                &[],
-                "no tower here: run this in a terminal of a Herdr workspace",
-            ),
-            (
-                &["airport", "flightplan", "show", "a"],
+                &["airport", "close", "owl-1"],
                 &[("AIRPORT_ROLE", "controller"), ("OMPCODE", "1")],
-                "flightplan is refused in an agent's shell: use the flightplan tool",
+                "close is refused in an agent's shell: use the flight tool",
             ),
             (
                 &["airport", "ticket", "5"],

@@ -11,7 +11,6 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ClientError, createClient } from "../../../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
-import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { startHerdrStandIn } from "../../../testing/herdr-standin.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
@@ -346,20 +345,8 @@ describe("omp-session against the server", () => {
 		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir });
 		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir }).stdout.toString().trim();
 
-		// Temp install dir with `airport` wrapper beside `omp-session/` so `runAirport` executes the Rust `airport` binary end to end.
-		const repoRoot = path.resolve(import.meta.dir, "../../..");
-		const rustBin = resolveRustCliBin();
-		const installDir = path.join(tempHome, "install");
-		fs.mkdirSync(installDir, { recursive: true });
-		fs.symlinkSync(path.join(repoRoot, "client"), path.join(installDir, "client"));
-		fs.symlinkSync(path.join(repoRoot, "core"), path.join(installDir, "core"));
-		fs.cpSync(path.join(repoRoot, "omp-session"), path.join(installDir, "omp-session"), { recursive: true });
-		fs.writeFileSync(
-			path.join(installDir, "airport"),
-			`#!/bin/sh\nexec "${rustBin}" "$@"\n`,
-			{ mode: 0o755 },
-		);
-		const { default: installedFlightplanEntry } = await import(path.join(installDir, "omp-session/flight/index.ts"));
+		// Dynamic import so module loading runs after the top-level mock.module stubs for @oh-my-pi/* view packages.
+		const { default: flightplanEntry } = await import("../../flight/index.ts");
 
 		const saved = new Map<string, string | undefined>();
 		const env: Record<string, string | undefined> = {
@@ -398,7 +385,7 @@ describe("omp-session against the server", () => {
 				getAllTools: () => [{ name: "task", description: "- `flight-validator` (read-only): checks steps" }],
 			} as unknown as ExtensionAPI;
 
-			installedFlightplanEntry(pi);
+			flightplanEntry(pi);
 			const mounted = Promise.withResolvers<void>();
 			const ctx = {
 				agent: { kind: "main", name: "main", id: "Main", depth: 0 },
@@ -540,36 +527,10 @@ describe("omp-session against the server", () => {
 			expect(continued.state).toBe("active");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
 
-			// A third failed check opens hold #2, which the person lifts via `/flightplan resume` through `runAirport` -> `airport flightplan resume`.
+			// A third failed check opens hold #2, which the person lifts via `/flightplan resume`.
 			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha], answers: [{ disposition: "fixed" }] })).content[0].text).toContain("build#4");
 			await dispatchCheck("build#4", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
-
-			const runRustResume = (args: string[], env: Record<string, string | undefined>): { code: number; stderr: string } => {
-				const clean: Record<string, string> = {};
-				for (const [k, v] of Object.entries(env)) {
-					if (v !== undefined) clean[k] = v;
-				}
-				const res = Bun.spawnSync([rustBin, ...args], { cwd: repoDir, env: clean, stdout: "pipe", stderr: "pipe" });
-				return { code: res.exitCode, stderr: res.stderr.toString("utf8").trim() };
-			};
-
-			// CLI `OMPCODE` guard refuses agent shells before hitting the server.
-			const blocked = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "carry on"], { ...process.env, OMPCODE: "1" });
-			expect(blocked.code).toBe(1);
-			expect(blocked.stderr).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
-
-			// `airport flightplan resume` refuses a plan belonging to another tower.
-			await flight.server!.admin.agents.createTower({
-				id: "other-space",
-				place_key: BRAVO.main,
-				place_path: BRAVO.main,
-				repo_label: BRAVO.label,
-			});
-			const wrongTower = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined, [ADMIN_TOKEN_FILE_ENV]: undefined });
-			expect(wrongTower.code).toBe(1);
-			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
-
 			// Person `/flightplan resume` slash command calls the server directly using the person token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);
