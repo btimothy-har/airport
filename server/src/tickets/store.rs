@@ -235,13 +235,13 @@ pub(crate) fn check_place_access(caller: &CallerScope, place_key: &str) -> Resul
     Ok(())
 }
 
-pub(crate) fn event_tower_for_place(
+pub(crate) fn event_tower_or_newest_for_place(
     conn: &Connection,
-    caller: &CallerScope,
+    event_tower_id: Option<&str>,
     place_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    if let Some(tid) = &caller.tower_id {
-        return Ok(Some(tid.clone()));
+    if let Some(tid) = event_tower_id {
+        return Ok(Some(tid.to_string()));
     }
     conn.query_row(
         "SELECT id FROM towers WHERE place_key = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
@@ -250,6 +250,14 @@ pub(crate) fn event_tower_for_place(
     )
     .optional()
     .map_err(internal)
+}
+
+pub(crate) fn event_tower_for_place(
+    conn: &Connection,
+    caller: &CallerScope,
+    place_key: &str,
+) -> Result<Option<String>, StoreError> {
+    event_tower_or_newest_for_place(conn, caller.tower_id.as_deref(), place_key)
 }
 
 pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTicket> {

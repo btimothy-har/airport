@@ -1,20 +1,20 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
-    holder_belongs_to_other_tower, insert_update_tx, require_ticket, row_to_stored_ticket,
-    row_to_update,
+    event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
+    require_ticket, row_to_stored_ticket, row_to_update,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
     validate_non_empty, validate_optional_single_line,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 fn is_withdrawn(conn: &Connection, ticket_id: i64, terminal_key: &str) -> Result<bool, StoreError> {
@@ -577,67 +577,94 @@ pub fn release_all_tickets(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        let held = tx
-            .prepare(&format!(
-                "SELECT {TICKET_COLS} FROM tickets
-                 WHERE holder = ?1 AND state IN ('claimed', 'blocked')
-                 ORDER BY id ASC"
-            ))
-            .map_err(internal)?
-            .query_map(params![holder], row_to_stored_ticket)
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-
-        let holder_terminal = holder.rsplit_once('@').map(|(_, tk)| tk);
-        let mut released = Vec::with_capacity(held.len());
-        let mut events = Vec::with_capacity(held.len());
-        for stored in held {
-            let tid = stored.ticket.id;
-            tx.execute(
-                "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                        assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END,
-                        claimed_at = NULL, updated_at = ?1,
-                        rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
-                 WHERE id = ?3",
-                params![now, stored.ticket.place_key, tid, holder_terminal],
-            )
-            .map_err(internal)?;
-            let update = insert_update_tx(
-                &tx,
-                NewUpdate {
-                    ticket_id: tid,
-                    state: TicketState::Ready,
-                    kind: TicketUpdateKind::ReleaseSessionEnd,
-                    author: &caller.actor,
-                    text: &reason,
-                    branch: stored.ticket.branch.as_deref(),
-                    pull: None,
-                    closed_as: None,
-                    at: now,
-                },
-            )?;
-            let updated = require_ticket(&tx, tid)?.ticket;
-            let ev_tower = event_tower_for_place(&tx, caller, &updated.place_key)?;
-            let event = insert_event_tx(
-                &tx,
-                cfg,
-                EventType::TicketUpdated,
-                ev_tower,
-                now,
-                ServerEventData::TicketUpdated(TicketUpdatedEventData {
-                    ticket_id: tid,
-                    state: TicketState::Ready,
-                    update_id: update.id,
-                }),
-            )?;
-            released.push(updated);
-            events.push(event);
-        }
+        let (released, events) = release_tickets_for_holder_tx(
+            &tx,
+            cfg,
+            &holder,
+            &caller.actor,
+            &reason,
+            caller.tower_id.as_deref(),
+            now,
+        )?;
         tx.commit().map_err(internal)?;
         for event in events {
             let _ = events_tx.send(event);
         }
         Ok(released)
     })
+}
+
+/// Releases all `claimed` and `blocked` tickets held by exact literal `holder` inside an existing
+/// SQLite transaction, recording a `release_session_end` update and clearing `assigned_to` only
+/// when it matches `holder`'s terminal suffix. `event_tower_id` sets the audience tower on emitted
+/// `TicketUpdated` events (`None` falls back to the newest tower of each ticket's place) and does
+/// not restrict which tickets are released; callers enforce authorization. Returns the updated
+/// tickets and persisted events for broadcast after commit.
+pub(crate) fn release_tickets_for_holder_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
+    holder: &str,
+    author: &str,
+    reason: &str,
+    event_tower_id: Option<&str>,
+    now: i64,
+) -> Result<(Vec<Ticket>, Vec<ServerEvent>), StoreError> {
+    let held = tx
+        .prepare(&format!(
+            "SELECT {TICKET_COLS} FROM tickets
+             WHERE holder = ?1 AND state IN ('claimed', 'blocked')
+             ORDER BY id ASC"
+        ))
+        .map_err(internal)?
+        .query_map(params![holder], row_to_stored_ticket)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+
+    let holder_terminal = holder.rsplit_once('@').map(|(_, tk)| tk);
+    let mut released = Vec::with_capacity(held.len());
+    let mut events = Vec::with_capacity(held.len());
+    for stored in held {
+        let tid = stored.ticket.id;
+        tx.execute(
+            "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
+                    assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END,
+                    claimed_at = NULL, updated_at = ?1,
+                    rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
+             WHERE id = ?3",
+            params![now, stored.ticket.place_key, tid, holder_terminal],
+        )
+        .map_err(internal)?;
+        let update = insert_update_tx(
+            tx,
+            NewUpdate {
+                ticket_id: tid,
+                state: TicketState::Ready,
+                kind: TicketUpdateKind::ReleaseSessionEnd,
+                author,
+                text: reason,
+                branch: stored.ticket.branch.as_deref(),
+                pull: None,
+                closed_as: None,
+                at: now,
+            },
+        )?;
+        let updated = require_ticket(tx, tid)?.ticket;
+        let ev_tower = event_tower_or_newest_for_place(tx, event_tower_id, &updated.place_key)?;
+        let event = insert_event_tx(
+            tx,
+            cfg,
+            EventType::TicketUpdated,
+            ev_tower,
+            now,
+            ServerEventData::TicketUpdated(TicketUpdatedEventData {
+                ticket_id: tid,
+                state: TicketState::Ready,
+                update_id: update.id,
+            }),
+        )?;
+        released.push(updated);
+        events.push(event);
+    }
+    Ok((released, events))
 }
