@@ -7,7 +7,7 @@ use crate::delivery::{
     throw_for_wait_outcome,
 };
 
-use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::http::{HttpClient, ServerConfig, Transport};
 use crate::messages::finish_wait;
 use crate::ops::{TowerContext, flight_of, resolve_tower_target};
 use crate::plan_format::plan_show_text;
@@ -15,6 +15,7 @@ use crate::text::check_text;
 use airport_machine::flight_state::{DELIVERY_MS, flight_session_key, is_delivered};
 use airport_machine::plan_format::{continued_text, declined_section, next_text};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_machine::text::{CONTROLLER_SENDER, scrub, trim_js};
 use airport_machine::{Clock, Env};
 use airport_protocol::{

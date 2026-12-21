@@ -2,13 +2,14 @@
 
 use crate::AirportError;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};
-use crate::http::{HttpClient, encode_segment};
+use crate::http::HttpClient;
 use airport_machine::Clock;
 use airport_machine::flight_state::{
     SessionState, flight_of_session, flight_session_prefix, normalize_worktree,
     session_state_of_parts, tower_session_prefix,
 };
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_protocol::{
     FlightRecord, SessionListResponse, SessionRecord, TicketListResponse, Tower, TowerListResponse,
 };

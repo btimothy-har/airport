@@ -5,7 +5,7 @@ import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";
 
-type MachineDomain = Pick<SessionStore, "sendMessage" | "listMachineSessions" | "assignFlight">;
+type MachineDomain = Pick<SessionStore, "sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan">;
 
 /** Machine route JSON refusals (400/403/404/409 and Herdr unavailability) carry program refusal words with no other session's free text. */
 function machineRefusalMessage(error: ClientError): string {
@@ -24,6 +24,7 @@ function machineRefusalMessage(error: ClientError): string {
 }
 
 const SEND_ABORTED = "the send was aborted: it may have arrived; check the flight's status before you send it again";
+const PLAN_ANSWER_ABORTED = "the plan answer was aborted: check flightplan show before answering again";
 
 function throwMachineError(error: unknown, signal?: AbortSignal, abortedMessage = "the call was aborted"): never {
 	if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
@@ -58,6 +59,14 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				return res.text;
 			} catch (error) {
 				throwMachineError(error, opts?.signal, SEND_ABORTED);
+			}
+		},
+		async answerPlan(space, flightId, req, opts) {
+			try {
+				const res = await client.machine.answerPlan(space, flightId, req, opts);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error, opts?.signal, PLAN_ANSWER_ABORTED);
 			}
 		},
 	};

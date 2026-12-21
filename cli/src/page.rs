@@ -1,7 +1,7 @@
 //! Server-mode ticket output for `airport ticket <n> --json [--space <id>]`.
 
 use crate::AirportError;
-use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::ops::resolve_tower_by_ref;
 use crate::ticket_format::{
     Badge, Chip, NOTE_BADGE, TimelineItem, ago, build_timeline, chips_of, clean, close_reason_str,
@@ -9,6 +9,7 @@ use crate::ticket_format::{
     state_badge, who,
 };
 use airport_machine::sessions_format::stamp;
+use airport_machine::text::encode_segment;
 use airport_machine::text::scrub;
 use airport_machine::{Clock, Env, SystemClock};
 use airport_protocol::{FlightListResponse, FlightRecord, TicketView};

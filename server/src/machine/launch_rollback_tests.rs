@@ -1,0 +1,146 @@
+use super::*;
+use std::fs;
+
+use airport_machine::launch::{flight_token_id_path, flight_token_path};
+use serde_json::json;
+
+use crate::machine::test_support::{LaunchHarness, spawn_herdr, wire_terminal};
+
+#[tokio::test]
+async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_session_ticket() {
+    let h = LaunchHarness::new("exit-log", true);
+    let flight = h.flight("falcon-10", None);
+    // Seed both a ticket held by the failing session and one held by an earlier session of the same flight.
+    h.seed_claimed_ticket(1, "tw_1/falcon-10@t_bad");
+    h.seed_claimed_ticket(2, "tw_1/falcon-10@t_prev");
+
+    let (client, log) = spawn_herdr(&h.dir, |m, _| match m {
+        "terminal.run" => json!({ "result": wire_terminal("t_bad") }),
+        "terminal.wait" => {
+            json!({ "result": { "terminal": "t_bad", "ended": true, "reason": "exit", "exit_code": 1, "turn": 1 } })
+        }
+        "terminal.read" => {
+            json!({ "result": { "text": "line1\nboom", "complete": true, "how": "tail" } })
+        }
+        "terminal.kill" => json!({ "result": wire_terminal("t_bad") }),
+        "terminal.rm" => json!({ "result": { "removed": "t_bad" } }),
+        _ => json!({ "result": {} }),
+    })
+    .await;
+
+    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(!err.still_running);
+    assert_eq!(
+        err.message,
+        "flight falcon-10 did not start (exit 1): line1\nboom"
+    );
+
+    let methods: Vec<String> = log.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
+    assert_eq!(
+        methods,
+        vec![
+            "terminal.run",
+            "terminal.wait",
+            "terminal.read",
+            "terminal.kill",
+            "terminal.wait",
+            "terminal.rm",
+        ],
+        "early-exit rollback must still call end_terminal (kill, wait, rm)"
+    );
+    assert!(
+        fs::symlink_metadata(flight_token_path(
+            &h.state.machine.airport_home,
+            "tw_1",
+            "falcon-10"
+        ))
+        .is_err()
+    );
+    assert!(!flight_token_id_path(&h.state.machine.airport_home, "tw_1", "falcon-10").exists());
+
+    // Failed session ticket released; earlier session of the same flight stays claimed.
+    assert_eq!(h.ticket_state_and_holder(1), ("ready".into(), None));
+    assert_eq!(
+        h.ticket_state_and_holder(2),
+        ("claimed".into(), Some("tw_1/falcon-10@t_prev".into()))
+    );
+}
+
+#[tokio::test]
+async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_release_ticket() {
+    for (idx, reason) in ["exit", "not_started"].into_iter().enumerate() {
+        let h = LaunchHarness::new(&format!("exited-kill-{idx}"), true);
+        let flight = h.flight("falcon-10", None);
+        h.seed_claimed_ticket(10, "tw_1/falcon-10@t_dead");
+        h.seed_claimed_ticket(11, "tw_1/falcon-10@t_earlier");
+
+        let reason_s = reason.to_string();
+        let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
+            "terminal.run" => json!({ "result": wire_terminal("t_dead") }),
+            "terminal.wait" => {
+                json!({ "result": { "terminal": "t_dead", "ended": false, "reason": reason_s, "exit_code": 1, "turn": 1 } })
+            }
+            "terminal.read" => json!({ "result": { "text": "dead", "complete": true, "how": "tail" } }),
+            "terminal.kill" => json!({ "error": { "code": -32000, "message": "already gone" } }),
+            _ => json!({ "result": {} }),
+        })
+        .await;
+
+        let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| Ok(()))
+            .await
+            .unwrap_err();
+        assert!(
+            !err.still_running,
+            "reason={reason} with failing kill must not set still_running"
+        );
+        assert_eq!(h.ticket_state_and_holder(10), ("ready".into(), None));
+        assert_eq!(
+            h.ticket_state_and_holder(11),
+            ("claimed".into(), Some("tw_1/falcon-10@t_earlier".into()))
+        );
+    }
+}
+
+#[tokio::test]
+async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_skips_herdr() {
+    let h = LaunchHarness::new("rec-fail", true);
+    let flight = h.flight("falcon-10", None);
+    let (client, _) = spawn_herdr(&h.dir, |m, _| match m {
+        "terminal.run" => json!({ "result": wire_terminal("t_live") }),
+        "terminal.wait" => {
+            json!({ "result": { "terminal": "t_live", "ended": false, "reason": "timeout", "turn": 1 } })
+        }
+        "terminal.kill" => json!({ "error": { "code": -32000, "message": "kill refused" } }),
+        _ => json!({ "result": {} }),
+    })
+    .await;
+
+    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| {
+        Err("flight falcon-10 exists already".into())
+    })
+    .await
+    .unwrap_err();
+    assert!(err.still_running);
+    assert!(err.message.contains("flight falcon-10 exists already"));
+    assert!(err.message.contains("terminal t_live may still run"));
+
+    // Missing template fails before any Herdr call.
+    let h_no_tpl = LaunchHarness::new("no-tpl", false);
+    let (client_no_tpl, log_no_tpl) =
+        spawn_herdr(&h_no_tpl.dir, |_, _| json!({ "result": {} })).await;
+    let err = launch_flight(
+        &h_no_tpl.state,
+        &client_no_tpl,
+        &h_no_tpl.tower,
+        &h_no_tpl.flight("falcon-10", None),
+        h_no_tpl.spec(),
+        |_| Ok(()),
+    )
+    .await
+    .unwrap_err();
+    assert!(!err.still_running);
+    assert!(err.message.contains("FLIGHT_TEMPLATE.md"));
+    assert!(log_no_tpl.lock().unwrap().is_empty());
+}

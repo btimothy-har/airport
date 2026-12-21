@@ -67,23 +67,6 @@ impl ServerConfig {
         })
     }
 }
-pub fn encode_segment(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
-            )
-        {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 #[derive(Debug, Clone)]
 pub enum BaseUrl {
     Static(String),
@@ -867,7 +850,10 @@ mod tests {
 
     #[test]
     fn encode_segment_and_post_json_match_contract() {
-        assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
+        assert_eq!(
+            airport_machine::text::encode_segment("sp1/owl-1@t9"),
+            "sp1%2Fowl-1%40t9"
+        );
         let r1 = RawResponse {
             status: 200,
             reason: "OK".into(),

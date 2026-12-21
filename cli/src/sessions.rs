@@ -3,7 +3,7 @@
 use crate::AirportError;
 use crate::auth::airport_home;
 use crate::flight_state::tower_label;
-use crate::http::{ServerConfig, encode_segment, get_json};
+use crate::http::{ServerConfig, get_json};
 use crate::ops::{TowerContext, workspace_of};
 use airport_machine::Env;
 use airport_machine::controller::is_local_space_id;
@@ -12,6 +12,7 @@ use airport_machine::flight_state::{flight_of_session, flight_session_key, tower
 use airport_machine::sessions_format::{
     DEFAULT_SESSIONS, MAX_SESSIONS, SESSIONS_MARK, entry_lines, file_title, title_of,
 };
+use airport_machine::text::encode_segment;
 use airport_machine::text::scrub;
 use airport_machine::transcripts::{
     controller_files, omp_sessions_folder, session_files, times_of,

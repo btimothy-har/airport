@@ -8,7 +8,6 @@ use crate::server_agent::resolve_path;
 use airport_machine::Env;
 use airport_machine::controller::is_local_space_id;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 /// Matches TS `Boolean(env.AIRPORT_FLIGHT)`: non-empty, untrimmed.
 pub(crate) fn is_flight_env(env: &dyn Env) -> bool {
@@ -174,7 +173,8 @@ impl ServerConfig {
                 "server returned a non-absolute token_file path",
             ));
         }
-        atomic_symlink(target_path, &link).map_err(|e| AirportError::new(e.to_string()))?;
+        airport_machine::host::atomic_symlink(target_path, &link)
+            .map_err(|e| AirportError::new(e.to_string()))?;
         Ok(self.client(link))
     }
 }
@@ -196,13 +196,6 @@ pub(crate) fn user_home_with_override(
     }
 }
 
-/// Returns `SHELL` from `env`, falling back to `/bin/zsh` only when unset or empty.
-pub(crate) fn user_shell(env: &dyn Env) -> String {
-    env.get("SHELL")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/zsh".to_string())
-}
-
 /// Resolves the airport state folder from untrimmed non-empty `AIRPORT_HOME`,
 /// `XDG_STATE_HOME` (`<xdg>/airport`), or `HOME` (else the passwd entry)
 /// (`<home>/.local/state/airport`).
@@ -216,26 +209,12 @@ pub fn airport_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
     Ok(user_home(env)?.join(".local/state/airport"))
 }
 
-pub(crate) fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
-    if let Some(parent) = link_path.parent() {
-        let mut b = fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(parent)?;
-    }
-    let tmp = link_path.with_extension(format!("token.tmp.{}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, &tmp)?;
-    fs::rename(&tmp, link_path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::http::{SERVER_URL_ENV, SERVER_URL_FILE_ENV};
     use airport_machine::env_of;
+    use std::{fs, io};
     fn pick(pairs: &[(&str, &str)], role: &str) -> PathBuf {
         let e = env_of(pairs);
         let c = ServerConfig::require_from_env(&e).unwrap();
