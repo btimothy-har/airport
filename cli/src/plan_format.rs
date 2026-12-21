@@ -1,6 +1,7 @@
 //! Flight plan text formatting, matching `core/store/plans.ts` and `core/format/text.ts`.
 
-use crate::text::{is_js_ws, scrub, trim_js};
+use crate::text::{is_js_ws, trim_js};
+use airport_machine::text::scrub;
 use airport_protocol::{
     Plan, PlanFindingDisposition, PlanHoldReason, PlanLogWhat, PlanState, PlanStep, PlanStepKind,
     PlanStepState, PlanVerdict,

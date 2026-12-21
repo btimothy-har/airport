@@ -345,7 +345,9 @@ describe("controller inbox read and mark", () => {
 
 	test("out_of_contact appears in inbox only after SSE connect sets connected_once and clears when a new run registers", async () => {
 		const home = mkHome("airport-ooc-");
-		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "80" });
+		// AIRPORT_PRESENCE_GRACE_MS also bounds the startup window for a newly registered run
+		// (connected_once = 0), so keep it well above a POST /sessions -> GET /inbox gap under load.
+		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "1000" });
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
@@ -366,7 +368,7 @@ describe("controller inbox read and mark", () => {
 			{ headers: { Authorization: `Bearer ${pilot}` }, signal: ac.signal },
 		);
 		expect(sseRes.status).toBe(200);
-		const liveDeadline = Date.now() + 2000;
+		const liveDeadline = Date.now() + 5000;
 		let becameLive = false;
 		while (Date.now() < liveDeadline) {
 			const sessions = await req<{ sessions: Array<{ key: string; presence: string }> }>(
@@ -382,7 +384,7 @@ describe("controller inbox read and mark", () => {
 		expect(becameLive).toBe(true);
 		ac.abort();
 
-		const deadline = Date.now() + 2000;
+		const deadline = Date.now() + 5000;
 		let gotOoc = false;
 		while (Date.now() < deadline) {
 			const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
