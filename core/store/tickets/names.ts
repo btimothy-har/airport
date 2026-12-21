@@ -15,8 +15,6 @@ export function controllerName(space: string): string {
 export function isControllerName(name: string): boolean {
 	return name.startsWith(CONTROLLER_PREFIX);
 }
-/** The start of the reason on a `released` entry for a flight whose tower's workspace is gone. The controller shows those entries in its updates. */
-export const WORKSPACE_GONE = "its tower's workspace is gone";
 /** The flight of a session name: the text between its first `/` and its last `@`; a name of another shape is returned whole. */
 export function flightOfSession(name: string): string {
 	return name.match(/\/(.*)@/)?.[1] ?? name;

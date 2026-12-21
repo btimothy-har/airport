@@ -1127,7 +1127,7 @@ describe("omp-session against the server", () => {
 		expect((await controller.run("flight", { op: "updates" })).text).toContain("No unread updates.");
 	});
 
-	test("flight updates distinguishes a pilot's let-go from an earlier tower's workspace-gone release and labels an unlisted post author as closed when status is requested", async () => {
+	test("flight updates distinguishes a pilot's let-go from a session ending and labels an unlisted post author as closed when status is requested", async () => {
 		const { controller, flight } = await bootPair();
 		expect(await controller.run("ticket", { op: "file", title: "Release test", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
@@ -1140,7 +1140,7 @@ describe("omp-session against the server", () => {
 		});
 		await controllerClient.tickets.releaseAll({
 			holder: `${SPACE}/a@t7`,
-			reason: "its tower's workspace is gone",
+			reason: "flight session ended",
 		});
 		expect(await flight.run("board", { op: "post", title: "Wrap up", text: "Final note" })).toEqual({
 			text: "created topic #1 (post #1)",
@@ -1148,7 +1148,7 @@ describe("omp-session against the server", () => {
 
 		const pull = await controller.run("flight", { op: "updates", status: true });
 		expect(pull.text).toContain("#1 went back to the queue: flight a (closed) let it go;");
-		expect(pull.text).toContain("#1 went back to the queue: a flight of an earlier tower of this folder was closed, its workspace being gone;");
+		expect(pull.text).toContain("#1 went back to the queue: its flight's session ended;");
 		expect(pull.text).toContain("- From flight a (closed),");
 		expect(pull.text).toContain("  | Final note");
 	});

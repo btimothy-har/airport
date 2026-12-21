@@ -12,8 +12,8 @@ pub use crate::tickets::metadata::{
 };
 use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
-    release_kind_for, state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state,
-    validate_body, validate_non_empty, validate_title,
+    state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
+    validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -86,8 +86,7 @@ pub const TICKET_UPDATE_KIND_DDL: &str = "
 ALTER TABLE ticket_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'
     CHECK (kind IN (
         'filed', 'note', 'promote', 'rerank', 'claim', 'takeover',
-        'block', 'done', 'release', 'release_session_end',
-        'release_workspace_gone', 'return', 'close'
+        'block', 'done', 'release', 'release_session_end', 'return', 'close'
     ));
 ";
 
@@ -99,8 +98,7 @@ ALTER TABLE ticket_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'
 /// - `ready -> ready`: historical reranks with non-empty text cannot be told from notes because
 ///   rank changes were not stored; backfill maps empty text to `rerank` and non-empty text to `note`.
 /// - `claimed|blocked -> ready`: pilot -> `release`; admin (`controller:*` or `human`, even if the
-///   tracked holder) -> `release_kind_for` (matching `release_all_tickets`, stripping legacy
-///   importer's `"released: "` caption prefix).
+///   tracked holder) -> `release_session_end`.
 ///   same holder on `blocked` -> `claim`; same holder or admin on `claimed` -> `note`.
 /// - `done -> done`: empty text -> `done` (legacy repeated-done log); non-empty -> `note`.
 pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
@@ -196,9 +194,7 @@ pub fn backfill_ticket_update_kinds(tx: &rusqlite::Transaction<'_>) -> Result<()
                         let kind = if !is_admin {
                             TicketUpdateKind::Release
                         } else {
-                            // Strip the `"released: "` prefix that `import/tickets.rs` prepends to legacy captions.
-                            let raw = row.text.strip_prefix("released: ").unwrap_or(&row.text);
-                            release_kind_for(&row.author, raw)
+                            TicketUpdateKind::ReleaseSessionEnd
                         };
                         holder = None;
                         kind

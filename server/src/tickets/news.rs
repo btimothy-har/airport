@@ -17,8 +17,7 @@ pub(crate) fn newest_update_id(conn: &Connection) -> Result<i64, StoreError> {
 /// Away-repo flights are unsupported, so news is scoped strictly to `tower_place`.
 /// Filters directly on `ticket_updates.kind`: pilot `filed` updates in `tower_place` surface for every
 /// tower sharing that place; `block`, `done`, and `release` surface for `tower_id`'s own pilots;
-/// `release_workspace_gone` surfaces for `controller:<tower_id>`; and `release_session_end` surfaces
-/// when the latest prior `claim`/`takeover` author belongs to `tower_id`.
+/// `release_session_end` surfaces when the latest prior `claim`/`takeover` author belongs to `tower_id`.
 pub(crate) fn controller_news(
     conn: &Connection,
     tower_id: &str,
@@ -32,7 +31,6 @@ pub(crate) fn controller_news(
     {
         return Ok(Vec::new());
     }
-    let controller_actor = format!("controller:{tower_id}");
     let tower_prefix = format!("{tower_id}/");
 
     conn.prepare(
@@ -50,14 +48,10 @@ pub(crate) fn controller_news(
                    AND (
                        u.kind = 'filed'
                        OR (
-                           instr(u.author, ?4) = 1
+                           instr(u.author, ?3) = 1
                            AND u.kind IN ('block', 'done', 'release')
                        )
                    )
-               )
-               OR (
-                   u.kind = 'release_workspace_gone'
-                   AND u.author = ?3
                )
                OR (
                    u.kind = 'release_session_end'
@@ -72,7 +66,7 @@ pub(crate) fn controller_news(
                            ),
                            ''
                        ),
-                       ?4
+                       ?3
                    ) = 1
                )
            )
@@ -80,7 +74,7 @@ pub(crate) fn controller_news(
     )
     .map_err(internal)?
     .query_map(
-        params![after, tower_place, controller_actor, tower_prefix],
+        params![after, tower_place, tower_prefix],
         row_to_update,
     )
     .map_err(internal)?

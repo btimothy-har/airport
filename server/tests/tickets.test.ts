@@ -678,7 +678,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(claimRes.body.ticket.holder).toBe("t1/f2@term2");
 	});
 
-	test("updates and list_tickets record explicit kind for all 13 kinds without previous_state", async () => {
+	test("updates and list_tickets record explicit kind for all 12 kinds without previous_state", async () => {
 		const w = await setupWorld();
 		const getListed = async (id: number) => {
 			const res = await api<{
@@ -695,7 +695,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			return row!;
 		};
 
-		const t = await mkTicket(w.url, w.ctrl1, { title: "All 13 kinds" });
+		const t = await mkTicket(w.url, w.ctrl1, { title: "All 12 kinds" });
 		expect((await getListed(t.id)).latest_update?.kind).toBe("filed");
 
 		const post = async (tok: string, body: Record<string, unknown>, expectedKind: TicketUpdateKind) => {
@@ -704,10 +704,10 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(res.body.update.kind).toBe(expectedKind);
 			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);
 		};
-		const releaseAll = async (tok: string, reason: string, expectedKind: TicketUpdateKind) => {
+		const releaseAll = async (tok: string, reason: string) => {
 			await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { holder: "t1/f1@term1", reason })).status).toBe(200);
-			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);
+			expect((await getListed(t.id)).latest_update?.kind).toBe("release_session_end");
 		};
 
 		await post(w.ctrl1, { state: "new", text: "clarify" }, "note");
@@ -726,9 +726,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await post(w.ctrl1, { state: "ready", text: "reopen" }, "return");
 		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 		await post(w.pilot1a, { state: "ready", text: "letting go" }, "release");
-		await releaseAll(w.ctrl1, "session ended", "release_session_end");
-		await releaseAll(w.ctrl1, "its tower's workspace is gone: flight f1 was closed", "release_workspace_gone");
-		await releaseAll(w.humanToken, "its tower's workspace is gone: manual", "release_session_end");
+		await releaseAll(w.ctrl1, "session ended");
+		await releaseAll(w.humanToken, "closed flight manually");
 		await post(w.ctrl1, { state: "closed", closed_as: "completed", text: "" }, "close");
 	});
 
