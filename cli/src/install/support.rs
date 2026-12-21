@@ -6,11 +6,11 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use crate::AirportError;
 use crate::http::SERVER_URL_FILE_ENV;
 use crate::server_agent::{
     default_server_home as agent_default_server_home, resolve_path, server_home_from_env,
 };
-use crate::{AirportError, auth};
 use airport_machine::Env;
 use airport_machine::copies::io_error_code;
 
@@ -147,7 +147,7 @@ fn resolve_user_home(env: &dyn Env, user_home: Option<&Path>) -> Result<PathBuf,
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| user_home.map(Path::to_path_buf))
-        .or_else(auth::user_home_dir)
+        .or_else(airport_machine::user_home_dir)
         .ok_or_else(|| AirportError::new("cannot locate user home directory"))
 }
 

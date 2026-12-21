@@ -54,6 +54,12 @@ impl From<airport_machine::copies::CopyError> for AirportError {
     }
 }
 
+impl From<airport_machine::transcripts::TranscriptError> for AirportError {
+    fn from(error: airport_machine::transcripts::TranscriptError) -> Self {
+        Self::new(error.message)
+    }
+}
+
 #[cfg(unix)]
 fn stdout_columns() -> Option<usize> {
     unsafe {
@@ -107,7 +113,7 @@ pub fn run_process() -> ExitCode {
         .get("HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(auth::user_home_dir);
+        .or_else(airport_machine::user_home_dir);
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
