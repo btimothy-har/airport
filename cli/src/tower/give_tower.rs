@@ -5,7 +5,7 @@ use crate::auth::{airport_home, user_home_with_override};
 use crate::herdr::{TerminalInfo, app_json};
 use crate::http::{HttpClient, ServerConfig, Transport};
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, server_plain_place_text};
-use crate::tower::controller_command::{CONTROLLER_TEMPLATE, controller_folder};
+use crate::tower::controller_command::controller_folder;
 use crate::tower::folder_claim::{FolderClaimError, ensure_folder_available, read_live_terminals};
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
 use crate::tower::tower_store::TowerClient;
@@ -13,8 +13,9 @@ use crate::tower::tower_tab::{
     EnsureOutcome, FolderClaimContext, TowerTabContext, ensure_controller, ensure_tower_panes,
     fresh_space, known_map, tower_tab,
 };
-use crate::tower::types::SpacesResponse;
+use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::copies::real;
+use airport_machine::herdr_app::SpacesResponse;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{API_VERSION, HealthResponse};
