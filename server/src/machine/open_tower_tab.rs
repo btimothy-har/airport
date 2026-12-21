@@ -268,6 +268,7 @@ async fn open_controller(
     };
     if let Err(err) = stamp_controller_labels(client, &made.terminal, &base.id).await {
         let tab_id = made.tab.clone();
+        // Ignore a failed close: rolling back the claim and token below leaves any stray tab unable to act.
         let _ = run_blocking_app(state, move |env| close_tab(&SystemRunner, env, &tab_id)).await;
         rollback_claim(state, p, &base.id, claimed, true);
         return Err(err);

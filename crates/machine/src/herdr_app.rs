@@ -205,13 +205,13 @@ pub fn move_tab(
     Ok(())
 }
 
-/// Closes `tab_id` via `herdr-app do tab.close`.
+/// Closes `tab_id` via `herdr-app do tab.close` with `confirmed: true`.
 pub fn close_tab(
     runner: &dyn CommandRunner,
     env: &[(&str, String)],
     tab_id: &str,
 ) -> Result<(), HerdrAppError> {
-    let payload = json!({ "id": tab_id }).to_string();
+    let payload = json!({ "id": tab_id, "confirmed": true }).to_string();
     let _: Value = app_json(runner, env, &["do", "tab.close", &payload])?;
     Ok(())
 }

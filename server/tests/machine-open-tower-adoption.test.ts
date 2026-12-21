@@ -157,7 +157,9 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		const failedOpen = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(failedOpen.status).toBe(502);
 		expect((await readJson<{ message: string }>(failedOpen)).message).toContain("could not label controller terminal t10");
-		expect(shim.readLog().some(l => l.startsWith("do tab.close"))).toBe(true);
+		const closeLine = shim.readLog().find(l => l.startsWith("do tab.close"));
+		expect(closeLine).toBeDefined();
+		expect(JSON.parse(closeLine!.slice("do tab.close ".length))).toEqual({ id: "tb-tower", confirmed: true });
 		const twAfterLabelFail = await readJson<{ controller?: unknown | null }>(await fetch(`${srv.url}/api/v1/towers/${dangTower.id}`, { headers: auth }));
 		expect(twAfterLabelFail.controller ?? null).toBeNull();
 		const tokensAfterFail = (await readJson<{ tokens: Array<{ tower_id?: string | null }> }>(await fetch(`${srv.url}/api/v1/tokens`, { headers: auth }))).tokens;
