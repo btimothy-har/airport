@@ -51,11 +51,10 @@ pub fn sessions_on_old_files<T: Transport + Clone, C: Clock + Clone>(
                 .get(&flight.terminal)
                 .is_some_and(|s| s.state == "live" && s.status.is_some())
                 && let Ok(info) = hc_json::<Value>(runner, &["get", &flight.terminal, "--json"])
-                && info
-                    .get("labels")
-                    .and_then(|l| l.get("flight"))
-                    .and_then(Value::as_str)
-                    == Some(flight.id.as_str())
+                && let Some(labels) = info.get("labels")
+                && labels["airport.tower"].as_str() == Some(tower.id.as_str())
+                && labels["airport.role"].as_str() == Some("flight")
+                && labels["airport.flight"].as_str() == Some(flight.id.as_str())
             {
                 named.push(format!(
                     "{label}'s flight {} (terminal {})",

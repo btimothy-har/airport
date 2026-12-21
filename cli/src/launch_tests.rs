@@ -248,6 +248,19 @@ fn launch_flight_happy_path_shell_execution_cwd_and_missing_template() {
             .clone();
         assert!(run_call.windows(2).any(|w| w == ["--parent", "t-ctrl"]));
         let dash = run_call.iter().position(|a| a == "--").unwrap();
+        let labels: Vec<_> = run_call[..dash]
+            .windows(2)
+            .filter(|w| w[0] == "--label")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "airport.tower=sp1",
+                "airport.role=flight",
+                "airport.flight=kestrel-10"
+            ]
+        );
         let sh_args = &run_call[dash + 3..]; // <line>, "flight", $1..$13
         let line = &sh_args[0];
         assert!(

@@ -37,6 +37,7 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 ok(r#"{"tab":"tb-ctrl","terminal":"t-ctrl"}"#)
             }
+            ("hc", Some("label"), _) => ok("{}"),
             ("herdr-app", Some("do"), Some("tab.move")) => fail("move boom"),
             other => panic!("unexpected {other:?}"),
         }
@@ -122,6 +123,7 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 ok(r#"{"tab":"tb-ctrl","terminal":"t-ctrl"}"#)
             }
+            ("hc", Some("label"), _) => ok("{}"),
             ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
             ("herdr-app", Some("ls"), _) => ok(&sp1_for_open),
             ("herdr-app", Some("do"), Some("pane.split")) => fail("split boom"),
@@ -257,6 +259,7 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 ok(r#"{"tab":"tb-new","terminal":"t-new"}"#)
             }
+            ("hc", Some("label"), _) => ok("{}"),
             ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
             ("herdr-app", Some("ls"), _) => ok(&sp_after),
             other => panic!("unexpected {other:?}"),
@@ -347,7 +350,7 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
                     ("hc", Some("get")) => {
                         ok(r#"{"status":null,"pid":42,"foreground":{"name":"zsh","pid":42}}"#)
                     }
-                    ("hc", Some("send")) => ok("{}"),
+                    ("hc", Some("send" | "label")) => ok("{}"),
                     other => panic!("unexpected {other:?}"),
                 },
             );
@@ -398,6 +401,7 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
                 ("herdr-app", Some("do"), Some("tab.new")) => {
                     ok(r#"{"tab":"tb-open","terminal":"t-open"}"#)
                 }
+                ("hc", Some("label"), _) => ok("{}"),
                 ("herdr-app", Some("do"), Some("tab.move")) => ok("{}"),
                 ("herdr-app", Some("ls"), _) => ok(&sp_after),
                 other => panic!("unexpected {other:?}"),
@@ -511,7 +515,7 @@ fn relaunch_triggers_for_all_supported_shells() {
                 ("hc", Some("get")) => ok(&format!(
                     r#"{{"status":null,"pid":77,"foreground":{{"name":"{shell_s}","pid":77}}}}"#
                 )),
-                ("hc", Some("send")) => ok("{}"),
+                ("hc", Some("send" | "label")) => ok("{}"),
                 other => panic!("unexpected {other:?}"),
             }
         });
