@@ -209,6 +209,7 @@ async function rig() {
 	};
 
 	return {
+		towerId,
 		worktree,
 		currentPlan,
 		connectLive,
@@ -256,7 +257,7 @@ describe("a flight plan, end to end", () => {
 	}, 300_000);
 
 	test("a design that fails two checks holds the plan and the tower shows it held; the controller's continue lets the pilot end the step again and the next check passes", async () => {
-		const { currentPlan, connectLive, fly, ctrl, airport } = await rig();
+		const { towerId, currentPlan, connectLive, fly, ctrl, airport } = await rig();
 		const held: Gate = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
 		const flight = fly(
 			[
@@ -289,15 +290,15 @@ describe("a flight plan, end to end", () => {
 		} finally {
 			liveStream.close();
 		}
-		const listed = (await ctrl.agents.listFlights("sp1")).find(fl => fl.id === "a");
+		const listed = (await ctrl.agents.listFlights(towerId)).find(fl => fl.id === "a");
 		expect(listed).toBeDefined();
-		const sessKey = `sp1/${listed!.id}@${listed!.terminal}`;
-		const row = (await ctrl.agents.listSessions("sp1", sessKey)).find(s => s.key === sessKey);
+		const sessKey = `${towerId}/${listed!.id}@${listed!.terminal}`;
+		const row = (await ctrl.agents.listSessions(towerId, sessKey)).find(s => s.key === sessKey);
 		expect(row?.omp_session_id).toBeTruthy();
 		const heldPlan = await ctrl.plans.getBySession(row!.omp_session_id!);
 		expect(planShowText(toPlan(heldPlan!), Date.now())).toContain("hold 1: step design failed 2 checks; continued 0 times");
 		// Print-mode (`omp -p`) has no live mailbox stream, so the answer applies and says the flight did not take the message.
-		const answered = await ctrl.machine.answerPlan("sp1", "a", { action: "continue", holds: 1, words: "carry on" });
+		const answered = await ctrl.machine.answerPlan(towerId, "a", { action: "continue", holds: 1, words: "carry on" });
 		expect(answered.text).toStartWith("answered, but flight a did not take the message: tell it with flight send");
 		expect(answered.plan.state).toBe("active");
 		expect(await currentPlan()).toMatchObject({ state: "active" });
