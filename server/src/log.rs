@@ -57,6 +57,9 @@ pub(crate) fn classify_server_error(status: axum::http::StatusCode, msg: &str) -
     if status == axum::http::StatusCode::NOT_IMPLEMENTED {
         return "not_implemented";
     }
+    if status == axum::http::StatusCode::SERVICE_UNAVAILABLE {
+        return "herdr_unavailable";
+    }
     let lower = msg.to_ascii_lowercase();
     const RULES: &[(&str, &[&str])] = &[
         ("lock_poisoned", &["poison"]),
@@ -562,6 +565,11 @@ mod tests {
         use axum::http::StatusCode as S;
         for (status, msg, want) in [
             (S::NOT_IMPLEMENTED, "not implemented", "not_implemented"),
+            (
+                S::SERVICE_UNAVAILABLE,
+                "cannot reach Herdr core: try again shortly",
+                "herdr_unavailable",
+            ),
             (
                 S::INTERNAL_SERVER_ERROR,
                 "invalid type: string \"SECRET_USER_NOTE\", expected u64",
