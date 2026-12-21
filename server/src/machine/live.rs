@@ -78,7 +78,7 @@ pub(crate) fn flight_of<'a>(
     })
 }
 
-fn tower_label(tower: &Tower) -> Option<&str> {
+pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
     tower
         .label
         .as_deref()
