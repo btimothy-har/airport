@@ -2,7 +2,7 @@
 
 ## Reading tickets
 
-- `status` reads tower state only from the server (a plain terminal asks `hc get` for its workspace id; a session takes it from its environment), changes no ticket, reads no terminal list, settles nothing, resolves the session-file line from the flight's current `omp` id only (no fallback to an earlier session), and is not refused in sessions (`airport-server` reconciles ended terminals and releases their claims automatically from Herdr core's live feed). Sessions read tickets only through the `ticket` tool's marked `list` and `read`, and `scrub` replaces every C0 character, DEL, C1 and the bidirectional controls U+061C, U+200E, U+200F, U+202A-U+202E and U+2066-U+2069 with U+FFFD (a tab becomes a space).
+- `flight status` reads tower state only from the server, changes no ticket, reads no terminal list, settles nothing, resolves the session-file line from the flight's current `omp` id only (no fallback to an earlier session), and is not refused in sessions (`airport-server` reconciles ended terminals and releases their claims automatically from Herdr core's live feed). Sessions read tickets only through the `ticket` tool's marked `list` and `read`, and `scrub` replaces every C0 character, DEL, C1 and the bidirectional controls U+061C, U+200E, U+200F, U+202A-U+202E and U+2066-U+2069 with U+FFFD (a tab becomes a space).
 
 ## The ticket store
 

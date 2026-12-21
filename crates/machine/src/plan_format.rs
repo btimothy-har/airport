@@ -9,20 +9,20 @@ use serde::Serialize;
 
 const STOP_ALL_WORK: &str = "; stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume";
 
-pub fn wire_str<T: Serialize>(value: T) -> String {
+fn wire_str<T: Serialize>(value: T) -> String {
     serde_json::to_value(value)
         .ok()
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default()
 }
 
-pub fn current_step(plan: &Plan) -> Option<&PlanStep> {
+fn current_step(plan: &Plan) -> Option<&PlanStep> {
     plan.steps
         .iter()
         .find(|s| !matches!(s.state, PlanStepState::Completed | PlanStepState::Dropped))
 }
 
-pub fn step_name(kind: PlanStepKind, id: &str) -> String {
+fn step_name(kind: PlanStepKind, id: &str) -> String {
     let k = wire_str(kind);
     if id == k {
         id.to_string()
@@ -31,7 +31,7 @@ pub fn step_name(kind: PlanStepKind, id: &str) -> String {
     }
 }
 
-pub fn collapse_js_ws(text: &str) -> String {
+fn collapse_js_ws(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_ws = false;
     for c in text.chars() {
@@ -48,7 +48,7 @@ pub fn collapse_js_ws(text: &str) -> String {
     out
 }
 
-pub fn quote(text: &str) -> String {
+fn quote(text: &str) -> String {
     let clean: String = collapse_js_ws(text)
         .chars()
         .filter(|c| !c.is_control())

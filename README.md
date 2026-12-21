@@ -35,7 +35,7 @@ On macOS, run `airport server-agent on` to start the server and enable it at log
 4. The flight reports back through its ticket, usually with a draft pull request. The controller tells you what needs your decision; it merges nothing without your yes.
 5. Ask the controller to list or read tickets (and type `/scratchpad` in the controller's session to view its scratchpad).
 
-When a flight is finished, `airport close <flight>` ends it. It saves what was not committed as a patch and deletes no branch.
+When a flight is finished, ask the controller to close it (`flight close`). It saves what was not committed as a patch and deletes no branch.
 
 ## Commands
 
@@ -44,16 +44,13 @@ You run these in a terminal of your own (the controller runs the rest through it
 | Command | What it does |
 |---|---|
 | `airport open tower` | Gives the workspace you are in a tower, or puts a closed tab or pane back. |
-| `airport status` | Lists the tower's flights, what each holds, and the tower's queue (read-only from the server). |
-| `airport start <flight>` | Starts a flight whose session ended, in the same working copy. |
-| `airport close <flight>` | Ends a flight and removes its working copy, keeping its branch. |
 | `airport version` | Prints the installed build. |
 
 All of them, with their output and refusals, are in [Commands](docs/commands.md).
 
 ## Reinstall, uninstall, problems
 
-- Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and start the flight again with `airport start <flight>`. A session that is not restarted keeps running the files it started with.
+- Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and have the controller start it again (`flight start`). A session that is not restarted keeps running the files it started with.
 - Uninstalling means removing the files the install wrote; the list is in [Install and uninstall](docs/install.md#uninstall).
 - Questions and problems: open an issue at <https://github.com/btimothy-har/airport/issues>.
 

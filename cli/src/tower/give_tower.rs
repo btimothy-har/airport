@@ -10,7 +10,7 @@ use std::time::Duration;
 
 const OPEN_TOWER_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Requires an installed airport folder before touching the server or Herdr, matching `launch.rs`.
+/// Requires an installed airport folder before touching the server or Herdr.
 pub fn require_install_dir(install_dir: Option<&Path>) -> Result<&Path, AirportError> {
     install_dir.ok_or_else(|| {
         AirportError::new(format!(

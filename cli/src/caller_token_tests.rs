@@ -2,28 +2,20 @@ use crate::cli::{CliIo, CliOutput, run_cli_with_io};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig, TOKEN_FILE_ENV,
 };
-use crate::launch::{mint_flight_token, revoke_flight_token};
-use crate::new_flight::{NewFlightInput, create};
-use crate::ops;
 use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::text::encode_segment;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const CTRL: Option<&str> = Some("Bearer ctrl-secret");
 const PILOT: Option<&str> = Some("Bearer pilot-secret");
 const HUMAN: Option<&str> = Some("Bearer human-secret");
-const F0: &str = r#"{"flights":[]}"#;
-const T0: &str = r#"{"tickets":[]}"#;
-const S0: &str = r#"{"sessions":[]}"#;
-const TW0: &str = r#"{"towers":[]}"#;
 const PN: &str = r#"{"matched":null,"place":null}"#;
 const P0: &str = r#"{"places":[]}"#;
-const OPEN: &str = "state=new&state=ready&state=claimed&state=blocked&state=done";
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn auth_for(mode: &str) -> Option<&'static str> {
@@ -52,13 +44,6 @@ fn resps(items: &[&str]) -> Vec<(u16, String)> {
         .collect()
 }
 
-fn sess(key: &str, term: &str, wt: Option<&Path>, omp: &str) -> String {
-    let w = serde_json::to_string(&wt.map(|p| p.display().to_string())).unwrap();
-    format!(
-        r#"{{"sessions":[{{"key":"{key}","terminal":"{term}","worktree":{w},"omp_session_id":"{omp}"}}]}}"#
-    )
-}
-
 fn assert_reqs(rec: RecordingHttp, spec: &str, default_auth: Option<&str>) {
     let got: Vec<_> = rec
         .finish_with_auth()
@@ -84,7 +69,7 @@ fn assert_reqs(rec: RecordingHttp, spec: &str, default_auth: Option<&str>) {
     assert_eq!(got, want);
 }
 
-struct Runner(String, bool, String);
+struct Runner(String);
 
 impl CommandRunner for Runner {
     fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
@@ -92,17 +77,7 @@ impl CommandRunner for Runner {
             return run_git_isolated(args, opts);
         }
         let s = match (prog, args) {
-            ("hc", ["get", _, "--json"]) if self.1 => {
-                r#"{"state":"live","status":"idle","labels":{"herdr.space":"sp1","herdr.tab":"tab-1"}}"#
-            }
-            ("hc", ["get", _, "--json"]) => {
-                r#"{"state":"live","status":"idle","labels":{"herdr.space":"sp1"}}"#
-            }
-            ("hc", ["ls", "--all", "--json"]) => &self.0,
-            ("hc", ["run", ..]) => r#"{"address":"t-new"}"#,
-            ("hc", ["wait", ..]) => r#"{"reason":"status"}"#,
-            ("hc", ["kill" | "rm", ..]) | ("herdr-app", ["do", "terminal.park", _]) => "{}",
-            ("herdr-app", ["ls"]) => &self.2,
+            ("herdr-app", ["ls"]) => &self.0,
             other => panic!("unexpected command {other:?}"),
         };
         CommandOutput {
@@ -116,7 +91,7 @@ impl CommandRunner for Runner {
 struct Fx(PathBuf, Runner);
 
 impl Fx {
-    fn new(tag: &str, terms: &str, tab: bool) -> Self {
+    fn new(tag: &str) -> Self {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = format!("airport-caller-tok-{tag}-{}-{n}", std::process::id());
         let base = std::env::temp_dir().join(dir);
@@ -127,16 +102,13 @@ impl Fx {
         }
         let base = fs::canonicalize(&base).unwrap();
         init_git_repo(&base.join("repo"), true);
-        let tmpl = "install/prompts/templates/FLIGHT_TEMPLATE.md";
         let ctrl_tmpl = "install/prompts/templates/CONTROLLER_TEMPLATE.md";
         for (rel, body) in [
-            (tmpl, "flight {{flight}} {{tower}} {{where}}\n"),
             (ctrl_tmpl, "controller {{tower}}\n"),
             ("install/omp-session/controller.ts", "// controller\n"),
             ("ctrl.token", "ctrl-secret\n"),
             ("pilot.token", "pilot-secret\n"),
             ("admin.token", "human-secret\n"),
-            ("minted.token", "minted-secret\n"),
             ("xdg/airport/human-token", "human-secret\n"),
             ("srv-home/human-token", "decoy-server-secret\n"),
         ] {
@@ -146,10 +118,7 @@ impl Fx {
             r#"{{"spaces":[{{"id":"sp1","folder":{:?},"machine":null,"active":true,"tabs":[]}}]}}"#,
             base.join("repo").display().to_string()
         );
-        Self(
-            base,
-            Runner(format!(r#"{{"terminals":[{terms}]}}"#), tab, ls_json),
-        )
+        Self(base, Runner(ls_json))
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -165,34 +134,11 @@ impl Fx {
         encode_segment(&self.key())
     }
 
-    fn mint(&self, id: &str, term: &str) -> String {
-        format!(
-            r#"201:{{"token_id":"{id}","token_file":{:?},"role":"pilot","terminal_key":"{term}"}}"#,
-            self.s("minted.token")
-        )
-    }
-
     fn tower(&self) -> String {
         let (r, k) = (format!("{:?}", self.s("repo")), format!("{:?}", self.key()));
         format!(
             r#"{{"id":"sp1","place_key":{k},"place_path":{r},"repo_label":"repo","controller_terminal_key":"t-ctrl","workspace_id":"sp1","ended_at":null,"reports_enabled":false,"created_at":1,"label":"repo","folder":{r},"space_folder":{r},"repo":{{"key":{k},"label":"repo","main":{r}}},"controller":null}}"#
         )
-    }
-
-    fn flight(&self, id: &str, term: &str, wt: &Path) -> String {
-        let (r, k) = (format!("{:?}", self.s("repo")), format!("{:?}", self.key()));
-        let w = format!("{:?}", wt.display().to_string());
-        format!(
-            r#"{{"id":"{id}","title":"task","charter":"charter","repo":{{"key":{k},"label":"repo","main":{r}}},"effort":null,"terminal":"{term}","launched":1000,"copy":{{"kind":"full","path":{w},"branch":"wt/{id}","base":"main","subfolder":null,"custom":null}}}}"#
-        )
-    }
-
-    fn flights(&self, items: &[(&str, &str, &Path)]) -> String {
-        let inner: Vec<_> = items
-            .iter()
-            .map(|&(i, t, w)| self.flight(i, t, w))
-            .collect();
-        format!(r#"{{"flights":[{}]}}"#, inner.join(","))
     }
 
     fn env(&self, url: &str, mode: &str) -> HashMap<String, String> {
@@ -243,15 +189,6 @@ impl Fx {
         let res = self.cli(mode, cmd, items, spec);
         assert_eq!(res.code, 0, "{cmd} failed: {:?}", res.stderr);
     }
-
-    fn call<T, F>(&self, mode: &str, items: &[&str], spec: &str, cb: F)
-    where
-        F: FnOnce(&HashMap<String, String>) -> Result<T, crate::AirportError>,
-    {
-        let rec = RecordingHttp::with_responses(resps(items));
-        cb(&self.env(&rec.url, mode)).unwrap();
-        assert_reqs(rec, spec, auth_for(mode));
-    }
 }
 
 impl Drop for Fx {
@@ -261,115 +198,23 @@ impl Drop for Fx {
 }
 
 #[test]
-fn controller_lifecycle_commands_carry_controller_token() {
-    let f = Fx::new("ctrl-life", "", false);
-    let (tj, repo) = (f.tower(), f.p("repo"));
-    let res_q = format!("/api/v1/places/resolve?folder={}", f.enc());
-
-    // new (auto callsign)
-    let (m1, fn1) = (f.mint("tok-1", "t-new"), f.flight("auto-1", "t-new", &repo));
-    let rec = RecordingHttp::with_responses(resps(&[&tj, F0, T0, TW0, PN, "{}", &m1, &fn1]));
-    let (env, inst, uhome) = (f.env(&rec.url, "ctrl"), f.p("install"), f.p("uhome"));
-    let input = NewFlightInput {
-        id: None,
-        title: "T".into(),
-        charter: "C".into(),
-        repo: None,
-        effort: None,
-    };
-    let clk = FakeClock::new(10_000);
-    let out = ops::run_flight_op(&f.1, &env, |cfg, ctx| {
-        create(cfg, ctx, input, &env, &f.1, &clk, Some(&inst), Some(&uhome))
-    })
-    .unwrap();
-    let id = out.split_whitespace().nth(1).unwrap();
-    let s_new = format!(
-        "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/tickets?{OPEN}; GET /api/v1/towers; GET {res_q}; DELETE /api/v1/towers/sp1/sessions?prefix=sp1%2F{id}%40; POST /api/v1/tokens; PUT /api/v1/towers/sp1/flights/{id}?expected_terminal=none"
-    );
-    assert_reqs(rec, &s_new, CTRL);
-
-    // start (revokes old token and mints new token)
-    let wt = f.p("wt-start");
-    fs::create_dir_all(&wt).unwrap();
-    fs::write(wt.join(".git"), "gitdir: ../repo/.git\n").unwrap();
-    fs::write(f.p("ahome/spaces/sp1/flight-owl-1.token-id"), "tok-old\n").unwrap();
-    let f_old = f.flights(&[("owl-1", "t-old", &wt)]);
-    let s_old = sess("sp1/owl-1@t-old", "t-old", Some(&wt), "omp-old");
-    let (m2, f_re) = (f.mint("tok-2", "t-new"), f.flight("owl-1", "t-new", &wt));
-    let r_st = [&tj, &f_old, &s_old, TW0, T0, T0, "", &m2, S0, &f_re];
-    let s_st = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-old; GET /api/v1/towers; POST /api/v1/tickets/release-all; GET /api/v1/tickets?assigned_to=t-old&open=true; DELETE /api/v1/tokens/tok-old; POST /api/v1/tokens; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-new; PUT /api/v1/towers/sp1/flights/owl-1?expected_terminal=t-old";
-    f.ok("ctrl", "start owl-1", &r_st, s_st);
-
-    // close
-    fs::write(f.p("ahome/spaces/sp1/flight-owl-1.token-id"), "tok-2\n").unwrap();
-    let f1 = f.flights(&[("owl-1", "t-1", &repo)]);
-    let r_cl = [&tj, &f1, "", S0, S0, T0, "", T0];
-    let s_cl = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; DELETE /api/v1/tokens/tok-2; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40; POST /api/v1/tickets/release-all; DELETE /api/v1/towers/sp1/flights/owl-1?expected_terminal=t-1; GET /api/v1/tickets?assigned_to=t-1&open=true";
-    f.ok("ctrl", "close owl-1", &r_cl, s_cl);
-}
-
-#[test]
-fn controller_ops_carry_controller_token_and_park_refuses() {
-    let f = Fx::new(
-        "ctrl-ops",
-        r#"{"address":"t-1","state":"live","status":"idle"}"#,
-        false,
-    );
+fn controller_ops_carry_controller_token() {
+    let f = Fx::new("ctrl-ops");
     let (tj, enc) = (f.tower(), f.enc());
     let rq = format!("/api/v1/places/resolve?folder={enc}");
-    let st_json = format!(
-        r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
-        pk = f.s("place_key"),
-        repo = f.s("repo"),
-    );
-
-    let r_st = [st_json.as_str()];
-    let s_st = "GET /api/v1/towers/sp1/status";
     let s_ps = format!("GET /api/v1/towers/sp1; GET {rq}");
-    f.ok("ctrl", "status", &r_st, s_st);
     f.ok("ctrl", "place show", &[&tj, PN], &s_ps);
-    // park in controller session: refused with 0 HTTP requests
-    let res = f.cli("ctrl", "park", &[], "");
-    assert_eq!(res.code, 1);
-    let msg = "park is a flight's command: a tower's terminal is a tab";
-    assert_eq!(res.stderr, vec![msg]);
 }
 
 #[test]
 fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
-    let terms = r#"{"address":"t-pilot","state":"live","status":"idle"},{"address":"t-2","state":"live","status":"idle"}"#;
-    let f = Fx::new("pilot-plain", terms, true);
-    let ah = f.p("ahome");
-    let st_json = format!(
-        r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
-        pk = f.s("place_key"),
-        repo = f.s("repo"),
-    );
+    let f = Fx::new("pilot-plain");
 
-    let r_st = [st_json.as_str()];
-    let s_st = "GET /api/v1/towers/sp1/status";
-    f.ok("pilot", "status", &r_st, s_st);
-    f.ok("pilot", "park", &[], "");
-    // pilot bypassing env guards: mint (403), revoke, place list, tower release, open tower
+    // pilot bypassing env guards: place list, tower release, open tower
     let c0 = r#"{"claims":[]}"#;
-    let mint_403 = r#"403:{"error":"forbidden","message":"pilots cannot mint tokens"}"#;
     let enc_repo = encode_segment(&f.s("repo"));
     let s_rel =
         format!("GET /api/v1/folder-claims?place_key={enc_repo}; GET /api/v1/folder-claims");
-    let rec = RecordingHttp::with_responses(resps(&[mint_403]));
-    let env_b = f.env(&rec.url, "bypass");
-    let cfg_b = ServerConfig::require_from_env(&env_b).unwrap();
-    let mint_err = mint_flight_token(&cfg_b, &env_b, &ah, "sp1", "owl-9", "t-9").unwrap_err();
-    assert_eq!(mint_err.message, "pilots cannot mint tokens");
-    assert_reqs(rec, "POST /api/v1/tokens", auth_for("bypass"));
-
-    let id_file = ah.join("spaces/sp1/flight-owl-9.token-id");
-    fs::create_dir_all(id_file.parent().unwrap()).unwrap();
-    fs::write(&id_file, "tok-x\n").unwrap();
-    f.call("bypass", &[""], "DELETE /api/v1/tokens/tok-x", |e| {
-        let cfg = ServerConfig::require_from_env(e)?;
-        revoke_flight_token(&cfg, e, &ah, "sp1", "owl-9")
-    });
     f.ok("bypass", "place list", &[P0], "GET /api/v1/places");
     f.ok("bypass", "tower release", &[c0, c0], &s_rel);
     let open_403 = r#"403:{"error":"forbidden","message":"human token required"}"#;
@@ -391,7 +236,7 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
 
 #[test]
 fn controller_session_without_token_file_fails_closed_with_zero_requests() {
-    let f = Fx::new("ctrl-no-tok", "", false);
+    let f = Fx::new("ctrl-no-tok");
     fs::write(f.p("ahome/spaces/sp1/controller.token"), "ctrl-secret\n").unwrap();
     let expected = "AIRPORT_TOKEN_FILE is required inside an airport session";
     let (repo, inst, clk) = (f.p("repo"), f.p("install"), FakeClock::new(10_000));
@@ -410,33 +255,28 @@ fn controller_session_without_token_file_fails_closed_with_zero_requests() {
             env
         };
 
-        for cmd in ["place show", "status"] {
-            let rec = RecordingHttp::with_responses(Vec::new());
-            let env = make_env(&rec.url);
-            let mut args = vec!["airport".to_string()];
-            args.extend(cmd.split_whitespace().map(str::to_string));
-            let io = CliIo {
-                cwd: Some(&repo),
-                user_home: Some(&f.0),
-            };
-            let res = run_cli_with_io(&args, &env, Some(&inst), &f.1, &clk, io);
-            assert_eq!(res.code, 1, "{cmd} ({tok_val:?}) should fail");
-            assert!(
-                res.stderr.iter().any(|l| l.contains(expected)),
-                "{cmd} ({tok_val:?}) stderr: {:?}",
-                res.stderr
-            );
-            assert_reqs(rec, "", None);
-        }
+        let cmd = "place show";
+        let rec = RecordingHttp::with_responses(Vec::new());
+        let env = make_env(&rec.url);
+        let mut args = vec!["airport".to_string()];
+        args.extend(cmd.split_whitespace().map(str::to_string));
+        let io = CliIo {
+            cwd: Some(&repo),
+            user_home: Some(&f.0),
+        };
+        let res = run_cli_with_io(&args, &env, Some(&inst), &f.1, &clk, io);
+        assert_eq!(res.code, 1, "{cmd} ({tok_val:?}) should fail");
+        assert!(
+            res.stderr.iter().any(|l| l.contains(expected)),
+            "{cmd} ({tok_val:?}) stderr: {:?}",
+            res.stderr
+        );
+        assert_reqs(rec, "", None);
 
         let rec = RecordingHttp::with_responses(Vec::new());
         let env = make_env(&rec.url);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
-        for res in [
-            cfg.caller_client(&env, "sp1"),
-            cfg.admin_client(&env),
-            cfg.controller_client(&env, "sp1"),
-        ] {
+        for res in [cfg.caller_client(&env, "sp1"), cfg.admin_client(&env)] {
             assert_eq!(res.err().unwrap().message, expected);
         }
         assert_reqs(rec, "", None);

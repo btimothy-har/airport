@@ -12,8 +12,8 @@ use airport_machine::{Clock, Env};
 use super::support::{resolve_checkout_source, which_in_path};
 use super::{InstallTools, install};
 
-const SESSIONS_INTRO: &str = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):";
-const MODE_ADVICE: &str = "Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
+const SESSIONS_INTRO: &str = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and ask its tower's controller to start the flight again with `flight start`):";
+const MODE_ADVICE: &str = "Mode changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`)";
 
 /// Inputs for refreshing tower roles after installation and listing live sessions on old files.
 /// Each controller's role file must be rewritten before listing sessions on `listing_url_file`.
@@ -269,7 +269,7 @@ pub fn run_install_with(
         }
         Err(err) => {
             out.push(format!(
-                "Could not list the live sessions ({}): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
+                "Could not list the live sessions ({}): type /restart in each controller when its input box is empty; end each flight's omp and ask its tower's controller to start the flight again with `flight start`",
                 err.message
             ));
         }

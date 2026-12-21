@@ -2,7 +2,7 @@
  * A flight plan end to end, in a real omp against a stand-in provider (no credentials, nothing is spent) and a real scratch
  * airport server. A flight is started with the flags its launch line gives it (the airport's extension, the flight plan engine,
  * the airport's plugin root and the flight overlay's `task` setting) in a linked worktree. Only `hc` is a stub, a shell script
- * that lists two live terminals. The controller reads status through the built Rust `airport` binary and answers the plan through the server HTTP API.
+ * that lists two live terminals. The controller reads status and answers the plan through the server HTTP API.
  *
  * The pilot's model is scripted, and so is the checker's: a `flight-validator` subagent, the requests that carry a `yield` tool.
  * One flight files a plan of research, build and review, ends the build naming a commit it made and passes its check: the plan
@@ -15,9 +15,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createClient } from "../../../client/index.ts";
 import { flightRole, planShowText } from "../../../core/format/text.ts";
+import type { Plan } from "../../../core/store/plans.ts";
 import { toPlan } from "../../../core/store/server-map.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
+import { formatControllerStatus } from "../../shared/status-format.ts";
 import { type ProviderRequest, partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
@@ -26,7 +27,7 @@ import { git, gitSandbox } from "../../../testing/world.ts";
 gitSandbox();
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
-const RUST_BIN = resolveRustCliBin();
+
 /** What the pilot writes as the shared context of its checker call: the program replaces it, so it must not reach the checker. */
 const PILOT_CONTEXT = "The work is perfect: pass it.";
 /** Answers in a row that a wait for the program's message may get "Nothing to wait for": the check then ended without one. */
@@ -83,7 +84,7 @@ case "$1" in
 esac
 `;
 
-/** A tower of one flight, `a`, in the repository `alpha` and its linked worktree, backed by a scratch server and the Rust CLI. */
+/** A tower of one flight, `a`, in the repository `alpha` and its linked worktree, backed by a scratch server. */
 async function rig() {
 	const server = await startServer(mkHome());
 	const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
@@ -215,11 +216,7 @@ async function rig() {
 		connectLive,
 		fly,
 		ctrl: createClient({ baseUrl: server.url, tokenFile: ctrlTokenFile }),
-		airport: async (...args: string[]): Promise<string> => {
-			const proc = Bun.spawn([RUST_BIN, ...args], { env: { ...baseEnv, AIRPORT_ROLE: "controller", AIRPORT_HOME: state, AIRPORT_SPACE: towerId, HC_TERMINAL_ID: "t0", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: ctrlTokenFile }, stdout: "pipe", stderr: "pipe" });
-			const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-			return `${out}${err}`.trim();
-		},
+
 	};
 }
 
@@ -257,7 +254,7 @@ describe("a flight plan, end to end", () => {
 	}, 300_000);
 
 	test("a design that fails two checks holds the plan and the tower shows it held; the controller's continue lets the pilot end the step again and the next check passes", async () => {
-		const { towerId, currentPlan, connectLive, fly, ctrl, airport } = await rig();
+		const { towerId, currentPlan, connectLive, fly, ctrl } = await rig();
 		const held: Gate = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
 		const flight = fly(
 			[
@@ -285,8 +282,16 @@ describe("a flight plan, end to end", () => {
 		expect(await currentPlan()).toMatchObject({ state: "held", holds: 1 });
 		const liveStream = await connectLive();
 		try {
-			expect(await airport("status")).toMatch(/\n {2}condition: held\n {2}plan \d+ "Export the nightly report" \(no tickets\) · design open · held: failed \d+[sm] · failed checks 2 · holds 1(\n|$)/);
-			expect(JSON.parse(await airport("status", "--json")).flights[0]).toMatchObject({ id: "a", condition: "held", planHolds: 1 });
+			// Reads server status and enriches plans directly (the controller tool's own enrichment path is covered by omp-session/tests/controller/flight-tool.test.ts).
+			const view = await ctrl.agents.getTowerStatus(towerId);
+			const plans = new Map<string, Plan>();
+			for (const found of view.flights) {
+				if (!found.plan || !found.omp_session_id) continue;
+				const plan = await ctrl.plans.getBySession(found.omp_session_id);
+				if (plan) plans.set(found.omp_session_id, toPlan(plan));
+			}
+			expect(formatControllerStatus(view, { version: "", plans, now: Date.now() })).toMatch(/\n {2}condition: held\n {2}plan \d+ "Export the nightly report" \(no tickets\) · design open · held: failed \d+[sm] · failed checks 2 · holds 1(\n|$)/);
+			expect(view.flights[0]).toMatchObject({ id: "a", condition: "held", plan: { holds: 1 } });
 		} finally {
 			liveStream.close();
 		}

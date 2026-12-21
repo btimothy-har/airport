@@ -108,6 +108,7 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
 #[tokio::test]
 async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_skips_herdr() {
     let h = LaunchHarness::new("rec-fail", true);
+    h.seed_claimed_ticket(10, "tw_1/falcon-10@t_live");
     let flight = h.flight("falcon-10", None);
     let (client, _) = spawn_herdr(&h.dir, |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_live") }),
@@ -127,7 +128,10 @@ async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_
     assert!(err.still_running);
     assert!(err.message.contains("flight falcon-10 exists already"));
     assert!(err.message.contains("terminal t_live may still run"));
-
+    assert_eq!(
+        h.ticket_state_and_holder(10),
+        ("claimed".into(), Some("tw_1/falcon-10@t_live".into()))
+    );
     // Missing template fails before any Herdr call.
     let h_no_tpl = LaunchHarness::new("no-tpl", false);
     let (client_no_tpl, log_no_tpl) =

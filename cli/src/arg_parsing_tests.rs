@@ -1,6 +1,4 @@
 use crate::cli::{USAGE, run_cli};
-use crate::new_flight::{NEW_USAGE, parse_new_flight};
-use crate::status::parse_status_args;
 use airport_machine::SystemClock;
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
@@ -26,9 +24,11 @@ fn usage_text_and_unknown_or_prototype_commands_print_exact_usage_without_runnin
     for args in [
         &["airport"][..],
         &["airport", "unknown"][..],
-        &["airport", "tick"][..],
-        &["airport", "starting"][..],
-        &["airport", "new-flight"][..],
+        &["airport", "new"][..],
+        &["airport", "start", "owl-1"][..],
+        &["airport", "close", "owl-1"][..],
+        &["airport", "park"][..],
+        &["airport", "status"][..],
         &["airport", "constructor"][..],
         &["airport", "toString"][..],
         &["airport", "__proto__"][..],
@@ -37,77 +37,5 @@ fn usage_text_and_unknown_or_prototype_commands_print_exact_usage_without_runnin
         assert_eq!(out.code, 1, "args={args:?}");
         assert!(out.stdout.is_empty(), "args={args:?}");
         assert_eq!(out.stderr, vec![USAGE], "args={args:?}");
-    }
-}
-
-#[test]
-fn parse_new_flight_rejects_all_invalid_json_shapes_and_accepts_empty_strings_and_user_shell() {
-    let bad_shapes = [
-        "",
-        "not json",
-        "[]",
-        "null",
-        r#"{"id":"a","title":"Checkout flow"}"#,
-        r#"{"id":"a","charter":"Build it"}"#,
-        r#"{"id":null,"title":"Checkout flow","charter":"Build it"}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","repo":3}"#,
-        r#"{"id":7,"title":"Checkout flow","charter":"Build it"}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":["Build it"]}"#,
-        r#"{"id":"a","title":5,"charter":"Build it"}"#,
-        r#"{"id":"a","title":["Checkout flow"],"charter":"Build it"}"#,
-        r#"{"id":"a","title":null,"charter":"Build it"}"#,
-        r#"{"id":["a"],"title":"Checkout flow","charter":"Build it"}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":null}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","repo":null}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","repo":["x"]}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","effort":3}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","effort":null}"#,
-        r#"{"id":"a","title":"Checkout flow","charter":"Build it","effort":["hi"]}"#,
-        r#""a""#,
-        "7",
-    ];
-    for raw in bad_shapes {
-        assert_eq!(
-            parse_new_flight(raw).unwrap_err().message,
-            NEW_USAGE,
-            "raw={raw:?}"
-        );
-    }
-}
-
-#[test]
-fn parse_status_start_and_close_edge_cases() {
-    // status --json in any position.
-    for args in [
-        &["x", "--json"][..],
-        &["--json", "x"][..],
-        &["x", "--json", "y"][..],
-    ] {
-        assert!(parse_status_args(&sv(args)).json, "args={args:?}");
-    }
-
-    // status --json must be spelled exactly.
-    for arg in [
-        "--JSON", "--Json", "--jsonx", "--json=1", "-json", "json", "-j", " --json",
-    ] {
-        assert!(!parse_status_args(&sv(&[arg])).json, "arg={arg:?}");
-    }
-
-    // start and close with only -- flags or empty first arg fail before running anything.
-    let runner = ForbidRunner;
-    let clock = SystemClock;
-    let env = env_of(&[]);
-    for (args, expected) in [
-        (&["airport", "start"][..], "start needs flight"),
-        (&["airport", "start", "--abandon"][..], "start needs flight"),
-        (&["airport", "start", "", "owl-1"][..], "start needs flight"),
-        (&["airport", "close"][..], "close needs flight"),
-        (&["airport", "close", "--abandon"][..], "close needs flight"),
-        (&["airport", "close", "", "owl-1"][..], "close needs flight"),
-    ] {
-        let out = run_cli(&sv(args), &env, None, &runner, &clock);
-        assert_eq!(out.code, 1, "args={args:?}");
-        assert!(out.stdout.is_empty(), "args={args:?}");
-        assert_eq!(out.stderr, vec![expected], "args={args:?}");
     }
 }

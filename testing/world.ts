@@ -139,14 +139,8 @@ export class World {
 	calls: string[][] = [];
 	/** Error text by command (`ls`, `tab.move`), or by command and its `space` or `id` (`tab.new:sp1`). */
 	fail = new Map<string, string>();
-	/** Called with each command before it is answered; a test uses it to let time pass. */
-	before?: (cmd: string[]) => void;
-	/** An `hc` failure by subcommand (`send`) or by subcommand and terminal (`send:t5`): exit 1 and `{"error": {kind, message}}`. */
-	hcFail = new Map<string, { kind: string; message: string }>();
 	/** What `hc wait` prints by terminal; without an entry a live terminal times out and a finished one reports its exit. */
 	waits = new Map<string, WaitReply>();
-	/** The `hc wait` reply of the terminal the next `hc run` makes: a failed launch is scripted before its address is known. */
-	nextWait?: WaitReply;
 	/** What `hc read` prints by terminal; a terminal without an entry has printed nothing. */
 	screens = new Map<string, string>();
 	#next = 100;
@@ -234,20 +228,12 @@ export class World {
 		this.spaces = this.spaces.filter(space => space.tabs.length > 0);
 	}
 
-	/** The arguments of every `herdr-app do <command>` call so far. */
-	did(command: string): Args[] {
-		return this.calls.filter(call => call[0] === "herdr-app" && call[1] === "do" && call[2] === command).map(call => JSON.parse(call[3]) as Args);
-	}
 
 	/** The names of the `herdr-app do` commands so far, in order. */
 	order(): string[] {
 		return this.calls.filter(call => call[0] === "herdr-app" && call[1] === "do").map(call => call[2]);
 	}
 
-	/** Every call so far that starts with `prefix`: `ran("hc", "kill")`, `ran("git")`. */
-	ran(...prefix: string[]): string[][] {
-		return this.calls.filter(call => prefix.every((word, index) => call[index] === word));
-	}
 
 	/** Puts a terminal in a state: `live` with the agent `status` it shows (none: a plain shell), `finished`, or `gone`, which `hc ls` no longer lists. */
 	setState(address: string, state: "live" | "finished" | "gone", status: string | null = null): void {
@@ -260,19 +246,9 @@ export class World {
 		terminal.status = state === "live" && status !== null ? { app: "omp", state: status } : null;
 	}
 
-	/** Makes an `hc` command fail with an hc error of `kind`, for every terminal or for `terminal` only: `failHc("ls", "internal")`, `failHc("kill", "denied", "no", "t5")`. */
-	failHc(command: string, kind: string, message = `scripted ${kind}`, terminal?: string): void {
-		this.hcFail.set(terminal ? `${command}:${terminal}` : command, { kind, message });
-	}
-
-	/** Every `hc run` call so far, taken apart. */
-	runs(): LaunchCall[] {
-		return this.calls.filter(call => call[0] === "hc" && call[1] === "run").flatMap(call => parseRun(call.slice(1)) ?? []);
-	}
 
 	run: Run = async (cmd, options) => {
 		this.calls.push(cmd);
-		this.before?.(cmd);
 		if (cmd[0] === "git") {
 			try {
 				const proc = Bun.spawnSync(cmd, { cwd: options?.cwd, stdin: "ignore" });
@@ -289,8 +265,6 @@ export class World {
 	#hc(args: string[]): Result {
 		const addressIndex = args[0] === "label" ? (args[1] === "--json" ? 2 : 1) : TERMINAL_ARG[args[0]];
 		const target = args[addressIndex];
-		const failure = this.hcFail.get(`${args[0]}:${target}`) ?? this.hcFail.get(args[0]);
-		if (failure) return hcError(failure.kind, failure.message);
 		if (args[0] === "get" && args[2] === "--json" && args.length === 3) {
 			const terminal = this.terminals.get(args[1]);
 			if (!terminal) return hcError("not_found", `no terminal ${args[1]}`);
@@ -339,10 +313,6 @@ export class World {
 				labels: launch.labels,
 				createdMs: 0,
 			});
-			if (this.nextWait) {
-				this.waits.set(address, this.nextWait);
-				this.nextWait = undefined;
-			}
 			return reply({ address, parent: launch.parent ?? null, name: launch.name, state: "live", cwd: launch.cwd, labels: null });
 		}
 		if (args[0] === "wait" && args[2] === "--timeout" && args[3] === "5" && args[4] === "--json" && args.length === 5) {

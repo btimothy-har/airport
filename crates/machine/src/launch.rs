@@ -20,7 +20,7 @@ pub const BIRDS: [&str; 47] = [
 ];
 
 pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
-pub const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
+const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchRestart {
@@ -106,7 +106,7 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
     out
 }
 
-pub fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
+fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
     let prefix = match restart {
         Some(LaunchRestart::Continued) => format!("{REPO_RESTART}\n\n"),
         Some(LaunchRestart::Remade { was }) => format!(
@@ -199,16 +199,16 @@ pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<O
 pub const LAUNCH_GAP_MS: i64 = 5_000;
 pub const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
 pub const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
-pub const LAUNCH_LOCK_POLL_MS: u64 = 50;
+const LAUNCH_LOCK_POLL_MS: u64 = 50;
 
-pub fn write_settled_file(settled_file: &Path, now_ms: i64) {
+fn write_settled_file(settled_file: &Path, now_ms: i64) {
     let temp = settled_file.with_extension(format!("{}.new", std::process::id()));
     if write_file_0600(&temp, &format!("{now_ms}\n")).is_ok() {
         let _ = fs::rename(&temp, settled_file);
     }
 }
 
-pub fn settled_wait_ms(settled_file: &Path, gap: Duration, now_ms: i64) -> u64 {
+fn settled_wait_ms(settled_file: &Path, gap: Duration, now_ms: i64) -> u64 {
     let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
     if gap_ms <= 0 {
         return 0;
@@ -434,5 +434,72 @@ mod tests {
             .unwrap();
         assert!(written >= n);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_role_escaping_and_restart_charters() {
+        use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        let flight = FlightRecord {
+            id: "owl-1".into(),
+            title: "Task".into(),
+            charter: "Ship it".into(),
+            repo: PlaceRef {
+                key: "/repo".into(),
+                label: "alpha".into(),
+                main: "/repo".into(),
+                folder: None,
+            },
+            effort: None,
+            terminal: "t1".into(),
+            launched: 0,
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: "/wt".into(),
+                branch: "wt/1".into(),
+                base: "main".into(),
+                subfolder: None,
+                custom: None,
+            },
+        };
+        assert_eq!(
+            flight_role(
+                "hi {{{flight}} on {{tower}} {{where}} {{unknown}}",
+                &flight,
+                "t{{x}}{%y}{#z}",
+            ),
+            "hi {owl-1 on t{ {x}}{ %y}{ #z} in the alpha repository {{unknown}}"
+        );
+        assert_eq!(
+            flight_charter(&flight, None),
+            "# Assigned scope: Task\n\nShip it"
+        );
+        assert!(flight_charter(&flight, Some(&LaunchRestart::Continued)).starts_with(REPO_RESTART));
+        let remade = flight_charter(&flight, Some(&LaunchRestart::Remade { was: "/old".into() }));
+        assert!(remade.contains("earlier working copy /old was gone"));
+        assert!(remade.ends_with("# Assigned scope: Task\n\nShip it"));
+    }
+
+    #[test]
+    fn normalizes_control_characters_and_blank_bom_in_title() {
+        assert_eq!(normalize_title("a\u{7f}b\u{85}c"), "a b c");
+        assert_eq!(normalize_title("\u{feff} \t\n"), "");
+    }
+
+    #[test]
+    fn pick_callsign_falls_back_to_used_bird_when_no_fresh_bird_remains() {
+        let mut taken = HashSet::new();
+        for bird in BIRDS {
+            for n in 10..=99u32 {
+                let cs = format!("{bird}-{n}");
+                if cs != "kestrel-99" {
+                    taken.insert(cs);
+                }
+            }
+        }
+        let beside: HashSet<String> = ["kestrel".into()].into_iter().collect();
+        assert_eq!(
+            pick_callsign(&taken, &beside, 0.0),
+            Some("kestrel-99".into())
+        );
     }
 }

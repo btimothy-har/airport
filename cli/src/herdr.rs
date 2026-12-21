@@ -1,8 +1,6 @@
 //! Shared runner for Herdr's two CLI tools (`hc` and `herdr-app`).
 
 use crate::AirportError;
-use crate::auth::is_flight_env;
-use airport_machine::Env;
 use airport_machine::run::{CommandRunner, RunOptions};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -159,29 +157,9 @@ pub fn live_terminals(
     Ok(out)
 }
 
-/// Resolves the Herdr workspace id: flights read `AIRPORT_SPACE` without calling `hc`;
-/// other callers read `herdr.space` from `hc get <HC_TERMINAL_ID> --json`.
-pub fn space_of(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
-    let space = if is_flight_env(env) {
-        env.get("AIRPORT_SPACE")
-    } else if let Some(terminal) = env.get("HC_TERMINAL_ID").filter(|v| !v.is_empty()) {
-        hc_json::<Value>(runner, &["get", &terminal, "--json"])?
-            .get("labels")
-            .and_then(|l| l.get("herdr.space"))
-            .and_then(Value::as_str)
-            .map(String::from)
-    } else {
-        None
-    };
-    space.filter(|s| !s.is_empty()).ok_or_else(|| {
-        AirportError::new("no tower here: run this in a terminal of a Herdr workspace")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airport_machine::env_of;
     use airport_machine::run::CommandOutput;
 
     struct Fake<F>(F);
@@ -199,12 +177,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_hc_and_app_json_and_space_of() {
+    fn parses_hc_and_app_json() {
         let ls_json = r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":"busy"},{"address":"t2","status":42},{"odd":true}]}"#;
         let r = Fake(|p: &str, a: &[&str]| match (p, a[0]) {
             ("hc", "ls") => out(0, ls_json, ""),
             ("hc", "kill") => out(1, r#"{"error":{"kind":"not_found","message":"gone"}}"#, ""),
-            ("hc", "get") if a[1] == "t5" => out(0, r#"{"labels":{"herdr.space":"sp1"}}"#, ""),
             ("herdr-app", "do") => out(0, r#"{"error":"no Herdr window"}"#, ""),
             _ => out(1, "", "boom"),
         });
@@ -228,15 +205,5 @@ mod tests {
         );
         let ge = hc_json::<Value>(&r, &["get", "t1"]).unwrap_err();
         assert_eq!(ge.message, "hc get failed: boom");
-        let f = env_of(&[("AIRPORT_FLIGHT", "owl-1"), ("AIRPORT_SPACE", "sp9")]);
-        assert_eq!(space_of(&r, &f).unwrap(), "sp9");
-        let c = env_of(&[("HC_TERMINAL_ID", "t5")]);
-        assert_eq!(space_of(&r, &c).unwrap(), "sp1");
-        assert!(
-            space_of(&r, &env_of(&[]))
-                .unwrap_err()
-                .message
-                .starts_with("no tower here:")
-        );
     }
 }

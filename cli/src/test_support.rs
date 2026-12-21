@@ -28,13 +28,6 @@ impl Clock for FakeClock {
     }
 }
 
-pub(crate) fn spawn_http(
-    count: usize,
-    handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
-) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
-    spawn_http_with_body(count, move |m, p, _| handler(m, p))
-}
-
 fn read_http_request_with_auth(
     s: &mut std::net::TcpStream,
 ) -> (String, String, Option<String>, Vec<u8>) {
@@ -70,86 +63,12 @@ fn read_http_request_with_auth(
     )
 }
 
-fn read_http_request(s: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
-    let (m, p, _, body) = read_http_request_with_auth(s);
-    (m, p, body)
-}
-
 fn write_http_response(s: &mut std::net::TcpStream, status: u16, body: &str) {
     let resp = format!(
         "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let _ = s.write_all(resp.as_bytes());
-}
-
-pub(crate) fn spawn_http_with_body(
-    count: usize,
-    handler: impl Fn(&str, &str, &[u8]) -> (u16, String) + Send + 'static,
-) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let bg = std::thread::spawn(move || {
-        let mut seen = Vec::with_capacity(count);
-        for _ in 0..count {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut s = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        assert!(
-                            Instant::now() < deadline,
-                            "spawn_http timed out waiting for request #{}",
-                            seen.len() + 1
-                        );
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(e) => panic!("accept failed: {e}"),
-                }
-            };
-            let (m, p, req_body) = read_http_request(&mut s);
-            let (status, body) = handler(&m, &p, &req_body);
-            seen.push((m, p));
-            write_http_response(&mut s, status, &body);
-        }
-        seen
-    });
-    (url, bg)
-}
-
-type RunnerHandler =
-    Box<dyn Fn(&str, &[&str]) -> airport_machine::run::CommandOutput + Send + Sync>;
-
-pub(crate) struct ScriptedRunner(pub(crate) Mutex<Vec<Vec<String>>>, RunnerHandler);
-
-impl ScriptedRunner {
-    pub(crate) fn new<F>(f: F) -> Self
-    where
-        F: Fn(&str, &[&str]) -> airport_machine::run::CommandOutput + Send + Sync + 'static,
-    {
-        Self(Mutex::new(Vec::new()), Box::new(f))
-    }
-}
-
-impl airport_machine::run::CommandRunner for ScriptedRunner {
-    fn run(
-        &self,
-        prog: &str,
-        args: &[&str],
-        opts: airport_machine::run::RunOptions<'_>,
-    ) -> airport_machine::run::CommandOutput {
-        self.0.lock().unwrap().push(
-            std::iter::once(prog)
-                .chain(args.iter().copied())
-                .map(String::from)
-                .collect(),
-        );
-        if prog == "git" {
-            return run_git_isolated(args, opts);
-        }
-        (self.1)(prog, args)
-    }
 }
 
 /// Runs real `git` with global and system git config disabled (`GIT_CONFIG_GLOBAL=/dev/null`,
@@ -223,10 +142,6 @@ pub(crate) struct RecordingHttp {
 }
 
 impl RecordingHttp {
-    pub(crate) fn start() -> Self {
-        Self::with_responses(Vec::new())
-    }
-
     pub(crate) fn with_responses(responses: Vec<(u16, String)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -278,12 +193,5 @@ impl RecordingHttp {
     pub(crate) fn finish_with_auth(self) -> Vec<RecordedHttpRequest> {
         self.stop.store(true, Ordering::SeqCst);
         self.bg.join().unwrap()
-    }
-
-    pub(crate) fn finish(self) -> Vec<(String, String, String)> {
-        self.finish_with_auth()
-            .into_iter()
-            .map(|r| (r.method, r.path, r.body))
-            .collect()
     }
 }
