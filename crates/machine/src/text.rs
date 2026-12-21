@@ -170,6 +170,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn encode_segment_escapes_delimiters_and_preserves_unreserved() {
+        assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
+        assert_eq!(encode_segment("a-b_c.d!~*'()"), "a-b_c.d!~*'()");
+    }
+
+    #[test]
     fn scrub_strips_control_escape_and_bidi_characters() {
         let cases: &[(&str, &str, &str)] = &[
             (

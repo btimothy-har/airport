@@ -1,15 +1,14 @@
 //! Pure flight naming, title normalization, role template, and charter rendering helpers.
 
 use crate::copies::mkdir_0700;
-use crate::host::write_file_0600;
+use crate::host::{Clock, SystemClock, write_file_0600};
 use crate::text::{escape_braces, is_js_ws};
 use airport_protocol::FlightRecord;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
+use std::time::{Duration, Instant, SystemTime};
 pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
 pub const BIRDS: [&str; 47] = [
     "kestrel", "heron", "osprey", "falcon", "plover", "wren", "finch", "sparrow", "curlew",
@@ -199,13 +198,30 @@ pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<O
 pub const LAUNCH_GAP_MS: i64 = 5_000;
 pub const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
 pub const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
-const LAUNCH_LOCK_POLL: Duration = Duration::from_millis(50);
+pub const LAUNCH_LOCK_POLL_MS: u64 = 50;
 
-fn now_epoch_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+pub fn write_settled_file(settled_file: &Path, now_ms: i64) {
+    let temp = settled_file.with_extension(format!("{}.new", std::process::id()));
+    if write_file_0600(&temp, &format!("{now_ms}\n")).is_ok() {
+        let _ = fs::rename(&temp, settled_file);
+    }
+}
+
+pub fn settled_wait_ms(settled_file: &Path, gap: Duration, now_ms: i64) -> u64 {
+    let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
+    if gap_ms <= 0 {
+        return 0;
+    }
+    let settled = fs::read_to_string(settled_file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|v| i64::try_from(v).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let wait_ms = settled
+        .saturating_add(gap_ms)
+        .saturating_sub(now_ms)
+        .min(gap_ms);
+    u64::try_from(wait_ms).unwrap_or(0)
 }
 
 /// Holds `<user_home>/.local/state/airport-launch.lock` and records the settlement timestamp in
@@ -217,12 +233,7 @@ pub struct LaunchLockGuard {
 
 impl Drop for LaunchLockGuard {
     fn drop(&mut self) {
-        let temp = self
-            .settled_file
-            .with_extension(format!("{}.new", std::process::id()));
-        if write_file_0600(&temp, &format!("{}\n", now_epoch_ms())).is_ok() {
-            let _ = fs::rename(&temp, &self.settled_file);
-        }
+        write_settled_file(&self.settled_file, SystemClock.epoch_ms());
     }
 }
 
@@ -253,22 +264,49 @@ pub async fn acquire_launch_lock(
                 lock.display()
             ));
         }
-        tokio::time::sleep(LAUNCH_LOCK_POLL).await;
+        tokio::time::sleep(Duration::from_millis(LAUNCH_LOCK_POLL_MS)).await;
     };
     let settled_guard = LaunchLockGuard {
         settled_file: settled_file.clone(),
         _lock: guard,
     };
-    let gap_ms = gap.as_millis() as i64;
-    if gap_ms > 0 {
-        let settled = fs::read_to_string(&settled_file)
-            .ok()
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .unwrap_or(0) as i64;
-        let wait_ms = (settled + gap_ms - now_epoch_ms()).min(gap_ms);
-        if wait_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(wait_ms as u64)).await;
-        }
+    let wait_ms = settled_wait_ms(&settled_file, gap, SystemClock.epoch_ms());
+    if wait_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
     }
     Ok(settled_guard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn acquire_launch_lock_caps_future_settled_timestamp_at_gap() {
+        let n = SystemClock.epoch_ms();
+        let dir = std::env::temp_dir().join(format!("ap-mlock-{}-{n}", std::process::id()));
+        let state = dir.join(".local/state");
+        mkdir_0700(&state).unwrap();
+        let settled = state.join("airport-launch-settled");
+        write_settled_file(&settled, n + 3_600_000);
+        let t0 = Instant::now();
+        let guard = acquire_launch_lock(
+            &dir,
+            "owl-1",
+            Duration::from_millis(30),
+            Duration::from_secs(1),
+            LAUNCH_LOCK_STALE,
+        )
+        .await
+        .unwrap();
+        assert!(t0.elapsed() < Duration::from_millis(250));
+        drop(guard);
+        let written: i64 = fs::read_to_string(&settled)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(written >= n);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

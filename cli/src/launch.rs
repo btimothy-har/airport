@@ -12,8 +12,11 @@ use crate::http::{
 use airport_machine::copies::mkdir_0700;
 use airport_machine::flight_state::{flight_session_key, is_main, tower_session_prefix};
 use airport_machine::host::{atomic_symlink, write_file_0600};
-use airport_machine::launch::{LaunchRestart, flight_charter, flight_role, terminal_name};
-use airport_machine::launch::{LockGuard, try_lock_at};
+use airport_machine::launch::{
+    LAUNCH_GAP_MS, LAUNCH_LOCK_POLL_MS, LAUNCH_LOCK_STALE, LAUNCH_LOCK_WAIT_MS, LaunchRestart,
+    LockGuard, flight_charter, flight_role, settled_wait_ms, terminal_name, try_lock_at,
+    write_settled_file,
+};
 use airport_machine::run::CommandRunner;
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
@@ -29,10 +32,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
-pub const LAUNCH_GAP_MS: i64 = 5_000;
-const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
-const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
-const LAUNCH_LOCK_POLL_MS: u64 = 50;
 
 #[derive(Debug, Clone, Copy)]
 pub struct LaunchSpec<'a> {
@@ -194,12 +193,7 @@ struct SettledGuard<'a> {
 
 impl Drop for SettledGuard<'_> {
     fn drop(&mut self) {
-        let temp = self
-            .settled_file
-            .with_extension(format!("{}.new", std::process::id()));
-        if write_file_0600(&temp, &format!("{}\n", self.clock.epoch_ms())).is_ok() {
-            let _ = fs::rename(&temp, &self.settled_file);
-        }
+        write_settled_file(&self.settled_file, self.clock.epoch_ms());
     }
 }
 
@@ -236,13 +230,13 @@ where
         settled_file: settled_file.clone(),
         _lock: guard,
     };
-    let settled = fs::read_to_string(&settled_file)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0) as i64;
-    let wait_ms = (settled + LAUNCH_GAP_MS - clock.epoch_ms()).min(LAUNCH_GAP_MS);
+    let wait_ms = settled_wait_ms(
+        &settled_file,
+        Duration::from_millis(LAUNCH_GAP_MS as u64),
+        clock.epoch_ms(),
+    );
     if wait_ms > 0 {
-        clock.sleep(Duration::from_millis(wait_ms as u64));
+        clock.sleep(Duration::from_millis(wait_ms));
     }
     launch()
 }

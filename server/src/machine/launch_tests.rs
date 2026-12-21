@@ -225,13 +225,19 @@ async fn happy_path_writes_role_spawns_mints_token_and_records() {
     .trim()
     .to_string();
     let ap_for_cb = h.state.machine.airport_home.clone();
+    let uhome_for_cb = h.user_home.clone();
     let (client, log) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => {
             assert!(!flight_token_id_path(&ap_for_cb, "tw_1", "falcon-10").exists());
             assert!(fs::symlink_metadata(flight_token_path(&ap_for_cb, "tw_1", "falcon-10")).is_err());
+            assert!(uhome_for_cb.join(".local/state/airport-launch.lock").is_dir());
             json!({ "result": wire_terminal("t_new") })
         }
-        "terminal.wait" => json!({ "result": { "terminal": "t_new", "ended": false, "reason": "timeout", "turn": 1 } }),
+        "terminal.wait" => {
+            assert!(!uhome_for_cb.join(".local/state/airport-launch.lock").exists());
+            assert!(uhome_for_cb.join(".local/state/airport-launch-settled").is_file());
+            json!({ "result": { "terminal": "t_new", "ended": false, "reason": "timeout", "turn": 1 } })
+        }
         _ => json!({ "result": {} }),
     })
     .await;

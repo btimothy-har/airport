@@ -35,10 +35,10 @@ pub fn flight_token_id_path(airport_home: &Path, space: &str, id: &str) -> PathB
         .join(format!("flight-{id}.token-id"))
 }
 
-fn server_human_identity() -> AuthIdentity {
+fn tower_controller_identity(space: &str) -> AuthIdentity {
     AuthIdentity {
-        role: TokenRole::Human,
-        tower_id: None,
+        role: TokenRole::Controller,
+        tower_id: Some(space.into()),
         flight_id: None,
         terminal_key: None,
     }
@@ -79,13 +79,13 @@ pub fn revoke_flight_token(
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     if !token_id.is_empty() {
-        match revoke_token(store, &token_id, &server_human_identity()) {
+        match revoke_token(store, &token_id, &tower_controller_identity(space)) {
             Ok(RevokeOutcome::Revoked | RevokeOutcome::NotFound) => {}
             Ok(RevokeOutcome::BootstrapProtected) => {
                 return Err("cannot revoke bootstrap token".into());
             }
             Ok(RevokeOutcome::Forbidden) => return Err("forbidden revoking token".into()),
-            Err(err) => return Err(format!("{err:?}")),
+            Err(err) => return Err(format!("cannot revoke token: {err:?}")),
         }
     }
     let _ = fs::remove_file(&link);
@@ -109,10 +109,10 @@ pub fn mint_flight_token(
             terminal_key: Some(terminal.into()),
         },
     )
-    .map_err(|e| format!("{e:?}"))?;
+    .map_err(|e| format!("cannot mint pilot token: {e:?}"))?;
     let target = Path::new(&minted.token_file);
     if !target.is_absolute() {
-        let _ = revoke_token(store, &minted.token_id, &server_human_identity());
+        let _ = revoke_token(store, &minted.token_id, &tower_controller_identity(space));
         return Err("server returned a non-absolute token_file path".into());
     }
     let (link, id_file) = (
@@ -126,7 +126,7 @@ pub fn mint_flight_token(
                 .map_err(|e| format!("cannot symlink {}: {e}", link.display()))
         });
     if let Err(err) = write_res {
-        let _ = revoke_token(store, &minted.token_id, &server_human_identity());
+        let _ = revoke_token(store, &minted.token_id, &tower_controller_identity(space));
         let _ = fs::remove_file(&id_file);
         return Err(err);
     }

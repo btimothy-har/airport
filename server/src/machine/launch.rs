@@ -212,7 +212,7 @@ where
             .wait_terminal(&address, spec.wait_timeout)
             .await
             .map_err(|e| format!("flight {} did not start: {e}", flight.id))?;
-        exited = waited.reason == WaitReason::Exit;
+        exited = waited.ended || matches!(waited.reason, WaitReason::Exit | WaitReason::NotStarted);
         if exited {
             let tail = client
                 .read_terminal(&address, 20)
@@ -229,19 +229,24 @@ where
                 .exit_code
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "null".into());
-            return Err(format!("flight {} did not start (exit {code}){tail}", flight.id));
+            return Err(format!(
+                "flight {} did not start (exit {code}){tail}",
+                flight.id
+            ));
         }
         if matches!(spec.restart, Some(LaunchRestart::Continued)) {
             let rows = list_session_rows(&state.store, &tower.id, Some(&session))
-                .map_err(|e| format!("{e:?}"))?;
+                .map_err(|e| format!("cannot list sessions: {e:?}"))?;
             if let Some(wt) = rows
                 .into_iter()
                 .find(|r| r.key == session)
                 .and_then(|r| r.worktree)
                 .filter(|w| !w.is_empty())
                 && !is_main(flight, Path::new(&wt))
-                && let Ok(live) = read_live_terminals(state)
             {
+                let live = read_live_terminals(state).map_err(|_| {
+                    "herdr is unavailable; cannot check sibling worktrees".to_string()
+                })?;
                 let others = others_in_worktree(state, tower, flight, Path::new(&wt), &live, true)
                     .map_err(|_| "failed to check sibling worktrees".to_string())?;
                 if !others.is_empty() {
@@ -277,13 +282,13 @@ where
                 still_running: true,
             });
         }
-        let _ = release_tickets_after_failed_launch(state, &tower.id, &session);
-        let message = if revoke_err.is_some() {
-            format!("{err_msg}{revoke_note}")
-        } else {
-            err_msg
-        };
-        return Err(LaunchError::plain(message));
+        let release_note = release_tickets_after_failed_launch(state, &tower.id, &session)
+            .err()
+            .map(|e| format!("; tickets could not be released ({e:?})"))
+            .unwrap_or_default();
+        return Err(LaunchError::plain(format!(
+            "{err_msg}{revoke_note}{release_note}"
+        )));
     }
     Ok(address)
 }
