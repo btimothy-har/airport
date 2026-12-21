@@ -109,17 +109,6 @@ fn hc_json_opt<T: DeserializeOwned>(
     decode(&label, body.unwrap())
 }
 
-pub fn label_terminal(
-    runner: &dyn CommandRunner,
-    terminal: &str,
-    labels: &[(&str, &str)],
-) -> Result<(), HerdrError> {
-    let assignments: Vec<_> = labels.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let mut args = vec!["label", "--json", terminal];
-    args.extend(assignments.iter().map(String::as_str));
-    hc_json::<Value>(runner, &args).map(|_| ())
-}
-
 pub fn app_json<T: DeserializeOwned>(
     runner: &dyn CommandRunner,
     args: &[&str],
@@ -207,30 +196,6 @@ mod tests {
             stdout: stdout.into(),
             stderr: stderr.into(),
         }
-    }
-
-    #[test]
-    fn labels_a_terminal_with_multiple_assignments() {
-        let r = Fake(|prog: &str, args: &[&str]| {
-            assert_eq!(prog, "hc");
-            assert_eq!(
-                args,
-                [
-                    "label",
-                    "--json",
-                    "t1",
-                    "airport.tower=sp1",
-                    "airport.role=controller"
-                ]
-            );
-            out(0, r#"{"address":"t1"}"#, "")
-        });
-        label_terminal(
-            &r,
-            "t1",
-            &[("airport.tower", "sp1"), ("airport.role", "controller")],
-        )
-        .unwrap();
     }
 
     #[test]

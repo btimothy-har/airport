@@ -47,7 +47,17 @@ async function startStandIn(home: string, initialTerms: StandInTerminal[], opts:
 		}
 	});
 	standIns.push(standIn);
-	return { sockPath: standIn.sockPath, calls, waitConnected: () => standIn.waitConnected() };
+	let conn = 1;
+	return {
+		sockPath: standIn.sockPath,
+		calls,
+		waitConnected: () => standIn.waitConnected(conn),
+		setTerms: async (terms: StandInTerminal[]) => {
+			standIn.setNextSnapshot(terms);
+			standIn.dropClient();
+			await standIn.waitConnected(++conn);
+		},
+	};
 }
 
 const hdrs = (tok: string) => ({ authorization: `Bearer ${tok}`, "content-type": "application/json" });
@@ -140,6 +150,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const tw2aRes = await post(`${srv2.url}/api/v1/towers`, srv2.humanToken, { place_key: repo2, place_path: repo2 });
 		expect(tw2aRes.status).toBe(201);
 		const tw2a = (await readJson<{ id: string }>(tw2aRes)).id;
+		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "hawk-1" } }]);
 		await putFlight(srv2, tw2a, repo2, "hawk-1", "t1", wt2);
 		const p2 = (await mintTokenFile(srv2, { role: "pilot", tower_id: tw2a, flight_id: "hawk-1", terminal_key: "t1" })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv2.url}/api/v1/tickets`, srv2.humanToken, { place_key: repo2, place_label: "r", title: "w", body: "b" }));
@@ -173,6 +184,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const human = srv.humanToken;
 		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, place_path: repo });
 		expect(tw1Res.status).toBe(201);
+		const tw1Id = (await readJson<{ id: string }>(tw1Res.clone())).id;
+		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw1Id, "airport.flight": "hawk-1" } }]);
 		const tw1 = (await readJson<{ id: string }>(tw1Res)).id;
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
@@ -254,6 +267,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, place_path: repo });
 		expect(tw1Res.status).toBe(201);
 		tw1 = (await readJson<{ id: string }>(tw1Res)).id;
+		await standIn.setTerms([
+			{ address: "t1", state: "live", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
+			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": "owl-2" } },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw1, "airport.flight": "jay-3" } },
+			{ address: "t4", state: "live", labels: { "airport.tower": tw1, "airport.flight": "wren-4" } },
+		]);
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await putFlight(srv, tw1, repo, "owl-2", "t2", wt);
 		await putFlight(srv, tw1, repo, "jay-3", "t3", customDir, "custom-cmd");

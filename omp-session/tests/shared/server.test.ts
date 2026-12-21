@@ -1419,8 +1419,8 @@ describe("omp-session against the server", () => {
 		const standIn = await startHerdrStandIn(
 			home,
 			[
-				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7" } },
-				{ address: "t8", state: "live", labels: {} },
+				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": SPACE, "airport.flight": "a" } },
+				{ address: "t8", state: "live", labels: { "airport.tower": SPACE, "airport.flight": "b" } },
 			],
 			(req, reply) => {
 				const term = typeof req.params?.terminal === "string" ? req.params.terminal : undefined;

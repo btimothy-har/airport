@@ -3,7 +3,9 @@
 use crate::agents::flights::store as flights_store;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
-use crate::machine::live::{conflict, flight_of, load_active_tower, read_live_terminals};
+use crate::machine::live::{
+    conflict, flight_of, flight_terminal, load_active_tower, read_live_terminals,
+};
 use crate::machine::routes::require_human_or_own_flight;
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
@@ -43,7 +45,7 @@ pub async fn park_flight(
         Ok(t) => t,
         Err(resp) => return resp,
     };
-    let Some(term) = live.get(&flight.terminal) else {
+    let Some(term) = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal) else {
         return conflict(format!("flight {flight_id}'s session has ended"));
     };
     if term.state != TerminalState::Live {
