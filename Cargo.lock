@@ -42,6 +42,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "airport-machine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "airport-protocol"
 version = "0.1.0"
 dependencies = [
