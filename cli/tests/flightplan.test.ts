@@ -11,7 +11,7 @@ describeCli("airport flightplan", target => {
 		const ctrlTerm = sp.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		await admin.agents.upsertFlight("sp1", "owl-1", {
 			id: "owl-1",
 			title: "Test flight",

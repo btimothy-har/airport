@@ -14,7 +14,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		f.world.terminal(flightTerm).status = { app: "omp", state: "idle" };
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		await admin.agents.upsertFlight("sp1", "owl-1", {
 			id: "owl-1",
 			title: "flight owl-1",
@@ -84,7 +84,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(noTower.stdout).toBe("");
 		expect(noTower.stderr).toBe("this workspace has no tower yet\n");
 
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		const closed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Closed item", body: "old" });
 		await admin.tickets.postUpdate(closed.id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(closed.id, { state: "closed", closed_as: "dropped", text: "done" });
@@ -121,7 +121,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		const sp = f.world.space("sp1", f.repo);
 		const personTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", terminal_key: personTerm });
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: ctrlMint.token_file });
 

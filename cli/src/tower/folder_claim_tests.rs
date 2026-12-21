@@ -37,7 +37,7 @@ fn known_ctrl(id: &str, term: &str) -> HashMap<String, KnownTowerEntry> {
         repo_label: Some("alpha".into()),
         controller_terminal_key: Some(format!("controller:{id}")),
         ended_at: None,
-        workspace_id: None,
+        workspace_id: Some(id.into()),
         reports_enabled: false,
         created_at: 1_000,
         label: Some("alpha".into()),
@@ -122,6 +122,25 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
     ));
     assert!(is_claim_stale(&c, &empty_k, &[], Some(&empty_l), at_30s));
     assert!(!is_claim_stale(&c, &ctrl, &[], Some(&live_t1), 100_000));
+    let tw_c = FolderClaim {
+        tower_id: "tw_0000000000000001".into(),
+        ..c.clone()
+    };
+    let mut tw_ctrl = known_ctrl("tw_0000000000000001", "t1");
+    tw_ctrl
+        .get_mut("tw_0000000000000001")
+        .unwrap()
+        .tower
+        .as_mut()
+        .unwrap()
+        .workspace_id = Some("sp1".into());
+    assert!(!is_claim_stale(
+        &tw_c,
+        &tw_ctrl,
+        &with_t1,
+        Some(&exited_t1),
+        100_000
+    ));
     assert!(!is_claim_stale(
         &c,
         &ctrl,

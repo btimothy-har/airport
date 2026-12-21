@@ -52,12 +52,9 @@ pub fn session_tower_id(env: &dyn Env) -> Option<String> {
         .flatten()
 }
 
-/// Returns the attached Herdr workspace id, falling back to `tower.id` when not a `tw_` id.
+/// Returns the attached Herdr workspace id for `tower`, if any.
 pub fn workspace_of(tower: &Tower) -> Option<&str> {
-    tower
-        .workspace_id
-        .as_deref()
-        .or_else(|| (!tower.id.starts_with("tw_")).then_some(&tower.id))
+    tower.workspace_id.as_deref()
 }
 
 pub fn resolve_tower_target(runner: &dyn CommandRunner, env: &dyn Env) -> Res<TowerTarget> {
@@ -91,20 +88,12 @@ fn get_tower<T: Transport, C: Clock>(c: &HttpClient<T, C>, id: &str) -> Res<Opti
     }
 }
 
-/// Resolves the active tower for `ws`, falling back to `/towers/<ws>` only for active non-`tw_`
-/// towers with `workspace_id: None`.
+/// Resolves the active tower attached to `ws`.
 pub fn resolve_tower_for_workspace<T: Transport, C: Clock>(
     c: &HttpClient<T, C>,
     ws: &str,
 ) -> Res<Option<Tower>> {
-    if let Some(t) = find_by_ws(c, ws)? {
-        return Ok(Some(t));
-    }
-    if ws.starts_with("tw_") {
-        return Ok(None);
-    }
-    Ok(get_tower(c, ws)?
-        .filter(|t| !t.id.starts_with("tw_") && t.workspace_id.is_none() && t.ended_at.is_none()))
+    find_by_ws(c, ws)
 }
 
 /// Finds an explicit `<id>` by `workspace_id` first, then by `tower_id`.
