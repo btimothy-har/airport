@@ -190,7 +190,10 @@ mod tests {
             wait_outcome_error(Some(WaitOutcome::Unconfirmed), "a", true).unwrap_err(),
             may_have_arrived
         );
-        assert_eq!(wait_outcome_error(None, "a", false).unwrap_err(), may_have_arrived);
+        assert_eq!(
+            wait_outcome_error(None, "a", false).unwrap_err(),
+            may_have_arrived
+        );
     }
 
     #[test]

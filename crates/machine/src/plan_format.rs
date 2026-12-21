@@ -169,9 +169,7 @@ pub fn continued_text(plan: &Plan, step: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airport_protocol::{
-        PlanActor, PlanFinding, PlanFindingAnswer, PlanLogEntry, PlanPriority,
-    };
+    use airport_protocol::{PlanActor, PlanFinding, PlanFindingAnswer, PlanLogEntry, PlanPriority};
 
     fn sample_plan(log: Vec<PlanLogEntry>, findings: Vec<PlanFinding>) -> Plan {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({
