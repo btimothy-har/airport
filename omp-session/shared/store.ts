@@ -14,7 +14,6 @@ import type {
 	MessageBoardTopicView,
 	PostMessageBoardMessageRequest,
 	TowerStatusResponse,
-	SessionActivity,
 } from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
 import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
@@ -51,8 +50,6 @@ export interface SessionStore {
 	registerSession(space: string, row: { key: string; terminal: string; runId?: string }): Promise<void>;
 	placeSession(space: string, key: string, terminal: string, worktree: string): Promise<void>;
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
-	goodbyeSession(space: string, key: string, runId: string): Promise<void>;
-	reportActivity(space: string, key: string, activity: SessionActivity, runId: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	serverCommit(): Promise<string | undefined>;

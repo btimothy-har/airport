@@ -521,7 +521,6 @@ mod tests {
             request_log: log.clone(),
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
-            presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr,

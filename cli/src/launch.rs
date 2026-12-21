@@ -345,15 +345,8 @@ where
         ""
     };
     let run_id = new_run_id()?;
-    let url_read = if ctx.cfg.url_file.is_some() {
-        "_url=$(cat \"${12}\" 2>/dev/null)"
-    } else {
-        "_url=\"${12}\""
-    };
-    let tower_enc = encode_segment(&tower.id);
-    let sess_prefix = encode_segment(&format!("{}/{}@", tower.id, flight.id));
     let line = format!(
-        "{choose}unset {ADMIN_TOKEN_FILE_ENV}; {url_var}=\"${{12}}\" {TOKEN_FILE_ENV}=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\"; _rc=$?; if [ -n \"${{HC_TERMINAL_ID:-}}\" ] && [ -r \"${{13}}\" ] && _tok=$(cat \"${{13}}\" 2>/dev/null) && [ -n \"$_tok\" ]; then {url_read}; if [ -n \"$_url\" ]; then printf 'header = \"Authorization: Bearer %s\"\\n' \"$_tok\" | curl -sS --max-time 2 -K - -X POST -H 'Content-Type: application/json' -d '{{\"run_id\":\"{run_id}\"}}' \"${{_url%/}}/api/v1/towers/{tower_enc}/sessions/{sess_prefix}${{HC_TERMINAL_ID}}/goodbye\" >/dev/null 2>&1 || true; fi; fi; exit $_rc"
+        "{choose}unset {ADMIN_TOKEN_FILE_ENV}; {url_var}=\"${{12}}\" {TOKEN_FILE_ENV}=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
     );
     let cwd = match spec.worktree {
         Some(wt) => match flight.copy.subfolder.as_deref().filter(|s| !s.is_empty()) {

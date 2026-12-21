@@ -16,10 +16,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/machine/towers/open", post(open_tower))
         .route(
-            "/api/v1/machine/towers/{tower_id}/reconcile",
-            post(reconcile_tower),
-        )
-        .route(
             "/api/v1/machine/towers/{tower_id}/flights",
             post(new_flight),
         )
@@ -110,13 +106,6 @@ pub(super) fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(
 
 pub async fn open_tower(auth: AuthUser) -> Response {
     if let Err(resp) = require_human(&auth) {
-        return resp;
-    }
-    not_implemented().await
-}
-
-pub async fn reconcile_tower(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
     not_implemented().await

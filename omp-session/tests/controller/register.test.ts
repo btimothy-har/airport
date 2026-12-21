@@ -49,7 +49,7 @@ describe("the controller's session", () => {
 		for (const agent of ["fixer", "other", "flight"]) expect(await spawn(agent)).toMatchObject({ block: true });
 	});
 
-	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, says goodbye on shutdown, and restarts in place as a new live run", async () => {
+	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, and restarts in place as a new live run", async () => {
 		const sessionRow = async (rig: Rig) =>
 			(await rig.server!.admin.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
 		const waitForPresence = async (rig: Rig, want: string) => {
@@ -80,7 +80,6 @@ describe("the controller's session", () => {
 			expect(await sessionRow(first)).toMatchObject({ run_id: r1!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
 
 			await first.fire("session_shutdown");
-			expect(await sessionRow(first)).toMatchObject({ run_id: r1!.run_id, presence: "ended", ended_reason: "goodbye" });
 
 			// Restarted in place (no HC_TERMINAL_ID falls back to controller:<space>): new run_id, live again.
 			const second = await boot(CONTROLLER_ENV, { server: { running: first.server!.running } });
@@ -93,7 +92,6 @@ describe("the controller's session", () => {
 			expect(sseUrls.some(u => u.includes(`run_id=${r2!.run_id}`))).toBe(true);
 
 			await second.fire("session_shutdown");
-			expect(await sessionRow(second)).toMatchObject({ run_id: r2!.run_id, presence: "ended", ended_reason: "goodbye" });
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -105,37 +103,45 @@ describe("the controller's session", () => {
 		const waitFor = async (rig: Rig, pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
 			for (let i = 0; i < 80; i++) {
 				if (pred(await sessionRow(rig))) return;
-				await Bun.sleep(25); // Poll real Rust server subprocess for async SSE/presence state.
+				await Bun.sleep(25);
 			}
 		};
-		const ctrl = await boot({ ...CONTROLLER_ENV, HC_TERMINAL_ID: "t1" });
-		await ctrl.fire("session_start");
-		await waitFor(ctrl, r => r?.presence === "live");
-		const run1 = (await sessionRow(ctrl))!.run_id;
+		let rejectFirstSse = true;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (rejectFirstSse && url.includes("/api/v1/events")) {
+				rejectFirstSse = false;
+				return new Response(JSON.stringify({ error: "conflict", message: "session run has ended" }), {
+					status: 409,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const ctrl = await boot({ ...CONTROLLER_ENV, HC_TERMINAL_ID: "t1" });
+			await ctrl.fire("session_start");
+			const run1 = (await sessionRow(ctrl))!.run_id;
+			await Bun.sleep(150); // Let SSE observe 409 "session run has ended".
 
-		const endedRes = await fetch(`${ctrl.server!.running.url}/api/v1/towers/${SPACE}/sessions/${encodeURIComponent(`controller:${SPACE}`)}/ended`, {
-			method: "POST",
-			headers: { authorization: `Bearer ${ctrl.server!.running.humanToken}`, "content-type": "application/json" },
-			body: JSON.stringify({ run_id: run1 }),
-		});
-		expect(endedRes.status).toBe(200);
-		await waitFor(ctrl, r => r?.presence === "ended");
-		await Bun.sleep(150); // Let closed SSE reconnect observe 409 "session run has ended".
+			await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
+			await waitFor(ctrl, r => r?.presence === "live" && r.run_id !== run1);
+			const afterRecover = await sessionRow(ctrl);
+			expect(afterRecover).toMatchObject({ key: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
+			expect(afterRecover!.run_id).not.toBe(run1);
 
-		await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
-		await waitFor(ctrl, r => r?.presence === "live" && r.run_id !== run1);
-		const afterRecover = await sessionRow(ctrl);
-		expect(afterRecover).toMatchObject({ key: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
-		expect(afterRecover!.run_id).not.toBe(run1);
-
-		// Case A: another process replaces the run -> old controller stays quiet on its next turn.
-		await ctrl.server!.admin.agents.registerSession(SPACE, { key: `controller:${SPACE}`, terminal: "t1", run_id: "run_0000000000000088" });
-		await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
-		await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
-		expect((await sessionRow(ctrl))?.run_id).toBe("run_0000000000000088");
+			// Case A: another process replaces the run -> old controller stays quiet on its next turn.
+			await ctrl.server!.admin.agents.registerSession(SPACE, { key: `controller:${SPACE}`, terminal: "t1", run_id: "run_0000000000000088" });
+			await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
+			await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
+			expect((await sessionRow(ctrl))?.run_id).toBe("run_0000000000000088");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
-	test("a non-tui controller registers without opening an event stream, retries when its tower appears, and subagents neither register nor say goodbye", async () => {
+	test("a non-tui controller registers without opening an event stream, retries when its tower appears, and subagents do not register", async () => {
 		const sessionRow = async (rig: Rig) =>
 			(await rig.server!.admin.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
 		const subOnly = await boot(CONTROLLER_ENV);
@@ -148,66 +154,10 @@ describe("the controller's session", () => {
 		expect(await sessionRow(controller)).toBeUndefined();
 		await controller.fire("before_agent_start", { systemPrompt: [] }, controller.ctx({ mode: "print" }));
 		const row = await sessionRow(controller);
-		expect(row).toMatchObject({ key: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "out_of_contact" });
+		expect(row).toMatchObject({ key: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "live" });
 		await controller.fire("session_shutdown", {}, controller.ctx({ agent: { kind: "sub" } }));
-		expect((await sessionRow(controller))?.presence).toBe("out_of_contact");
+		expect((await sessionRow(controller))?.presence).toBe("live");
 		await controller.fire("session_shutdown", {}, controller.ctx({ mode: "print" }));
-		expect(await sessionRow(controller)).toMatchObject({ run_id: row!.run_id, presence: "ended", ended_reason: "goodbye" });
-	});
-
-	test("a controller reports working at turn start and idle/error at turn end with its run_id, skips subagents and shutdown, and never fails a turn on activity error", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		const sessionRow = async () =>
-			(await controller.server!.admin.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
-		const activityPosts: { activity: string; run_id?: string }[] = [];
-		const realFetch = globalThis.fetch;
-		let failActivity = false;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "POST" && url.includes("/sessions/") && url.endsWith("/activity")) {
-				activityPosts.push(JSON.parse(String(init.body)));
-				if (failActivity) return new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
-			}
-			return realFetch(input, init);
-		}) as typeof fetch;
-		try {
-			await controller.fire("session_start");
-			const runId = (await sessionRow())!.run_id;
-			await controller.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
-			expect((await sessionRow())?.activity).toBe("working");
-			await controller.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
-			expect((await sessionRow())?.activity).toBe("idle");
-			await controller.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
-			await controller.fire("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
-			expect((await sessionRow())?.activity).toBe("error");
-			expect(activityPosts).toEqual([
-				{ activity: "working", run_id: runId },
-				{ activity: "idle", run_id: runId },
-				{ activity: "working", run_id: runId },
-				{ activity: "error", run_id: runId },
-			]);
-
-			// Subagent turns send zero activity.
-			const beforeSub = activityPosts.length;
-			await controller.fire("before_agent_start", { systemPrompt: ["omp's prompt"] }, controller.ctx({ agent: { kind: "sub" } }));
-			await controller.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }, controller.ctx({ agent: { kind: "sub" } }));
-			expect(activityPosts).toHaveLength(beforeSub);
-
-			// HTTP 500 on activity does not throw or break controller's systemPrompt return.
-			failActivity = true;
-			const out = (await controller.fire("before_agent_start", { systemPrompt: ["omp's prompt"] })) as { systemPrompt: string[] };
-			expect(out.systemPrompt[0]).toBe("omp's prompt");
-			await expect(controller.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] })).resolves.toBeUndefined();
-			failActivity = false;
-
-			// After session_shutdown, agent_end sends zero activity.
-			await controller.fire("session_shutdown");
-			const afterShutdown = activityPosts.length;
-			await controller.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
-			expect(activityPosts).toHaveLength(afterShutdown);
-		} finally {
-			globalThis.fetch = realFetch;
-		}
 	});
 });
 describe("the controller's standing rules", () => {

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type AirportClient, createClient } from "../../client/index.ts";
 import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
-import type { HerdrStandIn } from "../../testing/herdr-standin.ts";
+import type { HerdrStandIn, StandInTerminal } from "../../testing/herdr-standin.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -74,13 +74,32 @@ async function connectLiveSession(client: AirportClient, space: string, id: stri
 	return stream;
 }
 
+async function endSessionViaHerdr(
+	admin: AirportClient,
+	herdr: HerdrStandIn,
+	space: string,
+	key: string,
+	snapshot: StandInTerminal[],
+) {
+	herdr.setNextSnapshot(snapshot);
+	herdr.dropClient();
+	await herdr.waitConnected(2);
+	const deadline = Date.now() + 4_000;
+	while (Date.now() < deadline) {
+		const sessions = await admin.agents.listSessions(space, key);
+		if (sessions.find(s => s.key === key)?.presence === "ended") return;
+		// Real-server integration poll: Herdr snapshot reconciliation runs asynchronously on the server.
+		await Bun.sleep(25);
+	}
+	throw new Error(`timed out waiting for ${key} to end via Herdr`);
+}
+
 describeCli("airport status", target => {
-	test("status reports server session states, out_of_contact hint, ticket holders, and worktree with zero hc calls", async () => {
+	test("status reports server session states, ticket holders, and worktree with zero hc calls", async () => {
 		const f = await createCliFixture({ server: true, herdr: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
-		const [tLive, tPrev, tOoc, tEnded, tStart] = [
-			f.world.shell(f.repo),
+		const [tLive, tPrev, tEnded, tStart] = [
 			f.world.shell(f.repo),
 			f.world.shell(f.repo),
 			f.world.shell(f.repo),
@@ -95,14 +114,12 @@ describeCli("airport status", target => {
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		await admin.agents.upsertFlight("sp1", "owl-1", makeFlight(f.repo, "owl-1", "Checkout flow", tLive, { launched: now - 3_000, copyPath: wtA, kind: "partial", subfolder: "sub" }));
-		await admin.agents.upsertFlight("sp1", "ooc-4", makeFlight(f.repo, "ooc-4", "Disconnected", tOoc, { launched: now - 3_000 }));
 		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Search", tEnded, { launched: now - 2_000 }));
 		await admin.agents.upsertFlight("sp1", "fox-3", makeFlight(f.repo, "fox-3", "Booting", tStart, { launched: now - 1_000 }));
 
 		const { client: prevPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tPrev);
 		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
 		const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tLive);
-		const { client: oocPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "ooc-4", tOoc);
 		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "jay-2", tEnded);
 
 		const liveStream = await connectLiveSession(pilot, "sp1", "owl-1", tLive, {
@@ -112,9 +129,11 @@ describeCli("airport status", target => {
 			herdr: f.herdr,
 		});
 		try {
-			await oocPilot.agents.registerSession("sp1", { key: `sp1/ooc-4@${tOoc}`, terminal: tOoc });
 			await endedPilot.agents.registerSession("sp1", { key: `sp1/jay-2@${tEnded}`, terminal: tEnded });
-			await endedPilot.agents.goodbyeSession("sp1", `sp1/jay-2@${tEnded}`);
+			await endSessionViaHerdr(admin, f.herdr!, "sp1", `sp1/jay-2@${tEnded}`, [
+				{ address: tLive, state: "live", status: { state: "working" } },
+				{ address: tEnded, state: "finished" },
+			]);
 
 			const t1 = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready one", body: "b" });
 			await ctrl.tickets.postUpdate(t1.id, { state: "ready", text: "" });
@@ -135,8 +154,6 @@ describeCli("airport status", target => {
 			expect(holds).toContain(`#${tBlocked.id} blocked`);
 			expect(plain.stdout).toContain(`assigned, not claimed yet: #${t1.id}`);
 			expect(plain.stdout).toContain(`done: #${t3.id} (owl-1)`);
-			expect(plain.stdout).toContain("- ooc-4 [out_of_contact] Disconnected");
-			expect(plain.stdout).toContain("  out of contact: run airport check to inspect the terminal");
 			expect(f.world.calls).toEqual([]);
 
 			const jsonOnly = await f.run(target, ["status", "--json"], { env });
@@ -162,7 +179,6 @@ describeCli("airport status", target => {
 			).toEqual([
 				["fox-3", "starting", undefined],
 				["jay-2", "ended", "ended"],
-				["ooc-4", "out_of_contact", undefined],
 				["owl-1", "live", undefined],
 			]);
 		} finally {
@@ -244,7 +260,7 @@ describeCli("airport status", target => {
 	}, 30_000);
 
 	test("status is strictly read-only for controller and flights and unaffected when hc ls fails", async () => {
-		const f = await createCliFixture({ server: true });
+		const f = await createCliFixture({ server: true, herdr: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const [tLive, tEnded] = [f.world.shell(f.repo), f.world.shell(f.repo)];
@@ -259,7 +275,9 @@ describeCli("airport status", target => {
 		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "jay-2", tEnded);
 		const { tokenFile: liveTokenFile } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tLive);
 		await endedPilot.agents.registerSession("sp1", { key: `sp1/jay-2@${tEnded}`, terminal: tEnded });
-		await endedPilot.agents.goodbyeSession("sp1", `sp1/jay-2@${tEnded}`);
+		await endSessionViaHerdr(admin, f.herdr!, "sp1", `sp1/jay-2@${tEnded}`, [
+			{ address: tEnded, state: "finished" },
+		]);
 
 		const ticket = await createClaimedTicket(ctrl, endedPilot, f.placeKey, "Ended claim");
 		f.world.failHc("ls", "internal");

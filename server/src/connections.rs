@@ -5,39 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
-pub const DEFAULT_PRESENCE_GRACE_MS: u64 = 20_000;
-pub const DEFAULT_RESTART_GRACE_MS: u64 = 30_000;
-
-#[derive(Debug, Clone, Copy)]
-pub struct PresenceConfig {
-    pub disconnect_grace_ms: u64,
-    pub restart_grace_ms: u64,
-}
-
-impl Default for PresenceConfig {
-    fn default() -> Self {
-        Self {
-            disconnect_grace_ms: DEFAULT_PRESENCE_GRACE_MS,
-            restart_grace_ms: DEFAULT_RESTART_GRACE_MS,
-        }
-    }
-}
-
-impl PresenceConfig {
-    pub fn from_env() -> Self {
-        let parse = |name: &str, default: u64| {
-            std::env::var(name)
-                .ok()
-                .and_then(|s| s.trim().parse::<u64>().ok())
-                .unwrap_or(default)
-        };
-        Self {
-            disconnect_grace_ms: parse("AIRPORT_PRESENCE_GRACE_MS", DEFAULT_PRESENCE_GRACE_MS),
-            restart_grace_ms: parse("AIRPORT_RESTART_GRACE_MS", DEFAULT_RESTART_GRACE_MS),
-        }
-    }
-}
-
 struct ConnEntry {
     record: ConnectionRecord,
     run_id: Option<String>,
@@ -47,11 +14,9 @@ struct ConnEntry {
 #[derive(Default)]
 struct RegistryInner {
     next_id: u64,
-    next_timer_gen: u64,
     entries: HashMap<u64, ConnEntry>,
     by_token: HashMap<String, HashSet<u64>>,
     by_session: HashMap<(String, String), HashSet<u64>>,
-    pending_timers: HashMap<(String, String), (u64, watch::Sender<bool>)>,
 }
 
 #[derive(Default)]
@@ -218,43 +183,6 @@ impl ConnectionRegistry {
             .by_session
             .get(&(tower_id.to_string(), session_key.to_string()))
             .map_or(0, HashSet::len)
-    }
-
-    pub fn arm_timer(&self, tower_id: &str, session_key: &str) -> (u64, watch::Receiver<bool>) {
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.next_timer_gen += 1;
-        let timer_gen = inner.next_timer_gen;
-        let key = (tower_id.to_string(), session_key.to_string());
-        if let Some((_, old_tx)) = inner.pending_timers.insert(key, (timer_gen, cancel_tx)) {
-            let _ = old_tx.send(true);
-        }
-        (timer_gen, cancel_rx)
-    }
-
-    pub fn cancel_timer(&self, tower_id: &str, session_key: &str) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, tx)) = inner
-            .pending_timers
-            .remove(&(tower_id.to_string(), session_key.to_string()))
-        {
-            let _ = tx.send(true);
-        }
-    }
-
-    pub fn take_timer_if_current(&self, tower_id: &str, session_key: &str, timer_gen: u64) -> bool {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (tower_id.to_string(), session_key.to_string());
-        if inner
-            .pending_timers
-            .get(&key)
-            .is_some_and(|(cur, _)| *cur == timer_gen)
-        {
-            inner.pending_timers.remove(&key);
-            true
-        } else {
-            false
-        }
     }
 
     pub fn list_for_tower(&self, tower_id: &str) -> Vec<ConnectionRecord> {

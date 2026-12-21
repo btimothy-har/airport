@@ -7,6 +7,7 @@ export interface HerdrStandIn {
 	waitConnected(attempt?: number, timeoutMs?: number): Promise<void>;
 	sendStarted(terminal: string, status?: { app?: string; state: string } | null, statusMs?: number | null): void;
 	sendStatus(terminal: string, status: { app?: string; state: string } | null, statusMs?: number | null): void;
+	sendFinished(terminal: string): void;
 	setNextSnapshot(terms: StandInTerminal[]): void;
 	dropClient(): void;
 	close(): Promise<void>;
@@ -44,6 +45,7 @@ export async function startHerdrStandIn(home: string, initialTerms: StandInTermi
 		},
 		sendStarted: (terminal, status = null, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "created", data: { address: terminal, state: "live", labels: {}, argv: [], cwd: "/w", status, status_ms: statusMs } } }),
 		sendStatus: (terminal, status, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "status", data: { status, status_ms: statusMs } } }),
+		sendFinished: terminal => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "finished", data: { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() } } }),
 		setNextSnapshot: terms => { nextTerms = terms; },
 		dropClient: () => { active?.destroy(); active = null; },
 		async close() { while (sockets.length) sockets.pop()!.destroy(); await new Promise<void>(r => server.close(() => r())); },

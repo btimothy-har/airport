@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 import { testServerEnv } from "../../testing/server.ts";
 
 interface SessionView {
@@ -10,10 +11,9 @@ interface SessionView {
 	worktree: string | null;
 	omp_session_id: string | null;
 	run_id: string;
-	presence: "live" | "out_of_contact" | "ended";
+	presence: "live" | "ended";
 	presence_changed_at: number | null;
-	grace_until: number | null;
-	ended_reason: "goodbye" | "process_gone" | null;
+	ended_reason: "process_gone" | null;
 }
 
 interface MintResp {
@@ -21,18 +21,11 @@ interface MintResp {
 	token_file: string;
 }
 
-interface PresenceEvent {
-	session_key: string;
-	run_id: string;
-	presence: "live" | "out_of_contact" | "ended";
-	grace_until: number | null;
-	ended_reason: "goodbye" | "process_gone" | null;
-}
-
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 const aborters: AbortController[] = [];
+const standIns: HerdrStandIn[] = [];
 
 afterEach(async () => {
 	while (aborters.length) aborters.pop()!.abort();
@@ -45,6 +38,7 @@ afterEach(async () => {
 			// Best-effort cleanup.
 		}
 	}
+	while (standIns.length) await standIns.pop()!.close();
 	while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
 });
 
@@ -52,6 +46,12 @@ function mkHome(prefix = "airport-pres-") {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	temps.push(dir);
 	return dir;
+}
+
+async function attachHerdr(home: string, ...terminals: string[]) {
+	const standIn = await startHerdrStandIn(home, terminals.map(address => ({ address, state: "live" })));
+	standIns.push(standIn);
+	return standIn;
 }
 
 async function startServer(home: string, extraEnv: Record<string, string> = {}) {
@@ -172,384 +172,90 @@ async function waitEof(res: Response, timeoutMs = 1500) {
 	}
 }
 
-function collectPresenceEvents(res: Response): PresenceEvent[] {
-	const events: PresenceEvent[] = [];
-	const reader = res.body!.getReader();
-	const dec = new TextDecoder();
-	let buf = "";
-	void (async () => {
-		try {
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				buf += dec.decode(value, { stream: true });
-				let idx = buf.indexOf("\n\n");
-				while (idx !== -1) {
-					const frame = buf.slice(0, idx);
-					buf = buf.slice(idx + 2);
-					const dataLine = frame.split("\n").find((l) => l.startsWith("data: "));
-					if (dataLine) {
-						const parsed = JSON.parse(dataLine.slice(6)) as { type?: string; data?: PresenceEvent };
-						if (parsed.type === "session_presence_updated" && parsed.data) {
-							events.push(parsed.data);
-						}
-					}
-					idx = buf.indexOf("\n\n");
-				}
-			}
-		} catch {
-			// Stream aborted on cleanup.
-		}
-	})();
-	return events;
-}
-
-async function waitForEvent(
-	events: PresenceEvent[],
-	pred: (e: PresenceEvent) => boolean,
-	timeoutMs = 2000,
-): Promise<PresenceEvent> {
-	const deadline = Date.now() + timeoutMs;
+// Poll the server's disconnect signal so the state assertion runs after it handles the client abort.
+async function waitForSseClose(home: string) {
+	const deadline = Date.now() + 2000;
 	while (Date.now() < deadline) {
-		const hit = events.find(pred);
-		if (hit) return hit;
-		await Bun.sleep(20); // Poll collected SSE events until expected presence frame arrives.
+		const closed = fs.readdirSync(home)
+			.filter(name => /^requests\.log\.\d{4}-\d{2}-\d{2}$/.test(name))
+			.some(name => fs.readFileSync(path.join(home, name), "utf8").includes(" sse_close path=/api/v1/events "));
+		if (closed) return;
+		await Bun.sleep(20);
 	}
-	throw new Error(`timed out waiting for presence event; saw=${JSON.stringify(events)}`);
+	throw new Error("server did not observe the SSE disconnect");
 }
 
 describe("server session presence", () => {
-	test("tracks live, disconnect wait, stale-stream non-extension, reconnect during wait, expiry, two connections, and presence events", async () => {
+	test("sessions start live, survive SSE disconnect, and refuse stale or Herdr-ended runs", async () => {
 		const home = mkHome();
-		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "250" });
+		const standIn = await attachHerdr(home, "p1");
+		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected();
 		await mkTower(url, humanToken, "t1");
-		const ctrl = await mint(url, humanToken, {
-			role: "controller",
-			tower_id: "t1",
-			flight_id: null,
-			terminal_key: "controller:t1",
-		});
-		const pilot = await mint(url, humanToken, {
-			role: "pilot",
-			tower_id: "t1",
-			flight_id: "falcon-10",
-			terminal_key: "p1",
-		});
-
-		const reg = await registerSession(url, pilot.raw, "t1", {
-			key: "t1/falcon-10@p1",
-			terminal: "p1",
-			run_id: "r1",
-		});
-		expect(reg.status).toBe(201);
-		expect(reg.body.presence).toBe("out_of_contact");
-		expect(reg.body.grace_until).toBeNull();
-		expect(reg.body.run_id).toBe("r1");
-
-		// Controller cannot bind a flight's session_key on /events (403).
-		expect((await openSse(url, ctrl.raw, "?tower_id=t1&session_key=t1/falcon-10@p1")).res.status).toBe(403);
-		expect((await getSession(url, ctrl.raw, "t1", "t1/falcon-10@p1"))!.presence).toBe("out_of_contact");
-
-		// Subscribe controller SSE to observe session_presence_updated events.
-		const watchSse = await openSse(url, ctrl.raw, "?tower_id=t1&scope=session_presence_updated");
-		expect(watchSse.res.status).toBe(200);
-		const presenceEvents = collectPresenceEvents(watchSse.res);
-
-		// Two connections keep session live when one drops.
-		const s1 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
-		const s2 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
-		expect(s1.res.status).toBe(200);
-		expect(s2.res.status).toBe(200);
-		const live = await waitForSession(url, ctrl.raw, "t1", "t1/falcon-10@p1", (s) => s.presence === "live");
-		expect(live.grace_until).toBeNull();
-		const liveEv = await waitForEvent(presenceEvents, (e) => e.session_key === "t1/falcon-10@p1" && e.presence === "live");
-		expect(liveEv.run_id).toBe("r1");
-		expect(liveEv.grace_until).toBeNull();
-
-		// Close s1 while s2 stays open -> stays live with grace_until === null past the grace window.
-		s1.close();
-		await Bun.sleep(300); // Deliberately exceed AIRPORT_PRESENCE_GRACE_MS=250 to verify s2 holds session live.
-		const stillLive = await getSession(url, ctrl.raw, "t1", "t1/falcon-10@p1");
-		expect(stillLive!.presence).toBe("live");
-		expect(stillLive!.grace_until).toBeNull();
-
-		// Close s2 -> enters disconnect wait; a refused stale-run stream must NOT push back grace_until.
-		s2.close();
-		const waiting = await waitForSession(
-			url,
-			ctrl.raw,
-			"t1",
-			"t1/falcon-10@p1",
-			(s) => s.presence === "live" && s.grace_until !== null,
-		);
-		const firstDeadline = waiting.grace_until!;
-		await Bun.sleep(80); // Advance part-way into the 250ms disconnect wait before probing a stale stream.
-		expect((await openSse(url, pilot.raw, "?tower_id=t1&run_id=stale-run")).res.status).toBe(409);
-		const afterStale = await getSession(url, ctrl.raw, "t1", "t1/falcon-10@p1");
-		expect(afterStale!.grace_until).toBe(firstDeadline);
-
-		// Reconnect within wait cancels timer and emits NO out_of_contact event.
-		const s3 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
-		expect(s3.res.status).toBe(200);
-		const reconnected = await waitForSession(
-			url,
-			ctrl.raw,
-			"t1",
-			"t1/falcon-10@p1",
-			(s) => s.presence === "live" && s.grace_until === null,
-		);
-		expect(reconnected.presence).toBe("live");
-		await Bun.sleep(300); // Verify cancelled timer does not fire after reconnect.
-		expect((await getSession(url, ctrl.raw, "t1", "t1/falcon-10@p1"))!.presence).toBe("live");
-		expect(presenceEvents.filter((e) => e.session_key === "t1/falcon-10@p1" && e.presence === "out_of_contact")).toEqual([]);
-
-		// Drop s3 and let grace expire -> transitions to out_of_contact and emits event.
-		s3.close();
-		const ooc = await waitForSession(url, ctrl.raw, "t1", "t1/falcon-10@p1", (s) => s.presence === "out_of_contact");
-		expect(ooc.grace_until).toBeNull();
-		expect(ooc.ended_reason).toBeNull();
-		const oocEv = await waitForEvent(
-			presenceEvents,
-			(e) => e.session_key === "t1/falcon-10@p1" && e.presence === "out_of_contact",
-		);
-		expect(oocEv.grace_until).toBeNull();
-		expect(oocEv.ended_reason).toBeNull();
-		watchSse.close();
-
-		// Reconnecting after out_of_contact returns to live; revoking token closes SSE and transitions after grace.
-		const s4 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
-		expect(s4.res.status).toBe(200);
-		await waitForSession(url, ctrl.raw, "t1", "t1/falcon-10@p1", (s) => s.presence === "live");
-		expect((await fetch(`${url}/api/v1/tokens/${pilot.tokenId}`, { method: "DELETE", headers: bearer(ctrl.raw) })).status).toBe(204);
-		expect(await waitEof(s4.res)).toBe("eof");
-		const afterRevokeOoc = await waitForSession(
-			url,
-			ctrl.raw,
-			"t1",
-			"t1/falcon-10@p1",
-			(s) => s.presence === "out_of_contact",
-		);
-		expect(afterRevokeOoc.grace_until).toBeNull();
-	});
-
-	test("server restart (SIGKILL and SIGTERM) starts live sessions out_of_contact with fresh wait and keeps ended final", async () => {
-		const home = mkHome();
-		const first = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "2000", AIRPORT_RESTART_GRACE_MS: "400" });
-		await mkTower(first.url, first.humanToken, "t1");
-		const p1 = await mint(first.url, first.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
-		const p2 = await mint(first.url, first.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "p2" });
-		const p2b = await mint(first.url, first.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f2b", terminal_key: "p2b" });
-		const p3 = await mint(first.url, first.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f3", terminal_key: "p3" });
-
-		await registerSession(first.url, p1.raw, "t1", { key: "t1/f1@p1", terminal: "p1", run_id: "r1" });
-		await registerSession(first.url, p2.raw, "t1", { key: "t1/f2@p2", terminal: "p2", run_id: "r2" });
-		await registerSession(first.url, p2b.raw, "t1", { key: "t1/f2b@p2b", terminal: "p2b", run_id: "r2b" });
-		await registerSession(first.url, p3.raw, "t1", { key: "t1/f3@p3", terminal: "p3", run_id: "r3" });
-		const s1 = await openSse(first.url, p1.raw, "?tower_id=t1&run_id=r1");
-		const s2b = await openSse(first.url, p2b.raw, "?tower_id=t1&run_id=r2b");
-		expect(s1.res.status).toBe(200);
-		expect(s2b.res.status).toBe(200);
-		await waitForSession(first.url, first.humanToken, "t1", "t1/f1@p1", (s) => s.presence === "live");
-		await waitForSession(first.url, first.humanToken, "t1", "t1/f2b@p2b", (s) => s.presence === "live");
-		expect(
-			(
-				await fetch(`${first.url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/f3@p3")}/goodbye`, {
-					method: "POST",
-					headers: jsonBearer(p3.raw),
-					body: JSON.stringify({ run_id: "r3" }),
-				})
-			).status,
-		).toBe(200);
-
-		first.proc.kill("SIGTERM");
-		await first.proc.exited;
-		s1.close();
-		s2b.close();
-
-		const second = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "2000", AIRPORT_RESTART_GRACE_MS: "1500" });
-		const b1 = await getSession(second.url, second.humanToken, "t1", "t1/f1@p1");
-		const b2 = await getSession(second.url, second.humanToken, "t1", "t1/f2@p2");
-		const b2b = await getSession(second.url, second.humanToken, "t1", "t1/f2b@p2b");
-		const b3 = await getSession(second.url, second.humanToken, "t1", "t1/f3@p3");
-		expect(b1!.presence).toBe("out_of_contact");
-		expect(b1!.grace_until).not.toBeNull();
-		expect(b2!.presence).toBe("out_of_contact");
-		expect(b2!.grace_until).toBeNull();
-		expect(b2b!.presence).toBe("out_of_contact");
-		expect(b2b!.grace_until).not.toBeNull();
-		expect(b3!.presence).toBe("ended");
-		expect(b3!.grace_until).toBeNull();
-
-		const s1b = await openSse(second.url, p1.raw, "?tower_id=t1&run_id=r1");
-		expect(s1b.res.status).toBe(200);
-		await waitForSession(second.url, second.humanToken, "t1", "t1/f1@p1", (s) => s.presence === "live" && s.grace_until === null);
-
-		second.proc.kill("SIGKILL");
-		await second.proc.exited;
-		s1b.close();
-
-		const third = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "2000", AIRPORT_RESTART_GRACE_MS: "250" });
-		const c1 = await getSession(third.url, third.humanToken, "t1", "t1/f1@p1");
-		const c2b = await getSession(third.url, third.humanToken, "t1", "t1/f2b@p2b");
-		expect(c1!.presence).toBe("out_of_contact");
-		expect(c1!.grace_until).not.toBeNull();
-		expect(c2b!.presence).toBe("out_of_contact");
-		expect(c2b!.grace_until).toBe(b2b!.grace_until);
-		const cleared = await waitForSession(
-			third.url,
-			third.humanToken,
-			"t1",
-			"t1/f1@p1",
-			(s) => s.presence === "out_of_contact" && s.grace_until === null,
-		);
-		expect(cleared.grace_until).toBeNull();
-	});
-
-	test("goodbye, ended, run finality, restart in place, omitted run_id preservation, late goodbye/ended no-ops, forget_sessions, and no side effects", async () => {
-		const home = mkHome();
-		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "100" });
-		await mkTower(url, humanToken, "t1");
-		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: "t1", terminal_key: "controller:t1" });
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
-
-		const ticketRes = await fetch(`${url}/api/v1/tickets`, {
-			method: "POST",
-			headers: jsonBearer(ctrl.raw),
-			body: JSON.stringify({ place_key: "/work/r-t1", place_label: "r", title: "Stay claimed", body: "Body" }),
-		});
-		const ticket = (await ticketRes.json()) as { id: number };
-		expect(
-			(
-				await fetch(`${url}/api/v1/tickets/${ticket.id}/updates`, {
-					method: "POST",
-					headers: jsonBearer(ctrl.raw),
-					body: JSON.stringify({ state: "ready", text: "ready" }),
-				})
-			).status,
-		).toBe(201);
-		expect(
-			(
-				await fetch(`${url}/api/v1/tickets/${ticket.id}/updates`, {
-					method: "POST",
-					headers: jsonBearer(pilot.raw),
-					body: JSON.stringify({ state: "claimed", text: "working" }),
-				})
-			).status,
-		).toBe(201);
-
 		const key = "t1/f1@p1";
-		const enc = encodeURIComponent(key);
-		expect((await registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
-		const sse1 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
-		expect(sse1.res.status).toBe(200);
-		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
+		const query = `?tower_id=t1&session_key=${encodeURIComponent(key)}`;
+		const register = (run_id?: string) => registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id });
+		const stream = (run: string) => openSse(url, pilot.raw, `${query}&run_id=${run}`);
 
-		// Omitted run_id on live key keeps current run and does not close open connection.
-		const rereg = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
-		expect(rereg.status).toBe(201);
-		expect(rereg.body.run_id).toBe("r1");
-		expect(rereg.body.presence).toBe("live");
+		const r1 = await register("r1");
+		expect(r1.status).toBe(201);
+		expect(r1.body).toMatchObject({ run_id: "r1", presence: "live" });
+		const before = await getSession(url, ctrl.raw, "t1", key);
+		expect(before).toMatchObject({ run_id: "r1", presence: "live" });
+		const dropped = await stream("r1");
+		expect(dropped.res.status).toBe(200);
+		dropped.close();
+		await waitForSseClose(home);
+		expect(await getSession(url, ctrl.raw, "t1", key)).toEqual(before);
 
-		// Pilot cannot call /ended (403); pilot can call /goodbye on own session.
-		expect(
-			(await fetch(`${url}/api/v1/towers/t1/sessions/${enc}/ended`, { method: "POST", headers: bearer(pilot.raw) })).status,
-		).toBe(403);
-		const bye = await fetch(`${url}/api/v1/towers/t1/sessions/${enc}/goodbye`, {
-			method: "POST",
-			headers: jsonBearer(pilot.raw),
-			body: JSON.stringify({ run_id: "r1" }),
-		});
-		expect(bye.status).toBe(200);
-		const byeBody = (await bye.json()) as SessionView;
-		expect(byeBody.presence).toBe("ended");
-		expect(byeBody.ended_reason).toBe("goodbye");
-		expect(await waitEof(sse1.res)).toBe("eof");
-
-		// Repeat /ended on same run is idempotent 200 preserving original ended_reason & presence_changed_at.
-		const repeatEnded = await fetch(`${url}/api/v1/towers/t1/sessions/${enc}/ended`, {
-			method: "POST",
-			headers: jsonBearer(ctrl.raw),
-			body: JSON.stringify({ run_id: "r1" }),
-		});
-		expect(repeatEnded.status).toBe(200);
-		const repeatBody = (await repeatEnded.json()) as SessionView;
-		expect(repeatBody.ended_reason).toBe("goodbye");
-		expect(repeatBody.presence_changed_at).toBe(byeBody.presence_changed_at);
-
-		// Ended run refuses SSE (409) and same-run re-register (409).
-		expect((await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1")).res.status).toBe(409);
-		expect((await registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id: "r1" })).status).toBe(409);
-
-		// Restart in place on ended key with new run_id succeeds and connects.
-		const r2 = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id: "r2" });
+		expect((await openSse(url, ctrl.raw, query)).res.status).toBe(403);
+		const old = await stream("r1");
+		expect(old.res.status).toBe(200);
+		const r2 = await register("r2");
 		expect(r2.status).toBe(201);
-		expect(r2.body.run_id).toBe("r2");
-		expect(r2.body.presence).toBe("out_of_contact");
-		expect(r2.body.ended_reason).toBeNull();
-		const sse2 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r2");
-		expect(sse2.res.status).toBe(200);
-		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
+		expect(r2.body).toMatchObject({ run_id: "r2", presence: "live" });
+		expect(await waitEof(old.res)).toBe("eof");
+		expect((await stream("r1")).res.status).toBe(409);
 
-		// Late goodbye and stale ended for r1 are 200 no-ops and leave r2 live.
-		for (const ep of ["goodbye", "ended"]) {
-			const res = await fetch(`${url}/api/v1/towers/t1/sessions/${enc}/${ep}`, {
-				method: "POST",
-				headers: jsonBearer(ctrl.raw),
-				body: JSON.stringify({ run_id: "r1" }),
-			});
-			expect(res.status, ep).toBe(200);
-			const body = (await res.json()) as SessionView;
-			expect(body.run_id).toBe("r2");
-			expect(body.presence).toBe("live");
-		}
-		expect((await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1")).res.status).toBe(409);
+		const current = await stream("r2");
+		expect(current.res.status).toBe(200);
+		standIn.sendFinished("p1");
+		const ended = await waitForSession(url, ctrl.raw, "t1", key, s => s.presence === "ended");
+		expect(ended).toMatchObject({ run_id: "r2", ended_reason: "process_gone" });
+		expect(await waitEof(current.res)).toBe("eof");
+		expect((await stream("r2")).res.status).toBe(409);
+		expect((await register("r2")).status).toBe(409);
+	});
 
-		// New run_id on live key replaces run, resets to out_of_contact, closes r2's SSE, and rejects stale r2 SSE with 409.
-		const r3 = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id: "r3" });
-		expect(r3.status).toBe(201);
-		expect(r3.body.run_id).toBe("r3");
-		expect(r3.body.presence).toBe("out_of_contact");
-		expect(await waitEof(sse2.res)).toBe("eof");
-		expect((await openSse(url, pilot.raw, "?tower_id=t1&run_id=r2")).res.status).toBe(409);
-
-		// Connect r3, then controller /ended sets ended + process_gone + grace_until null and closes SSE.
-		const sse3 = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r3");
-		expect(sse3.res.status).toBe(200);
-		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
-		const endedRes = await fetch(`${url}/api/v1/towers/t1/sessions/${enc}/ended`, {
-			method: "POST",
-			headers: jsonBearer(ctrl.raw),
-			body: JSON.stringify({ run_id: "r3" }),
+	test("registering an ended session without a run ID starts a new run that forgetting the session closes", async () => {
+		const home = mkHome();
+		const standIn = await attachHerdr(home, "p1");
+		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected();
+		await mkTower(url, humanToken, "t1");
+		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
+		const key = "t1/f1@p1";
+		expect((await registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
+		const sameRun = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
+		expect(sameRun.status).toBe(201);
+		expect(sameRun.body.run_id).toBe("r1");
+		standIn.sendFinished("p1");
+		await waitForSession(url, humanToken, "t1", key, s => s.presence === "ended");
+		standIn.sendStarted("p1");
+		const fresh = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
+		expect(fresh.status).toBe(201);
+		expect(fresh.body).toMatchObject({ presence: "live", ended_reason: null });
+		expect(fresh.body.run_id).not.toBe("r1");
+		const sse = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${fresh.body.run_id}`);
+		expect(sse.res.status).toBe(200);
+		const forgotten = await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, {
+			method: "DELETE",
+			headers: bearer(humanToken),
 		});
-		expect(endedRes.status).toBe(200);
-		const endedBody = (await endedRes.json()) as SessionView;
-		expect(endedBody.presence).toBe("ended");
-		expect(endedBody.ended_reason).toBe("process_gone");
-		expect(endedBody.grace_until).toBeNull();
-		expect(await waitEof(sse3.res)).toBe("eof");
-
-		// Re-registering an ended key with run_id omitted generates a fresh run_<hex>, then forget_sessions closes its SSE.
-		const r4 = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
-		expect(r4.status).toBe(201);
-		expect(r4.body.run_id).toMatch(/^run_[0-9a-f]{16}$/);
-		expect(r4.body.presence).toBe("out_of_contact");
-		expect(r4.body.ended_reason).toBeNull();
-		const sse4 = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${r4.body.run_id}`);
-		expect(sse4.res.status).toBe(200);
-		await waitForSession(url, ctrl.raw, "t1", key, (s) => s.presence === "live");
-		expect(
-			(await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, { method: "DELETE", headers: bearer(ctrl.raw) }))
-				.status,
-		).toBe(204);
-		expect(await waitEof(sse4.res)).toBe("eof");
-
-		// Ticket claim and pilot token remain untouched.
-		const ticketAfter = (await (await fetch(`${url}/api/v1/tickets/${ticket.id}`, { headers: bearer(ctrl.raw) })).json()) as {
-			ticket: { state: string; holder: string | null };
-		};
-		expect(ticketAfter.ticket.state).toBe("claimed");
-		expect(ticketAfter.ticket.holder).toBe("t1/f1@p1");
-		expect((await fetch(`${url}/api/v1/auth/me`, { headers: bearer(pilot.raw) })).status).toBe(200);
+		expect(forgotten.status).toBe(204);
+		expect(await waitEof(sse.res)).toBe("eof");
 	});
 
 	test("exposes derived session presence on flights and towers and omits fields when absent", async () => {
@@ -590,9 +296,6 @@ describe("server session presence", () => {
 		expect("controller_presence" in towerBefore).toBe(false);
 
 		expect((await registerSession(url, pilot.raw, "t1", { key: "t1/falcon-10@p1", terminal: "p1", run_id: "r1" })).status).toBe(201);
-		const pilotSse = await openSse(url, pilot.raw, "?tower_id=t1&run_id=r1");
-		expect(pilotSse.res.status).toBe(200);
-		await waitForSession(url, ctrl.raw, "t1", "t1/falcon-10@p1", (s) => s.presence === "live");
 		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/t1/flights`, { headers: bearer(ctrl.raw) })).json()) as {
 			flights: Array<{ presence?: string; run_id?: string }>;
 		};
@@ -600,9 +303,6 @@ describe("server session presence", () => {
 		expect(flightsAfter.flights[0]!.run_id).toBe("r1");
 
 		expect((await registerSession(url, ctrl.raw, "t1", { key: "controller:t1", terminal: "controller:t1", run_id: "cr1" })).status).toBe(201);
-		const ctrlSse = await openSse(url, ctrl.raw, "?tower_id=t1&run_id=cr1");
-		expect(ctrlSse.res.status).toBe(200);
-		await waitForSession(url, humanToken, "t1", "controller:t1", (s) => s.presence === "live");
 		const towerAfter = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(humanToken) })).json()) as {
 			controller_presence?: string;
 		};
@@ -611,7 +311,9 @@ describe("server session presence", () => {
 
 	test("refuses another flight holding the same working copy or omp_session_id, while allowing same flight and ended runs", async () => {
 		const home = mkHome("airport-conflict-");
-		const { url, humanToken } = await startServer(home);
+		const standIn = await attachHerdr(home, "p1", "p1b", "p2");
+		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected();
 		await mkTower(url, humanToken, "t1");
 		await mkTower(url, humanToken, "t2");
 		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "falcon-10", terminal_key: "p1" });
@@ -672,16 +374,10 @@ describe("server session presence", () => {
 		).toBe(201);
 
 		// Ending falcon-10 releases BOTH its working copy and its omp_session_id so heron-20 can claim both.
-		for (const k of ["t1/falcon-10@p1", "t1/falcon-10@p1b"]) {
-			expect(
-				(
-					await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent(k)}/ended`, {
-						method: "POST",
-						headers: bearer(humanToken),
-					})
-				).status,
-			).toBe(200);
-		}
+		standIn.sendFinished("p1");
+		standIn.sendFinished("p1b");
+		await waitForSession(url, humanToken, "t1", "t1/falcon-10@p1", s => s.presence === "ended");
+		await waitForSession(url, humanToken, "t1", "t1/falcon-10@p1b", s => s.presence === "ended");
 		const afterEnd = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
 			method: "PATCH",
 			headers: jsonBearer(p2.raw),
