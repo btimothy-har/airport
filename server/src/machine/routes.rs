@@ -140,7 +140,6 @@ pub async fn start_flight(
     not_implemented().await
 }
 
-
 pub async fn list_sessions(
     State(state): State<AppState>,
     auth: AuthUser,

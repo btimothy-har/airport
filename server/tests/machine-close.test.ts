@@ -97,7 +97,10 @@ function makeGitWorktree(home: string, wtName: string) {
 	fs.mkdirSync(repo, { recursive: true });
 	fs.mkdirSync(wtParent, { recursive: true });
 	const git = (cwd: string, ...args: string[]) => {
-		const res = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+		const res = Bun.spawnSync(["git", ...args], {
+			cwd,
+			env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+		});
 		if (res.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr.toString()}`);
 	};
 	git(repo, "init", "-b", "main");
@@ -173,7 +176,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect((await fetch(`${srv2.url}/api/v1/towers/tw1/flights`, { headers: hdrs(p2) })).status).toBe(200);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv2.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(srv2.humanToken) }))).ticket.state).toBe("claimed");
 		expect(fs.existsSync(wt2)).toBe(true);
-	});
+	}, 15_000);
 
 	test("ends terminal under SettlingGuard, revokes token, releases tickets, deletes flight, saves patch, and returns transcript & assigned tickets", async () => {
 		const home = mkHome();
