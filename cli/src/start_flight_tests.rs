@@ -1,10 +1,10 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
 use crate::launch::FLIGHT_TEMPLATE;
-use crate::run::{CommandOutput, RunOptions, SystemRunner};
 use crate::test_env::env_of;
 pub(super) use crate::test_support::ScriptedRunner;
 use crate::test_support::{FakeClock, spawn_http, spawn_http_with_body};
+use airport_machine::run::{CommandOutput, RunOptions, SystemRunner};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};

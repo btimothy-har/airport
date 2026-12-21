@@ -25,11 +25,11 @@ use crate::extras::{agent_folder, lay_extras, replace as staged_replace, try_loc
 use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, trimmed_env};
 use crate::keys::set_up_keys;
 use crate::launch::FLIGHT_TEMPLATE;
-use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::server_agent::resolve_path;
 use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
 use crate::{AirportError, Clock, Env, auth, herdr};
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use support::{
     check_no_symlink_dir, check_tree_dirs_no_symlinks, copy_file, copy_tree, default_server_home,
     io_err_at, is_inside, link_into_bin, quote_shell, read_wrapper, server_home, stage_executable,

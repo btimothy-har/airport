@@ -1,8 +1,8 @@
 //! Shared runner for Herdr's two CLI tools (`hc` and `herdr-app`).
 
 use crate::auth::is_flight_env;
-use crate::run::{CommandRunner, RunOptions};
 use crate::{AirportError, Env};
+use airport_machine::run::{CommandRunner, RunOptions};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -191,8 +191,8 @@ pub fn space_of(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, Air
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run::CommandOutput;
     use crate::test_env::env_of;
+    use airport_machine::run::CommandOutput;
 
     struct Fake<F>(F);
     impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Fake<F> {

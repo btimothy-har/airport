@@ -4,8 +4,8 @@ use super::{
     subfolder_of,
 };
 use crate::AirportError;
-use crate::run::{CommandOutput, RunOptions};
 use crate::text::prompt_line;
+use airport_machine::run::{CommandOutput, RunOptions};
 pub use airport_protocol::PlaceSettings;
 use std::collections::HashSet;
 use std::fs;

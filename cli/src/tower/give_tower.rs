@@ -5,7 +5,6 @@ use crate::copies::real;
 use crate::herdr::{TerminalInfo, app_json};
 use crate::http::{HttpClient, ServerConfig, Transport};
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, server_plain_place_text};
-use crate::run::CommandRunner;
 use crate::tower::controller_command::{CONTROLLER_TEMPLATE, controller_folder};
 use crate::tower::folder_claim::{FolderClaimError, ensure_folder_available, read_live_terminals};
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
@@ -16,6 +15,7 @@ use crate::tower::tower_tab::{
 };
 use crate::tower::types::SpacesResponse;
 use crate::{AirportError, Clock, Env};
+use airport_machine::run::CommandRunner;
 use airport_protocol::{API_VERSION, HealthResponse};
 use serde::Serialize;
 use std::cell::OnceCell;

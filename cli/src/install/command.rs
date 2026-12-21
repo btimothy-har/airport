@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::cli::CliIo;
-use crate::run::{CommandRunner, RunOptions};
 use crate::server_agent::resolve_path;
 use crate::ticket_format::option_of;
 use crate::version::{Build, build_text};
 use crate::{AirportError, Clock, Env, auth};
+use airport_machine::run::{CommandRunner, RunOptions};
 
 use super::support::{resolve_checkout_source, which_in_path};
 use super::{InstallTools, install};
@@ -484,7 +484,7 @@ mod tests {
                 _: &str,
                 args: &[&str],
                 opts: RunOptions<'_>,
-            ) -> crate::run::CommandOutput {
+            ) -> airport_machine::run::CommandOutput {
                 if let Some((_, v)) = opts.env.iter().find(|(k, _)| *k == "HERDR_APP_HOME") {
                     *self.saw_herdr_home.lock().unwrap() = Some((*v).to_string());
                 }
@@ -493,7 +493,7 @@ mod tests {
                 } else {
                     format!(r#"{{"argv":["omp","{}"]}}"#, self.role_opt)
                 };
-                crate::run::CommandOutput {
+                airport_machine::run::CommandOutput {
                     code: 0,
                     stdout,
                     stderr: String::new(),

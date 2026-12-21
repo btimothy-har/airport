@@ -7,10 +7,10 @@ use crate::flight_state::{SESSION_ENDED, STARTING_MS, flight_session_key, tower_
 use crate::herdr::{TerminalInfo, live_terminals, space_of};
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
-use crate::run::CommandRunner;
 use crate::ticket_format::terminal_of_session;
 use crate::tower::controller_command::SpacePaths;
 use crate::{AirportError, Clock, Env};
+use airport_machine::run::CommandRunner;
 use airport_protocol::{
     ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, SessionPresence, TicketListResponse,
     TowerStatusFlight, TowerStatusResponse,

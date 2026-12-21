@@ -3,9 +3,9 @@ use super::old_files::sessions_on_old_files;
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
 use crate::park::run_park;
-use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::test_env::env_of;
 use crate::test_support::FakeHttp;
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
 };

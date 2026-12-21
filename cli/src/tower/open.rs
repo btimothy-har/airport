@@ -2,13 +2,13 @@
 
 use crate::auth::user_home_with_override;
 use crate::herdr::{app_json, hc_json};
-use crate::run::{CommandRunner, exit_code};
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
 use crate::tower::folder_claim::{FolderClaimError, FolderClaimErrorKind};
 use crate::tower::give_tower::{
     has_saved_controller, require_install_dir, run_choose_give_tower, run_open_tower,
 };
 use crate::{AirportError, Clock, Env};
+use airport_machine::run::{CommandRunner, exit_code};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

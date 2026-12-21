@@ -6,10 +6,10 @@ use crate::http::{
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::new_flight::{NewFlightInput, create};
 use crate::ops::TowerContext;
-use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::start_flight::start;
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{FlightRecord, Tower, WorkingCopyKind};
 use std::fs;
 use std::path::{Path, PathBuf};

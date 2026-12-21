@@ -1,9 +1,9 @@
 use super::*;
 use crate::guards::refuse_from_flight;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
 use crate::test_support::{RecordingHttp, spawn_http};
+use airport_machine::run::{CommandOutput, RunOptions};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 

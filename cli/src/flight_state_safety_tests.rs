@@ -1,6 +1,6 @@
 use super::*;
-use crate::run::CommandOutput;
 use crate::test_support::{FakeClock, ScriptedRunner};
+use airport_machine::run::CommandOutput;
 
 fn info(state: &str, status: Option<&str>) -> TerminalInfo {
     TerminalInfo {
