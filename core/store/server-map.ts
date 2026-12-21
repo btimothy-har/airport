@@ -110,7 +110,7 @@ function mapTicketUpdate(u: ServerTicketUpdate, fallbackClosedAs: string | null 
 			};
 		case "note": {
 			if (note) return { note, latest: { type: "note", author: u.author, at: u.at } };
-			// Live writes reject empty same-state notes; only legacy backfilled rows can be empty notes.
+			// Live writes reject empty same-state notes; a stored empty note still maps to its state's log entry.
 			const fallbackKind: LogKind =
 				u.state === "blocked" ? "blocked" : u.state === "claimed" ? "claimed" : u.state === "ready" ? "promoted" : u.state === "new" ? "filed" : "done";
 			return { latest: { type: "log", kind: fallbackKind, author: u.author, text: "", at: u.at } };
