@@ -287,7 +287,7 @@ async fn serve() -> Result<(), String> {
     let machine = Arc::new(airport_server::machine::MachineRuntime::from_env(
         &airport_machine::host::ProcessEnv,
         home.clone(),
-        url_file_contents.clone(),
+        url_file_contents.trim_end().to_string(),
         herdr_socket,
         std::env::current_exe().ok().as_deref(),
     ));

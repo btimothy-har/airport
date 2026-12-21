@@ -613,7 +613,8 @@ fn on_pins_airport_home_path_herdr_app_home_and_omp_dir_in_plist() {
         "com.ex.rt",
         &[
             ("AIRPORT_HOME", "rel/ap"),
-            ("PATH", "/opt/homebrew/bin:/usr/bin"),
+            ("XDG_STATE_HOME", "/xdg"),
+            ("PATH", "bin:/usr/bin"),
             ("HERDR_APP_HOME", "rel/herdr"),
             ("PI_CODING_AGENT_DIR", "rel/omp"),
         ],
@@ -631,7 +632,7 @@ fn on_pins_airport_home_path_herdr_app_home_and_omp_dir_in_plist() {
         .collect();
     for (k, v) in [
         ("AIRPORT_HOME", b.root.join("rel/ap").display().to_string()),
-        ("PATH", "/opt/homebrew/bin:/usr/bin".into()),
+        ("PATH", "bin:/usr/bin".into()),
         (
             "HERDR_APP_HOME",
             b.root.join("rel/herdr").display().to_string(),
@@ -645,6 +646,26 @@ fn on_pins_airport_home_path_herdr_app_home_and_omp_dir_in_plist() {
         assert!(compact.contains(&want), "missing {want} in:\n{compact}");
     }
 
+    let xdg_env = b.env("com.ex.rt", &[("XDG_STATE_HOME", "rel/xdg")]);
+    let (r, _) = b.run(Act::On, &xdg_env, |_, a| match a[0] {
+        "print" => out(113, "", ""),
+        "status" => out(1, "", "not running\n"),
+        _ => out(0, "", ""),
+    });
+    r.unwrap();
+    let xdg_compact: String = fs::read_to_string(&plist)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .collect();
+    let want_xdg = format!(
+        "<key>AIRPORT_HOME</key><string>{}</string>",
+        b.root.join("rel/xdg/airport").display()
+    );
+    assert!(
+        xdg_compact.contains(&want_xdg),
+        "missing {want_xdg} in:\n{xdg_compact}"
+    );
     for (label, overrides) in [
         ("unset optional vars", &[][..]),
         (

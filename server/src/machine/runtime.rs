@@ -69,7 +69,7 @@ impl MachineRuntime {
         let path_env = trimmed_var(env, "PATH");
         Self {
             server_home,
-            server_url,
+            server_url: server_url.trim_end().to_string(),
             airport_home,
             install_dir,
             herdr_socket,
@@ -80,7 +80,8 @@ impl MachineRuntime {
         }
     }
 
-    pub fn for_tests() -> Self {
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
         let base = std::env::temp_dir().join("airport-server-test-runtime");
         Self {
             server_home: base.clone(),
@@ -135,6 +136,7 @@ mod tests {
     fn from_env_honors_explicit_overrides_and_fallbacks() {
         let explicit = env_of(&[
             ("AIRPORT_HOME", " /state/ap "),
+            ("XDG_STATE_HOME", "/xdg"),
             ("AIRPORT_INSTALL_DIR", "/opt/airport"),
             ("HERDR_APP_HOME", "/state/herdr"),
             ("PATH", "/opt/bin:/usr/bin"),
@@ -142,7 +144,7 @@ mod tests {
         let rt = MachineRuntime::from_env(
             &explicit,
             PathBuf::from("/state/srv"),
-            "http://127.0.0.1:7777".into(),
+            "http://127.0.0.1:7777\n".into(),
             Some(PathBuf::from("/tmp/hc.sock")),
             Some(Path::new("/other/bin/airport-server")),
         );
@@ -194,7 +196,6 @@ mod tests {
         );
         assert_eq!(xdg.airport_home, PathBuf::from("/xdg/airport"));
         assert_eq!(xdg.install_dir, PathBuf::from("/tmp"));
-    }
 
     #[test]
     fn tower_and_open_locks_reuse_per_key_and_isolate_across_towers() {
