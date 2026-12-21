@@ -212,7 +212,7 @@ fn create_refuses_home_linked_home_subfolder_no_commit_and_folder_tower_states()
         home_refusal
     );
 
-    // 4. Folder tower: plain folder refused in server mode, gone/bare refused, now-a-git-repo refused.
+    // 4. Folder tower: plain folder refused, gone/bare refused, now-a-git-repo refused.
     assert!(
         run_refusal(
             tower_at(&plain, Some(true)),

@@ -314,7 +314,7 @@ fn read_live_terminals_fails_closed_and_run_tower_enforces_guards() {
         (
             &["release"],
             &[],
-            "folder claims are only used in server mode",
+            "folder claims need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE",
         ),
     ];
     for (args, pairs, exp) in cases {

@@ -231,7 +231,7 @@ pub fn run_place(
     let require_server = || -> Result<ServerConfig, AirportError> {
         if ServerConfig::from_env(env).is_none() {
             return Err(AirportError::new(
-                "place settings are only available in server mode",
+                "place settings need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE",
             ));
         }
         ServerConfig::require_from_env(env)
@@ -483,7 +483,7 @@ mod tests {
             )
             .unwrap_err()
             .message,
-            "place settings are only available in server mode"
+            "place settings need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE"
         );
         assert_eq!(
             run_place(

@@ -256,7 +256,7 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
         Some(&uhome),
     )
     .unwrap();
-    assert!(msg3.contains("its place has no clean command in server mode"));
+    assert!(msg3.contains("its place has no clean command"));
     assert!(
         wt_dir.join("dirty.txt").exists(),
         "custom copy must not be removed by git"

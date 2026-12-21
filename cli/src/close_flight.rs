@@ -109,7 +109,7 @@ pub fn close(
     };
     let copy_line = if flight.copy.custom.as_deref().is_some_and(|c| !c.is_empty()) {
         format!(
-            "Its working copy stays at {}: its place has no clean command in server mode",
+            "Its working copy stays at {}: its place has no clean command",
             flight.copy.path
         )
     } else {

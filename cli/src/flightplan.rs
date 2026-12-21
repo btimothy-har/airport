@@ -299,7 +299,7 @@ pub fn run_flightplan_person(
     let space = space_of(runner, env)?;
     if ServerConfig::from_env(env).is_none() {
         return Err(AirportError::new(
-            "flightplan resume and stop run through the airport program only in server mode",
+            "flightplan resume and stop need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE",
         ));
     }
     let cfg = ServerConfig::require_from_env(env)?;
@@ -416,7 +416,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             no_srv.message,
-            "flightplan resume and stop run through the airport program only in server mode"
+            "flightplan resume and stop need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE"
         );
     }
 }

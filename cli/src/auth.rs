@@ -92,7 +92,7 @@ impl ServerConfig {
         }
         if is_flight_env(env) {
             return Err(AirportError::new(format!(
-                "{TOKEN_FILE_ENV} is required for flight commands in server mode"
+                "{TOKEN_FILE_ENV} is required for flight commands"
             )));
         }
         if is_session_env(env) {
@@ -412,7 +412,7 @@ mod tests {
         ] {
             assert_eq!(
                 res.err().unwrap().message,
-                "AIRPORT_TOKEN_FILE is required for flight commands in server mode"
+                "AIRPORT_TOKEN_FILE is required for flight commands"
             );
         }
 

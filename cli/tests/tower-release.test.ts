@@ -8,7 +8,7 @@ import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing
 afterEach(cleanupCliFixtures);
 
 describeCli("airport tower release CLI specs", target => {
-	test("refuses bad subcommands, agent sessions, and non-server mode", async () => {
+	test("refuses bad subcommands, agent sessions, and missing server configuration", async () => {
 		const f = await createCliFixture({ server: true });
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
@@ -37,14 +37,14 @@ describeCli("airport tower release CLI specs", target => {
 		// Claim stays intact after agent refusals.
 		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 
-		// Non-server mode reports the exact folder-claims refusal.
+		// Missing server configuration reports the exact folder-claims refusal.
 		const noServer = await f.run(target, ["tower", "release", f.repo], {
 			env: { [SERVER_URL_FILE_ENV]: "", [ADMIN_TOKEN_FILE_ENV]: "" },
 		});
 		expect(noServer).toEqual({
 			code: 1,
 			stdout: "",
-			stderr: "folder claims are only used in server mode\n",
+			stderr: "folder claims need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE\n",
 		});
 	});
 
