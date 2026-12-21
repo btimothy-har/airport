@@ -121,9 +121,8 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		await admin.agents.createTower({ id: "t1", place_key: "/tmp/shared", place_path: "/tmp/shared" });
-		await admin.agents.createTower({ id: "t2", place_key: "/tmp/shared", place_path: "/tmp/shared" });
 		const m1 = await admin.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const m2 = await admin.http.mintToken({ role: "controller", tower_id: "t2", flight_id: null, terminal_key: "controller:t2" });
+		const m2 = await admin.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: m1.token_file });
 		const c2 = createClient({ baseUrl: srv.url, tokenFile: m2.token_file });
 
@@ -133,7 +132,7 @@ describe("agents client", () => {
 
 		let conflict: unknown;
 		try {
-			await c2.agents.claimFolder("t2");
+			await c2.agents.claimFolder("t1");
 		} catch (error) {
 			conflict = error;
 		}

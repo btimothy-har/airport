@@ -38,7 +38,7 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 
 async function setupNewsHistory() {
 	const w = await setupWorld();
-	await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
+	await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
 	await putFlight(w.url, w.ctrl1, "t1", "falcon-1", "/work/repo-t2");
 	// Legacy history includes away tickets written by this tower and an update on a since-closed ticket.
 	const db = new Database(path.join(w.home, "airport.db"));
@@ -195,8 +195,9 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 	test("seeding sets first pull and explicit start_news to newest update id while repeated start leaves initialized cursor alone", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t3", "/work/repo-t1");
+		await mkTower(w.url, w.humanToken, "t3", "/work/repo-t3");
 		const ctrl3 = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t3", terminal_key: "ctrl3" });
+		const pilot3 = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t3", flight_id: "f3", terminal_key: "term3" });
 
 		expect((await getNews(w.url, w.ctrl1)).body).toEqual({
 			updates: [],
@@ -206,10 +207,10 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			conditions: [],
 		});
 
-		// Create eligible historical news for both t2 (repo-t2) and t3 (repo-t1) before either initializes.
+		// Create eligible historical news for both t2 (repo-t2) and t3 (repo-t3) before either initializes.
 		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "History t2" });
-		const histT3 = await mkTicket(w.url, w.pilot1a, { title: "History t3" });
-		const histCursor = await firstUpdateId(w.url, w.ctrl1, histT3.id);
+		const histT3 = await mkTicket(w.url, pilot3, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "History t3" });
+		const histCursor = await firstUpdateId(w.url, ctrl3, histT3.id);
 
 		// Untouched tower t2 seeds to newest update id on first GET, skipping eligible history; second pull stays seeded.
 		expect((await getNews(w.url, w.ctrl2, "t2")).body).toEqual({
@@ -241,8 +242,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		// Further eligible updates arrive; t2 sees only post-seed news, and repeated start_news leaves t3's cursor alone.
 		const t2After = await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "After seed" });
 		const t2AfterId = await firstUpdateId(w.url, w.ctrl2, t2After.id);
-		const t3After = await mkTicket(w.url, w.pilot1a, { title: "After start" });
-		const t3AfterId = await firstUpdateId(w.url, w.ctrl1, t3After.id);
+		const t3After = await mkTicket(w.url, pilot3, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "After start" });
+		const t3AfterId = await firstUpdateId(w.url, ctrl3, t3After.id);
 
 		const t2Next = await getNews(w.url, w.ctrl2, "t2");
 		expect(t2Next.body.updates.map(u => u.id)).toEqual([t2AfterId]);
@@ -381,7 +382,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 
 	test("release-all for a tower's pilot surfaces as news via controller or human token, while deliberate returns and other towers stay silent", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
+		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl-1b" });
 		const pilot1bOther = await mintToken(w.url, w.humanToken, {
 			role: "pilot",
@@ -396,7 +397,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const tCtrlRel = await mkTicket(w.url, w.ctrl1, { title: "Controller release-all" });
 		const tHumanRel = await mkTicket(w.url, w.ctrl1, { title: "Human release-all" });
 		const tSelf = await mkTicket(w.url, w.ctrl1, { title: "Controller self-claim and done return" });
-		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1", place_label: "Repo T1", title: "Other tower pilot" });
+		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1b", place_label: "Repo T1B", title: "Other tower pilot" });
 		for (const t of [tCtrlRel, tHumanRel, tSelf, tOtherTower]) {
 			expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "promote" })).status).toBe(201);
 		}
@@ -437,7 +438,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "ready", text: "self release" })).status).toBe(201);
 
-		// 5. Pilot of t1b claims tOtherTower in shared place repo-t1, then human calls release-all -> news for t1b, silent for t1.
+		// 5. Pilot of t1b claims tOtherTower in repo-t1b, then human calls release-all -> news for t1b, silent for t1.
 		expect((await postUpdate(w.url, pilot1bOther, tOtherTower.id, { state: "claimed", text: "claim other" })).status).toBe(201);
 		expect(
 			(
