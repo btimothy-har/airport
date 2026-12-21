@@ -3,14 +3,14 @@ use crate::flight_state::tower_label;
 use crate::herdr::space_of;
 use crate::http::{ServerConfig, encode_segment, get_json};
 use crate::ops::{resolve_tower_for_workspace, resolve_tower_target, session_tower_id};
-use crate::text::{char_width, display_width, fit};
 use crate::ticket_format::{
     SHOWN, TimelineItem, build_timeline, close_reason_str, holder_text, log_line, parse_ticket_id,
-    stamp, waits_for_text, who,
+    waits_for_text, who,
 };
 use airport_machine::Env;
 use airport_machine::run::CommandRunner;
-use airport_machine::text::scrub;
+use airport_machine::sessions_format::stamp;
+use airport_machine::text::{char_width, display_width, fit, scrub};
 use airport_protocol::{
     FlightListResponse, FlightRecord, ListedTicket, TicketLabel, TicketListResponse, TicketState,
     TicketView,
