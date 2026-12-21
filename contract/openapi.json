@@ -9826,7 +9826,7 @@
       },
       "TicketUpdateKind": {
         "type": "string",
-        "description": "Explicit lifecycle event kind recorded on each `ticket_updates` row:\n`filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),\n`rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),\n`takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),\n`release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`\n(automatic `release-all` when a session ends or an earlier tower's workspace is gone),\n`return` (`done -> ready`), and `close` (`-> closed`).",
+        "description": "Explicit lifecycle event kind recorded on each `ticket_updates` row:\n`filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),\n`rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),\n`takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),\n`release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),\n`return` (`done -> ready`), and `close` (`-> closed`).",
         "enum": [
           "filed",
           "note",
@@ -9838,7 +9838,6 @@
           "done",
           "release",
           "release_session_end",
-          "release_workspace_gone",
           "return",
           "close"
         ]

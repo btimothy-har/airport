@@ -325,17 +325,6 @@ fn map_ticket_update_and_latest_of_read_server_kind() {
         Some((L::Released, "hi")),
     );
     check(
-        K::ReleaseWorkspaceGone,
-        Ready,
-        a,
-        "hi",
-        None,
-        None,
-        None,
-        Some((L::Released, "hi")),
-        Some((L::Released, "hi")),
-    );
-    check(
         K::Return,
         Ready,
         a,

@@ -60,8 +60,7 @@ CREATE TABLE IF NOT EXISTS ticket_updates (
     kind TEXT NOT NULL DEFAULT 'note'
         CHECK (kind IN (
             'filed', 'note', 'promote', 'rerank', 'claim', 'takeover',
-            'block', 'done', 'release', 'release_session_end',
-            'release_workspace_gone', 'return', 'close'
+            'block', 'done', 'release', 'release_session_end', 'return', 'close'
         ))
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket ON ticket_updates (ticket_id, id);

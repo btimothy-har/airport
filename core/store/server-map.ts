@@ -144,7 +144,6 @@ function mapTicketUpdate(u: ServerTicketUpdate, fallbackClosedAs: string | null 
 			};
 		case "release":
 		case "release_session_end":
-		case "release_workspace_gone":
 		case "return":
 			return {
 				log: { type: "log", ticket: u.ticket_id, kind: "released", author: u.author, text: u.text, at: u.at },
@@ -333,7 +332,7 @@ export function toNewsEntry(u: ServerTicketUpdate): LogEntry & { id: number } {
 				? "blocked"
 				: updateKind === "release"
 					? "let go"
-					: updateKind === "release_session_end" || updateKind === "release_workspace_gone"
+					: updateKind === "release_session_end"
 						? "released"
 						: "filed";
 	return {

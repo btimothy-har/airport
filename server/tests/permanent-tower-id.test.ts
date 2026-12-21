@@ -23,7 +23,6 @@ test("creating a tower without an ID mints one and enforces unique active places
 	expect(tower.id).toMatch(/^tw_[0-9a-f]{16}$/);
 	expect(tower.controller_terminal_key).toBe(`controller:${tower.id}`);
 	expect(tower.ended_at).toBeNull();
-	expect(tower).not.toHaveProperty("taken_from");
 
 	const samePlace = await create("/work/project");
 	expect(samePlace.status).toBe(409);
@@ -61,7 +60,7 @@ test("serve refuses a database of another schema version without changing its by
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toBe(
-		"airport-server serve: this database was made by another build of the airport (schema version 16, this build uses 17): move it and its person token aside to start fresh\n",
+		"airport-server serve: this database was made by another build of the airport (schema version 16, this build uses 18): move it and its person token aside to start fresh\n",
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });

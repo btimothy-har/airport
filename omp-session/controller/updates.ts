@@ -6,7 +6,7 @@ import type { InboxCondition, InboxConditionEntry, TowerStatusResponse } from ".
 import { AirportError } from "../../core/store/store.ts";
 import { scrub, since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
-import { flightOfSession, isControllerName, sessionPrefix, terminalOfSession, WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
+import { flightOfSession, isControllerName, sessionPrefix, terminalOfSession } from "../../core/store/tickets/names.ts";
 import { type LogEntry, type LogKind } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
 
@@ -19,11 +19,9 @@ const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry, label: (author: string
 		`Flight ${label(entry.author)} marked #${entry.ticket} blocked: read it with \`ticket read\` to see what blocks it, then decide or bring it to the user.`,
 	filed: (entry, label, space) =>
 		`${entry.author.startsWith(sessionPrefix(space)) ? `Flight ${label(entry.author)}` : "A flight of another tower"} filed #${entry.ticket}: read it; it waits its turn under one topic at a time unless it ranks at the top of what goes to the user.`,
-	released: (entry, label) => entry.text.startsWith(WORKSPACE_GONE)
-		? `#${entry.ticket} went back to the queue: a flight of an earlier tower of this folder was closed, its workspace being gone; assign it again, to a new flight.`
-		: isControllerName(entry.author) || entry.author === "human"
-			? `#${entry.ticket} went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.`
-			: `#${entry.ticket} went back to the queue: the session of flight ${label(entry.author)} ended; assign it again, to a new flight or to its own once it is started again.`,
+	released: (entry, label) => isControllerName(entry.author) || entry.author === "human"
+		? `#${entry.ticket} went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.`
+		: `#${entry.ticket} went back to the queue: the session of flight ${label(entry.author)} ended; assign it again, to a new flight or to its own once it is started again.`,
 	"let go": (entry, label) => `#${entry.ticket} went back to the queue: flight ${label(entry.author)} let it go; read its reason and notes, then assign it where the work goes.`,
 };
 /** What a flight's server condition asks of the controller, by condition. `terminal` is the flight's terminal. A screen is read with `--lines 0`: a read of lines above 0 sends scroll input to a program that tracks the mouse. */

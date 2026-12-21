@@ -4,7 +4,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { WORKSPACE_GONE } from "../../core/store/tickets/names.ts";
 import { api, bearer, mintToken, mkTicket, postUpdate } from "./tickets-fixture.ts";
 import { testServerEnv } from "../../testing/server.ts";
 
@@ -225,7 +224,7 @@ describe("durability and database open", () => {
 		const negRun = await runServeExpectFail(homeNeg);
 		expect(negRun.exitCode).not.toBe(0);
 		expect(negRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version -1, this build uses 17)",
+			"this database was made by another build of the airport (schema version -1, this build uses 18)",
 		);
 		expect(fs.readFileSync(negPath).equals(negBytes)).toBe(true);
 		expect([`${negPath}-wal`, `${negPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -244,7 +243,7 @@ describe("durability and database open", () => {
 		const walRun = await runServeExpectFail(s.home);
 		expect(walRun.exitCode).not.toBe(0);
 		expect(walRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version 999, this build uses 17)",
+			"this database was made by another build of the airport (schema version 999, this build uses 18)",
 		);
 		expect(fs.readFileSync(walPath).equals(walBytes)).toBe(true);
 		expect([`${walPath}-wal`, `${walPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -889,7 +888,7 @@ describe("controller news, state, and session rows", () => {
 		expect((await getCtrl(restarted.url, w.ctrl2, "t2")).body.conditions).toEqual([]);
 	});
 
-	test("start_news initializes empty state per tower and workspace-gone release is suppressed when the ticket closes", async () => {
+	test("start_news initializes empty state per tower and session-end release is suppressed when the ticket closes", async () => {
 		const w = await setupWorld();
 		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
@@ -902,13 +901,13 @@ describe("controller news, state, and session rows", () => {
 
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
-		const beforeGone = await getNews(w.url, w.ctrl1, "t1");
-		expect((await markRead(w.url, w.ctrl1, { cursor: beforeGone.body.cursor }, "t1")).status).toBe(204);
+		const beforeRelease = await getNews(w.url, w.ctrl1, "t1");
+		expect((await markRead(w.url, w.ctrl1, { cursor: beforeRelease.body.cursor }, "t1")).status).toBe(204);
 
 		expect(
-			(await releaseAll(w.url, w.ctrl1, { holder: "t1/f1@term1", reason: `${WORKSPACE_GONE}: flight f1 was closed` })).status,
+			(await releaseAll(w.url, w.ctrl1, { holder: "t1/f1@term1", reason: "flight session ended" })).status,
 		).toBe(200);
-		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => u.kind)).toEqual(["release_workspace_gone"]);
+		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => u.kind)).toEqual(["release_session_end"]);
 
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "closed", text: "drop", closed_as: "dropped" });
 		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates).toEqual([]);

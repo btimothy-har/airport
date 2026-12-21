@@ -2092,12 +2092,11 @@ export interface components {
          *     `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
          *     `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
          *     `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
-         *     `release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`
-         *     (automatic `release-all` when a session ends or an earlier tower's workspace is gone),
+         *     `release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),
          *     `return` (`done -> ready`), and `close` (`-> closed`).
          * @enum {string}
          */
-        TicketUpdateKind: "filed" | "note" | "promote" | "rerank" | "claim" | "takeover" | "block" | "done" | "release" | "release_session_end" | "release_workspace_gone" | "return" | "close";
+        TicketUpdateKind: "filed" | "note" | "promote" | "rerank" | "claim" | "takeover" | "block" | "done" | "release" | "release_session_end" | "return" | "close";
         TicketUpdatedEventData: {
             state: components["schemas"]["TicketState"];
             /** Format: int64 */
