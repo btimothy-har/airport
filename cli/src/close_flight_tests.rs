@@ -1,8 +1,8 @@
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::run::{CommandOutput, RunOptions};
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, ScriptedRunner, spawn_http};
+use airport_machine::run::{CommandOutput, RunOptions};
 use airport_protocol::{FlightRecord, Tower};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -148,7 +148,7 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
         let mut full = vec!["-C", repo_dir.to_str().unwrap()];
         full.extend_from_slice(args);
         assert_eq!(
-            crate::run::SystemRunner
+            airport_machine::run::SystemRunner
                 .run("git", &full, RunOptions::default())
                 .code,
             0

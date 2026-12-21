@@ -2,8 +2,8 @@ use crate::SystemClock;
 use crate::cli::run_cli;
 use crate::guards::{refuse_change_in_agent_shell, refuse_outside_session};
 use crate::messages::{format_assign_response, parse_assign_args};
-use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_env::env_of;
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{AssignTicketResponse, CloseReason, Ticket, TicketState, WaitOutcome};
 
 struct ForbidRunner;

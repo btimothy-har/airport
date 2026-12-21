@@ -5,8 +5,8 @@ use super::tower_tab::{
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::Clock;
 use crate::http::RawResponse;
-use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_support::FakeHttp;
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, Tower};
 use std::collections::HashMap;
 use std::fs;

@@ -2,9 +2,9 @@ use super::{
     CopyContext, PlaceSettings, RandomUuid, Repo, ServerCopyOptions, UuidGen, WorkingCopy,
     make_copy, make_full_copy,
 };
-use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::test_env::env_of;
 use crate::{AirportError, Clock, Env};
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};

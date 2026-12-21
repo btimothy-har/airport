@@ -118,26 +118,27 @@ pub(crate) fn spawn_http_with_body(
     (url, bg)
 }
 
-type RunnerHandler = Box<dyn Fn(&str, &[&str]) -> crate::run::CommandOutput + Send + Sync>;
+type RunnerHandler =
+    Box<dyn Fn(&str, &[&str]) -> airport_machine::run::CommandOutput + Send + Sync>;
 
 pub(crate) struct ScriptedRunner(pub(crate) Mutex<Vec<Vec<String>>>, RunnerHandler);
 
 impl ScriptedRunner {
     pub(crate) fn new<F>(f: F) -> Self
     where
-        F: Fn(&str, &[&str]) -> crate::run::CommandOutput + Send + Sync + 'static,
+        F: Fn(&str, &[&str]) -> airport_machine::run::CommandOutput + Send + Sync + 'static,
     {
         Self(Mutex::new(Vec::new()), Box::new(f))
     }
 }
 
-impl crate::run::CommandRunner for ScriptedRunner {
+impl airport_machine::run::CommandRunner for ScriptedRunner {
     fn run(
         &self,
         prog: &str,
         args: &[&str],
-        opts: crate::run::RunOptions<'_>,
-    ) -> crate::run::CommandOutput {
+        opts: airport_machine::run::RunOptions<'_>,
+    ) -> airport_machine::run::CommandOutput {
         self.0.lock().unwrap().push(
             std::iter::once(prog)
                 .chain(args.iter().copied())
@@ -156,8 +157,8 @@ impl crate::run::CommandRunner for ScriptedRunner {
 /// or prompt on user/system git configuration.
 pub(crate) fn run_git_isolated(
     args: &[&str],
-    opts: crate::run::RunOptions<'_>,
-) -> crate::run::CommandOutput {
+    opts: airport_machine::run::RunOptions<'_>,
+) -> airport_machine::run::CommandOutput {
     let mut env: Vec<(&str, String)> = opts.env.iter().map(|(k, v)| (*k, v.clone())).collect();
     env.push(("GIT_CONFIG_GLOBAL", "/dev/null".into()));
     env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
@@ -165,12 +166,17 @@ pub(crate) fn run_git_isolated(
     full.push("-c");
     full.push("commit.gpgsign=false");
     full.extend_from_slice(args);
-    let isolated = crate::run::RunOptions {
+    let isolated = airport_machine::run::RunOptions {
         cwd: opts.cwd,
         env: &env,
         timeout: opts.timeout,
     };
-    crate::run::CommandRunner::run(&crate::run::SystemRunner, "git", &full, isolated)
+    airport_machine::run::CommandRunner::run(
+        &airport_machine::run::SystemRunner,
+        "git",
+        &full,
+        isolated,
+    )
 }
 
 pub(crate) fn init_git_repo(dir: &std::path::Path, commit: bool) {
@@ -178,7 +184,7 @@ pub(crate) fn init_git_repo(dir: &std::path::Path, commit: bool) {
     assert_eq!(
         run_git_isolated(
             &["-C", d, "init", "-b", "main"],
-            crate::run::RunOptions::default()
+            airport_machine::run::RunOptions::default()
         )
         .code,
         0
@@ -190,7 +196,7 @@ pub(crate) fn init_git_repo(dir: &std::path::Path, commit: bool) {
             &["-C", d, "commit", "--allow-empty", "-m", "init"],
         ] {
             assert_eq!(
-                run_git_isolated(args, crate::run::RunOptions::default()).code,
+                run_git_isolated(args, airport_machine::run::RunOptions::default()).code,
                 0
             );
         }

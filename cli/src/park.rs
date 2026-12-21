@@ -1,8 +1,8 @@
 //! `airport park`.
 
 use crate::herdr::{app_json, hc_json};
-use crate::run::CommandRunner;
 use crate::{AirportError, Env};
+use airport_machine::run::CommandRunner;
 
 pub fn run_park(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {
     let role = env.get("AIRPORT_ROLE");

@@ -4,12 +4,12 @@ use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::plan_format::plan_line;
-use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
 use crate::text::scrub;
 use crate::ticket_format::flight_of_session;
 use crate::version::{build_text, read_build, short_commit};
 use crate::{AirportError, Clock, Env};
+use airport_machine::run::CommandRunner;
 use airport_protocol::{
     FlightEffort, InboxCondition, PlaceRef, PlaceSettings, Plan, PlanState, SessionActivity,
     SessionPresence, TicketState, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusResponse,

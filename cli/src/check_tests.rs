@@ -1,9 +1,9 @@
 use super::*;
 use crate::cli::run_cli;
 use crate::http::{SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::run::CommandOutput;
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner};
+use airport_machine::run::CommandOutput;
 use airport_protocol::{
     PlaceRef, SessionPresence, TicketState, TowerStatusQueue, TowerStatusTicketRef,
     WorkingCopyKind, WorkingCopyRecord,

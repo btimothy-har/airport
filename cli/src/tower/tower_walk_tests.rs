@@ -6,8 +6,8 @@ use super::tower_tab::{CONTROLLER_STARTING_MS, TowerTabContext};
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::SystemClock;
 use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
-use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_support::FakeClock;
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, CreateTowerRequest, Tower, UpdateTowerRequest};
 use std::collections::HashMap;
 use std::fs;
@@ -92,7 +92,7 @@ struct StatefulHerdr(Arc<Mutex<HerdrState>>);
 impl CommandRunner for StatefulHerdr {
     fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
         if prog == "git" {
-            return crate::run::SystemRunner.run(prog, args, opts);
+            return airport_machine::run::SystemRunner.run(prog, args, opts);
         }
         let mut st = self.0.lock().unwrap();
         st.calls
@@ -384,7 +384,7 @@ fn init_repo(dir: &Path) {
         let mut full = vec!["-C", dir.to_str().unwrap()];
         full.extend_from_slice(args);
         assert_eq!(
-            crate::run::SystemRunner
+            airport_machine::run::SystemRunner
                 .run("git", &full, RunOptions::default())
                 .code,
             0

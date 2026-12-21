@@ -11,9 +11,9 @@ use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::messages::finish_wait;
 use crate::ops::{TowerContext, flight_of};
 use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
-use crate::run::CommandRunner;
 use crate::text::{CONTROLLER_SENDER, check_text, scrub, trim_js};
 use crate::{AirportError, Clock, Env};
+use airport_machine::run::CommandRunner;
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, DeliveryKind, Plan, PlanAct, PlanActRequest,
     PlanActor, PlanAnswerAction, PlanHoldReason, PlanState, SessionListResponse,
@@ -348,8 +348,8 @@ pub fn run_flightplan_person(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run::{CommandOutput, RunOptions};
     use crate::test_env::env_of;
+    use airport_machine::run::{CommandOutput, RunOptions};
 
     fn sv(items: &[&str]) -> Vec<String> {
         items.iter().map(|v| (*v).to_string()).collect()

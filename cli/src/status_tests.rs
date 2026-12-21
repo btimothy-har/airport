@@ -1,7 +1,7 @@
 use super::*;
 use crate::cli::run_cli;
-use crate::run::CommandOutput;
 use crate::test_support::{FakeClock, RecordingHttp, ScriptedRunner};
+use airport_machine::run::CommandOutput;
 use airport_protocol::{
     PlaceRef, Plan, PlanState, PlanStep, PlanStepKind, PlanStepState, SessionActivity,
     SessionPresence, TicketState, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
