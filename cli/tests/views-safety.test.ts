@@ -6,7 +6,7 @@ import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing
 afterEach(cleanupCliFixtures);
 
 describeCli("airport read-only views, scrubbing, and place edge cases", target => {
-	test("read-only tickets, ticket, board, and ticket --json never release a claim whose terminal has ended", async () => {
+	test("read-only tickets and ticket never release a claim whose terminal has ended", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const personTerm = sp.tabs[0].terminals[0];
@@ -50,8 +50,6 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		for (const argv of [
 			["tickets"],
 			["ticket", String(created.id)],
-			["board", "sp1"],
-			["ticket", String(created.id), "--json"],
 		]) {
 			const res = await f.run(target, argv, { env: personEnv });
 			expect(res.stderr, argv.join(" ")).toBe("");

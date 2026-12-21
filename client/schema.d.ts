@@ -2107,6 +2107,7 @@ export interface components {
             presence_changed_at?: number | null;
             repo: components["schemas"]["PlaceRef"];
             run_id?: string | null;
+            session_file?: string | null;
             terminal: string;
             title: string;
             worktree?: string | null;

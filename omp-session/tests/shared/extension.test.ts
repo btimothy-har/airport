@@ -248,16 +248,16 @@ describe("the environment", () => {
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1" });
 		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
 		expect(await controller.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("a controller cannot claim"));
-		await controller.run("flight", { op: "status" });
-		expect(controller.calls().at(-1)?.args).toEqual(["status"]);
+		await controller.run("flight", { op: "start", flight: "a" });
+		expect(controller.calls().at(-1)?.args).toEqual(["start", "a"]);
 	});
 
 	test("git and the airport program are started with the process's environment as it is at the call, the airport program without OMPCODE", async () => {
 		const controller = await polling();
 		process.env.HC_PROBE = "at the first call";
-		await controller.run("flight", { op: "status" });
+		await controller.run("flight", { op: "start", flight: "a" });
 		process.env.HC_PROBE = "at the second call";
-		await controller.run("flight", { op: "status" });
+		await controller.run("flight", { op: "start", flight: "a" });
 		expect(controller.calls().map(call => [call.env.OMPCODE, call.env.HC_PROBE])).toEqual([["unset", "at the first call"], ["unset", "at the second call"]]);
 
 		const flight = await boot(SERVER_FLIGHT_ENV);
@@ -295,7 +295,11 @@ describe("what holds whatever the operation", () => {
 		const updates = await controller.run("flight", { op: "updates" });
 		expect(updates.text).not.toContain("SECRET");
 		controller.program({ out: "flight a is working" });
-		for (const params of [{ op: "status" }, { op: "start", flight: "a" }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
+		expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual({ text: "flight a is working" });
+		const statusOut = await controller.run("flight", { op: "status" });
+		expect(statusOut.isError).toBeUndefined();
+		expect(statusOut.text).toContain(`done: #${id}`);
+		expect(statusOut.text).not.toContain("SECRET");
 		for (const params of [{ op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "merged" }, { op: "note", ticket: id, text: "ok" }]) expect((await controller.run("ticket", params)).text).not.toContain("SECRET");
 	});
 
@@ -336,7 +340,8 @@ describe("what holds whatever the operation", () => {
 			await step("controller flight send", "nothing", () => controller.run("flight", { op: "send", flight: "a", text: "go" }));
 			await step("controller flight assign", "nothing", () => controller.run("flight", { op: "assign", flight: "a", ticket: id }));
 			await step("controller flight sessions", "nothing", () => controller.run("flight", { op: "sessions" }));
-			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }, { op: "status" }];
+			await step("controller flight status", "nothing", () => controller.run("flight", { op: "status" }));
+			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }];
 			for (const params of controllerFlight) await step(`controller flight ${params.op}`, "airport", () => controller.run("flight", params));
 			await step("controller flight watch", "nothing", () => controller.run("flight", { op: "watch", seconds: 10 }));
 			const controllerTicket: [object, string][] = [

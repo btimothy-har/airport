@@ -300,6 +300,7 @@ export async function boot(
 		["shared", "lifecycle.ts"],
 		["shared", "airport-process.ts"],
 		["shared", "tool-reply.ts"],
+		["shared", "status-format.ts"],
 		["shared", "turns.ts"],
 		["shared", "flight-params.ts"],
 		["shared", "board-tool.ts"],
