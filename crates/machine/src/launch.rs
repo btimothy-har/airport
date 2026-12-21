@@ -3,7 +3,10 @@
 use crate::text::{escape_braces, is_js_ws};
 use airport_protocol::FlightRecord;
 use std::collections::HashSet;
-
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
 pub const BIRDS: [&str; 47] = [
     "kestrel", "heron", "osprey", "falcon", "plover", "wren", "finch", "sparrow", "curlew",
@@ -133,4 +136,59 @@ pub fn terminal_name(id: &str, title: &str) -> String {
     };
     let cut = &raw[..raw.len().min(32)];
     cut.strip_suffix('-').unwrap_or(cut).to_string()
+}
+
+pub struct LockGuard(PathBuf);
+
+impl LockGuard {
+    pub fn dir(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<Option<LockGuard>> {
+    match fs::create_dir(dir) {
+        Ok(()) => return Ok(Some(LockGuard(dir.to_path_buf()))),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let meta = match fs::metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let age = meta
+        .modified()
+        .ok()
+        .and_then(|m| now.duration_since(m).ok())
+        .unwrap_or(Duration::ZERO);
+    if age < stale {
+        return Ok(None);
+    }
+    // Two takers that both judged the lock stale can both win if the later rename moves the earlier one's fresh lock.
+    let stale_dir = sibling_with_suffix(dir, &format!(".{}.stale", std::process::id()));
+    if let Err(e) = fs::rename(dir, &stale_dir) {
+        return match e.kind() {
+            ErrorKind::NotFound | ErrorKind::AlreadyExists => Ok(None),
+            _ => Err(e),
+        };
+    }
+    let _ = fs::remove_dir_all(&stale_dir);
+    match fs::create_dir(dir) {
+        Ok(()) => Ok(Some(LockGuard(dir.to_path_buf()))),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e),
+    }
 }
