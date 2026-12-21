@@ -17,8 +17,9 @@ describeCli("airport flightplan stop handling", target => {
 		const ctrlTerm = sp.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.upsertFlight(towerId, "owl-1", {
 			id: "owl-1",
 			title: "Test flight",
 			charter: "Ship it",
@@ -29,13 +30,13 @@ describeCli("airport flightplan stop handling", target => {
 		});
 		const pilotMint = await admin.http.mintToken({
 			role: "pilot",
-			tower_id: "sp1",
+			tower_id: towerId,
 			flight_id: "owl-1",
 			terminal_key: "t9",
 		});
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotMint.token_file });
-		await pilot.agents.registerSession("sp1", { key: "sp1/owl-1@t9", terminal: "t9" });
-		await pilot.agents.updateSession("sp1", "sp1/owl-1@t9", { terminal: "t9", omp_session_id: "omp-1" });
+		await pilot.agents.registerSession(towerId, { key: `${towerId}/owl-1@t9`, terminal: "t9" });
+		await pilot.agents.updateSession(towerId, `${towerId}/owl-1@t9`, { terminal: "t9", omp_session_id: "omp-1" });
 		const filed = await pilot.plans.create({
 			omp_session_id: "omp-1",
 			base: "main",
@@ -47,13 +48,13 @@ describeCli("airport flightplan stop handling", target => {
 			],
 		});
 		await pilot.plans.act(filed.id, { by: "pilot", act: { op: "start", id: "build" } });
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 
 		async function runStoppedAnswer(label: string, sig: "SIGTERM" | "SIGINT", argv: string[], expectedStdout: string) {
 			const pidFile = path.join(f.repo, `.pid-fp-${label}`);
 			let deliveryId: number | undefined;
 			const watcher = pilot.events({
-				towerId: "sp1",
+				towerId,
 				scope: ["delivery_created"],
 				onEvent: async () => {
 					const pending = (await pilot.deliveries.list("t9")).find(d => d.kind === "plan_hold" && d.state === "pending");

@@ -17,13 +17,14 @@ async function setupAssignFixture(f: CliFixture) {
 	// tStart has no agent status yet (still starting within 120 s).
 
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	const towerId = tower.id;
 	for (const [id, terminal] of [
 		["a", tA],
 		["ab", tAB],
 		["st", tStart],
 	] as const) {
-		await admin.agents.upsertFlight("sp1", id, {
+		await admin.agents.upsertFlight(towerId, id, {
 			id,
 			title: `flight ${id}`,
 			charter: "work",
@@ -33,13 +34,13 @@ async function setupAssignFixture(f: CliFixture) {
 			copy: { path: `${f.repo}-${id}`, branch: `wt/${id}`, base: "main" },
 		});
 	}
-	const mint = async (flightId: string, terminal: string, towerId = "sp1") => {
-		const m = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: flightId, terminal_key: terminal });
+	const mint = async (flightId: string, terminal: string, tid = towerId) => {
+		const m = await admin.http.mintToken({ role: "pilot", tower_id: tid, flight_id: flightId, terminal_key: terminal });
 		const client = createClient({ baseUrl: f.server!.url, tokenFile: m.token_file });
-		await client.agents.registerSession(towerId, { key: `${towerId}/${flightId}@${terminal}`, terminal });
-		await client.agents.updateSession(towerId, `${towerId}/${flightId}@${terminal}`, {
+		await client.agents.registerSession(tid, { key: `${tid}/${flightId}@${terminal}`, terminal });
+		await client.agents.updateSession(tid, `${tid}/${flightId}@${terminal}`, {
 			terminal,
-			worktree: `${f.repo}-${towerId}-${flightId}`,
+			worktree: `${f.repo}-${tid}-${flightId}`,
 		});
 		return client;
 	};
@@ -51,14 +52,14 @@ async function setupAssignFixture(f: CliFixture) {
 		await admin.tickets.postUpdate(tk.id, { state: "ready", text: "" });
 		return tk;
 	};
-	return { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady };
+	return { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady, towerId };
 }
 
 describeCli("airport assign safety and edge cases", target => {
 	test("exact flight id matching, 60-line text whole, astral 2000/2001 bounds, and mixed-case tags", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tAB, clientA, clientAB, fileReady } = await setupAssignFixture(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, tAB, clientA, clientAB, fileReady, towerId } = await setupAssignFixture(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const t1 = await fileReady("one");
 		const t2 = await fileReady("two");
 		// Astral 2001 code points and mixed-case tags refused before delivery.
@@ -71,8 +72,8 @@ describeCli("airport assign safety and edge cases", target => {
 		expect(mixedTag.code).toBe(1);
 		expect(mixedTag.stderr).toBe("assign needs a text with no <hc> or <system-…> tag\n");
 
-		const ackA = startAckStream(clientA, tA);
-		const ackAB = startAckStream(clientAB, tAB);
+		const ackA = startAckStream(clientA, tA, "idle_started", towerId);
+		const ackAB = startAckStream(clientAB, tAB, "idle_started", towerId);
 		await Promise.all([ackA.ready, ackAB.ready]);
 		try {
 			// Exact id match: assigning to "a" delivers only to "a", never prefix-colliding "ab".
@@ -97,9 +98,9 @@ describeCli("airport assign safety and edge cases", target => {
 
 	test("refuses starting, closed-live, and other-tower-live holders; reassigns blocked ended holder and done tickets", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady } = await setupAssignFixture(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
-		const ackA = startAckStream(clientA, tA);
+		const { ctrlTerm, tA, tAB, tStart, admin, clientA, clientAB, clientStart, mint, fileReady, towerId } = await setupAssignFixture(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const ackA = startAckStream(clientA, tA, "idle_started", towerId);
 		await ackA.ready;
 		try {
 			// 1. Still-starting holder is NOT put back and nothing is delivered.
@@ -107,10 +108,10 @@ describeCli("airport assign safety and edge cases", target => {
 			await clientStart.tickets.postUpdate(tStarting.id, { state: "claimed", text: "mine" });
 			const resStarting = await f.run(target, ["assign", "a", String(tStarting.id)], { env: ctrlEnv });
 			expect(resStarting.code).toBe(1);
-			expect(resStarting.stderr).toBe(`ticket #${tStarting.id} is held by sp1/st@${tStart}: ask its pilot to let it go\n`);
+			expect(resStarting.stderr).toBe(`ticket #${tStarting.id} is held by ${towerId}/st@${tStart}: ask its pilot to let it go\n`);
 			const startingAfter = (await admin.tickets.get(tStarting.id)).ticket;
 			expect(startingAfter.state).toBe("claimed");
-			expect(startingAfter.holder).toBe(`sp1/st@${tStart}`);
+			expect(startingAfter.holder).toBe(`${towerId}/st@${tStart}`);
 			expect(ackA.acked).toHaveLength(0);
 
 			// 2. Closed flight whose terminal still runs: claimed refused (nothing delivered, holder kept), done assigned immediately.
@@ -126,11 +127,11 @@ describeCli("airport assign safety and edge cases", target => {
 			const resClosedLive = await f.run(target, ["assign", "a", String(tClosedClaimed.id)], { env: ctrlEnv });
 			expect(resClosedLive.code).toBe(1);
 			expect(resClosedLive.stderr).toBe(
-				`ticket #${tClosedClaimed.id} is held by sp1/gone@${tClosedLive}, whose terminal ${tClosedLive} may still run: end it in Herdr\n`,
+				`ticket #${tClosedClaimed.id} is held by ${towerId}/gone@${tClosedLive}, whose terminal ${tClosedLive} may still run: end it in Herdr\n`,
 			);
 			const closedAfter = (await admin.tickets.get(tClosedClaimed.id)).ticket;
 			expect(closedAfter.state).toBe("claimed");
-			expect(closedAfter.holder).toBe(`sp1/gone@${tClosedLive}`);
+			expect(closedAfter.holder).toBe(`${towerId}/gone@${tClosedLive}`);
 			expect(ackA.acked).toHaveLength(0);
 
 			const rClosedDone = await f.run(target, ["assign", "a", String(tClosedDone.id)], { env: ctrlEnv });

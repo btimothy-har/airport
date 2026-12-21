@@ -11,8 +11,9 @@ describeCli("airport flightplan", target => {
 		const ctrlTerm = sp.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		const tower = await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.upsertFlight(towerId, "owl-1", {
 			id: "owl-1",
 			title: "Test flight",
 			charter: "Ship it",
@@ -23,13 +24,13 @@ describeCli("airport flightplan", target => {
 		});
 		const pilotMint = await admin.http.mintToken({
 			role: "pilot",
-			tower_id: "sp1",
+			tower_id: towerId,
 			flight_id: "owl-1",
 			terminal_key: "t9",
 		});
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotMint.token_file });
-		await pilot.agents.registerSession("sp1", { key: "sp1/owl-1@t9", terminal: "t9" });
-		await pilot.agents.updateSession("sp1", "sp1/owl-1@t9", { terminal: "t9", omp_session_id: "omp-1" });
+		await pilot.agents.registerSession(towerId, { key: `${towerId}/owl-1@t9`, terminal: "t9" });
+		await pilot.agents.updateSession(towerId, `${towerId}/owl-1@t9`, { terminal: "t9", omp_session_id: "omp-1" });
 		const filed = await pilot.plans.create({
 			omp_session_id: "omp-1",
 			base: "main",
@@ -46,7 +47,7 @@ describeCli("airport flightplan", target => {
 			act: { op: "criteria", id: "build", criteria: ["tests pass", "fmt clean"], reason: "add fmt" },
 		});
 
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const shown = await f.run(target, ["flightplan", "show", "owl-1"], { env: ctrlEnv });
 		expect(shown.code).toBe(0);
 		expect(shown.stderr).toBe("");

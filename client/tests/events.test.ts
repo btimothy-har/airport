@@ -39,31 +39,41 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
+		const t1 = await human.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		const t2 = await human.agents.createTower({ place_key: "/work/repo-t2", place_path: "/tmp/t2" });
+		const ctrl1 = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null, terminal_key: `controller:${t1.id}` });
+		const ctrl2 = await mintTokenFile(srv, { role: "controller", tower_id: t2.id, flight_id: null, terminal_key: `controller:${t2.id}` });
+		const ctrl1Client = createClient({ baseUrl: srv.url, tokenFile: ctrl1.tokenFile });
+		const ctrl2Client = createClient({ baseUrl: srv.url, tokenFile: ctrl2.tokenFile });
 
 		const queue = makeQueue<ServerEvent>();
 		const stream = human.events({
-			towerId: "t1",
-			scope: ["tower_created"],
+			towerId: t1.id,
+			scope: ["delivery_created"],
 			onEvent: ev => queue.push(ev),
 		});
 		try {
 			await stream.ready;
-			// Emits tower_created on t2 (wrong tower), delivery_created on t1 (wrong scope), then tower_created on t1 (matches both).
-			await human.agents.createTower({ id: "t2", place_key: "/work/repo-t2", place_path: "/tmp/t2" });
-			await ctrlClient.deliveries.create({
-				tower_id: "t1",
-				terminal_key: "t1/f1@p1",
+			// Emits delivery_created on t2 (wrong tower), scratchpad_updated on t1 (wrong scope), then delivery_created on t1 (matches both).
+			await ctrl2Client.deliveries.create({
+				tower_id: t2.id,
+				terminal_key: `${t2.id}/f1@p1`,
 				kind: "direct",
 				sender: "controller",
-				payload: "filtered by scope",
+				payload: "filtered by tower",
 			});
-			await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+			await ctrl1Client.scratchpad.create(t1.id, { text: "filtered by scope", standing_rule: false });
+			await ctrl1Client.deliveries.create({
+				tower_id: t1.id,
+				terminal_key: `${t1.id}/f1@p1`,
+				kind: "direct",
+				sender: "controller",
+				payload: "matches both",
+			});
 
 			const ev = await queue.next();
-			expect(ev.type).toBe("tower_created");
-			expect(ev.tower_id).toBe("t1");
+			expect(ev.type).toBe("delivery_created");
+			expect(ev.tower_id).toBe(t1.id);
 			expect(stream.lastEventId).toBe(String(ev.id));
 			expect(queue.count()).toBe(0);
 		} finally {
@@ -76,7 +86,7 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await client.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		await client.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 
 		const resyncs = makeQueue<ResyncData>();
 		const stream = client.events({
@@ -117,9 +127,9 @@ describe("events stream", () => {
 		});
 		try {
 			await stream.ready;
-			await client.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+			const t1 = await client.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 			const first = await queue.next();
-			expect(first.tower_id).toBe("t1");
+			expect(first.tower_id).toBe(t1.id);
 			expect(stream.lastEventId).toBe(String(first.id));
 
 			// Gate reconnect while restarting server and committing t2 so t2 can only arrive through Last-Event-ID replay.
@@ -127,12 +137,12 @@ describe("events stream", () => {
 			await srv1.stop("SIGTERM");
 			const srv2 = await startServer(home);
 			const client2 = createClient({ baseUrl: srv2.url, tokenFile: srv2.humanTokenFile });
-			await client2.agents.createTower({ id: "t2", place_key: "/work/repo-t2", place_path: "/tmp/t2" });
+			const t2 = await client2.agents.createTower({ place_key: "/work/repo-t2", place_path: "/tmp/t2" });
 
 			allowReconnect = true;
 			const second = await queue.next();
 			expect(second.type).toBe("tower_created");
-			expect(second.tower_id).toBe("t2");
+			expect(second.tower_id).toBe(t2.id);
 			expect(second.id).toBeGreaterThan(first.id);
 			expect(queue.count()).toBe(0);
 		} finally {
@@ -154,9 +164,10 @@ describe("events stream", () => {
 			tokenFile: srv1.humanTokenFile,
 		});
 
+		const t1 = await client.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
 		const resyncs = makeQueue<ResyncData>();
 		const stream = client.events({
-			towerId: "t1",
+			towerId: t1.id,
 			initialRetryMs: 25,
 			maxRetryMs: 100,
 			onEvent: () => {},
@@ -170,7 +181,7 @@ describe("events stream", () => {
 			await srv1.stop("SIGTERM");
 			const srv2 = await startServer(home);
 			const client2 = createClient({ baseUrl: srv2.url, tokenFile: srv2.humanTokenFile });
-			await client2.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+			await client2.agents.createTower({ place_key: "/work/repo-t2", place_path: "/tmp/t2" });
 
 			allowReconnect = true;
 			const resync = await resyncs.next();
@@ -260,36 +271,36 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/work/repo-t1" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", place_path: "/work/repo-t1" });
 		const pilot = await mintTokenFile(srv, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: tower.id,
 			flight_id: "f1",
 			terminal_key: "p1",
 		});
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
-		await pilotClient.agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000011" });
+		await pilotClient.agents.registerSession(tower.id, { key: `${tower.id}/f1@p1`, terminal: "p1", run_id: "run_0000000000000011" });
 
 		const live = pilotClient.events({
-			towerId: "t1",
+			towerId: tower.id,
 			runId: "run_0000000000000011",
 			scope: ["delivery_created"],
 			onEvent: () => {},
 		});
 		try {
 			await live.ready;
-			const rows = await human.agents.listSessions("t1", "t1/f1@p1");
+			const rows = await human.agents.listSessions(tower.id, `${tower.id}/f1@p1`);
 			expect(rows[0]).toMatchObject({ run_id: "run_0000000000000011", presence: "live" });
 		} finally {
 			live.close();
 			await live.closed;
 		}
 
-		await pilotClient.agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000022" });
+		await pilotClient.agents.registerSession(tower.id, { key: `${tower.id}/f1@p1`, terminal: "p1", run_id: "run_0000000000000022" });
 
 		const errors: Error[] = [];
 		const stale = pilotClient.events({
-			towerId: "t1",
+			towerId: tower.id,
 			runId: "run_0000000000000011",
 			scope: ["delivery_created"],
 			initialRetryMs: 25,

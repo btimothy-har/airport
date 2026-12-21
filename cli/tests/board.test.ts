@@ -7,14 +7,15 @@ afterEach(cleanupCliFixtures);
 async function seedBoardFixture() {
 	const f = await createCliFixture({ server: true });
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	const towerId = tower.id;
 	const addFlight = async (id: string, title: string, terminal: string) => {
-		await admin.agents.upsertFlight("sp1", id, {
+		await admin.agents.upsertFlight(towerId, id, {
 			id, title, charter: title,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			terminal, launched: 1, copy: { kind: "full", path: f.repo, branch: `feat/${id}`, base: "main" },
 		});
-		const tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: id, terminal_key: terminal });
+		const tok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: id, terminal_key: terminal });
 		return createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
 	};
 	const pilotA = await addFlight("a", "Fix parser", "t1");
@@ -68,14 +69,14 @@ async function seedBoardFixture() {
 	const otherTicket = await admin.tickets.create({ place_key: otherPlace, place_label: "alpha", title: "Other place ticket", body: "O" });
 	await admin.tickets.postUpdate(otherTicket.id, { state: "ready", text: "ready" });
 
-	return { f, blocker, parent, childReady, blockedA, doneTicket, newTicket, otherPlace, otherTicket };
+	return { f, towerId, blocker, parent, childReady, blockedA, doneTicket, newTicket, otherPlace, otherTicket };
 }
 
 describeCli("airport board behaviour specs", target => {
 	test("board scopes and filters ticket rows, links only HTTPS pulls, and refuses bad arguments without calling Herdr", async () => {
-		const { f, blocker, parent, childReady, blockedA, doneTicket, newTicket, otherPlace, otherTicket } = await seedBoardFixture();
+		const { f, towerId, blocker, parent, childReady, blockedA, doneTicket, newTicket, otherPlace, otherTicket } = await seedBoardFixture();
 
-		const base = await f.run(target, ["board", "sp1"], { env: { TZ: "UTC" } });
+		const base = await f.run(target, ["board", towerId], { env: { TZ: "UTC" } });
 		expect(base.code).toBe(0);
 		expect(base.stderr).toBe("");
 		const board = JSON.parse(base.stdout);
@@ -92,41 +93,41 @@ describeCli("airport board behaviour specs", target => {
 		expect(doneRow.pullText).toBeUndefined();
 
 		// All scope includes the other place even though both places have the same label.
-		const allRes = await f.run(target, ["board", "sp1", "--scope", "all"], { env: { TZ: "UTC" } });
+		const allRes = await f.run(target, ["board", towerId, "--scope", "all"], { env: { TZ: "UTC" } });
 		expect(allRes.code).toBe(0);
 		const allBoard = JSON.parse(allRes.stdout);
 		const allReady = allBoard.queues.find((x: { id: string }) => x.id === "ready").rows;
 		expect(allReady.map((r: { id: number }) => r.id)).toEqual(expect.arrayContaining([parent.id, otherTicket.id]));
-		const byPlace = JSON.parse((await f.run(target, ["board", "sp1", "--scope", otherPlace])).stdout);
+		const byPlace = JSON.parse((await f.run(target, ["board", towerId, "--scope", otherPlace])).stdout);
 		expect(byPlace.queues.find((x: { id: string }) => x.id === "ready").rows.map((r: { id: number }) => r.id)).toEqual([otherTicket.id]);
 
 		// A label value is trimmed and case-folded before matching.
-		const byLabel = JSON.parse((await f.run(target, ["board", "sp1", "--scope", "all", "--label", " Idea "], { env: { TZ: "UTC" } })).stdout);
+		const byLabel = JSON.parse((await f.run(target, ["board", towerId, "--scope", "all", "--label", " Idea "], { env: { TZ: "UTC" } })).stdout);
 		expect(byLabel.queues.find((x: { id: string }) => x.id === "ready").rows.map((r: { id: number }) => r.id)).toEqual([parent.id]);
 
-		const byAssignee = JSON.parse((await f.run(target, ["board", "sp1", "--assignee", "a"], { env: { TZ: "UTC" } })).stdout);
+		const byAssignee = JSON.parse((await f.run(target, ["board", towerId, "--assignee", "a"], { env: { TZ: "UTC" } })).stdout);
 		expect(byAssignee.queues.find((x: { id: string }) => x.id === "progress").rows.map((r: { id: number }) => r.id)).toEqual([blockedA.id]);
 
-		const unassigned = JSON.parse((await f.run(target, ["board", "sp1", "--assignee", "-"], { env: { TZ: "UTC" } })).stdout);
+		const unassigned = JSON.parse((await f.run(target, ["board", towerId, "--assignee", "-"], { env: { TZ: "UTC" } })).stdout);
 		expect(unassigned.queues.find((x: { id: string }) => x.id === "progress").count).toBe(0);
 		expect(unassigned.queues.find((x: { id: string }) => x.id === "ready").rows.map((r: { id: number }) => r.id).sort((a: number, b: number) => a - b)).toEqual([blocker.id, parent.id, childReady.id]);
 
-		const byFind = JSON.parse((await f.run(target, ["board", "sp1", "--find", `#${parent.id}`], { env: { TZ: "UTC" } })).stdout);
+		const byFind = JSON.parse((await f.run(target, ["board", towerId, "--find", `#${parent.id}`], { env: { TZ: "UTC" } })).stdout);
 		expect(byFind.queues.find((x: { id: string }) => x.id === "ready").rows.map((r: { id: number }) => r.id)).toEqual([parent.id]);
 
-		const findFlag = JSON.parse((await f.run(target, ["board", "sp1", "--find", "--assignee"], { env: { TZ: "UTC" } })).stdout);
+		const findFlag = JSON.parse((await f.run(target, ["board", towerId, "--find", "--assignee"], { env: { TZ: "UTC" } })).stdout);
 		expect(findFlag.queues.find((x: { id: string }) => x.id === "new").rows.map((r: { id: number }) => r.id)).toEqual([newTicket.id]);
 		expect(findFlag.filters.find((x: { id: string }) => x.id === "assignee")).toMatchObject({ chosen: "", set: false });
 
 		// Errors.
 		for (const [argv, err] of [
 			[["board"], "board needs <space id>\n"],
-			[["board", "sp1", "--scope"], "--scope needs a value\n"],
-			[["board", "sp1", "--assignee"], "--assignee needs a value\n"],
-			[["board", "sp1", "--label"], "--label needs a value\n"],
-			[["board", "sp1", "--find"], "--find needs a value\n"],
+			[["board", towerId, "--scope"], "--scope needs a value\n"],
+			[["board", towerId, "--assignee"], "--assignee needs a value\n"],
+			[["board", towerId, "--label"], "--label needs a value\n"],
+			[["board", towerId, "--find"], "--find needs a value\n"],
 			[["board", "sp9"], "this workspace has no tower yet\n"],
-			[["board", "sp1", "--scope", "/nope"], "no repository /nope has tickets\n"],
+			[["board", towerId, "--scope", "/nope"], "no repository /nope has tickets\n"],
 		] as [string[], string][]) {
 			const res = await f.run(target, argv);
 			expect(res.code).toBe(1);

@@ -94,9 +94,11 @@ describe("server place settings", () => {
 
 	test("authorization enforces human-only writes/list, controller own-folder resolve only, and pilot 403", async () => {
 		const srv = await startServer(mkHome());
-		expect((await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { id: "sp1", place_key: "/repos/alpha/areas/team-a", place_path: "/repos/alpha/areas/team-a" })).status).toBe(201);
-		const ctrl = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
-		const pilot = await mintToken(srv.url, srv.humanToken, "pilot", "sp1", "t1", "heron-10");
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", place_path: "/repos/alpha/areas/team-a" });
+		expect(towerRes.status).toBe(201);
+		const { id: sp1 } = (await towerRes.json()) as { id: string };
+		const ctrl = await mintToken(srv.url, srv.humanToken, "controller", sp1, `controller:${sp1}`);
+		const pilot = await mintToken(srv.url, srv.humanToken, "pilot", sp1, "t1", "heron-10");
 		expect((await api(srv.url, srv.humanToken, "PUT", "/api/v1/places", { folder: "/repos/alpha", extra_paths: ["tools/meta"] })).status).toBe(200);
 
 		expect((await api(srv.url, null, "GET", "/api/v1/places")).status).toBe(401);
@@ -218,7 +220,9 @@ describe("server place settings", () => {
 	test("WorkingCopyRecord round-trips kind and subfolder and reads legacy rows without kind as full", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		expect((await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { id: "sp1", place_key: "/repos/alpha/areas/team-a", place_path: "/repos/alpha/areas/team-a" })).status).toBe(201);
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", place_path: "/repos/alpha/areas/team-a" });
+		expect(towerRes.status).toBe(201);
+		const { id: sp1 } = (await towerRes.json()) as { id: string };
 
 		const baseFlight = {
 			title: "Partial copy flight",
@@ -226,7 +230,7 @@ describe("server place settings", () => {
 			repo: { key: "/repos/alpha/.git", label: "alpha", main: "/repos/alpha" },
 			launched: 1000,
 		};
-		const put = await api(srv.url, srv.humanToken, "PUT", "/api/v1/towers/sp1/flights/heron-10", {
+		const put = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-10`, {
 			...baseFlight,
 			id: "heron-10",
 			terminal: "t1",
@@ -235,7 +239,7 @@ describe("server place settings", () => {
 		expect(put.status).toBe(200);
 		expect(await put.json()).toMatchObject({ copy: { kind: "partial", subfolder: "areas/team-a" } });
 
-		const badSub = await api(srv.url, srv.humanToken, "PUT", "/api/v1/towers/sp1/flights/heron-11", {
+		const badSub = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-11`, {
 			...baseFlight,
 			id: "heron-11",
 			terminal: "t2",
@@ -246,11 +250,11 @@ describe("server place settings", () => {
 		const db = new Database(path.join(home, "airport.db"));
 		db.run(
 			"INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)",
-			["sp1", "heron-12", "Legacy", "Legacy", JSON.stringify(baseFlight.repo), "t3", 1002, JSON.stringify({ path: "/wt/legacy", branch: "wt/legacy", base: "refs/heads/main" })],
+			[sp1, "heron-12", "Legacy", "Legacy", JSON.stringify(baseFlight.repo), "t3", 1002, JSON.stringify({ path: "/wt/legacy", branch: "wt/legacy", base: "refs/heads/main" })],
 		);
 		db.close();
 
-		const list = await api(srv.url, srv.humanToken, "GET", "/api/v1/towers/sp1/flights");
+		const list = await api(srv.url, srv.humanToken, "GET", `/api/v1/towers/${sp1}/flights`);
 		expect(list.status).toBe(200);
 		const flights = ((await list.json()) as { flights: { id: string; copy: { kind: string; subfolder?: string } }[] }).flights;
 		expect(flights.find(f => f.id === "heron-10")?.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });

@@ -42,15 +42,16 @@ async function seedTower(f: CliFixture, space = "sp1", ctrlTermOverride?: string
 	const sp = f.world.space(space, f.repo);
 	const ctrlTerm = ctrlTermOverride ?? sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: space, place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-	await admin.agents.updateTower(space, {
+	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	const towerId = tower.id;
+	await admin.agents.updateTower(towerId, {
 		label: "alpha",
 		folder: f.repo,
 		space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo, folder: null },
 		controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1_000, launched: 1_000 },
 	});
-	return { sp, ctrlTerm, admin };
+	return { sp, ctrlTerm, admin, towerId };
 }
 
 describeCli("flight safety: read-then-act race, exact matching, and close", target => {
@@ -82,14 +83,14 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		const op = "start";
 		test(`${op} acts on flight as first read when another command restarts it mid-command (${sessionKind})`, async () => {
 				const f = await createCliFixture({ server: true });
-				const { ctrlTerm, admin } = await seedTower(f);
+				const { ctrlTerm, admin, towerId } = await seedTower(f);
 				const oldTerm = f.world.shell(f.repo);
 				const launched = arrange(f, oldTerm);
 				const wt = path.join(path.dirname(f.repo), `wt-race-${sessionKind}-${op}`);
 				tempDirs.push(wt);
 				git(f.repo, "worktree", "add", "-q", "-b", `wt/race-${sessionKind}-${op}`, wt);
 
-				await admin.agents.upsertFlight("sp1", "a", {
+				await admin.agents.upsertFlight(towerId, "a", {
 					id: "a",
 					title: "a",
 					charter: "work",
@@ -100,7 +101,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 				});
 				const tNew = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "New holder ticket", body: "b" });
 				await admin.tickets.postUpdate(tNew.id, { state: "ready", text: "ready" });
-				const newPilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: "t900" });
+				const newPilotTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t900" });
 				const adminToken = fs.readFileSync(f.server!.humanTokenFile, "utf8").trim();
 				const newPilotToken = fs.readFileSync(newPilotTok.token_file, "utf8").trim();
 
@@ -112,13 +113,13 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 						state: "live",
 						cwd: wt,
 						argv: ["omp"],
-						labels: { "airport.tower": "sp1", "airport.role": "flight", "airport.flight": "a" },
+						labels: { "airport.tower": towerId, "airport.role": "flight", "airport.flight": "a" },
 						status: { app: "omp", state: "working" },
 						foreground: { name: "omp", cwd: wt, argv: ["omp"] },
 						parent: null,
 						name: "a",
 					});
-					syncHttp("PUT", `${f.server!.url}/api/v1/towers/sp1/flights/a`, adminToken, {
+					syncHttp("PUT", `${f.server!.url}/api/v1/towers/${towerId}/flights/a`, adminToken, {
 						id: "a",
 						title: "a",
 						charter: "work",
@@ -133,7 +134,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 					});
 				};
 
-				const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+				const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 				const res = await f.run(withTempInstall(target), ["start", "a"], { env });
 				expect(started).toBe(true);
 				if (sessionKind === "ended") {
@@ -143,21 +144,21 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 					expect(res.code).toBe(1);
 					expect(res.stderr).toContain(`flight a is already running as ${oldTerm}`);
 				}
-				expect((await admin.tickets.get(tNew.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/a@t900" });
+				expect((await admin.tickets.get(tNew.id)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/a@t900` });
 				expect(f.world.calls.filter(call => call.includes("t900"))).toEqual([]);
 			}, 30_000);
 	}
 
 	test("exact matching separates prefix-colliding flight ids and terminal addresses across close and --parent", async () => {
 		const f = await createCliFixture({ server: true });
-		const { sp, admin } = await seedTower(f, "sp1", "t1");
+		const { sp, admin, towerId } = await seedTower(f, "sp1", "t1");
 		const callerTerm = f.world.shell(f.repo);
 		sp.tabs[0].terminals.push(callerTerm);
 		f.world.terminals.set("t10", {
 			state: "live",
 			cwd: f.repo,
 			argv: ["omp"],
-			labels: { "airport.tower": "sp1", "airport.role": "flight", "airport.flight": "ab" },
+			labels: { "airport.tower": towerId, "airport.role": "flight", "airport.flight": "ab" },
 			status: { app: "omp", state: "working" },
 			foreground: { name: "omp", cwd: f.repo, argv: ["omp"] },
 			parent: null,
@@ -170,7 +171,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		git(f.repo, "worktree", "add", "-q", "-b", "wt/exact-a", wtA);
 		git(f.repo, "worktree", "add", "-q", "-b", "wt/exact-ab", wtAb);
 
-		await admin.agents.upsertFlight("sp1", "a", {
+		await admin.agents.upsertFlight(towerId, "a", {
 			id: "a",
 			title: "a",
 			charter: "ca",
@@ -179,7 +180,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			launched: 1_000,
 			copy: { kind: "full", path: wtA, branch: "wt/exact-a", base: "main", subfolder: null, custom: null },
 		});
-		await admin.agents.upsertFlight("sp1", "ab", {
+		await admin.agents.upsertFlight(towerId, "ab", {
 			id: "ab",
 			title: "ab",
 			charter: "cab",
@@ -189,7 +190,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			copy: { kind: "full", path: wtAb, branch: "wt/exact-ab", base: "main", subfolder: null, custom: null },
 		});
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: callerTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: callerTerm };
 
 		// 1. new omits --parent when controller terminal t1 is unlisted even though t10 is live.
 		const made = await f.run(withTempInstall(target), ["new"], {
@@ -204,7 +205,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		const cl = await f.run(target, ["close", "ab"], { env });
 		expect(cl.code).toBe(0);
 		expect(f.world.ran("hc", "kill")).toEqual([["hc", "kill", "--json", "t10"]]);
-		const remaining = (await admin.agents.listFlights("sp1")).map(x => x.id);
+		const remaining = (await admin.agents.listFlights(towerId)).map(x => x.id);
 		expect(remaining).toEqual(["a", "c"]);
 	}, 30_000);
 
@@ -220,10 +221,10 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 
 		for (const [name, arrange] of states) {
 			const f = await createCliFixture({ server: true });
-			const { ctrlTerm, admin } = await seedTower(f);
+			const { ctrlTerm, admin, towerId } = await seedTower(f);
 			const term = f.world.shell(f.repo);
 			arrange(f, term);
-			await admin.agents.upsertFlight("sp1", "a", {
+			await admin.agents.upsertFlight(towerId, "a", {
 				id: "a",
 				title: `state ${name}`,
 				charter: "work",
@@ -238,57 +239,57 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			const tEarlier = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Earlier session", body: "b" });
 			for (const tk of [t1, t2, tOther, tEarlier]) await admin.tickets.postUpdate(tk.id, { state: "ready", text: "ready" });
 
-			const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: term });
+			const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: term });
 			const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
 			// Claim t2 before t1 to verify id-order output, and record branch b1 on t1.
 			await pilot.tickets.postUpdate(t2.id, { state: "claimed", text: "working" });
 			await pilot.tickets.postUpdate(t1.id, { state: "claimed", text: "working", branch: "b1" });
 
-			const earlierTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: "t3" });
+			const earlierTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t3" });
 			const earlierPilot = createClient({ baseUrl: f.server!.url, tokenFile: earlierTok.token_file });
 			await earlierPilot.tickets.postUpdate(tEarlier.id, { state: "claimed", text: "earlier" });
 
-			const otherTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "ab", terminal_key: "t99" });
+			const otherTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "ab", terminal_key: "t99" });
 			const otherPilot = createClient({ baseUrl: f.server!.url, tokenFile: otherTok.token_file });
 			await otherPilot.tickets.postUpdate(tOther.id, { state: "claimed", text: "other" });
 			// Also verify unreadable hc ls does not stop close.
 			f.world.failHc("ls", "internal");
 			f.world.calls.length = 0;
 
-			const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+			const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 			const res = await f.run(target, ["close", "a"], { env });
 			expect(res.code).toBe(0);
 			expect(f.world.ran("hc", "ls")).toEqual([]);
 			expect(f.world.ran("hc", "kill")).toEqual([["hc", "kill", "--json", term]]);
 			expect(f.world.ran("hc", "wait")).toEqual([["hc", "wait", term, "--timeout", "5", "--json"]]);
 			expect(f.world.ran("hc", "rm")).toEqual([["hc", "rm", "--json", term]]);
-			expect(await admin.agents.listFlights("sp1")).toEqual([]);
+			expect(await admin.agents.listFlights(towerId)).toEqual([]);
 			const got1 = await admin.tickets.get(t1.id);
 			expect(got1.ticket).toMatchObject({ state: "ready", holder: null, branch: "b1" });
 			expect(got1.updates.at(-1)).toMatchObject({
 				kind: "release_session_end",
-				author: "controller:sp1",
+				author: `controller:${towerId}`,
 				branch: "b1",
 				text: "the flight was closed",
 			});
 			const got2 = await admin.tickets.get(t2.id);
 			expect(got2.updates.at(-1)).toMatchObject({
 				kind: "release_session_end",
-				author: "controller:sp1",
+				author: `controller:${towerId}`,
 				text: "the flight was closed",
 			});
 			// Earlier session of the same flight and other flight's claim stay untouched.
-			expect((await admin.tickets.get(tEarlier.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/a@t3" });
-			expect((await admin.tickets.get(tOther.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/ab@t99" });
+			expect((await admin.tickets.get(tEarlier.id)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/a@t3` });
+			expect((await admin.tickets.get(tOther.id)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/ab@t99` });
 		}
 	}, 60_000);
 
 	test("another tower's live holder stays refused on assign while its done ticket is assignable, and once closed its released ticket is assignable", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm: ctrl1, admin } = await seedTower(f, "sp1");
+		const { ctrlTerm: ctrl1, admin, towerId: tower1 } = await seedTower(f, "sp1");
 		const oldTerm = f.world.shell(f.repo);
 		f.world.setState(oldTerm, "live", "idle");
-		await admin.agents.upsertFlight("sp1", "a", {
+		await admin.agents.upsertFlight(tower1, "a", {
 			id: "a",
 			title: "old",
 			charter: "work",
@@ -298,24 +299,24 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			copy: { kind: "full", path: path.join(path.dirname(f.repo), "gone-wt"), branch: "wt/a", base: "main", subfolder: null, custom: null },
 		});
 
-		const pilotATok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: oldTerm });
+		const pilotATok = await admin.http.mintToken({ role: "pilot", tower_id: tower1, flight_id: "a", terminal_key: oldTerm });
 		const pilotA = createClient({ baseUrl: f.server!.url, tokenFile: pilotATok.token_file });
 
-		// End sp1 before seeding successor tower sp9 for the same place (at most one active tower per place_key).
+		// End tower1 before seeding successor tower for the same place (at most one active tower per place_key).
 		const db = new Database(path.join(f.server!.home, "airport.db"));
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
-			db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", ["sp1"]);
+			db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", [tower1]);
 		} finally {
 			db.close();
 		}
-		const { ctrlTerm: ctrl9 } = await seedTower(f, "sp9");
+		const { ctrlTerm: ctrl9, towerId: tower9 } = await seedTower(f, "sp9");
 		const liveN = f.world.shell(f.repo);
 		f.world.terminal(liveN).status = { app: "omp", state: "idle" };
 		const wtN = path.join(path.dirname(f.repo), "wt-succ-n");
 		tempDirs.push(wtN);
 		git(f.repo, "worktree", "add", "-q", "-b", "wt/succ-n", wtN);
-		await admin.agents.upsertFlight("sp9", "n", {
+		await admin.agents.upsertFlight(tower9, "n", {
 			id: "n",
 			title: "new",
 			charter: "work",
@@ -324,10 +325,10 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			launched: 1_000,
 			copy: { kind: "full", path: wtN, branch: "wt/succ-n", base: "main", subfolder: null, custom: null },
 		});
-		const pilotNTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp9", flight_id: "n", terminal_key: liveN });
+		const pilotNTok = await admin.http.mintToken({ role: "pilot", tower_id: tower9, flight_id: "n", terminal_key: liveN });
 		const pilotN = createClient({ baseUrl: f.server!.url, tokenFile: pilotNTok.token_file });
-		await pilotN.agents.registerSession("sp9", { key: `sp9/n@${liveN}`, terminal: liveN });
-		await pilotN.agents.updateSession("sp9", `sp9/n@${liveN}`, { terminal: liveN, worktree: wtN });
+		await pilotN.agents.registerSession(tower9, { key: `${tower9}/n@${liveN}`, terminal: liveN });
+		await pilotN.agents.updateSession(tower9, `${tower9}/n@${liveN}`, { terminal: liveN, worktree: wtN });
 
 		const claimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Claimed", body: "b" });
 		const done = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Done", body: "b" });
@@ -337,7 +338,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		await pilotA.tickets.postUpdate(done.id, { state: "done", text: "finished" });
 
 		const stream = pilotN.events({
-			towerId: "sp9",
+			towerId: tower9,
 			scope: ["delivery_created"],
 			onEvent: async () => {
 				for (const d of await pilotN.deliveries.list(liveN)) {
@@ -349,17 +350,17 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		});
 		await stream.ready;
 		try {
-			const env9 = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp9", HC_TERMINAL_ID: ctrl9 };
+			const env9 = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower9, HC_TERMINAL_ID: ctrl9 };
 			const refused = await f.run(target, ["assign", "n", String(claimed.id), "take it"], { env: env9 });
 			expect(refused.code).toBe(1);
-			expect(refused.stderr).toBe(`ticket #${claimed.id} is held by sp1/a@${oldTerm}, a flight of another tower: bring it to the user\n`);
+			expect(refused.stderr).toBe(`ticket #${claimed.id} is held by ${tower1}/a@${oldTerm}, a flight of another tower: bring it to the user\n`);
 
 			const doneOk = await f.run(target, ["assign", "n", String(done.id), "recheck"], { env: env9 });
 			expect(doneOk.code).toBe(0);
 			expect(doneOk.stdout).toBe(`assigned #${done.id} to n\n`);
 
 			const closed = await f.run(target, ["close", "a"], {
-				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrl1 },
+				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower1, HC_TERMINAL_ID: ctrl1 },
 			});
 			expect(closed.code).toBe(0);
 

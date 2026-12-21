@@ -32,10 +32,10 @@ describeCli("airport sessions", target => {
 		const repoLink = path.join(root, "alpha-link");
 		fs.symlinkSync(f.repo, repoLink);
 		const oldPlaceKey = `${f.placeKey}-old`;
-		for (const [id, place_key, p, repo_label] of [["spA", oldPlaceKey, repoLink, "alpha-old"], ["spB", f.placeKey, f.repo, "alpha"], ["spC", otherDir, otherDir, "gamma"]] as const) {
-			await admin.agents.createTower({ id, workspace_id: id, place_key, place_path: p, repo_label });
-		}
-		await admin.agents.upsertFlight("spB", "f1", {
+		const spATower = await admin.agents.createTower({ workspace_id: "spA", place_key: oldPlaceKey, place_path: repoLink, repo_label: "alpha-old" });
+		const spBTower = await admin.agents.createTower({ workspace_id: "spB", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const spCTower = await admin.agents.createTower({ workspace_id: "spC", place_key: otherDir, place_path: otherDir, repo_label: "gamma" });
+		await admin.agents.upsertFlight(spBTower.id, "f1", {
 			id: "f1",
 			title: "Fix\u200b the\u2029door",
 			charter: "Ship it",
@@ -46,9 +46,9 @@ describeCli("airport sessions", target => {
 		});
 
 		for (const [space, id, terminal, worktree, omp] of [
-			["spB", "f1", "t2", "/w/f1b", "o2"], ["spB", "f1", "t0", "/w/f1e", "o0"],
-			["spA", "gone", "t3", "/w/gone", "o3"], ["spB", "old", "t4", "/w/old", "o4"],
-			["spB", "bare", "t5"], ["spC", "elsewhere", "t6", undefined, "o6"],
+			[spBTower.id, "f1", "t2", "/w/f1b", "o2"], [spBTower.id, "f1", "t0", "/w/f1e", "o0"],
+			[spATower.id, "gone", "t3", "/w/gone", "o3"], [spBTower.id, "old", "t4", "/w/old", "o4"],
+			[spBTower.id, "bare", "t5"], [spCTower.id, "elsewhere", "t6", undefined, "o6"],
 		] as const) {
 			const key = `${space}/${id}@${terminal}`;
 			await admin.agents.registerSession(space, { key, terminal });
@@ -59,7 +59,7 @@ describeCli("airport sessions", target => {
 			const minted = await admin.http.mintToken({ role: "pilot", tower_id, flight_id, terminal_key });
 			return createClient({ baseUrl: f.server!.url, tokenFile: minted.token_file });
 		};
-		const [f1Pilot, gonePilot] = await Promise.all([pilotFor("spB", "f1", "t2"), pilotFor("spA", "gone", "t3")]);
+		const [f1Pilot, gonePilot] = await Promise.all([pilotFor(spBTower.id, "f1", "t2"), pilotFor(spATower.id, "gone", "t3")]);
 		const [t1, t2, t3] = await Promise.all(
 			([["SECRET-T1", f.placeKey], ["SECRET-T2", oldPlaceKey], ["SECRET-T3", f.placeKey]] as const).map(([title, place_key]) =>
 				admin.tickets.create({ place_key, place_label: "alpha", title, body: "SECRET-BODY" }),
@@ -71,10 +71,10 @@ describeCli("airport sessions", target => {
 		await gonePilot.tickets.postUpdate(t2.id, { state: "done", text: "SECRET-REPORT" });
 		await f1Pilot.tickets.postUpdate(t1.id, { state: "claimed", text: "" });
 
-		put(path.join(state, "spaces/spA/sessions/2026-11-18T10-00-00-000Z_c1.jsonl"), titleLine("NOT SHOWN"), "2026-11-18T12:00:00Z");
-		put(path.join(state, "spaces/spB/sessions/2026-11-25T08-00-00-000Z_c2.jsonl"), titleLine("NOT SHOWN"), "2026-11-25T09:00:00Z");
-		put(path.join(state, "spaces/spB/sessions/2099-01-01T00-00-00-000Z_bad id.jsonl"), "{}\n");
-		put(path.join(state, `spaces/spB/sessions/2099-01-02T00-00-00-000Z_${"x".repeat(65)}.jsonl`), "{}\n");
+		put(path.join(state, `spaces/${spATower.id}/sessions/2026-11-18T10-00-00-000Z_c1.jsonl`), titleLine("NOT SHOWN"), "2026-11-18T12:00:00Z");
+		put(path.join(state, `spaces/${spBTower.id}/sessions/2026-11-25T08-00-00-000Z_c2.jsonl`), titleLine("NOT SHOWN"), "2026-11-25T09:00:00Z");
+		put(path.join(state, `spaces/${spBTower.id}/sessions/2099-01-01T00-00-00-000Z_bad id.jsonl`), "{}\n");
+		put(path.join(state, `spaces/${spBTower.id}/sessions/2099-01-02T00-00-00-000Z_${"x".repeat(65)}.jsonl`), "{}\n");
 
 		const tags = String.fromCodePoint(0xe0041).repeat(50);
 		const o2File = put(path.join(agent, "sessions/--w-f1b--/2026-11-26T09-00-00-000Z_o2.jsonl"), titleLine("FILE TITLE IGNORED"), "2026-11-26T10:00:00Z");
@@ -137,7 +137,7 @@ describeCli("airport sessions", target => {
 
 		// Controller session sees only its own tower's sessions (server scopes GET /api/v1/towers to spB).
 		const ctrlOnly = await f.run(target, ["sessions"], {
-			env: { ...env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "spB" },
+			env: { ...env, AIRPORT_ROLE: "controller", AIRPORT_SPACE: spBTower.id },
 		});
 		expect(ctrlOnly.code).toBe(0);
 		expect(ctrlOnly.stdout.split(/^- /m).slice(1)).toHaveLength(5);
@@ -148,9 +148,9 @@ describeCli("airport sessions", target => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: sp.tabs[0].terminals[0] };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: sp.tabs[0].terminals[0] };
 		const cases: [string, string[], Record<string, string>, string][] = [
 			["flight refused first", ["sessions", "--limit", "0"], { ...ctrlEnv, AIRPORT_FLIGHT: "f1", OMPCODE: "1" }, "only the controller lists earlier sessions\n"],
 			["agent shell refused before limit", ["sessions", "--limit", "0"], { ...ctrlEnv, OMPCODE: "1" }, "sessions is refused in an agent's shell: use the flight tool\n"],
@@ -168,7 +168,7 @@ describeCli("airport sessions", target => {
 			expect(f.world.calls, label).toEqual([]);
 		}
 		// Default limit of 20 cuts 21 controller files to 20.
-		const ctrlDir = path.join(path.dirname(f.repo), "state/spaces/sp1/sessions");
+		const ctrlDir = path.join(path.dirname(f.repo), `state/spaces/${tower.id}/sessions`);
 		for (let i = 1; i <= 21; i++) {
 			put(path.join(ctrlDir, `2026-11-${String(i).padStart(2, "0")}T10-00-00-000Z_c${i}.jsonl`), "{}\n");
 		}

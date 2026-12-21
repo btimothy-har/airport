@@ -7,8 +7,8 @@ afterEach(cleanupCliFixtures);
 async function seedTicketPageFixture() {
 	const f = await createCliFixture({ server: true });
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-	await admin.agents.upsertFlight("sp1", "a", {
+	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	await admin.agents.upsertFlight(tower.id, "a", {
 		id: "a",
 		title: "Fix parser",
 		charter: "Fix the parser",
@@ -17,9 +17,9 @@ async function seedTicketPageFixture() {
 		launched: 1,
 		copy: { kind: "full", path: f.repo, branch: "feat/parser", base: "main" },
 	});
-	const ctrlToken = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
+	const ctrlToken = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
 	const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: ctrlToken.token_file });
-	const pilotToken = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: "t1" });
+	const pilotToken = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a", terminal_key: "t1" });
 	const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotToken.token_file });
 
 	const held = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Held task", body: "Line one\nLine two" });
@@ -33,14 +33,14 @@ async function seedTicketPageFixture() {
 	await pilot.tickets.postUpdate(nonHttps.id, { state: "done", text: "Finished", pull: "javascript:alert(1)" });
 	await admin.tickets.postUpdate(nonHttps.id, { state: "closed", closed_as: "merged", text: "Merged" });
 
-	return { f, held, nonHttps };
+	return { f, towerId: tower.id, held, nonHttps };
 }
 
 describeCli("airport ticket --json behaviour specs", target => {
 	test("ticket --json links only HTTPS pulls and refuses malformed arguments without calling Herdr", async () => {
-		const { f, held, nonHttps } = await seedTicketPageFixture();
+		const { f, towerId, held, nonHttps } = await seedTicketPageFixture();
 
-		const withSpace = await f.run(target, ["ticket", String(held.id), "--json", "--space", "sp1"], { env: { TZ: "UTC" } });
+		const withSpace = await f.run(target, ["ticket", String(held.id), "--json", "--space", towerId], { env: { TZ: "UTC" } });
 		expect(withSpace.code).toBe(0);
 		expect(withSpace.stderr).toBe("");
 		const page = JSON.parse(withSpace.stdout);
@@ -56,7 +56,7 @@ describeCli("airport ticket --json behaviour specs", target => {
 		expect(noSpace.code).toBe(0);
 		expect(JSON.parse(noSpace.stdout).id).toBe(held.id);
 
-		const unsafeRes = await f.run(target, ["ticket", String(nonHttps.id), "--json", "--space", "sp1"], { env: { TZ: "UTC" } });
+		const unsafeRes = await f.run(target, ["ticket", String(nonHttps.id), "--json", "--space", towerId], { env: { TZ: "UTC" } });
 		expect(unsafeRes.code).toBe(0);
 		const unsafePage = JSON.parse(unsafeRes.stdout);
 		expect(unsafePage.pull).toBeUndefined();

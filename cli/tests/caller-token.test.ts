@@ -33,19 +33,20 @@ async function setupTower(f: CliFixture) {
 	const sp = f.world.space("sp1", f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-	await admin.agents.updateTower("sp1", {
+	const tower = await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	const towerId = tower.id;
+	await admin.agents.updateTower(towerId, {
 		label: "alpha", folder: f.repo, space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo },
 		controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
 	});
-	return { sp, ctrlTerm, admin };
+	return { sp, ctrlTerm, admin, towerId };
 }
 
 describeCli("caller-token selection", target => {
 	test("controller session runs every controller command with human-token unreadable and admin token unset", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await setupTower(f);
+		const { ctrlTerm, admin, towerId } = await setupTower(f);
 		const customWt = mkTempDir("airport-caller-wt-");
 		await admin.places.set({ folder: f.placeKey, worktree_folder: customWt });
 
@@ -53,7 +54,7 @@ describeCli("caller-token selection", target => {
 		const owlTerm = f.world.shell(f.repo);
 		f.world.setState(owlTerm, "live", "idle");
 		f.world.terminal(owlTerm).status = { app: "omp", state: "idle" };
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		await admin.agents.upsertFlight(towerId, "owl-1", {
 			id: "owl-1",
 			title: "Existing flight",
 			charter: "Work",
@@ -64,13 +65,13 @@ describeCli("caller-token selection", target => {
 		});
 		const owlMint = await admin.http.mintToken({
 			role: "pilot",
-			tower_id: "sp1",
+			tower_id: towerId,
 			flight_id: "owl-1",
 			terminal_key: owlTerm,
 		});
 		const owlClient = createClient({ baseUrl: f.server!.url, tokenFile: owlMint.token_file });
-		await owlClient.agents.registerSession("sp1", { key: `sp1/owl-1@${owlTerm}`, terminal: owlTerm });
-		await owlClient.agents.updateSession("sp1", `sp1/owl-1@${owlTerm}`, {
+		await owlClient.agents.registerSession(towerId, { key: `${towerId}/owl-1@${owlTerm}`, terminal: owlTerm });
+		await owlClient.agents.updateSession(towerId, `${towerId}/owl-1@${owlTerm}`, {
 			terminal: owlTerm,
 			worktree: `${f.repo}-owl-1`,
 			omp_session_id: "omp-99999",
@@ -94,19 +95,19 @@ describeCli("caller-token selection", target => {
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready work", body: "Details" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
 
-		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: ctrlTerm });
+		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: towerId, flight_id: null, terminal_key: ctrlTerm });
 		const ctrlTokenFile = path.join(mkTempDir("airport-caller-ctrl-"), "controller.token");
 		fs.copyFileSync(ctrlMint.token_file, ctrlTokenFile);
 		fs.chmodSync(ctrlTokenFile, 0o600);
 		const emptyXdg = mkTempDir("airport-caller-xdg-");
 
 		const ctrlEnv = {
-			AIRPORT_TOKEN_FILE: ctrlTokenFile, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1",
+			AIRPORT_TOKEN_FILE: ctrlTokenFile, AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: ctrlTerm, AIRPORT_ADMIN_TOKEN_FILE: "", XDG_CONFIG_HOME: emptyXdg,
 		};
 		const wrapped = withTempInstall(target);
 		const ctrlClient = createClient({ baseUrl: f.server!.url, tokenFile: ctrlTokenFile });
-		const ack = startAckStream(owlClient, owlTerm);
+		const ack = startAckStream(owlClient, owlTerm, "idle_started", towerId);
 		await ack.ready;
 
 		fs.chmodSync(f.server!.humanTokenFile, 0o000);
@@ -155,7 +156,7 @@ describeCli("caller-token selection", target => {
 			expect(parked.code).toBe(1);
 			expect(parked.stderr).toBe("park is a flight's command: a tower's terminal is a tab\n");
 
-			const kestrel = (await ctrlClient.agents.listFlights("sp1")).find(fl => fl.id === "kestrel-99999");
+			const kestrel = (await ctrlClient.agents.listFlights(towerId)).find(fl => fl.id === "kestrel-99999");
 			expect(kestrel).toBeDefined();
 			f.world.setState(kestrel!.terminal, "finished", "idle");
 
@@ -166,7 +167,7 @@ describeCli("caller-token selection", target => {
 			const closed = await f.run(target, ["close", "kestrel-99999"], { env: ctrlEnv });
 			expect(closed.code).toBe(0);
 			expect(closed.stderr).toBe("");
-			expect((await ctrlClient.agents.listFlights("sp1")).some(fl => fl.id === "kestrel-99999")).toBe(false);
+			expect((await ctrlClient.agents.listFlights(towerId)).some(fl => fl.id === "kestrel-99999")).toBe(false);
 		} finally {
 			ack.stop();
 			fs.chmodSync(f.server!.humanTokenFile, 0o600);
@@ -175,23 +176,23 @@ describeCli("caller-token selection", target => {
 
 	test("pilot session cannot mint, revoke, or run human-only commands even with env guards cleared", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await setupTower(f);
+		const { ctrlTerm, admin, towerId } = await setupTower(f);
 		const owlTerm = f.world.shell(f.repo);
 		f.world.setState(owlTerm, "finished", "idle");
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		await admin.agents.upsertFlight(towerId, "owl-1", {
 			id: "owl-1", title: "Existing flight", charter: "Work",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo }, terminal: owlTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/owl-1", base: "refs/heads/main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-1", terminal_key: owlTerm });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: owlTerm });
 
 		const customHome = mkTempDir("airport-caller-pilot-home-");
-		const spaceDir = path.join(customHome, "spaces", "sp1");
+		const spaceDir = path.join(customHome, "spaces", towerId);
 		fs.mkdirSync(spaceDir, { recursive: true });
 		fs.writeFileSync(path.join(spaceDir, "flight-owl-1.token-id"), `${pilotMint.token_id}\n`);
 
 		const pilotEnv = {
-			AIRPORT_HOME: customHome, AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: "sp1",
+			AIRPORT_HOME: customHome, AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: ctrlTerm, AIRPORT_FLIGHT: "", AIRPORT_ROLE: "", OMPCODE: "",
 		};
 		const wrapped = withTempInstall(target);
@@ -225,7 +226,7 @@ describeCli("caller-token selection", target => {
 		const mintResp = await fetch(`${f.server!.url}/api/v1/tokens`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${pilotTok}`, "content-type": "application/json" },
-			body: JSON.stringify({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-99999", terminal_key: "t9" }),
+			body: JSON.stringify({ role: "pilot", tower_id: towerId, flight_id: "kestrel-99999", terminal_key: "t9" }),
 		});
 		expect(mintResp.status).toBe(403);
 		expect(await mintResp.text()).toContain("pilots cannot mint tokens");

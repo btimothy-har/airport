@@ -4,10 +4,10 @@ import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing
 
 afterEach(cleanupCliFixtures);
 
-function ackPlanHold(client: AirportClient, terminalKey: string) {
+function ackPlanHold(client: AirportClient, towerId: string, terminalKey: string) {
 	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
 	const stream = client.events({
-		towerId: "sp1",
+		towerId,
 		scope: ["delivery_created"],
 		onEvent: async () => {
 			const list = await client.deliveries.list(terminalKey);
@@ -29,8 +29,9 @@ describeCli("airport flightplan delivery payloads", target => {
 		const ctrlTerm = sp.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.upsertFlight(towerId, "owl-1", {
 			id: "owl-1",
 			title: "Plan flight",
 			charter: "Ship it",
@@ -41,22 +42,22 @@ describeCli("airport flightplan delivery payloads", target => {
 		});
 		const pilotMint = await admin.http.mintToken({
 			role: "pilot",
-			tower_id: "sp1",
+			tower_id: towerId,
 			flight_id: "owl-1",
 			terminal_key: "t9",
 		});
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotMint.token_file });
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		// Earlier session of the SAME flight holds a plan; current session t9 has no omp_session_id yet.
 		const oldMint = await admin.http.mintToken({
 			role: "pilot",
-			tower_id: "sp1",
+			tower_id: towerId,
 			flight_id: "owl-1",
 			terminal_key: "t90",
 		});
 		const oldPilot = createClient({ baseUrl: f.server!.url, tokenFile: oldMint.token_file });
-		await oldPilot.agents.registerSession("sp1", { key: "sp1/owl-1@t90", terminal: "t90" });
-		await oldPilot.agents.updateSession("sp1", "sp1/owl-1@t90", { terminal: "t90", omp_session_id: "omp-old" });
+		await oldPilot.agents.registerSession(towerId, { key: `${towerId}/owl-1@t90`, terminal: "t90" });
+		await oldPilot.agents.updateSession(towerId, `${towerId}/owl-1@t90`, { terminal: "t90", omp_session_id: "omp-old" });
 		const oldPlan = await oldPilot.plans.create({
 			omp_session_id: "omp-old",
 			base: "main",
@@ -67,7 +68,7 @@ describeCli("airport flightplan delivery payloads", target => {
 				{ id: "review", kind: "review", goal: "Old review", criteria: [] },
 			],
 		});
-		await pilot.agents.registerSession("sp1", { key: "sp1/owl-1@t9", terminal: "t9" });
+		await pilot.agents.registerSession(towerId, { key: `${towerId}/owl-1@t9`, terminal: "t9" });
 		for (const argv of [
 			["flightplan", "show", "owl-1"],
 			["flightplan", "continue", "owl-1", "1", "go"],
@@ -79,7 +80,7 @@ describeCli("airport flightplan delivery payloads", target => {
 		expect((await oldPilot.plans.getBySession("omp-old"))?.id).toBe(oldPlan.id);
 		expect((await oldPilot.plans.getBySession("omp-old"))?.holds).toBe(0);
 
-		await pilot.agents.updateSession("sp1", "sp1/owl-1@t9", { terminal: "t9", omp_session_id: "omp-1" });
+		await pilot.agents.updateSession(towerId, `${towerId}/owl-1@t9`, { terminal: "t9", omp_session_id: "omp-1" });
 		const filed = await pilot.plans.create({
 			omp_session_id: "omp-1",
 			base: "main",
@@ -92,7 +93,7 @@ describeCli("airport flightplan delivery payloads", target => {
 			],
 		});
 		await pilot.plans.act(filed.id, { by: "pilot", act: { op: "start", id: "build" } });
-		const ack = ackPlanHold(pilot, "t9");
+		const ack = ackPlanHold(pilot, towerId, "t9");
 		await ack.ready;
 		try {
 			// 1. Approve criteria request -> exact PlanHold payload.
