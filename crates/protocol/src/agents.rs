@@ -94,6 +94,8 @@ pub struct Tower {
     pub repo: Option<PlaceRef>,
     #[serde(default)]
     pub controller: Option<ControllerRecord>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +139,8 @@ pub struct FolderClaimListResponse {
 pub struct FolderClaimHolder {
     pub place_key: String,
     pub tower_id: String,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +162,8 @@ pub struct CreateTowerRequest {
     pub repo_label: Option<String>,
     #[serde(default)]
     pub controller_terminal_key: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +181,19 @@ pub struct UpdateTowerRequest {
     pub controller: Option<ControllerRecord>,
     #[serde(default)]
     pub reports_enabled: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_workspace_patch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workspace_id: Option<Option<String>>,
+}
+
+fn deserialize_workspace_patch<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

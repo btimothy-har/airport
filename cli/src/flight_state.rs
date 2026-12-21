@@ -360,6 +360,7 @@ mod tests {
             repo_label: None,
             controller_terminal_key: None,
             ended_at: None,
+            workspace_id: None,
             reports_enabled: false,
             created_at: 0,
             label: label.map(String::from),

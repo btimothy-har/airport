@@ -282,6 +282,7 @@ impl Transport for StatefulStore {
                 repo_label: req.repo_label,
                 controller_terminal_key: req.controller_terminal_key,
                 ended_at: None,
+                workspace_id: None,
                 reports_enabled: false,
                 created_at: 1_000,
                 label: None,

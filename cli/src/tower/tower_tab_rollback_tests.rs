@@ -90,6 +90,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         repo_label: Some("folder".into()),
         controller_terminal_key: Some("controller:sp1".into()),
         ended_at: None,
+        workspace_id: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some("folder".into()),

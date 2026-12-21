@@ -145,6 +145,7 @@ pub(super) fn mk_tower(id: &str, folder: &str) -> Tower {
         repo_label: Some("alpha".into()),
         controller_terminal_key: Some(format!("controller:{id}")),
         ended_at: None,
+        workspace_id: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some("alpha".into()),

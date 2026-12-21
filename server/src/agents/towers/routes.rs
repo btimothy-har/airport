@@ -2,7 +2,7 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::agents::towers::store::{self, ClaimOutcome};
 use crate::agents::towers::{
-    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimHolder, FolderClaimListResponse,
+    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimListResponse,
     MarkControllerReadRequest, MarkInboxReadRequest, TowerViewListResponse,
     UpdateControllerStateRequest, UpdateTowerRequest,
 };
@@ -65,8 +65,22 @@ pub struct ControllerInboxQuery {
     include_status: Option<bool>,
 }
 
-pub async fn list_towers(State(state): State<AppState>, auth: AuthUser) -> Response {
-    match state.store.list_towers() {
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListTowersQuery {
+    place_key: Option<String>,
+    workspace_id: Option<String>,
+}
+
+pub async fn list_towers(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<ListTowersQuery>,
+) -> Response {
+    match state
+        .store
+        .list_towers(query.place_key.as_deref(), query.workspace_id.as_deref())
+    {
         Ok(mut towers) => {
             if auth.identity.role != TokenRole::Human {
                 let own = auth.identity.tower_id.as_deref();
@@ -152,6 +166,13 @@ pub async fn update_tower(
             StatusCode::FORBIDDEN,
             "forbidden",
             "only human tokens can change reports_enabled",
+        );
+    }
+    if req.workspace_id.is_some() && auth.identity.role != TokenRole::Human {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only human tokens can change workspace_id",
         );
     }
     match store::update_tower(&state.store, &tower_id, req) {
@@ -367,12 +388,11 @@ pub async fn claim_folder(
                 error: "folder_claimed".into(),
                 message: format!(
                     "folder '{}' is already held by tower '{}' (workspace {})",
-                    claim.place_key, claim.tower_id, claim.tower_id
+                    claim.place_key,
+                    claim.tower_id,
+                    claim.workspace_id.as_deref().unwrap_or(&claim.tower_id)
                 ),
-                claim: FolderClaimHolder {
-                    place_key: claim.place_key,
-                    tower_id: claim.tower_id,
-                },
+                claim,
             }),
         )
             .into_response(),

@@ -411,6 +411,12 @@ pub fn revoke_token(
         )
         .map_err(internal)?;
         tx.execute(
+            "UPDATE towers SET workspace_id = NULL
+             WHERE id IN (SELECT tower_id FROM folder_claims WHERE token_id = ?1)",
+            params![token_id],
+        )
+        .map_err(internal)?;
+        tx.execute(
             "DELETE FROM folder_claims WHERE token_id = ?1",
             params![token_id],
         )
