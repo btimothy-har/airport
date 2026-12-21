@@ -222,6 +222,24 @@ fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
     server_home_from_env(env, user_home, cwd)
 }
 
+fn resolve_herdr_socket(
+    env: &dyn Env,
+    user_home: &Path,
+    cwd: &Path,
+) -> Result<PathBuf, AirportError> {
+    let endpoint = airport_machine::HerdrEndpoint::resolve_from_vars(
+        trimmed(env, SERVER_HERDR_SOCKET_ENV)
+            .or_else(|| trimmed(env, "HC_SOCKET"))
+            .as_deref(),
+        trimmed(env, "HC_SESSION").as_deref(),
+        trimmed(env, "XDG_RUNTIME_DIR").as_deref(),
+        trimmed(env, "XDG_STATE_HOME").as_deref(),
+        user_home.to_str(),
+    )
+    .map_err(|e| fail(format!("cannot resolve Herdr socket path: {e}")))?;
+    Ok(resolve_path(cwd, endpoint.socket_path()))
+}
+
 fn output_detail(out: &CommandOutput) -> &str {
     (if out.stderr.is_empty() {
         &out.stdout
