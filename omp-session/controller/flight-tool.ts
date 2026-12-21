@@ -3,7 +3,7 @@
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
-import type { Plan } from "../../core/store/plans.ts";
+import { type Plan, PlanError } from "../../core/store/plans.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
 import { AirportError, DEFAULT_SESSIONS, EFFORTS, MAX_SESSIONS, type NewFlight } from "../../core/store/store.ts";
 import { DEFAULT_WATCH_SECONDS } from "../../core/store/tickets/limits.ts";
@@ -61,8 +61,9 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 					try {
 						const plan = await store.planCurrent(space, found.omp_session_id);
 						if (plan) plans.set(found.omp_session_id, plan);
-					} catch {
-						// Best-effort plan line enrichment; fallback summary still renders.
+					} catch (error) {
+						if (signal?.aborted) throw new AirportError("the call was aborted");
+						if (!(error instanceof PlanError)) throw error;
 					}
 				}),
 			);
