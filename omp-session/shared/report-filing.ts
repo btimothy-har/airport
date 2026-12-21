@@ -4,8 +4,23 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type Known, post } from "../reporter/publish.ts";
 import { checkSummary, type RawReport, REPORTER_TOOLS, type Summary } from "../reporter/reporter.ts";
-import { endGroup } from "./airport-process.ts";
 import { type ToolResult, reply } from "./tool-reply.ts";
+
+/** How long a stopped reporter's processes get between SIGTERM and SIGKILL, as `spawnRun` gives a command. */
+const KILL_GRACE_MS = 2_000;
+
+/** Ends a process group started `detached`: SIGTERM, then SIGKILL `KILL_GRACE_MS` later. A group that is gone already is no error. */
+function endGroup(pid: number): void {
+	const kill = (sig: NodeJS.Signals): void => {
+		try {
+			process.kill(-pid, sig);
+		} catch {
+			// The group is gone already.
+		}
+	};
+	kill("SIGTERM");
+	setTimeout(() => kill("SIGKILL"), KILL_GRACE_MS).unref();
+}
 
 /** How long a reporter may run before it is stopped and what it may spend; a test shortens the time. */
 export const REPORT_LIMITS = { seconds: 300, dollars: 0.5 };

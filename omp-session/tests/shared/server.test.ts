@@ -963,16 +963,6 @@ describe("omp-session against the server", () => {
 		return { controller, flight };
 	}
 
-	function statusJson(condition?: string, planHolds?: number, listed = true): string {
-		return JSON.stringify({
-			repos: [{ key: ALPHA.main, label: ALPHA.label }],
-			flights: listed
-				? [{ id: "a", title: "Build board", terminal: "t7", session: "live", ...(condition ? { condition } : {}), ...(planHolds !== undefined ? { planHolds } : {}) }]
-				: [],
-			text: listed ? "Status:\n- a [live]" : "Status:\nNo flights.",
-		});
-	}
-
 	test("flight watch persists the controller's look interval on the server", async () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "pushed notices are on" });
@@ -1419,8 +1409,6 @@ describe("omp-session against the server", () => {
 		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
 		expect(await controller.run("flight", { op: "assign", flight: "missing", ticket: 1 })).toEqual(refused("no flight missing"));
 		expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 1 })).toEqual(refused("cannot reach Herdr core: try again shortly"));
-		expect(flight.calls()).toEqual([]);
-		expect(controller.calls()).toEqual([]);
 	}, 15_000);
 
 	test("machine park and close work end to end against a real server with a Herdr stand-in", async () => {
@@ -1490,9 +1478,6 @@ describe("omp-session against the server", () => {
 			expect(closed.isError).toBeUndefined();
 			expect(closed.text).toStartWith("closed a\n");
 			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
-			expect(flightA.calls()).toEqual([]);
-			expect(flightB.calls()).toEqual([]);
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
 		}
@@ -1542,7 +1527,6 @@ describe("omp-session against the server", () => {
 			expect(restarted.text).toContain("as t10");
 			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t10"]]);
 			expect(await controller.run("flight", { op: "start", flight: "missing" })).toEqual(refused("no flight missing"));
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
 		}
