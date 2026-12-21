@@ -1,0 +1,401 @@
+//! Atomic Herdr-driven session-end and orphan ticket-release settle primitives.
+
+use std::sync::Arc;
+
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use tokio::sync::broadcast;
+
+use crate::agents::sessions::store::{SESSION_COLS, insert_presence_event, row_to_session};
+use crate::agents::towers::InboxNotifier;
+use crate::agents::towers::store::require_active_tower;
+use crate::connections::ConnectionRegistry;
+use crate::contract::ServerEvent;
+use crate::machine::feed::HerdrFeed;
+use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
+use crate::tickets::updates::release_tickets_for_holder_tx;
+
+const SERVER_AUTHOR: &str = "server";
+const SESSION_ENDED_REASON: &str = "the flight's session ended";
+
+#[derive(Clone)]
+pub struct ReconcileDeps {
+    pub store: Arc<Store>,
+    pub events_tx: broadcast::Sender<ServerEvent>,
+    pub connections: Arc<ConnectionRegistry>,
+    pub notifier: Arc<InboxNotifier>,
+    pub feed: Arc<HerdrFeed>,
+}
+
+/// True iff `session_key` belongs to `tower_id` (`{tower_id}/...`) and ends with `@{terminal}`.
+pub(crate) fn session_owns_holder(tower_id: &str, session_key: &str, terminal: &str) -> bool {
+    session_key.starts_with(&format!("{tower_id}/"))
+        && session_key.rsplit_once('@').map(|(_, t)| t) == Some(terminal)
+}
+
+fn release_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
+    holder: &str,
+    tower_id: &str,
+    now: i64,
+) -> Result<(Vec<i64>, Vec<ServerEvent>), StoreError> {
+    let (released, evs) = release_tickets_for_holder_tx(
+        tx,
+        cfg,
+        holder,
+        SERVER_AUTHOR,
+        SESSION_ENDED_REASON,
+        Some(tower_id),
+        now,
+    )?;
+    Ok((released.into_iter().map(|t| t.id).collect(), evs))
+}
+
+fn publish(deps: &ReconcileDeps, tower_id: &str, events: Vec<ServerEvent>) {
+    for ev in events {
+        let _ = deps.events_tx.send(ev);
+    }
+    deps.notifier.notify_tower(tower_id);
+}
+
+/// Atomically ends `(tower_id, key, terminal, run_id)` and releases exact-holder tickets when
+/// `session_owns_holder` holds, re-checking active tower and `is_terminal_gone` inside the tx.
+#[allow(dead_code)]
+pub(crate) fn end_session_and_release(
+    deps: &ReconcileDeps,
+    tower_id: &str,
+    session_key: &str,
+    terminal: &str,
+    run_id: &str,
+) -> Result<Option<Vec<i64>>, StoreError> {
+    let cfg = deps.store.cfg();
+    let now = now_ms();
+    let outcome = deps.store.with_conn(|conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        if require_active_tower(&tx, tower_id).is_err() || !deps.feed.is_terminal_gone(terminal) {
+            tx.rollback().map_err(internal)?;
+            return Ok(None);
+        }
+        let updated = tx
+            .query_row(
+                &format!(
+                    "UPDATE sessions
+                     SET presence = 'ended', ended_reason = 'process_gone',
+                         grace_until = NULL, presence_changed_at = ?5
+                     WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3
+                       AND run_id = ?4 AND presence != 'ended'
+                     RETURNING {SESSION_COLS}"
+                ),
+                params![tower_id, session_key, terminal, run_id, now],
+                row_to_session,
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some(updated) = updated else {
+            tx.rollback().map_err(internal)?;
+            return Ok(None);
+        };
+        let mut events = vec![insert_presence_event(&tx, cfg, tower_id, &updated, now)?];
+        let released_ids = if session_owns_holder(tower_id, session_key, terminal) {
+            let (ids, ticket_evs) = release_tx(&tx, cfg, session_key, tower_id, now)?;
+            events.extend(ticket_evs);
+            ids
+        } else {
+            Vec::new()
+        };
+        tx.commit().map_err(internal)?;
+        Ok(Some((released_ids, events)))
+    })?;
+
+    let Some((released_ids, events)) = outcome else {
+        return Ok(None);
+    };
+    deps.connections.cancel_timer(tower_id, session_key);
+    deps.connections
+        .close_session_run(tower_id, session_key, run_id);
+    publish(deps, tower_id, events);
+    Ok(Some(released_ids))
+}
+
+/// Releases `claimed`/`blocked` tickets for an own-tower holder whose terminal is gone and which has
+/// no live or newer-than-snapshot non-ended session in `tower_id`.
+#[allow(dead_code)]
+pub(crate) fn release_orphan_holder(
+    deps: &ReconcileDeps,
+    tower_id: &str,
+    holder: &str,
+    terminal: &str,
+    snapshot_at: Option<i64>,
+) -> Result<Vec<i64>, StoreError> {
+    let cfg = deps.store.cfg();
+    let now = now_ms();
+    let outcome = deps.store.with_conn(|conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        if require_active_tower(&tx, tower_id).is_err() || !deps.feed.is_terminal_gone(terminal) {
+            tx.rollback().map_err(internal)?;
+            return Ok(None);
+        }
+        let non_ended: Option<(String, Option<i64>)> = tx
+            .query_row(
+                "SELECT terminal, presence_changed_at FROM sessions
+                 WHERE tower_id = ?1 AND key = ?2 AND presence != 'ended'",
+                params![tower_id, holder],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some((active_term, changed_at)) = non_ended
+            && (!deps.feed.is_terminal_gone(&active_term)
+                || snapshot_at.is_some_and(|snap| changed_at.is_some_and(|t| t > snap)))
+        {
+            tx.rollback().map_err(internal)?;
+            return Ok(None);
+        }
+        let (released_ids, events) = release_tx(&tx, cfg, holder, tower_id, now)?;
+        if released_ids.is_empty() {
+            tx.rollback().map_err(internal)?;
+            return Ok(None);
+        }
+        tx.commit().map_err(internal)?;
+        Ok(Some((released_ids, events)))
+    })?;
+
+    let Some((released_ids, events)) = outcome else {
+        return Ok(Vec::new());
+    };
+    publish(deps, tower_id, events);
+    Ok(released_ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::sessions::contract::{RegisterSessionRequest, SessionPresence};
+    use crate::agents::sessions::store::{list_sessions, register_session};
+    use crate::agents::towers::store::ClockConfig;
+    use airport_machine::{CoreInfo, Snapshot, StreamEvent, Terminal, TerminalState};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+
+    fn snap(address: &str, state: TerminalState) -> StreamEvent {
+        let t = Terminal {
+            address: address.into(),
+            state,
+            name: None,
+            labels: Default::default(),
+            parent: None,
+            foreground: None,
+            status: None,
+            status_ms: None,
+            pid: Some(1),
+            argv: vec![],
+            cwd: "/w".into(),
+            keep: false,
+            end: None,
+        };
+        let core = CoreInfo {
+            id: "c1".into(),
+            name: "t".into(),
+        };
+        StreamEvent::Connected(Snapshot {
+            core,
+            seq: 1,
+            terminals: vec![t],
+        })
+    }
+
+    fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
+        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("as-rec-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(
+            Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap(),
+        );
+        let sql = "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('t1', '/tmp/p1', '/tmp/p1', 1000)";
+        store
+            .with_conn(|c| c.execute(sql, []).map_err(internal))
+            .unwrap();
+        let (events_tx, events_rx) = broadcast::channel(64);
+        let notifier = Arc::new(InboxNotifier::new(
+            Arc::clone(&store),
+            events_tx.clone(),
+            ClockConfig::default(),
+        ));
+        let deps = ReconcileDeps {
+            store,
+            events_tx,
+            connections: ConnectionRegistry::new(),
+            notifier,
+            feed: HerdrFeed::new(),
+        };
+        (dir, deps, events_rx)
+    }
+
+    fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
+        let req = RegisterSessionRequest {
+            key: key.into(),
+            terminal: terminal.into(),
+            worktree: None,
+            omp_session_id: None,
+            run_id: Some(run_id.into()),
+        };
+        register_session(&deps.store, &deps.events_tx, "t1", req).unwrap();
+    }
+
+    fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) -> i64 {
+        deps.store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO tickets (place_key, place_label, title, body, state, holder, assigned_to, filed_by, created_at, updated_at)
+                     VALUES ('/tmp/p1', 'p1', 't', 'b', 'claimed', ?1, ?2, 'human', 1000, 1000)",
+                    params![holder, assigned_to],
+                )
+                .map_err(internal)?;
+                Ok(c.last_insert_rowid())
+            })
+            .unwrap()
+    }
+
+    fn ticket_state(deps: &ReconcileDeps, id: i64) -> (String, Option<String>, Option<String>) {
+        deps.store
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT state, holder, assigned_to FROM tickets WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(internal)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn settle_and_guard_cases() {
+        let (dir, deps, _rx) = setup();
+        reg(&deps, "t1/f1@p1", "p1", "r1");
+        let tk_same = seed_ticket(&deps, "t1/f1@p1", Some("p1"));
+        let tk_other_assign = seed_ticket(&deps, "t1/f1@p1", Some("p2"));
+        let tk_other_tower = seed_ticket(&deps, "t2/f1@p9", Some("p9"));
+
+        // Guard table: disconnected, live terminal, stale run_id all no-op.
+        for (name, ev, run_id) in [
+            ("disconnected", StreamEvent::Disconnected, "r1"),
+            ("live", snap("p1", TerminalState::Live), "r1"),
+            ("stale run_id", snap("p1", TerminalState::Finished), "r_old"),
+        ] {
+            deps.feed.apply_for_test(ev);
+            assert!(
+                end_session_and_release(&deps, "t1", "t1/f1@p1", "p1", run_id)
+                    .unwrap()
+                    .is_none(),
+                "guard case {name} must not settle"
+            );
+        }
+
+        // Exact-holder release clears matching assigned_to and preserves non-matching assigned_to.
+        let released = end_session_and_release(&deps, "t1", "t1/f1@p1", "p1", "r1")
+            .unwrap()
+            .expect("matching run settles");
+        assert_eq!(released, vec![tk_same, tk_other_assign]);
+        assert_eq!(ticket_state(&deps, tk_same), ("ready".into(), None, None));
+        assert_eq!(
+            ticket_state(&deps, tk_other_assign),
+            ("ready".into(), None, Some("p2".into()))
+        );
+
+        // Forged cross-tower key ends session row without releasing another tower's ticket.
+        reg(&deps, "t2/f1@p9", "ghost", "r1");
+        assert!(
+            end_session_and_release(&deps, "t1", "t2/f1@p9", "ghost", "r1")
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(ticket_state(&deps, tk_other_tower).0, "claimed");
+
+        // Orphan holder: newer-session guard skips, then older snapshot settles.
+        reg(&deps, "t1/f2@p2", "p2", "r2");
+        let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
+        assert!(
+            release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", Some(now_ms() - 60_000))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", Some(now_ms() + 60_000)).unwrap(),
+            vec![tk_orphan]
+        );
+
+        // Ended tower refuses any write.
+        reg(&deps, "t1/f3@p3", "p3", "r3");
+        let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));
+        deps.store
+            .with_conn(|c| {
+                c.execute("UPDATE towers SET ended_at = 1 WHERE id = 't1'", [])
+                    .map_err(internal)
+            })
+            .unwrap();
+        assert!(
+            end_session_and_release(&deps, "t1", "t1/f3@p3", "p3", "r3")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            release_orphan_holder(&deps, "t1", "t1/f3@p3", "p3", None)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(ticket_state(&deps, tk_ended).0, "claimed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ticket_release_failure_rolls_back_session_end_and_emits_no_events() {
+        let (dir, deps, mut rx) = setup();
+        reg(&deps, "t1/f1@p1", "p1", "r1");
+        let tid = seed_ticket(&deps, "t1/f1@p1", Some("p1"));
+        while rx.try_recv().is_ok() {}
+        deps.feed
+            .apply_for_test(snap("p1", TerminalState::Finished));
+        deps.store.with_conn(|c| c.execute_batch("CREATE TRIGGER abort_tk BEFORE UPDATE ON tickets BEGIN SELECT RAISE(ABORT, 'fault'); END;").map_err(internal)).unwrap();
+
+        assert!(end_session_and_release(&deps, "t1", "t1/f1@p1", "p1", "r1").is_err());
+        assert_ne!(
+            list_sessions(&deps.store, "t1", None).unwrap()[0].presence,
+            SessionPresence::Ended
+        );
+        assert_eq!(ticket_state(&deps, tid).0, "claimed");
+        assert!(rx.try_recv().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn table_lock_is_not_held_across_sqlite_io() {
+        let (dir, deps, _rx) = setup();
+        reg(&deps, "t1/f1@p1", "p1", "r1");
+        deps.feed
+            .apply_for_test(snap("p1", TerminalState::Finished));
+
+        let blocker = rusqlite::Connection::open(dir.join("airport.db")).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let bg = deps.clone();
+        let handle = std::thread::spawn(move || {
+            end_session_and_release(&bg, "t1", "t1/f1@p1", "p1", "r1").unwrap()
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(deps.feed.live_terminals_snapshot().is_some());
+        deps.feed
+            .apply_for_test(snap("p1", TerminalState::Finished));
+
+        blocker.execute_batch("ROLLBACK;").unwrap();
+        assert!(handle.join().unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
