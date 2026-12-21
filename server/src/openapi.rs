@@ -628,18 +628,6 @@ mod tests {
                     "unauth {method_name} {concrete}"
                 );
                 let auth_token = if template == "/api/v1/machine/towers/{tower_id}/messages" {
-                    let human_req = Request::builder()
-                        .method(method.clone())
-                        .uri(&concrete)
-                        .header("authorization", format!("Bearer {human_token}"))
-                        .body(Body::empty())
-                        .unwrap();
-                    let human_resp = router.clone().oneshot(human_req).await.unwrap();
-                    assert_eq!(
-                        human_resp.status(),
-                        StatusCode::FORBIDDEN,
-                        "human forbidden on {method_name} {concrete}"
-                    );
                     &controller_token
                 } else {
                     &human_token

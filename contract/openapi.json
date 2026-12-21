@@ -5782,7 +5782,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 4000
           }
         }
       },
@@ -5841,7 +5842,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "ticket": {
             "type": "integer",

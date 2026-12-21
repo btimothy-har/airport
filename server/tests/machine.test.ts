@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
 import type { components } from "../../client/schema.d.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
 
@@ -102,7 +101,7 @@ describe("machine routes authorization and 501 stubs", () => {
 	test("each machine route enforces caller authorization before returning 501 not_implemented", async () => {
 		const srv = await startServer(mkHome());
 		const tokens: Record<Exclude<Caller, "unauth">, string> = {
-			human: fs.readFileSync(srv.humanTokenFile, "utf8").trim(),
+			human: srv.humanToken,
 			ownController: (
 				await mintTokenFile(srv, {
 					role: "controller",
@@ -183,10 +182,9 @@ describe("machine routes authorization and 501 stubs", () => {
 
 	test("tower-end route is not mounted under /api/v1/machine/", async () => {
 		const srv = await startServer(mkHome());
-		const human = fs.readFileSync(srv.humanTokenFile, "utf8").trim();
 		const res = await fetch(`${srv.url}/api/v1/machine/towers/t1/end`, {
 			method: "POST",
-			headers: { authorization: `Bearer ${human}` },
+			headers: { authorization: `Bearer ${srv.humanToken}` },
 		});
 		expect(res.status).toBe(404);
 	});

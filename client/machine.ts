@@ -31,8 +31,11 @@ export interface MachineClient {
 		req?: ReconcileTowerRequest,
 		opts?: { signal?: AbortSignal },
 	): Promise<ReconcileTowerResponse>;
+	/** Deliberately takes no caller `AbortSignal` so caller cancellation cannot cut working-copy or terminal setup/cleanup short. */
 	newFlight(towerId: string, req: NewFlightRequest): Promise<NewFlightResponse>;
+	/** Deliberately takes no caller `AbortSignal` so caller cancellation cannot cut working-copy or terminal restart short. */
 	startFlight(towerId: string, flightId: string): Promise<StartFlightResponse>;
+	/** Deliberately takes no caller `AbortSignal` so caller cancellation cannot cut terminal teardown and copy cleanup short. */
 	closeFlight(towerId: string, flightId: string): Promise<CloseFlightResponse>;
 	parkFlight(towerId: string, flightId: string, opts?: { signal?: AbortSignal }): Promise<ParkFlightResponse>;
 	listSessions(

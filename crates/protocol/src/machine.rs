@@ -155,9 +155,9 @@ pub struct SendMessageResponse {
 pub struct AssignFlightRequest {
     pub ticket: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub text: Option<String>,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AssignFlightResponse {
@@ -176,9 +176,9 @@ pub struct AnswerPlanRequest {
     pub action: PlanAnswerAction,
     pub holds: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
     pub words: Option<String>,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AnswerPlanResponse {
@@ -246,10 +246,15 @@ mod tests {
             session_file: None,
             held_tickets: vec![42],
         };
-        let roundtrip: MachineSessionEntry =
-            serde_json::from_value(serde_json::to_value(&entry).expect("serialize entry"))
-                .expect("deserialize entry");
-        assert_eq!(roundtrip.kind, MachineSessionKind::Earlier);
-        assert_eq!(roundtrip.held_tickets, vec![42]);
+        let entry_json = serde_json::to_value(&entry).expect("serialize entry");
+        assert_eq!(
+            entry_json,
+            serde_json::json!({
+                "name": "falcon-10",
+                "kind": "earlier",
+                "tower_id": "tw_0123456789abcdef",
+                "held_tickets": [42],
+            })
+        );
     }
 }

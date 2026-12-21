@@ -468,5 +468,26 @@ describe("http client", () => {
 		});
 		ac.abort();
 		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+
+		// Timeout firing mid-body (during res.text()) also maps to server request timed out.
+		const stallingBodyFetch: FetchLike = async (_input, init) => {
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason), { once: true });
+				},
+			});
+			return new Response(stream, { status: 200 });
+		};
+		const bodyClient = createClient({
+			baseUrl: "http://127.0.0.1:7420",
+			token: "tok",
+			timeoutMs: 15,
+			fetch: stallingBodyFetch,
+		});
+		await expect(bodyClient.http.request({ method: "GET", path: "/api/v1/health", auth: false })).rejects.toMatchObject({
+			status: 0,
+			code: "network_error",
+			message: "server request timed out",
+		});
 	});
 });
