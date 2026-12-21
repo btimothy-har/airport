@@ -264,8 +264,17 @@ impl Transport for StatefulStore {
                 body,
             })
         };
-        if m == "GET" && path == "/api/v1/towers" {
-            let list: Vec<Tower> = self.towers.lock().unwrap().values().cloned().collect();
+        if let ("GET", Some(query)) = (m, path.strip_prefix("/api/v1/towers?")) {
+            let towers = self.towers.lock().unwrap();
+            let (field, value) = query.split_once('=').unwrap();
+            let list: Vec<_> = towers
+                .values()
+                .filter(|t| match field {
+                    "place_key" => crate::http::encode_segment(&t.place_key) == value,
+                    "workspace_id" => t.workspace_id.as_deref() == Some(value),
+                    _ => panic!("unexpected query: {query}"),
+                })
+                .collect();
             return resp(200, serde_json::json!({"towers": list}).to_string());
         }
         if m == "POST" && path == "/api/v1/towers" {

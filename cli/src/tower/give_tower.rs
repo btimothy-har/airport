@@ -179,10 +179,10 @@ where
         }
     }
 
-    let claim_ctx = FolderClaimContext::new(&resp.spaces, &known, &read_live);
-    let needs_restore = restore || existing.and_then(|t| t.controller.as_ref()).is_none();
-    let outcome = ensure_controller(ctx, store, space, needs_restore, Some(&claim_ctx))?;
-    let tower = store.load_tower(&space.id)?;
+    let mut claim_ctx = FolderClaimContext::new(&resp.spaces, &known, &read_live);
+    claim_ctx.place_tower = Some(existing);
+    let outcome = ensure_controller(ctx, store, space, restore, Some(&claim_ctx))?;
+    let tower = crate::ops::resolve_tower_for_workspace(store.admin_client(), &space.id)?;
     let Some(ctrl) = tower.as_ref().and_then(|t| t.controller.as_ref()) else {
         return Ok(None);
     };

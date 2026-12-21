@@ -185,7 +185,9 @@ fn claim_before_open_with_held<T: Transport + Clone, C: Clock + Clone>(
     Ok(claimed)
 }
 
-pub(crate) fn known_map(towers: Vec<Tower>) -> HashMap<String, KnownTowerEntry> {
+pub(crate) fn known_map(
+    towers: impl IntoIterator<Item = Tower>,
+) -> HashMap<String, KnownTowerEntry> {
     towers
         .into_iter()
         .map(|t| {
@@ -349,6 +351,7 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
     base: &Tower,
     claimed: &ClaimTicket,
 ) -> Result<(), FolderClaimError> {
+    let workspace_id = crate::ops::workspace_of(base).expect("target workspace set");
     let label = tower_label(base).unwrap_or(&base.place_path);
     if let Err(err) = write_role(ctx.install, p, label, base.repo.is_some()) {
         rollback_claim(store, p, &base.id, claimed, true);
@@ -431,10 +434,14 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
     restore: bool,
     claim_ctx: Option<&FolderClaimContext<'_>>,
 ) -> Result<EnsureOutcome, FolderClaimError> {
-    let p = SpacePaths::new(ctx.home, &space.id)?;
-    let tower = store.load_tower(&space.id)?;
-
-    let controller = tower.as_ref().and_then(|t| t.controller.as_ref());
+    let tower = match claim_ctx.and_then(|cc| cc.place_tower) {
+        Some(tower) => tower.cloned(),
+        None => store.find_tower_by_place(&folder_place_key(Path::new(&space.folder)))?,
+    };
+    let controller = tower
+        .as_ref()
+        .filter(|t| t.workspace_id.as_deref() == Some(&space.id))
+        .and_then(|t| t.controller.as_ref());
     let index = controller.and_then(|c| {
         space
             .tabs

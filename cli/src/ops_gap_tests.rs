@@ -66,9 +66,7 @@ fn run_flight_op_resolves_capitalised_workspace_and_refuses_unattached_workspace
     fs::write(&tok, "admin").unwrap();
 
     // 1. Empty workspace query -> "this workspace has no tower yet".
-    let rec404 = RecordingHttp::with_responses(vec![
-        (200, r#"{"towers":[]}"#.into()),
-    ]);
+    let rec404 = RecordingHttp::with_responses(vec![(200, r#"{"towers":[]}"#.into())]);
     let env404 = env_of(&[
         ("HC_TERMINAL_ID", "t-ctrl"),
         (SERVER_URL_ENV, &rec404.url),
@@ -84,9 +82,7 @@ fn run_flight_op_resolves_capitalised_workspace_and_refuses_unattached_workspace
         .collect();
     assert_eq!(
         calls404,
-        vec![
-            ("GET".into(), "/api/v1/towers?workspace_id=Sp2".into()),
-        ]
+        vec![("GET".into(), "/api/v1/towers?workspace_id=Sp2".into()),]
     );
 
     // 2. Capitalised workspace Sp2 resolves to permanent tower in tower and flights requests.
@@ -170,5 +166,4 @@ fn session_tower_id_workspace_of_and_resolution_rules() {
             "/api/v1/towers/tw_abc"
         ]
     );
-
 }

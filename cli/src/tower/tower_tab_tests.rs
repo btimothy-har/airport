@@ -464,10 +464,7 @@ fn open_controller_verifies_payload_writes_and_rollback() {
         .iter()
         .map(|(m, path, _)| (m.as_str(), path.as_str()))
         .collect();
-    assert_eq!(
-        seq,
-        vec![("POST", "/api/v1/towers"), ("PATCH", "/api/v1/towers/sp1")]
-    );
+    assert_eq!(seq, vec![("PATCH", "/api/v1/towers/sp1")]);
 
     // Missing controller terminal in tower tab reports exact tower_tab error.
     let ctrl = ControllerRecord {
@@ -649,10 +646,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
 
     // Relaunch refused when another live workspace holds the folder.
     f.clock.0.set(1_000 + CONTROLLER_STARTING_MS);
-    let http_held = FakeHttp::new(&[
-        raw(200, &t_json),
-        raw(200, &f.claims_json("sp-other", "tok_o")),
-    ]);
+    let http_held = FakeHttp::new(&[listed(&t), raw(200, &f.claims_json("sp-other", "tok_o"))]);
     let r_held = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#),
         _ => fail("unexpected"),
@@ -864,7 +858,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
     let link_before = fs::read_link(&tok_link).ok();
     for (space_arg, restore_flag) in [(&sp_ad, false), (&plain_sp, true)] {
         let http_pre =
-            FakeHttp::new(&[raw(404, "m"), raw(200, &f.claims_json("sp-other", "tok_o"))]);
+            FakeHttp::new(&[listed(&base), raw(200, &f.claims_json("sp-other", "tok_o"))]);
         let err = ensure_controller(
             &f.ctx(&r_ad),
             &http_pre.store(&f.home),

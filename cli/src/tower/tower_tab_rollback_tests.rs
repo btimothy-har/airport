@@ -200,7 +200,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
 
     link_reused();
     let h_ad_h = FakeHttp::new(&[
-        raw(404, "m"),
+        raw(200, &base_json),
         raw(200, &claim_held),
         raw(200, &claim_resp),
     ]);

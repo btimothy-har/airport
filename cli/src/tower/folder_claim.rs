@@ -130,6 +130,9 @@ pub fn is_claim_stale(
     {
         return false;
     }
+    let ws_id = entry
+        .and_then(|e| e.tower.as_ref())
+        .and_then(crate::ops::workspace_of);
     // Fail closed: treat any workspace not explicitly on another machine as the holder's listing,
     // so a listing that omits `machine` still keeps the claim while its tab holds the terminal.
     let Some(space) = spaces.iter().find(|candidate| {
@@ -248,7 +251,11 @@ where
     let Some(claim) = claims.first() else {
         return Ok(None);
     };
-    if space_id == Some(claim.tower_id.as_str()) {
+    let holder_ws = known
+        .get(&claim.tower_id)
+        .and_then(|e| e.tower.as_ref())
+        .and_then(crate::ops::workspace_of);
+    if space_id.is_some() && (space_id == Some(claim.tower_id.as_str()) || space_id == holder_ws) {
         return Ok(Some(claim.token_id.clone()));
     }
     if is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms) {
