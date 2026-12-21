@@ -529,8 +529,8 @@ mod tests {
     async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names() {
         let h = crate::machine::test_support::LaunchHarness::new("callsign-ex", true);
         let main_s = h.main.to_string_lossy().into_owned();
-        // Create a second tower and fill 4651 of 4653 callsigns across it, leaving only
-        // "owl-3" (reserved by an open ticket on tw_1) and "wren-99" (completely free).
+        // Create a second tower and fill 4228 of the 4230 pickable callsigns (47 BIRDS x 10..=99),
+        // leaving only "heron-13" (reserved by an open ticket on tw_1) and "wren-99" (free).
         h.state
             .store
             .with_conn(|c| {
@@ -548,9 +548,9 @@ mod tests {
                         )
                         .map_err(internal)?;
                     for bird in BIRDS {
-                        for n in 1..=99u32 {
+                        for n in 10..=99u32 {
                             let name = format!("{bird}-{n}");
-                            if name == "owl-3" || name == "wren-99" {
+                            if name == "heron-13" || name == "wren-99" {
                                 continue;
                             }
                             stmt.execute([&name]).map_err(internal)?;
@@ -561,9 +561,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        h.seed_claimed_ticket(1, "tw_1/owl-3@t0");
-        // Verify tw_1 has kestrel-1 (already in tw_2) and reserved owl-3, so picking fails after wren-99.
-        // Since repo is not a git repo, callsign pick succeeds with "wren-99" and reaches repo validation naming "flight wren-99:".
+        h.seed_claimed_ticket(1, "tw_1/heron-13@t0");
+        // Only "wren-99" is free; since repo is not a git repo, callsign pick succeeds with
+        // "wren-99" and reaches repo validation naming "flight wren-99:".
         let resp = handle_new_flight(
             h.state.clone(),
             "tw_1".into(),
@@ -584,7 +584,7 @@ mod tests {
             "expected only free callsign wren-99, got: {text}"
         );
 
-        // Now take wren-99 in tw_2 as well; only ticket-reserved owl-3 remains, so pick must 409.
+        // Now take wren-99 in tw_2 as well; only ticket-reserved heron-13 remains, so pick must 409.
         h.state
             .store
             .with_conn(|c| {
