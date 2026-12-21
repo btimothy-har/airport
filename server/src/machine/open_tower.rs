@@ -19,7 +19,7 @@ use airport_machine::herdr_app::{
     AppSpace, AppTab, focus_pane, list_spaces, move_tab, new_space, new_tab, split_pane,
 };
 use airport_machine::run::SystemRunner;
-use airport_machine::{HerdrClient, Terminal, user_home_dir};
+use airport_machine::{HerdrClient, Terminal};
 use airport_protocol::{
     ControllerRecord, CreateTowerRequest, OpenTowerRequest, OpenTowerResponse, Tower,
     UpdateTowerRequest,
@@ -29,7 +29,7 @@ use axum::extract::{State, rejection::JsonRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const PLAIN_TAB: &str = "omp";
 
@@ -214,8 +214,14 @@ fn save_controller(
         &state.store,
         &tower.id,
         UpdateTowerRequest {
-            label: tower.label.clone(),
-            folder: tower.folder.clone(),
+            label: Some(tower_label(tower).unwrap_or(&tower.place_path).to_string()),
+            folder: Some(
+                tower
+                    .folder
+                    .as_deref()
+                    .unwrap_or(&tower.place_path)
+                    .to_string(),
+            ),
             space_folder: Some(space_folder.to_string()),
             repo: tower.repo.clone(),
             controller: Some(controller.clone()),
@@ -484,7 +490,11 @@ async fn run_open_tower(
 ) -> Result<OpenTowerResponse, OpenError> {
     let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable)?;
     let client = state.machine.herdr_client()?;
-    let user_home = user_home_dir().unwrap_or_else(|| PathBuf::from(&state.machine.airport_home));
+    let user_home = state
+        .machine
+        .user_home
+        .as_deref()
+        .ok_or_else(|| OpenError::Internal("cannot locate user home directory".into()))?;
 
     let chosen_folder = req
         .folder
@@ -497,6 +507,19 @@ async fn run_open_tower(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
+
+    if chosen_folder.is_some() && target_ws.is_some() {
+        return Err(OpenError::BadRequest(
+            "give folder or workspace_id, not both".into(),
+        ));
+    }
+    if let Some(folder) = chosen_folder
+        && !Path::new(folder).is_absolute()
+    {
+        return Err(OpenError::BadRequest(
+            "folder must be an absolute path".into(),
+        ));
+    }
 
     let mut made_space: Option<String> = None;
     if let Some(folder) = chosen_folder
@@ -523,7 +546,7 @@ async fn run_open_tower(
     let result = run_open_in_space(
         state,
         &client,
-        &user_home,
+        user_home,
         &live,
         target_ws.as_deref(),
         req.restore,

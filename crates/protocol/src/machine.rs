@@ -15,6 +15,7 @@ pub struct OpenTowerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
     #[serde(default = "default_true")]
+    #[cfg_attr(feature = "openapi", schema(default = true))]
     pub restore: bool,
 }
 

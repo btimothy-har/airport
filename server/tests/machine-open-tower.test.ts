@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -159,8 +160,12 @@ function makeHerdrAppShim(
 		JSON.stringify({
 			spaces: initialSpaces,
 			failTabNew: opts?.failTabNew ?? false,
+			failTabMove: false,
 			nextTerm: opts?.newTabTerminal ?? "t10",
 			nextSpace: opts?.newSpaceId ?? "sp-new",
+			blockOnCmd: null,
+			enteredFile: null,
+			releaseFile: null,
 		}),
 	);
 	const script = `#!/usr/bin/env bun
@@ -177,6 +182,13 @@ if (args[0] === "ls") {
 if (args[0] === "do") {
 	const cmd = args[1];
 	const payload = args[2] ? JSON.parse(args[2]) : {};
+	if (st.blockOnCmd && cmd === st.blockOnCmd && st.enteredFile && st.releaseFile) {
+		fs.writeFileSync(st.enteredFile, "entered");
+		const sab = new Int32Array(new SharedArrayBuffer(4));
+		while (!fs.existsSync(st.releaseFile)) {
+			Atomics.wait(sab, 0, 0, 10);
+		}
+	}
 	if (cmd === "space.new") {
 		const id = st.nextSpace;
 		st.spaces.push({ id, folder: payload.folder, machine: null, active: true, tabs: [] });
@@ -195,6 +207,14 @@ if (args[0] === "do") {
 		if (sp) sp.tabs.push({ id: tabId, name: payload.name, terminals: [{ terminal: term, pane: "p-" + term }] });
 		fs.writeFileSync(statePath, JSON.stringify(st));
 		console.log(JSON.stringify({ tab: tabId, terminal: term }));
+		process.exit(0);
+	}
+	if (cmd === "tab.move") {
+		if (st.failTabMove) {
+			console.log(JSON.stringify({ error: "tab.move refused" }));
+			process.exit(1);
+		}
+		console.log(JSON.stringify({}));
 		process.exit(0);
 	}
 	if (cmd === "pane.split") {
@@ -227,6 +247,23 @@ process.exit(1);
 		setFailTabNew(fail: boolean) {
 			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
 			st.failTabNew = fail;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setFailTabMove(fail: boolean) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.failTabMove = fail;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setNextSpace(spaceId: string) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.nextSpace = spaceId;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setBlock(cmd: string | null, enteredFile: string | null, releaseFile: string | null) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.blockOnCmd = cmd;
+			st.enteredFile = enteredFile;
+			st.releaseFile = releaseFile;
 			fs.writeFileSync(statePath, JSON.stringify(st));
 		},
 		setNextTerm(term: string) {
@@ -308,6 +345,14 @@ describe("POST /api/v1/machine/towers/open", () => {
 		const remote = await post(url2, srv2.humanToken, {});
 		expect(remote.status).toBe(400);
 		expect((await readJson<{ message: string }>(remote)).message).toBe("a workspace on another machine gets no tower");
+
+		const both = await post(url2, srv2.humanToken, { folder: "/tmp/a", workspace_id: "sp1" });
+		expect(both.status).toBe(400);
+		expect((await readJson<{ message: string }>(both)).message).toBe("give folder or workspace_id, not both");
+
+		const rel = await post(url2, srv2.humanToken, { folder: "relative/repo" });
+		expect(rel.status).toBe(400);
+		expect((await readJson<{ message: string }>(rel)).message).toBe("folder must be an absolute path");
 	});
 
 	test("opens a plain omp tab for a non-git folder without creating a tower or claim, and skips tab.new when already open", async () => {
@@ -331,7 +376,9 @@ describe("POST /api/v1/machine/towers/open", () => {
 			plain_omp: true,
 			text: `${plain} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one. A plain omp session is open there.`,
 		});
-		expect(shim.readLog().some(l => l.startsWith("do tab.new"))).toBe(true);
+		const tabNewLine = shim.readLog().find(l => l.startsWith("do tab.new "));
+		expect(tabNewLine).toBeDefined();
+		expect(JSON.parse(tabNewLine!.slice("do tab.new ".length)).argv).toEqual(["omp"]);
 		const towers = await readJson<{ towers: unknown[] }>(await fetch(`${srv.url}/api/v1/towers`, { headers: { authorization: `Bearer ${srv.humanToken}` } }));
 		expect(towers.towers).toEqual([]);
 
@@ -341,6 +388,15 @@ describe("POST /api/v1/machine/towers/open", () => {
 		expect(res2.status).toBe(200);
 		expect((await readJson<OpenTowerResponse>(res2)).plain_omp).toBe(true);
 		expect(shim.readLog().some(l => l.startsWith("do tab.new"))).toBe(false);
+
+		// Plain workspace at HOME passes --allow-home in argv.
+		const realHome = fs.realpathSync(home);
+		shim.setSpaces([{ id: "sp-home", folder: realHome, machine: null, active: true, tabs: [] }]);
+		shim.clearLog();
+		const atHome = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(atHome.status).toBe(200);
+		const homeTabNew = shim.readLog().find(l => l.startsWith("do tab.new "));
+		expect(JSON.parse(homeTabNew!.slice("do tab.new ".length)).argv).toEqual(["omp", "--allow-home"]);
 	});
 
 	test("opens a fresh git repo tower, writes role and token symlink, stamps labels, splits panes, and focuses", async () => {
@@ -432,6 +488,25 @@ describe("POST /api/v1/machine/towers/open", () => {
 		expect(reBody.workspace_id).toBe("sp2");
 		expect(reBody.terminal).toBe("t20");
 		expect(reBody.created).toBe(true);
+
+		// In-flight claim without recorded controller: refused within 30s, released once >= 30s old.
+		const repoInFlight = initGitRepo(path.join(home, "repo-inflight"));
+		expect((await post(`${srv.url}/api/v1/towers`, srv.humanToken, { id: "tw_inflight", place_key: repoInFlight, place_path: repoInFlight })).status).toBe(201);
+		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: "tw_inflight", flight_id: null, terminal_key: "controller:tw_inflight" })).token;
+		expect((await post(`${srv.url}/api/v1/towers/tw_inflight/claim`, inflightTok, {})).status).toBe(200);
+		shim.setSpaces([{ id: "sp3", folder: repoInFlight, machine: null, active: true, tabs: [] }]);
+		shim.setNextTerm("t30");
+		const heldInFlight = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(heldInFlight.status).toBe(409);
+		expect((await readJson<{ message: string }>(heldInFlight)).message).toBe(
+			`this folder's tower is already held by tower tw_inflight (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${repoInFlight}\` in a plain terminal)`,
+		);
+		const db = new Database(path.join(home, "airport.db"));
+		db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = 'tw_inflight'", [Date.now() - 31_000]);
+		db.close();
+		const afterWindow = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(afterWindow.status).toBe(200);
+		expect((await readJson<OpenTowerResponse>(afterWindow)).tower_id).toBe("tw_inflight");
 	});
 
 	test("choose mode pre-checks folder availability before space.new and appends recovery advice on post-space.new failures", async () => {
@@ -460,12 +535,40 @@ describe("POST /api/v1/machine/towers/open", () => {
 		expect(blocked.status).toBe(409);
 		expect(shim.readLog().some(l => l.startsWith("do space.new"))).toBe(false);
 
-		// Unclaimed folder where tab.new fails after space.new -> error carries workspace recovery advice.
+		// Unclaimed folder succeeds via space.new + 200.
+		const repoOk = initGitRepo(path.join(home, "repo-ok"));
+		shim.setNextSpace("sp-ok");
+		shim.setNextTerm("t11");
+		const okChoose = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { folder: repoOk, restore: false });
+		expect(okChoose.status).toBe(200);
+		const okBody = await readJson<OpenTowerResponse>(okChoose);
+		expect(okBody.workspace_id).toBe("sp-ok");
+		expect(okBody.created).toBe(true);
+
+		// Unclaimed folder where tab.new fails after space.new -> "made without its tower".
+		shim.setNextSpace("sp-chosen");
 		shim.setFailTabNew(true);
 		const failed = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { folder: repo2, restore: false });
 		expect(failed.status).toBe(502);
 		const failBody = await readJson<{ message: string }>(failed);
 		expect(failBody.message).toContain("; the workspace sp-chosen was made without its tower: run airport open tower in it");
+
+		// Unclaimed folder where tab.move fails after save_controller -> "made with an incomplete tower layout" and controller already persisted.
+		const repoIncomplete = initGitRepo(path.join(home, "repo-incomplete"));
+		shim.setNextSpace("sp-incomplete");
+		shim.setNextTerm("t12");
+		shim.setFailTabNew(false);
+		shim.setFailTabMove(true);
+		const incomplete = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { folder: repoIncomplete, restore: false });
+		expect(incomplete.status).toBe(502);
+		expect((await readJson<{ message: string }>(incomplete)).message).toContain(
+			"; the workspace sp-incomplete was made with an incomplete tower layout: run airport open tower in it",
+		);
+		const towersAfter = await readJson<{ towers: Array<{ workspace_id?: string | null; label?: string | null; controller?: { terminal: string } | null }> }>(
+			await fetch(`${srv.url}/api/v1/towers?workspace_id=sp-incomplete`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
+		);
+		expect(towersAfter.towers[0]?.controller?.terminal).toBe("t12");
+		expect(towersAfter.towers[0]?.label).toBe("repo-incomplete");
 	});
 
 	test("adopts an unrecorded controller tab matching the tower role template without opening a second tab", async () => {
@@ -569,7 +672,7 @@ describe("POST /api/v1/machine/towers/open", () => {
 		expect(String(sendCall?.params.text)).toContain("omp-session/controller/controller.sh");
 	});
 
-	test("rolls back newly minted token and claim on write_role or tab.new failure, and serializes with end_tower", async () => {
+	test("rolls back newly minted, reused, and pre-held claims accurately and serializes with end_tower", async () => {
 		const home = mkHome();
 		const repo = initGitRepo(path.join(home, "repo"));
 		const airportHome = path.join(home, "ap");
@@ -583,26 +686,97 @@ describe("POST /api/v1/machine/towers/open", () => {
 		});
 		await standIn.waitConnected();
 
-		// Missing template -> write_role fails -> token revoked, symlink removed, folder claim cleared.
+		const listClaims = async () =>
+			(await readJson<{ claims: Array<{ tower_id: string; token_id: string }> }>(
+				await fetch(`${srv.url}/api/v1/folder-claims`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
+			)).claims;
+		const listCtrlTokens = async (twId: string) =>
+			(await readJson<{ tokens: Array<{ role: string; tower_id?: string | null; token_id: string }> }>(
+				await fetch(`${srv.url}/api/v1/tokens`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
+			)).tokens.filter(t => t.role === "controller" && t.tower_id === twId);
+
+		// 1. Missing template -> write_role fails -> newly minted token revoked, symlink removed, folder claim cleared.
 		const failRole = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(failRole.status).toBe(500);
-		const claims1 = await readJson<{ claims: unknown[] }>(await fetch(`${srv.url}/api/v1/folder-claims`, { headers: { authorization: `Bearer ${srv.humanToken}` } }));
-		expect(claims1.claims).toEqual([]);
+		const createdTowers = (await readJson<{ towers: Array<{ id: string }> }>(
+			await fetch(`${srv.url}/api/v1/towers`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
+		)).towers;
+		const twId = createdTowers[0]!.id;
+		const tokenLink = path.join(airportHome, "spaces", twId, "controller.token");
+		expect(await listClaims()).toEqual([]);
+		expect(fs.existsSync(tokenLink)).toBe(false);
+		expect(await listCtrlTokens(twId)).toEqual([]);
 
-		// Install template, keep tab.new failing -> rollback revokes newly minted token & clears claim.
+		// 2. Install template, keep tab.new failing -> newly minted token revoked, symlink removed, claim cleared.
 		makeInstallDir(home, true);
 		const failTab = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(failTab.status).toBe(502);
-		const claims2 = await readJson<{ claims: unknown[] }>(await fetch(`${srv.url}/api/v1/folder-claims`, { headers: { authorization: `Bearer ${srv.humanToken}` } }));
-		expect(claims2.claims).toEqual([]);
+		expect(await listClaims()).toEqual([]);
+		expect(fs.existsSync(tokenLink)).toBe(false);
+		expect(await listCtrlTokens(twId)).toEqual([]);
 
-		// Allow tab.new to succeed, open tower, then end_tower and reopen -> fresh tower id created cleanly.
+		// 3. Reused existing controller token whose claim is taken in this call: tab.new fails -> claim released, symlink & token kept.
+		const reused = await mintTokenFile(srv, { role: "controller", tower_id: twId, flight_id: null, terminal_key: `controller:${twId}` });
+		fs.mkdirSync(path.dirname(tokenLink), { recursive: true });
+		fs.symlinkSync(reused.tokenFile, tokenLink);
+		const failReused = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(failReused.status).toBe(502);
+		expect(await listClaims()).toEqual([]);
+		expect(fs.lstatSync(tokenLink).isSymbolicLink()).toBe(true);
+		expect((await listCtrlTokens(twId)).some(t => t.token_id === reused.tokenId)).toBe(true);
+
+		// 4. Prove claim exists before tab.new and open_tower serializes with end_tower via open_tower_lock.
 		shim.setFailTabNew(false);
-		const ok1 = await readJson<OpenTowerResponse>(await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {}));
-		expect(ok1.created).toBe(true);
-		const endRes = await post(`${srv.url}/api/v1/towers/${ok1.tower_id}/end`, srv.humanToken, {});
+		const entered = path.join(home, "tab-new.entered");
+		const release = path.join(home, "tab-new.release");
+		shim.setBlock("tab.new", entered, release);
+
+		const openPromise = post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		const sab = new Int32Array(new SharedArrayBuffer(4));
+		for (let i = 0; i < 200 && !fs.existsSync(entered); i++) Atomics.wait(sab, 0, 0, 10);
+		expect(fs.existsSync(entered)).toBe(true);
+
+		// While tab.new is blocked inside open_tower: folder claim is already present.
+		expect((await listClaims()).some(c => c.tower_id === twId)).toBe(true);
+
+		// Concurrent end_tower must wait on open_tower_lock until open_tower finishes.
+		let endResolved = false;
+		const endPromise = post(`${srv.url}/api/v1/towers/${twId}/end`, srv.humanToken, {}).then(r => {
+			endResolved = true;
+			return r;
+		});
+		Atomics.wait(sab, 0, 0, 80);
+		expect(endResolved).toBe(false);
+
+		fs.writeFileSync(release, "go");
+		const [openRes, endRes] = await Promise.all([openPromise, endPromise]);
+		expect(openRes.status).toBe(200);
 		expect(endRes.status).toBe(200);
-		const claimsAfterEnd = await readJson<{ claims: unknown[] }>(await fetch(`${srv.url}/api/v1/folder-claims`, { headers: { authorization: `Bearer ${srv.humanToken}` } }));
-		expect(claimsAfterEnd.claims).toEqual([]);
+		expect(await listClaims()).toEqual([]);
+
+		// 5. Already-held claim preserved when ownShell relaunch fails at write_role.
+		shim.setBlock(null, null, null);
+		shim.setSpaces([{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }]);
+		shim.setNextTerm("t40");
+		const opened2 = await readJson<OpenTowerResponse>(await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {}));
+		const tw2 = opened2.tower_id!;
+		const backdated = Date.now() - 20_000;
+		await fetch(`${srv.url}/api/v1/towers/${tw2}`, {
+			method: "PATCH",
+			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({ controller: { terminal: "t40", tab: "tb-tower", since: backdated, launched: backdated } }),
+		});
+		standIn.setTerminal({
+			address: "t40",
+			state: "live",
+			pid: 42,
+			status: null,
+			foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo },
+		});
+		fs.unlinkSync(path.join(home, "install", "prompts/templates/CONTROLLER_TEMPLATE.md"));
+		const failHeld = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
+		expect(failHeld.status).toBe(500);
+		expect((await listClaims()).some(c => c.tower_id === tw2)).toBe(true);
+		expect(fs.lstatSync(path.join(airportHome, "spaces", tw2, "controller.token")).isSymbolicLink()).toBe(true);
 	});
 });

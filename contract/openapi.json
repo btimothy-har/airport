@@ -713,7 +713,17 @@
               }
             }
           },
-          "501": {
+          "502": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -7734,7 +7744,8 @@
             ]
           },
           "restore": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "workspace_id": {
             "type": [

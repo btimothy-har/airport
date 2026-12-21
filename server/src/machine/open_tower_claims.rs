@@ -303,8 +303,16 @@ pub(super) fn claim_before_open(
                     terminal_key: Some(format!("controller:{}", tower.id)),
                 },
             )?;
-            atomic_symlink(Path::new(&minted.token_file), &token_link)
-                .map_err(|e| OpenError::Internal(e.to_string()))?;
+            if let Err(err) = atomic_symlink(Path::new(&minted.token_file), &token_link) {
+                let human = AuthIdentity {
+                    role: TokenRole::Human,
+                    tower_id: None,
+                    flight_id: None,
+                    terminal_key: None,
+                };
+                let _ = auth_store::revoke_token(&state.store, &minted.token_id, &human);
+                return Err(OpenError::Internal(err.to_string()));
+            }
             (minted.token_id, true)
         }
     };
@@ -317,11 +325,26 @@ pub(super) fn claim_before_open(
         claimed_here,
     };
 
-    match towers_store::claim_folder(&state.store, &tower.id, &token_id)? {
+    let claim_res = match towers_store::claim_folder(&state.store, &tower.id, &token_id) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            rollback_claim(state, p, &tower.id, &claimed, false);
+            return Err(err.into());
+        }
+    };
+    match claim_res {
         ClaimOutcome::Claimed(_) => Ok(claimed),
         ClaimOutcome::Held(cur) => {
-            let claims =
-                towers_store::list_folder_claims(&state.store, Some(&server_place_key(tower)))?;
+            let claims = match towers_store::list_folder_claims(
+                &state.store,
+                Some(&server_place_key(tower)),
+            ) {
+                Ok(c) => c,
+                Err(err) => {
+                    rollback_claim(state, p, &tower.id, &claimed, false);
+                    return Err(err.into());
+                }
+            };
             if let Some(existing) = claims.first()
                 && existing.tower_id == tower.id
                 && existing.token_id != token_id

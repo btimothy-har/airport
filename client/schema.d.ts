@@ -1615,7 +1615,8 @@ export interface components {
         };
         OpenTowerRequest: {
             folder?: string | null;
-            restore?: boolean;
+            /** @default true */
+            restore: boolean;
             workspace_id?: string | null;
         };
         OpenTowerResponse: {
@@ -2922,7 +2923,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
