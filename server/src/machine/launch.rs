@@ -36,6 +36,7 @@ pub struct LaunchSpec<'a> {
     pub wait_timeout: Duration,
     pub launch_gap: Duration,
     pub lock_wait: Duration,
+    pub reveal_other_towers: bool,
 }
 
 impl<'a> LaunchSpec<'a> {
@@ -50,6 +51,7 @@ impl<'a> LaunchSpec<'a> {
             wait_timeout: LAUNCH_WAIT,
             launch_gap: Duration::from_millis(LAUNCH_GAP_MS as u64),
             lock_wait: Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64),
+            reveal_other_towers: false,
         }
     }
 }
@@ -175,7 +177,7 @@ where
     let wait_timeout = spec.wait_timeout;
     let launch_gap = spec.launch_gap;
     let lock_wait = spec.lock_wait;
-
+    let reveal_other_towers = spec.reveal_other_towers;
     tokio::spawn(async move {
         let home = &state_owned.machine.airport_home;
         let address = {
@@ -254,7 +256,7 @@ where
                         &flight_owned,
                         Path::new(&wt),
                         &live,
-                        true,
+                        reveal_other_towers,
                     )
                     .map_err(|_| "failed to check sibling worktrees".to_string())?;
                     if !others.is_empty() {

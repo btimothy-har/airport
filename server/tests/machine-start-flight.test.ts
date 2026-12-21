@@ -481,4 +481,100 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect((await readJson<{ message: string }>(conflictResp)).message).toBe("flight hawk-1 is already running as tnew1");
 		expect(standIn.calls.filter(c => c.method === "terminal.run")).toHaveLength(1);
 	}, 15_000);
+
+	test("nests under a live controller, ignores kill failure on finished terminals, keeps remade copy when still_running, and redacts post-wait worktree conflicts", async () => {
+		const home = mkHome();
+		const { repo, wt } = makeGitWorktree(home, "wt-parent");
+		const standIn = await startStandIn(
+			home,
+			[
+				{ address: "tctrl", state: "live", status: { app: "omp", state: "idle" } },
+				{ address: "t1", state: "finished" },
+			],
+			{ failKill: { terminal: "t1", kind: "unavailable" } },
+		);
+		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+		await standIn.waitConnected();
+		const human = srv.humanToken;
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+		expect((await fetch(`${srv.url}/api/v1/towers/tw1`, {
+			method: "PATCH",
+			headers: hdrs(human),
+			body: JSON.stringify({ controller: { terminal: "tctrl", tab: "tab1", since: Date.now(), launched: Date.now() } }),
+		})).status).toBe(200);
+		await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+
+		const okRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human);
+		expect(okRes.status).toBe(200);
+		const runCall = standIn.calls.find(c => c.method === "terminal.run");
+		expect(runCall?.params?.parent).toBe("tctrl");
+
+		// still_running rollback keeps a freshly remade copy on disk.
+		const home2 = mkHome();
+		const { repo: repo2 } = makeGitWorktree(home2, "wt-still");
+		let srv2!: RunningServer;
+		const standIn2 = await startStandIn(home2, [{ address: "t1", state: "finished" }], {
+			failEndAfterExit: ["tnew1"],
+			onRun: async (_params, address) => {
+				if (address === "tnew1") {
+					await putFlight(srv2, "tw1", repo2, "owl-2", "t9", path.join(home2, "gone-still"));
+				}
+			},
+		});
+		srv2 = await startServer(home2, isolatedEnv(home2, { AIRPORT_HERDR_SOCKET: standIn2.sockPath }));
+		await standIn2.waitConnected();
+		expect((await post(`${srv2.url}/api/v1/towers`, srv2.humanToken, { id: "tw1", place_key: repo2, place_path: repo2 })).status).toBe(201);
+		await putFlight(srv2, "tw1", repo2, "owl-2", "t1", path.join(home2, "gone-still"));
+		const wtRoot2 = path.join(home2, ".airport", "wt", "repo");
+		const before2 = new Set(fs.readdirSync(wtRoot2));
+		const stillRes = await post(`${srv2.url}/api/v1/machine/towers/tw1/flights/owl-2/start`, srv2.humanToken);
+		expect(stillRes.status).toBe(409);
+		const stillBody = await readJson<{ message: string }>(stillRes);
+		expect(stillBody.message).toContain("may still run");
+		const after2 = fs.readdirSync(wtRoot2).filter(d => !before2.has(d));
+		expect(after2).toHaveLength(1);
+
+		// Post-wait continued shared-worktree refusal redacts other-tower label for controller callers.
+		const home3 = mkHome();
+		const { repo: repo3, wt: wt3 } = makeGitWorktree(home3, "wt-post");
+		const otherRepo = path.join(home3, "other-repo");
+		fs.mkdirSync(otherRepo, { recursive: true });
+		const sharedDir = path.join(home3, "shared-post");
+		fs.mkdirSync(sharedDir, { recursive: true });
+		const sharedLink = path.join(home3, "shared-post-link");
+		fs.symlinkSync(sharedDir, sharedLink);
+		let srv3!: RunningServer;
+		const standIn3 = await startStandIn(
+			home3,
+			[
+				{ address: "t1", state: "finished" },
+				{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+			],
+			{
+				onRun: async (_params, address) => {
+					await post(`${srv3.url}/api/v1/towers/tw1/sessions`, srv3.humanToken, {
+						key: `tw1/hawk-1@${address}`,
+						terminal: address,
+						run_id: "rnew",
+						worktree: sharedDir,
+					});
+				},
+			},
+		);
+		srv3 = await startServer(home3, isolatedEnv(home3, { AIRPORT_HERDR_SOCKET: standIn3.sockPath }));
+		await standIn3.waitConnected();
+		const h3 = srv3.humanToken;
+		expect((await post(`${srv3.url}/api/v1/towers`, h3, { id: "tw1", place_key: repo3, place_path: repo3 })).status).toBe(201);
+		expect((await post(`${srv3.url}/api/v1/towers`, h3, { id: "tw2", place_key: otherRepo, place_path: otherRepo, repo_label: "secret-tower" })).status).toBe(201);
+		await putFlight(srv3, "tw1", repo3, "hawk-1", "t1", wt3);
+		await putFlight(srv3, "tw2", otherRepo, "jay-2", "t2", sharedLink);
+		expect((await post(`${srv3.url}/api/v1/towers/tw2/sessions`, h3, { key: "tw2/jay-2@t2", terminal: "t2", run_id: "r2", worktree: sharedLink })).status).toBe(201);
+		const ctrl3 = (await mintTokenFile(srv3, { role: "controller", tower_id: "tw1", flight_id: null, terminal_key: "controller:tw1" })).token;
+		const postWaitRes = await post(`${srv3.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, ctrl3);
+		expect(postWaitRes.status).toBe(409);
+		const postWaitBody = await readJson<{ message: string }>(postWaitRes);
+		expect(postWaitBody.message).toContain("went back into");
+		expect(postWaitBody.message).toContain("a flight of another tower");
+		expect(postWaitBody.message).not.toContain("secret-tower");
+	}, 25_000);
 });
