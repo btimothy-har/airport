@@ -8,7 +8,7 @@ The reference for the airport: what each part does, what the commands print and 
 - [Towers](towers.md): when a workspace gets a tower, and how it is restored on demand
 - [The controller](controller.md) and [what it is told](controller-updates.md)
 - [Flights](flights.md)
-- [Tickets](tickets.md) and [the ticket board](ticket-board.md)
+- [Tickets](tickets.md)
 - [The scratchpad](scratchpad.md)
 - [Commands](commands.md)
 - [Extras](extras.md)

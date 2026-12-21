@@ -21,7 +21,8 @@ function machineRefusalMessage(error: ClientError): string {
 			error.code === "herdr_unavailable" ||
 			error.code === "herdr_app_error" ||
 			error.code === "herdr_error" ||
-			error.code === "service_unavailable") &&
+			error.code === "worktree_failed" ||
+			error.code === "launch_failed") &&
 		error.message.trim() !== ""
 	) {
 		return scrub(error.message.trim());

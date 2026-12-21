@@ -49,8 +49,6 @@ impl Sandbox {
         for rel in [
             "herdr-views/keeper/main.js",
             "herdr-views/keeper/mod.json",
-            "herdr-views/board/main.js",
-            "herdr-views/board/mod.json",
             "client/index.ts",
             "core/store/store.ts",
             "core/tests/store/store.test.ts",
@@ -379,8 +377,6 @@ fn lays_full_tree_wrapper_permissions_sweeps_strays_and_handles_lock_and_mid_fai
         "airport/version",
         "mods/airport/main.js",
         "mods/airport/mod.json",
-        "mods/airport-tickets/main.js",
-        "mods/airport-tickets/mod.json",
     ] {
         assert!(sb.home.join(required).is_file(), "missing {required}");
     }

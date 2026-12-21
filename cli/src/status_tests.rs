@@ -158,6 +158,7 @@ fn sample_status_flight(
         run_id: Some(format!("run-{id}")),
         worktree: Some(format!("/wt/{id}")),
         omp_session_id: Some(format!("omp-{id}")),
+        session_file: None,
         presence_changed_at: None,
         activity,
         activity_changed_at: None,

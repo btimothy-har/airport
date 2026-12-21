@@ -1,0 +1,208 @@
+use super::*;
+use airport_machine::launch::BIRDS;
+use http_body_util::BodyExt;
+
+#[tokio::test]
+async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names() {
+    let h = crate::machine::test_support::LaunchHarness::new("callsign-ex", true);
+    let main_s = h.main.to_string_lossy().into_owned();
+    // Fill 4228 of the 4230 pickable callsigns (47 BIRDS x 10..=99) in tw_2,
+    // leaving only "heron-13" (reserved by an open ticket on tw_1) and "wren-99" (free).
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', '/other', '/other', 1000)",
+                [],
+            )
+            .map_err(internal)?;
+            let tx = c.unchecked_transaction().map_err(internal)?;
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                         VALUES ('tw_2', ?1, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                    )
+                    .map_err(internal)?;
+                for bird in BIRDS {
+                    for n in 10..=99u32 {
+                        let name = format!("{bird}-{n}");
+                        if name == "heron-13" || name == "wren-99" {
+                            continue;
+                        }
+                        stmt.execute([&name]).map_err(internal)?;
+                    }
+                }
+            }
+            tx.commit().map_err(internal)?;
+            Ok(())
+        })
+        .unwrap();
+    h.seed_claimed_ticket(1, "tw_1/heron-13@t0");
+    let resp = handle_new_flight(
+        h.state.clone(),
+        "tw_1".into(),
+        NewFlightRequest {
+            id: None,
+            title: "Auto".into(),
+            charter: "Go".into(),
+            repo: Some(main_s),
+            effort: None,
+        },
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        text.contains("flight wren-99:"),
+        "expected only free callsign wren-99, got: {text}"
+    );
+
+    // Take wren-99 in tw_2 as well; only ticket-reserved heron-13 remains, so pick must 409.
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                 VALUES ('tw_2', 'wren-99', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                [],
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    let resp2 = handle_new_flight(
+        h.state.clone(),
+        "tw_1".into(),
+        NewFlightRequest {
+            id: None,
+            title: "Auto".into(),
+            charter: "Go".into(),
+            repo: None,
+            effort: None,
+        },
+    )
+    .await;
+    assert_eq!(resp2.status(), StatusCode::CONFLICT);
+    let body2 = resp2.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        String::from_utf8(body2.to_vec())
+            .unwrap()
+            .contains("every callsign is taken")
+    );
+}
+
+#[tokio::test]
+async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_id() {
+    let h = crate::machine::test_support::LaunchHarness::new("done-note", true);
+    let main_s = h.main.to_string_lossy().into_owned();
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at)
+                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', NULL, 'controller:tw_1', 1000, 2000)",
+                [&main_s],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
+                 VALUES (1, 'done', 'done', 'tw_1/heron-13@t0', 'finished', 1500)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
+                 VALUES (1, 'done', 'note', 'controller:tw_1', 'looks good', 2000)",
+                [],
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+
+    let resp = handle_new_flight(
+        h.state.clone(),
+        "tw_1".into(),
+        NewFlightRequest {
+            id: Some("heron-13".into()),
+            title: "Reuse".into(),
+            charter: "Go".into(),
+            repo: None,
+            effort: None,
+        },
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        String::from_utf8(body.to_vec())
+            .unwrap()
+            .contains("a closed flight of this tower had that name and still holds open tickets")
+    );
+}
+
+#[tokio::test]
+async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
+    let h = crate::machine::test_support::LaunchHarness::new("callsign-beside", true);
+    let main_s = h.main.to_string_lossy().into_owned();
+    // Seed kestrel-11 on tw_1, and fill every other pickable callsign in tw_2 EXCEPT
+    // kestrel-12 (same bird as tw_1) and wren-99 (unused bird on tw_1).
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', '/other', '/other', 1000)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                 VALUES ('tw_1', 'kestrel-11', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                [],
+            )
+            .map_err(internal)?;
+            let tx = c.unchecked_transaction().map_err(internal)?;
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                         VALUES ('tw_2', ?1, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                    )
+                    .map_err(internal)?;
+                for bird in BIRDS {
+                    for n in 10..=99u32 {
+                        let name = format!("{bird}-{n}");
+                        if (bird == "kestrel" && n >= 11) || name == "wren-99" {
+                            continue;
+                        }
+                        stmt.execute([&name]).map_err(internal)?;
+                    }
+                }
+            }
+            tx.commit().map_err(internal)?;
+            Ok(())
+        })
+        .unwrap();
+
+    for _ in 0..5 {
+        let resp = handle_new_flight(
+            h.state.clone(),
+            "tw_1".into(),
+            NewFlightRequest {
+                id: None,
+                title: "Auto".into(),
+                charter: "Go".into(),
+                repo: Some(main_s.clone()),
+                effort: None,
+            },
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            text.contains("flight wren-99:"),
+            "expected unused bird wren-99 over kestrel-*, got: {text}"
+        );
+    }
+}

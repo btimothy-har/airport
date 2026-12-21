@@ -11,7 +11,7 @@ use airport_machine::launch::{
     acquire_launch_lock, flight_shell_argv, flight_shell_line, launch_cwd, new_run_id,
     terminal_name,
 };
-use airport_machine::{HerdrClient, RunTerminal, WaitReason};
+use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
 use airport_protocol::{FlightRecord, Tower};
 use rusqlite::TransactionBehavior;
 
@@ -191,8 +191,17 @@ where
             client_owned
                 .run_terminal(&req)
                 .await
-                .map_err(|e| {
-                    LaunchError::plain(format!("flight {} did not start: {e}", flight_owned.id))
+                .map_err(|e| match e {
+                    HerdrError::Rpc { .. } => {
+                        LaunchError::plain(format!("flight {} did not start: {e}", flight_owned.id))
+                    }
+                    other => LaunchError {
+                        message: format!(
+                            "flight {} did not start: {other}; terminal may still run: check Herdr",
+                            flight_owned.id
+                        ),
+                        still_running: true,
+                    },
                 })?
                 .address
         };

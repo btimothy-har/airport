@@ -2,13 +2,15 @@
  * The controller's `flight` tool: starts and steers flights through the airport program, and the answer to `updates`.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { buildText, readBuild } from "../../core/host/build.ts";
+import { type Plan, PlanError } from "../../core/store/plans.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
 import { AirportError, DEFAULT_SESSIONS, EFFORTS, MAX_SESSIONS } from "../../core/store/store.ts";
 import { DEFAULT_WATCH_SECONDS } from "../../core/store/tickets/limits.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
-import { runAirport } from "../shared/airport-process.ts";
 import { reply, needs } from "../shared/tool-reply.ts";
+import { formatControllerStatus } from "../shared/status-format.ts";
 import { type FlightParams, FLIGHT_NEEDS } from "../shared/flight-params.ts";
 import { updatesAnswer, PULL_COUNT } from "./updates.ts";
 import type { Look } from "./look.ts";
@@ -26,7 +28,7 @@ const FLIGHT_TOOL = `Starts and steers flights, the one way a controller gets wo
 - \`watch\` {seconds}: turns server-pushed unread notices on or off (0 turns them off; any integer from 5 to 86400 turns them on — the number sets no interval, ${DEFAULT_WATCH_SECONDS} by default). A pushed notice arrives only while you are idle (or once after a running turn ends) and carries only the unread count, never item text.`;
 
 export function registerFlightTool(s: AirportSession, look: Look): void {
-	const { pi, space, store, needTower } = s;
+	const { pi, space, store, needTower, install } = s;
 	const flightOp = async (params: FlightParams, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<string> => {
 		const { op, flight = "", title = "", charter = "", repo, effort, ticket = 0, text = "", seconds = 0, limit, status } = params;
 		needs(op, params, FLIGHT_NEEDS[op]);
@@ -49,6 +51,18 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 		if (op === "assign") {
 			return store.assignFlight(space, flight, { ticket, ...(text ? { text } : {}) }, { signal });
 		}
+		if (op === "status") {
+			const view = await store.towerStatus(space, { signal });
+			const plans = new Map<string, Plan>();
+			await Promise.all(
+				view.flights.map(async found => {
+					if (!found.plan || !found.omp_session_id) return;
+					const plan = await store.planCurrent(space, found.omp_session_id);
+					if (plan) plans.set(found.omp_session_id, plan);
+				}),
+			);
+			return formatControllerStatus(view, { version: buildText(readBuild(install)), plans, now: Date.now() });
+		}
 		// Launches and closes run to completion without a caller abort signal (120 s timeout in `client/machine.ts`) so no session or copy cleanup is left half done.
 		if (op === "close") return store.closeFlight(space, flight);
 		if (op === "new") {
@@ -60,10 +74,7 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 				...(effort === undefined ? {} : { effort }),
 			});
 		}
-		if (op === "start") return store.startFlight(space, flight);
-		const ran = await runAirport(["status"], undefined, signal);
-		if (ran.code !== 0) throw new AirportError(ran.text);
-		return ran.text;
+		return store.startFlight(space, flight);
 	};
 
 	pi.registerTool({
@@ -90,7 +101,7 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			try {
 				return reply(await flightOp(params as FlightParams, signal, ctx));
 			} catch (error) {
-				if (error instanceof TicketError || error instanceof AirportError) return reply(error.message, true);
+				if (error instanceof TicketError || error instanceof AirportError || error instanceof PlanError) return reply(error.message, true);
 				throw error;
 			}
 		},

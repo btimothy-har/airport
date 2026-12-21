@@ -2107,6 +2107,7 @@ export interface components {
             presence_changed_at?: number | null;
             repo: components["schemas"]["PlaceRef"];
             run_id?: string | null;
+            session_file?: string | null;
             terminal: string;
             title: string;
             worktree?: string | null;
@@ -2893,7 +2894,23 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

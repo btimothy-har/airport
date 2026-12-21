@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { ALPHA, SPACE, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -45,17 +45,6 @@ describe("flight", () => {
 		}
 	};
 
-	test("status runs the airport program once with no input or OMPCODE and answers what it printed", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		// Inner blank lines and spaces stay; only the ends are trimmed.
-		controller.program({ out: "flight a\n\n  queue r  \nlast\n" });
-		expect(await controller.run("flight", { op: "status", flight: "ignored", ticket: 3, text: "x", title: "t" })).toEqual({ text: "flight a\n\n  queue r  \nlast" });
-		const calls = controller.calls();
-		expect(calls.map(call => call.args)).toEqual([["status"]]);
-		expect(calls.map(call => call.stdin)).toEqual([""]);
-		expect(calls[0].env).toMatchObject({ OMPCODE: "unset", AIRPORT_HOME: controller.home, AIRPORT_ROLE: "controller" });
-	});
-
 	test("new posts to the machine flights route with optional id, repo and effort, ignores caller abort, preserves scrubbed refusals, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
@@ -85,8 +74,11 @@ describe("flight", () => {
 			reply(() => jsonResponse({ error: "bad_request", message: "title must be one line\u0007" }, 400));
 			expect(await controller.run("flight", { op: "new", title: "t", charter: "c" })).toEqual(refused("title must be one line\uFFFD"));
 
-			reply(() => jsonResponse({ error: "service_unavailable", message: "git fetch failed: offline" }, 503));
+			reply(() => jsonResponse({ error: "worktree_failed", message: "git fetch failed: offline" }, 502));
 			expect(await controller.run("flight", { op: "new", title: "t", charter: "c" })).toEqual(refused("git fetch failed: offline"));
+
+			reply(() => jsonResponse({ error: "launch_failed", message: "flight a did not start (may still run)" }, 502));
+			expect(await controller.run("flight", { op: "new", title: "t", charter: "c" })).toEqual(refused("flight a did not start (may still run)"));
 
 			reply(() => jsonResponse({ error: "internal_error", message: "SECRET-RAW-500" }, 500));
 			expect(await controller.run("flight", { op: "new", title: "t", charter: "c" })).toEqual(refused("the airport server returned an error"));
@@ -108,7 +100,7 @@ describe("flight", () => {
 			reply(() => jsonResponse({ error: "conflict", message: "flight a is already running as t7\u0007" }, 409));
 			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(refused("flight a is already running as t7\uFFFD"));
 
-			reply(() => jsonResponse({ error: "herdr_error", message: "flight a did not start: boom" }, 502));
+			reply(() => jsonResponse({ error: "launch_failed", message: "flight a did not start: boom" }, 502));
 			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(refused("flight a did not start: boom"));
 
 			reply(() => jsonResponse({ error: "internal_error", message: "SECRET-RAW-500" }, 500));
@@ -116,32 +108,6 @@ describe("flight", () => {
 
 			expect(controller.calls()).toEqual([]);
 		});
-	});
-
-	test("the flight tool answers with what the program printed, output then error, each trimmed, and refuses when it exits with a code other than 0", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		const cases: [{ out?: string; err?: string; exit?: number }, Outcome][] = [
-			[{ out: "hello\n  world\n" }, { text: "hello\n  world" }],
-			[{ out: "  \n flight a \n\n" }, { text: "flight a" }],
-			[{ err: "  note  \n" }, { text: "note" }],
-			[{ out: "a\n", err: "b\n" }, { text: "a\nb" }],
-			[{ out: " \n", err: "b" }, { text: "b" }],
-			[{ out: "a", err: " \n" }, { text: "a" }],
-			[{}, { text: "the airport program ended with 0" }],
-			[{ out: "\n\n", err: "\n" }, { text: "the airport program ended with 0" }],
-			[{ out: "a", err: "b", exit: 1 }, refused("a\nb")],
-			[{ exit: 3 }, refused("the airport program ended with 3")],
-			[{ err: "flight a is not ready", exit: 1 }, refused("flight a is not ready")],
-			[{ out: "partial", exit: 2 }, refused("partial")],
-			[{ out: "flight a\n\n  queue r  \nlast\n" }, { text: "flight a\n\n  queue r  \nlast" }],
-			[{ out: "x\n", err: "a\n\n  b  \n" }, { text: "x\na\n\n  b" }],
-			[{ err: "a\n\n  b  \n" }, { text: "a\n\n  b" }],
-		];
-		for (const [reply, outcome] of cases) {
-			controller.program(reply);
-			expect(await controller.run("flight", { op: "status" })).toEqual(outcome);
-		}
-		expect(controller.calls()).toHaveLength(cases.length);
 	});
 
 	test("a call that is already stopped ends abortable operations", async () => {
@@ -155,14 +121,6 @@ describe("flight", () => {
 			expect(stopped.isError).toBe(true);
 		}
 	}, 20_000);
-
-	test("a program that cannot be started is a refusal with a text", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		fs.rmSync(path.join(controller.dir, "airport"));
-		const outcome = await controller.run("flight", { op: "status" });
-		expect(outcome.isError).toBe(true);
-		expect(outcome.text).not.toBe("");
-	});
 
 	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, starts no polling timer, and runs no program", async () => {
 		const controller = await boot(CONTROLLER_ENV);
@@ -289,6 +247,100 @@ describe("flight", () => {
 			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("the airport server returned an error"));
 
 			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("status reads tower status and plans from the server, includes each flight's omp session file and queues, and runs no CLI", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const admin = controller.server!.admin;
+		await admin.agents.upsertFlight(SPACE, "a", {
+			id: "a",
+			title: "Parser",
+			charter: "Ship parser",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			effort: "hi",
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		const tid = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "T1", body: "b" })).id;
+		await admin.tickets.postUpdate(tid, { state: "ready", text: "" });
+
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const res = await realFetch(input, init);
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/towers/${SPACE}/status`) && res.ok) {
+				const body = (await res.json()) as { flights: Record<string, unknown>[] };
+				if (body.flights[0]) body.flights[0].session_file = "/tmp/sessions/omp-a.jsonl";
+				return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+			}
+			return res;
+		}) as typeof fetch;
+		try {
+			const out = await controller.run("flight", { op: "status" });
+			expect(out.isError).toBeUndefined();
+			expect(out.text).toContain("Tower alpha: 1 flight, airport 0.2.0 (0123456)");
+			expect(out.text).toContain("- a [unknown] Parser");
+			expect(out.text).toContain("  repo r, effort hi (slow role, else thinking high), terminal t7");
+			expect(out.text).toContain("  session file /tmp/sessions/omp-a.jsonl");
+			expect(out.text).toContain("  working copy /tmp/wt-a, branch wt/a");
+			expect(out.text).toContain("Queue of alpha\nready: #1\nnew: none\ndone: none");
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+	test("status surfaces server errors from plan enrichment instead of swallowing them", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/towers/${SPACE}/status`)) {
+				return new Response(
+					JSON.stringify({
+						tower_id: SPACE,
+						label: "alpha",
+						place_key: ALPHA.main,
+						place_path: ALPHA.main,
+						server_commit: "abc1234",
+						controller_presence: "live",
+						flights: [
+							{
+								id: "a",
+								title: "Parser",
+								terminal: "t7",
+								effort: null,
+								launched: 1_000,
+								repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+								copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+								presence: "live",
+								run_id: null,
+								worktree: null,
+								omp_session_id: "omp-err",
+								presence_changed_at: null,
+								activity: "working",
+								activity_changed_at: null,
+								condition: null,
+								plan: { id: 1, state: "active", active_step: "build", holds: 0 },
+								holds: [],
+								assigned: [],
+							},
+						],
+						queue: { ready: [], fresh: [], done: [] },
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			if (url.endsWith("/api/v1/plans/by-session/omp-err")) {
+				return new Response(JSON.stringify({ error: "internal_error", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			expect(await controller.run("flight", { op: "status" })).toEqual(refused("the airport server returned an error"));
 		} finally {
 			globalThis.fetch = realFetch;
 		}

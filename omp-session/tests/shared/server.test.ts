@@ -1317,7 +1317,13 @@ describe("omp-session against the server", () => {
 		await second.fire("session_start");
 		expect(second.statuses).toContainEqual([
 			"airport-folder-claim",
-			`this folder's tower is already open in workspace ${SPACE} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
+			`this folder's tower is already held by tower ${SPACE} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
+		]);
+		await admin.agents.updateTower(SPACE, { workspace_id: "ws-1" });
+		await second.fire("session_start");
+		expect(second.statuses).toContainEqual([
+			"airport-folder-claim",
+			`this folder's tower is already open in workspace ws-1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
 		]);
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 		const listed = await second.run("ticket", { op: "list" });
@@ -1525,8 +1531,44 @@ describe("omp-session against the server", () => {
 			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
 			expect(flightA.calls()).toEqual([]);
 			expect(flightB.calls()).toEqual([]);
-			expect(await controller.run("flight", { op: "new", title: "Next", charter: "c" })).toEqual(refused("this operation is not available on the airport server"));
 			expect(await controller.run("flight", { op: "start", flight: "b" })).toEqual(refused("this operation is not available on the airport server"));
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			await standIn.close();
+		}
+	}, 20_000);
+
+	test("machine new works end to end against a real server with a Herdr stand-in", async () => {
+		const home = mkHome();
+		const installDir = path.join(home, "install");
+		fs.mkdirSync(path.join(installDir, "prompts/templates"), { recursive: true });
+		fs.writeFileSync(path.join(installDir, "prompts/templates/FLIGHT_TEMPLATE.md"), "Role {{flight}} in {{tower}}");
+		const repo = makeRepo(home, "repo").main;
+		const standIn = await startHerdrStandIn(
+			home,
+			[{ address: "t_ctrl", state: "live" }],
+			(req, reply) => {
+				if (req.method === "terminal.run") reply({ address: "t9", state: "live", labels: {}, cwd: repo, pid: 109 });
+				else if (req.method === "terminal.wait") reply({ terminal: "t9", ended: false, reason: "timeout", turn: 1 });
+			},
+		);
+		try {
+			const srv = await startServer(home, {
+				AIRPORT_INSTALL_DIR: installDir,
+				AIRPORT_HERDR_SOCKET: standIn.sockPath,
+			});
+			await standIn.waitConnected();
+			const controller = await boot(CONTROLLER_ENV, { server: { running: srv } });
+			await controller.server!.admin.agents.createTower({ id: SPACE, place_key: repo, place_path: repo, repo_label: "repo" });
+			await controller.server!.admin.agents.updateTower(SPACE, {
+				repo: { key: repo, label: "repo", main: repo },
+				controller: { terminal: "t_ctrl", tab: "tab_1", since: 1_000, launched: 1_000 },
+			});
+
+			const created = await controller.run("flight", { op: "new", flight: "hawk-1", title: "Fresh flight", charter: "Build it", effort: "med" });
+			expect(created).toEqual({ text: "started hawk-1 · Fresh flight as t9" });
+			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["hawk-1"]);
+			expect(await controller.run("flight", { op: "new", flight: "hawk-1", title: "Dup", charter: "c" })).toEqual(refused("flight hawk-1 exists already"));
 			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
