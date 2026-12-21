@@ -226,6 +226,7 @@ async fn delivers_picture_odd_terminals_status_and_typed_events_in_order() {
             app: Some("omp".into()),
             state: StatusState::Idle,
         }),
+        status_present: true,
         status_ms: Some(100),
         pid: Some(10),
         argv: vec!["/bin/sh".into()],

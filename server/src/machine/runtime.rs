@@ -13,6 +13,7 @@ pub struct MachineRuntime {
     pub server_home: PathBuf,
     pub server_url: String,
     pub airport_home: PathBuf,
+    pub user_home: Option<PathBuf>,
     pub install_dir: PathBuf,
     pub herdr_socket: Option<PathBuf>,
     pub herdr_app_home: Option<PathBuf>,
@@ -86,6 +87,7 @@ impl MachineRuntime {
         exe_path: Option<&Path>,
     ) -> Self {
         let airport_home = resolve_airport_home(env, &server_home);
+        let user_home = user_home_from_env(env);
         let install_dir = resolve_install_dir(env, exe_path, &server_home);
         let herdr_app_home = trimmed_var(env, "HERDR_APP_HOME").map(PathBuf::from);
         let path_env = trimmed_var(env, "PATH");
@@ -93,6 +95,7 @@ impl MachineRuntime {
             server_home,
             server_url: server_url.trim_end().to_string(),
             airport_home,
+            user_home,
             install_dir,
             herdr_socket,
             herdr_app_home,
@@ -110,6 +113,7 @@ impl MachineRuntime {
             server_home: base.clone(),
             server_url: "http://127.0.0.1:0".into(),
             airport_home: base.join("airport"),
+            user_home: Some(base.clone()),
             install_dir: base,
             herdr_socket: None,
             herdr_app_home: None,

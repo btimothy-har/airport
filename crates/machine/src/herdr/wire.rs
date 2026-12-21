@@ -19,6 +19,13 @@ where
     Option::<T>::deserialize(d).map(Option::unwrap_or_default)
 }
 
+fn present_status<'de, D>(d: D) -> Result<Option<Option<WireStatus>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<WireStatus>::deserialize(d).map(Some)
+}
+
 #[derive(Deserialize)]
 struct RpcResponse {
     id: Option<u64>,
@@ -84,7 +91,8 @@ pub(crate) struct WireTerminal {
     pub labels: BTreeMap<String, String>,
     pub parent: Option<String>,
     pub foreground: Option<WireForeground>,
-    pub status: Option<WireStatus>,
+    #[serde(default, deserialize_with = "present_status")]
+    pub status: Option<Option<WireStatus>>,
     pub status_ms: Option<u64>,
     pub pid: Option<u32>,
     #[serde(deserialize_with = "null_default")]
@@ -301,7 +309,8 @@ impl From<WireTerminal> for Terminal {
             labels: w.labels,
             parent: w.parent,
             foreground: w.foreground.map(Into::into),
-            status: w.status.map(Into::into),
+            status_present: w.status.is_some(),
+            status: w.status.flatten().map(Into::into),
             status_ms: w.status_ms,
             pid: w.pid,
             argv: w.argv,

@@ -1,6 +1,7 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
+use crate::machine::open_tower;
 use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
 use crate::machine::{assign, close, messages, new_flight, plans};
@@ -15,7 +16,7 @@ use axum::{
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/machine/towers/open", post(open_tower))
+        .route("/api/v1/machine/towers/open", post(open_tower::open_tower))
         .route(
             "/api/v1/machine/towers/{tower_id}/flights",
             post(new_flight::new_flight),
@@ -48,17 +49,6 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer",
             post(plans::answer_plan),
         )
-}
-
-fn require_human(auth: &AuthUser) -> Result<(), Response> {
-    if auth.identity.role == TokenRole::Human {
-        return Ok(());
-    }
-    Err(api_error(
-        StatusCode::FORBIDDEN,
-        "forbidden",
-        "human token required",
-    ))
 }
 
 pub(super) fn require_human_or_own_flight(
@@ -103,13 +93,6 @@ pub(super) fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(
         ));
     }
     Ok(())
-}
-
-pub async fn open_tower(auth: AuthUser) -> Response {
-    if let Err(resp) = require_human(&auth) {
-        return resp;
-    }
-    not_implemented().await
 }
 
 pub async fn start_flight(

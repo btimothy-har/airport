@@ -19,6 +19,7 @@ fn snap(address: &str, state: TerminalState) -> StreamEvent {
         parent: None,
         foreground: None,
         status: None,
+        status_present: true,
         status_ms: None,
         pid: Some(1),
         argv: vec![],

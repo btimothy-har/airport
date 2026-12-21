@@ -255,6 +255,7 @@ pub struct Terminal {
     pub parent: Option<String>,
     pub foreground: Option<Foreground>,
     pub status: Option<TerminalStatus>,
+    pub status_present: bool,
     pub status_ms: Option<u64>,
     pub pid: Option<u32>,
     pub argv: Vec<String>,

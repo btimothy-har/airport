@@ -77,6 +77,7 @@ impl TerminalTable {
             } => {
                 if let Some(entry) = self.terminals.get_mut(&terminal) {
                     entry.status = status;
+                    entry.status_present = true;
                     entry.status_ms = status_ms;
                 }
             }
@@ -123,6 +124,7 @@ mod tests {
             parent: None,
             foreground: None,
             status: None,
+            status_present: true,
             status_ms: None,
             pid: Some(100),
             argv: vec![],
