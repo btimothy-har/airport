@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::extras::{agent_folder, lay_extras, replace as staged_replace, try_lock_at};
+use crate::extras::{agent_folder, lay_extras, replace as staged_replace};
 use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, trimmed_env};
 use crate::keys::set_up_keys;
 use crate::launch::FLIGHT_TEMPLATE;
@@ -29,6 +29,7 @@ use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
 use crate::{AirportError, auth, herdr};
 use airport_machine::copies::{mkdir_0700, real};
+use airport_machine::launch::try_lock_at;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, Env};
 use support::{
