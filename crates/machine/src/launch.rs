@@ -2,7 +2,7 @@
 
 use crate::copies::mkdir_0700;
 use crate::host::{Clock, SystemClock, write_file_0600};
-use crate::text::{encode_segment, escape_braces, is_js_ws};
+use crate::text::{escape_braces, is_js_ws};
 use airport_protocol::{FlightEffort, FlightRecord, Tower};
 use std::collections::HashSet;
 use std::fs;
@@ -343,7 +343,6 @@ impl<'a> ServerUrlArg<'a> {
 }
 
 pub fn flight_shell_line(
-    tower_id: &str,
     flight: &FlightRecord,
     restart: Option<&LaunchRestart>,
     run_id: &str,
@@ -364,14 +363,8 @@ pub fn flight_shell_line(
     } else {
         ""
     };
-    let url_read = match url {
-        ServerUrlArg::File(_) => "_url=$(cat \"${12}\" 2>/dev/null)",
-        ServerUrlArg::Url(_) => "_url=\"${12}\"",
-    };
-    let tower_enc = encode_segment(tower_id);
-    let sess_prefix = encode_segment(&format!("{}/{}@", tower_id, flight.id));
     format!(
-        "{choose}unset AIRPORT_ADMIN_TOKEN_FILE; {url_var}=\"${{12}}\" AIRPORT_TOKEN_FILE=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\"; _rc=$?; if [ -n \"${{HC_TERMINAL_ID:-}}\" ] && [ -r \"${{13}}\" ] && _tok=$(cat \"${{13}}\" 2>/dev/null) && [ -n \"$_tok\" ]; then {url_read}; if [ -n \"$_url\" ]; then printf 'header = \"Authorization: Bearer %s\"\\n' \"$_tok\" | curl -sS --max-time 2 -K - -X POST -H 'Content-Type: application/json' -d '{{\"run_id\":\"{run_id}\"}}' \"${{_url%/}}/api/v1/towers/{tower_enc}/sessions/{sess_prefix}${{HC_TERMINAL_ID}}/goodbye\" >/dev/null 2>&1 || true; fi; fi; exit $_rc"
+        "{choose}unset AIRPORT_ADMIN_TOKEN_FILE; {url_var}=\"${{12}}\" AIRPORT_TOKEN_FILE=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
     )
 }
 

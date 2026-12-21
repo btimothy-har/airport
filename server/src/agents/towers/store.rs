@@ -25,7 +25,6 @@ pub struct ClockConfig {
     pub idle_ms: i64,
     pub unregistered_ms: i64,
     pub clock_tick_ms: u64,
-    pub disconnect_grace_ms: i64,
 }
 
 impl Default for ClockConfig {
@@ -34,17 +33,13 @@ impl Default for ClockConfig {
             idle_ms: 600_000,
             unregistered_ms: 120_000,
             clock_tick_ms: 5_000,
-            disconnect_grace_ms: crate::connections::DEFAULT_PRESENCE_GRACE_MS as i64,
         }
     }
 }
 
 impl ClockConfig {
-    pub fn from_env_with_grace(disconnect_grace_ms: u64) -> Self {
-        let mut cfg = Self {
-            disconnect_grace_ms: i64::try_from(disconnect_grace_ms).unwrap_or(i64::MAX),
-            ..Self::default()
-        };
+    pub fn from_env() -> Self {
+        let mut cfg = Self::default();
         if let Ok(v) = std::env::var("AIRPORT_IDLE_MS")
             && let Ok(ms) = v.trim().parse::<i64>()
             && ms > 0
@@ -64,12 +59,6 @@ impl ClockConfig {
             cfg.clock_tick_ms = ms;
         }
         cfg
-    }
-
-    pub fn from_env() -> Self {
-        Self::from_env_with_grace(
-            crate::connections::PresenceConfig::from_env().disconnect_grace_ms,
-        )
     }
 }
 const DEFAULT_WATCH_SECONDS: i64 = 30;
@@ -186,7 +175,7 @@ fn read_conditions(
     let mut stmt = conn
         .prepare(
             "SELECT flight_terminal, condition, hold_number FROM flight_conditions
-             WHERE tower_id = ?1 AND condition != 'out_of_contact' ORDER BY flight_terminal ASC",
+             WHERE tower_id = ?1 ORDER BY flight_terminal ASC",
         )
         .map_err(internal)?;
     stmt.query_map(params![tower_id], |r| {
@@ -204,7 +193,6 @@ fn read_conditions(
 fn inbox_condition_to_str(c: InboxCondition) -> &'static str {
     match c {
         InboxCondition::Ended => "ended",
-        InboxCondition::OutOfContact => "out_of_contact",
         InboxCondition::Blocked => "blocked",
         InboxCondition::Error => "error",
         InboxCondition::Unregistered => "unregistered",
@@ -216,7 +204,6 @@ fn inbox_condition_to_str(c: InboxCondition) -> &'static str {
 fn str_to_inbox_condition(s: &str) -> Option<InboxCondition> {
     match s {
         "ended" => Some(InboxCondition::Ended),
-        "out_of_contact" => Some(InboxCondition::OutOfContact),
         "blocked" => Some(InboxCondition::Blocked),
         "error" => Some(InboxCondition::Error),
         "unregistered" => Some(InboxCondition::Unregistered),
@@ -463,7 +450,6 @@ pub fn update_tower(
 pub struct EndTowerResult {
     pub response: EndTowerResponse,
     pub revoked_tokens: Vec<(String, Option<String>)>,
-    pub ended_session_keys: Vec<String>,
 }
 
 pub fn end_tower(
@@ -486,7 +472,6 @@ pub fn end_tower(
             return Ok(EndTowerResult {
                 response: EndTowerResponse { tower: existing, ended: false, released_tickets: Vec::new() },
                 revoked_tokens: Vec::new(),
-                ended_session_keys: Vec::new(),
             });
         }
         let flight_count: i64 = tx
@@ -509,13 +494,11 @@ pub fn end_tower(
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let ended_session_keys: Vec<String> = tx
-            .prepare("UPDATE sessions SET presence = 'ended', presence_changed_at = ?2, grace_until = NULL, ended_reason = 'process_gone' WHERE tower_id = ?1 AND presence <> 'ended' RETURNING key")
-            .map_err(internal)?
-            .query_map(params![tower_id, now], |r| r.get(0))
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
+        tx.execute(
+            "UPDATE sessions SET presence = 'ended', presence_changed_at = ?2, ended_reason = 'process_gone' WHERE tower_id = ?1 AND presence <> 'ended'",
+            params![tower_id, now],
+        )
+        .map_err(internal)?;
 
         let (holder_prefix, ctrl_holder) =
             (format!("{tower_id}/"), format!("controller:{tower_id}"));
@@ -553,7 +536,6 @@ pub fn end_tower(
         Ok(EndTowerResult {
             response: EndTowerResponse { tower: updated, ended: true, released_tickets },
             revoked_tokens,
-            ended_session_keys,
         })
     })
 }
@@ -693,8 +675,7 @@ pub fn mark_controller_read(
             tx.execute(
                 "DELETE FROM flight_conditions
                  WHERE tower_id = ?1
-                   AND flight_terminal = ?2
-                   AND condition != 'out_of_contact'",
+                   AND flight_terminal = ?2",
                 params![tower_id, entry.flight_terminal],
             )
             .map_err(internal)?;
@@ -744,7 +725,7 @@ pub(crate) fn evaluate_flight_conditions(
     let mut stmt = conn
         .prepare(
             "SELECT f.id, f.terminal, f.launched,
-                    s.presence, s.presence_changed_at, s.grace_until, s.connected_once,
+                    s.presence,
                     fp.state, fp.holds,
                     (
                         SELECT MIN(CASE
@@ -777,30 +758,17 @@ pub(crate) fn evaluate_flight_conditions(
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
                 r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<String>>(4)?,
                 r.get::<_, Option<i64>>(5)?,
                 r.get::<_, Option<i64>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-                r.get::<_, Option<i64>>(8)?,
-                r.get::<_, Option<i64>>(9)?,
             ))
         })
         .map_err(internal)?;
 
     let mut out = Vec::new();
     for row in rows {
-        let (
-            flight_id,
-            terminal,
-            launched,
-            presence,
-            presence_changed_at,
-            grace_until,
-            connected_once,
-            plan_state,
-            plan_holds,
-            work_since,
-        ) = row.map_err(internal)?;
+        let (flight_id, terminal, launched, presence, plan_state, plan_holds, work_since) =
+            row.map_err(internal)?;
         let (activity, activity_changed_at) = herdr.terminal_activity(&terminal);
         let flight_terminal = format!("{flight_id}@{terminal}");
         let entry = match presence.as_deref() {
@@ -809,19 +777,6 @@ pub(crate) fn evaluate_flight_conditions(
                 condition: InboxCondition::Ended,
                 hold_number: None,
             }),
-            Some("out_of_contact")
-                if grace_until.is_none()
-                    && (connected_once.unwrap_or(0) != 0
-                        || presence_changed_at.is_some_and(|t| {
-                            now.saturating_sub(t) >= clock.disconnect_grace_ms
-                        })) =>
-            {
-                Some(InboxConditionEntry {
-                    flight_terminal,
-                    condition: InboxCondition::OutOfContact,
-                    hold_number: None,
-                })
-            }
             None if now.saturating_sub(launched) >= clock.unregistered_ms => {
                 Some(InboxConditionEntry {
                     flight_terminal,
@@ -950,7 +905,6 @@ pub(crate) fn unread_conditions_conn(
 fn parse_status_presence(s: &str) -> Option<SessionPresence> {
     match s {
         "live" => Some(SessionPresence::Live),
-        "out_of_contact" => Some(SessionPresence::OutOfContact),
         "ended" => Some(SessionPresence::Ended),
         _ => None,
     }
@@ -1063,7 +1017,6 @@ pub(crate) fn read_tower_status_conn(
         worktree: Option<String>,
         presence: String,
         presence_changed_at: Option<i64>,
-        grace_until: Option<i64>,
         omp_session_id: Option<String>,
     }
 
@@ -1103,7 +1056,7 @@ pub(crate) fn read_tower_status_conn(
         let ft = format!("{}@{}", fr.id, fr.terminal);
         let sess: Option<StatusSessionRow> = conn
             .query_row(
-                "SELECT run_id, worktree, presence, presence_changed_at, grace_until, omp_session_id
+                "SELECT run_id, worktree, presence, presence_changed_at, omp_session_id
                  FROM sessions WHERE tower_id = ?1 AND key = ?2",
                 params![tower_id, sk],
                 |r| {
@@ -1112,8 +1065,7 @@ pub(crate) fn read_tower_status_conn(
                         worktree: r.get(1)?,
                         presence: r.get(2)?,
                         presence_changed_at: r.get(3)?,
-                        grace_until: r.get(4)?,
-                        omp_session_id: r.get(5)?,
+                        omp_session_id: r.get(4)?,
                     })
                 },
             )
@@ -1124,7 +1076,6 @@ pub(crate) fn read_tower_status_conn(
             worktree,
             presence,
             presence_changed_at,
-            grace_until,
             activity,
             activity_changed_at,
             omp_id,
@@ -1141,13 +1092,12 @@ pub(crate) fn read_tower_status_conn(
                     s.worktree,
                     parsed_presence,
                     s.presence_changed_at,
-                    s.grace_until,
                     act,
                     act_at,
                     s.omp_session_id,
                 )
             }
-            None => (None, None, None, None, None, None, None, None),
+            None => (None, None, None, None, None, None, None),
         };
         let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str());
         let plan = if can_see_plan && let Some(omp) = omp_id.as_deref() {
@@ -1235,7 +1185,6 @@ pub(crate) fn read_tower_status_conn(
             worktree,
             omp_session_id: omp_id,
             presence_changed_at,
-            grace_until,
             activity,
             activity_changed_at,
             condition,

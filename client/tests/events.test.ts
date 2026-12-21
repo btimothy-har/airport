@@ -256,7 +256,7 @@ describe("events stream", () => {
 		await expect(stream.ready).rejects.toMatchObject({ status: 403, code: "forbidden" });
 	});
 
-	test("binds run_id on the event stream and stops reconnecting immediately on 409 for an ended run", async () => {
+	test("binds run_id on the event stream and stops reconnecting immediately on 409 for a stale run", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
@@ -285,7 +285,7 @@ describe("events stream", () => {
 			await live.closed;
 		}
 
-		await pilotClient.agents.goodbyeSession("t1", "t1/f1@p1", { run_id: "run_0000000000000011" });
+		await pilotClient.agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000022" });
 
 		const errors: Error[] = [];
 		const stale = pilotClient.events({

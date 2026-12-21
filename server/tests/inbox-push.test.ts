@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 import { testServerEnv } from "../../testing/server.ts";
 interface InboxUnreadEvent {
 	id: number;
@@ -26,6 +27,7 @@ const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 const aborters: AbortController[] = [];
+const standIns: HerdrStandIn[] = [];
 
 afterEach(async () => {
 	while (aborters.length) aborters.pop()!.abort();
@@ -38,6 +40,7 @@ afterEach(async () => {
 			// Best-effort cleanup.
 		}
 	}
+	while (standIns.length) await standIns.pop()!.close();
 	while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
 });
 
@@ -47,11 +50,11 @@ function mkHome(prefix = "airport-push-") {
 	return dir;
 }
 
-async function startServer(home: string) {
+async function startServer(home: string, extraEnv: Record<string, string> = {}) {
 	const urlFile = path.join(home, "server.url");
 	fs.rmSync(urlFile, { force: true });
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: testServerEnv(home),
+		env: testServerEnv(home, extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -172,7 +175,10 @@ async function openSseFrames(url: string, token: string, extraHeaders: Record<st
 describe("pushed controller inbox unread count", () => {
 	test("pushes compact numeric-only inbox_unread_updated frames to own controller only, with no text leak and no SSE id", async () => {
 		const home = mkHome();
-		const { url, humanToken } = await startServer(home);
+		const standIn = await startHerdrStandIn(home, [{ address: "p1", state: "live" }]);
+		standIns.push(standIn);
+		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected();
 		await createTower(url, humanToken, "t1", "/work/p1");
 		await createTower(url, humanToken, "t2", "/work/p2");
 		const ctrl1 = await mintToken(url, humanToken, "controller", "t1");
@@ -231,14 +237,7 @@ describe("pushed controller inbox unread count", () => {
 				})
 			).status,
 		).toBe(201);
-		expect(
-			(
-				await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot1, {
-					method: "POST",
-					body: JSON.stringify({ run_id: "r1" }),
-				})
-			).status,
-		).toBe(200);
+		standIn.sendFinished("p1");
 
 		await sCtrl1.waitFor((list) =>
 			list.some((f) => {

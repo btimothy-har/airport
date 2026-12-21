@@ -15,7 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::{broadcast, watch};
 
-use crate::connections::{ConnectionRegistry, PresenceConfig};
+use crate::connections::ConnectionRegistry;
 use crate::log::RequestLog;
 use crate::machine::launch::LaunchSpec;
 use crate::machine::{HerdrFeed, MachineRuntime};
@@ -64,7 +64,6 @@ pub(crate) fn build_test_app_state(
         request_log: RequestLog::noop(),
         in_flight: InFlightTracker::new(),
         connections: ConnectionRegistry::new(),
-        presence: PresenceConfig::default(),
         inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
             store,
             events_tx,

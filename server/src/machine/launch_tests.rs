@@ -115,7 +115,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     assert_eq!(argv[1], "-lic");
     assert!(argv[2].contains("unset AIRPORT_ADMIN_TOKEN_FILE"));
     assert!(argv[2].contains("AIRPORT_SERVER_URL_FILE=\"${12}\""));
-    assert!(argv[2].contains("_url=$(cat \"${12}\" 2>/dev/null)"));
+    assert!(!argv[2].contains("/goodbye"));
     assert!(argv[2].contains("--model=@smol"));
     assert!(argv[2].contains("--thinking=low"));
     assert!(argv[2].contains("AIRPORT_PID=$$ exec \"$@\""));

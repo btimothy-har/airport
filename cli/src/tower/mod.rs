@@ -7,7 +7,6 @@ pub mod open;
 pub mod tower_lock;
 pub mod tower_store;
 pub mod tower_tab;
-pub mod types;
 
 #[cfg(test)]
 mod controller_command_tests;

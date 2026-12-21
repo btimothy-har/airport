@@ -278,7 +278,7 @@ where
         None => ServerUrlArg::Url(ctx.cfg.url.as_deref().unwrap_or_default()),
     };
     let run_id = new_run_id().map_err(AirportError::new)?;
-    let line = flight_shell_line(&tower.id, flight, spec.restart, &run_id, url_arg);
+    let line = flight_shell_line(flight, spec.restart, &run_id, url_arg);
     let cwd = launch_cwd(spec.main, spec.worktree, flight.copy.subfolder.as_deref());
     let shell = user_shell(ctx.env);
     let shell_argv = flight_shell_argv(

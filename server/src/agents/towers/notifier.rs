@@ -205,7 +205,7 @@ impl InboxNotifier {
         })
     }
 
-    /// Periodic clock loop for time-based flight conditions (`idle`, `unregistered`, startup `out_of_contact`).
+    /// Periodic clock loop for time-based flight conditions (`idle`, `unregistered`).
     pub fn spawn_clock_loop(
         self: Arc<Self>,
         mut shutdown_rx: watch::Receiver<bool>,

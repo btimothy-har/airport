@@ -137,7 +137,7 @@ where
 
     let url_file = state.machine.server_home.join("server.url");
     let url_arg = ServerUrlArg::File(&url_file);
-    let line = flight_shell_line(&tower.id, flight, spec.restart, &run_id, url_arg);
+    let line = flight_shell_line(flight, spec.restart, &run_id, url_arg);
     let cwd = launch_cwd(spec.main, spec.worktree, flight.copy.subfolder.as_deref());
     let shell = user_shell(&ProcessEnv);
     let argv = flight_shell_argv(

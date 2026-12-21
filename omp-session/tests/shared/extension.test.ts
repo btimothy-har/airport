@@ -110,13 +110,11 @@ describe("roles", () => {
 		expect(line("close")).toContain("it removes the flight's working copy after saving what was not committed as a `.patch` file (kept 30 days; ignored files go with the copy), and the answer says what it did or why the copy stays; no branch is deleted, branches stay until the user clears them or asks a flight to.");
 	});
 
-	test("the controller's flight tool says that status marks nothing read and names airport check, that updates fetches from the server inbox with optional status, and that watch toggles server-pushed unread notices", async () => {
+	test("the controller's flight tool says that status marks nothing read, that updates fetches from the server inbox with optional status, and that watch toggles server-pushed unread notices", async () => {
 		const description = (await boot(CONTROLLER_ENV)).tools.find(tool => tool.name === "flight")!.description;
 		const line = (op: string): string => description.split("\n").find(text => text.startsWith(`- \`${op}\``)) ?? "";
 		expect(line("status")).toContain("It marks nothing read.");
-		expect(line("status")).toContain("airport check");
 		expect(line("updates")).toStartWith("- `updates` {status?}: fetches up to 5 unread updates from your flights from the server inbox and marks read what it shows (pass `status: true` to include the tower's status above them; omitted by default);");
-		expect(line("updates")).toContain("airport check");
 		expect(line("updates")).not.toContain("stuck");
 		expect(line("watch")).toContain("turns server-pushed unread notices on or off (0 turns them off; any integer from 5 to 86400 turns them on — the number sets no interval, 30 by default).");
 		expect(line("watch")).toContain("carries only the unread count, never item text.");
@@ -142,8 +140,8 @@ describe("roles", () => {
 	test("a controller handles session start and switch, turn preparation, subagent spawns, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
-		expect(handled(await boot(CONTROLLER_ENV))).toEqual({ session_switch: 2, session_start: 3, before_agent_start: 1, before_subagent_spawn: 1, session_shutdown: 1, agent_end: 2, tool_approval_requested: 1, tool_approval_resolved: 1, plan_review_requested: 1, plan_review_resolved: 1 });
-		expect(handled(await boot(SERVER_FLIGHT_ENV))).toEqual({ session_switch: 2, session_start: 2, before_agent_start: 1, agent_end: 1, tool_approval_requested: 1, tool_approval_resolved: 1, plan_review_requested: 1, plan_review_resolved: 1, tool_call: 1, message_start: 1, session_shutdown: 1 });
+		expect(handled(await boot(CONTROLLER_ENV))).toEqual({ session_switch: 2, session_start: 3, before_agent_start: 1, before_subagent_spawn: 1, session_shutdown: 1, agent_end: 1 });
+		expect(handled(await boot(SERVER_FLIGHT_ENV))).toEqual({ session_switch: 2, session_start: 2, before_agent_start: 1, tool_call: 1, message_start: 1, session_shutdown: 1 });
 	});
 
 	test("in a subagent no handler registers, times, changes the prompt, switches a tool or blocks a tool call, and a controller's subagent sends only agents that change nothing", async () => {
@@ -297,7 +295,7 @@ describe("what holds whatever the operation", () => {
 		const updates = await controller.run("flight", { op: "updates" });
 		expect(updates.text).not.toContain("SECRET");
 		controller.program({ out: "flight a is working" });
-		for (const params of [{ op: "status" }, { op: "start", flight: "a" }, { op: "send", flight: "a", text: "go" }, { op: "assign", flight: "a", ticket: id }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
+		for (const params of [{ op: "status" }, { op: "start", flight: "a" }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
 		for (const params of [{ op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "merged" }, { op: "note", ticket: id, text: "ok" }]) expect((await controller.run("ticket", params)).text).not.toContain("SECRET");
 	});
 
@@ -335,7 +333,10 @@ describe("what holds whatever the operation", () => {
 		try {
 			await step("controller session start", "nothing", () => controller.fire("session_start"));
 			await step("controller flight updates", "nothing", () => controller.run("flight", { op: "updates" }));
-			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }, { op: "send", flight: "a", text: "go" }, { op: "close", flight: "a" }, { op: "status" }];
+			await step("controller flight send", "nothing", () => controller.run("flight", { op: "send", flight: "a", text: "go" }));
+			await step("controller flight assign", "nothing", () => controller.run("flight", { op: "assign", flight: "a", ticket: id }));
+			await step("controller flight sessions", "nothing", () => controller.run("flight", { op: "sessions" }));
+			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }, { op: "status" }];
 			for (const params of controllerFlight) await step(`controller flight ${params.op}`, "airport", () => controller.run("flight", params));
 			await step("controller flight watch", "nothing", () => controller.run("flight", { op: "watch", seconds: 10 }));
 			const controllerTicket: [object, string][] = [

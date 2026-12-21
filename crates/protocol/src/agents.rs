@@ -228,7 +228,6 @@ pub struct ConnectionListResponse {
 #[serde(rename_all = "snake_case")]
 pub enum SessionPresence {
     Live,
-    OutOfContact,
     Ended,
 }
 
@@ -236,7 +235,6 @@ pub enum SessionPresence {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionEndedReason {
-    Goodbye,
     ProcessGone,
 }
 
@@ -255,7 +253,6 @@ pub enum SessionActivity {
 #[serde(rename_all = "snake_case")]
 pub enum InboxCondition {
     Ended,
-    OutOfContact,
     Blocked,
     Error,
     Unregistered,
@@ -299,7 +296,6 @@ pub struct TowerStatusFlight {
     pub worktree: Option<String>,
     pub omp_session_id: Option<String>,
     pub presence_changed_at: Option<i64>,
-    pub grace_until: Option<i64>,
     pub activity: Option<SessionActivity>,
     pub activity_changed_at: Option<i64>,
     pub condition: Option<InboxCondition>,

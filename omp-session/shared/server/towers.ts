@@ -8,7 +8,7 @@ import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "goodbyeSession" | "reportActivity" | "sessionRow" | "claimFolder"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -70,20 +70,6 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
 				}
-				sessionAirportError(error);
-			}
-		},
-		async goodbyeSession(space, key, runId) {
-			try {
-				await client.agents.goodbyeSession(space, key, { run_id: runId });
-			} catch (error) {
-				sessionAirportError(error);
-			}
-		},
-		async reportActivity(space, key, activity, runId) {
-			try {
-				await client.agents.reportSessionActivity(space, key, { activity, run_id: runId });
-			} catch (error) {
 				sessionAirportError(error);
 			}
 		},

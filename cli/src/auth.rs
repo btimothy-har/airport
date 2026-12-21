@@ -6,6 +6,7 @@ use crate::http::{
 };
 use crate::server_agent::resolve_path;
 use airport_machine::Env;
+use airport_machine::controller::is_local_space_id;
 use std::path::{Path, PathBuf};
 
 /// Matches TS `Boolean(env.AIRPORT_FLIGHT)`: non-empty, untrimmed.
@@ -19,13 +20,6 @@ pub(crate) fn is_session_env(env: &dyn Env) -> bool {
         || ["AIRPORT_ROLE", "AIRPORT_SPACE", "OMPCODE"]
             .iter()
             .any(|k| trimmed_env(env, k).is_some())
-}
-
-pub(crate) fn is_local_space_id(space: &str) -> bool {
-    (1..=80).contains(&space.len())
-        && space
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Resolves the canonical `human-token` path through the shared protocol resolver.
