@@ -216,10 +216,12 @@ fn save_and_remove(
     }
     .timed(&["worktree", "remove", "--force", &copy_s], TREE_TIMEOUT);
     if removed.code != 0 {
-        return stays(format!(
+        let mut res = stays(format!(
             "git worktree remove failed: {}",
             first_line(&removed.stderr)
         ));
+        res.patch_path = saving.then_some(patch_file);
+        return res;
     }
     let ignored_part = if ignored > 0 {
         format!("; {ignored} ignored file(s) or folder(s) went with it")
