@@ -74,12 +74,12 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				throwMachineError(error, opts?.signal, PLAN_ANSWER_ABORTED);
 			}
 		},
-		async parkFlight(space, flightId, opts) {
+		async parkFlight(space, flightId) {
 			try {
-				const res = await client.machine.parkFlight(space, flightId, opts);
+				const res = await client.machine.parkFlight(space, flightId);
 				return res.text;
 			} catch (error) {
-				throwMachineError(error, opts?.signal);
+				throwMachineError(error);
 			}
 		},
 		async closeFlight(space, flightId) {
