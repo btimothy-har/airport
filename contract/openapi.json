@@ -9933,6 +9933,12 @@
               "null"
             ]
           },
+          "session_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "terminal": {
             "type": "string"
           },
