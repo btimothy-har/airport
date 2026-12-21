@@ -332,10 +332,11 @@ fn human_status_uses_hc_get_only_for_space_and_never_runs_hc_ls_or_writes() {
         Some(InboxCondition::Ended),
     );
     fl_ended.holds = vec![ticket_ref(10009, TicketState::Claimed)];
+    let towers_body = r#"{"towers":[{"id":"tw_0123456789abcdef","place_key":"/r","place_path":"/r","repo_label":"alpha","reports_enabled":false,"created_at":0,"workspace_id":"sp1"}]}"#.to_string();
     let body = serde_json::to_string(&status_response(vec![fl_ended])).unwrap();
     let home_before = snapshot_tree(&f.home);
     let srv_before = snapshot_tree(&f.server_home);
-    let http = RecordingHttp::with_responses(vec![(200, body)]);
+    let http = RecordingHttp::with_responses(vec![(200, towers_body), (200, body)]);
     let env = env_of(&f.human_env(&http.url));
     let runner = ScriptedRunner::new(|prog, args| match (prog, args) {
         ("hc", ["get", "t_human", "--json"]) => ok_out(r#"{"labels":{"herdr.space":"sp1"}}"#),
@@ -354,8 +355,11 @@ fn human_status_uses_hc_get_only_for_space_and_never_runs_hc_ls_or_writes() {
         reqs.iter()
             .map(|(m, p, _)| (m.as_str(), p.as_str()))
             .collect::<Vec<_>>(),
-        vec![("GET", "/api/v1/towers/sp1/status")],
-        "plain terminal status on ended flight with claim must make only one status GET"
+        vec![
+            ("GET", "/api/v1/towers?workspace_id=sp1"),
+            ("GET", "/api/v1/towers/tw_0123456789abcdef/status"),
+        ],
+        "plain terminal status resolves workspace_id -> tower_id and makes only GET requests"
     );
     assert_eq!(snapshot_tree(&f.home), home_before);
     assert_eq!(snapshot_tree(&f.server_home), srv_before);

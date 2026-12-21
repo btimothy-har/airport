@@ -214,14 +214,14 @@ fn run_tickets_and_scratchpad_enforce_workspace_tower_and_flag_spelling_without_
     );
     assert!(bg0.join().unwrap().is_empty());
 
-    // Workspace with no tower yet: single GET /api/v1/towers/sp1 returning 404, no writes.
-    let (url404, bg404) = spawn_http(1, |method, path| {
+    // Workspace with no tower yet: empty workspace query + 404 fallback, no writes.
+    let (url404, bg404) = spawn_http(2, |method, path| {
         assert_eq!(method, "GET");
-        assert_eq!(path, "/api/v1/towers/sp1");
-        (
-            404,
-            r#"{"code":"not_found","message":"no tower"}"#.to_string(),
-        )
+        match path {
+            "/api/v1/towers?workspace_id=sp1" => (200, r#"{"towers":[]}"#.to_string()),
+            "/api/v1/towers/sp1" => (404, r#"{"code":"not_found","message":"no tower"}"#.into()),
+            other => panic!("unexpected path {other}"),
+        }
     });
     let env_sp1 = env_of(&[
         ("AIRPORT_SERVER_URL", &url404),
@@ -231,18 +231,19 @@ fn run_tickets_and_scratchpad_enforce_workspace_tower_and_flag_spelling_without_
     ]);
     let err404 = run_tickets(&[], &env_sp1, &FixedHcRunner { space: "sp1" }, None).unwrap_err();
     assert_eq!(err404.message, "this workspace has no tower yet");
+    let calls404: Vec<String> = bg404.join().unwrap().into_iter().map(|(_, p)| p).collect();
     assert_eq!(
-        bg404.join().unwrap(),
-        vec![("GET".to_string(), "/api/v1/towers/sp1".to_string())]
+        calls404,
+        ["/api/v1/towers?workspace_id=sp1", "/api/v1/towers/sp1"]
     );
 
     // --Closed (wrong case) is NOT treated as --closed and keeps open-state filters.
-    let tower_json = r#"{"id":"sp1","place_key":"/repos/alpha","place_path":"/repos/alpha","repo_label":"alpha","label":null,"reports_enabled":true,"created_at":1,"updated_at":1}"#;
+    let tower_json = r#"{"towers":[{"id":"tw_abc","place_key":"/repos/alpha","place_path":"/repos/alpha","repo_label":"alpha","label":null,"reports_enabled":true,"created_at":1,"updated_at":1,"workspace_id":"sp1"}]}"#;
     let (url_case, bg_case) = spawn_http(3, move |method, path| {
         assert_eq!(method, "GET");
-        if path == "/api/v1/towers/sp1" {
+        if path == "/api/v1/towers?workspace_id=sp1" {
             (200, tower_json.to_string())
-        } else if path == "/api/v1/towers/sp1/flights" {
+        } else if path == "/api/v1/towers/tw_abc/flights" {
             (200, r#"{"flights":[]}"#.to_string())
         } else {
             (200, r#"{"tickets":[]}"#.to_string())
