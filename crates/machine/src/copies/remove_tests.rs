@@ -321,3 +321,102 @@ fn remove_copy_ignores_user_diff_settings_refuses_existing_patch_and_guards_non_
     );
     assert!(non_wt.kept && non_wt.line.contains("not a linked working copy"));
 }
+
+#[test]
+fn remove_copy_refuses_main_checkout_symlinked_main_other_repo_worktree_and_fake_dot_git_file() {
+    let s_a = Scratch::new("rm-guard-a");
+    let s_b = Scratch::new("rm-guard-b");
+    let wt_b = s_a.root.join("wt-b");
+    let fake_wt = s_a.root.join("fake-wt");
+    fs::create_dir_all(&fake_wt).unwrap();
+    run_git(
+        &s_b.main_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt/b",
+            wt_b.to_str().unwrap(),
+        ],
+    );
+    fs::write(wt_b.join("marker.txt"), "keep-b").unwrap();
+    fs::write(fake_wt.join(".git"), "gitdir: /nonexistent\n").unwrap();
+    fs::write(fake_wt.join("marker.txt"), "keep-fake").unwrap();
+    let main_link = s_a.root.join("main-link");
+    std::os::unix::fs::symlink(&s_a.main_dir, &main_link).unwrap();
+
+    let place_a = s_a.repo("repo-a");
+    let env = env_of(&[("HOME", s_a.home.to_str().unwrap())]);
+    let clock = FixedClock(UNIX_EPOCH + Duration::from_secs(10));
+
+    for (label, target, expect_no_git) in [
+        ("main checkout directly", &s_a.main_dir, true),
+        ("main checkout via symlink", &main_link, true),
+        ("other repository worktree", &wt_b, false),
+        ("plain folder with .git file", &fake_wt, false),
+    ] {
+        let tracer = Intercept::new(|_, _, _| None);
+        let ctx = s_a.ctx(&tracer, &env, &clock, &RandomUuid);
+        let copy = WorkingCopy {
+            kind: WorkingCopyKind::Full,
+            path: target.clone(),
+            branch: "wt/x".into(),
+            base: "main".into(),
+            subfolder: None,
+        };
+        let res = remove_copy(&ctx, &place_a, &copy);
+        assert!(res.kept, "{label}: must keep copy, got {}", res.line);
+        assert!(
+            res.line
+                .contains("it is not a linked working copy of this repository"),
+            "{label}: {}",
+            res.line
+        );
+        assert!(target.exists(), "{label}: target must still exist");
+        if expect_no_git {
+            assert!(
+                tracer.git_calls().is_empty(),
+                "{label}: .git is_file() guard must stop before running git, saw {:?}",
+                tracer.git_calls()
+            );
+        }
+    }
+
+    // Entry-0 skip guard in is_linked_worktree: even if entry 0 has a .git file (passes is_file()),
+    // .skip(1) must reject it before any git worktree remove runs.
+    let entry0_out = format!("worktree {}\nHEAD 1111111\n\n", fake_wt.display());
+    let entry0_runner = Intercept::new(move |prog, args, _| {
+        assert_eq!(prog, "git");
+        if args.contains(&"worktree") && args.contains(&"list") {
+            Some(crate::run::CommandOutput {
+                code: 0,
+                stdout: entry0_out.clone(),
+                stderr: String::new(),
+            })
+        } else {
+            panic!("must not run git {args:?} after entry-0 refusal")
+        }
+    });
+    let entry0_ctx = s_a.ctx(&entry0_runner, &env, &clock, &RandomUuid);
+    let entry0_copy = WorkingCopy {
+        kind: WorkingCopyKind::Full,
+        path: fake_wt.clone(),
+        branch: "wt/e0".into(),
+        base: "main".into(),
+        subfolder: None,
+    };
+    let entry0_res = remove_copy(&entry0_ctx, &place_a, &entry0_copy);
+    assert!(entry0_res.kept, "entry 0 must stay: {}", entry0_res.line);
+    assert!(
+        entry0_res
+            .line
+            .contains("it is not a linked working copy of this repository"),
+        "{}",
+        entry0_res.line
+    );
+
+    assert!(s_a.main_dir.join(".git").is_dir());
+    assert!(wt_b.join("marker.txt").is_file());
+    assert!(fake_wt.join("marker.txt").is_file());
+}

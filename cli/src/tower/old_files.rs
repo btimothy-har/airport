@@ -8,6 +8,7 @@ use crate::tower::tower_store::TowerClient;
 use airport_machine::Clock;
 use airport_machine::controller::{SpacePaths, write_role};
 use airport_machine::run::CommandRunner;
+use airport_protocol::Tower;
 use serde_json::Value;
 use std::path::Path;
 

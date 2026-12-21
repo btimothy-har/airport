@@ -181,3 +181,97 @@ pub(crate) fn resolve_target_repo(
     }
     Ok(repo)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn tower_for(path: &Path) -> Tower {
+        let s = path.to_string_lossy().into_owned();
+        Tower {
+            id: "tw_home".into(),
+            place_key: s.clone(),
+            place_path: s.clone(),
+            repo_label: Some("home".into()),
+            controller_terminal_key: None,
+            ended_at: None,
+            reports_enabled: false,
+            created_at: 1,
+            label: Some("home".into()),
+            folder: None,
+            space_folder: None,
+            repo: Some(PlaceRef {
+                key: s.clone(),
+                label: "home".into(),
+                main: s,
+                folder: None,
+            }),
+            controller: None,
+            workspace_id: Some("sp1".into()),
+        }
+    }
+
+    #[test]
+    fn refuses_home_folder_directly_via_symlink_and_sub_after_no_commit_check() {
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("ap-home-repo-{}-{n}", std::process::id()));
+        let uhome = base.join("home");
+        let sub = uhome.join("sub");
+        let link = base.join("home-link");
+        fs::create_dir_all(&sub).unwrap();
+        std::os::unix::fs::symlink(&uhome, &link).unwrap();
+        git(&uhome, &["init", "-q", "-b", "main"]);
+
+        let tower = tower_for(&uhome);
+        // No commit check runs before the home-folder refusal.
+        let err = resolve_target_repo(&tower, "home", "owl-1", None, &uhome, &[]).unwrap_err();
+        assert!(
+            err.contains("has no commit to start from"),
+            "expected no-commit error first, got: {err}"
+        );
+
+        fs::write(uhome.join("a.txt"), "hi\n").unwrap();
+        git(&uhome, &["add", "a.txt"]);
+        git(&uhome, &["commit", "-q", "-m", "init"]);
+
+        let uhome_s = uhome.to_string_lossy().into_owned();
+        let link_s = link.to_string_lossy().into_owned();
+        for given in [
+            None,
+            Some(uhome_s.as_str()),
+            Some(link_s.as_str()),
+            Some("~/sub"),
+        ] {
+            let err = resolve_target_repo(&tower, "home", "owl-1", given, &uhome, &[]).unwrap_err();
+            assert!(
+                err.contains("is the home folder, where omp makes no session worktree"),
+                "given={given:?} got: {err}"
+            );
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+}
