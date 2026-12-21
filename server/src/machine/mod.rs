@@ -1,6 +1,7 @@
 pub mod assign;
 pub mod contract;
 pub mod feed;
+pub mod launch_files;
 pub(crate) mod live;
 pub mod messages;
 pub mod park;
