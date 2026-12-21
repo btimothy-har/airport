@@ -1,7 +1,4 @@
-use super::controller_command::{
-    CONTROLLER_TEMPLATE, SpacePaths, controller_argv, controller_folder, controller_role,
-    shell_line, write_role,
-};
+use super::controller_command::controller_folder;
 use super::tower_lock::{
     TOWER_LOCK_STALE_MS, TOWER_LOCK_WAIT_MS, take_tower_lock, with_tower_lock,
 };
@@ -68,95 +65,6 @@ fn app_space(folder: &Path, terminals: &[&str]) -> AppSpace {
         }],
         active: false,
     }
-}
-
-#[test]
-fn controller_argv_builds_expected_words_with_allow_home_and_server_env() {
-    let (i, c) = (Path::new("/i"), Path::new("/c"));
-    let p = SpacePaths::new(c, "sp1").unwrap();
-    let expected = [
-        "env",
-        "AIRPORT_ROLE=controller",
-        "AIRPORT_HOME=/c",
-        "AIRPORT_SPACE=sp1",
-        "/i/omp-session/controller/controller.sh",
-        "--system-prompt-template=/c/spaces/sp1/controller.md",
-        "--extension=/i/omp-session/shared/extension.ts",
-        "--plugin-dir=/i/prompts/commands",
-        "--plugin-dir=/i/prompts",
-        "--config=/i/omp-session/controller/controller.yml",
-        "--session-dir=/c/spaces/sp1/sessions",
-        "--continue",
-    ];
-    assert_eq!(controller_argv(i, c, "sp1", &p, false, None), expected);
-    assert_eq!(
-        controller_argv(i, c, "sp1", &p, true, None)[5],
-        "--allow-home"
-    );
-
-    let srv = [
-        ("AIRPORT_SERVER_URL_FILE".into(), "/s/url".into()),
-        ("AIRPORT_TOKEN_FILE".into(), "/c/tok".into()),
-    ];
-    let with_srv = controller_argv(i, c, "sp1", &p, false, Some(&srv));
-    let prefix = [
-        "env",
-        "-u",
-        "AIRPORT_ADMIN_TOKEN_FILE",
-        "AIRPORT_SERVER_URL_FILE=/s/url",
-        "AIRPORT_TOKEN_FILE=/c/tok",
-        "AIRPORT_ROLE=controller",
-    ];
-    assert_eq!(&with_srv[..6], &prefix);
-    assert!(SpacePaths::new(c, "bad/id").is_err());
-}
-
-#[test]
-fn shell_line_quotes_only_what_a_shell_would_split_or_expand() {
-    let cases: &[(&[&str], &str)] = &[
-        (&["env", "A=b c", "omp"], "env 'A=b c' omp"),
-        (&["echo", "it's"], "echo 'it'\\''s'"),
-        (&["a", ""], "a ''"),
-        (
-            &[
-                "env",
-                "AIRPORT_PID=0",
-                "omp",
-                "--s=/a/b_c-d/e.f",
-                "x@y:z,1%+",
-            ],
-            "env AIRPORT_PID=0 omp --s=/a/b_c-d/e.f x@y:z,1%+",
-        ),
-        (&["omp", "--x=$HOME/a*"], "omp '--x=$HOME/a*'"),
-    ];
-    for (words, expected) in cases {
-        let owned: Vec<String> = words.iter().map(|s| (*s).into()).collect();
-        assert_eq!(shell_line(&owned), *expected);
-    }
-}
-
-#[test]
-fn controller_role_and_write_role_fill_tokens_once_and_escape_omp_tags() {
-    let rendered = controller_role(
-        "of {{label}}\n{{scope}}\nkeep {{other}}",
-        "{{scope}} {%x%} {#y#}",
-        true,
-    );
-    assert!(rendered.starts_with("of { {scope}} { %x%} { #y#}\n"));
-    assert!(!rendered.contains("{{label}}") && !rendered.contains("{{scope}}"));
-    assert!(rendered.ends_with("\nkeep {{other}}"));
-
-    let tmp = TempDir::new("role");
-    let install = tmp.0.join("install");
-    let tpl_path = install.join(CONTROLLER_TEMPLATE);
-    fs::create_dir_all(tpl_path.parent().unwrap()).unwrap();
-    fs::write(&tpl_path, "controller of {{label}}\n{{scope}}\n").unwrap();
-
-    let p = SpacePaths::new(&tmp.0.join("home"), "sp1").unwrap();
-    write_role(&install, &p, "plain", false).unwrap();
-    let text = fs::read_to_string(&p.role).unwrap();
-    assert!(text.starts_with("controller of plain\n"));
-    assert!(!text.contains("{{label}}") && !text.contains("{{scope}}"));
 }
 
 #[test]

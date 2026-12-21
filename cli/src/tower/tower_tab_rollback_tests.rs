@@ -1,4 +1,3 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::tower_tab::{
     ClaimTicket, FolderClaimContext, TowerTabContext, ensure_controller, open_controller,
 };

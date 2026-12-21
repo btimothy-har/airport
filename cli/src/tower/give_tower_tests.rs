@@ -1,4 +1,3 @@
-use super::controller_command::CONTROLLER_TEMPLATE;
 use super::folder_claim::{FolderClaimError, FolderClaimErrorKind, folder_held_message};
 use super::give_tower::{
     check_server_api_version, give_tower, require_install_dir, run_open_tower_with,

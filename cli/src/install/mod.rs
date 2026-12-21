@@ -25,7 +25,6 @@ use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, trimmed_
 use crate::keys::set_up_keys;
 use crate::launch::FLIGHT_TEMPLATE;
 use crate::server_agent::resolve_path;
-use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
 use crate::{AirportError, auth, herdr};
 use airport_machine::copies::{mkdir_0700, real};

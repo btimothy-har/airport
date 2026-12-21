@@ -1,4 +1,3 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_argv, shell_line};
 use super::folder_claim::{FolderClaimErrorKind, folder_held_message};
 use super::tower_tab::{
     CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
@@ -9,6 +8,9 @@ use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
 use crate::test_support::FakeHttp;
 use airport_machine::Clock;
+use airport_machine::controller::{
+    CONTROLLER_STARTING_MS, CONTROLLER_TEMPLATE, SpacePaths, controller_argv, shell_line,
+};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;

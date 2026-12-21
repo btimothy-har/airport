@@ -6,9 +6,7 @@ use crate::flight_state::tower_label;
 use crate::herdr::{TerminalInfo, app_json, hc_json, label_terminal};
 use crate::http::Transport;
 use crate::places::folder_place_key;
-use crate::tower::controller_command::{
-    SpacePaths, controller_argv, controller_folder, shell_line, write_role,
-};
+use crate::tower::controller_command::controller_folder;
 use crate::tower::folder_claim::{
     FolderClaimError, FolderClaimErrorKind, KnownTowerEntry, ensure_folder_available,
     list_folder_claims, read_live_terminals, release_folder_claim, revoke_controller_token,
@@ -16,22 +14,17 @@ use crate::tower::folder_claim::{
 use crate::tower::tower_store::{TowerClient, server_place_key, tower_folder};
 use crate::tower::types::{AppSpace, AppTab, SpacesResponse};
 use airport_machine::Clock;
+use airport_machine::controller::{
+    CONTROLLER_STARTING_MS, SpacePaths, controller_argv, is_own_shell, shell_line, write_role,
+};
 use airport_machine::copies::real;
 use airport_machine::run::CommandRunner;
 use airport_protocol::{ControllerRecord, Tower};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::{fs, io};
-
-/// How long after a launch a controller terminal at its own shell is treated as still starting.
-pub const CONTROLLER_STARTING_MS: i64 = 10_000;
-
-static SHELLS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^-?(zsh|bash|fish|sh|dash|ksh)$").expect("valid SHELLS"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnsureOutcome {
@@ -451,7 +444,11 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
 
     if tower.is_none() || controller.is_none() || index.is_none() {
         let found = match &tower {
-            Some(t) => find_controller_tab(ctx.runner, &SpacePaths::new(ctx.home, &t.id)?, space)?,
+            Some(t) => find_controller_tab(
+                ctx.runner,
+                &SpacePaths::new(ctx.home, &t.id).map_err(AirportError::new)?,
+                space,
+            )?,
             None => None,
         };
         if controller.is_some() && !restore && found.is_none() {
@@ -497,11 +494,13 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         }
         base.workspace_id = Some(space.id.clone());
         base.space_folder = Some(space.folder.clone());
-        let p = SpacePaths::new(ctx.home, &base.id)?;
+        let p = SpacePaths::new(ctx.home, &base.id).map_err(AirportError::new)?;
         let claimed = claim_before_open_with_held(store, &p, &base, held_token.as_deref())?;
         if let Some((tab, terminal)) = found {
             let label = tower_label(&base).unwrap_or(&base.place_path);
-            if let Err(err) = write_role(ctx.install, &p, label, base.repo.is_some()) {
+            if let Err(err) =
+                write_role(ctx.install, &p, label, base.repo.is_some()).map_err(AirportError::new)
+            {
                 rollback_claim(store, &p, &base.id, &claimed, true);
                 return Err(err.into());
             }
@@ -550,23 +549,20 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
     }
     // Only the terminal's own shell is typed into: a nested shell (su, sudo -s), an editor,
     // or a terminal reporting no pids (absent or null) is never typed into.
-    let fg_name = info
-        .foreground
-        .as_ref()
-        .and_then(|f| f.name.as_deref())
-        .unwrap_or("");
+    let fg_name = info.foreground.as_ref().and_then(|f| f.name.as_deref());
     let fg_pid = info.foreground.as_ref().and_then(|f| f.pid);
-    let own_shell = SHELLS.is_match(fg_name) && info.pid.is_some() && fg_pid == info.pid;
-    if own_shell {
+    if is_own_shell(fg_name, info.pid, fg_pid) {
         if ctx.clock.epoch_ms() - ctrl.launched < CONTROLLER_STARTING_MS {
             return Ok(EnsureOutcome::Starting);
         }
         let held_token =
             check_folder_available(ctx, store, &server_place_key(&tower), &space.id, claim_ctx)?;
-        let p = SpacePaths::new(ctx.home, &tower.id)?;
+        let p = SpacePaths::new(ctx.home, &tower.id).map_err(AirportError::new)?;
         let claimed = claim_before_open_with_held(store, &p, &tower, held_token.as_deref())?;
         let label = tower_label(&tower).unwrap_or(&tower.place_path);
-        if let Err(err) = write_role(ctx.install, &p, label, tower.repo.is_some()) {
+        if let Err(err) =
+            write_role(ctx.install, &p, label, tower.repo.is_some()).map_err(AirportError::new)
+        {
             rollback_claim(store, &p, &tower.id, &claimed, true);
             return Err(err.into());
         }

@@ -1,4 +1,3 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::old_files::sessions_on_old_files;
 use crate::http::RawResponse;
 use crate::test_support::FakeHttp;

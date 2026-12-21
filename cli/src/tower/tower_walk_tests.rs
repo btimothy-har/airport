@@ -1,8 +1,7 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::folder_claim::FolderClaimError;
 use super::give_tower::give_tower;
 use super::tower_store::TowerClient;
-use super::tower_tab::{CONTROLLER_STARTING_MS, TowerTabContext};
+use super::tower_tab::TowerTabContext;
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
 use crate::test_support::FakeClock;

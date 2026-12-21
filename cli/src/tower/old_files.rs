@@ -3,7 +3,6 @@
 use crate::flight_state::tower_label;
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::Transport;
-use crate::tower::controller_command::{SpacePaths, write_role};
 use crate::tower::folder_claim::FolderClaimError;
 use crate::tower::tower_store::TowerClient;
 use airport_machine::Clock;
@@ -30,9 +29,9 @@ pub fn sessions_on_old_files<T: Transport + Clone, C: Clock + Clone>(
     let mut named = Vec::new();
 
     for tower in store.list_towers()? {
-        let p = SpacePaths::new(home, &tower.id)?;
+        let p = SpacePaths::new(home, &tower.id).map_err(AirportError::new)?;
         let label = tower_label(&tower).unwrap_or(&tower.place_path);
-        write_role(install, &p, label, tower.repo.is_some())?;
+        write_role(install, &p, label, tower.repo.is_some()).map_err(AirportError::new)?;
         let role = format!("--system-prompt-template={}", p.role.display());
 
         if let Some(ctrl) = tower.controller.as_ref()

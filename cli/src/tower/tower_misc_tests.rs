@@ -1,4 +1,4 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_folder};
+use super::controller_command::controller_folder;
 use super::old_files::sessions_on_old_files;
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
