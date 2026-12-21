@@ -386,12 +386,16 @@ pub async fn claim_folder(
             StatusCode::CONFLICT,
             Json(FolderClaimConflictResponse {
                 error: "folder_claimed".into(),
-                message: format!(
-                    "folder '{}' is already held by tower '{}' (workspace {})",
-                    claim.place_key,
-                    claim.tower_id,
-                    claim.workspace_id.as_deref().unwrap_or(&claim.tower_id)
-                ),
+                message: match claim.workspace_id.as_deref() {
+                    Some(ws) => format!(
+                        "folder '{}' is already held by tower '{}' (workspace {})",
+                        claim.place_key, claim.tower_id, ws
+                    ),
+                    None => format!(
+                        "folder '{}' is already held by tower '{}'",
+                        claim.place_key, claim.tower_id
+                    ),
+                },
                 claim,
             }),
         )

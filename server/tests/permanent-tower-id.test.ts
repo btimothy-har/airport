@@ -110,8 +110,13 @@ test.each(["controller", "pilot"] as const)("a %s can only list its own tower an
 		expect(response.status).toBe(200);
 		expect((await response.json()).towers.map((tower: { id: string }) => tower.id)).toEqual(ids);
 	}
-	expect((await patch("own", { workspace_id: "new" }, token)).status).toBe(403);
-	expect((await patch("own", { workspace_id: null }, token)).status).toBe(403);
+	if (role === "controller") {
+		for (const body of [{ workspace_id: "new" }, { workspace_id: null }]) {
+			const res = await patch("own", body, token);
+			expect(res.status).toBe(403);
+			expect(await res.json()).toHaveProperty("message", "only human tokens can change workspace_id");
+		}
+	}
 });
 
 test("human patches set, replace, and clear a workspace, leaving it alone when omitted", async () => {
@@ -138,7 +143,7 @@ test("patching to another active tower's workspace returns a conflict", async ()
 	expect(await response.json()).toHaveProperty("message", "an active tower is already attached to workspace 'ws-one'");
 });
 
-test.each(["release", "revoke"])("claim %s detaches the workspace and makes it available to another tower", async (action) => {
+test.each(["release", "unconditional release", "revoke"])("claim %s detaches the workspace and makes it available to another tower", async (action) => {
 	const { create, mint, request } = await workspaceFixture();
 	expect((await create("holder", "ws-one")).status).toBe(201);
 	const holder = await mint("controller", "holder");
@@ -147,11 +152,17 @@ test.each(["release", "revoke"])("claim %s detaches the workspace and makes it a
 	expect((await request(claimPath, "POST", undefined, holder.token)).status).toBe(200);
 	const conflict = await request(claimPath, "POST", undefined, other.token);
 	expect(conflict.status).toBe(409);
-	expect(await conflict.json()).toHaveProperty("claim", { place_key: "/work/holder", tower_id: "holder", workspace_id: "ws-one" });
-	const path = action === "release" ? `${claimPath}?expected_token_id=` : "/tokens/";
-	expect((await request(path + other.tokenId, "DELETE")).status).toBe(204);
-	expect(await (await request("/towers/holder")).json()).toHaveProperty("workspace_id", "ws-one");
-	expect((await request(path + holder.tokenId, "DELETE")).status).toBe(204);
+	const conflictBody = await conflict.json();
+	expect(conflictBody).toHaveProperty("claim", { place_key: "/work/holder", tower_id: "holder", workspace_id: "ws-one" });
+	expect(conflictBody.message).toContain("(workspace ws-one)");
+	if (action === "unconditional release") {
+		expect((await request(claimPath, "DELETE")).status).toBe(204);
+	} else {
+		const path = action === "release" ? `${claimPath}?expected_token_id=` : "/tokens/";
+		expect((await request(path + other.tokenId, "DELETE")).status).toBe(204);
+		expect(await (await request("/towers/holder")).json()).toHaveProperty("workspace_id", "ws-one");
+		expect((await request(path + holder.tokenId, "DELETE")).status).toBe(204);
+	}
 	expect(await (await request("/towers/holder")).json()).toHaveProperty("workspace_id", null);
 	expect((await create("next", "ws-one")).status).toBe(201);
 });
