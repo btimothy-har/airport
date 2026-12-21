@@ -129,22 +129,24 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 
 		// In-flight claim without recorded controller: refused within 30s, released once >= 30s old.
 		const repoInFlight = initGitRepo(path.join(home, "repo-inflight"));
-		expect((await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { id: "tw_inflight", place_key: repoInFlight, place_path: repoInFlight })).status).toBe(201);
-		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: "tw_inflight", flight_id: null, terminal_key: "controller:tw_inflight" })).token;
-		expect((await postJson(`${srv.url}/api/v1/towers/tw_inflight/claim`, inflightTok, {})).status).toBe(200);
+		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight, place_path: repoInFlight });
+		expect(inflightRes.status).toBe(201);
+		const inflightId = (await readJson<{ id: string }>(inflightRes)).id;
+		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: inflightId, flight_id: null, terminal_key: `controller:${inflightId}` })).token;
+		expect((await postJson(`${srv.url}/api/v1/towers/${inflightId}/claim`, inflightTok, {})).status).toBe(200);
 		shim.setSpaces([{ id: "sp3", folder: repoInFlight, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t30");
 		const heldInFlight = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(heldInFlight.status).toBe(409);
 		expect((await readJson<{ message: string }>(heldInFlight)).message).toBe(
-			`this folder's tower is already held by tower tw_inflight (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${repoInFlight}\` in a plain terminal)`,
+			`this folder's tower is already held by tower ${inflightId} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${repoInFlight}\` in a plain terminal)`,
 		);
 		const db = new Database(path.join(home, "airport.db"));
-		db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = 'tw_inflight'", [Date.now() - 31_000]);
+		db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [Date.now() - 31_000, inflightId]);
 		db.close();
 		const afterWindow = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(afterWindow.status).toBe(200);
-		expect((await readJson<OpenTowerResponse>(afterWindow)).tower_id).toBe("tw_inflight");
+		expect((await readJson<OpenTowerResponse>(afterWindow)).tower_id).toBe(inflightId);
 	});
 
 	test("choose mode pre-checks folder availability, wraps failures, and repairs layout on retry without a second tab", async () => {
