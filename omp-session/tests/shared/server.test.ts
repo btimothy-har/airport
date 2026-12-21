@@ -1531,25 +1531,30 @@ describe("omp-session against the server", () => {
 			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
 			expect(flightA.calls()).toEqual([]);
 			expect(flightB.calls()).toEqual([]);
-			expect(await controller.run("flight", { op: "start", flight: "b" })).toEqual(refused("this operation is not available on the airport server"));
 			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
 		}
 	}, 20_000);
 
-	test("machine new works end to end against a real server with a Herdr stand-in", async () => {
+	test("machine new and start work end to end against a real server with a Herdr stand-in", async () => {
 		const home = mkHome();
 		const installDir = path.join(home, "install");
 		fs.mkdirSync(path.join(installDir, "prompts/templates"), { recursive: true });
 		fs.writeFileSync(path.join(installDir, "prompts/templates/FLIGHT_TEMPLATE.md"), "Role {{flight}} in {{tower}}");
 		const repo = makeRepo(home, "repo").main;
+		let runSeq = 8;
 		const standIn = await startHerdrStandIn(
 			home,
 			[{ address: "t_ctrl", state: "live" }],
 			(req, reply) => {
-				if (req.method === "terminal.run") reply({ address: "t9", state: "live", labels: {}, cwd: repo, pid: 109 });
-				else if (req.method === "terminal.wait") reply({ terminal: "t9", ended: false, reason: "timeout", turn: 1 });
+				if (req.method === "terminal.run") {
+					const address = `t${++runSeq}`;
+					reply({ address, state: "live", labels: {}, cwd: repo, pid: 100 + runSeq });
+				} else if (req.method === "terminal.wait") {
+					const term = typeof req.params?.terminal === "string" ? req.params.terminal : `t${runSeq}`;
+					reply({ terminal: term, ended: false, reason: "timeout", turn: 1 });
+				}
 			},
 		);
 		try {
@@ -1567,8 +1572,15 @@ describe("omp-session against the server", () => {
 
 			const created = await controller.run("flight", { op: "new", flight: "hawk-1", title: "Fresh flight", charter: "Build it", effort: "med" });
 			expect(created).toEqual({ text: "started hawk-1 · Fresh flight as t9" });
-			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["hawk-1"]);
+			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t9"]]);
 			expect(await controller.run("flight", { op: "new", flight: "hawk-1", title: "Dup", charter: "c" })).toEqual(refused("flight hawk-1 exists already"));
+
+			const restarted = await controller.run("flight", { op: "start", flight: "hawk-1" });
+			expect(restarted.isError).toBeUndefined();
+			expect(restarted.text).toContain("started hawk-1 again");
+			expect(restarted.text).toContain("as t10");
+			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t10"]]);
+			expect(await controller.run("flight", { op: "start", flight: "missing" })).toEqual(refused("no flight missing"));
 			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
