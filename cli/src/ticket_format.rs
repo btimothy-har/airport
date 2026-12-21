@@ -429,7 +429,6 @@ pub fn map_ticket_update(
         }
         TicketUpdateKind::Release
         | TicketUpdateKind::ReleaseSessionEnd
-        | TicketUpdateKind::ReleaseWorkspaceGone
         | TicketUpdateKind::Return => {
             let item = log(LogKind::Released, u.text.clone());
             (None, Some(item.clone()), LatestItem::Log(item))

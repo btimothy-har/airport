@@ -12,19 +12,6 @@ pub const MAX_ASSIGN_TEXT_LEN: usize = 2000;
 pub const MAX_LABELS: usize = 8;
 pub const MAX_LABEL_LEN: usize = 24;
 
-/// Shared legacy literal matching `WORKSPACE_GONE` in `core/store/tickets/names.ts`:
-/// written on `release_workspace_gone` updates when closing flights of an earlier tower whose workspace is gone.
-pub(crate) const WORKSPACE_GONE: &str = "its tower's workspace is gone";
-
-/// Classifies an automatic `release-all` or legacy `released` update as workspace-gone vs session-end.
-pub(crate) fn release_kind_for(author: &str, text: &str) -> TicketUpdateKind {
-    if author.starts_with("controller:") && text.starts_with(WORKSPACE_GONE) {
-        TicketUpdateKind::ReleaseWorkspaceGone
-    } else {
-        TicketUpdateKind::ReleaseSessionEnd
-    }
-}
-
 pub const ALL_COLOURS: [LabelColour; 6] = [
     LabelColour::Red,
     LabelColour::Green,
@@ -73,7 +60,6 @@ pub fn kind_to_str(k: TicketUpdateKind) -> &'static str {
         TicketUpdateKind::Done => "done",
         TicketUpdateKind::Release => "release",
         TicketUpdateKind::ReleaseSessionEnd => "release_session_end",
-        TicketUpdateKind::ReleaseWorkspaceGone => "release_workspace_gone",
         TicketUpdateKind::Return => "return",
         TicketUpdateKind::Close => "close",
     }
@@ -91,7 +77,6 @@ pub fn str_to_kind(s: &str) -> rusqlite::Result<TicketUpdateKind> {
         "done" => Ok(TicketUpdateKind::Done),
         "release" => Ok(TicketUpdateKind::Release),
         "release_session_end" => Ok(TicketUpdateKind::ReleaseSessionEnd),
-        "release_workspace_gone" => Ok(TicketUpdateKind::ReleaseWorkspaceGone),
         "return" => Ok(TicketUpdateKind::Return),
         "close" => Ok(TicketUpdateKind::Close),
         _ => Err(rusqlite::Error::InvalidColumnType(

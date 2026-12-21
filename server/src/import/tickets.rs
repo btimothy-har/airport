@@ -3,8 +3,7 @@ use crate::store::StoreError;
 use crate::tickets::contract::{CloseReason, TicketState, TicketUpdateKind};
 use crate::tickets::store::{NewUpdate, insert_update_tx};
 use crate::tickets::text::{
-    close_to_str, colour_to_str, is_valid_label_raw, release_kind_for, state_to_str, str_to_close,
-    str_to_colour,
+    close_to_str, colour_to_str, is_valid_label_raw, state_to_str, str_to_close, str_to_colour,
 };
 use rusqlite::{Connection, Row, params, types::FromSql};
 use std::collections::{HashMap, HashSet};
@@ -676,7 +675,7 @@ fn project_log_entry(
             let kind = if current_state == TicketState::Done {
                 TicketUpdateKind::Return
             } else {
-                release_kind_for(&entry.author, &entry.text)
+                TicketUpdateKind::ReleaseSessionEnd
             };
             (kind, None)
         }
