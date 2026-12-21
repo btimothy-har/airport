@@ -270,6 +270,12 @@ async fn serve() -> Result<(), String> {
     let inbox_watcher = Arc::clone(&inbox_notifier)
         .spawn_event_watcher(events_tx.subscribe(), shutdown_tx.subscribe());
     let clock_task = Arc::clone(&inbox_notifier).spawn_clock_loop(shutdown_tx.subscribe());
+    let herdr = airport_server::machine::HerdrFeed::new();
+    let herdr_task = herdr.spawn(
+        airport_server::machine::HerdrFeed::socket_from_env(),
+        shutdown_tx.subscribe(),
+        request_log.clone(),
+    );
     let app = build_router(AppState {
         store,
         events_tx,
@@ -281,6 +287,7 @@ async fn serve() -> Result<(), String> {
         presence,
         inbox_notifier,
         clock,
+        herdr,
     });
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(
@@ -292,6 +299,9 @@ async fn serve() -> Result<(), String> {
         .await
         .map_err(|e| format!("serve: {e}"));
     if let Some(handle) = backup_task {
+        let _ = handle.await;
+    }
+    if let Some(handle) = herdr_task {
         let _ = handle.await;
     }
     let _ = inbox_watcher.await;

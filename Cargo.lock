@@ -69,6 +69,7 @@ dependencies = [
 name = "airport-server"
 version = "0.1.0"
 dependencies = [
+ "airport-machine",
  "airport-protocol",
  "axum",
  "futures-util",

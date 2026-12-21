@@ -519,6 +519,7 @@ mod tests {
             presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
+            herdr: crate::machine::HerdrFeed::new(),
         });
 
         let req = Request::builder()

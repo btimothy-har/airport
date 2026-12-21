@@ -353,6 +353,10 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
             "<key>ProgramArguments</key><array><string>{bin}</string><string>serve</string></array>"
         ),
         "<key>AIRPORT_BIND</key><string>127.0.0.1:7421</string>".to_string(),
+        format!(
+            "<key>AIRPORT_HERDR_SOCKET</key><string>{}/home/.local/state/herdr-core/default/default.sock</string>",
+            b.root.display()
+        ),
         "<key>AIRPORT_RESTART_INTERVAL_SECS</key><string>3600</string>".to_string(),
         format!("<key>AIRPORT_SERVER_HOME</key><string>{escaped}</string>"),
         "<key>AIRPORT_SERVER_MANAGED</key><string>1</string>".to_string(),
@@ -362,6 +366,36 @@ fn on_writes_full_escaped_plist_forwards_valid_intervals_and_reloads() {
         format!("<key>StandardErrorPath</key><string>{escaped}/server.log</string>"),
     ] {
         assert!(compact.contains(&expected), "missing {expected} in:\n{xml}");
+    }
+
+    // Explicit HC_SOCKET and XDG_RUNTIME_DIR + HC_SESSION pin the matching resolved socket path.
+    for (overrides, want_sock) in [
+        (
+            &[("HC_SOCKET", "custom/herdr.sock")][..],
+            b.root.join("custom/herdr.sock"),
+        ),
+        (
+            &[("XDG_RUNTIME_DIR", "/run/u"), ("HC_SESSION", "work")][..],
+            PathBuf::from("/run/u/herdr-core/work.sock"),
+        ),
+    ] {
+        let e = b.env("com.ex.a", overrides);
+        let (r, _) = b.run(Act::On, &e, |_, a| match a[0] {
+            "print" => out(113, "", ""),
+            "status" => out(1, "", "not running\n"),
+            _ => out(0, "", ""),
+        });
+        r.unwrap();
+        let c: String = fs::read_to_string(&plist)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect();
+        let want = format!(
+            "<key>AIRPORT_HERDR_SOCKET</key><string>{}</string>",
+            want_sock.display()
+        );
+        assert!(c.contains(&want), "missing {want} in:\n{c}");
     }
 
     for (raw, want) in [

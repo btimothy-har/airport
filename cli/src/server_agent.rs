@@ -356,6 +356,23 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
             if let Some(secs) = interval {
                 plist_env.insert(SERVER_RESTART_INTERVAL_ENV.into(), secs);
             }
+            let herdr_endpoint = airport_machine::HerdrEndpoint::resolve_from_vars(
+                trimmed(ctx.env, "AIRPORT_HERDR_SOCKET")
+                    .or_else(|| trimmed(ctx.env, "HC_SOCKET"))
+                    .as_deref(),
+                trimmed(ctx.env, "HC_SESSION").as_deref(),
+                trimmed(ctx.env, "XDG_RUNTIME_DIR").as_deref(),
+                trimmed(ctx.env, "XDG_STATE_HOME").as_deref(),
+                trimmed(ctx.env, "HOME")
+                    .as_deref()
+                    .or_else(|| ctx.user_home.to_str()),
+            )
+            .map_err(|e| fail(format!("cannot resolve Herdr socket path: {e}")))?;
+            let herdr_socket = resolve_path(ctx.cwd, herdr_endpoint.socket_path());
+            plist_env.insert(
+                "AIRPORT_HERDR_SOCKET".into(),
+                herdr_socket.to_string_lossy().into_owned(),
+            );
             let plist = render_agent_plist(&cfg.label, &bin, &srv_home, &plist_env);
             replace_file(&cfg.plist_path, &plist)
                 .map_err(|e| io_fail("write", &cfg.plist_path, e))?;

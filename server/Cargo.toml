@@ -8,6 +8,7 @@ name = "airport-server"
 path = "src/main.rs"
 
 [dependencies]
+airport-machine = { path = "../crates/machine" }
 airport-protocol = { path = "../crates/protocol", features = ["openapi"] }
 axum = "0.8"
 futures-util = "0.3"
