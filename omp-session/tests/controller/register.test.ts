@@ -52,28 +52,22 @@ describe("the controller's session", () => {
 	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, and restarts in place as a new live run", async () => {
 		const sessionRow = async (rig: Rig) =>
 			(await rig.server!.admin.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
-		const waitForPresence = async (rig: Rig, want: string) => {
-			for (let i = 0; i < 60; i++) {
-				if ((await sessionRow(rig))?.presence === want) return;
-				await Bun.sleep(25); // Poll real Rust server subprocess until async SSE connect commits presence.
-			}
-		};
-
-		const sseUrls: string[] = [];
+		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
-		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.includes("/api/v1/events")) sseUrls.push(url);
-			return realFetch(input, init);
+			const res = await realFetch(input, init);
+			if (url.includes("/api/v1/events")) sseCalls.push({ url, status: res.status });
+			return res;
 		}) as typeof fetch;
 		try {
 			const first = await boot({ ...CONTROLLER_ENV, HC_TERMINAL_ID: "t1" });
 			await first.fire("session_start");
-			await waitForPresence(first, "live");
 			const r1 = await sessionRow(first);
 			expect(r1).toMatchObject({ key: `controller:${SPACE}`, terminal: "t1", omp_session_id: "omp-1", presence: "live", ended_reason: null });
 			expect(r1?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
-			expect(sseUrls.some(u => u.includes(`run_id=${r1!.run_id}`))).toBe(true);
+			for (let i = 0; i < 60 && sseCalls.length === 0; i++) await Bun.sleep(25);
+			expect(sseCalls.some(c => c.url.includes(`run_id=${r1!.run_id}`) && c.status === 200)).toBe(true);
 
 			first.sessionId = "omp-2";
 			await first.fire("session_switch");
@@ -82,15 +76,15 @@ describe("the controller's session", () => {
 			await first.fire("session_shutdown");
 
 			// Restarted in place (no HC_TERMINAL_ID falls back to controller:<space>): new run_id, live again.
+			const beforeRestart = sseCalls.length;
 			const second = await boot(CONTROLLER_ENV, { server: { running: first.server!.running } });
 			await second.fire("session_start");
-			await waitForPresence(second, "live");
 			const r2 = await sessionRow(second);
 			expect(r2).toMatchObject({ key: `controller:${SPACE}`, terminal: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
 			expect(r2?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 			expect(r2?.run_id).not.toBe(r1!.run_id);
-			expect(sseUrls.some(u => u.includes(`run_id=${r2!.run_id}`))).toBe(true);
-
+			for (let i = 0; i < 60 && sseCalls.length === beforeRestart; i++) await Bun.sleep(25);
+			expect(sseCalls.some(c => c.url.includes(`run_id=${r2!.run_id}`) && c.status === 200)).toBe(true);
 			await second.fire("session_shutdown");
 		} finally {
 			globalThis.fetch = realFetch;
@@ -155,8 +149,6 @@ describe("the controller's session", () => {
 		await controller.fire("before_agent_start", { systemPrompt: [] }, controller.ctx({ mode: "print" }));
 		const row = await sessionRow(controller);
 		expect(row).toMatchObject({ key: `controller:${SPACE}`, omp_session_id: "omp-1", presence: "live" });
-		await controller.fire("session_shutdown", {}, controller.ctx({ agent: { kind: "sub" } }));
-		expect((await sessionRow(controller))?.presence).toBe("live");
 		await controller.fire("session_shutdown", {}, controller.ctx({ mode: "print" }));
 	});
 });

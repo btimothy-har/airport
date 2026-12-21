@@ -197,22 +197,6 @@ async function waitFor<T>(fn: () => Promise<T | false | undefined>, timeoutMs = 
 	throw new Error("timed out waiting for condition");
 }
 
-async function waitForPresence(
-	baseUrl: string,
-	token: string,
-	towerId: string,
-	key: string,
-	expected: SessionView["presence"],
-) {
-	await waitFor(async () => {
-		const res = await req<{ sessions: SessionView[] }>(
-			`${baseUrl}/api/v1/towers/${encodeURIComponent(towerId)}/sessions`,
-			token,
-		);
-		return res.status === 200 && res.body.sessions.find((s) => s.key === key)?.presence === expected;
-	});
-}
-
 describe("Herdr activity and server clock", () => {
 	test("server clock fires idle once per spell for claimed/assigned tickets and never for ticketless flights", async () => {
 		const home = mkHome();
@@ -238,11 +222,7 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await connectSse(url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
 		const ctrlSse = await connectSse(url, ctrl, "?tower_id=t1&scope=inbox_unread_updated");
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "live");
 
 		// Create a ready ticket and assign it to f1 (unclaimed assignment qualifies for idle).
 		// Create a ticket, mark it ready, and assign it to f1 (unclaimed assignment qualifies for idle).
@@ -350,18 +330,6 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
 		});
-		const sse1 = await connectSse(
-			first.url,
-			pilot1,
-			`?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`,
-		);
-		const sse2 = await connectSse(
-			first.url,
-			pilot2,
-			`?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`,
-		);
-		await waitForPresence(first.url, first.humanToken, "t1", "t1/f1@p1", "live");
-		await waitForPresence(first.url, first.humanToken, "t1", "t1/f2@p2", "live");
 
 		for (const [title, term] of [
 			["hold-1", "p1"],
@@ -392,7 +360,7 @@ describe("Herdr activity and server clock", () => {
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "idle" }] }),
 		});
 
-		// f2 goes idle shortly before restart (below 300ms) and must cross 300ms after reconnect without resetting.
+		// f2 goes idle shortly before restart (below 300ms) and must cross 300ms after restart without resetting.
 		const tIdle2 = Date.now();
 		standIn.sendStatus("p2", { state: "idle" }, tIdle2);
 		standIn.setNextSnapshot([
@@ -400,16 +368,12 @@ describe("Herdr activity and server clock", () => {
 			{ address: "p2", state: "live", status: { state: "idle" }, status_ms: tIdle2 },
 		]);
 
-		sse1.close();
-		sse2.close();
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
 
-		// Restart the server and reconnect both pilots.
+		// Restart the server.
 		const second = await startServer(home, env);
 		await standIn.waitConnected(2);
-		await connectSse(second.url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await connectSse(second.url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
 		// f2 crosses the 300ms threshold using its preserved pre-restart timestamp, while f1 stays acknowledged.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
@@ -446,8 +410,6 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
 		await waitCond(url, ctrl, "f1@p1", "blocked");
@@ -464,6 +426,36 @@ describe("Herdr activity and server clock", () => {
 			flight_terminal: "f1@p1",
 			condition: "error",
 		});
+		// Marking unregistered read, registering the flight's session (clears the mark), and forgetting it re-surfaces unregistered.
+		expect(
+			(
+				await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+					method: "POST",
+					body: JSON.stringify({ conditions: [{ flight_terminal: "f-unreg@p9", condition: "unregistered" }] }),
+				})
+			).status,
+		).toBe(200);
+		expect(
+			(await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions,
+		).not.toContainEqual({ flight_terminal: "f-unreg@p9", condition: "unregistered" });
+		expect(
+			(
+				await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+					method: "POST",
+					body: JSON.stringify({ key: "t1/f-unreg@p9", terminal: "p9", run_id: "r9" }),
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await req(
+					`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f-unreg@")}`,
+					humanToken,
+					{ method: "DELETE" },
+				)
+			).status,
+		).toBe(204);
+		await waitCond(url, ctrl, "f-unreg@p9", "unregistered");
 	});
 
 	test("recovery clears marks on new run, plan resume, and delete_flight while preserving unplaced and shared marks", async () => {
@@ -502,8 +494,6 @@ describe("Herdr activity and server clock", () => {
 			method: "PATCH",
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		const planRes = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
 			method: "POST",
@@ -755,8 +745,6 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Flight goes idle with NO work and waits past idle_ms (320ms > 250ms).
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());

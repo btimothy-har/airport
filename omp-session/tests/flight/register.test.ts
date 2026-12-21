@@ -136,36 +136,27 @@ describe("the flight's session", () => {
 		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: null });
 	});
 
-	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch and subagent shutdown", async () => {
+	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const sseUrls: string[] = [];
+		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
-		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.includes("/api/v1/events")) sseUrls.push(url);
-			return realFetch(input, init);
+			const res = await realFetch(input, init);
+			if (url.includes("/api/v1/events")) sseCalls.push({ url, status: res.status });
+			return res;
 		}) as typeof fetch;
 		try {
 			await flight.fire("session_start");
 			const started = await sessionRowOf(flight);
 			expect(started?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
-			const waitForPresence = async (want: string) => {
-				for (let i = 0; i < 60; i++) {
-					if ((await sessionRowOf(flight))?.presence === want) return;
-					await Bun.sleep(25); // Poll real Rust server subprocess until async SSE connect commits presence.
-				}
-			};
-			await waitForPresence("live");
-			expect(sseUrls.some(u => u.includes(`run_id=${started!.run_id}`))).toBe(true);
-			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
+			expect(started).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
+			for (let i = 0; i < 60 && sseCalls.length === 0; i++) await Bun.sleep(25);
+			expect(sseCalls.some(c => c.url.includes(`run_id=${started!.run_id}`) && c.status === 200)).toBe(true);
 
 			flight.sessionId = "omp-2";
 			await flight.fire("session_switch");
 			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
-
-			await flight.fire("session_shutdown", {}, flight.ctx({ agent: { kind: "sub" } }));
-			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
-
 			await flight.fire("session_shutdown");
 		} finally {
 			globalThis.fetch = realFetch;

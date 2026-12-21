@@ -172,6 +172,26 @@ async function waitEof(res: Response, timeoutMs = 1500) {
 	}
 }
 
+async function readNextSseJson(res: Response, timeoutMs = 1500): Promise<Record<string, unknown>> {
+	const reader = res.body!.getReader();
+	const dec = new TextDecoder();
+	let buf = "";
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const next = await Promise.race([
+			reader.read(),
+			Bun.sleep(Math.max(10, deadline - Date.now())).then(() => ({ done: true, value: undefined })),
+		]);
+		if (next.done || !next.value) break;
+		buf += dec.decode(next.value, { stream: true });
+		for (const block of buf.split("\n\n")) {
+			const data = block.split("\n").find(l => l.startsWith("data:"))?.slice(5).trim();
+			if (data) return JSON.parse(data) as Record<string, unknown>;
+		}
+	}
+	throw new Error("timed out waiting for SSE JSON frame");
+}
+
 // Poll the server's disconnect signal so the state assertion runs after it handles the client abort.
 async function waitForSseClose(home: string) {
 	const deadline = Date.now() + 2000;
@@ -199,9 +219,17 @@ describe("server session presence", () => {
 		const register = (run_id?: string) => registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id });
 		const stream = (run: string) => openSse(url, pilot.raw, `${query}&run_id=${run}`);
 
+		const presenceSse = await openSse(url, ctrl.raw, "?tower_id=t1&scope=session_presence_updated");
+		expect(presenceSse.res.status).toBe(200);
 		const r1 = await register("r1");
 		expect(r1.status).toBe(201);
 		expect(r1.body).toMatchObject({ run_id: "r1", presence: "live" });
+		const liveEv = await readNextSseJson(presenceSse.res);
+		expect(liveEv).toMatchObject({
+			type: "session_presence_updated",
+			data: { session_key: key, run_id: "r1", presence: "live" },
+		});
+		presenceSse.close();
 		const before = await getSession(url, ctrl.raw, "t1", key);
 		expect(before).toMatchObject({ run_id: "r1", presence: "live" });
 		const dropped = await stream("r1");
@@ -247,6 +275,7 @@ describe("server session presence", () => {
 		const fresh = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
 		expect(fresh.status).toBe(201);
 		expect(fresh.body).toMatchObject({ presence: "live", ended_reason: null });
+		expect(fresh.body.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 		expect(fresh.body.run_id).not.toBe("r1");
 		const sse = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${fresh.body.run_id}`);
 		expect(sse.res.status).toBe(200);
