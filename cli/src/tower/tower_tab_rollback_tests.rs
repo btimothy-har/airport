@@ -5,6 +5,7 @@ use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
 use crate::test_support::FakeHttp;
 use airport_machine::Clock;
+use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, Tower};
 use std::collections::HashMap;

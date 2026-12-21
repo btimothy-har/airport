@@ -346,7 +346,9 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
 ) -> Result<(), FolderClaimError> {
     let workspace_id = crate::ops::workspace_of(base).expect("target workspace set");
     let label = tower_label(base).unwrap_or(&base.place_path);
-    if let Err(err) = write_role(ctx.install, p, label, base.repo.is_some()) {
+    if let Err(err) =
+        write_role(ctx.install, p, label, base.repo.is_some()).map_err(AirportError::new)
+    {
         rollback_claim(store, p, &base.id, claimed, true);
         return Err(err.into());
     }

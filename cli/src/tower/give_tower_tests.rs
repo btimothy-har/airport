@@ -8,6 +8,7 @@ use super::types::AppSpace;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
+use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, SystemClock};
 use airport_protocol::{ControllerRecord, Tower};

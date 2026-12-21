@@ -4,6 +4,7 @@ use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
 use crate::park::run_park;
 use crate::test_support::FakeHttp;
+use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::{

@@ -14,6 +14,7 @@ use crate::tower::tower_tab::{
     fresh_space, known_map, tower_tab,
 };
 use crate::tower::types::SpacesResponse;
+use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::copies::real;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};

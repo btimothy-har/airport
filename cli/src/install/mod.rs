@@ -27,6 +27,7 @@ use crate::launch::FLIGHT_TEMPLATE;
 use crate::server_agent::resolve_path;
 use crate::version::Build;
 use crate::{AirportError, auth, herdr};
+use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::copies::{mkdir_0700, real};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, Env};

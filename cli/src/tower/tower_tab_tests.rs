@@ -1,8 +1,8 @@
 use super::folder_claim::{FolderClaimErrorKind, folder_held_message};
 use super::tower_tab::{
-    CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
-    check_folder_available, claim_before_open, ensure_controller, find_controller_tab,
-    open_controller, rollback_claim, tower_tab,
+    ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext, check_folder_available,
+    claim_before_open, ensure_controller, find_controller_tab, open_controller, rollback_claim,
+    tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
