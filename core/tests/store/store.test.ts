@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { folderPlaceKey, real, repoPath, spawnRun, worktreeRoot } from "../../host/run.ts";
-import { FLIGHT_ID, folderKey, placeOf, reposOf, type Tower } from "../../store/store.ts";
+import { FLIGHT_ID } from "../../store/store.ts";
 
 const tempDirs: string[] = [];
 
@@ -16,8 +16,6 @@ const temp = (): string => {
 	tempDirs.push(dir);
 	return dir;
 };
-
-const tower = (space: string, label = "alpha"): Tower => ({ version: 2, space, label, folder: `/work/${label}`, spaceFolder: `/work/${label}`, flights: [] });
 
 describe("store", () => {
 	test("a flight id is a lowercase letter then up to 23 lowercase letters, digits or hyphens", () => {
@@ -125,35 +123,5 @@ describe("helpers", () => {
 		expect(repoPath("~/source", "/work/docs", "/work/home")).toBe("/work/home/source");
 		expect(repoPath("../source", "/work/docs", "/work/home")).toBe("/work/source");
 		expect(repoPath("/source", "/work/docs", "/work/home")).toBe("/source");
-	});
-
-	test("a folder key prefixes the folder's real path", () => {
-		expect(folderKey("/a/b")).toBe("folder:/a/b");
-	});
-
-	test("placeOf is the tower's repository, or else a folder place of its folder labelled as the tower", () => {
-		const repo = { key: "/work/alpha/.git", label: "alpha", main: "/work/alpha" };
-		expect(placeOf({ ...tower("sp1"), repo })).toBe(repo);
-		expect(placeOf(tower("sp1", "docs"))).toEqual({ key: "folder:/work/docs", label: "docs", main: "/work/docs", folder: true });
-	});
-
-	test("reposOf lists the tower's place, each flight's repository, then the filed places, once each by key and as key and label only", () => {
-		const alpha = { key: "/work/alpha/.git", label: "alpha", main: "/work/alpha" };
-		const beta = { key: "/work/beta/.git", label: "beta", main: "/work/beta" };
-		const flight = (id: string, repo: typeof alpha) => ({ id, title: id, charter: id, repo, terminal: "t1", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } });
-		const base: Tower = { ...tower("sp1"), repo: alpha, flights: [flight("a", beta), flight("b", alpha), flight("c", beta)] };
-		expect(reposOf(base)).toEqual([
-			{ key: alpha.key, label: "alpha" },
-			{ key: beta.key, label: "beta" },
-		]);
-		expect(reposOf(base, [{ key: "folder:/home", label: "~" }, { key: beta.key, label: "other" }, { key: "folder:/home", label: "again" }])).toEqual([
-			{ key: alpha.key, label: "alpha" },
-			{ key: beta.key, label: "beta" },
-			{ key: "folder:/home", label: "~" },
-		]);
-		expect(reposOf(tower("sp1", "docs"), [{ key: "folder:/work/docs", label: "docs" }, { key: "folder:/x", label: "x" }])).toEqual([
-			{ key: "folder:/work/docs", label: "docs" },
-			{ key: "folder:/x", label: "x" },
-		]);
 	});
 });

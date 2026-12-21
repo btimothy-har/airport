@@ -1,9 +1,9 @@
-import type { LogEntry, LogKind, Note } from "./types.ts";
+import type { HistoryLogKind, LogEntry, Note } from "./types.ts";
 
 /** An agent's text split into lines at every line break a reader may draw: `\r\n`, `\n`, `\r`, `\v`, `\f`, U+0085, U+2028 and U+2029. Whatever quotes such text for a model, or shows its first line, splits it here. */
 export const linesOf = (text: string): string[] => text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/);
 
-const LOG_LINES: Record<LogKind, (who: string, text: string) => string> = {
+const LOG_LINES: Record<HistoryLogKind, (who: string, text: string) => string> = {
 	filed: who => `filed by ${who}`,
 	promoted: who => `promoted into the queue by ${who}`,
 	given: (who, text) => `given to ${who}${text === "" ? "" : `: ${text}`}`,
@@ -11,12 +11,11 @@ const LOG_LINES: Record<LogKind, (who: string, text: string) => string> = {
 	blocked: (who, text) => `blocked by ${who}${text === "" ? "" : `: ${text}`}`,
 	"sent back": (who, text) => `sent back to ${who}${text === "" ? "" : `: ${text}`}`,
 	released: (who, text) => `released by ${who}${text === "" ? "" : `: ${text}`}`,
-	"let go": (who, text) => `let go by ${who}: ${text}`,
 	done: who => `reported done by ${who}`,
 	closed: (who, text) => `closed as ${text} by ${who}`,
 };
-/** Every kind of log entry, for what has to name them all. */
-export const LOG_KINDS = Object.keys(LOG_LINES) as LogKind[];
+/** Every kind of ticket-history log entry, for what has to name them all. */
+export const LOG_KINDS = Object.keys(LOG_LINES) as HistoryLogKind[];
 /** How a log entry reads, the one wording of each kind, its author shown by `name`. Only the first line of its text is in it: `ticket read` shows any further line below it. */
 export function logLine({ kind, author, text }: Pick<LogEntry, "kind" | "author" | "text">, name: (author: string) => string): string {
 	return LOG_LINES[kind](name(author), linesOf(text)[0]);

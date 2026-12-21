@@ -10,7 +10,7 @@ import type { Act, FileInput, NewStep, Plan, Who } from "../../../core/store/pla
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { CHECKER, type CheckerDeps, checkerHooks } from "../../flight/checker.ts";
 import { openSessionStore } from "../../shared/store.ts";
-import { KINDS_DIR, type KindDef, type KindName, loadKinds } from "../../flight/kinds.ts";
+import { KINDS_DIR, loadKinds } from "../../flight/kinds.ts";
 
 mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
 	KeybindingsManager: { inMemory: () => ({ matches: () => false }) },
@@ -62,7 +62,7 @@ afterEach(async () => {
  * A flight's main session on a repository whose branch `work` has one commit beyond `main`, with `file` filed as the
  * session's plan; `checker` is a second closure of the hooks, the way omp loads one for a subagent session.
  */
-async function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
+async function world(file: FileInput = FILE) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fp-checker-"));
 	dirs.push(dir);
 	const repo = path.join(dir, "repo");
@@ -106,7 +106,7 @@ async function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 
 	const notices: string[] = [];
 	const prompts: string[] = [];
-	const deps: CheckerDeps = { plans: () => plans, kinds, prompt: text => prompts.push(text) };
+	const deps: CheckerDeps = { plans: () => plans, kinds: loadKinds(KINDS_DIR), prompt: text => prompts.push(text) };
 	const load = (): Map<string, Hook> => {
 		const hooks = new Map<string, Hook>();
 		checkerHooks({ on: (name: string, hook: Hook) => hooks.set(name, hook) } as unknown as ExtensionAPI, deps);
@@ -142,8 +142,8 @@ async function world(file: FileInput = FILE, kinds = loadKinds(KINDS_DIR)) {
 type World = Awaited<ReturnType<typeof world>>;
 
 /** The first step started and ended: its first check waits for a checker. */
-async function checking(file?: FileInput, kinds?: Map<KindName, KindDef>): Promise<World> {
-	const w = await world(file, kinds);
+async function checking(file?: FileInput): Promise<World> {
+	const w = await world(file);
 	await w.act({ do: "start", id: "build" });
 	await w.end();
 	return w;
@@ -392,13 +392,6 @@ describe("the brief", () => {
 		await w.end("more", [w.built]);
 		const brief = await w.briefOf("Check more#1");
 		expect(brief).toContain("Earlier checks (what each established is not this check's to check again):\n- build#1 passed: the parser holds");
-	});
-
-	test("of a check opened before its kind stopped being checked says so in place of the kind's check text", async () => {
-		const kinds = loadKinds(KINDS_DIR);
-		kinds.set("build", { ...kinds.get("build")!, check: undefined });
-		const w = await checking(undefined, kinds);
-		expect(await w.briefOf("Check build#1")).toContain("This check was opened before this kind of step stopped being checked.");
 	});
 });
 

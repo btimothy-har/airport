@@ -23,14 +23,14 @@ import { serverConfigOf } from "../../core/host/server-env.ts";
 import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
 import type { Entry as PadEntry, Found } from "../../core/store/scratchpad.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
-import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, Message, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
+import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, LogKind, Message, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
 import { serverSessionStore } from "./server/index.ts";
 
 export const NO_TOWER = "this workspace has no tower yet";
 
 export interface SessionInbox {
 	counts: InboxUnreadCounts;
-	entries: (LogEntry & { id: number })[];
+	entries: (LogEntry<LogKind> & { id: number })[];
 	/** Unread pilot messages from the board. */
 	posts: (Message & { id: number })[];
 	conditions: InboxConditionEntry[];

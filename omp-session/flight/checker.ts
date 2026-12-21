@@ -32,8 +32,6 @@ const LABEL = /([a-z0-9][a-z0-9-]*)#(\d+)/;
 /** The shared context of a batch `task` call that dispatches checkers: the program's, so nothing of the pilot's reaches a checker but through the brief. */
 const CHECK_CONTEXT = "One check of one step of a flight plan. Each task is the brief the program wrote: judge on it alone.";
 const CHECK_SOLUTION_SPACE = "one check of one step, judged on this brief alone";
-/** The check text of a check whose kind file has none: a review left checking by an airport that still checked reviews. */
-const OPENED_BEFORE = "This check was opened before this kind of step stopped being checked. Judge the step against its criteria and the files its result names. Run no full suite: a criterion that names it is not this check's.";
 
 /** Whether omp's `task` description lists the agent `name`: it lists each as "- `<name>` …: <description>". */
 export const listsAgent = (taskDescription: string, name: string): boolean => taskDescription.split("\n").some(line => line.startsWith(`- \`${name}\``));
@@ -101,11 +99,12 @@ export function checkerHooks(pi: ExtensionAPI, deps: CheckerDeps): void {
 
 	/** The check's brief, written whole by the program. Only the pilot's result comes from the pilot, marked as its claim. */
 	const brief = ({ plan, step, check, label }: OpenCheck, cwd: string): string => {
-		const def = kindDef(deps.kinds, step.kind, step.spec)!;
+		const def = kindDef(deps.kinds, step.kind, step.spec);
+		if (def?.check === undefined) throw new Error(`step kind "${step.kind}" has no check instructions`);
 		return renderBrief({
 			label,
 			plan: plan.id,
-			check: def.check === undefined ? OPENED_BEFORE : renderPrompt(def.check, { id: step.id }),
+			check: renderPrompt(def.check, { id: step.id }),
 			objectives: plan.objectives,
 			goal: step.goal,
 			criteria: step.criteria,

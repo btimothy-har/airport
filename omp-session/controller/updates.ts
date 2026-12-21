@@ -12,7 +12,7 @@ import type { AirportSession } from "../shared/session.ts";
 
 // A line names a flight by its id, and by `<id> · <title>` when the status lists it: the title is the controller's own text going back to the same controller.
 // What a line asks of the controller cites no number of its role: `done` ranks by what is the user's decision, `filed` keeps one topic at a time.
-const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry, label: (author: string) => string, space: string) => string>> = {
+const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry<LogKind>, label: (author: string) => string, space: string) => string>> = {
 	done: (entry, label) =>
 		`Flight ${label(entry.author)} reports done on #${entry.ticket}: judge its done note against the ticket and the change (checks green on its head, the diff does what the ticket asks within its size, lean and proven, each review finding fixed, declined for a reason that holds, or filed); a missing or thin review, or an airport ticket number in the pull request, sends the ticket back; then rank what of it is the user's decision, and bring it with your judgement.`,
 	blocked: (entry, label) =>
