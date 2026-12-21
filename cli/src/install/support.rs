@@ -11,7 +11,8 @@ use crate::http::SERVER_URL_FILE_ENV;
 use crate::server_agent::{
     default_server_home as agent_default_server_home, resolve_path, server_home_from_env,
 };
-use crate::{AirportError, Env, auth};
+use crate::{AirportError, auth};
+use airport_machine::Env;
 
 pub fn io_err_at(op: &str, path: &Path, err: io::Error) -> AirportError {
     AirportError::new(format!(

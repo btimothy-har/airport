@@ -6,9 +6,10 @@ use crate::copies::real;
 use crate::flight_state::{flight_session_key, tower_label, tower_session_prefix};
 use crate::http::{ServerConfig, encode_segment, get_json};
 use crate::ops::TowerContext;
-use crate::text::{fit, scrub, trim_js};
+use crate::text::{fit, trim_js};
 use crate::ticket_format::{flight_of_session, stamp};
 use airport_machine::Env;
+use airport_machine::text::scrub;
 use airport_protocol::{
     FlightListResponse, SessionListResponse, TicketListResponse, Tower, TowerListResponse,
 };

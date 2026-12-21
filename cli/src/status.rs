@@ -6,10 +6,10 @@ use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::plan_format::plan_line;
 use crate::sessions::{omp_sessions_folder, session_files};
-use crate::text::scrub;
 use crate::ticket_format::flight_of_session;
 use crate::version::{build_text, read_build, short_commit};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::scrub;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightEffort, InboxCondition, PlaceRef, PlaceSettings, Plan, PlanState, SessionActivity,

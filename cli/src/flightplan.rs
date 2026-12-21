@@ -12,8 +12,9 @@ use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::messages::finish_wait;
 use crate::ops::{TowerContext, flight_of};
 use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
-use crate::text::{CONTROLLER_SENDER, check_text, scrub, trim_js};
+use crate::text::{CONTROLLER_SENDER, check_text, trim_js};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::scrub;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, DeliveryKind, Plan, PlanAct, PlanActRequest,
