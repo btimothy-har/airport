@@ -32,10 +32,7 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
         .await
         .unwrap_err();
     assert!(!err.still_running);
-    assert_eq!(
-        err.message,
-        "flight falcon-10 did not start (exit 1): line1\nboom"
-    );
+    assert_eq!(err.message, "flight falcon-10 did not start (exit 1)");
 
     let methods: Vec<String> = log.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
     assert_eq!(
@@ -43,12 +40,11 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
         vec![
             "terminal.run",
             "terminal.wait",
-            "terminal.read",
             "terminal.kill",
             "terminal.wait",
             "terminal.rm",
         ],
-        "early-exit rollback must still call end_terminal (kill, wait, rm)"
+        "early-exit rollback must not read terminal output and must still call end_terminal (kill, wait, rm)"
     );
     assert!(
         fs::symlink_metadata(flight_token_path(
@@ -80,7 +76,8 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
             "terminal.run" => json!({ "result": wire_terminal("t_dead") }),
             "terminal.wait" => {
-                json!({ "result": { "terminal": "t_dead", "ended": false, "reason": reason_s, "exit_code": 1, "turn": 1 } })
+                let exit_code = if reason_s == "not_started" { json!(null) } else { json!(1) };
+                json!({ "result": { "terminal": "t_dead", "ended": false, "reason": reason_s, "exit_code": exit_code, "turn": 1 } })
             }
             "terminal.read" => json!({ "result": { "text": "dead", "complete": true, "how": "tail" } }),
             "terminal.kill" => json!({ "error": { "code": -32000, "message": "already gone" } }),
@@ -94,6 +91,11 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         assert!(
             !err.still_running,
             "reason={reason} with failing kill must not set still_running"
+        );
+        let expected_code = if reason == "not_started" { "null" } else { "1" };
+        assert_eq!(
+            err.message,
+            format!("flight falcon-10 did not start (exit {expected_code})")
         );
         assert_eq!(h.ticket_state_and_holder(10), ("ready".into(), None));
         assert_eq!(

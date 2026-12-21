@@ -11,6 +11,7 @@ use airport_machine::launch::{
     acquire_launch_lock, flight_shell_argv, flight_shell_line, launch_cwd, new_run_id,
     terminal_name,
 };
+use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
 use airport_protocol::{FlightRecord, Tower};
 use rusqlite::TransactionBehavior;
@@ -259,24 +260,13 @@ where
             exited =
                 waited.ended || matches!(waited.reason, WaitReason::Exit | WaitReason::NotStarted);
             if exited {
-                let tail = client_owned
-                    .read_terminal(&address, 20)
-                    .await
-                    .ok()
-                    .map(|r| {
-                        let lines: Vec<&str> = r.text.trim().split('\n').collect();
-                        lines[lines.len().saturating_sub(20)..].join("\n")
-                    })
-                    .filter(|s| !s.is_empty())
-                    .map(|p| format!(": {p}"))
-                    .unwrap_or_default();
                 let code = waited
                     .exit_code
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "null".into());
                 return Err((
                     LaunchErrorKind::Launch,
-                    format!("flight {} did not start (exit {code}){tail}", flight_owned.id),
+                    format!("flight {} did not start (exit {code})", flight_owned.id),
                 ));
             }
             if is_continued {
@@ -318,8 +308,9 @@ where
                         return Err((
                             LaunchErrorKind::SharedWorktree,
                             format!(
-                                "flight {} did not start: it went back into {wt}, the worktree of {}; bring it to the user",
+                                "flight {} did not start: it went back into {}, the worktree of {}; bring it to the user",
                                 flight_owned.id,
+                                prompt_line(&wt),
                                 others.join(", ")
                             ),
                         ));
