@@ -87,7 +87,7 @@ describe("flight", () => {
 		});
 	});
 
-	test("start posts to the machine start route without spawning the CLI, ignores caller abort, preserves scrubbed refusals and herdr_error, and hides 500 details", async () => {
+	test("start posts to the machine start route without spawning the CLI, ignores caller abort, preserves scrubbed refusals and launch_failed, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
 		const suffix = `/api/v1/machine/towers/${SPACE}/flights/a/start`;

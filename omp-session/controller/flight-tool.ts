@@ -1,5 +1,5 @@
 /**
- * The controller's `flight` tool: starts and steers flights through the airport program, and the answer to `updates`.
+ * The controller's `flight` tool: starts and steers flights through the airport server, and the answer to `updates`.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
