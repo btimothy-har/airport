@@ -82,6 +82,7 @@ impl HerdrFeed {
         socket: Option<PathBuf>,
         mut shutdown_rx: watch::Receiver<bool>,
         log: RequestLog,
+        reconcile: Option<ReconcileDeps>,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let Some(path) = socket else {
             log.log_lifecycle(
@@ -118,6 +119,16 @@ impl HerdrFeed {
                     StreamEvent::Disconnected => Some("disconnected".to_string()),
                     _ => None,
                 };
+                let action = match &ev {
+                    StreamEvent::Connected(_)
+                    | StreamEvent::Reconnected(_)
+                    | StreamEvent::Missed(_) => Some(ReconcileAction::Snapshot),
+                    StreamEvent::TerminalEnded { terminal, .. }
+                    | StreamEvent::TerminalLost { terminal, .. } => {
+                        Some(ReconcileAction::TerminalEnded(terminal.clone()))
+                    }
+                    _ => None,
+                };
                 feed.table
                     .write()
                     .unwrap_or_else(|e| e.into_inner())
@@ -125,9 +136,32 @@ impl HerdrFeed {
                 if let Some(detail) = note {
                     log.log_lifecycle("herdr_feed", Some(&detail));
                 }
+                if let (Some(deps), Some(action)) = (&reconcile, action) {
+                    let deps = deps.clone();
+                    let res = tokio::task::spawn_blocking(move || match action {
+                        ReconcileAction::Snapshot => reconcile_snapshot(&deps),
+                        ReconcileAction::TerminalEnded(terminal) => {
+                            reconcile_terminal_ended(&deps, &terminal)
+                        }
+                    })
+                    .await;
+                    match res {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => log.log_job_error(
+                            "herdr_reconcile",
+                            crate::log::classify_store_error(&err),
+                        ),
+                        Err(_) => log.log_job_error("herdr_reconcile", "task_failed"),
+                    }
+                }
             }
         }))
     }
+}
+
+enum ReconcileAction {
+    Snapshot,
+    TerminalEnded(String),
 }
 
 fn socket_from_value(raw: Option<&str>) -> Option<PathBuf> {
@@ -203,7 +237,7 @@ mod tests {
     async fn spawn_without_socket_runs_no_task() {
         let feed = HerdrFeed::new();
         let (_tx, rx) = watch::channel(false);
-        assert!(feed.spawn(None, rx, RequestLog::noop()).is_none());
+        assert!(feed.spawn(None, rx, RequestLog::noop(), None).is_none());
     }
 
     #[tokio::test]
@@ -230,7 +264,7 @@ mod tests {
         let feed = HerdrFeed::new();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let handle = feed
-            .spawn(Some(sock), shutdown_rx, RequestLog::noop())
+            .spawn(Some(sock), shutdown_rx, RequestLog::noop(), None)
             .expect("feed task spawned");
 
         wait_until("initial connect", || {

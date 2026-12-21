@@ -1,4 +1,4 @@
-//! Atomic Herdr-driven session-end and orphan ticket-release settle primitives.
+//! Atomic Herdr-driven session-end and orphan ticket-release reconciliation.
 
 use std::sync::Arc;
 
@@ -56,10 +56,16 @@ fn release_tx(
     )?;
     Ok((released.into_iter().map(|t| t.id).collect(), evs))
 }
+struct SessionCandidate {
+    tower_id: String,
+    key: String,
+    terminal: String,
+    run_id: String,
+    presence_changed_at: Option<i64>,
+}
 
 /// Atomically ends `(tower_id, key, terminal, run_id)` and releases exact-holder tickets when
 /// `session_owns_holder` holds, re-checking active tower and `is_terminal_gone` inside the tx.
-#[allow(dead_code)]
 pub(crate) fn end_session_and_release(
     deps: &ReconcileDeps,
     tower_id: &str,
@@ -120,7 +126,6 @@ pub(crate) fn end_session_and_release(
 
 /// Releases `claimed`/`blocked` tickets for an own-tower holder (`{tower_id}/...@{terminal}`) whose
 /// terminal is gone and which has no live or newer-than-snapshot non-ended session in `tower_id`.
-#[allow(dead_code)]
 pub(crate) fn release_orphan_holder(
     deps: &ReconcileDeps,
     tower_id: &str,
