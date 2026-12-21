@@ -7,7 +7,6 @@ pub mod open;
 pub mod tower_lock;
 pub mod tower_store;
 pub mod tower_tab;
-pub mod types;
 
 #[cfg(test)]
 mod controller_command_tests;
@@ -21,6 +20,8 @@ mod old_files_tests;
 mod open_tests;
 #[cfg(test)]
 mod tower_misc_tests;
+#[cfg(test)]
+mod tower_reattach_tests;
 #[cfg(test)]
 mod tower_tab_rollback_tests;
 #[cfg(test)]

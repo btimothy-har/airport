@@ -60,6 +60,9 @@ pub(crate) fn classify_server_error(status: axum::http::StatusCode, msg: &str) -
     if status == axum::http::StatusCode::SERVICE_UNAVAILABLE {
         return "herdr_unavailable";
     }
+    if status == axum::http::StatusCode::BAD_GATEWAY {
+        return "herdr_app_error";
+    }
     let lower = msg.to_ascii_lowercase();
     const RULES: &[(&str, &[&str])] = &[
         ("lock_poisoned", &["poison"]),

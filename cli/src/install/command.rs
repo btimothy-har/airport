@@ -464,14 +464,14 @@ mod tests {
     fn refresh_and_list_old_sessions_handles_none_and_wires_herdr_home_url_file_and_role_refresh() {
         let sb = Sandbox::new("old-sessions");
         let install_dir = sb.home.join("airport");
-        let tpl = install_dir.join(crate::tower::controller_command::CONTROLLER_TEMPLATE);
+        let tpl = install_dir.join(airport_machine::controller::CONTROLLER_TEMPLATE);
         std::fs::create_dir_all(tpl.parent().unwrap()).unwrap();
         std::fs::write(&tpl, "controller of {{label}}\n{{scope}}\n").unwrap();
         let state = sb.root.join("state");
         let tok = sb.root.join("human-token");
         std::fs::write(&tok, "secret").unwrap();
         let url_file = sb.root.join("server-url");
-        let role = crate::tower::controller_command::SpacePaths::new(&state, "sp1")
+        let role = airport_machine::controller::SpacePaths::new(&state, "sp1")
             .unwrap()
             .role;
 

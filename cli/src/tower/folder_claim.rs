@@ -1,7 +1,7 @@
 //! Folder claims, stale-claim release, and `airport tower release|end [<folder>]`.
 
 use crate::AirportError;
-use crate::auth::{airport_home, is_local_space_id};
+use crate::auth::airport_home;
 use crate::guards;
 use crate::herdr::{self, TerminalInfo};
 use crate::http::{
@@ -9,7 +9,8 @@ use crate::http::{
 };
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
-use crate::tower::types::AppSpace;
+use airport_machine::controller::is_local_space_id;
+use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
@@ -89,10 +90,24 @@ pub struct KnownTowerEntry {
 }
 
 /// Refusal text when a folder's tower claim is held by another workspace.
-pub fn folder_held_message(tower_id: &str, place_key: &str) -> String {
+pub fn folder_held_message(workspace_id: &str, place_key: &str) -> String {
     format!(
-        "this folder's tower is already open in workspace {tower_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
+        "this folder's tower is already open in workspace {workspace_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
     )
+}
+
+/// Refusal text when a folder's tower claim is held by a tower without a known workspace id.
+pub fn folder_held_by_tower_message(tower_id: &str, place_key: &str) -> String {
+    format!(
+        "this folder's tower is already held by tower {tower_id} (if its session ended, close its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
+    )
+}
+
+fn folder_held_message_for(workspace_id: Option<&str>, tower_id: &str, place_key: &str) -> String {
+    match workspace_id {
+        Some(ws) => folder_held_message(ws, place_key),
+        None => folder_held_by_tower_message(tower_id, place_key),
+    }
 }
 
 /// Reads `hc ls --all --json` for stale-claim checks; returns `None` on any error so cleanup fails closed.
@@ -102,8 +117,8 @@ pub fn read_live_terminals(runner: &dyn CommandRunner) -> Option<HashMap<String,
 
 /// Whether `claim` is demonstrably stale: fails closed (`false`) when `hc ls --all` is unavailable or
 /// reports the holder's controller terminal `live`, when that terminal still sits in a tab of the
-/// holder's listed workspace, or when the holder has no recorded controller yet and its claim is
-/// younger than `CLAIM_IN_FLIGHT_MS`.
+/// holder's listed workspace, or when the holder has no recorded controller yet (or no attached
+/// workspace for a claim newer than its last launch) and the claim is younger than `CLAIM_IN_FLIGHT_MS`.
 pub fn is_claim_stale(
     claim: &FolderClaim,
     known: &HashMap<String, KnownTowerEntry>,
@@ -130,14 +145,22 @@ pub fn is_claim_stale(
     {
         return false;
     }
-    let ws_id = entry
+    let Some(ws_id) = entry
         .and_then(|e| e.tower.as_ref())
-        .and_then(crate::ops::workspace_of);
+        .and_then(crate::ops::workspace_of)
+    else {
+        return if claim.claimed_at > controller.launched {
+            now_ms - claim.claimed_at >= CLAIM_IN_FLIGHT_MS
+        } else {
+            true
+        };
+    };
     // Fail closed: treat any workspace not explicitly on another machine as the holder's listing,
     // so a listing that omits `machine` still keeps the claim while its tab holds the terminal.
-    let Some(space) = spaces.iter().find(|candidate| {
-        !matches!(candidate.machine, Some(Some(_))) && Some(candidate.id.as_str()) == ws_id
-    }) else {
+    let Some(space) = spaces
+        .iter()
+        .find(|candidate| !matches!(candidate.machine, Some(Some(_))) && candidate.id == ws_id)
+    else {
         return true;
     };
     !space.tabs.iter().any(|tab| {
@@ -179,7 +202,8 @@ pub fn claim_folder<T: Transport, C: Clock>(
         && let Ok(conflict) = serde_json::from_str::<FolderClaimConflictResponse>(&resp.body)
         && conflict.error == "folder_claimed"
     {
-        return Err(FolderClaimError::folder_claimed(folder_held_message(
+        return Err(FolderClaimError::folder_claimed(folder_held_message_for(
+            conflict.claim.workspace_id.as_deref(),
             &conflict.claim.tower_id,
             &conflict.claim.place_key,
         )));
@@ -255,15 +279,16 @@ where
         .get(&claim.tower_id)
         .and_then(|e| e.tower.as_ref())
         .and_then(crate::ops::workspace_of);
-    if space_id.is_some() && (space_id == Some(claim.tower_id.as_str()) || space_id == holder_ws) {
+    if space_id.is_some() && space_id == holder_ws {
         return Ok(Some(claim.token_id.clone()));
     }
     if is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms) {
         release_folder_claim(admin, &claim.tower_id, Some(&claim.token_id))?;
         return Ok(None);
     }
-    Err(FolderClaimError::folder_claimed(folder_held_message(
-        holder_ws.unwrap_or(&claim.tower_id),
+    Err(FolderClaimError::folder_claimed(folder_held_message_for(
+        holder_ws,
+        &claim.tower_id,
         &claim.place_key,
     )))
 }
@@ -312,7 +337,7 @@ pub fn release_folder_by_hand(
         }
         let held = all
             .iter()
-            .map(|e| format!("- {} (workspace {})", e.place_key, e.tower_id))
+            .map(|e| format!("- {} (tower {})", e.place_key, e.tower_id))
             .collect::<Vec<_>>()
             .join("\n");
         return Ok(format!("no tower holds {place_key}\nHeld folders:\n{held}"));

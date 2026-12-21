@@ -1,6 +1,8 @@
+pub mod controller;
 pub mod copies;
 pub mod flight_state;
 pub mod herdr;
+pub mod herdr_app;
 pub mod host;
 pub mod launch;
 pub mod plan_format;

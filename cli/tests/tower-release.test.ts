@@ -71,6 +71,7 @@ describeCli("airport tower release CLI specs", target => {
 		const unclaimed = await f.run(target, ["tower", "release", other]);
 		expect(unclaimed.code).toBe(0);
 		expect(unclaimed.stdout).toContain(`no tower holds ${otherKey}`);
+		expect(unclaimed.stdout).toContain(`- ${f.placeKey} (tower sp1)`);
 		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
 		expect(fs.readlinkSync(tokenLink)).toBe(tok.token_file);
 

@@ -1,11 +1,11 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::tower_tab::{
     ClaimTicket, FolderClaimContext, TowerTabContext, ensure_controller, open_controller,
 };
-use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::http::RawResponse;
 use crate::test_support::FakeHttp;
 use airport_machine::Clock;
+use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
+use airport_machine::herdr_app::{AppSpace, AppTab, AppTerminal};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, Tower};
 use std::collections::HashMap;
