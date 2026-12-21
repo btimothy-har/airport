@@ -19,14 +19,14 @@ mod tests {
         let store =
             Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
         let (tx, _) = broadcast::channel(16);
-        store
+        let tower = store
             .create_tower(
                 CreateTowerRequest {
-                    id: Some("t1".into()),
+                    id: None,
                     place_key: "/tmp/repo".into(),
                     place_path: "/tmp/repo".into(),
                     repo_label: None,
-                    controller_terminal_key: Some("controller:t1".into()),
+                    controller_terminal_key: None,
                     workspace_id: None,
                 },
                 &tx,
@@ -34,7 +34,7 @@ mod tests {
             .unwrap();
         let m1 = store
             .workspace_write_at(
-                "t1",
+                &tower.id,
                 None,
                 Some("Clock".into()),
                 None,
@@ -46,7 +46,7 @@ mod tests {
             .unwrap();
         let m2 = store
             .workspace_write_at(
-                "t1",
+                &tower.id,
                 Some(m1.channel_id),
                 None,
                 None,

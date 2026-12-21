@@ -80,15 +80,15 @@ async function mintRole(url: string, human: string, body: Record<string, unknown
 	return fs.readFileSync(data.token_file, "utf8").trim();
 }
 
-async function registerPilotSession(url: string, pilot: string, ompSessionId: string) {
-	const key = "t1/f1@term-f1";
-	const reg = await fetch(`${url}/api/v1/towers/t1/sessions`, {
+async function registerPilotSession(url: string, towerId: string, pilot: string, ompSessionId: string) {
+	const key = `${towerId}/f1@term-f1`;
+	const reg = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 		method: "POST",
 		headers: { ...bearer(pilot), "content-type": "application/json" },
 		body: JSON.stringify({ key, terminal: "term-f1" }),
 	});
 	expect(reg.status).toBe(201);
-	const upd = await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent(key)}`, {
+	const upd = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(key)}`, {
 		method: "PATCH",
 		headers: { ...bearer(pilot), "content-type": "application/json" },
 		body: JSON.stringify({ terminal: "term-f1", omp_session_id: ompSessionId }),
@@ -101,12 +101,13 @@ async function setupWorld() {
 	const towerRes = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(human), "content-type": "application/json" },
-		body: JSON.stringify({ id: "t1", place_key: "/work/r-t1", place_path: "/work/r-t1" }),
+		body: JSON.stringify({ place_key: "/work/r-t1", place_path: "/work/r-t1" }),
 	});
 	expect(towerRes.status).toBe(201);
-	const pilot1 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term-f1" });
-	const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: "t1", terminal_key: "term-c1" });
-	await registerPilotSession(url, pilot1, "sess-1");
+	const { id: t1 } = (await towerRes.json()) as { id: string };
+	const pilot1 = await mintRole(url, human, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1" });
+	const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, terminal_key: "term-c1" });
+	await registerPilotSession(url, t1, pilot1, "sess-1");
 	return { url, human, pilot1, ctrl1 };
 }
 
