@@ -291,4 +291,47 @@ mod tests {
         assert_eq!(escape_braces("a{{b}}{%c}{#d}{e}"), "a{ {b}}{ %c}{ #d}{e}");
         assert_eq!(escape_braces("plain"), "plain");
     }
+
+    #[test]
+    fn check_text_validates_blank_controls_tags_length_and_multiline() {
+        assert!(check_text("send", &"a".repeat(2001), false, false).is_ok());
+        assert_eq!(
+            check_text("send", "   ", true, true).unwrap_err(),
+            "send needs a text of 1 to 2000 characters, not all blank, with no control character or line separator but newline and tab"
+        );
+        assert_eq!(
+            check_text("send", "a\x1bb", false, false).unwrap_err(),
+            "send needs a text with no control character or line separator but newline and tab"
+        );
+        assert_eq!(
+            check_text("send", "a\u{2028}b", false, false).unwrap_err(),
+            "send needs a text with no control character or line separator but newline and tab"
+        );
+        for tagged in [
+            "<hc>",
+            "</SYSTEM-reminder>",
+            "<\u{200B}hc>",
+            "\u{FF1C}system-note>",
+        ] {
+            assert_eq!(
+                check_text("send", tagged, false, false).unwrap_err(),
+                "send needs a text with no <hc> or <system-…> tag"
+            );
+        }
+        assert!(check_text("assign", &"a".repeat(2000), false, true).is_ok());
+        assert_eq!(
+            check_text("assign", &"a".repeat(2001), false, true).unwrap_err(),
+            "assign needs a text of at most 2000 characters, with no control character or line separator but newline and tab"
+        );
+        assert!(check_text("assign", &"😀".repeat(2000), false, true).is_ok());
+        assert_eq!(
+            check_text("assign", &"😀".repeat(2001), false, true).unwrap_err(),
+            "assign needs a text of at most 2000 characters, with no control character or line separator but newline and tab"
+        );
+        let sixty_lines = (0..60)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(check_text("send", &sixty_lines, true, true).is_ok());
+    }
 }

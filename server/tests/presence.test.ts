@@ -92,18 +92,14 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 const bearer = (tok: string) => ({ authorization: `Bearer ${tok}` });
 const jsonBearer = (tok: string) => ({ "content-type": "application/json", authorization: `Bearer ${tok}` });
 
-async function mkTower(url: string, tok: string, id: string, controllerTerminalKey?: string) {
+async function mkTower(url: string, tok: string, place = "t1") {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: jsonBearer(tok),
-		body: JSON.stringify({
-			id,
-			place_key: `/work/r-${id}`,
-			place_path: `/work/p-${id}`,
-			controller_terminal_key: controllerTerminalKey ?? `controller:${id}`,
-		}),
+		body: JSON.stringify({ place_key: `/work/r-${place}`, place_path: `/work/p-${place}` }),
 	});
 	expect(res.status).toBe(201);
+	return (await res.json()) as { id: string };
 }
 
 async function mint(url: string, tok: string, body: Record<string, unknown>) {
@@ -211,15 +207,15 @@ describe("server session presence", () => {
 		const standIn = await attachHerdr(home, "p1");
 		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected();
-		await mkTower(url, humanToken, "t1");
-		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: "t1", terminal_key: "controller:t1" });
-		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
-		const key = "t1/f1@p1";
-		const query = `?tower_id=t1&session_key=${encodeURIComponent(key)}`;
-		const register = (run_id?: string) => registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id });
+		const { id: towerId } = await mkTower(url, humanToken);
+		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
+		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
+		const key = `${towerId}/f1@p1`;
+		const query = `?tower_id=${towerId}&session_key=${encodeURIComponent(key)}`;
+		const register = (run_id?: string) => registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id });
 		const stream = (run: string) => openSse(url, pilot.raw, `${query}&run_id=${run}`);
 
-		const presenceSse = await openSse(url, ctrl.raw, "?tower_id=t1&scope=session_presence_updated");
+		const presenceSse = await openSse(url, ctrl.raw, `?tower_id=${towerId}&scope=session_presence_updated`);
 		expect(presenceSse.res.status).toBe(200);
 		const r1 = await register("r1");
 		expect(r1.status).toBe(201);
@@ -230,13 +226,13 @@ describe("server session presence", () => {
 			data: { session_key: key, run_id: "r1", presence: "live" },
 		});
 		presenceSse.close();
-		const before = await getSession(url, ctrl.raw, "t1", key);
+		const before = await getSession(url, ctrl.raw, towerId, key);
 		expect(before).toMatchObject({ run_id: "r1", presence: "live" });
 		const dropped = await stream("r1");
 		expect(dropped.res.status).toBe(200);
 		dropped.close();
 		await waitForSseClose(home);
-		expect(await getSession(url, ctrl.raw, "t1", key)).toEqual(before);
+		expect(await getSession(url, ctrl.raw, towerId, key)).toEqual(before);
 
 		expect((await openSse(url, ctrl.raw, query)).res.status).toBe(403);
 		const old = await stream("r1");
@@ -250,7 +246,7 @@ describe("server session presence", () => {
 		const current = await stream("r2");
 		expect(current.res.status).toBe(200);
 		standIn.sendFinished("p1");
-		const ended = await waitForSession(url, ctrl.raw, "t1", key, s => s.presence === "ended");
+		const ended = await waitForSession(url, ctrl.raw, towerId, key, s => s.presence === "ended");
 		expect(ended).toMatchObject({ run_id: "r2", ended_reason: "process_gone" });
 		expect(await waitEof(current.res)).toBe("eof");
 		expect((await stream("r2")).res.status).toBe(409);
@@ -262,26 +258,26 @@ describe("server session presence", () => {
 		const standIn = await attachHerdr(home, "p1");
 		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected();
-		await mkTower(url, humanToken, "t1");
-		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
-		const key = "t1/f1@p1";
-		expect((await registerSession(url, pilot.raw, "t1", { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
-		const sameRun = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
+		const { id: towerId } = await mkTower(url, humanToken);
+		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
+		const key = `${towerId}/f1@p1`;
+		expect((await registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
+		const sameRun = await registerSession(url, pilot.raw, towerId, { key, terminal: "p1" });
 		expect(sameRun.status).toBe(201);
 		expect(sameRun.body.run_id).toBe("r1");
 		standIn.sendFinished("p1");
-		await waitForSession(url, humanToken, "t1", key, s => s.presence === "ended");
+		await waitForSession(url, humanToken, towerId, key, s => s.presence === "ended");
 		standIn.setNextSnapshot([{ address: "p1", state: "live" }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
-		const fresh = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
+		const fresh = await registerSession(url, pilot.raw, towerId, { key, terminal: "p1" });
 		expect(fresh.status).toBe(201);
 		expect(fresh.body).toMatchObject({ presence: "live", ended_reason: null });
 		expect(fresh.body.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 		expect(fresh.body.run_id).not.toBe("r1");
-		const sse = await openSse(url, pilot.raw, `?tower_id=t1&run_id=${fresh.body.run_id}`);
+		const sse = await openSse(url, pilot.raw, `?tower_id=${towerId}&run_id=${fresh.body.run_id}`);
 		expect(sse.res.status).toBe(200);
-		const forgotten = await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, {
+		const forgotten = await fetch(`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/f1@`)}`, {
 			method: "DELETE",
 			headers: bearer(humanToken),
 		});
@@ -292,21 +288,21 @@ describe("server session presence", () => {
 	test("exposes derived session presence on flights and towers and omits fields when absent", async () => {
 		const home = mkHome("airport-views-");
 		const { url, humanToken } = await startServer(home);
-		await mkTower(url, humanToken, "t1");
+		const { id: towerId } = await mkTower(url, humanToken);
 		const ctrl = await mint(url, humanToken, {
 			role: "controller",
-			tower_id: "t1",
+			tower_id: towerId,
 			flight_id: null,
-			terminal_key: "controller:t1",
+			terminal_key: `controller:${towerId}`,
 		});
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: towerId,
 			flight_id: "falcon-10",
 			terminal_key: "p1",
 		});
 
-		const putRes = await fetch(`${url}/api/v1/towers/t1/flights/falcon-10`, {
+		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
 			method: "PUT",
 			headers: jsonBearer(ctrl.raw),
 			body: JSON.stringify({
@@ -323,18 +319,18 @@ describe("server session presence", () => {
 		expect(putRes.status).toBe(200);
 		const flightBefore = (await putRes.json()) as Record<string, unknown>;
 		expect("presence" in flightBefore).toBe(false);
-		const towerBefore = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
+		const towerBefore = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
 		expect("controller_presence" in towerBefore).toBe(false);
 
-		expect((await registerSession(url, pilot.raw, "t1", { key: "t1/falcon-10@p1", terminal: "p1", run_id: "r1" })).status).toBe(201);
-		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/t1/flights`, { headers: bearer(ctrl.raw) })).json()) as {
+		expect((await registerSession(url, pilot.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1" })).status).toBe(201);
+		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/${towerId}/flights`, { headers: bearer(ctrl.raw) })).json()) as {
 			flights: Array<{ presence?: string; run_id?: string }>;
 		};
 		expect(flightsAfter.flights[0]!.presence).toBe("live");
 		expect(flightsAfter.flights[0]!.run_id).toBe("r1");
 
-		expect((await registerSession(url, ctrl.raw, "t1", { key: "controller:t1", terminal: "controller:t1", run_id: "cr1" })).status).toBe(201);
-		const towerAfter = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(humanToken) })).json()) as {
+		expect((await registerSession(url, ctrl.raw, towerId, { key: `controller:${towerId}`, terminal: `controller:${towerId}`, run_id: "cr1" })).status).toBe(201);
+		const towerAfter = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as {
 			controller_presence?: string;
 		};
 		expect(towerAfter.controller_presence).toBe("live");
@@ -345,18 +341,18 @@ describe("server session presence", () => {
 		const standIn = await attachHerdr(home, "p1", "p1b", "p2");
 		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected();
-		await mkTower(url, humanToken, "t1");
-		await mkTower(url, humanToken, "t2");
-		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "falcon-10", terminal_key: "p1" });
-		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: "t1", flight_id: "falcon-10", terminal_key: "p1b" });
-		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: "t2", flight_id: "heron-20", terminal_key: "p2" });
+		const { id: towerId } = await mkTower(url, humanToken);
+		const { id: otherTowerId } = await mkTower(url, humanToken, "t2");
+		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1" });
+		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1b" });
+		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: otherTowerId, flight_id: "heron-20", terminal_key: "p2" });
 
 		expect(
-			(await registerSession(url, p1.raw, "t1", { key: "t1/falcon-10@p1", terminal: "p1", run_id: "r1", worktree: "/work/wt-shared" })).status,
+			(await registerSession(url, p1.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1", worktree: "/work/wt-shared" })).status,
 		).toBe(201);
 		expect(
 			(
-				await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/falcon-10@p1")}`, {
+				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/falcon-10@p1`)}`, {
 					method: "PATCH",
 					headers: jsonBearer(p1.raw),
 					body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-10001" }),
@@ -365,8 +361,8 @@ describe("server session presence", () => {
 		).toBe(200);
 
 		// Cross-tower conflict names the flight without leaking the other tower's session key.
-		const conflictPost = await registerSession(url, p2.raw, "t2", {
-			key: "t2/heron-20@p2",
+		const conflictPost = await registerSession(url, p2.raw, otherTowerId, {
+			key: `${otherTowerId}/heron-20@p2`,
 			terminal: "p2",
 			run_id: "r2",
 			worktree: "/work/wt-shared",
@@ -374,8 +370,8 @@ describe("server session presence", () => {
 		expect(conflictPost.status).toBe(409);
 		expect(conflictPost.body.message).toBe("working copy already held by flight falcon-10");
 
-		expect((await registerSession(url, p2.raw, "t2", { key: "t2/heron-20@p2", terminal: "p2", run_id: "r2" })).status).toBe(201);
-		const conflictPatchWt = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
+		expect((await registerSession(url, p2.raw, otherTowerId, { key: `${otherTowerId}/heron-20@p2`, terminal: "p2", run_id: "r2" })).status).toBe(201);
+		const conflictPatchWt = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(`${otherTowerId}/heron-20@p2`)}`, {
 			method: "PATCH",
 			headers: jsonBearer(p2.raw),
 			body: JSON.stringify({ terminal: "p2", worktree: "/work/wt-shared" }),
@@ -383,7 +379,7 @@ describe("server session presence", () => {
 		expect(conflictPatchWt.status).toBe(409);
 		expect(((await conflictPatchWt.json()) as { message: string }).message).toBe("working copy already held by flight falcon-10");
 
-		const conflictPatchOmp = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
+		const conflictPatchOmp = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(`${otherTowerId}/heron-20@p2`)}`, {
 			method: "PATCH",
 			headers: jsonBearer(p2.raw),
 			body: JSON.stringify({ terminal: "p2", omp_session_id: "omp-10001" }),
@@ -394,8 +390,8 @@ describe("server session presence", () => {
 		// Same flight registering a new terminal in its own working copy and continuing its omp_session_id is allowed.
 		expect(
 			(
-				await registerSession(url, p1New.raw, "t1", {
-					key: "t1/falcon-10@p1b",
+				await registerSession(url, p1New.raw, towerId, {
+					key: `${towerId}/falcon-10@p1b`,
 					terminal: "p1b",
 					run_id: "r1b",
 					worktree: "/work/wt-shared",
@@ -407,9 +403,9 @@ describe("server session presence", () => {
 		// Ending falcon-10 releases BOTH its working copy and its omp_session_id so heron-20 can claim both.
 		standIn.sendFinished("p1");
 		standIn.sendFinished("p1b");
-		await waitForSession(url, humanToken, "t1", "t1/falcon-10@p1", s => s.presence === "ended");
-		await waitForSession(url, humanToken, "t1", "t1/falcon-10@p1b", s => s.presence === "ended");
-		const afterEnd = await fetch(`${url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/heron-20@p2")}`, {
+		await waitForSession(url, humanToken, towerId, `${towerId}/falcon-10@p1`, s => s.presence === "ended");
+		await waitForSession(url, humanToken, towerId, `${towerId}/falcon-10@p1b`, s => s.presence === "ended");
+		const afterEnd = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(`${otherTowerId}/heron-20@p2`)}`, {
 			method: "PATCH",
 			headers: jsonBearer(p2.raw),
 			body: JSON.stringify({ terminal: "p2", worktree: "/work/wt-shared", omp_session_id: "omp-10001" }),

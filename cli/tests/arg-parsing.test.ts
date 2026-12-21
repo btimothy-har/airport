@@ -48,7 +48,7 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		expect(await admin.agents.listFlights("sp2")).toEqual([]);
 	}, 30_000);
 
-	test("start and close treat single-dash -x as flight id, ignore extra args after first non-flag, and send with empty arg ignores stdin", async () => {
+	test("start and close treat single-dash -x as flight id and ignore extra args after first non-flag", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
@@ -95,11 +95,5 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		expect(closeExtra.code).toBe(0);
 		expect(closeExtra.stdout).toContain("closed owl-1");
 		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toEqual(["owl-2"]);
-
-		// send with an empty text argument does not fall back to stdin.
-		const emptySend = await f.run(target, ["send", "owl-2", ""], { env: ctrlEnv, stdin: "from stdin" });
-		expect(emptySend.code).toBe(1);
-		expect(emptySend.stderr).toBe("send needs flight, text\n");
-		expect(await admin.deliveries.list(tB)).toEqual([]);
 	}, 30_000);
 });

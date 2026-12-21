@@ -26,10 +26,7 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		const home = mkHome();
 		const repo = initGitRepo(path.join(home, "repo"));
 		const airportHome = path.join(home, "ap");
-		const rolePath = path.join(airportHome, "spaces", "tw_adopt", "controller.md");
-		const standIn = await startStandIn(home, [
-			{ address: "t5", state: "live", argv: ["omp", `--system-prompt-template=${rolePath}`], cwd: repo },
-		]);
+		const standIn = await startStandIn(home, []);
 		const shim = makeHerdrAppShim(home, [
 			{ id: "sp1", folder: repo, machine: null, active: true, tabs: [{ id: "tb-existing", name: "tower", terminals: [{ terminal: "t5", pane: "p5" }] }] },
 		]);
@@ -41,11 +38,15 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		});
 		await standIn.waitConnected();
 
-		expect((await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { id: "tw_adopt", place_key: repo, place_path: repo })).status).toBe(201);
+		const adoptRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, place_path: repo });
+		expect(adoptRes.status).toBe(201);
+		const adoptId = (await readJson<{ id: string }>(adoptRes)).id;
+		const rolePath = path.join(airportHome, "spaces", adoptId, "controller.md");
+		standIn.setTerminal({ address: "t5", state: "live", argv: ["omp", `--system-prompt-template=${rolePath}`], cwd: repo });
 		const res = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(res.status).toBe(200);
 		expect(await readJson<OpenTowerResponse>(res)).toEqual({
-			tower_id: "tw_adopt",
+			tower_id: adoptId,
 			workspace_id: "sp1",
 			terminal: "t5",
 			created: false,
