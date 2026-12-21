@@ -270,7 +270,6 @@ pub(crate) fn run_choose_open_tower_with<T: Transport, C: Clock>(
 ) -> Result<Option<String>, AirportError> {
     let client = make_client()?;
     let req = OpenTowerRequest {
-        workspace_id: None,
         folder: Some(folder.to_string()),
         restore: false,
     };
