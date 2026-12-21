@@ -112,10 +112,11 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const tOtherTowerLive = f.world.shell(f.repo);
 		f.world.setState(tEarlierLive, "live", "idle");
 		f.world.setState(tOtherTowerLive, "live", "idle");
-		await admin.agents.createTower({ id: "sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const otherPlaceKey = `${f.placeKey}-other`;
+		await admin.agents.createTower({ id: "sp2", place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
 
-		const mkClaimed = async (flightId: string, term: string, markDone = false, towerId = "sp1") => {
-			const tk = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: flightId, body: "b" });
+		const mkClaimed = async (flightId: string, term: string, markDone = false, towerId = "sp1", placeKey = f.placeKey) => {
+			const tk = await admin.tickets.create({ place_key: placeKey, place_label: "alpha", title: flightId, body: "b" });
 			await admin.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 			const tok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: flightId, terminal_key: term });
 			const cl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
@@ -130,7 +131,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const end1DoneTk = await mkClaimed("end-1", tEnded1, true);
 		const end2NoRowTk = await mkClaimed("end-2", tEnded2);
 		const earlierTk = await mkClaimed("end-1", tEarlierLive);
-		const otherTowerTk = await mkClaimed("end-1", tOtherTowerLive, false, "sp2");
+		const otherTowerTk = await mkClaimed("end-1", tOtherTowerLive, false, "sp2", otherPlaceKey);
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const first = await f.run(target, ["status"], { env });
 		expect(first.code).toBe(0);
@@ -164,10 +165,11 @@ describeCli("airport status safety, settling, and privacy", target => {
 		// Same flight id "a" in another workspace sp2 holds a ticket on a LIVE terminal -> must stay claimed and NOT appear under sp1's flight a.
 		const tSp2 = f.world.shell(f.repo);
 		f.world.setState(tSp2, "live", "idle");
-		await admin.agents.createTower({ id: "sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const otherPlaceKey = `${f.placeKey}-other`;
+		await admin.agents.createTower({ id: "sp2", place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
 		const sp2Tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp2", flight_id: "a", terminal_key: tSp2 });
 		const sp2Pilot = createClient({ baseUrl: f.server!.url, tokenFile: sp2Tok.token_file });
-		const otherWsTk = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "other ws", body: "b" });
+		const otherWsTk = await admin.tickets.create({ place_key: otherPlaceKey, place_label: "alpha", title: "other ws", body: "b" });
 		await admin.tickets.postUpdate(otherWsTk.id, { state: "ready", text: "r" });
 		await sp2Pilot.tickets.postUpdate(otherWsTk.id, { state: "claimed", text: "c" });
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };

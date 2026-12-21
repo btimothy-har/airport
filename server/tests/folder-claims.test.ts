@@ -63,13 +63,12 @@ describe("server folder claims", () => {
 	test("two concurrent claims for the same folder race atomically: one wins 200 and the other gets 409 naming the holder", async () => {
 		const srv = await startServer(mkHome());
 		await createTower(srv.url, srv.humanToken, "sp1", "/work/repo");
-		await createTower(srv.url, srv.humanToken, "sp2", "/work/repo");
 		const ctrl1 = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
-		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", "sp2", "controller:sp2");
+		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
 
 		const [r1, r2] = await Promise.all([
 			fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "POST", headers: bearer(ctrl1.token) }),
-			fetch(`${srv.url}/api/v1/towers/sp2/claim`, { method: "POST", headers: bearer(ctrl2.token) }),
+			fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "POST", headers: bearer(ctrl2.token) }),
 		]);
 		const statuses = [r1.status, r2.status].sort((a, b) => a - b);
 		expect(statuses).toEqual([200, 409]);
@@ -79,7 +78,8 @@ describe("server folder claims", () => {
 		const loser = (await loserRes.json()) as ConflictBody;
 
 		expect(winner.place_key).toBe("/work/repo");
-		expect(["sp1", "sp2"]).toContain(winner.tower_id);
+		expect(winner.tower_id).toBe("sp1");
+		expect([ctrl1.tokenId, ctrl2.tokenId]).toContain(winner.token_id);
 		expect(loser.error).toBe("folder_claimed");
 		expect(loser.message).toContain(winner.tower_id);
 		expect(loser.claim).toEqual({ place_key: winner.place_key, tower_id: winner.tower_id });
@@ -173,8 +173,9 @@ describe("server folder claims", () => {
 	test("DELETE claim enforces CAS on expected_token_id, rejects empty expected_token_id, and allows controller self-release", async () => {
 		const srv = await startServer(mkHome());
 		await createTower(srv.url, srv.humanToken, "sp1", "/work/repo");
-		await createTower(srv.url, srv.humanToken, "sp2", "/work/repo");
+		await createTower(srv.url, srv.humanToken, "sp2", "/work/other");
 		const ctrl1 = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
+		const ctrl1b = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
 		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", "sp2", "controller:sp2");
 		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", "sp1", "p1", "f1");
 
@@ -220,7 +221,7 @@ describe("server folder claims", () => {
 		expect((await fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "DELETE", headers: bearer(ctrl1.token) })).status).toBe(
 			204,
 		);
-		expect((await fetch(`${srv.url}/api/v1/towers/sp2/claim`, { method: "POST", headers: bearer(ctrl2.token) })).status).toBe(
+		expect((await fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "POST", headers: bearer(ctrl1b.token) })).status).toBe(
 			200,
 		);
 	});
@@ -242,22 +243,21 @@ describe("server folder claims", () => {
 	});
 
 	test.each([
-		["claim -> release -> second tower claims", ["claim1", "release1", "claim2"], "sp2"],
-		["claim -> revoke -> second tower claims", ["claim1", "revoke1", "claim2"], "sp2"],
-		["claim -> wrong CAS -> second tower refused", ["claim1", "casWrong", "claim2"], "sp1"],
-		["claim -> right CAS -> second tower claims", ["claim1", "casRight", "claim2"], "sp2"],
+		["claim -> release -> second token claims", ["claim1", "release1", "claim2"], "ctrl2"],
+		["claim -> revoke -> second token claims", ["claim1", "revoke1", "claim2"], "ctrl2"],
+		["claim -> wrong CAS -> second token refused", ["claim1", "casWrong", "claim2"], "ctrl1"],
+		["claim -> right CAS -> second token claims", ["claim1", "casRight", "claim2"], "ctrl2"],
 	] as const)("lifecycle order maintains single-holder and CAS invariants: %s", async (_name, steps, expectedHolder) => {
 		const srv = await startServer(mkHome());
 		await createTower(srv.url, srv.humanToken, "sp1", "/work/repo");
-		await createTower(srv.url, srv.humanToken, "sp2", "/work/repo");
 		const ctrl1 = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
-		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", "sp2", "controller:sp2");
+		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", "sp1", "controller:sp1");
 
 		for (const step of steps) {
 			if (step === "claim1") {
 				await fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "POST", headers: bearer(ctrl1.token) });
 			} else if (step === "claim2") {
-				await fetch(`${srv.url}/api/v1/towers/sp2/claim`, { method: "POST", headers: bearer(ctrl2.token) });
+				await fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "POST", headers: bearer(ctrl2.token) });
 			} else if (step === "release1") {
 				await fetch(`${srv.url}/api/v1/towers/sp1/claim`, { method: "DELETE", headers: bearer(ctrl1.token) });
 			} else if (step === "revoke1") {
@@ -277,6 +277,6 @@ describe("server folder claims", () => {
 
 		const claims = await listClaims(srv.url, srv.humanToken);
 		expect(claims).toHaveLength(1);
-		expect(claims[0].tower_id).toBe(expectedHolder);
+		expect(claims[0].token_id).toBe(expectedHolder === "ctrl1" ? ctrl1.tokenId : ctrl2.tokenId);
 	});
 });

@@ -330,11 +330,11 @@ describe("pushed controller inbox unread count", () => {
 		expect(sse.frames.length).toBe(afterPostCount + 1);
 	});
 
-	test("fans out ticket updates to all towers sharing the same place_key", async () => {
+	test("notifies the tower owning a place when a ticket is filed there and leaves other places silent", async () => {
 		const home = mkHome();
 		const { url, humanToken } = await startServer(home);
 		await createTower(url, humanToken, "t1", "/work/shared");
-		await createTower(url, humanToken, "t2", "/work/shared");
+		await createTower(url, humanToken, "t2", "/work/other");
 		const ctrl1 = await mintToken(url, humanToken, "controller", "t1");
 		const ctrl2 = await mintToken(url, humanToken, "controller", "t2");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1");
@@ -352,7 +352,6 @@ describe("pushed controller inbox unread count", () => {
 		).toBe(201);
 
 		await s1.waitFor((list) => list.length >= 1);
-		await s2.waitFor((list) => list.length >= 1);
 		expect((JSON.parse(s1.frames.at(-1)!.data) as InboxUnreadEvent).data).toEqual({
 			tower_id: "t1",
 			total: 1,
@@ -360,13 +359,8 @@ describe("pushed controller inbox unread count", () => {
 			messages: 0,
 			conditions: 0,
 		});
-		expect((JSON.parse(s2.frames.at(-1)!.data) as InboxUnreadEvent).data).toEqual({
-			tower_id: "t2",
-			total: 1,
-			updates: 1,
-			messages: 0,
-			conditions: 0,
-		});
+		await Bun.sleep(80);
+		expect(s2.frames).toEqual([]);
 	});
 
 	test("restart with unread items delivers initial count once on reconnect and suppresses unchanged broadcasts", async () => {

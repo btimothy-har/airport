@@ -460,11 +460,15 @@ describe("releasing, claiming, and closing", () => {
 	test("release-all treats the holder as literal, case-sensitive text", async () => {
 		const { url, humanToken } = await startAt();
 		await mkTower(url, humanToken, "t1", "/work/repo-t1");
-		await mkTower(url, humanToken, "T1", "/work/repo-t1");
+		await mkTower(url, humanToken, "T1", "/work/repo-T1");
 		const ids = [];
-		for (const [tower_id, flight_id] of [["t1", "fix_build"], ["t1", "fixXbuild"], ["T1", "FIX_BUILD"]]) {
+		for (const [tower_id, place_key, flight_id] of [
+			["t1", "/work/repo-t1", "fix_build"],
+			["t1", "/work/repo-t1", "fixXbuild"],
+			["T1", "/work/repo-T1", "FIX_BUILD"],
+		]) {
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id, terminal_key: "p" });
-			const t = await mkTicket(url, humanToken);
+			const t = await mkTicket(url, humanToken, { place_key, place_label: place_key });
 			await mustUpdate(url, humanToken, t.id, { state: "ready", text: "r" });
 			const claim = await mustUpdate(url, pilot, t.id, { state: "claimed", text: "c" });
 			expect(claim.ticket.holder).toBe(`${tower_id}/${flight_id}@p`);
@@ -786,10 +790,14 @@ describe("grouping, waits, and labels", () => {
 describe("controller news, state, and session rows", () => {
 	test("log and post cursors advance independently, explicit 0 mark and watch-only updates behave cleanly, and invalid watch is rejected without seeding", async () => {
 		const w = await setupWorld();
-		for (const id of ["t1b", "t1c", "t1d"]) await mkTower(w.url, w.humanToken, id, "/work/repo-t1");
+		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
+		await mkTower(w.url, w.humanToken, "t1c", "/work/repo-t1c");
+		await mkTower(w.url, w.humanToken, "t1d", "/work/repo-t1d");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
 		const ctrl1c = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1c", terminal_key: "ctrl1c" });
 		const ctrl1d = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1d", terminal_key: "ctrl1d" });
+		const pilot1c = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1c", flight_id: "fc", terminal_key: "term-c" });
+		const pilot1d = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1d", flight_id: "fd", terminal_key: "term-d" });
 
 		const t1 = await mkTicket(w.url, w.pilot1a, { title: "U1" });
 		const t2 = await mkTicket(w.url, w.pilot1a, { title: "U2" });
@@ -827,14 +835,18 @@ describe("controller news, state, and session rows", () => {
 		expect((await getCtrl(w.url, ctrl1b, "t1b")).body.log_cursor).toBe(t1bNews.body.cursor);
 		expect(t1bNews.body.cursor).toBeGreaterThan(0);
 
-		// Explicit 0 mark on a fresh tower initializes log_cursor to 0 so prior updates appear.
+		// Explicit 0 mark on a fresh tower initializes log_cursor to 0 so prior updates in its place appear.
+		const td1 = await mkTicket(w.url, pilot1d, { place_key: "/work/repo-t1d", place_label: "Repo T1D", title: "D1" });
 		expect((await markRead(w.url, ctrl1d, { cursor: 0 }, "t1d")).status).toBe(204);
-		expect((await getNews(w.url, ctrl1d, "t1d")).body.updates.map(u => u.ticket_id)).toEqual([t1.id, t2.id, t3.id]);
+		expect((await getNews(w.url, ctrl1d, "t1d")).body.updates.map(u => u.ticket_id)).toEqual([td1.id]);
 		// Watch-only followed by markRead preserves watch on t1c.
+		const tc1 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C1" });
+		const tc2 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C2" });
+		const uc1 = (await getTicket(w.url, ctrl1c, tc1.id)).body.updates[0]!.id;
 		expect((await patchCtrl(w.url, ctrl1c, { watch_seconds: 60 }, "t1c")).status).toBe(200);
-		expect((await markRead(w.url, ctrl1c, { cursor: u2 }, "t1c")).status).toBe(204);
+		expect((await markRead(w.url, ctrl1c, { cursor: uc1 }, "t1c")).status).toBe(204);
 		expect((await getCtrl(w.url, ctrl1c, "t1c")).body.watch_seconds).toBe(60);
-		expect((await getNews(w.url, ctrl1c, "t1c")).body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
+		expect((await getNews(w.url, ctrl1c, "t1c")).body.updates.map(u => u.ticket_id)).toEqual([tc2.id]);
 	});
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
@@ -875,7 +887,7 @@ describe("controller news, state, and session rows", () => {
 
 	test("start_news initializes empty state per tower and workspace-gone release is suppressed when the ticket closes", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
+		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
 
 		// start_news on empty DB initializes only t1; t1b remains uninitialized.

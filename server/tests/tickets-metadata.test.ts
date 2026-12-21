@@ -654,7 +654,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 	test("assignment refuses new tickets with 409 after 403 auth checks and derives sent_back from done history", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1");
+		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
 		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1b", flight_id: "f1", terminal_key: "term-t1b" });
 

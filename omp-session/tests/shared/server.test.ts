@@ -560,9 +560,9 @@ describe("omp-session against the server", () => {
 			// `airport flightplan resume` refuses a plan belonging to another tower.
 			await flight.server!.admin.agents.createTower({
 				id: "other-space",
-				place_key: ALPHA.main,
-				place_path: ALPHA.main,
-				repo_label: ALPHA.label,
+				place_key: BRAVO.main,
+				place_path: BRAVO.main,
+				repo_label: BRAVO.label,
 			});
 			const wrongTower = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined });
 			expect(wrongTower.code).toBe(1);
@@ -1360,27 +1360,14 @@ describe("omp-session against the server", () => {
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 	});
 
-	test("controller session_start sets a status warning with both recovery paths without throwing when another tower holds the folder", async () => {
+	test("controller session_start sets a status warning with both recovery paths without throwing when another controller session holds the folder", async () => {
 		const first = await boot(CONTROLLER_ENV, { server: true });
 		const admin = first.server!.admin;
 		await first.fire("session_start");
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 
-		await admin.agents.createTower({
-			id: "sp2",
-			place_key: ALPHA.main,
-			place_path: ALPHA.main,
-			repo_label: ALPHA.label,
-		});
-		await admin.agents.updateTower("sp2", {
-			label: "alpha",
-			folder: ALPHA.main,
-			space_folder: ALPHA.main,
-			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-			reports_enabled: true,
-		});
 		const second = await boot(
-			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp2" },
+			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE },
 			{ server: { running: first.server!.running } },
 		);
 
