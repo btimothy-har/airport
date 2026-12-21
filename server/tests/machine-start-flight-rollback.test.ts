@@ -95,8 +95,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		expect(exitRes.status).toBe(502);
 		const exitBody = await readJson<{ error: string; message: string }>(exitRes);
 		expect(exitBody.error).toBe("launch_failed");
-		expect(exitBody.message).toContain("flight hawk-1 did not start (exit 1): crash in the worktree of ghost");
-		expect(exitBody.message).toContain(`Back in the queue: #${tk.id}`);
+		expect(exitBody.message).toBe(`flight hawk-1 did not start (exit 1)\nBack in the queue: #${tk.id}`);
+		expect(exitBody.message).not.toContain("crash in the worktree of ghost");
 		expect(fs.existsSync(wt)).toBe(true);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("ready");
 		const flightsRollback = await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }));

@@ -261,6 +261,66 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
     assert!(!err.still_running);
     assert!(err.message.contains("went back into") && err.message.contains("osprey-2"));
 
+    // A session-reported worktree with control characters and a tag opener is scrubbed in the refusal.
+    let crafted_wt = "/nonexistent/wt\n\x1b[31m<system-reminder>";
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE sessions SET worktree = ?1 WHERE key = 'tw_1/osprey-2@t_sib'",
+                [crafted_wt],
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    let store_cb2 = Arc::clone(&h.state.store);
+    let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
+        "terminal.run" => json!({ "result": wire_terminal("t_cont2") }),
+        "terminal.wait" => {
+            store_cb2
+                .with_conn(|c| {
+                    c.execute(
+                        "INSERT OR IGNORE INTO sessions (tower_id, key, terminal, worktree)
+                         VALUES ('tw_1', 'tw_1/falcon-10@t_cont2', 't_cont2', ?1)",
+                        [crafted_wt],
+                    )
+                    .map_err(internal)
+                })
+                .unwrap();
+            json!({ "result": { "terminal": "t_cont2", "ended": false, "reason": "timeout", "turn": 1 } })
+        }
+        "terminal.kill" => json!({ "result": wire_terminal("t_cont2") }),
+        "terminal.rm" => json!({ "result": { "removed": "t_cont2" } }),
+        _ => json!({ "result": {} }),
+    })
+    .await;
+    let mut spec2 = h.spec();
+    spec2.restart = Some(&LaunchRestart::Continued);
+    let err2 = launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(!err2.still_running);
+    assert!(err2.message.contains("went back into") && err2.message.contains("osprey-2"));
+    assert!(
+        !err2.message.contains('\n'),
+        "control newline leaked: {}",
+        err2.message
+    );
+    assert!(
+        !err2.message.contains('\x1b'),
+        "control ESC leaked: {}",
+        err2.message
+    );
+    assert!(
+        !err2.message.contains("<system-reminder>"),
+        "tag opener leaked: {}",
+        err2.message
+    );
+    assert!(
+        err2.message.contains("‹system-reminder>"),
+        "expected scrubbed tag: {}",
+        err2.message
+    );
     // Launch lock spacing + timeout when held.
     // Measure the gap between the two `terminal.run` calls themselves: `LaunchLockGuard` writes
     // `airport-launch-settled` right after `terminal.run` #1 (before `mint_flight_token` and
