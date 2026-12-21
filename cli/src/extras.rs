@@ -39,26 +39,8 @@ enum Look {
     File(String),
 }
 
-pub(crate) struct LockGuard(PathBuf);
-impl LockGuard {
-    pub(crate) fn dir(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for LockGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn io_err(e: io::Error) -> AirportError {
     AirportError::new(e.to_string())
-}
-
-fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(suffix);
-    PathBuf::from(os)
 }
 
 fn is_laid(to: &str) -> bool {
@@ -190,7 +172,10 @@ fn read_manifest(file: &Path) -> io::Result<Result<ManifestEntries, &'static str
 /// Replaces `target` with `data` by writing a staged sibling file and renaming it into place,
 /// so nothing reads half a file; the staged file is removed whether write or rename fails.
 pub fn replace(target: &Path, data: &[u8]) -> io::Result<()> {
-    let staged = sibling_with_suffix(target, &format!(".new-{}", std::process::id()));
+    let staged = airport_machine::launch::sibling_with_suffix(
+        target,
+        &format!(".new-{}", std::process::id()),
+    );
     let result = fs::write(&staged, data).and_then(|()| fs::rename(&staged, target));
     if result.is_err() {
         let _ = fs::remove_file(&staged);
@@ -208,47 +193,8 @@ fn write_manifest(file: &Path, files: &BTreeMap<String, Vec<String>>) -> io::Res
     Ok(())
 }
 
-fn try_lock(dir: &Path, stale: Duration) -> io::Result<Option<LockGuard>> {
-    try_lock_at(dir, stale, SystemTime::now())
-}
-
-pub(crate) fn try_lock_at(
-    dir: &Path,
-    stale: Duration,
-    now: SystemTime,
-) -> io::Result<Option<LockGuard>> {
-    match fs::create_dir(dir) {
-        Ok(()) => return Ok(Some(LockGuard(dir.to_path_buf()))),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    let meta = match fs::metadata(dir) {
-        Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let age = meta
-        .modified()
-        .ok()
-        .and_then(|m| now.duration_since(m).ok())
-        .unwrap_or(Duration::ZERO);
-    if age < stale {
-        return Ok(None);
-    }
-    // Two takers that both judged the lock stale can both win if the later rename moves the earlier one's fresh lock.
-    let stale_dir = sibling_with_suffix(dir, &format!(".{}.stale", std::process::id()));
-    if let Err(e) = fs::rename(dir, &stale_dir) {
-        return match e.kind() {
-            ErrorKind::NotFound | ErrorKind::AlreadyExists => Ok(None),
-            _ => Err(e),
-        };
-    }
-    let _ = fs::remove_dir_all(&stale_dir);
-    match fs::create_dir(dir) {
-        Ok(()) => Ok(Some(LockGuard(dir.to_path_buf()))),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(None),
-        Err(e) => Err(e),
-    }
+fn try_lock(dir: &Path, stale: Duration) -> io::Result<Option<airport_machine::launch::LockGuard>> {
+    airport_machine::launch::try_lock_at(dir, stale, SystemTime::now())
 }
 
 /// A path is the airport's to touch only when each part below `agent` is a real folder and the
