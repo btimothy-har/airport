@@ -12,6 +12,7 @@ import { ClientError, createClient } from "../../../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
+import { startHerdrStandIn } from "../../../testing/herdr-standin.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -1454,4 +1455,79 @@ describe("omp-session against the server", () => {
 		expect(flight.calls()).toEqual([]);
 		expect(controller.calls()).toEqual([]);
 	}, 15_000);
+
+	test("machine park and close work end to end against a real server with a Herdr stand-in", async () => {
+		const home = mkHome();
+		const binDir = path.join(home, "bin");
+		const logPath = path.join(home, "herdr-app.log");
+		fs.mkdirSync(binDir, { recursive: true });
+		fs.writeFileSync(path.join(binDir, "herdr-app"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logPath}"\nprintf '{}'\n`, { mode: 0o755 });
+		const standIn = await startHerdrStandIn(
+			home,
+			[
+				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7" } },
+				{ address: "t8", state: "live", labels: {} },
+			],
+			(req, reply) => {
+				const term = typeof req.params?.terminal === "string" ? req.params.terminal : undefined;
+				if (req.method === "terminal.kill") reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" });
+				else if (req.method === "terminal.wait") reply({ terminal: term, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
+				else if (req.method === "terminal.rm") reply({ removed: term });
+			},
+		);
+		try {
+			const srv = await startServer(home, {
+				AIRPORT_HERDR_SOCKET: standIn.sockPath,
+				PATH: `${binDir}:${process.env.PATH ?? ""}`,
+			});
+			await standIn.waitConnected();
+			const controller = await boot(CONTROLLER_ENV, { server: { running: srv } });
+			await controller.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+			const wtPath = path.join(home, "wt-a");
+			fs.mkdirSync(wtPath, { recursive: true });
+			await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+				id: "a",
+				title: "Park and close",
+				charter: "Test park and close",
+				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+				terminal: "t7",
+				launched: 1_000,
+				copy: { path: wtPath, branch: "wt/a", base: "main", custom: "custom" },
+			});
+			await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
+				id: "b",
+				title: "No tab",
+				charter: "Refuse park",
+				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+				terminal: "t8",
+				launched: 1_000,
+				copy: { path: path.join(home, "wt-b"), branch: "wt/b", base: "main", custom: "custom" },
+			});
+
+			const flightA = await boot(SERVER_FLIGHT_ENV, { server: { running: srv } });
+			await flightA.commands.get("park")!.handler("", flightA.ctx());
+			expect(flightA.notifications).toEqual([
+				["parked t7: its tab is gone, the session keeps running, and it shows under its tower in the sidebar again", "info"],
+			]);
+			expect(fs.readFileSync(logPath, "utf8")).toContain("terminal.park");
+
+			const flightB = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t8" }, { server: { running: srv } });
+			await flightB.commands.get("park")!.handler("", flightB.ctx());
+			expect(flightB.notifications).toEqual([["t8 is in no tab: nothing to park", "warning"]]);
+
+			await controller.commands.get("park")!.handler("", controller.ctx());
+			expect(controller.notifications).toEqual([["park is a flight's command: a tower's terminal is a tab", "warning"]]);
+
+			expect(await controller.run("flight", { op: "close", flight: "missing" })).toEqual(refused("no flight missing"));
+			const closed = await controller.run("flight", { op: "close", flight: "a" });
+			expect(closed.isError).toBeUndefined();
+			expect(closed.text).toStartWith("closed a\n");
+			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
+			expect(flightA.calls()).toEqual([]);
+			expect(flightB.calls()).toEqual([]);
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			await standIn.close();
+		}
+	}, 20_000);
 });
