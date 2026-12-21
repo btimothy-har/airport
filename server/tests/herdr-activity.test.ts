@@ -47,7 +47,10 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: t1, terminal_key: "c1" })).token;
 		const mint = (f: string, term: string) => mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f, terminal_key: term }).then(r => r.token);
 		const [pwTok, pdTok, poTok, pxTok] = await Promise.all([mint("fw", "pw"), mint("fd", "pd"), mint("fo", "po"), mint("fx", "px")]);
-		for (const [f, term, pt] of [["fw", "pw", pwTok], ["fd", "pd", pdTok], ["fo", "po", poTok], ["fx", "px", pxTok]] as const) await addFlight(srv.url, tok, t1, f, term, pt);
+		for (const [f, term, pt] of [["fw", "pw", pwTok], ["fd", "pd", pdTok], ["fo", "po", poTok], ["fx", "px", pxTok]] as const) {
+			standIn.sendLabels(term, { "airport.tower": t1, "airport.flight": f });
+			await addFlight(srv.url, tok, t1, f, term, pt);
+		}
 		standIn.sendFinished("px");
 		await waitUntil("fx ended", async () => (await getJson<TowerStatus>(`${srv.url}/api/v1/towers/${t1}/status`, tok)).flights.find(f => f.id === "fx")?.presence === "ended");
 		const st = await getJson<TowerStatus>(`${srv.url}/api/v1/towers/${t1}/status`, tok);

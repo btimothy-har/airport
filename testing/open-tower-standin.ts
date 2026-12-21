@@ -54,6 +54,7 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 			const existing = terms.get(addr) ?? { address: addr, state: "live", labels: {}, argv: [], cwd: "/w" };
 			existing.labels = { ...(existing.labels ?? {}), ...(params.labels as Record<string, string>) };
 			terms.set(addr, existing);
+			herdr.sendLabels(addr, existing.labels);
 			reply(wireTerminal(existing));
 		} else if (req.method === "terminal.send") {
 			rpcLog.push({ method: req.method, params });
@@ -74,13 +75,24 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 		setFailLabel(v: boolean) { failLabel = v; },
 		setFailGet(addr: string | null) { failGetFor = addr; },
 		setTerminal(t: StandInTerminal) {
-			const merged = { labels: {}, argv: [], cwd: "/w", ...t };
+			const merged = { labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t };
 			terms.set(t.address, merged);
 			if (merged.state === "finished") {
 				herdr.sendFinished(merged.address, "exited", 0);
 			} else {
-				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null);
+				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null, Date.now(), merged.labels);
 			}
+		},
+		setTerminalRpcOnly(t: StandInTerminal) {
+			const merged = { labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t };
+			terms.set(t.address, merged);
+		},
+		async syncSnapshot(nextTerms: StandInTerminal[], attempt: number) {
+			const merged = nextTerms.map(t => ({ labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t }));
+			for (const t of merged) terms.set(t.address, t);
+			herdr.setNextSnapshot(merged);
+			herdr.dropClient();
+			await herdr.waitConnected(attempt);
 		},
 	};
 }
@@ -159,6 +171,14 @@ if (args[0] === "do") {
 		if (sp) sp.tabs.push({ id: tabId, name: payload.name, terminals: [{ terminal: term, pane: "p-" + term }] });
 		fs.writeFileSync(statePath, JSON.stringify(st));
 		console.log(JSON.stringify({ tab: tabId, terminal: term }));
+		process.exit(0);
+	}
+	if (cmd === "tab.close") {
+		for (const sp of st.spaces) {
+			sp.tabs = sp.tabs.filter((tb: { id: string }) => tb.id !== payload.id);
+		}
+		fs.writeFileSync(statePath, JSON.stringify(st));
+		console.log(JSON.stringify({}));
 		process.exit(0);
 	}
 	if (cmd === "tab.move") {

@@ -3,7 +3,9 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
-use crate::machine::live::{conflict, live_flight, load_active_tower, session_state_of_terminal};
+use crate::machine::live::{
+    conflict, flight_terminal, live_flight, load_active_tower, session_state_of_terminal,
+};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
 use crate::tickets::routes::assign_ticket_op;
@@ -49,13 +51,20 @@ fn check_ticket_holder(
             .then(|| flights.iter().find(|o| o.id == flight_of_session(session)))
             .flatten()
     };
-    let runs = terminal_of_session(by)
-        .and_then(|t| live.get(t))
+    let runs = by
+        .split_once('/')
+        .and_then(|(tw, _)| {
+            terminal_of_session(by)
+                .and_then(|t| flight_terminal(live, tw, flight_of_session(by), t))
+        })
         .is_some_and(|i| i.state == TerminalState::Live);
     let ended_holder = owner_of(by).is_some_and(|owner| {
         flight_session_key(tower_id, &owner.id, &owner.terminal) == by
-            && session_state_of_terminal(live.get(&owner.terminal), owner.launched, now)
-                == SessionState::Ended
+            && session_state_of_terminal(
+                flight_terminal(live, tower_id, &owner.id, &owner.terminal),
+                owner.launched,
+                now,
+            ) == SessionState::Ended
     });
     let flight_ids: Vec<&str> = flights.iter().map(|f| f.id.as_str()).collect();
     let is_free = by.starts_with(&own_flight)
@@ -72,8 +81,11 @@ fn check_ticket_holder(
         ),
         None => format!("{did}, a flight of another tower: bring it to the user"),
         Some(owner) => {
-            if session_state_of_terminal(live.get(&owner.terminal), owner.launched, now)
-                == SessionState::Ended
+            if session_state_of_terminal(
+                flight_terminal(live, tower_id, &owner.id, &owner.terminal),
+                owner.launched,
+                now,
+            ) == SessionState::Ended
             {
                 format!(
                     "{did}: the session of flight {} has ended: close that flight, or start it again on the user's yes",
@@ -116,8 +128,11 @@ fn rival_warning_suffix(
     {
         Some(r)
             if flight_session_key(tower_id, &r.id, &r.terminal) == handed_to
-                && session_state_of_terminal(live.get(&r.terminal), r.launched, now)
-                    != SessionState::Ended =>
+                && session_state_of_terminal(
+                    flight_terminal(live, tower_id, &r.id, &r.terminal),
+                    r.launched,
+                    now,
+                ) != SessionState::Ended =>
         {
             format!(
                 "; it was assigned to {} too, which has not claimed it: tell its pilot with `flight send`",

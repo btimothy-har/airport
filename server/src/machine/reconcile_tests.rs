@@ -11,11 +11,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 
 fn snap(address: &str, state: TerminalState) -> StreamEvent {
+    snap_for(address, "f1", state)
+}
+
+fn snap_for(address: &str, flight: &str, state: TerminalState) -> StreamEvent {
+    let labels = std::collections::BTreeMap::from([
+        ("airport.tower".into(), "t1".into()),
+        ("airport.flight".into(), flight.into()),
+    ]);
     let t = Terminal {
         address: address.into(),
         state,
         name: None,
-        labels: Default::default(),
+        labels,
         parent: None,
         foreground: None,
         status: None,
@@ -205,8 +213,8 @@ fn settle_and_guard_cases() {
     let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
     for (ev, snap_at) in [
         (StreamEvent::Disconnected, None),
-        (snap("p2", TerminalState::Live), None),
-        (snap("p_active", TerminalState::Live), None),
+        (snap_for("p2", "f2", TerminalState::Live), None),
+        (snap_for("p_active", "f2", TerminalState::Live), None),
         (snap("p1", TerminalState::Finished), Some(now_ms() - 60_000)),
     ] {
         deps.feed.apply_for_test(ev);
@@ -219,6 +227,23 @@ fn settle_and_guard_cases() {
     assert_eq!(
         release_orphan_holder(&deps, "t1", "t1/f2@p2", Some(now_ms() + 60_000)).unwrap(),
         vec![tk_orphan]
+    );
+
+    // Orphan holder whose terminal or active session terminal was reused under foreign labels still releases.
+    let tk_foreign_orphan = seed_ticket(&deps, "t1/f4@p4", Some("p4"));
+    deps.feed
+        .apply_for_test(snap_for("p4", "other", TerminalState::Live));
+    assert_eq!(
+        release_orphan_holder(&deps, "t1", "t1/f4@p4", None).unwrap(),
+        vec![tk_foreign_orphan]
+    );
+    reg(&deps, "t1/f5@p5", "p5_active", "r5");
+    let tk_foreign_active = seed_ticket(&deps, "t1/f5@p5", Some("p5"));
+    deps.feed
+        .apply_for_test(snap_for("p5_active", "other", TerminalState::Live));
+    assert_eq!(
+        release_orphan_holder(&deps, "t1", "t1/f5@p5", None).unwrap(),
+        vec![tk_foreign_active]
     );
 
     // Ended tower refuses any write.
@@ -280,11 +305,74 @@ fn table_lock_is_not_held_across_sqlite_io_and_rechecks_live_inside_tx() {
 
     // While worker waits on SQLite, table reads/writes succeed and flipping p1 Live cancels the settle inside the tx.
     std::thread::sleep(std::time::Duration::from_millis(50));
-    assert!(deps.feed.live_terminals_snapshot().is_some());
+    assert!(deps.feed.read_table(|t| t.is_connected()));
     deps.feed.apply_for_test(snap("p1", TerminalState::Live));
 
     blocker.execute_batch("ROLLBACK;").unwrap();
     assert!(handle.join().unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_controller() {
+    let (dir, deps, _rx) = setup();
+    reg(&deps, "controller:t1", "c1", "rc1");
+    let snap_with = |labels: std::collections::BTreeMap<String, String>| {
+        StreamEvent::Connected(Snapshot {
+            core: CoreInfo {
+                id: "c1".into(),
+                name: "t".into(),
+            },
+            seq: 1,
+            terminals: vec![Terminal {
+                address: "c1".into(),
+                state: TerminalState::Live,
+                name: None,
+                labels,
+                parent: None,
+                foreground: None,
+                status: None,
+                status_present: true,
+                status_ms: None,
+                pid: Some(1),
+                argv: vec![],
+                cwd: "/w".into(),
+                keep: false,
+                end: None,
+            }],
+        })
+    };
+    // Matching controller labels keep controller:t1 live across snapshot.
+    deps.feed
+        .apply_for_test(snap_with(std::collections::BTreeMap::from([
+            ("airport.tower".into(), "t1".into()),
+            ("airport.role".into(), "controller".into()),
+        ])));
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        SessionPresence::Live
+    );
+    // Foreign controller labels end controller:t1 across snapshot.
+    deps.feed
+        .apply_for_test(snap_with(std::collections::BTreeMap::from([
+            ("airport.tower".into(), "t2".into()),
+            ("airport.role".into(), "controller".into()),
+        ])));
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        SessionPresence::Ended
+    );
+    // Unlabelled terminal also ends controller:t1 across snapshot.
+    reg(&deps, "controller:t1", "c1", "rc2");
+    deps.feed
+        .apply_for_test(snap_with(std::collections::BTreeMap::new()));
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        SessionPresence::Ended
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

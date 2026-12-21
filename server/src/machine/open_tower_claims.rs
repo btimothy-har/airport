@@ -101,7 +101,7 @@ pub(super) fn is_claim_stale(
         known.get(&claim.tower_id),
         spaces,
         |term| {
-            live.get(term)
+            crate::machine::live::controller_terminal(live, &claim.tower_id, term)
                 .is_some_and(|info| info.state == TerminalState::Live)
         },
         now_ms,

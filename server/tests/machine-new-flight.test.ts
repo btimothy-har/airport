@@ -63,6 +63,8 @@ async function startHerdr(
 	) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null,
 ) {
 	const connected = Promise.withResolvers<void>();
+	let active: net.Socket | null = null;
+	let evSeq = 1;
 	const wire = initialTerms.map(t => ({ labels: {}, argv: [], cwd: "/w", ...t }));
 	const srv = net.createServer(socket => {
 		sockets.push(socket);
@@ -80,7 +82,8 @@ async function startHerdr(
 						return;
 					}
 					if (req.method === "events.subscribe") {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: 1, terminals: wire } })}\n`);
+						active = socket;
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: evSeq, terminals: wire } })}\n`);
 						connected.resolve();
 						return;
 					}
@@ -97,7 +100,12 @@ async function startHerdr(
 	srv.once("error", listening.reject);
 	srv.listen(sockPath, listening.resolve);
 	await listening.promise;
-	return { waitConnected: () => connected.promise };
+	return {
+		waitConnected: () => connected.promise,
+		sendLabels: (terminal: string, labels: Record<string, string>) => {
+			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++evSeq, terminal, type: "labels", data: { labels } } })}\n`);
+		},
+	};
 }
 
 describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
@@ -182,6 +190,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			repo: { key: repoA, label: "repo-a", main: repoA },
 			controller: { terminal: "t_ctrl_live", tab: "tab_1", since: 1000, launched: 1000 },
 		});
+		herdr.sendLabels("t_ctrl_live", { "airport.tower": tower.id, "airport.role": "controller" });
 		const endedTower = await human.agents.createTower({ place_key: repoB, place_path: repoB, repo_label: "repo-b" });
 		await human.agents.endTower(endedTower.id);
 		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, place_path: repoB, repo_label: "repo-b" });

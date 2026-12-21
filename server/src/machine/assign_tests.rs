@@ -6,12 +6,22 @@ use airport_protocol::{
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
 
-fn term(addr: &str, state: TerminalState, status: Option<StatusState>) -> Terminal {
+fn term(
+    addr: &str,
+    state: TerminalState,
+    status: Option<StatusState>,
+    owner: Option<(&str, &str)>,
+) -> Terminal {
+    let mut labels = BTreeMap::new();
+    if let Some((tw, fl)) = owner {
+        labels.insert("airport.tower".into(), tw.into());
+        labels.insert("airport.flight".into(), fl.into());
+    }
     Terminal {
         address: addr.into(),
         name: None,
         state,
-        labels: BTreeMap::new(),
+        labels,
         parent: None,
         foreground: None,
         status: status.map(|s| TerminalStatus {
@@ -88,30 +98,84 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         flight("wren-2", "t2", now),
         flight("lark-3", "t3", now - 200_000),
         flight("hawk-4", "t4", now - 50_000),
+        flight("finch-5", "t-foreign-owner", now),
     ];
     let owl = &flights[0];
     let live: HashMap<String, Terminal> = [
         (
             "t1".into(),
-            term("t1", TerminalState::Live, Some(StatusState::Idle)),
+            term(
+                "t1",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_1", "owl-1")),
+            ),
         ),
         (
             "t2".into(),
-            term("t2", TerminalState::Live, Some(StatusState::Working)),
+            term(
+                "t2",
+                TerminalState::Live,
+                Some(StatusState::Working),
+                Some(("tw_1", "wren-2")),
+            ),
         ),
-        ("t3".into(), term("t3", TerminalState::Finished, None)),
-        ("t4".into(), term("t4", TerminalState::Live, None)),
+        (
+            "t3".into(),
+            term(
+                "t3",
+                TerminalState::Finished,
+                None,
+                Some(("tw_1", "lark-3")),
+            ),
+        ),
+        (
+            "t4".into(),
+            term("t4", TerminalState::Live, None, Some(("tw_1", "hawk-4"))),
+        ),
         (
             "t9".into(),
-            term("t9", TerminalState::Live, Some(StatusState::Idle)),
+            term(
+                "t9",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_1", "gone-9")),
+            ),
+        ),
+        (
+            "t10".into(),
+            term(
+                "t10",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_2", "crow-5")),
+            ),
         ),
         (
             "t-closed-done".into(),
-            term("t-closed-done", TerminalState::Finished, None),
+            term("t-closed-done", TerminalState::Finished, None, None),
         ),
         (
             "t-other-done".into(),
-            term("t-other-done", TerminalState::Finished, None),
+            term("t-other-done", TerminalState::Finished, None, None),
+        ),
+        (
+            "t-foreign-unlisted".into(),
+            term(
+                "t-foreign-unlisted",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_2", "other-1")),
+            ),
+        ),
+        (
+            "t-foreign-owner".into(),
+            term(
+                "t-foreign-owner",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_2", "other-1")),
+            ),
         ),
     ]
     .into_iter()
@@ -163,6 +227,10 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             "other tower gone",
             ticket(TicketState::Claimed, Some("tw_2/crow-5@t-missing")),
         ),
+        (
+            "unlisted foreign labels",
+            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-foreign-unlisted")),
+        ),
     ] {
         assert!(
             check_ticket_holder("tw_1", &flights, owl, &tk, &live, now).is_ok(),
@@ -180,6 +248,11 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             "claimed starting",
             ticket(TicketState::Claimed, Some("tw_1/hawk-4@t4")),
             "ask its pilot to let it go",
+        ),
+        (
+            "ready foreign owner labels",
+            ticket(TicketState::Ready, Some("tw_1/finch-5@t-foreign-owner")),
+            "the session of flight finch-5 has ended: close that flight, or start it again on the user's yes",
         ),
         (
             "blocked live",
@@ -208,7 +281,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         ),
         (
             "foreign tower live",
-            ticket(TicketState::Claimed, Some("tw_2/crow-5@t9")),
+            ticket(TicketState::Claimed, Some("tw_2/crow-5@t10")),
             "a flight of another tower",
         ),
     ] {

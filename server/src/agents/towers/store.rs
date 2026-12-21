@@ -584,7 +584,8 @@ pub(crate) fn evaluate_flight_conditions(
     for row in rows {
         let (flight_id, terminal, launched, presence, plan_state, plan_holds, work_since) =
             row.map_err(internal)?;
-        let (activity, activity_changed_at) = herdr.terminal_activity(&terminal);
+        let (activity, activity_changed_at) =
+            herdr.flight_terminal_activity(tower_id, &flight_id, &terminal);
         let flight_terminal = format!("{flight_id}@{terminal}");
         let entry = match presence.as_deref() {
             Some("ended") => Some(InboxConditionEntry {
@@ -900,7 +901,7 @@ pub(crate) fn read_tower_status_conn(
                 let (act, act_at) = if parsed_presence == Some(SessionPresence::Ended) {
                     (None, None)
                 } else {
-                    herdr.terminal_activity(&fr.terminal)
+                    herdr.flight_terminal_activity(tower_id, &fr.id, &fr.terminal)
                 };
                 (
                     Some(s.run_id),

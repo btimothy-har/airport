@@ -1,7 +1,7 @@
 //! Controller tab, pane, adoption, creation, and `ownShell` relaunch helpers for `open_tower`.
 
 use crate::agents::towers::store as towers_store;
-use crate::machine::live::tower_label;
+use crate::machine::live::{controller_terminal, is_controller_terminal, tower_label};
 use crate::machine::open_tower_claims::{
     ClaimTicket, OpenError, claim_before_open, ensure_folder_available, rollback_claim,
 };
@@ -13,7 +13,9 @@ use airport_machine::controller::{
     resolve_controller_folder, shell_line, write_role,
 };
 use airport_machine::copies::real;
-use airport_machine::herdr_app::{AppSpace, AppTab, list_spaces, move_tab, new_tab, split_pane};
+use airport_machine::herdr_app::{
+    AppSpace, AppTab, close_tab, list_spaces, move_tab, new_tab, split_pane,
+};
 use airport_machine::run::SystemRunner;
 use airport_machine::{HerdrClient, Terminal};
 use airport_protocol::{ControllerRecord, CreateTowerRequest, Tower, UpdateTowerRequest};
@@ -176,10 +178,23 @@ async fn find_controller_tab<'a>(
     Ok(None)
 }
 
-async fn stamp_controller_labels(client: &HerdrClient, terminal: &str, tower_id: &str) {
+async fn stamp_controller_labels(
+    client: &HerdrClient,
+    terminal: &str,
+    tower_id: &str,
+) -> Result<(), OpenError> {
     let labels = [("airport.tower", tower_id), ("airport.role", "controller")];
-    if client.set_labels(terminal, labels).await.is_err() {
-        let _ = client.set_labels(terminal, labels).await;
+    match client.set_labels(terminal, labels).await {
+        Ok(_) => Ok(()),
+        Err(_) => client
+            .set_labels(terminal, labels)
+            .await
+            .map(|_| ())
+            .map_err(|e| {
+                OpenError::HerdrApp(format!(
+                    "could not label controller terminal {terminal}: {e}"
+                ))
+            }),
     }
 }
 
@@ -251,7 +266,13 @@ async fn open_controller(
             return Err(err);
         }
     };
-    stamp_controller_labels(client, &made.terminal, &base.id).await;
+    if let Err(err) = stamp_controller_labels(client, &made.terminal, &base.id).await {
+        let tab_id = made.tab.clone();
+        // Ignore a failed close: rolling back the claim and token below leaves any stray tab unable to act.
+        let _ = run_blocking_app(state, move |env| close_tab(&SystemRunner, env, &tab_id)).await;
+        rollback_claim(state, p, &base.id, claimed, true);
+        return Err(err);
+    }
     let now = now_ms();
     let controller = ControllerRecord {
         terminal: made.terminal,
@@ -284,7 +305,8 @@ pub(super) async fn ensure_controller(
         .as_ref()
         .filter(|t| t.workspace_id.as_deref() == Some(space.id.as_str()))
         .and_then(|t| t.controller.as_ref());
-    let index = controller.and_then(|c| {
+    let index = existing.as_ref().zip(controller).and_then(|(t, c)| {
+        controller_terminal(live, &t.id, &c.terminal)?;
         space
             .tabs
             .iter()
@@ -350,7 +372,10 @@ pub(super) async fn ensure_controller(
                 rollback_claim(state, &p, &base.id, &claimed, true);
                 return Err(OpenError::Internal(err));
             }
-            stamp_controller_labels(client, &terminal, &base.id).await;
+            if let Err(err) = stamp_controller_labels(client, &terminal, &base.id).await {
+                rollback_claim(state, &p, &base.id, &claimed, true);
+                return Err(err);
+            }
             let now = now_ms();
             let rec = ControllerRecord {
                 terminal,
@@ -401,7 +426,7 @@ pub(super) async fn ensure_controller(
         .get_terminal(&current.terminal)
         .await
         .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
-    if !info.status_present || info.status.is_some() {
+    if !is_controller_terminal(&info, &tower.id) || !info.status_present || info.status.is_some() {
         return Ok((EnsureOutcome::Kept, Some(tower)));
     }
     let fg_name = info.foreground.as_ref().map(|f| f.name.as_str());
@@ -444,11 +469,14 @@ pub(super) async fn ensure_controller(
             at_home,
             Some(&server_env),
         ));
+        if let Err(err) = stamp_controller_labels(client, &current.terminal, &tower.id).await {
+            rollback_claim(state, &p, &tower.id, &claimed, true);
+            return Err(err);
+        }
         client
             .send_text(&current.terminal, &line)
             .await
             .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
-        stamp_controller_labels(client, &current.terminal, &tower.id).await;
         let relaunched = ControllerRecord {
             launched: now_ms(),
             ..current
