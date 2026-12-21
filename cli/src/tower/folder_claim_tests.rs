@@ -135,6 +135,13 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
         .unwrap()
         .workspace_id = Some("sp1".into());
     assert!(!is_claim_stale(
+        &tw_c,
+        &tw_ctrl,
+        &with_t1,
+        Some(&exited_t1),
+        100_000
+    ));
+    assert!(!is_claim_stale(
         &c,
         &ctrl,
         &with_t1,
