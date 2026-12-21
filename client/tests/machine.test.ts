@@ -30,6 +30,7 @@ describe("machine client", () => {
 			method: string;
 			path: string;
 			body: unknown;
+			error?: typeof AirportError;
 		}> = [
 			{
 				name: "openTower",
@@ -81,18 +82,12 @@ describe("machine client", () => {
 				body: undefined,
 			},
 			{
-				name: "listSessions",
-				call: () => ctrlClient.machine.listSessions("t1", { flight: "falcon-10", limit: 10 }),
-				method: "GET",
-				path: "/api/v1/machine/towers/t1/sessions?flight=falcon-10&limit=10",
-				body: undefined,
-			},
-			{
 				name: "sendMessage",
 				call: () => pilotClient.machine.sendMessage("t1", { to: "controller", text: "ready" }),
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/messages",
 				body: { to: "controller", text: "ready" },
+				error: AirportError,
 			},
 			{
 				name: "assignFlight",
@@ -112,7 +107,7 @@ describe("machine client", () => {
 
 		for (const item of cases) {
 			rec.calls.length = 0;
-			await expect(item.call(), item.name).rejects.toThrow(NotImplementedError);
+			await expect(item.call(), item.name).rejects.toThrow(item.error ?? NotImplementedError);
 			expect(rec.calls[0], item.name).toMatchObject({
 				method: item.method,
 				url: `${srv.url}${item.path}`,
@@ -120,13 +115,13 @@ describe("machine client", () => {
 			});
 		}
 
-		// URL-encodes path segments with slashes.
+		// URL-encodes path segments with slashes (listSessions returns 404 for unknown tower).
 		rec.calls.length = 0;
-		await expect(humanClient.machine.listSessions("tw/1", { flight: "falcon-10", limit: 5 })).rejects.toThrow(
-			NotImplementedError,
-		);
+		await expect(humanClient.machine.listSessions("tw/1", { flight: "falcon-10", limit: 5 })).rejects.toMatchObject({
+			status: 404,
+			code: "not_found",
+		});
 		expect(rec.calls[0]?.url).toBe(`${srv.url}/api/v1/machine/towers/tw%2F1/sessions?flight=falcon-10&limit=5`);
-
 		// Maps 403 refusal to AirportError with status and code.
 		let refused: unknown;
 		try {

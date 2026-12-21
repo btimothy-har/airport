@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
 
 use airport_machine::{
-    HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, TerminalState, Timeouts,
-    WaitReason,
+    FinishReason, HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, SendOutcome,
+    TerminalState, Timeouts, WaitReason,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -133,6 +133,10 @@ async fn rejects_invalid_inputs_before_connecting() {
     for bad in ["", "   "] {
         assert!(is_invalid(c.wait_terminal(bad, ms(1000)).await));
         assert!(is_invalid(c.read_terminal(bad, 0).await));
+        assert!(is_invalid(c.send_text(bad, "hi").await));
+        assert!(is_invalid(c.kill_terminal(bad).await));
+        assert!(is_invalid(c.remove_terminal(bad).await));
+        assert!(is_invalid(c.end_terminal(bad, ms(1000)).await));
     }
 }
 
@@ -235,4 +239,201 @@ async fn reads_terminal_history_and_screen_and_maps_rpc_error_kinds() {
     assert_eq!(r1["method"], "terminal.read");
     assert_eq!(r1["params"], json!({"terminal": "t1", "lines": 20}));
     assert_eq!(r2["params"], json!({"terminal": "t1", "lines": 0}));
+}
+
+#[tokio::test]
+async fn sends_kills_and_removes_terminals_with_errors_and_timeouts() {
+    let (_tmp, l, c) = bind();
+    let c = c.with_timeouts(Timeouts {
+        request: ms(60),
+        feed_idle: ms(5000),
+    });
+    let err_body =
+        |k: &str| format!(r#""error":{{"code":-32000,"message":"{k}","data":{{"kind":"{k}"}}}}"#);
+    let srv = tokio::spawn(async move {
+        let r_send1 = ok(&l, 0, r#"{"turn":3,"status":"idle","started":true}"#).await;
+        let r_send2 = ok(&l, 0, r#"{"turn":4}"#).await;
+        reply(&l, 0, &err_body("finished")).await;
+        reply(&l, 0, &err_body("blocked")).await;
+        let r_kill = ok(&l, 0, r#"{"address":"t1","state":"finished","reason":"killed","labels":{},"argv":[],"cwd":"/"}"#).await;
+        reply(&l, 0, &err_body("not_found")).await;
+        let r_rm = ok(&l, 0, r#"{"removed":"t7"}"#).await;
+        reply(&l, 0, &err_body("live")).await;
+        reply(&l, 0, &err_body("not_found")).await;
+        for _ in 0..3 {
+            let (silent, _) = l.accept().await.unwrap();
+            tokio::time::sleep(ms(150)).await;
+            drop(silent);
+        }
+        (r_send1, r_send2, r_kill, r_rm)
+    });
+
+    assert_eq!(
+        c.send_text("t1", "echo hi").await.unwrap(),
+        SendOutcome {
+            turn: 3,
+            status: Some("idle".into()),
+            started: Some(true)
+        }
+    );
+    assert_eq!(
+        c.send_text("t1", "").await.unwrap(),
+        SendOutcome {
+            turn: 4,
+            status: None,
+            started: None
+        }
+    );
+    assert!(matches!(
+        c.send_text("t1", "x").await,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::Finished,
+            ..
+        })
+    ));
+    assert!(
+        matches!(c.send_text("t1", "x").await, Err(HerdrError::Rpc { kind: RpcErrorKind::Other(ref k), .. }) if k == "blocked")
+    );
+
+    let killed = c.kill_terminal("t1").await.unwrap();
+    assert_eq!(
+        (killed.address.as_str(), killed.state),
+        ("t1", TerminalState::Finished)
+    );
+    assert_eq!(
+        killed.end.and_then(|e| e.reason),
+        Some(FinishReason::Killed)
+    );
+    assert!(matches!(
+        c.kill_terminal("t9").await,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::NotFound,
+            ..
+        })
+    ));
+
+    assert_eq!(c.remove_terminal("t1").await.unwrap(), "t7");
+    assert!(matches!(
+        c.remove_terminal("t1").await,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::Live,
+            ..
+        })
+    ));
+    assert!(matches!(
+        c.remove_terminal("t9").await,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::NotFound,
+            ..
+        })
+    ));
+
+    for res in [
+        c.send_text("t1", "x").await.map(|_| ()),
+        c.kill_terminal("t1").await.map(|_| ()),
+        c.remove_terminal("t1").await.map(|_| ()),
+    ] {
+        assert!(matches!(res, Err(HerdrError::Io(e)) if e.kind() == io::ErrorKind::TimedOut));
+    }
+
+    let (r_send1, r_send2, r_kill, r_rm) = srv.await.unwrap();
+    assert_eq!(
+        (&r_send1["method"], &r_send1["params"]),
+        (
+            &json!("terminal.send"),
+            &json!({"terminal": "t1", "text": "echo hi"})
+        )
+    );
+    assert_eq!(r_send2["params"], json!({"terminal": "t1", "text": ""}));
+    assert_eq!(
+        (&r_kill["method"], &r_kill["params"]),
+        (&json!("terminal.kill"), &json!({"terminal": "t1"}))
+    );
+    assert_eq!(
+        (&r_rm["method"], &r_rm["params"]),
+        (&json!("terminal.rm"), &json!({"terminal": "t1"}))
+    );
+}
+
+#[tokio::test]
+async fn ends_terminal_running_all_steps_ignoring_not_found_and_keeping_first_error() {
+    let (_tmp, l, c) = bind();
+    let ok_kill = r#""result":{"address":"t1","state":"finished","reason":"killed","labels":{},"argv":[],"cwd":"/"}"#;
+    let ok_wait =
+        r#""result":{"terminal":"t1","ended":true,"reason":"exit","exit_code":0,"turn":0}"#;
+    let wait_to = r#""result":{"terminal":"t1","ended":false,"reason":"timeout","exit_code":null,"status":null,"turn":0}"#;
+    let ok_rm = r#""result":{"removed":"t1"}"#;
+    let nf = r#""error":{"code":-32000,"message":"nf","data":{"kind":"not_found"}}"#;
+    let fin = r#""error":{"code":-32000,"message":"fin","data":{"kind":"finished"}}"#;
+    let unavail = r#""error":{"code":-32000,"message":"down","data":{"kind":"unavailable"}}"#;
+    let live = r#""error":{"code":-32000,"message":"live","data":{"kind":"live"}}"#;
+
+    let scenarios: Vec<(&str, u64, [&str; 3], Option<RpcErrorKind>)> = vec![
+        ("happy path", 5000, [ok_kill, ok_wait, ok_rm], None),
+        ("all not_found", 500, [nf, nf, nf], None),
+        (
+            "wait timeout then rm ok",
+            500,
+            [ok_kill, wait_to, ok_rm],
+            None,
+        ),
+        (
+            "wait timeout then rm live",
+            500,
+            [ok_kill, wait_to, live],
+            Some(RpcErrorKind::Live),
+        ),
+        (
+            "finished error is not ignored",
+            500,
+            [fin, ok_wait, ok_rm],
+            Some(RpcErrorKind::Finished),
+        ),
+        (
+            "kill error keeps first and runs rest",
+            500,
+            [unavail, ok_wait, live],
+            Some(RpcErrorKind::Unavailable),
+        ),
+        (
+            "kill nf then wait error then rm live",
+            500,
+            [nf, unavail, live],
+            Some(RpcErrorKind::Unavailable),
+        ),
+    ];
+    let replies: Vec<[&'static str; 3]> = scenarios.iter().map(|(_, _, r, _)| *r).collect();
+    let srv = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for [b1, b2, b3] in replies {
+            seen.push([
+                reply(&l, 0, b1).await,
+                reply(&l, 0, b2).await,
+                reply(&l, 0, b3).await,
+            ]);
+        }
+        seen
+    });
+
+    for (name, wait_ms, _, expected) in &scenarios {
+        let res = c.end_terminal("t1", ms(*wait_ms)).await;
+        match expected {
+            None => assert!(res.is_ok(), "{name}: {res:?}"),
+            Some(exp) => assert!(
+                matches!(&res, Err(HerdrError::Rpc { kind, .. }) if kind == exp),
+                "{name}: expected {exp:?}, got {res:?}"
+            ),
+        }
+    }
+    for ((_, wait_ms, _, _), [r1, r2, r3]) in scenarios.iter().zip(srv.await.unwrap()) {
+        assert_eq!(r1["method"], "terminal.kill");
+        assert_eq!(r1["params"], json!({"terminal": "t1"}));
+        assert_eq!(r2["method"], "terminal.wait");
+        assert_eq!(
+            r2["params"],
+            json!({"terminal": "t1", "timeout": (*wait_ms as f64) / 1000.0})
+        );
+        assert_eq!(r3["method"], "terminal.rm");
+        assert_eq!(r3["params"], json!({"terminal": "t1"}));
+    }
 }

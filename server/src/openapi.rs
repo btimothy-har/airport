@@ -289,7 +289,7 @@ mod paths {
     #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn machine_list_sessions() {}
 
-    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/messages", params(("tower_id" = String, Path)), request_body = SendMessageRequest, responses((status = 200, body = SendMessageResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/messages", params(("tower_id" = String, Path)), request_body = SendMessageRequest, responses((status = 200, body = SendMessageResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_send_message() {}
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", params(("tower_id" = String, Path), ("flight_id" = String, Path)), request_body = AssignFlightRequest, responses((status = 200, body = AssignFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -454,20 +454,6 @@ mod tests {
             )
             .expect("open store"),
         );
-        let controller_mint = crate::auth::store::mint_token(
-            &store,
-            MintTokenRequest {
-                role: TokenRole::Controller,
-                tower_id: Some("t1".into()),
-                flight_id: None,
-                terminal_key: Some("controller:t1".into()),
-            },
-        )
-        .expect("mint controller token");
-        let controller_token = std::fs::read_to_string(&controller_mint.token_file)
-            .expect("read controller token")
-            .trim()
-            .to_string();
         let (events_tx, _) = tokio::sync::broadcast::channel(16);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
@@ -586,6 +572,8 @@ mod tests {
                 "post",
                 "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
             ),
+            ("get", "/api/v1/machine/towers/{tower_id}/sessions"),
+            ("post", "/api/v1/machine/towers/{tower_id}/messages"),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -624,11 +612,7 @@ mod tests {
                     StatusCode::UNAUTHORIZED,
                     "unauth {method_name} {concrete}"
                 );
-                let auth_token = if template == "/api/v1/machine/towers/{tower_id}/messages" {
-                    &controller_token
-                } else {
-                    &human_token
-                };
+                let auth_token = &human_token;
                 let req = Request::builder()
                     .method(method)
                     .uri(&concrete)
@@ -648,7 +632,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 13);
+        assert_eq!(tested, 11);
         let _ = std::fs::remove_dir_all(&home);
     }
 

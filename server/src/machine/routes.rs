@@ -1,10 +1,12 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
+use crate::machine::messages;
+use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
 use crate::routes::AppState;
 use axum::{
     Router,
-    extract::Path,
+    extract::{Path, Query, State},
     http::StatusCode,
     response::Response,
     routing::{get, post},
@@ -39,7 +41,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/messages",
-            post(send_message),
+            post(messages::send_message),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign",
@@ -87,7 +89,7 @@ fn require_human_or_own_flight(
     Ok(())
 }
 
-fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(), Response> {
+pub(super) fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(), Response> {
     if auth.identity.role == TokenRole::Human {
         return Err(api_error(
             StatusCode::FORBIDDEN,
@@ -157,18 +159,16 @@ pub async fn park_flight(
     not_implemented().await
 }
 
-pub async fn list_sessions(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    Query(query): Query<MachineSessionsQuery>,
+) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    not_implemented().await
-}
-
-pub async fn send_message(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
-    if let Err(resp) = require_tower_session(&auth, &tower_id) {
-        return resp;
-    }
-    not_implemented().await
+    handle_list_sessions(state, tower_id, query).await
 }
 
 pub async fn assign_flight(

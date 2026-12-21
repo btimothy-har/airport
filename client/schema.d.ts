@@ -3369,7 +3369,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
