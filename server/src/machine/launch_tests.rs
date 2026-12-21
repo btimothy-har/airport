@@ -209,7 +209,10 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
                 address: "t_sib".into(),
                 name: None,
                 state: TerminalState::Live,
-                labels: BTreeMap::new(),
+                labels: BTreeMap::from([
+                    ("airport.tower".into(), "tw_1".into()),
+                    ("airport.flight".into(), "osprey-2".into()),
+                ]),
                 parent: None,
                 foreground: None,
                 status: Some(TerminalStatus {

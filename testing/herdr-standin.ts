@@ -37,7 +37,7 @@ export type StandInRpcHandler = (
 export interface HerdrStandIn {
 	sockPath: string;
 	waitConnected(attempt?: number, timeoutMs?: number): Promise<void>;
-	sendStarted(terminal: string, status?: { app?: string; state: string } | null, statusMs?: number | null): void;
+	sendStarted(terminal: string, status?: { app?: string; state: string } | null, statusMs?: number | null, labels?: Record<string, string>): void;
 	sendStatus(terminal: string, status: { app?: string; state: string } | null, statusMs?: number | null): void;
 	sendFinished(terminal: string, reason?: string, exitCode?: number): void;
 	setNextSnapshot(terms: StandInTerminal[]): void;
@@ -84,7 +84,7 @@ export async function startHerdrStandIn(
 			while (Date.now() < end) { if (connCount >= attempt) return; await Bun.sleep(20); }
 			throw new Error(`timed out waiting for stand-in connection ${attempt}`);
 		},
-		sendStarted: (terminal, status = null, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "created", data: { address: terminal, state: "live", labels: {}, argv: [], cwd: "/w", status, status_ms: statusMs } } }),
+		sendStarted: (terminal, status = null, statusMs = Date.now(), labels = {}) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "created", data: { address: terminal, state: "live", labels, argv: [], cwd: "/w", status, status_ms: statusMs } } }),
 		sendStatus: (terminal, status, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "status", data: { status, status_ms: statusMs } } }),
 		sendFinished: (terminal, reason = "exited", exitCode = 0) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "finished", data: { reason, exit_code: exitCode } } }),
 		setNextSnapshot: terms => { nextTerms = terms; },

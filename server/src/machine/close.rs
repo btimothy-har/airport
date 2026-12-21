@@ -20,7 +20,8 @@ use crate::agents::sessions::store as sessions_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::live::{
-    conflict, flight_of, load_active_tower, others_in_worktree, read_live_terminals,
+    conflict, flight_of, flight_terminal, load_active_tower, others_in_worktree,
+    read_live_terminals,
 };
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
@@ -79,19 +80,21 @@ pub async fn close_flight(
     };
 
     let settling_guard = state.machine.hold_settling_terminal(&flight.terminal);
-    let client = match state.machine.herdr_client() {
-        Ok(c) => c,
-        Err(err) => return map_err(err),
-    };
-    if let Err(err) = client.end_terminal(&flight.terminal, END_TIMEOUT).await {
-        return api_error(
-            StatusCode::BAD_GATEWAY,
-            "herdr_error",
-            format!(
-                "flight {flight_id}: terminal {} could not be ended ({err}): end it, then close again",
-                flight.terminal
-            ),
-        );
+    if flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).is_some() {
+        let client = match state.machine.herdr_client() {
+            Ok(c) => c,
+            Err(err) => return map_err(err),
+        };
+        if let Err(err) = client.end_terminal(&flight.terminal, END_TIMEOUT).await {
+            return api_error(
+                StatusCode::BAD_GATEWAY,
+                "herdr_error",
+                format!(
+                    "flight {flight_id}: terminal {} could not be ended ({err}): end it, then close again",
+                    flight.terminal
+                ),
+            );
+        }
     }
 
     let key = flight_session_key(&tower.id, &flight.id, &flight.terminal);
