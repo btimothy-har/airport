@@ -239,6 +239,8 @@ mod tests {
             .unwrap()
             .as_nanos();
         let base = std::env::temp_dir().join(format!("ap-home-repo-{}-{n}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
         let uhome = base.join("home");
         let sub = uhome.join("sub");
         let link = base.join("home-link");
@@ -258,15 +260,16 @@ mod tests {
         git(&uhome, &["add", "a.txt"]);
         git(&uhome, &["commit", "-q", "-m", "init"]);
 
+        let sub_tower = tower_for(&sub);
         let uhome_s = uhome.to_string_lossy().into_owned();
         let link_s = link.to_string_lossy().into_owned();
-        for given in [
-            None,
-            Some(uhome_s.as_str()),
-            Some(link_s.as_str()),
-            Some("~/sub"),
+        for (tw, given) in [
+            (&tower, None),
+            (&tower, Some(uhome_s.as_str())),
+            (&tower, Some(link_s.as_str())),
+            (&sub_tower, Some("~/sub")),
         ] {
-            let err = resolve_target_repo(&tower, "home", "owl-1", given, &uhome, &[]).unwrap_err();
+            let err = resolve_target_repo(tw, "home", "owl-1", given, &uhome, &[]).unwrap_err();
             assert!(
                 err.contains("is the home folder, where omp makes no session worktree"),
                 "given={given:?} got: {err}"
