@@ -87,6 +87,13 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 			const merged = { labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t };
 			terms.set(t.address, merged);
 		},
+		async syncSnapshot(nextTerms: StandInTerminal[], attempt: number) {
+			const merged = nextTerms.map(t => ({ labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t }));
+			for (const t of merged) terms.set(t.address, t);
+			herdr.setNextSnapshot(merged);
+			herdr.dropClient();
+			await herdr.waitConnected(attempt);
+		},
 	};
 }
 
@@ -164,6 +171,14 @@ if (args[0] === "do") {
 		if (sp) sp.tabs.push({ id: tabId, name: payload.name, terminals: [{ terminal: term, pane: "p-" + term }] });
 		fs.writeFileSync(statePath, JSON.stringify(st));
 		console.log(JSON.stringify({ tab: tabId, terminal: term }));
+		process.exit(0);
+	}
+	if (cmd === "tab.close") {
+		for (const sp of st.spaces) {
+			sp.tabs = sp.tabs.filter((tb: { id: string }) => tb.id !== payload.id);
+		}
+		fs.writeFileSync(statePath, JSON.stringify(st));
+		console.log(JSON.stringify({}));
 		process.exit(0);
 	}
 	if (cmd === "tab.move") {

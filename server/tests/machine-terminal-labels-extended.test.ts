@@ -150,18 +150,20 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		);
 		expect(tkRivalBefore.ticket.assigned_to).toBe("t-rival");
 
-		// Push live terminals via created events so tkHeld remains claimed when assign checks holder/rival ownership.
-		standIn.standIn.sendStarted("t-target", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": tw1, "airport.flight": "target-1" });
+		// Push foreign terminals BEFORE t-target so waiting on t-target's activity proves all three events are applied in order.
 		standIn.standIn.sendStarted("t-holder", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": "other-tw", "airport.flight": "other-1" });
 		standIn.standIn.sendStarted("t-rival", { app: "omp", state: "idle" }, Date.now(), {});
-		// Wait until the server's Herdr feed has applied the created events.
+		standIn.standIn.sendStarted("t-target", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": tw1, "airport.flight": "target-1" });
 		await waitFor(
 			async () =>
 				(await readJson<TowerStatusResponse>(await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) })))
 					.flights.find(f => f.id === "target-1")?.activity ?? null,
 			act => act === "idle",
 		);
-
+		const tkHeldBefore = await readJson<{ ticket: { state: string } }>(
+			await fetch(`${srv.url}/api/v1/tickets/${tkHeld.id}`, { headers: hdrs(human) }),
+		);
+		expect(tkHeldBefore.ticket.state).toBe("claimed");
 		const ackNext = async () => {
 			const list = await waitFor(
 				async () =>
@@ -200,11 +202,18 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
 
 		await putFlight(srv, tw1, repo, "owl-1", "t-owl", wt);
+		await putFlight(srv, tw1, repo, "sentinel-1", "t-sentinel", wt);
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-1@t-owl`, terminal: "t-owl", run_id: "r1" });
-		// Push a live foreign terminal via created event (without triggering reconcile_snapshot) so the session stays live while the address holds foreign labels.
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/sentinel-1@t-sentinel`, terminal: "t-sentinel", run_id: "r1" });
+		// Push foreign t-owl BEFORE labelled t-sentinel; waiting on sentinel-1 proves t-owl is in TerminalTable without triggering reconcile_snapshot.
 		standIn.standIn.sendStarted("t-owl", { app: "omp", state: "blocked" }, Date.now(), { "airport.tower": tw1, "airport.flight": "other-9" });
-		await Bun.sleep(100);
-
+		standIn.standIn.sendStarted("t-sentinel", { app: "omp", state: "working" }, Date.now(), { "airport.tower": tw1, "airport.flight": "sentinel-1" });
+		await waitFor(
+			async () =>
+				(await readJson<TowerStatusResponse>(await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) })))
+					.flights.find(f => f.id === "sentinel-1")?.activity ?? null,
+			act => act === "working",
+		);
 		const status = await readJson<TowerStatusResponse>(
 			await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) }),
 		);
@@ -281,9 +290,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		db.run("INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at) VALUES (?, ?, ?, ?)", [repo, rival, rivalTok.tokenId, backdated]);
 		db.close();
 
-		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": "someone-else", "airport.role": "controller" } });
-		await Bun.sleep(100);
-
+		await standIn.syncSnapshot([{ address: "t-rival", state: "live", labels: { "airport.tower": "someone-else", "airport.role": "controller" } }], 2);
 		const res = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(res.status).toBe(200);
 		const body = await readJson<OpenTowerResponse>(res);
@@ -314,8 +321,10 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		})).status).toBe(200);
 
 		// First, simulate a TOCTOU swap: live table holds matching labels for t10 while terminal.get sees an unlabelled shell.
-		standIn.setTerminal({ address: "t10", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" }, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } });
-		await Bun.sleep(100);
+		await standIn.syncSnapshot(
+			[{ address: "t10", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" }, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } }],
+			2,
+		);
 		standIn.setTerminalRpcOnly({ address: "t10", state: "live", labels: {}, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } });
 		const sendsBefore = standIn.rpcLog.filter(c => c.method === "terminal.send").length;
 		const raceRes = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
@@ -324,10 +333,13 @@ describe("label checks on stored terminal addresses outside flight operations", 
 
 		// Then, once the live table also shows t10 unlabelled, open tower still sends no text and opens a fresh tower tab.
 		shim.setNextTerm("t11");
-		standIn.setTerminal({ address: "t-companion", state: "live", labels: {}, argv: ["zsh"], cwd: repo });
-		standIn.setTerminal({ address: "t10", state: "live", labels: {}, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } });
-		await Bun.sleep(100);
-
+		await standIn.syncSnapshot(
+			[
+				{ address: "t-companion", state: "live", labels: {}, argv: ["zsh"], cwd: repo },
+				{ address: "t10", state: "live", labels: {}, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } },
+			],
+			3,
+		);
 		const res = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
 		expect(res.status).toBe(200);
 		const body = await readJson<OpenTowerResponse>(res);

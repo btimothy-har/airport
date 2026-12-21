@@ -364,6 +364,15 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Ended
     );
+    // Unlabelled terminal also ends controller:t1 across snapshot.
+    reg(&deps, "controller:t1", "c1", "rc2");
+    deps.feed
+        .apply_for_test(snap_with(std::collections::BTreeMap::new()));
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        SessionPresence::Ended
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

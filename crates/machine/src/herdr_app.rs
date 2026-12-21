@@ -205,6 +205,17 @@ pub fn move_tab(
     Ok(())
 }
 
+/// Closes `tab_id` via `herdr-app do tab.close`.
+pub fn close_tab(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+    tab_id: &str,
+) -> Result<(), HerdrAppError> {
+    let payload = json!({ "id": tab_id }).to_string();
+    let _: Value = app_json(runner, env, &["do", "tab.close", &payload])?;
+    Ok(())
+}
+
 /// Splits `pane` in `direction` via `herdr-app do pane.split`.
 pub fn split_pane(
     runner: &dyn CommandRunner,
