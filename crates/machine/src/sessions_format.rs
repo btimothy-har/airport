@@ -44,7 +44,11 @@ pub fn title_of(text: &str) -> String {
     let clean = INVISIBLE_RE
         .replace_all(text, "")
         .replace(['\u{2028}', '\u{2029}'], " ");
-    fit(&clean, TITLE_COLUMNS)
+    let read: String = prompt_line(&clean)
+        .chars()
+        .take(TITLE_CODE_POINTS)
+        .collect();
+    fit(&read, TITLE_COLUMNS)
 }
 
 pub fn file_title(file: &Path) -> Result<Option<String>, TranscriptError> {
