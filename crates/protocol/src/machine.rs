@@ -3,12 +3,29 @@ use crate::deliveries::WaitOutcome;
 use crate::plans::{Plan, PlanAnswerAction};
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct OpenTowerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
-    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default = "default_true")]
+    pub restore: bool,
+}
+
+impl Default for OpenTowerRequest {
+    fn default() -> Self {
+        Self {
+            workspace_id: None,
+            folder: None,
+            restore: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,13 +215,21 @@ mod tests {
         let reconcile: ReconcileTowerRequest = serde_json::from_str("{}").expect("empty object");
         assert!(!reconcile.dry_run);
 
+        let empty_open: OpenTowerRequest = serde_json::from_str("{}").expect("empty open");
+        assert_eq!(empty_open.workspace_id, None);
+        assert_eq!(empty_open.folder, None);
+        assert!(empty_open.restore);
+
         let open = OpenTowerRequest {
             workspace_id: None,
-            folder: "/work/repo".into(),
+            folder: Some("/work/repo".into()),
+            restore: false,
         };
         let open_json = serde_json::to_value(&open).expect("serialize open");
-        assert_eq!(open_json, serde_json::json!({ "folder": "/work/repo" }));
-
+        assert_eq!(
+            open_json,
+            serde_json::json!({ "folder": "/work/repo", "restore": false })
+        );
         let new_flight = NewFlightRequest {
             id: None,
             title: "Build contract".into(),

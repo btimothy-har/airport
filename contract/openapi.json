@@ -7726,12 +7726,15 @@
       },
       "OpenTowerRequest": {
         "type": "object",
-        "required": [
-          "folder"
-        ],
         "properties": {
           "folder": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restore": {
+            "type": "boolean"
           },
           "workspace_id": {
             "type": [

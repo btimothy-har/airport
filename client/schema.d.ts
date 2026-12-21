@@ -1614,7 +1614,8 @@ export interface components {
             kind: components["schemas"]["PlanStepKind"];
         };
         OpenTowerRequest: {
-            folder: string;
+            folder?: string | null;
+            restore?: boolean;
             workspace_id?: string | null;
         };
         OpenTowerResponse: {

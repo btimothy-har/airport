@@ -197,6 +197,7 @@ pub async fn end_tower(
             "only human tokens can end towers",
         );
     }
+    let _guard = state.machine.open_tower_lock().lock_owned().await;
     match store::end_tower(&state.store, &state.events_tx, &tower_id) {
         Ok(res) => {
             for (token_id, token_file) in res.revoked_tokens {
