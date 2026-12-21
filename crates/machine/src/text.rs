@@ -115,7 +115,7 @@ pub fn escape_braces(value: &str) -> String {
 }
 
 #[rustfmt::skip]
-pub fn char_width(c: char) -> usize {
+fn char_width(c: char) -> usize {
     match c as u32 {
         0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
         | 0xFE20..=0xFE2F | 0x200B..=0x200D | 0xFE00..=0xFE0F => 0,
@@ -127,11 +127,11 @@ pub fn char_width(c: char) -> usize {
     }
 }
 
-pub fn display_width(s: &str) -> usize {
+fn display_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
 
-pub fn fit(line: &str, width: usize) -> String {
+pub(crate) fn fit(line: &str, width: usize) -> String {
     if display_width(line) <= width {
         return line.to_string();
     }
