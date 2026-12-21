@@ -1,5 +1,5 @@
 use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths, controller_argv, shell_line};
-use super::folder_claim::{FolderClaimErrorKind, folder_held_message};
+use super::folder_claim::{FolderClaimErrorKind, folder_held_by_tower_message};
 use super::tower_tab::{
     CONTROLLER_STARTING_MS, ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext,
     check_folder_available, claim_before_open, ensure_controller, find_controller_tab,
@@ -663,7 +663,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         (err.kind, err.message),
         (
             FolderClaimErrorKind::FolderClaimed,
-            folder_held_message("sp-other", &f.folder)
+            folder_held_by_tower_message("sp-other", &f.folder)
         )
     );
     assert!(r_held.ran("hc", "send").is_empty());
@@ -884,7 +884,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
             (err.kind, err.message),
             (
                 FolderClaimErrorKind::FolderClaimed,
-                folder_held_message("sp-other", &f.folder)
+                folder_held_by_tower_message("sp-other", &f.folder)
             )
         );
         assert!(!http_pre.has("POST", "/api/v1/towers"));

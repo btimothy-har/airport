@@ -101,7 +101,10 @@ describeCli("airport open tower CLI specs", target => {
 		expect(argv.some(w => w.startsWith("AIRPORT_TOKEN_FILE=") && w.endsWith(`spaces/${id}/controller.token`))).toBe(true);
 		expect(argv.some(w => w.includes(f.server!.humanTokenFile))).toBe(false);
 
-		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual([id]);
+		const claimsBefore = await admin.agents.listFolderClaims(f.placeKey);
+		expect(claimsBefore.map(c => c.tower_id)).toEqual([id]);
+		const tokenLink = path.join(path.dirname(f.repo), "state", "spaces", id, "controller.token");
+		const tokenTargetBefore = fs.readlinkSync(tokenLink);
 
 		const tabNewCount = f.world.did("tab.new").length;
 		f.world.shown = { space: "sp1", tab: sp1.tabs[1].id };
@@ -109,16 +112,26 @@ describeCli("airport open tower CLI specs", target => {
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
 		const sp2 = f.world.space("sp2", f.repo);
 		f.world.shown = { space: "sp2", tab: sp2.tabs[0].id };
+		const expectedRefusal = `this folder's tower is already open in workspace sp1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${f.placeKey}\` in a plain terminal)\n`;
 		const held = await f.run(runTarget, ["open", "tower"]);
-		expect(held.code).toBe(1);
-		expect(held.stdout).toBe("");
-		expect(held.stderr).toBe(
-			`this folder's tower is already open in workspace sp1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${f.placeKey}\` in a plain terminal)\n`,
-		);
+		expect(held).toEqual({ code: 1, stdout: "", stderr: expectedRefusal });
+		expect(held.stderr).not.toContain(id);
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
 		expect(() => fs.lstatSync(path.join(path.dirname(f.repo), "state", "spaces", "sp2", "controller.token"))).toThrow();
-		expect((await admin.agents.listTowers()).map(t => t.id)).toEqual([id]);
+		expect(await admin.agents.listTowers()).toMatchObject([{ id, workspace_id: "sp1" }]);
+		expect(await admin.agents.listFolderClaims(f.placeKey)).toEqual(claimsBefore);
+		expect(fs.readlinkSync(tokenLink)).toBe(tokenTargetBefore);
 		expect(sp2.tabs.some(t => t.name === "tower")).toBe(false);
+
+		// Fail closed when `hc ls` fails even if the holder's workspace and terminal are gone.
+		f.world.spaces.splice(f.world.spaces.indexOf(sp1), 1);
+		f.world.terminals.delete(towerTab.terminals[0]);
+		f.world.hcFail.set("ls", { kind: "unavailable", message: "herdr-core down" });
+		expect(await f.run(runTarget, ["open", "tower"])).toEqual({ code: 1, stdout: "", stderr: expectedRefusal });
+		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
+		expect(await admin.agents.listTowers()).toMatchObject([{ id, workspace_id: "sp1" }]);
+		expect(await admin.agents.listFolderClaims(f.placeKey)).toEqual(claimsBefore);
+		expect(fs.readlinkSync(tokenLink)).toBe(tokenTargetBefore);
 	});
 
 	test("reopening a folder in a new workspace preserves its tower, flight, read markers and controller session", async () => {

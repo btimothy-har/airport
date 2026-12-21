@@ -1,7 +1,7 @@
 use super::folder_claim::{
     CLAIM_IN_FLIGHT_MS, FolderClaimErrorKind, KnownTowerEntry, claim_folder,
-    ensure_folder_available, folder_held_message, is_claim_stale, list_folder_claims,
-    read_live_terminals, revoke_controller_token, run_tower,
+    ensure_folder_available, folder_held_by_tower_message, folder_held_message, is_claim_stale,
+    list_folder_claims, read_live_terminals, revoke_controller_token, run_tower,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::herdr::TerminalInfo;
@@ -174,6 +174,30 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
         Some(&exited_t1),
         100_000
     ));
+    // Detached workspace with a newer claim is in-flight until CLAIM_IN_FLIGHT_MS elapses.
+    let mut reattach = known_ctrl("tw_0000000000000001", "t1");
+    let reattach_tower = reattach
+        .get_mut("tw_0000000000000001")
+        .unwrap()
+        .tower
+        .as_mut()
+        .unwrap();
+    reattach_tower.workspace_id = None;
+    reattach_tower.controller.as_mut().unwrap().launched = 5_000;
+    assert!(!is_claim_stale(
+        &tw_c,
+        &reattach,
+        &[],
+        Some(&exited_t1),
+        at_30s - 1
+    ));
+    assert!(is_claim_stale(
+        &tw_c,
+        &reattach,
+        &[],
+        Some(&exited_t1),
+        at_30s
+    ));
 }
 
 #[test]
@@ -213,7 +237,10 @@ fn ensure_folder_available_uses_cas_on_stale_and_refuses_live_holder() {
     )
     .unwrap_err();
     assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
-    assert_eq!(err.message, folder_held_message("sp1", "/repos/alpha"));
+    assert_eq!(
+        err.message,
+        folder_held_by_tower_message("sp1", "/repos/alpha")
+    );
 
     // Own tower claim (held under a tw_ id attached to this workspace) succeeds with no release.
     let tw_body = r#"{"claims":[{"place_key":"/repos/alpha","tower_id":"tw_0000000000000001","token_id":"tok1","claimed_at":10000}]}"#;
@@ -241,9 +268,11 @@ fn ensure_folder_available_uses_cas_on_stale_and_refuses_live_holder() {
 
 #[test]
 fn claim_folder_and_list_folder_claims_map_conflict_and_older_server_404() {
-    let conflict = r#"{"error":"folder_claimed","message":"held","claim":{"place_key":"/repos/alpha","tower_id":"sp1"}}"#;
+    let with_ws = r#"{"error":"folder_claimed","message":"held","claim":{"place_key":"/repos/alpha","tower_id":"tw_0000000000000001","workspace_id":"ws-live"}}"#;
+    let no_ws = r#"{"error":"folder_claimed","message":"held","claim":{"place_key":"/repos/alpha","tower_id":"tw_0000000000000001","workspace_id":null}}"#;
     let http = FakeHttp::new(&[
-        raw(409, conflict),
+        raw(409, with_ws),
+        raw(409, no_ws),
         raw(404, "not found"),
         raw(404, r#"{"error":"not_found","message":"no tower"}"#),
         raw(404, "not found"),
@@ -252,7 +281,16 @@ fn claim_folder_and_list_folder_claims_map_conflict_and_older_server_404() {
 
     let e1 = claim_folder(&c, "sp2").unwrap_err();
     assert_eq!(e1.kind, FolderClaimErrorKind::FolderClaimed);
-    assert_eq!(e1.message, folder_held_message("sp1", "/repos/alpha"));
+    assert_eq!(e1.message, folder_held_message("ws-live", "/repos/alpha"));
+    assert!(!e1.message.contains("tw_0000000000000001"));
+
+    let e1_no_ws = claim_folder(&c, "sp2").unwrap_err();
+    assert_eq!(e1_no_ws.kind, FolderClaimErrorKind::FolderClaimed);
+    assert_eq!(
+        e1_no_ws.message,
+        folder_held_by_tower_message("tw_0000000000000001", "/repos/alpha")
+    );
+    assert!(!e1_no_ws.message.contains("workspace tw_"));
 
     let e2 = claim_folder(&c, "sp2").unwrap_err();
     assert_eq!(e2.kind, FolderClaimErrorKind::ServerOlder);

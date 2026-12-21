@@ -1,5 +1,5 @@
 use super::controller_command::CONTROLLER_TEMPLATE;
-use super::folder_claim::{FolderClaimError, FolderClaimErrorKind, folder_held_message};
+use super::folder_claim::{FolderClaimError, FolderClaimErrorKind, folder_held_by_tower_message};
 use super::give_tower::{
     check_server_api_version, give_tower, require_install_dir, run_open_tower_with,
 };
@@ -351,7 +351,7 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
         (err.kind, err.message),
         (
             FolderClaimErrorKind::FolderClaimed,
-            folder_held_message("sp-other", &repo_s)
+            folder_held_by_tower_message("sp-other", &repo_s)
         )
     );
     assert!(!made_called.get());
