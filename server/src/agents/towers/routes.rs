@@ -316,7 +316,7 @@ pub async fn get_tower_status(
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
-    let include_place = auth.identity.role != TokenRole::Pilot;
+    let not_pilot = auth.identity.role != TokenRole::Pilot;
     let pilot_flight_id = (auth.identity.role == TokenRole::Pilot)
         .then_some(auth.identity.flight_id.as_deref())
         .flatten();
@@ -325,13 +325,13 @@ pub async fn get_tower_status(
         &tower_id,
         state.clock,
         &state.herdr,
-        include_place,
+        not_pilot,
         pilot_flight_id,
     ) {
         Ok(s) => s,
         Err(e) => return map_err(e),
     };
-    if include_place {
+    if not_pilot {
         let omp_ids: Vec<String> = status
             .flights
             .iter()
