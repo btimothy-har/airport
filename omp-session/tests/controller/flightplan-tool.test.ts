@@ -12,7 +12,7 @@ afterEach(closeRigs);
 afterAll(closeRigs);
 
 describe("flightplan: the controller's tool", () => {
-	test("show reads the flight's session and plan from the server and formats objectives, steps, criteria, checks, hold, and answers without running the CLI", async () => {
+	test("show reads the flight's session and plan from the server and formats it through planShowText without running the CLI", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
 		await admin.agents.upsertFlight(SPACE, "a", {

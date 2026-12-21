@@ -312,7 +312,6 @@ export async function boot(
 		["controller", "updates.ts"],
 		["controller", "flight-tool.ts"],
 		["controller", "flightplan-tool.ts"],
-		["controller", "plan-format.ts"],
 		["controller", "scratchpad-tool.ts"],
 		["controller", "scratchpad-command.ts"],
 		["flight", "server-mailbox.ts"],
