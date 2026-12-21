@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io;
 
 use serde::de::DeserializeOwned;
@@ -8,11 +9,11 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 
 use super::types::{
-    CoreInfo, HerdrEndpoint, HerdrError, ReconnectPolicy, Snapshot, StreamEvent, Timeouts,
+    CoreInfo, HerdrEndpoint, HerdrError, ReconnectPolicy, Snapshot, StreamEvent, Terminal, Timeouts,
 };
 use super::wire::{
-    PROTOCOL_GENERATION, ParsedNotification, WireHelloResult, WireSubscribeResult, decode_response,
-    encode_request, into_snapshot, parse_notification,
+    PROTOCOL_GENERATION, ParsedNotification, WireHelloResult, WireSubscribeResult, WireTerminal,
+    decode_response, encode_request, into_snapshot, parse_notification,
 };
 
 // Bounded so a slow consumer stops reading the socket and Herdr core's `missed` snapshot recovers it.
@@ -54,6 +55,62 @@ impl HerdrClient {
         tokio::spawn(run_stream_loop(endpoint, policy, timeouts, tx));
         EventStream { rx }
     }
+
+    /// Reads the current label map of `terminal` via `terminal.get`.
+    pub async fn read_labels(
+        &self,
+        terminal: &str,
+    ) -> Result<BTreeMap<String, String>, HerdrError> {
+        validate_terminal(terminal)?;
+        let raw: WireTerminal = self
+            .call("terminal.get", json!({ "terminal": terminal }))
+            .await?;
+        Ok(Terminal::from(raw).labels)
+    }
+
+    /// Updates labels on `terminal` via `terminal.label` (an empty value `""` removes that key)
+    /// and returns the server's resulting full label map.
+    pub async fn set_labels<K, V, I>(
+        &self,
+        terminal: &str,
+        labels: I,
+    ) -> Result<BTreeMap<String, String>, HerdrError>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        validate_terminal(terminal)?;
+        let map: BTreeMap<String, String> = labels
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let raw: WireTerminal = self
+            .call(
+                "terminal.label",
+                json!({ "terminal": terminal, "labels": map }),
+            )
+            .await?;
+        Ok(Terminal::from(raw).labels)
+    }
+
+    async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<T, HerdrError> {
+        tokio::time::timeout(self.timeouts.effective_request(), async {
+            let (mut r, mut w, _) = connect_and_hello(&self.endpoint).await?;
+            rpc_call(&mut r, &mut w, 2, method, params).await
+        })
+        .await
+        .map_err(|_| {
+            HerdrError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Herdr core {method} timed out"),
+            ))
+        })?
+    }
 }
 
 pub struct EventStream {
@@ -65,6 +122,15 @@ impl EventStream {
     pub async fn next(&mut self) -> Option<StreamEvent> {
         self.rx.recv().await
     }
+}
+
+fn validate_terminal(terminal: &str) -> Result<(), HerdrError> {
+    if terminal.trim().is_empty() {
+        return Err(HerdrError::InvalidInput(
+            "terminal must not be empty".into(),
+        ));
+    }
+    Ok(())
 }
 
 // Connect directly to the Unix socket; `hc connect` would auto-start herdr-core when stopped.
