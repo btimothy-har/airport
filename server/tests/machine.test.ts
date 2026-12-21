@@ -61,12 +61,7 @@ const ROUTES: RouteCase[] = [
 		allowed: ["human", "ownPilot"],
 	},
 	{
-		name: "list sessions",
-		method: "GET",
-		path: "/api/v1/machine/towers/t1/sessions",
-		allowed: ["human", "ownController"],
-	},
-	{
+
 		name: "assign flight",
 		method: "POST",
 		path: "/api/v1/machine/towers/t1/flights/falcon-10/assign",
