@@ -121,6 +121,11 @@ struct WireLabelsData {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct WireRemoveResult {
+    pub(crate) removed: String,
+}
+
+#[derive(Deserialize)]
 struct WireNotification {
     method: String,
     #[serde(default)]

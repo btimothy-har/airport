@@ -30,6 +30,7 @@ describe("machine client", () => {
 			method: string;
 			path: string;
 			body: unknown;
+			error?: typeof AirportError;
 		}> = [
 			{
 				name: "openTower",
@@ -86,6 +87,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/messages",
 				body: { to: "controller", text: "ready" },
+				error: AirportError,
 			},
 			{
 				name: "assignFlight",
@@ -105,7 +107,7 @@ describe("machine client", () => {
 
 		for (const item of cases) {
 			rec.calls.length = 0;
-			await expect(item.call(), item.name).rejects.toThrow(NotImplementedError);
+			await expect(item.call(), item.name).rejects.toThrow(item.error ?? NotImplementedError);
 			expect(rec.calls[0], item.name).toMatchObject({
 				method: item.method,
 				url: `${srv.url}${item.path}`,
