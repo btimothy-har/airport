@@ -1,4 +1,4 @@
-//! `airport open` (boards and choosers) and `airport choose`.
+//! `airport open` (tower and choosers) and `airport choose`.
 
 use crate::AirportError;
 use crate::auth::user_home_with_override;
@@ -10,15 +10,12 @@ use crate::tower::give_tower::{
 };
 use airport_machine::run::{CommandRunner, exit_code};
 use airport_machine::{Clock, Env};
-use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
-const TICKETS_TAB: &str = "Tickets";
-const TICKETS_MOD: &str = "airport-tickets";
 // Herdr learns of a terminal a moment after `hc run` answers; until then its peek fails.
 const PEEK_TRIES: usize = 10;
 const PEEK_WAIT: Duration = Duration::from_millis(300);
@@ -55,6 +52,7 @@ fn system_interactive(
         Err(e) => Err(AirportError::new(e.to_string())),
     }
 }
+
 fn has_overlay(runner: &dyn CommandRunner, name: &str) -> Result<bool, AirportError> {
     let status: Value = app_json(runner, &["status"])?;
     Ok(status["overlays"]
@@ -70,75 +68,21 @@ fn kill_terminal(runner: &dyn CommandRunner, address: &str) -> Result<(), Airpor
     }
 }
 
-fn open_view(runner: &dyn CommandRunner, as_tab: bool) -> Result<(), AirportError> {
-    let listed: Value = app_json(runner, &["ls"])?;
-    let Some(space) = listed["spaces"]
-        .as_array()
-        .and_then(|xs| xs.iter().find(|s| s["active"].as_bool() == Some(true)))
-    else {
-        return Err(AirportError::new("open tickets needs a workspace"));
-    };
-    let space_id = space["id"].as_str().unwrap_or_default();
-    let tab_id = space["tabs"]
-        .as_array()
-        .and_then(|ts| ts.iter().find(|t| t["name"].as_str() == Some(TICKETS_TAB)))
-        .and_then(|t| t["id"].as_str());
-    let popup = serde_json::json!({ "name": TICKETS_MOD }).to_string();
-    if tab_id.is_none() && !as_tab {
-        let _: Value = app_json(runner, &["do", "mod.open", &popup])?;
-        return Ok(());
-    }
-    if has_overlay(runner, TICKETS_MOD)? {
-        let _: Value = app_json(runner, &["do", "mod.open", &popup])?;
-    }
-    if let Some(id) = tab_id {
-        let payload = serde_json::json!({ "id": id }).to_string();
-        let _: Value = app_json(runner, &["do", "tab.select", &payload])?;
-    } else {
-        #[derive(Serialize)]
-        struct ModProps<'a> {
-            space: &'a str,
-        }
-        #[derive(Serialize)]
-        struct ModTabNewPayload<'a> {
-            space: &'a str,
-            name: &'a str,
-            #[serde(rename = "mod")]
-            mod_name: &'a str,
-            props: ModProps<'a>,
-        }
-        let payload = serde_json::to_string(&ModTabNewPayload {
-            space: space_id,
-            name: TICKETS_TAB,
-            mod_name: TICKETS_MOD,
-            props: ModProps { space: space_id },
-        })
-        .expect("serialize tab.new payload");
-        let _: Value = app_json(runner, &["do", "tab.new", &payload])?;
-    }
-    let _: Value = app_json(runner, &["do", "airport-tickets.focus"])?;
-    Ok(())
-}
 
 pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>, AirportError> {
-    match name {
-        Some("tower") => {
-            let lines = run_open_tower(
-                ctx.env,
-                ctx.install_dir,
-                Some(ctx.user_home),
-                ctx.runner,
-                ctx.clock,
-            )?;
-            return Ok((!lines.is_empty()).then(|| lines.join("\n")));
-        }
-        Some("tickets") => return open_view(ctx.runner, false).map(|()| None),
-        Some("tickets-tab") => return open_view(ctx.runner, true).map(|()| None),
-        _ => {}
+    if name == Some("tower") {
+        let lines = run_open_tower(
+            ctx.env,
+            ctx.install_dir,
+            Some(ctx.user_home),
+            ctx.runner,
+            ctx.clock,
+        )?;
+        return Ok((!lines.is_empty()).then(|| lines.join("\n")));
     }
     let Some(chooser) = ChooserKind::parse(name) else {
         return Err(AirportError::new(
-            "open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower",
+            "open needs a chooser or the tower: yazi or lazygit or tower",
         ));
     };
     let install = require_install_dir(ctx.install_dir)?;

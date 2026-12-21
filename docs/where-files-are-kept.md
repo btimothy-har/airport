@@ -9,8 +9,7 @@ The checkout install copies everything it needs into the Herdr home (`~/.config/
 | What it writes | Where |
 |---|---|
 | The keeper mod (key bridge) | `<herdr home>/mods/airport/` |
-| The ticket board mod | `<herdr home>/mods/airport-tickets/` |
-| The airport's four keys (`cmd-shift-n`, `cmd-alt-n`, `cmd-alt-t`, `cmd-shift-t`), when `layout:airport` is absent | `<herdr home>/keys.json` |
+| The airport's three keys (`cmd-shift-n`, `cmd-alt-n`, `cmd-alt-t`), when `layout:airport` is absent | `<herdr home>/keys.json` |
 | The Rust CLI binary | `<herdr home>/airport/bin/airport` |
 | The Rust server binary (written by `make airport SERVER=1`, kept by a plain `make airport` or `make airport SERVER=0`) | `<herdr home>/airport/bin/airport-server` |
 | The `server-version` file, `<version> <commit>` of the airport build that laid `bin/airport-server` (written and kept along with the binary) | `<herdr home>/airport/server-version` |

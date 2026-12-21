@@ -52,9 +52,9 @@ Switch to another layout (`herdr-app do layout.switch --name main`) and close th
 Remove the following:
 
 - `<herdr home>/layouts/airport.json` and `<herdr home>/layouts/.state/airport.json`.
-- `<herdr home>/mods/airport/` and `<herdr home>/mods/airport-tickets/`.
+- `<herdr home>/mods/airport/`.
 - `<herdr home>/airport/`, including the wrapper and `bin/airport` and `bin/airport-server`.
-- The airport bindings (`airport.yazi`, `airport.lazygit`, `airport.tower`, `airport.tickets`) from `layout:airport` in `<herdr home>/keys.json`, or from the section you moved them to.
+- The airport bindings (`airport.yazi`, `airport.lazygit`, `airport.tower`) from `layout:airport` in `<herdr home>/keys.json`, or from the section you moved them to.
 - The `~/.local/bin/airport` (or `$XDG_BIN_HOME/airport`) link, only if it points to this install's wrapper.
 
 To delete your data too, remove the state folder, server home, and person token (`$XDG_CONFIG_HOME/airport/human-token` or `~/.config/airport/human-token`) listed in [Where files are kept](where-files-are-kept.md). This deletes server tickets, tokens, and backups in the server home, as well as any data in the state folder you remove. Flight working copies under `~/.airport/wt/` and their branches are not removed.

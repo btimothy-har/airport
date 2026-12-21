@@ -33,7 +33,7 @@ On macOS, run `airport server-agent on` to start the server and enable it at log
 2. The controller sits at the top and waits. It sends nothing to a model until you type. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
 3. The controller works out the task with you, then files it as a ticket and starts a flight for it. The flight appears nested under the controller in Herdr's agents list and works in its own copy of the repository, under `~/.airport/wt/`.
 4. The flight reports back through its ticket, usually with a draft pull request. The controller tells you what needs your decision; it merges nothing without your yes.
-5. Look at the tickets with `cmd-shift-t` (the board) or `airport tickets` in any terminal.
+5. Look at the tickets with `airport tickets` in any terminal, or ask the controller.
 
 When a flight is finished, `airport close <flight>` ends it. It saves what was not committed as a patch and deletes no branch.
 
@@ -64,7 +64,7 @@ All of them, with their output and refusals, are in [Commands](docs/commands.md)
 - [Towers](docs/towers.md): when a workspace gets one, and how it is restored on demand.
 - [The controller](docs/controller.md) and [what it is told](docs/controller-updates.md).
 - [Flights](docs/flights.md): how they start, where they work and how they end.
-- [Tickets](docs/tickets.md) and [the ticket board](docs/ticket-board.md).
+- [Tickets](docs/tickets.md).
 - [The scratchpad](docs/scratchpad.md), [extras](docs/extras.md) and [reporting a problem with the airport](docs/reporting.md).
 - [Where files are kept](docs/where-files-are-kept.md).
 - [Running the tests](docs/tests.md).
