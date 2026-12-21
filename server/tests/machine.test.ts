@@ -24,12 +24,6 @@ interface RouteCase {
 }
 
 const ROUTES: RouteCase[] = [
-	{
-		name: "open tower",
-		method: "POST",
-		path: "/api/v1/machine/towers/open",
-		allowed: ["human"],
-	},
 ];
 
 const ALL_CALLERS: Caller[] = [

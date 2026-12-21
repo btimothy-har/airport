@@ -1545,8 +1545,8 @@ export interface components {
             kind: components["schemas"]["PlanStepKind"];
         };
         OpenTowerRequest: {
-            folder: string;
-            workspace_id?: string | null;
+            folder?: string | null;
+            restore?: boolean;
         };
         OpenTowerResponse: {
             created: boolean;
@@ -2829,7 +2829,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

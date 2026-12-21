@@ -88,6 +88,16 @@ impl LaunchError {
     }
 }
 
+fn store_err_msg(err: &StoreError) -> &str {
+    match err {
+        StoreError::BadRequest(m)
+        | StoreError::Forbidden(m)
+        | StoreError::NotFound(m)
+        | StoreError::Conflict(m)
+        | StoreError::Internal(m) => m,
+    }
+}
+
 fn release_tickets_after_failed_launch(
     state: &AppState,
     tower_id: &str,
@@ -271,7 +281,12 @@ where
             }
             if is_continued {
                 let rows = list_session_rows(&state_owned.store, &tower_owned.id, Some(&session))
-                    .map_err(|e| (LaunchErrorKind::Internal, format!("cannot list sessions: {e:?}")))?;
+                    .map_err(|e| {
+                        (
+                            LaunchErrorKind::Internal,
+                            format!("cannot list sessions: {}", store_err_msg(&e)),
+                        )
+                    })?;
                 if let Some(wt) = rows
                     .into_iter()
                     .find(|r| r.key == session)

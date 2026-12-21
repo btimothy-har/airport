@@ -57,6 +57,14 @@ impl HerdrClient {
         EventStream { rx }
     }
 
+    pub async fn get_terminal(&self, terminal: &str) -> Result<Terminal, HerdrError> {
+        validate_terminal(terminal)?;
+        let raw: WireTerminal = self
+            .call("terminal.get", json!({ "terminal": terminal }))
+            .await?;
+        Ok(Terminal::from(raw))
+    }
+
     /// Reads the current label map of `terminal` via `terminal.get`.
     pub async fn read_labels(
         &self,

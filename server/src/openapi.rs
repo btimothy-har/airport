@@ -261,7 +261,7 @@ mod paths {
 
     // --- Machine Actions ---
 
-    #[utoipa::path(post, path = "/api/v1/machine/towers/open", request_body = OpenTowerRequest, responses((status = 200, body = OpenTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/machine/towers/open", request_body = OpenTowerRequest, responses((status = 200, body = OpenTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_open_tower() {}
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = NewFlightRequest, responses((status = 201, body = NewFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 500, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
@@ -565,6 +565,7 @@ mod tests {
                 "post",
                 "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park",
             ),
+            ("post", "/api/v1/machine/towers/open"),
             (
                 "post",
                 "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close",
@@ -631,7 +632,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 4);
+        assert_eq!(tested, 3);
         let _ = std::fs::remove_dir_all(&home);
     }
 

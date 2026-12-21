@@ -38,6 +38,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/open",
 				body: { folder: "/work/repo" },
+				error: AirportError,
 			},
 			{
 

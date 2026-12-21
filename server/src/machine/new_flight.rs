@@ -29,7 +29,7 @@ use crate::agents::sessions::store::forget_sessions;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
 use crate::machine::flight_repo::resolve_target_repo;
-use crate::machine::launch::{LaunchSpec, launch_flight};
+use crate::machine::launch::{LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
     conflict, herdr_unavailable, load_active_tower, read_live_terminals, tower_label,
 };
@@ -361,8 +361,12 @@ pub async fn handle_new_flight(
             }
             Err(err) => {
                 let msg = drop_worktree(err.message, err.still_running).await;
-                if upsert_conflict.load(Ordering::SeqCst) {
+                if upsert_conflict.load(Ordering::SeqCst)
+                    || err.kind == LaunchErrorKind::SharedWorktree
+                {
                     conflict(msg)
+                } else if err.kind == LaunchErrorKind::Internal {
+                    map_err(StoreError::Internal(msg))
                 } else {
                     bad_gateway("launch_failed", msg)
                 }
