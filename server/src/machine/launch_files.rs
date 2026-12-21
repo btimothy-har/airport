@@ -236,9 +236,21 @@ mod tests {
         );
         let token_id = fs::read_to_string(&id_file).unwrap().trim().to_string();
         assert!(!token_id.is_empty());
+        let stored_file: String = store
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT token_file FROM tokens WHERE token_id = ?1",
+                    [&token_id],
+                    |r| r.get(0),
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&stored_file));
+        assert!(!fs::read_to_string(&link).unwrap().trim().is_empty());
 
         revoke_flight_token(&store, &ap_home, "tw_1", "falcon-10").unwrap();
-        assert!(!link.exists() && !id_file.exists());
+        assert!(fs::symlink_metadata(&link).is_err() && !id_file.exists());
         let revoked_at: Option<i64> = store
             .with_conn(|c| {
                 c.query_row(
@@ -253,6 +265,22 @@ mod tests {
 
         // Idempotent when files are already gone.
         revoke_flight_token(&store, &ap_home, "tw_1", "falcon-10").unwrap();
+
+        // Rollback when symlink rename fails (existing directory at link path): revokes token and removes id file.
+        fs::create_dir_all(&link).unwrap();
+        assert!(mint_flight_token(&store, &ap_home, "tw_1", "falcon-10", "t_fail").is_err());
+        assert!(!id_file.exists());
+        let live_count: i64 = store
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM tokens WHERE flight_id = 'falcon-10' AND revoked_at IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+        assert_eq!(live_count, 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }
