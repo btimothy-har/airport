@@ -125,7 +125,7 @@ function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Rec
 }
 
 /** Starts a fresh Rust server with one git-repo tower, one flight, and minted controller + pilot tokens. */
-async function startWorld(): Promise<TestWorld> {
+async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorld> {
 	const dir = scratch();
 	const repo = path.join(dir, "repo");
 	const worktree = path.join(dir, "wt-a");
@@ -151,15 +151,17 @@ async function startWorld(): Promise<TestWorld> {
 		label: TOWER_LABEL,
 		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 	});
-	await human.agents.upsertFlight(SPACE, FLIGHT_ID, {
-		id: FLIGHT_ID,
-		title: "Test flight",
-		charter: "Live omp test",
-		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
-		terminal: TERMINAL,
-		launched: 1_000,
-		copy: { path: worktree, branch: "wt/a", base: "main" },
-	});
+	if (opts.withFlight ?? true) {
+		await human.agents.upsertFlight(SPACE, FLIGHT_ID, {
+			id: FLIGHT_ID,
+			title: "Test flight",
+			charter: "Live omp test",
+			repo: { key: placeKey, label: TOWER_LABEL, main: repo },
+			terminal: TERMINAL,
+			launched: 1_000,
+			copy: { path: worktree, branch: "wt/a", base: "main" },
+		});
+	}
 	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: `controller:${SPACE}` });
 	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
@@ -376,7 +378,7 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
-		const world = await startWorld();
+		const world = await startWorld({ withFlight: false });
 		const provider = standInProvider([
 			{ tool: "flight", input: { op: "updates" } },
 			"text",
