@@ -461,68 +461,32 @@ mod tests {
         let mut last = HashMap::new();
         assert_eq!(feed.terminal_activity("pw"), (None, None));
 
-        let cases = [
-            (
-                "pw",
-                TerminalState::Live,
-                Some(StatusState::Working),
-                Some(10),
-                (Some(SessionActivity::Working), Some(10)),
-            ),
-            (
-                "pi",
-                TerminalState::Live,
-                Some(StatusState::Idle),
-                Some(20),
-                (Some(SessionActivity::Idle), Some(20)),
-            ),
-            (
-                "pd",
-                TerminalState::Live,
-                Some(StatusState::Done),
-                Some(30),
-                (Some(SessionActivity::Idle), Some(30)),
-            ),
-            (
-                "pb",
-                TerminalState::Live,
-                Some(StatusState::Blocked),
-                Some(40),
-                (Some(SessionActivity::Blocked), Some(40)),
-            ),
-            (
-                "pe",
-                TerminalState::Live,
-                Some(StatusState::Error),
-                Some(50),
-                (Some(SessionActivity::Error), Some(50)),
-            ),
-            ("pn", TerminalState::Live, None, None, (None, None)),
-            (
-                "po",
-                TerminalState::Live,
-                Some(StatusState::Other("x".into())),
-                Some(60),
-                (None, None),
-            ),
-            (
-                "pf",
-                TerminalState::Finished,
-                Some(StatusState::Working),
-                Some(70),
-                (None, None),
-            ),
-        ];
-        feed.apply_for_test(StreamEvent::Connected(snap(
-            cases
-                .iter()
-                .map(|(a, s, st, ms, _)| mk(a, s.clone(), st.clone(), *ms))
-                .collect(),
-        )));
-        for (addr, _, _, _, expected) in &cases {
-            assert_eq!(feed.terminal_activity(addr), *expected);
+        use SessionActivity as A;
+        use StatusState as S;
+        use TerminalState as T;
+        let live = |a, st, ms| mk(a, T::Live, st, ms);
+        feed.apply_for_test(StreamEvent::Connected(snap(vec![
+            live("pw", Some(S::Working), Some(10)),
+            live("pi", Some(S::Idle), Some(20)),
+            live("pd", Some(S::Done), Some(30)),
+            live("pb", Some(S::Blocked), Some(40)),
+            live("pe", Some(S::Error), Some(50)),
+            live("pn", None, None),
+            live("po", Some(S::Other("x".into())), Some(60)),
+            mk("pf", T::Finished, Some(S::Working), Some(70)),
+        ])));
+        for (a, exp) in [
+            ("pw", (Some(A::Working), Some(10))),
+            ("pi", (Some(A::Idle), Some(20))),
+            ("pd", (Some(A::Idle), Some(30))),
+            ("pb", (Some(A::Blocked), Some(40))),
+            ("pe", (Some(A::Error), Some(50))),
+            ("pn", (None, None)),
+            ("po", (None, None)),
+            ("pf", (None, None)),
+        ] {
+            assert_eq!(feed.terminal_activity(a), exp);
         }
-        // Initial Connected seeds last_activity without clearing ack marks.
         assert_eq!(
             update_last_activity(&feed, &mut last, Some(ActivityEvent::InitialSnapshot)),
             (vec![], true)
@@ -565,5 +529,112 @@ mod tests {
             update_last_activity(&feed, &mut last, Some(ActivityEvent::RefreshSnapshot)),
             (vec!["pb".to_string()], true)
         );
+    }
+
+    #[tokio::test]
+    async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stalling_feed() {
+        let dir = std::env::temp_dir().join(format!("as-ha-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(
+            crate::store::Store::open_for_test(
+                &dir.join("airport.db"),
+                &dir,
+                crate::store::StoreConfig::default(),
+            )
+            .unwrap(),
+        );
+        store
+            .with_conn(|c| {
+                c.execute_batch(
+                    "INSERT INTO towers(id, place_key, place_path, created_at) VALUES ('t1', '/p1', '/p1', 1);
+                     INSERT INTO towers(id, place_key, place_path, created_at, ended_at) VALUES ('t_old', '/p2', '/p2', 1, 2);
+                     INSERT INTO flights(tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
+                       VALUES ('t1', 'f1', 'a', 'c', '{}', 'med', 'p1', 1, '{}'),
+                              ('t_old', 'fo', 'a', 'c', '{}', 'med', 'p1', 1, '{}');
+                     INSERT INTO flight_conditions(tower_id, flight_terminal, condition)
+                       VALUES ('t1', 'f1@p1', 'idle'), ('t1', 'f1@p1', 'blocked'),
+                              ('t1', 'f1@p1', 'error'), ('t1', 'f1@p1', 'held'),
+                              ('t_old', 'fo@p1', 'idle');",
+                )
+                .map_err(crate::store::internal)
+            })
+            .unwrap();
+
+        assert_eq!(
+            clear_terminal_activity_marks(&store, &["p1".into()]).unwrap(),
+            vec!["t1"]
+        );
+        let remaining: Vec<(String, String)> = store
+            .with_conn(|c| {
+                let mut st = c.prepare("SELECT tower_id, condition FROM flight_conditions ORDER BY tower_id, condition").map_err(crate::store::internal)?;
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(crate::store::internal)?.collect::<Result<Vec<_>, _>>().map_err(crate::store::internal)
+            })
+            .unwrap();
+        assert_eq!(
+            remaining,
+            vec![
+                ("t1".into(), "held".into()),
+                ("t_old".into(), "idle".into())
+            ]
+        );
+
+        // Fault on clear_terminal_activity_marks logs job_error job=herdr_activity and feed stays alive.
+        store
+            .with_conn(|c| {
+                c.execute_batch(
+                    "INSERT INTO flight_conditions(tower_id, flight_terminal, condition) VALUES ('t1', 'f1@p1', 'idle');
+                     CREATE TRIGGER abort_fc BEFORE DELETE ON flight_conditions BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+                )
+                .map_err(crate::store::internal)
+            })
+            .unwrap();
+        let sock = dir.join("h.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let srv = tokio::spawn(async move {
+            let t1 = r#"{"address":"p1","state":"live","status":{"state":"working"},"status_ms":10,"labels":{},"argv":[],"cwd":"/w"}"#;
+            let mut s = accept_sub(&listener, 1, &format!("[{t1}]")).await;
+            let ev1 = "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"seq\":2,\"terminal\":\"p1\",\"type\":\"status\",\"data\":{\"status\":{\"state\":\"idle\"},\"status_ms\":20}}}\n";
+            let ev2 = "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"seq\":3,\"terminal\":\"p1\",\"type\":\"status\",\"data\":{\"status\":{\"state\":\"blocked\"},\"status_ms\":30}}}\n";
+            s.write_all(ev1.as_bytes()).await.unwrap();
+            s.write_all(ev2.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let feed = HerdrFeed::new();
+        let (events_tx, _) = tokio::sync::broadcast::channel(16);
+        let deps = ReconcileDeps {
+            store: Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            connections: crate::connections::ConnectionRegistry::new(),
+            feed: Arc::clone(&feed),
+        };
+        let notifier = Arc::new(InboxNotifier::new(
+            Arc::clone(&store),
+            events_tx,
+            crate::agents::towers::store::ClockConfig::default(),
+        ));
+        let log = RequestLog::open(&dir, crate::log::LogConfig::default());
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = feed
+            .spawn(Some(sock), shutdown_rx, log, Some((deps, notifier)))
+            .unwrap();
+        wait_until("feed survived error and applied ev2", || {
+            feed.terminal_activity("p1") == (Some(SessionActivity::Blocked), Some(30))
+        })
+        .await;
+        let _ = shutdown_tx.send(true);
+        let _ = handle.await;
+        srv.abort();
+        let log_text: String = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("requests.log"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .collect();
+        assert!(
+            log_text.contains("job_error job=herdr_activity"),
+            "log was: {log_text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
