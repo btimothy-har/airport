@@ -167,6 +167,10 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const disc = await post(url, human);
 		expect(disc.status).toBe(503);
 		expect((await readJson<{ error: string }>(disc)).error).toBe("herdr_unavailable");
+		expect((await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }))).flights).toEqual([
+			expect.objectContaining({ id: "hawk-1", terminal: "t1" }),
+		]);
+		expect(fs.existsSync(wt)).toBe(true);
 
 		const home2 = mkHome();
 		const { repo: repo2, wt: wt2 } = makeGitWorktree(home2, "wt-run");
@@ -183,8 +187,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect((await post(`${srv2.url}/api/v1/towers`, h2, { id: "tw2", place_key: endedPlace, place_path: endedPlace })).status).toBe(201);
 		expect((await post(`${srv2.url}/api/v1/towers/tw2/end`, h2, {})).status).toBe(200);
 
-		expect((await post(`${srv2.url}/api/v1/machine/towers/missing/flights/hawk-1/start`, h2)).status).toBe(404);
-		expect((await post(`${srv2.url}/api/v1/machine/towers/tw1/flights/missing/start`, h2)).status).toBe(404);
+		const missTower = await post(`${srv2.url}/api/v1/machine/towers/missing/flights/hawk-1/start`, h2);
+		expect(missTower.status).toBe(404);
+		expect((await readJson<{ message: string }>(missTower)).message).toBe("tower 'missing' not found");
+		const missFlight = await post(`${srv2.url}/api/v1/machine/towers/tw1/flights/missing/start`, h2);
+		expect(missFlight.status).toBe(404);
+		expect((await readJson<{ message: string }>(missFlight)).message).toBe("no flight missing");
 		const ended = await post(`${srv2.url}/api/v1/machine/towers/tw2/flights/hawk-1/start`, h2);
 		expect(ended.status).toBe(409);
 		expect((await readJson<{ message: string }>(ended)).message).toBe("tower 'tw2' has ended");
@@ -350,6 +358,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect(failBody.message).toContain("flight owl-2: terminal t2 could not be ended");
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("claimed");
 		expect(new Set(fs.readdirSync(wtRoot))).toEqual(beforeDirs);
+		const flightsAfter = await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }));
+		expect(flightsAfter.flights.find(f => f.id === "owl-2")?.terminal).toBe("t2");
 	}, 20_000);
 
 	test("refuses a shared worktree before teardown and redacts other-tower names for controller callers", async () => {
@@ -419,6 +429,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect(exitBody.message).toContain("flight hawk-1 did not start (exit 1): crash");
 		expect(exitBody.message).toContain(`Back in the queue: #${tk.id}`);
 		expect(fs.existsSync(wt)).toBe(true);
+		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("ready");
+		const flightsRollback = await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }));
+		expect(flightsRollback.flights.find(f => f.id === "hawk-1")?.terminal).toBe("t1");
 
 		// CAS conflict when flight terminal changes concurrently during launch.
 		const casRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/wren-3/start`, human);
@@ -462,7 +475,10 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human),
 			post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human),
 		]);
-		const statuses = [a.status, b.status].sort((x, y) => x - y);
-		expect(statuses).toEqual([200, 409]);
+		const [okResp, conflictResp] = a.status === 200 ? [a, b] : [b, a];
+		expect(okResp.status).toBe(200);
+		expect(conflictResp.status).toBe(409);
+		expect((await readJson<{ message: string }>(conflictResp)).message).toBe("flight hawk-1 is already running as tnew1");
+		expect(standIn.calls.filter(c => c.method === "terminal.run")).toHaveLength(1);
 	}, 15_000);
 });
