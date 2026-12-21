@@ -1,9 +1,8 @@
 use crate::agents::sessions::contract::{
     EndSessionRequest, RegisterSessionRequest, ReportSessionActivityRequest, SessionEndedReason,
-    SessionViewListResponse, TakeUpControllerRequest, UpdateSessionRequest,
+    SessionViewListResponse, UpdateSessionRequest,
 };
 use crate::agents::sessions::store;
-use crate::agents::towers::store as towers_store;
 use crate::agents::{require_pilot_session, require_tower_access};
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -40,10 +39,6 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
             post(report_session_activity),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/controller/take-up",
-            post(take_up_controller),
         )
 }
 
@@ -257,31 +252,6 @@ pub async fn report_session_activity(
             state.inbox_notifier.notify_tower(&tower_id);
             (StatusCode::OK, Json(session)).into_response()
         }
-        Err(e) => map_err(e),
-    }
-}
-
-pub async fn take_up_controller(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(tower_id): Path<String>,
-    payload: Result<Json<TakeUpControllerRequest>, JsonRejection>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    let Json(req) = match payload {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
-    };
-    let inherit_reports = auth.identity.role == TokenRole::Human;
-    match towers_store::take_up_controller(
-        &state.store,
-        &tower_id,
-        &req.from_tower_id,
-        inherit_reports,
-    ) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => map_err(e),
     }
 }

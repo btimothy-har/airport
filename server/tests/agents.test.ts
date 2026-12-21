@@ -759,7 +759,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(((await flightsAfter.json()) as FlightListResponse).flights.map((f) => f.id)).toEqual(["falcon-10"]);
 	});
 
-	test("controller state, watch bounds, news, forward-only read marks, exact condition clears, and take-up", async () => {
+	test("controller state, watch bounds, news, forward-only read marks, and exact condition clears", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
@@ -807,7 +807,6 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			expect(setWatch.status).toBe(200);
 			expect(((await setWatch.json()) as ControllerState).watch_seconds).toBe(okWatch);
 		}
-		// Enable reports on t1 to verify take-up carries reports_enabled forward.
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/t1`, {
@@ -933,41 +932,20 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			})).status,
 		).toBe(204);
 		expect((await readNews()).conditions).toEqual([{ flight_terminal: "f2@t2", condition: "ended" }]);
-		// Take-up strict authorization: different place_key or missing tower -> 403; self -> 400.
-		expect((await postJson("/api/v1/towers/t3/controller/take-up", { from_tower_id: "t1" })).status).toBe(403);
-		expect((await postJson("/api/v1/towers/t2/controller/take-up", { from_tower_id: "missing" })).status).toBe(403);
-		expect((await postJson("/api/v1/towers/t2/controller/take-up", { from_tower_id: "t2" })).status).toBe(400);
-
-		// Valid take-up (t2 takes up from t1, same place_key): moves watch_seconds & log_cursor and sets taken_from.
-		expect((await postJson("/api/v1/towers/t2/controller/take-up", { from_tower_id: "t1" })).status).toBe(204);
-		const t2State = (await (
-			await fetch(`${url}/api/v1/towers/t2/controller`, { headers: auth })
-		).json()) as ControllerState;
-		expect(t2State.watch_seconds).toBe(45);
-		expect(t2State.log_cursor).toBe(5);
-
-		const t1StateAfter = (await (
-			await fetch(`${url}/api/v1/towers/t1/controller`, { headers: auth })
-		).json()) as ControllerState;
-		expect(t1StateAfter.watch_seconds).toBe(30);
-		expect(t1StateAfter.log_cursor).toBe(0);
-
-		const t2Tower = (await (await fetch(`${url}/api/v1/towers/t2`, { headers: auth })).json()) as Tower;
-		expect(t2Tower.taken_from).toBe("t1");
-		expect(t2Tower.reports_enabled).toBe(true);
-
-		// Conflict refusals: t2 cannot take up from a different tower (t2b), and t2b cannot take up already-taken t1.
-		expect((await postJson("/api/v1/towers/t2/controller/take-up", { from_tower_id: "t2b" })).status).toBe(403);
-		expect((await postJson("/api/v1/towers/t2b/controller/take-up", { from_tower_id: "t1" })).status).toBe(403);
-
 		// Controller state and conditions persist across SIGKILL and restart.
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
 		const second = await startServer(home);
-		const t2After = (await (
-			await fetch(`${second.url}/api/v1/towers/t2/controller`, { headers: second.auth })
+		const t1After = (await (
+			await fetch(`${second.url}/api/v1/towers/t1/controller`, { headers: second.auth })
 		).json()) as ControllerState;
-		expect(t2After).toEqual({ tower_id: "t2", watch_seconds: 45, log_cursor: 5, post_cursor: 3, conditions: [] });
+		expect(t1After).toEqual({
+			tower_id: "t1",
+			watch_seconds: 45,
+			log_cursor: 5,
+			post_cursor: 3,
+			conditions: [{ flight_terminal: "f2@t2", condition: "ended" }],
+		});
 		const t1NewsAfter = (await (
 			await fetch(`${second.url}/api/v1/towers/t1/controller/news`, { headers: second.auth })
 		).json()) as ControllerNewsResponse;
@@ -1032,7 +1010,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect((await fetch(`${url}/api/v1/towers/missing/scrub-context`, { headers: auth })).status).toBe(404);
 	});
 
-	test("enforces role matrix on tower patch, controller endpoints, take-up, and scrub-context", async () => {
+	test("enforces role matrix on tower patch, controller endpoints, and scrub-context", async () => {
 		const home = mkHome();
 		const { url, auth: humanAuth } = await startServer(home);
 		for (const [id, place_key] of [
@@ -1056,17 +1034,6 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			["PATCH controller", "PATCH", "/api/v1/towers/t1/controller", { watch_seconds: 30 }, 401, 200, 200, 403, 403],
 			["GET controller news", "GET", "/api/v1/towers/t1/controller/news", undefined, 401, 200, 200, 403, 403],
 			["POST controller read", "POST", "/api/v1/towers/t1/controller/read", { cursor: 0 }, 401, 204, 204, 403, 403],
-			[
-				"POST controller take-up",
-				"POST",
-				"/api/v1/towers/t1/controller/take-up",
-				{ from_tower_id: "t1-old" },
-				401,
-				204,
-				204,
-				403,
-				403,
-			],
 			["GET scrub-context", "GET", "/api/v1/towers/t1/scrub-context", undefined, 401, 200, 200, 200, 403],
 		];
 
