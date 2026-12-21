@@ -1,11 +1,6 @@
 use super::*;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
-use crate::connections::ConnectionRegistry;
-use crate::log::RequestLog;
-use crate::machine::HerdrFeed;
-use crate::restart::InFlightTracker;
-use crate::store::{Store, StoreConfig};
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
 use airport_protocol::{
     CreateTowerRequest, FlightEffort, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
@@ -13,40 +8,14 @@ use airport_protocol::{
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use tokio::sync::{broadcast, watch};
 
 fn test_state() -> (AppState, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "airport-live-test-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let store = Arc::new(
-        Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap(),
+    let dir = crate::machine::test_support::unique_temp_dir("airport-live-test");
+    let state = crate::machine::test_support::build_test_app_state(
+        &dir,
+        Arc::new(crate::machine::MachineRuntime::for_tests()),
+        true,
     );
-    let (events_tx, _) = broadcast::channel(32);
-    let (shutdown_tx, _) = watch::channel(false);
-    let state = AppState {
-        store: Arc::clone(&store),
-        events_tx: events_tx.clone(),
-        shutdown_tx,
-        on_delivery_acked: None,
-        request_log: RequestLog::noop(),
-        in_flight: InFlightTracker::new(),
-        connections: ConnectionRegistry::new(),
-        inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
-            store,
-            events_tx,
-            crate::agents::towers::store::ClockConfig::default(),
-            HerdrFeed::new(),
-        )),
-        clock: crate::agents::towers::store::ClockConfig::default(),
-        herdr: HerdrFeed::new(),
-        machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
-    };
     (state, dir)
 }
 
@@ -116,7 +85,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .store
         .create_tower(
             CreateTowerRequest {
-                id: Some("tw_1".into()),
+                id: None,
                 place_key: repo.to_string_lossy().into(),
                 place_path: repo.to_string_lossy().into(),
                 repo_label: Some("repo".into()),
@@ -205,9 +174,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
-        "tw_1",
+        &tower.id,
         RegisterSessionRequest {
-            key: "tw_1/owl-1@t1".into(),
+            key: format!("{}/owl-1@t1", tower.id),
             terminal: "t1".into(),
             worktree: Some(shared_wt.to_string_lossy().into()),
             omp_session_id: None,
@@ -218,9 +187,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
-        "tw_1",
+        &tower.id,
         RegisterSessionRequest {
-            key: "tw_1/hawk-4@t4".into(),
+            key: format!("{}/hawk-4@t4", tower.id),
             terminal: "t4".into(),
             worktree: Some(shared_sub.to_string_lossy().into()),
             omp_session_id: None,
@@ -242,11 +211,11 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     // Cross-tower sharing: redacted for non-Human, revealed for Human
     let other_repo = dir.join("other-repo");
     std::fs::create_dir_all(&other_repo).unwrap();
-    state
+    let other_tower = state
         .store
         .create_tower(
             CreateTowerRequest {
-                id: Some("tw_2".into()),
+                id: None,
                 place_key: other_repo.to_string_lossy().into(),
                 place_path: other_repo.to_string_lossy().into(),
                 repo_label: Some("secret-proj".into()),
@@ -261,9 +230,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
-        "tw_2",
+        &other_tower.id,
         RegisterSessionRequest {
-            key: "tw_2/crow-5@t4".into(),
+            key: format!("{}/crow-5@t4", other_tower.id),
             terminal: "t4".into(),
             worktree: Some(shared_sub2.to_string_lossy().into()),
             omp_session_id: None,

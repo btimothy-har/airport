@@ -30,8 +30,9 @@ describeCli("airport new and ops gaps", target => {
 		const sp = f.world.space("Sp2", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "Sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("Sp2", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.updateTower(towerId, {
 			label: "alpha",
 			folder: f.repo,
 			space_folder: f.repo,
@@ -39,7 +40,7 @@ describeCli("airport new and ops gaps", target => {
 			controller: null,
 		});
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "Sp2", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const wrapped = withTempInstall(target);
 
 		// 1. No controller on tower -> new calls no hc ls, accepts 24-char id, 40 astral title, verbatim charter.
@@ -53,7 +54,7 @@ describeCli("airport new and ops gaps", target => {
 		});
 		expect(ok1.code).toBe(0);
 		expect(f.world.ran("hc", "ls")).toEqual([]);
-		const flights = await admin.agents.listFlights("Sp2");
+		const flights = await admin.agents.listFlights(towerId);
 		expect(flights[0]).toMatchObject({ id: id24, charter: charterWs });
 
 		// 2. Prefix id "a" is not a match for existing "aaaa..." and 4000-astral charter is stored whole.
@@ -63,7 +64,7 @@ describeCli("airport new and ops gaps", target => {
 			stdin: JSON.stringify({ id: "a", title: "a\x7fb\t\u0085c", charter: charter4000 }),
 		});
 		expect(ok2.code).toBe(0);
-		const flA = (await admin.agents.listFlights("Sp2")).find(x => x.id === "a")!;
+		const flA = (await admin.agents.listFlights(towerId)).find(x => x.id === "a")!;
 		expect(flA.charter).toBe(charter4000);
 		expect(flA.title).toBe("a b c");
 
@@ -77,7 +78,7 @@ describeCli("airport new and ops gaps", target => {
 		}
 
 		// 4. With a controller set, unreadable hc ls refuses new.
-		await admin.agents.updateTower("Sp2", {
+		await admin.agents.updateTower(towerId, {
 			label: "alpha",
 			folder: f.repo,
 			space_folder: f.repo,
@@ -97,8 +98,9 @@ describeCli("airport new and ops gaps", target => {
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.updateTower(towerId, {
 			label: "alpha",
 			folder: f.repo,
 			space_folder: f.repo,
@@ -107,12 +109,12 @@ describeCli("airport new and ops gaps", target => {
 		});
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Work", body: "b" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
-		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "wren-10", terminal_key: "t8" });
+		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "wren-10", terminal_key: "t8" });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
 		await pilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "taking" });
 		await admin.tickets.postUpdate(ticket.id, { state: "closed", closed_as: "completed", text: "done" });
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const res = await f.run(withTempInstall(target), ["new"], {
 			env,
 			stdin: JSON.stringify({ id: "wren-10", title: "Reuse", charter: "Back again" }),

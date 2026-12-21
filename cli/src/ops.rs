@@ -3,8 +3,9 @@
 use crate::AirportError;
 use crate::auth::is_flight_env;
 use crate::herdr::space_of;
-use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::http::{HttpClient, ServerConfig, Transport};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
 use airport_protocol::{FlightListResponse, FlightRecord, Tower, TowerListResponse};
 

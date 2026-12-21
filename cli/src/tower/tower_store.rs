@@ -1,15 +1,17 @@
 //! Concrete HTTP client for tower lifecycle and claims.
 
 use crate::AirportError;
-use crate::auth::{airport_home, atomic_symlink};
+use crate::auth::airport_home;
 use crate::flight_state::tower_label;
 use crate::http::{
     BaseUrl, HttpClient, RetryPolicy, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
-    TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
+    TOKEN_FILE_ENV, Transport, UreqTransport, trimmed_env,
 };
 use crate::places::folder_place_key;
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
 use airport_machine::controller::is_local_space_id;
+use airport_machine::host::atomic_symlink;
+use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env, SystemClock};
 use airport_protocol::{
     ControllerRecord, CreateTowerRequest, FlightListResponse, FlightRecord, MintTokenRequest,
