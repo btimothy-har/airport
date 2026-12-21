@@ -231,9 +231,10 @@ fn run_tickets_and_scratchpad_enforce_workspace_tower_and_flag_spelling_without_
     ]);
     let err404 = run_tickets(&[], &env_sp1, &FixedHcRunner { space: "sp1" }, None).unwrap_err();
     assert_eq!(err404.message, "this workspace has no tower yet");
+    let calls404: Vec<String> = bg404.join().unwrap().into_iter().map(|(_, p)| p).collect();
     assert_eq!(
-        bg404.join().unwrap(),
-        vec![("GET".to_string(), "/api/v1/towers/sp1".to_string())]
+        calls404,
+        ["/api/v1/towers?workspace_id=sp1", "/api/v1/towers/sp1"]
     );
 
     // --Closed (wrong case) is NOT treated as --closed and keeps open-state filters.

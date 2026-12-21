@@ -91,14 +91,9 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
         ]
     );
 
-    // 2. Capitalised workspace Sp2 is preserved in both tower and flights requests.
-    let tower_json = serde_json::json!({
-        "id": "Sp2", "place_key": "/r", "place_path": "/r", "repo_label": "r",
-        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
-        "created_at": 0, "label": "r", "folder": "/r", "space_folder": "/r",
-        "repo": null, "controller": null
-    })
-    .to_string();
+    // 2. Capitalised workspace Sp2 resolves to permanent tower in tower and flights requests.
+    let tower_json =
+        serde_json::json!({"towers": [mk_tower("tw_abc", Some("Sp2"), None)]}).to_string();
     let (u_ok, h_ok) = spawn_http(2, move |m, p| match (m, p) {
         ("GET", "/api/v1/towers?workspace_id=Sp2") => (200, tower_json.clone()),
         ("GET", "/api/v1/towers/tw_abc/flights") => (200, r#"{"flights":[]}"#.into()),
@@ -114,4 +109,87 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     assert_eq!(res, "tw_abc");
     assert_eq!(h_ok.join().unwrap().len(), 2);
     let _ = fs::remove_dir_all(&base);
+}
+
+fn mk_tower(id: &str, ws: Option<&str>, ended: Option<i64>) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "place_key": "/r", "place_path": "/r", "repo_label": "r",
+        "ended_at": ended, "reports_enabled": false, "created_at": 0, "workspace_id": ws
+    })
+}
+
+fn with_ok<R>(bodies: &[&str], f: impl FnOnce(&HttpClient) -> R) -> (R, Vec<String>) {
+    let rec = RecordingHttp::with_responses(bodies.iter().map(|b| (200, (*b).into())).collect());
+    let out = f(&HttpClient::new(
+        crate::http::BaseUrl::Static(rec.url.clone()),
+        None,
+    ));
+    (out, rec.finish().into_iter().map(|(_, p, _)| p).collect())
+}
+
+#[test]
+fn session_tower_id_workspace_of_and_resolution_rules() {
+    for (r, f, s, want) in [
+        ("controller", "", "tw_1", Some("tw_1")),
+        ("flight", "", "tw_2", Some("tw_2")),
+        ("", "owl-1", "tw_3", Some("tw_3")),
+        ("", "", "tw_1", None),
+        ("controller", "", "", None),
+    ] {
+        let env = env_of(&[
+            ("AIRPORT_ROLE", r),
+            ("AIRPORT_FLIGHT", f),
+            ("AIRPORT_SPACE", s),
+        ]);
+        assert_eq!(session_tower_id(&env).as_deref(), want);
+    }
+    for (id, ws, want) in [
+        ("tw_1", Some("ws-1"), Some("ws-1")),
+        ("tw_1", None, None),
+        ("sp1", Some("ws-1"), Some("ws-1")),
+        ("sp1", None, Some("sp1")),
+    ] {
+        let t: Tower = serde_json::from_value(mk_tower(id, ws, None)).unwrap();
+        assert_eq!(workspace_of(&t), want);
+    }
+    let tw = mk_tower("tw_abc", Some("ws-1"), None).to_string();
+    let tw_list = format!(r#"{{"towers":[{tw}]}}"#);
+    let empty = r#"{"towers":[]}"#;
+
+    let (t, p) = with_ok(&[&tw_list], |c| resolve_tower_by_ref(c, "ws-1").unwrap().id);
+    assert_eq!(
+        (t.as_str(), p),
+        ("tw_abc", vec!["/api/v1/towers?workspace_id=ws-1".into()])
+    );
+    let (t, p) = with_ok(&[empty, &tw], |c| {
+        resolve_tower_by_ref(c, "tw_abc").unwrap().id
+    });
+    assert_eq!(t, "tw_abc");
+    assert_eq!(
+        p,
+        [
+            "/api/v1/towers?workspace_id=tw_abc",
+            "/api/v1/towers/tw_abc"
+        ]
+    );
+
+    let sp_none = mk_tower("sp1", None, None).to_string();
+    let (t, _) = with_ok(&[empty, &sp_none], |c| {
+        resolve_tower_for_workspace(c, "sp1").unwrap()
+    });
+    assert_eq!(t.unwrap().id, "sp1");
+    for b in [
+        mk_tower("sp1", Some("ws-other"), None),
+        mk_tower("sp1", None, Some(1000)),
+    ] {
+        let (t, _) = with_ok(&[empty, &b.to_string()], |c| {
+            resolve_tower_for_workspace(c, "sp1").unwrap()
+        });
+        assert!(t.is_none());
+    }
+    let (t, p) = with_ok(&[empty], |c| {
+        resolve_tower_for_workspace(c, "tw_abc").unwrap()
+    });
+    assert!(t.is_none());
+    assert_eq!(p, ["/api/v1/towers?workspace_id=tw_abc"]);
 }

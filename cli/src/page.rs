@@ -234,10 +234,11 @@ pub fn run_ticket_json_with<T: Transport, C: Clock>(
             .map_err(map_err)?;
         children.push(child);
     }
-    let flights = space
-        .map(|sp| load_tower_flights(http, sp))
-        .unwrap_or_default();
-    let page = format_page(&view, &children, space, now_ms(), &flights);
+    let (resolved, flights) = space.map_or((None, Vec::new()), |sp| {
+        let (tid, fl) = resolve_tower_and_flights(http, sp);
+        (Some(tid), fl)
+    });
+    let page = format_page(&view, &children, resolved.as_deref(), now_ms(), &flights);
     serde_json::to_string(&page).map_err(|e| AirportError::new(e.to_string()))
 }
 
