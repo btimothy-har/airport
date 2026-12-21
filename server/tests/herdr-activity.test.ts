@@ -64,10 +64,12 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		expect((await getJson<Inbox>(`${srv.url}/api/v1/towers/t1/inbox`, ctrl)).conditions.some(c => c.flight_terminal === "fw@pw")).toBe(false);
 		await post(`${srv.url}/api/v1/towers/t1/inbox/read`, ctrl, { conditions: [{ flight_terminal: "fx@px", condition: "ended" }] });
 		const ctrlEvents = await openSse(srv.url, ctrl, "?tower_id=t1&scope=inbox_unread_updated");
+		await waitUntil("initial SSE frame has conditions 1", async () => ctrlEvents.join("").includes('"conditions":1'));
+		const afterInitial = ctrlEvents.length;
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		const verBefore = db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version;
 		standIn.dropClient();
-		await waitUntil("SSE conditions 0 on disconnect", async () => ctrlEvents.join("").includes('"conditions":0'));
+		await waitUntil("SSE conditions 0 on disconnect", async () => ctrlEvents.slice(afterInitial).join("").includes('"conditions":0'));
 		expect(db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version).toBe(verBefore);
 		db.close();
 		const s2 = await startServer(mkHome());

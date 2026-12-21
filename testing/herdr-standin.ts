@@ -5,6 +5,7 @@ export type StandInTerminal = { address: string; state: "live" | "finished"; sta
 export interface HerdrStandIn {
 	sockPath: string;
 	waitConnected(attempt?: number, timeoutMs?: number): Promise<void>;
+	sendStarted(terminal: string, status?: { app?: string; state: string } | null, statusMs?: number | null): void;
 	sendStatus(terminal: string, status: { app?: string; state: string } | null, statusMs?: number | null): void;
 	setNextSnapshot(terms: StandInTerminal[]): void;
 	dropClient(): void;
@@ -41,6 +42,7 @@ export async function startHerdrStandIn(home: string, initialTerms: StandInTermi
 			while (Date.now() < end) { if (connCount >= attempt) return; await Bun.sleep(20); }
 			throw new Error(`timed out waiting for stand-in connection ${attempt}`);
 		},
+		sendStarted: (terminal, status = null, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "created", data: { address: terminal, state: "live", labels: {}, argv: [], cwd: "/w", status, status_ms: statusMs } } }),
 		sendStatus: (terminal, status, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "status", data: { status, status_ms: statusMs } } }),
 		setNextSnapshot: terms => { nextTerms = terms; },
 		dropClient: () => { active?.destroy(); active = null; },

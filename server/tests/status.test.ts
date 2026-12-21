@@ -242,10 +242,6 @@ describe("read-only tower status endpoint", () => {
 		});
 		await openSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
 		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r1" }),
-		});
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({

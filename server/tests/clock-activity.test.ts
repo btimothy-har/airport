@@ -394,19 +394,11 @@ describe("session activity report and server clock", () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f2@p2" && c.condition === "idle");
 		});
-		// Reporting working clears the idle mark synchronously -> a second idle spell >= 200ms announces again.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r1" }),
-		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r1" }),
-		});
-		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
-		});
+		// Transitioning working -> idle via Herdr clears the idle mark -> a second idle spell >= 200ms announces again.
+		standIn.sendStatus("p1", { state: "working" }, Date.now());
+		await waitFor(async () => (await req<{ flights: Array<{ id: string; activity: string | null }> }>(`${url}/api/v1/towers/t1/status`, humanToken)).body.flights.find((f) => f.id === "f1")?.activity === "working");
+		standIn.sendStatus("p1", { state: "idle" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "idle");
 	});
 
 	test("server restart preserves idle activity_changed_at, acknowledged marks, and in-flight idle window for a second flight", async () => {
@@ -681,10 +673,7 @@ describe("session activity report and server clock", () => {
 			method: "PUT",
 			body: JSON.stringify({ terminal_key: "p1" }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r1" }),
-		});
+		standIn.sendStatus("p1", { state: "idle" }, Date.now());
 		await Bun.sleep(130);
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_terminal: "f1@p1",
