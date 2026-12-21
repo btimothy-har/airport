@@ -61,7 +61,7 @@ test("serve refuses a v16 database without changing its bytes", () => {
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toBe(
-		"airport-server serve: database schema version 16 uses the old per-workspace tower layout and is not supported by this build (requires version 17); move the old database and human-token aside to start fresh\n",
+		"airport-server serve: this database was made by another build of the airport (schema version 16, this build uses 17): move it and its person token aside to start fresh\n",
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });
