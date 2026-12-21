@@ -1,8 +1,14 @@
 /** The pilot's side of the flight plan engine: wires the tool and the checker hooks to the store, shows the plan in the widget and answers the person's `/flightplan`. */
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { ClientError, createClient, readUrlFile } from "../../client/index.ts";
 import { scrub } from "../../core/format/text.ts";
-import { type Act, duration, type FileInput, headline, isOpen, type Plan, type Result as PlanResult, type StepState, type Who } from "../../core/store/plans.ts";
-import { runAirport } from "../shared/airport-process.ts";
+import { ADMIN_TOKEN_FILE_ENV, serverConfigOf } from "../../core/host/server-env.ts";
+import { type Act, duration, type FileInput, headline, isOpen, nextText, type Plan, type Result as PlanResult, type StepState, type Who } from "../../core/store/plans.ts";
+import { actOnServerPlan, toPlan } from "../../core/store/server-map.ts";
+import { fixedServerErrorMessage } from "../shared/server/index.ts";
 import { openSessionStore, type SessionStore } from "../shared/store.ts";
 import { checkerHooks } from "./checker.ts";
 import { KINDS_DIR, type KindDef, type KindName, loadKinds } from "./kinds.ts";
@@ -31,7 +37,7 @@ export interface Flight {
 	now: () => number;
 	/** Opens the full-screen plan, which re-reads it through `read`. */
 	show: (ctx: ExtensionContext, read: () => Promise<Plan | undefined>) => Promise<void>;
-	/** Runs a person's `/flightplan resume` or `/flightplan stop` through the airport program. */
+	/** Applies a person's `/flightplan resume` or `/flightplan stop` directly through the server with the person's access token. */
 	personAct: (ask: { op: "resume"; session: string; holds: number; words: string } | { op: "stop"; session: string; reason: string }) => Promise<{ next: string } | { why: string }>;
 }
 
@@ -168,6 +174,55 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 	});
 }
 
+/** Resolves the person's access token file: `AIRPORT_ADMIN_TOKEN_FILE`, else `$XDG_CONFIG_HOME/airport/human-token`, else `~/.config/airport/human-token`. */
+function personTokenFileOf(env: NodeJS.ProcessEnv): string {
+	const explicit = env[ADMIN_TOKEN_FILE_ENV]?.trim();
+	if (explicit) return explicit;
+	const configHome = env.XDG_CONFIG_HOME?.trim() || path.join(env.HOME?.trim() || os.homedir(), ".config");
+	return path.join(configHome, "airport", "human-token");
+}
+
+/** Builds the typed `/flightplan resume|stop` handler backed directly by `client.plans` with the person's access token only. */
+function createPersonPlanAct(env: NodeJS.ProcessEnv): Flight["personAct"] {
+	const config = serverConfigOf(env);
+	const baseUrl = config?.url ?? (config?.urlFile ? readUrlFile(config.urlFile) : undefined);
+	return async ask => {
+		if (!baseUrl) return { why: "flightplan resume and stop need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE" };
+		const tokenFile = personTokenFileOf(env);
+		if (!fs.existsSync(tokenFile)) return { why: `${ADMIN_TOKEN_FILE_ENV} or ${tokenFile} is required for host operations` };
+		const client = createClient({ baseUrl, tokenFile, timeoutMs: 30_000 });
+		try {
+			if (ask.op === "stop") {
+				const done = await actOnServerPlan(client, ask.session, "person", { do: "stop", reason: ask.reason }, {
+					onError: error => {
+						throw error;
+					},
+				});
+				return "plan" in done ? { next: "ended" } : done;
+			}
+			const raw = await client.plans.getBySession(ask.session);
+			const current = raw ? toPlan(raw) : undefined;
+			if (!isOpen(current)) return { why: "no open flight plan" };
+			if (current.state !== "held" || !current.hold) return { why: "the flight plan is not held" };
+			const action = current.hold.reason === "failed" ? "continue" : "refuse";
+			const done = await actOnServerPlan(client, ask.session, "person", { do: "answer", action, words: ask.words, holds: ask.holds }, {
+				onError: error => {
+					throw error;
+				},
+			});
+			return "plan" in done ? { next: nextText(done.plan) } : done;
+		} catch (error) {
+			if (error instanceof ClientError) {
+				const msg = error.code !== "http_error" && error.status === 403 && error.message.trim() !== ""
+					? scrub(error.message.trim())
+					: fixedServerErrorMessage(error);
+				return { why: msg };
+			}
+			throw error;
+		}
+	};
+}
+
 /** Loaded with `--extension` in flights; runs only in a session the airport launched as a flight. */
 export default function flightplanEntry(pi: ExtensionAPI): void {
 	// Read once, when the extension is loaded, as the airport's own extension does.
@@ -176,20 +231,12 @@ export default function flightplanEntry(pi: ExtensionAPI): void {
 	const [role, home, space, ...flightVars] = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID"].map(variable => env[variable] ?? "");
 	if (role !== "flight" || [home, space, ...flightVars].some(value => value === "")) return;
 	const store = openSessionStore(env);
-	const personAct: Flight["personAct"] = async ask => {
-		const args =
-			ask.op === "resume"
-				? ["flightplan", "resume", ask.session, String(ask.holds), ...(ask.words ? [ask.words] : [])]
-				: ["flightplan", "stop", ask.session, ask.reason];
-		const ran = await runAirport(args, undefined, undefined, 30_000);
-		return ran.code === 0 ? { next: ran.out.trim() } : { why: scrub(ran.text.trim() || "the airport program could not update the plan") };
-	};
 	flightplanEngine(pi, {
 		plans: () => sessionPlans(store, space),
 		// A malformed shipped kind fails the load, so omp reports it once instead of every op failing.
 		kinds: loadKinds(KINDS_DIR),
 		now: Date.now,
 		show: showPlan,
-		personAct,
+		personAct: createPersonPlanAct(env),
 	});
 }
