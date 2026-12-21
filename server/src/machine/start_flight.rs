@@ -343,14 +343,7 @@ pub async fn start_flight(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .take()
-                    .unwrap_or_else(|| {
-                        let mut fallback = flight.clone();
-                        fallback.terminal = address;
-                        if let Some(c) = &made_copy {
-                            fallback.copy = WorkingCopyRecord::from(c);
-                        }
-                        fallback
-                    });
+                    .expect("launch_flight returned Ok without running record");
                 (
                     StatusCode::OK,
                     Json(StartFlightResponse {
