@@ -33,7 +33,7 @@ On macOS, run `airport server-agent on` to start the server and enable it at log
 2. The controller sits at the top and waits. It sends nothing to a model until you type. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
 3. The controller works out the task with you, then files it as a ticket and starts a flight for it. The flight appears nested under the controller in Herdr's agents list and works in its own copy of the repository, under `~/.airport/wt/`.
 4. The flight reports back through its ticket, usually with a draft pull request. The controller tells you what needs your decision; it merges nothing without your yes.
-5. Look at the tickets with `airport tickets` in any terminal, or ask the controller.
+5. Ask the controller to list or read tickets (and type `/scratchpad` in the controller's session to view its scratchpad).
 
 When a flight is finished, `airport close <flight>` ends it. It saves what was not committed as a patch and deletes no branch.
 
@@ -45,10 +45,8 @@ You run these in a terminal of your own (the controller runs the rest through it
 |---|---|
 | `airport open tower` | Gives the workspace you are in a tower, or puts a closed tab or pane back. |
 | `airport status` | Lists the tower's flights, what each holds, and the tower's queue (read-only from the server). |
-| `airport tickets` / `airport ticket <n>` | Lists the tickets / shows one with its log and notes. |
 | `airport start <flight>` | Starts a flight whose session ended, in the same working copy. |
 | `airport close <flight>` | Ends a flight and removes its working copy, keeping its branch. |
-| `airport scratchpad` | Shows the controller's scratchpad. |
 | `airport version` | Prints the installed build. |
 
 All of them, with their output and refusals, are in [Commands](docs/commands.md).

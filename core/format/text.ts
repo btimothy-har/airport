@@ -1,6 +1,6 @@
-import { linesOf, logLine, timeline } from "../store/tickets/entries.ts";
-import { controllerName, flightOfSession, sessionPrefix, terminalOfSession } from "../store/tickets/names.ts";
-import type { Label, ListedTicket, TicketDetail, TicketState } from "../store/tickets/types.ts";
+import { linesOf } from "../store/tickets/entries.ts";
+import { flightOfSession, sessionPrefix, terminalOfSession } from "../store/tickets/names.ts";
+import type { Label } from "../store/tickets/types.ts";
 import { current, type HoldReason, type Plan, planLine, stepName } from "../store/plans.ts";
 import type { Entry } from "../store/scratchpad.ts";
 import { type Condition, type Effort, FLIGHT_ID, type Flight } from "../store/store.ts";
@@ -201,14 +201,6 @@ export function wrap(line: string, width: number): string[] {
 	return rows;
 }
 
-export interface ListingView { label: string; space: string; repos: { label: string; tickets: ListedTicket[] }[]; flights?: readonly TitledFlight[] }
-
-const SECTIONS: { head: string; states: readonly TicketState[] }[] = [
-	{ head: "ready, in queue order:", states: ["ready"] },
-	{ head: "claimed and done:", states: ["claimed", "blocked", "done"] },
-	{ head: "new:", states: ["new"] },
-	{ head: "closed:", states: ["closed"] },
-];
 
 /** How many of the tickets a ticket waits for, or of its labels, a list line names: the rest are counted. */
 export const SHOWN = 3;
@@ -224,48 +216,6 @@ export function labelsText(labels: Label[]): string {
 	return [`labels ${labels.slice(0, SHOWN).map(label => label.name).join(", ")}`, moreText(labels.length - SHOWN)].filter(Boolean).join(" ");
 }
 
-function listingLine(ticket: ListedTicket, indent: number, showParent: boolean, space: string, flights: readonly TitledFlight[]): string {
-	const word = ticket.state === "closed" ? ticket.closedAs : ticket.state === "claimed" || ticket.state === "blocked" || ticket.state === "done" ? ticket.state : null;
-	const facts: string[] = [];
-	if (showParent && ticket.parent !== undefined) facts.push(`under #${ticket.parent}`);
-	if (ticket.labels) facts.push(labelsText(ticket.labels));
-	if (ticket.openAfter) facts.push(waitsForText(ticket.openAfter));
-	if ((ticket.state === "claimed" || ticket.state === "done") && ticket.holder !== null) facts.push(`held by ${holderText(ticket.holder, space, flights)}`);
-	if (ticket.branch !== null) facts.push(`branch ${ticket.branch}`);
-	if (ticket.pull !== null) facts.push(ticket.pull);
-	const under = ticket.under ? ` (${ticket.under.closed} of ${ticket.under.all} under it closed)` : "";
-	return `${" ".repeat(indent)}#${ticket.id}${word ? ` ${word}` : ""} ${ticket.title}${under}${facts.map(fact => ` · ${fact}`).join("")}`;
-}
-
-/** The text of `airport tickets`; every line scrubbed, and fitted to `width` when given. */
-export function listingText(view: ListingView, width?: number): string {
-	const lines = [`Tickets of ${view.label}`];
-	for (const repo of view.repos) {
-		lines.push("", repo.label);
-		if (repo.tickets.length === 0) lines.push("  no tickets");
-		for (const { head, states } of SECTIONS) {
-			const inSection = repo.tickets.filter(ticket => states.includes(ticket.state));
-			if (inSection.length === 0) continue;
-			lines.push(`  ${head}`);
-			const fresh = new Set(inSection.map(ticket => ticket.id));
-			for (const ticket of inSection) {
-				if (ticket.state === "new" && ticket.parent !== undefined && fresh.has(ticket.parent)) continue;
-				lines.push(listingLine(ticket, 4, true, view.space, view.flights ?? []));
-				if (ticket.state === "new") for (const child of inSection.filter(other => other.parent === ticket.id)) lines.push(listingLine(child, 6, false, view.space, view.flights ?? []));
-			}
-		}
-	}
-	const clean = lines.map(scrub);
-	return (width === undefined ? clean : clean.map(line => fit(line, width))).join("\n");
-}
-
-/** A name as the workspace `space` reads it: the controller or a flight of that workspace short, any other name (another workspace's, or no workspace known) whole. */
-export const who = (name: string, space: string | undefined): string => {
-	if (space === undefined) return name;
-	if (name === controllerName(space)) return "controller";
-	return name.startsWith(sessionPrefix(space)) ? flightOfSession(name) : name;
-};
-
 /** The flights of a tower that title a holder: `id`, `terminal` (a session of an earlier terminal is not the listed flight) and `title`. */
 export type TitledFlight = Pick<Flight, "id" | "terminal" | "title">;
 
@@ -273,11 +223,6 @@ export type TitledFlight = Pick<Flight, "id" | "terminal" | "title">;
 export const flightOfHolder = (name: string, space: string | undefined, flights: readonly TitledFlight[]): TitledFlight | undefined =>
 	space !== undefined && name.startsWith(sessionPrefix(space)) ? flights.find(found => found.id === flightOfSession(name) && found.terminal === terminalOfSession(name)) : undefined;
 
-/** A holder as `who` reads it, and for a session of a listed flight of the workspace, `<callsign> · <title>`. The title is agent text: the caller scrubs it. */
-export const holderText = (name: string, space: string | undefined, flights: readonly TitledFlight[]): string => {
-	const flight = flightOfHolder(name, space, flights);
-	return flight ? `${who(name, space)} · ${flight.title}` : who(name, space);
-};
 
 export const stamp = (at: number): string => {
 	const date = new Date(at);
@@ -318,36 +263,6 @@ export function writer(out: string[], width?: number): (text: string, indent?: n
 	};
 }
 
-/** The text of `airport ticket <n>`; every line scrubbed, and wrapped to `width` when given. */
-export function ticketText(ticket: TicketDetail, space: string | undefined, width?: number, flights: readonly TitledFlight[] = []): string {
-	const out: string[] = [];
-	const add = writer(out, width);
-	add(`#${ticket.id} ${ticket.state} ${ticket.title}`);
-	add(`in ${ticket.repoLabel} · filed by ${who(ticket.filedBy, space)}${ticket.holder !== null ? ` · held by ${holderText(ticket.holder, space, flights)}` : ""}${ticket.closedAs !== null ? ` · closed as ${ticket.closedAs}` : ""}`);
-	if (ticket.above) add(`under #${ticket.above.id} ${ticket.above.state} ${ticket.above.title}`);
-	if (ticket.labels.length > 0) add(`labels ${ticket.labels.map(label => label.name).join(", ")}`);
-	if (ticket.after.length > 0) add(`waits for ${ticket.after.map(ref => `#${ref.id} ${ref.closedAs ?? ref.state}`).join(", ")}`);
-	if (ticket.branch !== null) add(`branch ${ticket.branch}`);
-	if (ticket.pull !== null) add(`pull request ${ticket.pull}`);
-	add("");
-	for (const line of linesOf(ticket.body)) add(line);
-	if (ticket.children.length > 0) {
-		add("");
-		add("under it:");
-		for (const child of ticket.children) add(`#${child.id} ${child.state} ${child.title}`, 2);
-	}
-	add("");
-	add("log and notes:");
-	// A log entry's line holds the first line of its text; any further line goes below it, as a note's text does.
-	for (const entry of timeline(ticket)) {
-		const head = entry.type === "note" ? `note by ${who(entry.author, space)}` : logLine(entry, author => who(author, space));
-		add(`${stamp(entry.at)} ${head}`, 2);
-		const rest = entry.type === "note" ? linesOf(entry.body) : linesOf(entry.text).slice(1);
-		for (const line of rest) add(line, 4);
-	}
-	return out.join("\n");
-}
-
 /** A struck entry's text as every reader shows it: each line struck through, with the reason after the last. */
 export function struckLines(text: string, reason: string): string[] {
 	const lines = linesOf(text).map(line => (line === "" ? "" : `~~${line}~~`));
@@ -355,7 +270,7 @@ export function struckLines(text: string, reason: string): string[] {
 	return lines;
 }
 
-/** An entry's head as `get` and `airport scratchpad` show it: `S<n> <time>`, then `, standing rule` for a rule and `, struck <time>` once struck. */
+/** An entry's head as `get` and `/scratchpad` show it: `S<n> <time>`, then `, standing rule` for a rule and `, struck <time>` once struck. */
 export function entryHead(entry: Entry): string {
 	return `S${entry.id} ${stamp(entry.at)}${entry.standingRule ? ", standing rule" : ""}${entry.struck === null ? "" : `, struck ${stamp(entry.struck)}`}`;
 }
@@ -367,7 +282,7 @@ export const entryBody = (entry: Entry): string[] => (entry.struck === null ? li
 export const entryEvidence = (entry: Entry): { line: string; indent: number }[] =>
 	entry.evidence === null ? [] : [{ line: "Evidence:", indent: 0 }, ...linesOf(entry.evidence).map(line => ({ line, indent: 2 }))];
 
-/** The count line that heads `airport scratchpad` and the user's view: how many entries stand, how many of them are standing rules, and how many are struck; `entries` are all of the tower's. */
+/** The count line that heads the user's `/scratchpad` view: how many entries stand, how many of them are standing rules, and how many are struck; `entries` are all of the tower's. */
 export function scratchpadSummary(space: string, label: string | undefined, entries: Entry[]): string {
 	const standing = entries.filter(entry => entry.struck === null);
 	const rules = standing.filter(entry => entry.standingRule).length;
