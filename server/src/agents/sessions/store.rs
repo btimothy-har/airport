@@ -13,7 +13,8 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
 
-pub(crate) const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason, activity, activity_changed_at";
+pub(crate) const SESSION_COLS: &str =
+    "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, ended_reason";
 
 fn str_to_presence(s: &str) -> rusqlite::Result<SessionPresence> {
     match s {

@@ -767,15 +767,8 @@ pub(crate) fn evaluate_flight_conditions(
 
     let mut out = Vec::new();
     for row in rows {
-        let (
-            flight_id,
-            terminal,
-            launched,
-            presence,
-            plan_state,
-            plan_holds,
-            work_since,
-        ) = row.map_err(internal)?;
+        let (flight_id, terminal, launched, presence, plan_state, plan_holds, work_since) =
+            row.map_err(internal)?;
         let (activity, activity_changed_at) = herdr.terminal_activity(&terminal);
         let flight_terminal = format!("{flight_id}@{terminal}");
         let entry = match presence.as_deref() {
