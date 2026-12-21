@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { ALPHA, SPACE, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -21,7 +21,7 @@ describe("flight", () => {
 		const asked: [object, string[]][] = [
 			[{ op: "new", flight: "a", title: "t", charter: "c", text: "x", ticket: 3 }, ["new"]],
 			[{ op: "start", flight: "a", ticket: 3, text: "x", title: "t" }, ["start", "a"]],
-			[{ op: "status", flight: "ignored", ticket: 3, text: "x", title: "t" }, ["status"]],
+
 		];
 		for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "flight a\n\n  queue r  \nlast" });
 		const calls = controller.calls();
@@ -86,7 +86,7 @@ describe("flight", () => {
 		];
 		for (const [reply, outcome] of cases) {
 			controller.program(reply);
-			expect(await controller.run("flight", { op: "status" })).toEqual(outcome);
+			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(outcome);
 		}
 		expect(controller.calls()).toHaveLength(cases.length);
 	});
@@ -114,7 +114,7 @@ describe("flight", () => {
 	test("a program that cannot be started is a refusal with a text, whichever operation runs it", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		fs.rmSync(path.join(controller.dir, "airport"));
-		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "status" }]) {
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }]) {
 			const outcome = await controller.run("flight", params);
 			expect(outcome.isError).toBe(true);
 			expect(outcome.text).not.toBe("");
@@ -246,6 +246,100 @@ describe("flight", () => {
 			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("the airport server returned an error"));
 
 			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("status reads tower status and plans from the server, includes each flight's omp session file and queues, and runs no CLI", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const admin = controller.server!.admin;
+		await admin.agents.upsertFlight(SPACE, "a", {
+			id: "a",
+			title: "Parser",
+			charter: "Ship parser",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			effort: "hi",
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		const tid = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "T1", body: "b" })).id;
+		await admin.tickets.postUpdate(tid, { state: "ready", text: "" });
+
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const res = await realFetch(input, init);
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/towers/${SPACE}/status`) && res.ok) {
+				const body = (await res.json()) as { flights: Record<string, unknown>[] };
+				if (body.flights[0]) body.flights[0].session_file = "/tmp/sessions/omp-a.jsonl";
+				return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+			}
+			return res;
+		}) as typeof fetch;
+		try {
+			const out = await controller.run("flight", { op: "status" });
+			expect(out.isError).toBeUndefined();
+			expect(out.text).toContain("Tower alpha: 1 flight, airport 0.2.0 (0123456)");
+			expect(out.text).toContain("- a [unknown] Parser");
+			expect(out.text).toContain("  repo r, effort hi (slow role, else thinking high), terminal t7");
+			expect(out.text).toContain("  session file /tmp/sessions/omp-a.jsonl");
+			expect(out.text).toContain("  working copy /tmp/wt-a, branch wt/a");
+			expect(out.text).toContain("Queue of alpha\nready: #1\nnew: none\ndone: none");
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+	test("status surfaces server errors from plan enrichment instead of swallowing them", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/towers/${SPACE}/status`)) {
+				return new Response(
+					JSON.stringify({
+						tower_id: SPACE,
+						label: "alpha",
+						place_key: ALPHA.main,
+						place_path: ALPHA.main,
+						server_commit: "abc1234",
+						controller_presence: "live",
+						flights: [
+							{
+								id: "a",
+								title: "Parser",
+								terminal: "t7",
+								effort: null,
+								launched: 1_000,
+								repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+								copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+								presence: "live",
+								run_id: null,
+								worktree: null,
+								omp_session_id: "omp-err",
+								presence_changed_at: null,
+								activity: "working",
+								activity_changed_at: null,
+								condition: null,
+								plan: { id: 1, state: "active", active_step: "build", holds: 0 },
+								holds: [],
+								assigned: [],
+							},
+						],
+						queue: { ready: [], fresh: [], done: [] },
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			if (url.endsWith("/api/v1/plans/by-session/omp-err")) {
+				return new Response(JSON.stringify({ error: "internal_error", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			expect(await controller.run("flight", { op: "status" })).toEqual(refused("the airport server returned an error"));
 		} finally {
 			globalThis.fetch = realFetch;
 		}

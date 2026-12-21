@@ -82,6 +82,7 @@ export interface AgentsClient {
 	markControllerRead(towerId: string, req: MarkControllerReadRequest): Promise<void>;
 	getControllerInbox(towerId: string, opts?: { includeStatus?: boolean }): Promise<ControllerInboxResponse>;
 	markInboxRead(towerId: string, req: MarkInboxReadRequest): Promise<InboxUnreadCounts>;
+	getTowerStatus(towerId: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
 
 	getScrubContext(towerId: string): Promise<ScrubContextResponse>;
 	listFolderClaims(placeKey?: string): Promise<FolderClaim[]>;
@@ -307,6 +308,15 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				method: "DELETE",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/claim`,
 				query: { expected_token_id: opts?.expectedTokenId },
+				errorClass: AirportError,
+			});
+		},
+
+		getTowerStatus(towerId, opts) {
+			return http.request<TowerStatusResponse>({
+				method: "GET",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/status`,
+				signal: opts?.signal,
 				errorClass: AirportError,
 			});
 		},
