@@ -20,8 +20,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-/// How long an unrecorded-controller claim counts as in-flight before it may be freed as stale.
-pub const CLAIM_IN_FLIGHT_MS: i64 = 30_000;
+pub use airport_machine::claims::{
+    CLAIM_IN_FLIGHT_MS, folder_held_by_tower_message, folder_held_message, folder_held_message_for,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {
@@ -88,27 +89,6 @@ pub struct KnownTowerEntry {
     pub error: Option<String>,
 }
 
-/// Refusal text when a folder's tower claim is held by another workspace.
-pub fn folder_held_message(workspace_id: &str, place_key: &str) -> String {
-    format!(
-        "this folder's tower is already open in workspace {workspace_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
-    )
-}
-
-/// Refusal text when a folder's tower claim is held by a tower without a known workspace id.
-pub fn folder_held_by_tower_message(tower_id: &str, place_key: &str) -> String {
-    format!(
-        "this folder's tower is already held by tower {tower_id} (if its session ended, close its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
-    )
-}
-
-fn folder_held_message_for(workspace_id: Option<&str>, tower_id: &str, place_key: &str) -> String {
-    match workspace_id {
-        Some(ws) => folder_held_message(ws, place_key),
-        None => folder_held_by_tower_message(tower_id, place_key),
-    }
-}
-
 /// Reads `hc ls --all --json` for stale-claim checks; returns `None` on any error so cleanup fails closed.
 pub fn read_live_terminals(runner: &dyn CommandRunner) -> Option<HashMap<String, TerminalInfo>> {
     herdr::live_terminals(runner).ok()
@@ -132,41 +112,14 @@ pub fn is_claim_stale(
     if entry.and_then(|e| e.error.as_ref()).is_some() {
         return false;
     }
-    let Some(controller) = entry
-        .and_then(|e| e.tower.as_ref())
-        .and_then(|t| t.controller.as_ref())
-    else {
-        return now_ms - claim.claimed_at >= CLAIM_IN_FLIGHT_MS;
-    };
-    if live
-        .get(&controller.terminal)
-        .is_some_and(|info| info.state == "live")
-    {
-        return false;
-    }
-    let Some(ws_id) = entry
-        .and_then(|e| e.tower.as_ref())
-        .and_then(crate::ops::workspace_of)
-    else {
-        return if claim.claimed_at > controller.launched {
-            now_ms - claim.claimed_at >= CLAIM_IN_FLIGHT_MS
-        } else {
-            true
-        };
-    };
-    // Fail closed: treat any workspace not explicitly on another machine as the holder's listing,
-    // so a listing that omits `machine` still keeps the claim while its tab holds the terminal.
-    let Some(space) = spaces
-        .iter()
-        .find(|candidate| !matches!(candidate.machine, Some(Some(_))) && candidate.id == ws_id)
-    else {
-        return true;
-    };
-    !space.tabs.iter().any(|tab| {
-        tab.terminals
-            .iter()
-            .any(|each| each.terminal == controller.terminal)
-    })
+    let tower = entry.and_then(|e| e.tower.as_ref());
+    airport_machine::claims::is_claim_stale(
+        claim,
+        tower,
+        spaces,
+        |term| live.get(term).is_some_and(|info| info.state == "live"),
+        now_ms,
+    )
 }
 
 pub fn list_folder_claims<T: Transport, C: Clock>(
