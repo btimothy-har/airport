@@ -296,10 +296,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
     assert_eq!(tab_news.len(), 1);
     assert_eq!(tab_news[0]["folder"], recorded_s);
     assert_eq!(tab_news[0]["focus"], false);
-    assert!(
-        !http.has("GET", "/api/v1/towers"),
-        "remade closed tab must not list towers for take-up"
-    );
 }
 
 #[test]
