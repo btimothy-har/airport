@@ -134,6 +134,7 @@ fn session_tower_id_workspace_of_and_resolution_rules() {
         ("flight", "", "tw_2", Some("tw_2")),
         ("", "owl-1", "tw_3", Some("tw_3")),
         ("", "", "tw_1", None),
+        ("Controller", "", "tw_1", None),
         ("controller", "", "", None),
     ] {
         let env = env_of(&[
@@ -175,6 +176,10 @@ fn session_tower_id_workspace_of_and_resolution_rules() {
 
     let sp_none = mk_tower("sp1", None, None).to_string();
     let (t, _) = with_ok(&[empty, &sp_none], |c| {
+        resolve_tower_for_workspace(c, "sp1").unwrap()
+    });
+    assert_eq!(t.unwrap().id, "sp1");
+    let (t, _) = with_ok(&[&tw_list, &sp_none], |c| {
         resolve_tower_for_workspace(c, "sp1").unwrap()
     });
     assert_eq!(t.unwrap().id, "sp1");

@@ -77,7 +77,9 @@ fn find_by_ws<T: Transport, C: Clock>(c: &HttpClient<T, C>, ws: &str) -> Res<Opt
     let r: TowerListResponse = c
         .request_json("GET", &p, true)
         .map_err(|e| AirportError::new(e.message))?;
-    Ok(r.towers.into_iter().next())
+    Ok(r.towers
+        .into_iter()
+        .find(|t| t.workspace_id.as_deref() == Some(ws)))
 }
 
 fn get_tower<T: Transport, C: Clock>(c: &HttpClient<T, C>, id: &str) -> Res<Option<Tower>> {
