@@ -48,6 +48,7 @@ pub struct AppState {
     pub presence: PresenceConfig,
     pub inbox_notifier: Arc<crate::agents::towers::InboxNotifier>,
     pub clock: crate::agents::towers::store::ClockConfig,
+    pub herdr: Arc<crate::machine::HerdrFeed>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -691,6 +692,7 @@ mod tests {
                 crate::agents::towers::store::ClockConfig::default(),
             )),
             clock: crate::agents::towers::store::ClockConfig::default(),
+            herdr: crate::machine::HerdrFeed::new(),
         });
         let req = Request::builder()
             .uri("/api/v1/events")

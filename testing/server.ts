@@ -47,7 +47,7 @@ export function testServerEnv(
 	const env: Record<string, string> = {};
 	for (const [k, v] of Object.entries(process.env)) {
 		if (v === undefined) continue;
-		if (k === "AIRPORT_SERVER_DB_PATH" || k.startsWith("AIRPORT_EVENT_")) continue;
+		if (k === "AIRPORT_SERVER_DB_PATH" || k === "AIRPORT_HERDR_SOCKET" || k.startsWith("AIRPORT_EVENT_")) continue;
 		env[k] = v;
 	}
 	env.HOME = home;
