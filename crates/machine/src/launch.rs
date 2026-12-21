@@ -435,4 +435,43 @@ mod tests {
         assert!(written >= n);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn formats_role_escaping_and_restart_charters() {
+        use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        let flight = FlightRecord {
+            id: "owl-1".into(),
+            title: "Task".into(),
+            charter: "Ship it".into(),
+            repo: PlaceRef {
+                key: "/repo".into(),
+                label: "alpha".into(),
+                main: "/repo".into(),
+                folder: None,
+            },
+            effort: None,
+            terminal: "t1".into(),
+            launched: 0,
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: "/wt".into(),
+                branch: "wt/1".into(),
+                base: "main".into(),
+                subfolder: None,
+                custom: None,
+            },
+        };
+        assert_eq!(
+            flight_role("{{{flight}} of {{tower}} {{where}}", &flight, "alpha"),
+            "{owl-1 of alpha in the alpha repository"
+        );
+        assert_eq!(
+            flight_charter(&flight, None),
+            "# Assigned scope: Task\n\nShip it"
+        );
+        assert!(flight_charter(&flight, Some(&LaunchRestart::Continued)).starts_with(REPO_RESTART));
+        let remade = flight_charter(&flight, Some(&LaunchRestart::Remade { was: "/old".into() }));
+        assert!(remade.contains("earlier working copy /old was gone"));
+        assert!(remade.ends_with("# Assigned scope: Task\n\nShip it"));
+    }
 }
