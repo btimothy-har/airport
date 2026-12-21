@@ -198,6 +198,7 @@ describe("Herdr feed automatic reconciliation", () => {
 			{ address: "p3", state: "live" },
 			{ address: "p_orphan", state: "live" },
 			{ address: "c1", state: "live" },
+			{ address: "p_old", state: "live" },
 		]);
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
@@ -262,5 +263,45 @@ describe("Herdr feed automatic reconciliation", () => {
 		await emptyCore.waitConnected(1);
 		await waitUntil("Connected([]) ended t1/f1@p1", async () => (await sessionsOf(srv2.url, tok, "t1")).find(s => s.key === "t1/f1@p1")?.presence === "ended");
 		expect((await ticketOf(srv2.url, tok, tk1.id)).ticket).toMatchObject({ state: "ready", holder: null });
+	});
+
+	test("registering a session after Herdr already ended its terminal settles it immediately while live terminals stay live", async () => {
+		const home = mkHome();
+		const standIn = await startStandIn(home, [
+			{ address: "p_live", state: "live" },
+			{ address: "p_fin", state: "live" },
+		]);
+		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected(1);
+		const tok = srv.humanToken;
+		await post(`${srv.url}/api/v1/towers`, tok, { id: "t1", place_key: "/tmp/p1", place_path: "/tmp/p1" });
+
+		// Herdr reports p_fin finished before its session registers.
+		standIn.sendEvent("p_fin", "finished", { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() });
+		await Bun.sleep(60);
+
+		const regFin = await post(`${srv.url}/api/v1/towers/t1/sessions`, tok, { key: "t1/f1@p_fin", terminal: "p_fin", run_id: "r1" });
+		expect(regFin.status).toBe(201);
+		expect(await regFin.json()).toMatchObject({ key: "t1/f1@p_fin", run_id: "r1", presence: "ended", ended_reason: "process_gone" });
+
+		// Registering a new run on the same already-finished terminal also settles immediately.
+		const regFin2 = await post(`${srv.url}/api/v1/towers/t1/sessions`, tok, { key: "t1/f1@p_fin", terminal: "p_fin", run_id: "r2" });
+		expect(regFin2.status).toBe(201);
+		expect(await regFin2.json()).toMatchObject({ key: "t1/f1@p_fin", run_id: "r2", presence: "ended", ended_reason: "process_gone" });
+
+		// Registering a terminal absent from the connected snapshot settles immediately too.
+		const regAbsent = await post(`${srv.url}/api/v1/towers/t1/sessions`, tok, { key: "t1/f2@p_absent", terminal: "p_absent", run_id: "r3" });
+		expect(regAbsent.status).toBe(201);
+		expect(await regAbsent.json()).toMatchObject({ key: "t1/f2@p_absent", run_id: "r3", presence: "ended", ended_reason: "process_gone" });
+
+		// Registering a live terminal stays live.
+		const regLive = await post(`${srv.url}/api/v1/towers/t1/sessions`, tok, { key: "t1/f3@p_live", terminal: "p_live", run_id: "r4" });
+		expect(regLive.status).toBe(201);
+		expect(await regLive.json()).toMatchObject({ key: "t1/f3@p_live", run_id: "r4", presence: "live", ended_reason: null });
+
+		const rows = await sessionsOf(srv.url, tok, "t1");
+		expect(rows.find(s => s.key === "t1/f1@p_fin")).toMatchObject({ run_id: "r2", presence: "ended", ended_reason: "process_gone" });
+		expect(rows.find(s => s.key === "t1/f2@p_absent")).toMatchObject({ run_id: "r3", presence: "ended", ended_reason: "process_gone" });
+		expect(rows.find(s => s.key === "t1/f3@p_live")).toMatchObject({ run_id: "r4", presence: "live", ended_reason: null });
 	});
 });

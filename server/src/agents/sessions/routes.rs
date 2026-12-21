@@ -5,6 +5,7 @@ use crate::agents::sessions::store;
 use crate::agents::{require_pilot_session, require_tower_access};
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::machine::reconcile::{ReconcileDeps, reconcile_terminal_ended};
 use crate::routes::{AppState, map_err};
 use axum::{
     Json, Router,
@@ -68,11 +69,33 @@ pub async fn register_session(
         return resp;
     }
     match store::register_session(&state.store, &state.events_tx, &tower_id, req) {
-        Ok((session, replaced_run)) => {
+        Ok((mut session, replaced_run, started_run)) => {
             if let Some(old_run) = replaced_run {
                 state
                     .connections
                     .close_session_run(&tower_id, &session.key, &old_run);
+            }
+            if started_run && state.herdr.is_terminal_gone(&session.terminal) {
+                let deps = ReconcileDeps {
+                    store: Arc::clone(&state.store),
+                    events_tx: state.events_tx.clone(),
+                    connections: Arc::clone(&state.connections),
+                    feed: Arc::clone(&state.herdr),
+                    machine: Arc::clone(&state.machine),
+                };
+                match reconcile_terminal_ended(&deps, &session.terminal) {
+                    Ok(()) => {
+                        if let Ok(rows) =
+                            store::list_sessions(&state.store, &tower_id, Some(&session.key))
+                            && let Some(settled) = rows.into_iter().find(|r| r.key == session.key)
+                        {
+                            session = settled;
+                        }
+                    }
+                    Err(err) => state
+                        .request_log
+                        .log_job_error("herdr_reconcile", crate::log::classify_store_error(&err)),
+                }
             }
             (StatusCode::CREATED, Json(session)).into_response()
         }

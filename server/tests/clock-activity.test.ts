@@ -580,12 +580,13 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
+		standIn.sendStarted("p1", { state: "blocked" });
+		await Bun.sleep(40);
 		const r2 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r2" }),
 		});
 		expect(r2.status).toBe(201);
-		standIn.sendStarted("p1", { state: "blocked" });
 		await waitCond(url, ctrl, "f1@p1", "blocked");
 		standIn.sendFinished("p1");
 		await waitCond(url, ctrl, "f1@p1", "ended");
