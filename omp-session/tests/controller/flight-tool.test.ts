@@ -292,4 +292,56 @@ describe("flight", () => {
 			globalThis.fetch = realFetch;
 		}
 	});
+	test("status surfaces server errors from plan enrichment instead of swallowing them", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/towers/${SPACE}/status`)) {
+				return new Response(
+					JSON.stringify({
+						tower_id: SPACE,
+						label: "alpha",
+						place_key: ALPHA.main,
+						place_path: ALPHA.main,
+						server_commit: "abc1234",
+						controller_presence: "live",
+						flights: [
+							{
+								id: "a",
+								title: "Parser",
+								terminal: "t7",
+								effort: null,
+								launched: 1_000,
+								repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+								copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+								presence: "live",
+								run_id: null,
+								worktree: null,
+								omp_session_id: "omp-err",
+								presence_changed_at: null,
+								activity: "working",
+								activity_changed_at: null,
+								condition: null,
+								plan: { id: 1, state: "active", active_step: "build", holds: 0 },
+								holds: [],
+								assigned: [],
+							},
+						],
+						queue: { ready: [], fresh: [], done: [] },
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			if (url.endsWith("/api/v1/plans/by-session/omp-err")) {
+				return new Response(JSON.stringify({ error: "internal_error", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			expect(await controller.run("flight", { op: "status" })).toEqual(refused("the airport server returned an error"));
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
 });

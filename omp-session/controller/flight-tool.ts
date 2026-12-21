@@ -58,13 +58,8 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			await Promise.all(
 				view.flights.map(async found => {
 					if (!found.plan || !found.omp_session_id) return;
-					try {
-						const plan = await store.planCurrent(space, found.omp_session_id);
-						if (plan) plans.set(found.omp_session_id, plan);
-					} catch (error) {
-						if (signal?.aborted) throw new AirportError("the call was aborted");
-						if (!(error instanceof PlanError)) throw error;
-					}
+					const plan = await store.planCurrent(space, found.omp_session_id);
+					if (plan) plans.set(found.omp_session_id, plan);
 				}),
 			);
 			return formatControllerStatus(view, { version: buildText(readBuild(install)), plans, now: Date.now() });
@@ -105,7 +100,7 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			try {
 				return reply(await flightOp(params as FlightParams, signal, ctx));
 			} catch (error) {
-				if (error instanceof TicketError || error instanceof AirportError) return reply(error.message, true);
+				if (error instanceof TicketError || error instanceof AirportError || error instanceof PlanError) return reply(error.message, true);
 				throw error;
 			}
 		},
