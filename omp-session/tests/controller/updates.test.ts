@@ -1,7 +1,7 @@
 /**
  * Tests of server-backed `flight updates` (`updates.ts` + `server/news.ts`):
  * `/inbox` + `/inbox/read` only (zero CLI subprocesses, zero `markControllerRead` / `getControllerNews`),
- * optional `status: true`, all 7 server `InboxCondition` kinds with `airport check`, `PULL_COUNT` & `PULL_LIMIT` cursor safety, and abort safety.
+ * optional `status: true`, all 6 server `InboxCondition` kinds, `PULL_COUNT` & `PULL_LIMIT` cursor safety, and abort safety.
  */
 import { describe, expect, test } from "bun:test";
 import { createClient, type InboxCondition } from "../../../client/index.ts";
@@ -87,9 +87,9 @@ describe("server-backed flight updates", () => {
 		}
 	});
 
-	test("renders all 7 server InboxCondition kinds including out_of_contact naming airport check, and marks them read via /inbox/read", async () => {
+	test("renders all 6 server InboxCondition kinds and marks them read via /inbox/read", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		const allConditions: InboxCondition[] = ["ended", "out_of_contact", "blocked", "error", "unregistered", "held", "idle"];
+		const allConditions: InboxCondition[] = ["ended", "blocked", "error", "unregistered", "held", "idle"];
 		let markedBody: unknown;
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -119,14 +119,13 @@ describe("server-backed flight updates", () => {
 		try {
 			const out = await controller.run("flight", { op: "updates" });
 			expect(out.isError).toBeUndefined();
-			expect(out.text).toContain("7 unread updates, now marked read");
-			expect(out.text).toContain("- Flight f0 is ended: run `airport check` in bash");
-			expect(out.text).toContain("- Flight f1 is out_of_contact: run `airport check` in bash");
-			expect(out.text).toContain("- Flight f2 is blocked: read its screen with `hc read t2 --lines 0`");
-			expect(out.text).toContain("- Flight f3 is error: read its screen with `hc read t3 --lines 0`");
-			expect(out.text).toContain("- Flight f4 is unregistered: close it and make it again");
-			expect(out.text).toContain("- Flight f5 is held 2: read its plan with `flightplan show`");
-			expect(out.text).toContain("- Flight f6 is idle: read its ticket's log");
+			expect(out.text).toContain("6 unread updates, now marked read");
+			expect(out.text).toContain("- Flight f0 is ended: bring it to the user with whether you would start it again");
+			expect(out.text).toContain("- Flight f1 is blocked: read its screen with `hc read t1 --lines 0`");
+			expect(out.text).toContain("- Flight f2 is error: read its screen with `hc read t2 --lines 0`");
+			expect(out.text).toContain("- Flight f3 is unregistered: close it and make it again");
+			expect(out.text).toContain("- Flight f4 is held 2: read its plan with `flightplan show`");
+			expect(out.text).toContain("- Flight f5 is idle: read its ticket's log");
 			expect(markedBody).toMatchObject({
 				conditions: allConditions.map((condition, i) => ({
 					flight_terminal: `f${i}@t${i}`,

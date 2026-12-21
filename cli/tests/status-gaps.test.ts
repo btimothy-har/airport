@@ -136,7 +136,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const first = await f.run(target, ["status"], { env });
 		expect(first.code).toBe(0);
 
-		// Read-only: every claimed ticket stays claimed (controller must run `airport check` to settle).
+		// Read-only: every claimed ticket stays claimed.
 		expect((await admin.tickets.get(liveTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/live-1@${tLive}` });
 		expect((await admin.tickets.get(startTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/start-1@${tStarting}` });
 		expect((await admin.tickets.get(end1Tk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-1@${tEnded1}` });

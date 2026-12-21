@@ -31,7 +31,7 @@ async function addFlight(url: string, human: string, tower: string, flight: stri
 }
 
 describe("Herdr-only status and inbox read behaviour", () => {
-	test("reads status/inbox solely from HerdrFeed, ignores SQLite /activity, returns null for ended/unset, fires Done->idle, and suppresses on Disconnected with zero writes", async () => {
+	test("reads status and inbox activity from Herdr, returns null for ended or unset activity, and suppresses idle on disconnect without writes", async () => {
 		const home = mkHome();
 		const standIn = await startHerdrStandIn(home, [
 			{ address: "pw", state: "live", status: { state: "working" }, status_ms: 1000 },
@@ -48,8 +48,8 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		const mint = (f: string, term: string) => mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: f, terminal_key: term }).then(r => r.token);
 		const [pwTok, pdTok, poTok, pxTok] = await Promise.all([mint("fw", "pw"), mint("fd", "pd"), mint("fo", "po"), mint("fx", "px")]);
 		for (const [f, term, pt] of [["fw", "pw", pwTok], ["fd", "pd", pdTok], ["fo", "po", poTok], ["fx", "px", pxTok]] as const) await addFlight(srv.url, tok, "t1", f, term, pt);
-		await post(`${srv.url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/fw@pw")}/activity`, pwTok, { activity: "idle", run_id: "r_fw" });
-		await post(`${srv.url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/fx@px")}/ended`, tok, { run_id: "r_fx" });
+		standIn.sendFinished("px");
+		await waitUntil("fx ended", async () => (await getJson<TowerStatus>(`${srv.url}/api/v1/towers/t1/status`, tok)).flights.find(f => f.id === "fx")?.presence === "ended");
 		const st = await getJson<TowerStatus>(`${srv.url}/api/v1/towers/t1/status`, tok);
 		expect(st.flights.find(f => f.id === "fw")).toMatchObject({ activity: "working", activity_changed_at: 1000 });
 		expect(st.flights.find(f => f.id === "fd")).toMatchObject({ activity: "idle", activity_changed_at: 2000 });
@@ -76,7 +76,6 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		await post(`${s2.url}/api/v1/towers`, s2.humanToken, { id: "t2", place_key: "/p2", place_path: "/p2" });
 		const p2 = (await mintTokenFile(s2, { role: "pilot", tower_id: "t2", flight_id: "f1", terminal_key: "p1" })).token;
 		await addFlight(s2.url, s2.humanToken, "t2", "f1", "p1", p2);
-		await post(`${s2.url}/api/v1/towers/t2/sessions/${encodeURIComponent("t2/f1@p1")}/activity`, p2, { activity: "blocked", run_id: "r_f1" });
 		expect((await getJson<TowerStatus>(`${s2.url}/api/v1/towers/t2/status`, s2.humanToken)).flights[0]).toMatchObject({ activity: null, activity_changed_at: null, condition: null });
 	});
 });

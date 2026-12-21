@@ -324,7 +324,7 @@ describe("flight plans store and rule gap coverage", () => {
 		expect(completed.log.at(-1)?.what).toBe("completed");
 	});
 
-	test("guardrails keep dropped IDs reserved, enforce open floor on dropped anchors, and reject invalid drops/criteria/ended acts", async () => {
+	test("guardrails keep dropped IDs reserved, enforce open floor on dropped anchors, and reject invalid drops, criteria, and ended acts", async () => {
 		const { url, human, pilot1 } = await setupWorld();
 		const plan = await filePlan(url, pilot1, {
 			steps: [

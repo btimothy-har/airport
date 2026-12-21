@@ -9,9 +9,7 @@ interface SessionView {
 	key: string;
 	terminal: string;
 	run_id: string;
-	presence: "live" | "out_of_contact" | "ended";
-	activity: "working" | "idle" | "blocked" | "error" | null;
-	activity_changed_at: number | null;
+	presence: "live" | "ended";
 }
 
 interface InboxResponse {
@@ -199,97 +197,7 @@ async function waitFor<T>(fn: () => Promise<T | false | undefined>, timeoutMs = 
 	throw new Error("timed out waiting for condition");
 }
 
-async function waitForPresence(
-	baseUrl: string,
-	token: string,
-	towerId: string,
-	key: string,
-	expected: SessionView["presence"],
-) {
-	await waitFor(async () => {
-		const res = await req<{ sessions: SessionView[] }>(
-			`${baseUrl}/api/v1/towers/${encodeURIComponent(towerId)}/sessions`,
-			token,
-		);
-		return res.status === 200 && res.body.sessions.find((s) => s.key === key)?.presence === expected;
-	});
-}
-
-describe("session activity report and server clock", () => {
-	test("activity report enforces auth, idempotency, stale run_id 200 no-op, ended 409, and null default", async () => {
-		const home = mkHome();
-		const { url, humanToken } = await startServer(home);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
-		const pilot2 = await mintToken(url, humanToken, "pilot", "t1", "f2", "p2");
-
-		const reg = await req<SessionView>(`${url}/api/v1/towers/t1/sessions`, humanToken, {
-			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
-		});
-		expect(reg.status).toBe(201);
-		expect(reg.body.activity).toBeNull();
-		expect(reg.body.activity_changed_at).toBeNull();
-
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-
-		// Pilot reports idle -> 200 with timestamp.
-		const rIdle1 = await req<SessionView>(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r1" }),
-		});
-		expect(rIdle1.status).toBe(200);
-		expect(rIdle1.body.activity).toBe("idle");
-		expect(typeof rIdle1.body.activity_changed_at).toBe("number");
-		const t1 = rIdle1.body.activity_changed_at!;
-
-		// Repeated idle is idempotent and preserves activity_changed_at.
-		await Bun.sleep(30);
-		const rIdle2 = await req<SessionView>(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r1" }),
-		});
-		expect(rIdle2.status).toBe(200);
-		expect(rIdle2.body.activity_changed_at).toBe(t1);
-
-		// Other pilot gets 403.
-		const forbidden = await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot2, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r1" }),
-		});
-		expect(forbidden.status).toBe(403);
-
-		// End current run -> stale run_id still returns 200 no-op; matching/omitted returns 409.
-		expect(
-			(
-				await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot1, {
-					method: "POST",
-					body: JSON.stringify({ run_id: "r1" }),
-				})
-			).status,
-		).toBe(200);
-
-		const stale = await req<SessionView>(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r0" }),
-		});
-		expect(stale.status).toBe(200);
-		expect(stale.body.presence).toBe("ended");
-
-		const endedMatch = await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r1" }),
-		});
-		expect(endedMatch.status).toBe(409);
-
-		const endedOmit = await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working" }),
-		});
-		expect(endedOmit.status).toBe(409);
-	});
-
+describe("Herdr activity and server clock", () => {
 	test("server clock fires idle once per spell for claimed/assigned tickets and never for ticketless flights", async () => {
 		const home = mkHome();
 		const standIn = await attachHerdr(home, ["p1", "p2"]);
@@ -314,11 +222,7 @@ describe("session activity report and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await connectSse(url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
 		const ctrlSse = await connectSse(url, ctrl, "?tower_id=t1&scope=inbox_unread_updated");
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "live");
 
 		// Create a ready ticket and assign it to f1 (unclaimed assignment qualifies for idle).
 		// Create a ticket, mark it ready, and assign it to f1 (unclaimed assignment qualifies for idle).
@@ -408,7 +312,6 @@ describe("session activity report and server clock", () => {
 		const env = {
 			AIRPORT_IDLE_MS: "300",
 			AIRPORT_CLOCK_TICK_MS: "40",
-			AIRPORT_RESTART_GRACE_MS: "700",
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		};
 		const first = await startServer(home, env);
@@ -427,18 +330,6 @@ describe("session activity report and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
 		});
-		const sse1 = await connectSse(
-			first.url,
-			pilot1,
-			`?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`,
-		);
-		const sse2 = await connectSse(
-			first.url,
-			pilot2,
-			`?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`,
-		);
-		await waitForPresence(first.url, first.humanToken, "t1", "t1/f1@p1", "live");
-		await waitForPresence(first.url, first.humanToken, "t1", "t1/f2@p2", "live");
 
 		for (const [title, term] of [
 			["hold-1", "p1"],
@@ -469,7 +360,7 @@ describe("session activity report and server clock", () => {
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "idle" }] }),
 		});
 
-		// f2 goes idle shortly before restart (below 300ms) and must cross 300ms after reconnect without resetting.
+		// f2 goes idle shortly before restart (below 300ms) and must cross 300ms after restart without resetting.
 		const tIdle2 = Date.now();
 		standIn.sendStatus("p2", { state: "idle" }, tIdle2);
 		standIn.setNextSnapshot([
@@ -477,16 +368,12 @@ describe("session activity report and server clock", () => {
 			{ address: "p2", state: "live", status: { state: "idle" }, status_ms: tIdle2 },
 		]);
 
-		sse1.close();
-		sse2.close();
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
 
-		// Restart server and reconnect both pilots within restart grace.
+		// Restart the server.
 		const second = await startServer(home, env);
 		await standIn.waitConnected(2);
-		await connectSse(second.url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await connectSse(second.url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
 		// f2 crosses the 300ms threshold using its preserved pre-restart timestamp, while f1 stays acknowledged.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
@@ -523,8 +410,6 @@ describe("session activity report and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
 		await waitCond(url, ctrl, "f1@p1", "blocked");
@@ -535,59 +420,42 @@ describe("session activity report and server clock", () => {
 		await waitCond(url, ctrl, "f1@p1", "error");
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "error" });
 		// Ending session takes precedence over error.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1" }),
+		standIn.sendFinished("p1");
+		await waitCond(url, ctrl, "f1@p1", "ended");
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).not.toContainEqual({
+			flight_terminal: "f1@p1",
+			condition: "error",
 		});
-		const inbox3 = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-		expect(inbox3.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "ended" });
-	});
-
-	test("out_of_contact pushes on disconnect expiry, skips startup window, and clears synchronously on reconnect for a second spell", async () => {
-		const home = mkHome("airport-e13-");
-		const { url, humanToken } = await startServer(home, {
-			AIRPORT_PRESENCE_GRACE_MS: "120",
-			AIRPORT_CLOCK_TICK_MS: "40",
-		});
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		const ctrlSse = await connectSse(url, ctrl, "?tower_id=t1&scope=inbox_unread_updated");
-
-		// Fresh registration must not flash out_of_contact during startup window.
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
-			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
-		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
-
-		// First spell: connect SSE, drop SSE, wait for grace expiry -> out_of_contact in inbox & pushed.
-		const sse1 = await connectSse(url, pilot, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		sse1.close();
-		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact");
-		});
-		await waitFor(async () =>
-			ctrlSse.events.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 1),
-		);
-
-		// Acknowledge out_of_contact, then reconnect -> on_sse_connect clears the mark synchronously.
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "out_of_contact" }] }),
-		});
-		const sse2 = await connectSse(url, pilot, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		sse2.close();
-
-		// Second spell must announce again (fails if on_sse_connect mark clearing is reverted).
-		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact");
-		});
+		// Marking unregistered read, registering the flight's session (clears the mark), and forgetting it re-surfaces unregistered.
+		expect(
+			(
+				await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+					method: "POST",
+					body: JSON.stringify({ conditions: [{ flight_terminal: "f-unreg@p9", condition: "unregistered" }] }),
+				})
+			).status,
+		).toBe(200);
+		expect(
+			(await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions,
+		).not.toContainEqual({ flight_terminal: "f-unreg@p9", condition: "unregistered" });
+		expect(
+			(
+				await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+					method: "POST",
+					body: JSON.stringify({ key: "t1/f-unreg@p9", terminal: "p9", run_id: "r9" }),
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await req(
+					`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f-unreg@")}`,
+					humanToken,
+					{ method: "DELETE" },
+				)
+			).status,
+		).toBe(204);
+		await waitCond(url, ctrl, "f-unreg@p9", "unregistered");
 	});
 
 	test("recovery clears marks on new run, plan resume, and delete_flight while preserving unplaced and shared marks", async () => {
@@ -626,8 +494,6 @@ describe("session activity report and server clock", () => {
 			method: "PATCH",
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		const planRes = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
 			method: "POST",
@@ -708,26 +574,21 @@ describe("session activity report and server clock", () => {
 		);
 
 		// End r1, mark ended read, register new run r2 -> ended mark cleared synchronously, so ending r2 announces again.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1" }),
-		});
+		standIn.sendFinished("p1");
+		await waitCond(url, ctrl, "f1@p1", "ended");
 		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		const r2 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r2" }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r2" }),
-		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
-			flight_terminal: "f1@p1",
-			condition: "ended",
-		});
+		expect(r2.status).toBe(201);
+		standIn.sendStarted("p1", { state: "blocked" });
+		await waitCond(url, ctrl, "f1@p1", "blocked");
+		standIn.sendFinished("p1");
+		await waitCond(url, ctrl, "f1@p1", "ended");
 
 		// delete_flight removes server-owned ended mark on f1@p1 while preserving machine-only shared mark on f-wait@p9.
 		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
@@ -750,13 +611,12 @@ describe("session activity report and server clock", () => {
 		expect(stateAfterDel.body.conditions).toContainEqual({ flight_terminal: "f-wait@p9", condition: "shared" });
 	});
 
-	test("second spells announce again for out_of_contact, held with new hold number, and error->idle->error while preserving unplaced", async () => {
+	test("second spells announce again for held with a new hold number and error->idle->error while preserving unplaced", async () => {
 		const home = mkHome("airport-clock-second-spell-");
 		const standIn = await attachHerdr(home, ["p1"]);
 		const { url, humanToken } = await startServer(home, {
 			AIRPORT_IDLE_MS: "250",
 			AIRPORT_CLOCK_TICK_MS: "40",
-			AIRPORT_PRESENCE_GRACE_MS: "80",
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
@@ -768,33 +628,6 @@ describe("session activity report and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
-
-		// out_of_contact spell 1: connect -> drop -> wait for out_of_contact -> mark read.
-		const sse1 = await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		sse1.close();
-		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact");
-		});
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "out_of_contact" }] }),
-		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
-
-		// Recover (reconnect clears out_of_contact mark) -> drop again -> out_of_contact spell 2 MUST announce again.
-		const sse2 = await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		sse2.close();
-		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact");
-		});
-
-		// Reconnect and stay live for held & activity spell tests.
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Record a machine-only unplaced mark on f1@p1 via /controller/read.
 		expect(
@@ -912,8 +745,6 @@ describe("session activity report and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
-		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Flight goes idle with NO work and waits past idle_ms (320ms > 250ms).
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());

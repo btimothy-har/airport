@@ -125,7 +125,6 @@ pub async fn close_flight(
     let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.id)));
     let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token-id", flight.id)));
     for (sess_key, run_id) in settled.ended_sessions {
-        state.connections.cancel_timer(&tower.id, &sess_key);
         if !run_id.is_empty() {
             state
                 .connections

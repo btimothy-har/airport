@@ -1,28 +1,24 @@
 use crate::agents::flights::{FlightRecord, FlightView};
 use crate::agents::sessions::contract::{
-    RegisterSessionRequest, ReportSessionActivityRequest, SessionActivity, SessionEndedReason,
-    SessionPresence, SessionPresenceEventData, SessionView, UpdateSessionRequest,
+    RegisterSessionRequest, SessionEndedReason, SessionPresence, SessionPresenceEventData,
+    SessionView, UpdateSessionRequest,
 };
 use crate::agents::towers::TowerView;
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::auth::store::random_hex;
-use crate::connections::ConnectionRegistry;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::log::{RequestLog, classify_store_error};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use airport_protocol::Tower;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::broadcast;
 
-pub(crate) const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason, activity, activity_changed_at";
+pub(crate) const SESSION_COLS: &str =
+    "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, ended_reason";
 
 fn str_to_presence(s: &str) -> rusqlite::Result<SessionPresence> {
     match s {
         "live" => Ok(SessionPresence::Live),
-        "out_of_contact" => Ok(SessionPresence::OutOfContact),
         "ended" => Ok(SessionPresence::Ended),
         _ => Err(rusqlite::Error::InvalidColumnType(
             5,
@@ -32,43 +28,12 @@ fn str_to_presence(s: &str) -> rusqlite::Result<SessionPresence> {
     }
 }
 
-fn reason_to_str(r: SessionEndedReason) -> &'static str {
-    match r {
-        SessionEndedReason::Goodbye => "goodbye",
-        SessionEndedReason::ProcessGone => "process_gone",
-    }
-}
-
 fn str_to_reason(s: &str) -> rusqlite::Result<SessionEndedReason> {
     match s {
-        "goodbye" => Ok(SessionEndedReason::Goodbye),
         "process_gone" => Ok(SessionEndedReason::ProcessGone),
         _ => Err(rusqlite::Error::InvalidColumnType(
-            8,
+            7,
             "ended_reason".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
-}
-
-fn activity_to_str(a: SessionActivity) -> &'static str {
-    match a {
-        SessionActivity::Working => "working",
-        SessionActivity::Idle => "idle",
-        SessionActivity::Blocked => "blocked",
-        SessionActivity::Error => "error",
-    }
-}
-
-fn str_to_activity(s: &str) -> rusqlite::Result<SessionActivity> {
-    match s {
-        "working" => Ok(SessionActivity::Working),
-        "idle" => Ok(SessionActivity::Idle),
-        "blocked" => Ok(SessionActivity::Blocked),
-        "error" => Ok(SessionActivity::Error),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            9,
-            "activity".into(),
             rusqlite::types::Type::Text,
         )),
     }
@@ -96,8 +61,7 @@ fn clear_condition_marks(
 
 pub(crate) fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionView> {
     let presence_s: String = r.get(5)?;
-    let reason_s: Option<String> = r.get(8)?;
-    let activity_s: Option<String> = r.get(9)?;
+    let reason_s: Option<String> = r.get(7)?;
     Ok(SessionView {
         key: r.get(0)?,
         terminal: r.get(1)?,
@@ -106,10 +70,7 @@ pub(crate) fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionV
         run_id: r.get(4)?,
         presence: str_to_presence(&presence_s)?,
         presence_changed_at: r.get(6)?,
-        grace_until: r.get(7)?,
         ended_reason: reason_s.as_deref().map(str_to_reason).transpose()?,
-        activity: activity_s.as_deref().map(str_to_activity).transpose()?,
-        activity_changed_at: r.get(10)?,
     })
 }
 
@@ -152,7 +113,6 @@ pub(crate) fn insert_presence_event(
             terminal: view.terminal.clone(),
             run_id: view.run_id.clone(),
             presence: view.presence,
-            grace_until: view.grace_until,
             ended_reason: view.ended_reason,
         }),
     )
@@ -344,10 +304,8 @@ pub fn register_session(
                         &format!(
                             "UPDATE sessions
                              SET terminal = ?3, worktree = ?4, omp_session_id = ?5,
-                                 run_id = ?6, presence = 'out_of_contact',
-                                 presence_changed_at = ?7, grace_until = NULL,
-                                 ended_reason = NULL, connected_once = 0,
-                                 activity = NULL, activity_changed_at = NULL
+                                 run_id = ?6, presence = 'live',
+                                 presence_changed_at = ?7, ended_reason = NULL
                              WHERE tower_id = ?1 AND key = ?2
                              RETURNING {SESSION_COLS}"
                         ),
@@ -369,7 +327,6 @@ pub fn register_session(
                     &req.key,
                     &[
                         "ended",
-                        "out_of_contact",
                         "unregistered",
                         "blocked",
                         "error",
@@ -398,10 +355,8 @@ pub fn register_session(
                             &format!(
                                 "UPDATE sessions
                                  SET terminal = ?3, worktree = ?4, omp_session_id = ?5,
-                                     run_id = ?6, presence = 'out_of_contact',
-                                     presence_changed_at = ?7, grace_until = NULL,
-                                     ended_reason = NULL, connected_once = 0,
-                                     activity = NULL, activity_changed_at = NULL
+                                     run_id = ?6, presence = 'live',
+                                     presence_changed_at = ?7, ended_reason = NULL
                                  WHERE tower_id = ?1 AND key = ?2
                                  RETURNING {SESSION_COLS}"
                             ),
@@ -423,7 +378,6 @@ pub fn register_session(
                         &req.key,
                         &[
                             "ended",
-                            "out_of_contact",
                             "unregistered",
                             "blocked",
                             "error",
@@ -472,8 +426,8 @@ pub fn register_session(
                 let view = tx
                     .query_row(
                         &format!(
-                            "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'out_of_contact', ?7, NULL, NULL)
+                            "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, ended_reason)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'live', ?7, NULL)
                              RETURNING {SESSION_COLS}"
                         ),
                         params![
@@ -488,7 +442,9 @@ pub fn register_session(
                         row_to_session,
                     )
                     .map_err(map_session_write_err)?;
-                (view, None, None)
+                clear_condition_marks(&tx, tower_id, &req.key, &["unregistered"])?;
+                let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
+                (view, None, Some(ev))
             }
         };
         tx.commit().map_err(internal)?;
@@ -612,440 +568,34 @@ pub fn update_session(
     })
 }
 
-pub fn end_session(
+pub fn check_sse_session_run(
     store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    connections: &ConnectionRegistry,
-    tower_id: &str,
-    session_key: &str,
-    req_run_id: Option<String>,
-    reason: SessionEndedReason,
-) -> Result<SessionView, StoreError> {
-    let req_run_id = validate_run_id(req_run_id)?;
-    let cfg = store.cfg();
-    let now = now_ms();
-
-    let (view, ended_run, event) = store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
-        let current: Option<SessionView> = tx
-            .query_row(
-                &format!("SELECT {SESSION_COLS} FROM sessions WHERE tower_id = ?1 AND key = ?2"),
-                params![tower_id, session_key],
-                row_to_session,
-            )
-            .optional()
-            .map_err(internal)?;
-        let Some(current) = current else {
-            return Err(StoreError::NotFound(format!(
-                "session '{session_key}' not found in tower '{tower_id}'"
-            )));
-        };
-        if let Some(target_run) = req_run_id.as_deref()
-            && target_run != current.run_id
-        {
-            return Ok((current, None, None));
-        }
-        if current.presence == SessionPresence::Ended {
-            return Ok((current, None, None));
-        }
-        let ended_run_id = current.run_id.clone();
-        let updated = tx
-            .query_row(
-                &format!(
-                    "UPDATE sessions
-                     SET presence = 'ended',
-                         ended_reason = ?3,
-                         grace_until = NULL,
-                         presence_changed_at = ?4
-                     WHERE tower_id = ?1 AND key = ?2
-                     RETURNING {SESSION_COLS}"
-                ),
-                params![tower_id, session_key, reason_to_str(reason), now],
-                row_to_session,
-            )
-            .map_err(internal)?;
-        let ev = insert_presence_event(&tx, cfg, tower_id, &updated, now)?;
-        tx.commit().map_err(internal)?;
-        Ok((updated, Some(ended_run_id), Some(ev)))
-    })?;
-
-    if let Some(run_id) = ended_run {
-        connections.cancel_timer(tower_id, session_key);
-        connections.close_session_run(tower_id, session_key, &run_id);
-    }
-    if let Some(ev) = event {
-        let _ = events_tx.send(ev);
-    }
-    Ok(view)
-}
-
-pub fn on_sse_connect(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    connections: &ConnectionRegistry,
     tower_id: &str,
     session_key: &str,
     req_run_id: Option<&str>,
-) -> Result<Option<SessionView>, StoreError> {
-    let cfg = store.cfg();
-    let now = now_ms();
-    let (view, event) = store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let current: Option<SessionView> = tx
+) -> Result<Option<String>, StoreError> {
+    store.with_conn(|conn| {
+        let current: Option<(String, String)> = conn
             .query_row(
-                &format!("SELECT {SESSION_COLS} FROM sessions WHERE tower_id = ?1 AND key = ?2"),
+                "SELECT run_id, presence FROM sessions WHERE tower_id = ?1 AND key = ?2",
                 params![tower_id, session_key],
-                row_to_session,
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        let Some(current) = current else {
-            return Ok((None, None));
+        let Some((run_id, presence)) = current else {
+            return Ok(None);
         };
-        if current.presence == SessionPresence::Ended {
+        if presence == "ended" {
             return Err(StoreError::Conflict("session run has ended".into()));
         }
         if let Some(r) = req_run_id
-            && r != current.run_id
+            && r != run_id
         {
             return Err(StoreError::Conflict("stale session run".into()));
         }
-        let was_ooc = current.presence == SessionPresence::OutOfContact;
-        let new_changed_at = if was_ooc {
-            Some(now)
-        } else {
-            current.presence_changed_at
-        };
-        let updated = tx
-            .query_row(
-                &format!(
-                    "UPDATE sessions
-                     SET presence = 'live',
-                         grace_until = NULL,
-                         presence_changed_at = ?3,
-                         connected_once = 1
-                     WHERE tower_id = ?1 AND key = ?2
-                     RETURNING {SESSION_COLS}"
-                ),
-                params![tower_id, session_key, new_changed_at],
-                row_to_session,
-            )
-            .map_err(internal)?;
-        clear_condition_marks(
-            &tx,
-            tower_id,
-            session_key,
-            &["out_of_contact", "unregistered"],
-        )?;
-        let ev = if was_ooc {
-            Some(insert_presence_event(&tx, cfg, tower_id, &updated, now)?)
-        } else {
-            None
-        };
-        tx.commit().map_err(internal)?;
-        Ok((Some(updated), ev))
-    })?;
-
-    connections.cancel_timer(tower_id, session_key);
-    if let Some(ev) = event {
-        let _ = events_tx.send(ev);
-    }
-    Ok(view)
-}
-
-/// Report working/idle/blocked/error activity for a session.
-/// Stale `run_id` is checked before `ended` and returns `Ok(current)` as a no-op.
-pub fn report_activity(
-    store: &Store,
-    tower_id: &str,
-    session_key: &str,
-    req: ReportSessionActivityRequest,
-) -> Result<SessionView, StoreError> {
-    let req_run_id = validate_run_id(req.run_id)?;
-    let now = now_ms();
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
-        let current: SessionView = tx
-            .query_row(
-                &format!("SELECT {SESSION_COLS} FROM sessions WHERE tower_id = ?1 AND key = ?2"),
-                params![tower_id, session_key],
-                row_to_session,
-            )
-            .optional()
-            .map_err(internal)?
-            .ok_or_else(|| {
-                StoreError::NotFound(format!(
-                    "session '{session_key}' not found in tower '{tower_id}'"
-                ))
-            })?;
-        if let Some(r) = req_run_id.as_deref()
-            && r != current.run_id
-        {
-            tx.commit().map_err(internal)?;
-            return Ok(current);
-        }
-        if current.presence == SessionPresence::Ended {
-            return Err(StoreError::Conflict("session run has ended".into()));
-        }
-        if current.activity == Some(req.activity) {
-            tx.commit().map_err(internal)?;
-            return Ok(current);
-        }
-        let updated = tx
-            .query_row(
-                &format!(
-                    "UPDATE sessions
-                     SET activity = ?3, activity_changed_at = ?4
-                     WHERE tower_id = ?1 AND key = ?2
-                     RETURNING {SESSION_COLS}"
-                ),
-                params![tower_id, session_key, activity_to_str(req.activity), now],
-                row_to_session,
-            )
-            .map_err(internal)?;
-        tx.commit().map_err(internal)?;
-        Ok(updated)
+        Ok(Some(run_id))
     })
-}
-
-fn mark_out_of_contact_if_live(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    connections: &ConnectionRegistry,
-    request_log: &RequestLog,
-    tower_id: &str,
-    session_key: &str,
-) {
-    let cfg = store.cfg();
-    let now = now_ms();
-    match store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        // Re-check inside the store transaction so an opening SSE stream (which registers
-        // before acquiring the store lock in on_sse_connect) cannot be overwritten.
-        if connections.session_connection_count(tower_id, session_key) > 0 {
-            return Ok(None);
-        }
-        let updated: Option<SessionView> = tx
-            .query_row(
-                &format!(
-                    "UPDATE sessions
-                     SET presence = 'out_of_contact',
-                         presence_changed_at = ?3,
-                         grace_until = NULL
-                     WHERE tower_id = ?1 AND key = ?2 AND presence = 'live'
-                     RETURNING {SESSION_COLS}"
-                ),
-                params![tower_id, session_key, now],
-                row_to_session,
-            )
-            .optional()
-            .map_err(internal)?;
-        let ev = match updated {
-            Some(view) => Some(insert_presence_event(&tx, cfg, tower_id, &view, now)?),
-            None => None,
-        };
-        tx.commit().map_err(internal)?;
-        Ok(ev)
-    }) {
-        Ok(Some(ev)) => {
-            let _ = events_tx.send(ev);
-        }
-        Ok(None) => {}
-        Err(e) => request_log.log_job_error("presence_disconnect", classify_store_error(&e)),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn on_last_sse_disconnect(
-    store: Arc<Store>,
-    events_tx: broadcast::Sender<ServerEvent>,
-    connections: Arc<ConnectionRegistry>,
-    shutdown_tx: watch::Sender<bool>,
-    request_log: RequestLog,
-    tower_id: String,
-    session_key: String,
-    disconnect_grace_ms: u64,
-) {
-    if *shutdown_tx.borrow() || connections.session_connection_count(&tower_id, &session_key) > 0 {
-        return;
-    }
-    if disconnect_grace_ms == 0 {
-        mark_out_of_contact_if_live(
-            &store,
-            &events_tx,
-            &connections,
-            &request_log,
-            &tower_id,
-            &session_key,
-        );
-        return;
-    }
-
-    let deadline = now_ms().saturating_add(disconnect_grace_ms as i64);
-    // Keep any already-pending disconnect wait untouched (`grace_until IS NULL`) so a refused
-    // or failed stream attempt cannot push back the deadline or re-arm the timer.
-    let armed = match store.with_conn(|conn| {
-        if connections.session_connection_count(&tower_id, &session_key) > 0 {
-            return Ok(false);
-        }
-        let n = conn
-            .execute(
-                "UPDATE sessions
-                 SET grace_until = ?3
-                 WHERE tower_id = ?1 AND key = ?2 AND presence = 'live' AND grace_until IS NULL",
-                params![tower_id, session_key, deadline],
-            )
-            .map_err(internal)?;
-        Ok(n > 0)
-    }) {
-        Ok(v) => v,
-        Err(e) => {
-            request_log.log_job_error("presence_grace_arm", classify_store_error(&e));
-            return;
-        }
-    };
-    if !armed {
-        return;
-    }
-
-    let (timer_gen, mut cancel_rx) = connections.arm_timer(&tower_id, &session_key);
-    let mut shutdown_rx = shutdown_tx.subscribe();
-    tokio::spawn(async move {
-        if *shutdown_rx.borrow() || *cancel_rx.borrow() {
-            return;
-        }
-        tokio::select! {
-            _ = shutdown_rx.changed() => return,
-            _ = cancel_rx.changed() => return,
-            _ = tokio::time::sleep(Duration::from_millis(disconnect_grace_ms)) => {}
-        }
-        if *shutdown_rx.borrow()
-            || !connections.take_timer_if_current(&tower_id, &session_key, timer_gen)
-        {
-            return;
-        }
-        mark_out_of_contact_if_live(
-            &store,
-            &events_tx,
-            &connections,
-            &request_log,
-            &tower_id,
-            &session_key,
-        );
-    });
-}
-
-pub fn transition_sessions_on_boot(
-    store: Arc<Store>,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    connections: Arc<ConnectionRegistry>,
-    shutdown_tx: watch::Sender<bool>,
-    request_log: RequestLog,
-    restart_grace_ms: u64,
-) -> Result<(), String> {
-    let cfg = store.cfg();
-    let boot_now = now_ms();
-    let restart_deadline = if restart_grace_ms > 0 {
-        Some(boot_now.saturating_add(restart_grace_ms as i64))
-    } else {
-        None
-    };
-
-    let (events, active_waits) = store
-        .with_conn(|conn| {
-            let tx = conn.transaction().map_err(internal)?;
-            tx.execute(
-                "UPDATE sessions
-                 SET grace_until = NULL
-                 WHERE presence = 'out_of_contact' AND grace_until IS NOT NULL AND grace_until <= ?1",
-                params![boot_now],
-            )
-            .map_err(internal)?;
-
-            let mut stmt = tx
-                .prepare("SELECT tower_id, key FROM sessions WHERE presence = 'live'")
-                .map_err(internal)?;
-            let live_keys: Vec<(String, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?;
-            drop(stmt);
-
-            let mut events = Vec::new();
-            for (tid, sk) in live_keys {
-                let updated = tx
-                    .query_row(
-                        &format!(
-                            "UPDATE sessions
-                             SET presence = 'out_of_contact',
-                                 presence_changed_at = ?3,
-                                 grace_until = ?4
-                             WHERE tower_id = ?1 AND key = ?2
-                             RETURNING {SESSION_COLS}"
-                        ),
-                        params![tid, sk, boot_now, restart_deadline],
-                        row_to_session,
-                    )
-                    .map_err(internal)?;
-                events.push(insert_presence_event(&tx, cfg, &tid, &updated, boot_now)?);
-            }
-
-            let mut wait_stmt = tx
-                .prepare(
-                    "SELECT tower_id, key, grace_until FROM sessions
-                     WHERE presence = 'out_of_contact' AND grace_until IS NOT NULL AND grace_until > ?1",
-                )
-                .map_err(internal)?;
-            let waits: Vec<(String, String, i64)> = wait_stmt
-                .query_map(params![boot_now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?;
-            drop(wait_stmt);
-
-            tx.commit().map_err(internal)?;
-            Ok((events, waits))
-        })
-        .map_err(|e| format!("boot presence transition: {e:?}"))?;
-
-    for ev in events {
-        let _ = events_tx.send(ev);
-    }
-    for (tid, sk, deadline) in active_waits {
-        let remaining_ms = (deadline - boot_now).max(0) as u64;
-        let (timer_gen, mut cancel_rx) = connections.arm_timer(&tid, &sk);
-        let mut shutdown_rx = shutdown_tx.subscribe();
-        let store_c = Arc::clone(&store);
-        let conns_c = Arc::clone(&connections);
-        let log_c = request_log.clone();
-        tokio::spawn(async move {
-            if *shutdown_rx.borrow() || *cancel_rx.borrow() {
-                return;
-            }
-            tokio::select! {
-                _ = shutdown_rx.changed() => return,
-                _ = cancel_rx.changed() => return,
-                _ = tokio::time::sleep(Duration::from_millis(remaining_ms)) => {}
-            }
-            if *shutdown_rx.borrow() || !conns_c.take_timer_if_current(&tid, &sk, timer_gen) {
-                return;
-            }
-            if let Err(e) = store_c.with_conn(|conn| {
-                conn.execute(
-                    "UPDATE sessions SET grace_until = NULL
-                     WHERE tower_id = ?1 AND key = ?2 AND presence = 'out_of_contact' AND grace_until = ?3",
-                    params![tid, sk, deadline],
-                )
-                .map_err(internal)
-            }) {
-                log_c.log_job_error("presence_boot_wait", classify_store_error(&e));
-            }
-        });
-    }
-    Ok(())
 }
 
 pub fn attach_flight_presence(
@@ -1056,46 +606,42 @@ pub fn attach_flight_presence(
     if flights.is_empty() {
         return Ok(Vec::new());
     }
-    let map: HashMap<String, (SessionPresence, String, Option<i64>, Option<i64>)> = store
-        .with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT key, presence, run_id, presence_changed_at, grace_until
-                     FROM sessions WHERE tower_id = ?1",
-                )
-                .map_err(internal)?;
-            let rows = stmt
-                .query_map(params![tower_id], |r| {
-                    let key: String = r.get(0)?;
-                    let p = str_to_presence(&r.get::<_, String>(1)?)?;
-                    let run_id: String = r.get(2)?;
-                    let changed: Option<i64> = r.get(3)?;
-                    let grace: Option<i64> = r.get(4)?;
-                    Ok((key, (p, run_id, changed, grace)))
-                })
-                .map_err(internal)?
-                .collect::<Result<HashMap<_, _>, _>>()
-                .map_err(internal)?;
-            Ok(rows)
-        })?;
+    let map: HashMap<String, (SessionPresence, String, Option<i64>)> = store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT key, presence, run_id, presence_changed_at
+                 FROM sessions WHERE tower_id = ?1",
+            )
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![tower_id], |r| {
+                let key: String = r.get(0)?;
+                let p = str_to_presence(&r.get::<_, String>(1)?)?;
+                let run_id: String = r.get(2)?;
+                let changed: Option<i64> = r.get(3)?;
+                Ok((key, (p, run_id, changed)))
+            })
+            .map_err(internal)?
+            .collect::<Result<HashMap<_, _>, _>>()
+            .map_err(internal)?;
+        Ok(rows)
+    })?;
     Ok(flights
         .into_iter()
         .map(|flight| {
             let key = format!("{tower_id}/{}@{}", flight.id, flight.terminal);
             match map.get(&key) {
-                Some((presence, run_id, presence_changed_at, grace_until)) => FlightView {
+                Some((presence, run_id, presence_changed_at)) => FlightView {
                     flight,
                     presence: Some(*presence),
                     run_id: Some(run_id.clone()),
                     presence_changed_at: *presence_changed_at,
-                    grace_until: *grace_until,
                 },
                 None => FlightView {
                     flight,
                     presence: None,
                     run_id: None,
                     presence_changed_at: None,
-                    grace_until: None,
                 },
             }
         })

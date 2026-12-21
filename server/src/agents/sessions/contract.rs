@@ -6,13 +6,6 @@ pub use airport_protocol::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ReportSessionActivityRequest {
-    pub activity: SessionActivity,
-    #[serde(default)]
-    pub run_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionView {
     pub key: String,
     pub terminal: String,
@@ -21,10 +14,7 @@ pub struct SessionView {
     pub run_id: String,
     pub presence: SessionPresence,
     pub presence_changed_at: Option<i64>,
-    pub grace_until: Option<i64>,
     pub ended_reason: Option<SessionEndedReason>,
-    pub activity: Option<SessionActivity>,
-    pub activity_changed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -53,12 +43,6 @@ pub struct UpdateSessionRequest {
     pub omp_session_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-pub struct EndSessionRequest {
-    #[serde(default)]
-    pub run_id: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionPresenceEventData {
     pub tower_id: String,
@@ -66,6 +50,5 @@ pub struct SessionPresenceEventData {
     pub terminal: String,
     pub run_id: String,
     pub presence: SessionPresence,
-    pub grace_until: Option<i64>,
     pub ended_reason: Option<SessionEndedReason>,
 }

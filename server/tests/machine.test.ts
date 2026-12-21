@@ -31,12 +31,6 @@ const ROUTES: RouteCase[] = [
 		allowed: ["human"],
 	},
 	{
-		name: "reconcile tower",
-		method: "POST",
-		path: "/api/v1/machine/towers/t1/reconcile",
-		allowed: ["human", "ownController"],
-	},
-	{
 		name: "new flight",
 		method: "POST",
 		path: "/api/v1/machine/towers/t1/flights",

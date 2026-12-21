@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -813,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn open_initializes_v17_and_reports_existing_on_reopen() {
+    fn open_initializes_v20_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
         let first =
