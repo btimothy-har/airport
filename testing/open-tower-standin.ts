@@ -28,16 +28,28 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 	const terms = new Map<string, StandInTerminal>();
 	for (const t of initialTerms) terms.set(t.address, { labels: {}, argv: [], cwd: "/w", ...t });
 	const rpcLog: Array<{ method: string; params: Record<string, unknown> }> = [];
+	let failSend = false;
+	let failLabel = false;
+	let failGetFor: string | null = null;
 
 	const herdr = await startHerdrStandIn(home, initialTerms, (req, reply, fail) => {
 		const params = req.params ?? {};
 		if (req.method === "terminal.get") {
 			rpcLog.push({ method: req.method, params });
-			const t = terms.get(String(params.terminal ?? ""));
+			const addr = String(params.terminal ?? "");
+			if (failGetFor === addr) {
+				fail("internal", `cannot read ${addr}`);
+				return;
+			}
+			const t = terms.get(addr);
 			if (t) reply(wireTerminal(t));
-			else fail("not_found", "not found");
+			else fail("not_found", `not found: ${addr}`);
 		} else if (req.method === "terminal.label") {
 			rpcLog.push({ method: req.method, params });
+			if (failLabel) {
+				fail("internal", "label refused");
+				return;
+			}
 			const addr = String(params.terminal ?? "");
 			const existing = terms.get(addr) ?? { address: addr, state: "live", labels: {}, argv: [], cwd: "/w" };
 			existing.labels = { ...(existing.labels ?? {}), ...(params.labels as Record<string, string>) };
@@ -45,6 +57,10 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 			reply(wireTerminal(existing));
 		} else if (req.method === "terminal.send") {
 			rpcLog.push({ method: req.method, params });
+			if (failSend) {
+				fail("internal", "send refused");
+				return;
+			}
 			reply({ turn: 1, status: null, started: true });
 		}
 	});
@@ -54,6 +70,9 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 		sockPath: herdr.sockPath,
 		rpcLog,
 		waitConnected: () => herdr.waitConnected(1),
+		setFailSend(v: boolean) { failSend = v; },
+		setFailLabel(v: boolean) { failLabel = v; },
+		setFailGet(addr: string | null) { failGetFor = addr; },
 		setTerminal(t: StandInTerminal) {
 			const merged = { labels: {}, argv: [], cwd: "/w", ...t };
 			terms.set(t.address, merged);
@@ -151,6 +170,10 @@ if (args[0] === "do") {
 		process.exit(0);
 	}
 	if (cmd === "pane.split") {
+		if (st.failPaneSplit) {
+			console.log(JSON.stringify({ error: "pane.split refused" }));
+			process.exit(1);
+		}
 		for (const sp of st.spaces) {
 			for (const tb of sp.tabs) {
 				if (tb.terminals.some((e: { pane: string }) => e.pane === payload.pane)) {
@@ -162,6 +185,14 @@ if (args[0] === "do") {
 		console.log(JSON.stringify({}));
 		process.exit(0);
 	}
+	if (cmd === "pane.focus") {
+		if (st.failPaneFocus) {
+			console.log(JSON.stringify({ error: "pane.focus refused" }));
+			process.exit(1);
+		}
+		console.log(JSON.stringify({}));
+		process.exit(0);
+	}
 	console.log(JSON.stringify({}));
 	process.exit(0);
 }
@@ -169,41 +200,24 @@ console.log(JSON.stringify({ error: "unknown" }));
 process.exit(1);
 `;
 	fs.writeFileSync(path.join(binDir, "herdr-app"), script, { mode: 0o755 });
+	const patchState = (patch: Record<string, unknown>) => {
+		const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+		Object.assign(st, patch);
+		fs.writeFileSync(statePath, JSON.stringify(st));
+	};
+
 	return {
 		binDir,
 		statePath,
-		setSpaces(spaces: AppSpaceFixture[]) {
-			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
-			st.spaces = spaces;
-			fs.writeFileSync(statePath, JSON.stringify(st));
-		},
-		setFailTabNew(fail: boolean) {
-			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
-			st.failTabNew = fail;
-			fs.writeFileSync(statePath, JSON.stringify(st));
-		},
-		setFailTabMove(fail: boolean) {
-			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
-			st.failTabMove = fail;
-			fs.writeFileSync(statePath, JSON.stringify(st));
-		},
-		setNextSpace(spaceId: string) {
-			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
-			st.nextSpace = spaceId;
-			fs.writeFileSync(statePath, JSON.stringify(st));
-		},
-		setBlock(cmd: string | null, enteredFile: string | null, releaseFile: string | null) {
-			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
-			st.blockOnCmd = cmd;
-			st.enteredFile = enteredFile;
-			st.releaseFile = releaseFile;
-			fs.writeFileSync(statePath, JSON.stringify(st));
-		},
-		setNextTerm(term: string) {
-			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
-			st.nextTerm = term;
-			fs.writeFileSync(statePath, JSON.stringify(st));
-		},
+		setSpaces: (spaces: AppSpaceFixture[]) => patchState({ spaces }),
+		setFailTabNew: (failTabNew: boolean) => patchState({ failTabNew }),
+		setFailTabMove: (failTabMove: boolean) => patchState({ failTabMove }),
+		setFailPaneSplit: (failPaneSplit: boolean) => patchState({ failPaneSplit }),
+		setFailPaneFocus: (failPaneFocus: boolean) => patchState({ failPaneFocus }),
+		setNextSpace: (nextSpace: string) => patchState({ nextSpace }),
+		setBlock: (blockOnCmd: string | null, enteredFile: string | null, releaseFile: string | null) =>
+			patchState({ blockOnCmd, enteredFile, releaseFile }),
+		setNextTerm: (nextTerm: string) => patchState({ nextTerm }),
 		readLog: () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean) : []),
 		clearLog: () => {
 			if (fs.existsSync(logPath)) fs.unlinkSync(logPath);
