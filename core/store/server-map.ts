@@ -43,11 +43,9 @@ export function toFlight(rec: FlightRecord): Flight {
 
 export function toTower(t: ServerTower, flights: FlightRecord[]): Tower {
 	return {
-		version: 2,
 		space: t.id,
 		label: t.label ?? t.repo_label ?? path.basename(t.place_path),
 		folder: t.folder ?? t.place_path,
-		spaceFolder: t.space_folder ?? t.place_path,
 		placeKey: t.place_key,
 		...(t.repo ? { repo: t.repo.folder ? { key: t.repo.key, label: t.repo.label, main: t.repo.main, folder: true } : { key: t.repo.key, label: t.repo.label, main: t.repo.main } } : {}),
 		...(t.controller ? { controller: { terminal: t.controller.terminal, tab: t.controller.tab, since: t.controller.since, launched: t.controller.launched } } : {}),
@@ -108,13 +106,11 @@ function mapTicketUpdate(u: ServerTicketUpdate, fallbackClosedAs: string | null 
 				log: { type: "log", ticket: u.ticket_id, kind: "filed", author: u.author, text: u.text, at: u.at },
 				latest: { type: "log", kind: "filed", author: u.author, text: "", at: u.at },
 			};
-		case "note": {
-			if (note) return { note, latest: { type: "note", author: u.author, at: u.at } };
-			// Live writes reject empty same-state notes; a stored empty note still maps to its state's log entry.
-			const fallbackKind: LogKind =
-				u.state === "blocked" ? "blocked" : u.state === "claimed" ? "claimed" : u.state === "ready" ? "promoted" : u.state === "new" ? "filed" : "done";
-			return { latest: { type: "log", kind: fallbackKind, author: u.author, text: "", at: u.at } };
-		}
+		case "note":
+			return {
+				...(note ? { note } : {}),
+				latest: { type: "note", author: u.author, at: u.at },
+			};
 		case "promote":
 			return {
 				...(note ? { note } : {}),

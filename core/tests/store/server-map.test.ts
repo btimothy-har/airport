@@ -96,7 +96,6 @@ describe("core/store/server-map explicit update kinds", () => {
 		["rerank (empty)", sampleUpdate({ state: "ready", kind: "rerank", text: "" }), { type: "log", kind: "promoted", author: "t1/f1@term1", text: "", at: 1000 }],
 		["return", sampleUpdate({ state: "ready", kind: "return", text: "reopen" }), { type: "log", kind: "released", author: "t1/f1@term1", text: "reopen", at: 1000 }],
 		["release_session_end", sampleUpdate({ state: "ready", kind: "release_session_end", text: "ended" }), { type: "log", kind: "released", author: "t1/f1@term1", text: "ended", at: 1000 }],
-		["empty legacy blocked note", sampleUpdate({ state: "blocked", kind: "note", text: "" }), { type: "log", kind: "blocked", author: "t1/f1@term1", text: "", at: 1000 }],
 	] as const)("toListedTicket maps %s", (_label, update, expectedLatest) => {
 		const listed = toListedTicket({
 			ticket: sampleTicket(),
