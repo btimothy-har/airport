@@ -1,6 +1,6 @@
 use super::test_support::*;
 use super::*;
-use airport_machine::env_of;
+use crate::env_of;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -14,7 +14,7 @@ fn subfolder_of_could_not_make_and_folder_name_match_rules() {
     );
     assert_eq!(subfolder_of(&s.main_dir, &s.main_dir), None);
     assert_eq!(subfolder_of(&s.main_dir, &s.root.join("other")), None);
-    let msg = could_not_make("heron-1", AirportError::new("boom")).message;
+    let msg = could_not_make("heron-1", CopyError::new("boom")).message;
     assert!(msg.contains("heron-1") && msg.contains("boom"));
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);

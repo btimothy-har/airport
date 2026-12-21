@@ -3,7 +3,6 @@ pub mod board;
 pub mod check;
 pub mod cli;
 pub mod close_flight;
-pub mod copies;
 pub mod delivery;
 pub mod extras;
 pub mod flight_state;
@@ -46,6 +45,12 @@ impl AirportError {
         Self {
             message: message.into(),
         }
+    }
+}
+
+impl From<airport_machine::copies::CopyError> for AirportError {
+    fn from(error: airport_machine::copies::CopyError) -> Self {
+        Self::new(error.message)
     }
 }
 

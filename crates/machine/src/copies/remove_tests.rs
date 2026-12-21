@@ -1,6 +1,6 @@
 use super::test_support::*;
 use super::*;
-use airport_machine::env_of;
+use crate::env_of;
 use std::fs::{self, File, FileTimes};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -231,7 +231,7 @@ fn remove_copy_ignores_user_diff_settings_refuses_existing_patch_and_guards_non_
                     &ctx,
                     &s.repo("alpha"),
                     &stuck,
-                    AirportError::new("launch failed"),
+                    CopyError::new("launch failed"),
                     true
                 )
                 .message,
@@ -242,7 +242,7 @@ fn remove_copy_ignores_user_diff_settings_refuses_existing_patch_and_guards_non_
                     &ctx,
                     &s.repo("alpha"),
                     &stuck,
-                    AirportError::new("launch failed"),
+                    CopyError::new("launch failed"),
                     false
                 )
                 .message
@@ -254,7 +254,7 @@ fn remove_copy_ignores_user_diff_settings_refuses_existing_patch_and_guards_non_
                     &ctx,
                     &s.repo("alpha"),
                     &stuck,
-                    AirportError::new("launch failed"),
+                    CopyError::new("launch failed"),
                     false
                 )
                 .message,

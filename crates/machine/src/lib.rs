@@ -1,3 +1,4 @@
+pub mod copies;
 pub mod herdr;
 pub mod host;
 pub mod run;

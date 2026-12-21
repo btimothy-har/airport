@@ -1,5 +1,4 @@
 use crate::auth::airport_home;
-use crate::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, SERVER_URL_ENV, ServerConfig, TOKEN_FILE_ENV,
 };
@@ -8,6 +7,7 @@ use crate::new_flight::{NewFlightInput, create};
 use crate::ops::TowerContext;
 use crate::start_flight::start;
 use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
+use airport_machine::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{FlightRecord, Tower, WorkingCopyKind};
