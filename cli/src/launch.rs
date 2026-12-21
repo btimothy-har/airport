@@ -3,7 +3,6 @@
 
 use crate::AirportError;
 use crate::auth::{airport_home, is_flight_env, user_home_with_override, user_shell};
-use crate::extras::{LockGuard, try_lock_at};
 use crate::flight_state::{end_terminal, others_in_worktree};
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
@@ -14,6 +13,7 @@ use airport_machine::copies::mkdir_0700;
 use airport_machine::flight_state::{flight_session_key, is_main, tower_session_prefix};
 use airport_machine::host::{atomic_symlink, write_file_0600};
 use airport_machine::launch::{LaunchRestart, flight_charter, flight_role, terminal_name};
+use airport_machine::launch::{LockGuard, try_lock_at};
 use airport_machine::run::CommandRunner;
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
