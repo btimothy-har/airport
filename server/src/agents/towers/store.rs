@@ -9,14 +9,13 @@ use crate::agents::towers::contract::{
     TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef, UpdateControllerStateRequest,
     UpdateTowerRequest,
 };
-use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::contract::ServerEvent;
 use crate::message_board::store::unread_pilot_posts;
 use crate::store::{
     Store, StoreError, TOWER_COLS, insert_event_tx, internal, now_ms, row_to_tower,
     validate_workspace_id, workspace_conflict,
 };
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
-use crate::tickets::{TicketState, TicketUpdatedEventData};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashSet;
 use tokio::sync::broadcast;
@@ -518,41 +517,33 @@ pub fn end_tower(
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
 
-        let (holder_prefix, ctrl_holder) = (format!("{tower_id}/"), format!("controller:{tower_id}"));
-        let open_tickets: Vec<(i64, String, String, Option<String>)> = tx
-            .prepare("SELECT id, place_key, holder, branch FROM tickets WHERE state IN ('claimed', 'blocked') AND holder IS NOT NULL ORDER BY id ASC")
+        let (holder_prefix, ctrl_holder) =
+            (format!("{tower_id}/"), format!("controller:{tower_id}"));
+        let holders: Vec<String> = tx
+            .prepare("SELECT DISTINCT holder FROM tickets WHERE state IN ('claimed', 'blocked') AND holder IS NOT NULL ORDER BY holder ASC")
             .map_err(internal)?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_map([], |r| r.get(0))
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let (mut released_tickets, mut events) = (Vec::new(), Vec::new());
-        for (tid, place_key, holder, branch) in open_tickets {
-            if !holder.starts_with(&holder_prefix) && holder != ctrl_holder {
-                continue;
-            }
-            let holder_terminal = holder.rsplit_once('@').map(|(_, tk)| tk);
-            tx.execute(
-                "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                 assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END, claimed_at = NULL, updated_at = ?1,
-                 rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
-                 WHERE id = ?3",
-                params![now, place_key, tid, holder_terminal],
-            )
-            .map_err(internal)?;
-            tx.execute(
-                "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, branch, pull, closed_as, at)
-                 VALUES (?1, 'ready', 'release_session_end', 'human', 'tower ended', ?2, NULL, NULL, ?3)",
-                params![tid, branch, now],
-            )
-            .map_err(internal)?;
-            let update_id = tx.last_insert_rowid();
-            events.push(insert_event_tx(
-                &tx, cfg, EventType::TicketUpdated, Some(tower_id.to_string()), now,
-                ServerEventData::TicketUpdated(TicketUpdatedEventData { ticket_id: tid, state: TicketState::Ready, update_id }),
-            )?);
-            released_tickets.push(tid);
+        for holder in holders
+            .into_iter()
+            .filter(|h| h.starts_with(&holder_prefix) || h == &ctrl_holder)
+        {
+            let (tickets, evs) = crate::tickets::updates::release_tickets_for_holder_tx(
+                &tx,
+                cfg,
+                &holder,
+                "human",
+                "tower ended",
+                Some(tower_id),
+                now,
+            )?;
+            released_tickets.extend(tickets.into_iter().map(|t| t.id));
+            events.extend(evs);
         }
+        released_tickets.sort_unstable();
 
         let updated = tx.query_row(&select_sql, params![tower_id], row_to_tower).map_err(internal)?;
         tx.commit().map_err(internal)?;
