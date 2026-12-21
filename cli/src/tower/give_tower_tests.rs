@@ -1,6 +1,7 @@
 use super::folder_claim::{FolderClaimError, FolderClaimErrorKind, folder_held_by_tower_message};
 use super::give_tower::{
-    check_server_api_version, give_tower, require_install_dir, run_open_tower_with,
+    check_server_api_version, give_tower, require_install_dir, run_choose_open_tower_with,
+    run_open_tower_with,
 };
 use super::tower_lock::TOWER_LOCK_WAIT_MS;
 use super::tower_tab::TowerTabContext;
@@ -184,22 +185,17 @@ fn no_made() -> Option<fn() -> Result<String, FolderClaimError>> {
 }
 
 #[test]
-fn run_open_tower_enforces_install_layout_order_and_api_version_before_herdr_or_store() {
+fn run_open_tower_and_choose_post_to_machine_open_tower_and_preserve_layout_warning() {
     let f = GiveFixture::new("cmd", 10_000);
-    let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
 
-    // Ruling 4: missing install refuses before server or Herdr calls.
-    let store_called = Cell::new(false);
+    // Missing install refuses before server calls.
+    let client_called = Cell::new(false);
     let err = run_open_tower_with::<FakeHttp, SystemClock, _>(
         None,
-        &f.home,
-        &f.root,
         || {
-            store_called.set(true);
-            Ok(FakeHttp::new(&[]).store(&f.home))
+            client_called.set(true);
+            Ok(FakeHttp::new(&[]).client())
         },
-        &noop,
-        &f.clock,
         |_| Ok(()),
     )
     .unwrap_err();
@@ -207,42 +203,63 @@ fn run_open_tower_enforces_install_layout_order_and_api_version_before_herdr_or_
         err.message,
         format!("cannot read {CONTROLLER_TEMPLATE}: airport is not installed")
     );
-    assert!(!store_called.get() && noop.calls.lock().unwrap().is_empty());
+    assert!(!client_called.get());
 
-    // Ruling 1 & 5: layout sync runs before api_version; missing api_version and 404 refuse with SERVER_OLDER_MESSAGE and zero Herdr/tower/token calls.
-    for resp in [
-        raw(200, r#"{"status":"ok","version":"0.1.0"}"#),
-        raw(404, ""),
-    ] {
-        let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
-        let ev_l = Arc::clone(&events);
-        let ev_s = Arc::clone(&events);
-        let http = FakeHttp::new(&[resp]);
-        let http_c = http.clone();
-        let err = run_open_tower_with(
-            Some(&f.install),
-            &f.home,
-            &f.root,
-            || {
-                ev_s.lock().unwrap().push("store");
-                Ok(http_c.store(&f.home))
-            },
-            &noop,
-            &f.clock,
-            |_| {
-                ev_l.lock().unwrap().push("layout");
-                Ok(())
-            },
-        )
-        .unwrap_err();
-        assert_eq!(err.message, SERVER_OLDER_MESSAGE);
-        assert_eq!(*events.lock().unwrap(), vec!["layout", "store"]);
-        assert_eq!(
-            http.call_pairs(),
-            vec![("GET".into(), "/api/v1/health".into())]
-        );
-        assert!(noop.calls.lock().unwrap().is_empty());
-    }
+    // open tower syncs layout, POSTs /api/v1/machine/towers/open with restore=true, and appends any layout warning.
+    let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let ev_l = Arc::clone(&events);
+    let ev_c = Arc::clone(&events);
+    let http = FakeHttp::new(&[raw(
+        200,
+        r#"{"tower_id":"tw_1","workspace_id":"sp1","terminal":"t1","created":true,"plain_omp":false,"text":"starting"}"#,
+    )]);
+    let http_c = http.clone();
+    let lines = run_open_tower_with(
+        Some(&f.install),
+        || {
+            ev_c.lock().unwrap().push("client");
+            Ok(http_c.client())
+        },
+        |_| {
+            ev_l.lock().unwrap().push("layout");
+            Err(crate::AirportError::new("layout failed"))
+        },
+    )
+    .unwrap();
+    assert_eq!(*events.lock().unwrap(), vec!["layout", "client"]);
+    assert_eq!(lines, vec!["starting\nlayout: layout failed"]);
+    assert_eq!(
+        http.call_pairs(),
+        vec![("POST".into(), "/api/v1/machine/towers/open".into())]
+    );
+    let sent: serde_json::Value =
+        serde_json::from_str(http.calls()[0].2.as_deref().unwrap()).unwrap();
+    assert_eq!(sent, serde_json::json!({ "restore": true }));
+
+    // choose posts folder + restore=false and surfaces server errors directly.
+    let choose_http = FakeHttp::new(&[
+        raw(
+            200,
+            r#"{"tower_id":"tw_2","workspace_id":"sp2","terminal":"t2","created":true,"plain_omp":false,"text":""}"#,
+        ),
+        raw(
+            409,
+            r#"{"error":"folder_claimed","message":"this folder's tower is already open in workspace sp1"}"#,
+        ),
+    ]);
+    let out = run_choose_open_tower_with(|| Ok(choose_http.client()), "/picked/repo").unwrap();
+    assert_eq!(out, None);
+    let sent_choose: serde_json::Value =
+        serde_json::from_str(choose_http.calls()[0].2.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        sent_choose,
+        serde_json::json!({ "folder": "/picked/repo", "restore": false })
+    );
+    let held = run_choose_open_tower_with(|| Ok(choose_http.client()), "/picked/repo").unwrap_err();
+    assert_eq!(
+        held.message,
+        "this folder's tower is already open in workspace sp1"
+    );
 }
 
 #[test]
@@ -450,18 +467,28 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message() {
 }
 
 #[test]
-fn give_tower_cli_exit_code_1_on_older_server() {
-    let f = GiveFixture::new("older", 10_000);
+fn open_tower_cli_returns_exit_code_1_on_server_error_with_zero_herdr_calls() {
+    let f = GiveFixture::new("srv-err", 10_000);
     let tok = f.root.join("tok_1.tok");
     fs::write(&tok, "secret").unwrap();
-    // Ruling 6: command-level run_cli_with_io returns exit code 1 with SERVER_OLDER_MESSAGE on older health & 404.
-    for http_resp in [
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 31\r\n\r\n{\"status\":\"ok\",\"version\":\"0.1\"}",
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+    for (status, body, want_err) in [
+        (
+            "409 Conflict",
+            r#"{"error":"folder_claimed","message":"held by sp1"}"#,
+            "held by sp1",
+        ),
+        (
+            "503 Service Unavailable",
+            r#"{"error":"herdr_unavailable","message":"cannot reach Herdr core: try again shortly"}"#,
+            "cannot reach Herdr core: try again shortly",
+        ),
     ] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let resp_s = http_resp.to_string();
+        let resp_s = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
         let srv = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             let mut buf = [0u8; 512];
@@ -489,7 +516,7 @@ fn give_tower_cli_exit_code_1_on_older_server() {
         srv.join().unwrap();
         assert_eq!(out.code, 1);
         assert!(out.stdout.is_empty());
-        assert_eq!(out.stderr, vec![SERVER_OLDER_MESSAGE]);
+        assert_eq!(out.stderr, vec![want_err]);
         assert!(noop.calls.lock().unwrap().is_empty());
     }
 }
@@ -506,27 +533,13 @@ fn sync_layout_seam_prints_layout_error_line_when_main_layout_is_unusable() {
         r#"{"id":"root","type":"row","children":[]}"#,
     )
     .unwrap();
-    let http = FakeHttp::new(&[
-        raw(200, r#"{"status":"ok","version":"0.1.0","api_version":1}"#),
-        raw(200, r#"{"towers":[]}"#),
-    ]);
-    let ls_json = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"active":true,"tabs":[{{"id":"tb1","name":"omp","terminals":[]}}]}}]}}"#,
-        f.root.display()
-    );
-    let runner = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args) {
-        ("herdr-app", ["ls"]) => ok(&ls_json),
-        ("herdr-app", ["do", "tab.focus", _]) => ok(r#"{"ok":true}"#),
-        ("git", _) => fail("fatal: not a git repository (or any of the parent directories): .git"),
-        _ => fail(&format!("unexpected {prog} {args:?}")),
-    });
+    let http = FakeHttp::new(&[raw(
+        200,
+        r#"{"workspace_id":"sp1","created":false,"plain_omp":true,"text":"plain omp"}"#,
+    )]);
     let out = run_open_tower_with(
         Some(&f.install),
-        &f.home,
-        &f.root,
-        || Ok(http.store(&f.home)),
-        &runner,
-        &f.clock,
+        || Ok(http.client()),
         super::give_tower::sync_layout_seam,
     )
     .unwrap();

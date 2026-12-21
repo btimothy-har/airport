@@ -271,7 +271,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn token_file(&self) -> Option<&std::path::Path> {
         self.token_file.as_deref()
     }

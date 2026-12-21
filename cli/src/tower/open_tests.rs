@@ -1,5 +1,4 @@
 use super::open::*;
-use crate::tower::folder_claim::FolderClaimError;
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, Env};
@@ -250,8 +249,8 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
         (Some("yazi"), 127),
         (Some("lazygit"), 2),
     ] {
-        let unused_give = |_: &str, _: &mut dyn FnMut() -> Result<String, crate::AirportError>| {
-            unreachable!("give_tower should not run")
+        let unused_open = |_: &str| -> Result<Option<String>, crate::AirportError> {
+            unreachable!("open_chosen should not run")
         };
         let run_exit = |_: &str, args: &[String], _: &Path, env: &[(String, String)]| {
             let file = args
@@ -262,7 +261,7 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
             Ok(exit)
         };
         assert!(
-            choose(&cc, name, &run_exit, &unused_give, &|_| Ok(false)).is_err(),
+            choose(&cc, name, &run_exit, &unused_open).is_err(),
             "expected error for {name:?} exit {exit}"
         );
         assert!(
@@ -271,15 +270,15 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
         );
         assert!(runner.calls().is_empty());
     }
-    let unused_give = |_: &str, _: &mut dyn FnMut() -> Result<String, crate::AirportError>| {
-        unreachable!("give_tower should not run")
+    let unused_open = |_: &str| -> Result<Option<String>, crate::AirportError> {
+        unreachable!("open_chosen should not run")
     };
     let cancel = |_: &str, args: &[String], _: &Path, _: &[(String, String)]| {
         *seen_dir.lock().unwrap() = Path::new(&args[3]).parent().unwrap().to_path_buf();
         Ok(0)
     };
     assert_eq!(
-        choose(&cc, Some("yazi"), &cancel, &unused_give, &|_| Ok(false)).unwrap(),
+        choose(&cc, Some("yazi"), &cancel, &unused_open).unwrap(),
         None
     );
     assert!(!seen_dir.lock().unwrap().exists());
@@ -291,94 +290,23 @@ fn choose_validates_errors_cleans_temp_dir_and_wraps_give_tower_errors() {
         fs::write(file, "/picked/dir\n").unwrap();
         Ok(0)
     };
-    // Success path forwards the picked folder and workspace identity.
-    choose(
-        &cc,
-        Some("yazi"),
-        &pick_tmp,
-        &|folder, make_space| {
+    // Success path forwards the picked folder directly to open_chosen without calling space.new locally.
+    assert_eq!(
+        choose(&cc, Some("yazi"), &pick_tmp, &|folder| {
             assert_eq!(folder, "/picked/dir");
-            assert_eq!(make_space()?, "sp9");
             Ok(Some("plain omp".into()))
-        },
-        &|_| Ok(false),
-    )
-    .unwrap();
-    let last = runner.calls().last().unwrap().clone();
-    assert_eq!(&last[..3], &["herdr-app", "do", "space.new"]);
-    let payload: serde_json::Value = serde_json::from_str(&last[3]).unwrap();
-    assert_eq!(payload["folder"], "/picked/dir");
+        })
+        .unwrap(),
+        Some("plain omp".into())
+    );
+    assert!(runner.calls().is_empty());
 
-    for (label, call_make, err, has_ctrl, expected) in [
-        (
-            "without controller",
-            true,
-            FolderClaimError::other("git cannot read /picked/dir: bad"),
-            false,
-            "git cannot read /picked/dir: bad; the workspace sp9 was made without its tower: run airport open tower in it",
-        ),
-        (
-            "with controller",
-            true,
-            FolderClaimError::other("git cannot read /picked/dir: bad"),
-            true,
-            "git cannot read /picked/dir: bad; the workspace sp9 was made with an incomplete tower layout: run airport open tower in it",
-        ),
-        (
-            "folder_claimed",
-            true,
-            FolderClaimError::folder_claimed("held by sp1"),
-            false,
-            "held by sp1",
-        ),
-        (
-            "server_older",
-            true,
-            FolderClaimError::server_older(),
-            false,
-            FolderClaimError::server_older().message.as_str(),
-        ),
-        (
-            "before make_space",
-            false,
-            FolderClaimError::other("git cannot read /picked/dir: bad"),
-            false,
-            "git cannot read /picked/dir: bad",
-        ),
-    ] {
-        let e = choose(
-            &cc,
-            Some("yazi"),
-            &pick_tmp,
-            &move |folder, make_space| {
-                assert_eq!(folder, "/picked/dir");
-                if call_make {
-                    let _ = make_space()?;
-                }
-                Err(err.clone())
-            },
-            &move |id| {
-                assert_eq!(id, "sp9");
-                Ok(has_ctrl)
-            },
-        )
-        .unwrap_err();
-        assert_eq!(e.message, expected, "{label}");
-        assert!(
-            !seen_dir.lock().unwrap().exists(),
-            "temp dir leaked for {label}"
-        );
-    }
-    let lookup_err = choose(
-        &cc,
-        Some("yazi"),
-        &pick_tmp,
-        &|_, make_space| {
-            let _ = make_space()?;
-            Err(FolderClaimError::other("tab.new failed"))
-        },
-        &|_| Err(crate::AirportError::new("server unreachable")),
-    )
+    // Server error propagates verbatim and temp dir is still cleaned up.
+    let e = choose(&cc, Some("yazi"), &pick_tmp, &|folder| {
+        assert_eq!(folder, "/picked/dir");
+        Err(crate::AirportError::new("held by sp1"))
+    })
     .unwrap_err();
-    assert_eq!(lookup_err.message, "server unreachable");
+    assert_eq!(e.message, "held by sp1");
+    assert!(!seen_dir.lock().unwrap().exists());
 }
