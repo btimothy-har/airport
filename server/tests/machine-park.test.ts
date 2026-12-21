@@ -101,6 +101,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		const ctrlTok = (await mintTokenFile(srv, { role: "controller", tower_id: "tw1", flight_id: null, terminal_key: "controller:tw1" })).token;
 		const otherTok = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "owl-2", terminal_key: "t2" })).token;
 		const url = `${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/park`;
+		expect((await fetch(url, { method: "POST" })).status).toBe(401);
 		expect((await post(url, ctrlTok)).status).toBe(403);
 		expect((await post(url, otherTok)).status).toBe(403);
 		const disc = await post(url, human);
@@ -116,19 +117,28 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		const standIn = await startStandIn(home, [
 			{ address: "t1", state: "live", labels: {} },
 			{ address: "t2", state: "finished", labels: { "herdr.tab": "tab-2" } },
+			{ address: "t3", state: "live", labels: { "herdr.tab": "" } },
 		]);
 		const shim = writeShim(home, `printf '%s\\n' "$*" >> "${home}/herdr-app.log"\nprintf '{}'\n`);
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath, PATH: `${shim.binDir}:${process.env.PATH ?? ""}` });
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		await setupTower(srv, [["hawk-1", "t1"], ["owl-2", "t2"]]);
+		await setupTower(srv, [["hawk-1", "t1"], ["owl-2", "t2"], ["jay-3", "t3"], ["wren-4", "t9"]]);
 
 		const noTab = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/park`, human);
 		expect(noTab.status).toBe(409);
 		expect((await readJson<{ message: string }>(noTab)).message).toBe("t1 is in no tab: nothing to park");
+		const emptyTab = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/jay-3/park`, human);
+		expect(emptyTab.status).toBe(409);
+		expect((await readJson<{ message: string }>(emptyTab)).message).toBe("t3 is in no tab: nothing to park");
 		expect((await post(`${srv.url}/api/v1/machine/towers/tw1/flights/owl-2/park`, human)).status).toBe(409);
-		await post(`${srv.url}/api/v1/towers/tw1/end`, human, {});
-		expect((await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/park`, human)).status).toBe(409);
+		expect((await post(`${srv.url}/api/v1/machine/towers/tw1/flights/wren-4/park`, human)).status).toBe(409);
+		const emptyPlace = fs.mkdtempSync(path.join(srv.home, "ended-"));
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw2", place_key: emptyPlace, place_path: emptyPlace })).status).toBe(201);
+		expect((await post(`${srv.url}/api/v1/towers/tw2/end`, human, {})).status).toBe(200);
+		const endedTower = await post(`${srv.url}/api/v1/machine/towers/tw2/flights/hawk-1/park`, human);
+		expect(endedTower.status).toBe(409);
+		expect((await readJson<{ message: string }>(endedTower)).message).toBe("tower 'tw2' has ended");
 		expect(shim.readLog()).toEqual([]);
 	});
 

@@ -6,6 +6,7 @@ use crate::contract::api_error;
 use crate::machine::live::{conflict, flight_of, load_active_tower, read_live_terminals};
 use crate::machine::routes::require_human_or_own_flight;
 use crate::routes::{AppState, map_err};
+use crate::store::StoreError;
 use airport_machine::TerminalState;
 use airport_machine::herdr_app::park_terminal;
 use airport_machine::run::SystemRunner;
@@ -24,8 +25,7 @@ pub async fn park_flight(
         return resp;
     }
 
-    let lock = state.machine.tower_lock(&tower_id);
-    let _guard = lock.lock().await;
+    let guard = state.machine.tower_lock(&tower_id).lock_owned().await;
 
     let tower = match load_active_tower(&state, &tower_id) {
         Ok(t) => t,
@@ -57,6 +57,7 @@ pub async fn park_flight(
     let env = state.machine.subprocess_env();
     let call_terminal = terminal.clone();
     let outcome = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         let env_refs: Vec<(&str, String)> =
             env.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         park_terminal(&SystemRunner, &env_refs, &call_terminal)
@@ -75,10 +76,6 @@ pub async fn park_flight(
         )
             .into_response(),
         Ok(Err(err)) => api_error(StatusCode::BAD_GATEWAY, "herdr_app_error", err.message),
-        Err(err) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            format!("herdr-app task failed: {err}"),
-        ),
+        Err(err) => map_err(StoreError::Internal(format!("herdr-app task failed: {err}"))),
     }
 }

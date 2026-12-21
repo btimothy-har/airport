@@ -37,12 +37,12 @@ pub fn app_json<T: DeserializeOwned>(
             timeout: None,
         },
     );
-    let body: Option<Value> = serde_json::from_str(out.stdout.trim()).ok();
-    let text = if !out.stderr.trim().is_empty() {
-        out.stderr.trim()
-    } else {
+    let text = if !out.stdout.trim().is_empty() {
         out.stdout.trim()
+    } else {
+        out.stderr.trim()
     };
+    let body: Option<Value> = serde_json::from_str(text).ok();
     let name = if args.first() == Some(&"do") {
         args.get(1)
     } else {
@@ -155,14 +155,31 @@ mod tests {
     fn app_json_maps_error_payloads_and_non_json_stdout() {
         let cases = [
             (
-                "json error",
+                "json error exit 1",
                 1,
                 r#"{"error":"no such tab"}"#,
                 "",
                 Some("no such tab"),
                 "no such tab",
             ),
-            ("non-json stderr", 1, "not json", "boom", None, "boom"),
+            (
+                "json error exit 0",
+                0,
+                r#"{"error":"no Herdr window"}"#,
+                "",
+                Some("no Herdr window"),
+                "no Herdr window",
+            ),
+            (
+                "stderr json error",
+                1,
+                "",
+                r#"{"error":"no such tab"}"#,
+                Some("no such tab"),
+                "no such tab",
+            ),
+            ("non-zero valid json", 1, "{}", "", None, "{}"),
+            ("non-json stderr", 1, "", "boom", None, "boom"),
             ("non-json exit 0", 0, "not json", "", None, "not json"),
         ];
         for (name, code, stdout, stderr, kind, needle) in cases {
