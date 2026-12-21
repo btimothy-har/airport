@@ -13,12 +13,12 @@ async function setupTower(f: CliFixture) {
 	f.world.terminal(tB).status = { app: "omp", state: "idle" };
 
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 	for (const [id, terminal] of [
 		["owl-1", tA],
 		["owl-2", tB],
 	] as const) {
-		await admin.agents.upsertFlight(tower.id, id, {
+		await admin.agents.upsertFlight("sp1", id, {
 			id,
 			title: `flight ${id}`,
 			charter: "work",
@@ -28,21 +28,21 @@ async function setupTower(f: CliFixture) {
 			copy: { path: `${f.repo}-${id}`, branch: `wt/${id}`, base: "main" },
 		});
 	}
-	const pilotA = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "owl-1", terminal_key: tA });
-	const pilotB = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "owl-2", terminal_key: tB });
+	const pilotA = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-1", terminal_key: tA });
+	const pilotB = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-2", terminal_key: tB });
 	const clientA = createClient({ baseUrl: f.server!.url, tokenFile: pilotA.token_file });
 	const clientB = createClient({ baseUrl: f.server!.url, tokenFile: pilotB.token_file });
-	await clientA.agents.registerSession(tower.id, { key: `${tower.id}/owl-1@${tA}`, terminal: tA });
-	await clientA.agents.updateSession(tower.id, `${tower.id}/owl-1@${tA}`, { terminal: tA, worktree: `${f.repo}-owl-1` });
-	await clientB.agents.registerSession(tower.id, { key: `${tower.id}/owl-2@${tB}`, terminal: tB });
-	await clientB.agents.updateSession(tower.id, `${tower.id}/owl-2@${tB}`, { terminal: tB, worktree: `${f.repo}-owl-2` });
-	return { towerId: tower.id, ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
+	await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
+	await clientA.agents.updateSession("sp1", `sp1/owl-1@${tA}`, { terminal: tA, worktree: `${f.repo}-owl-1` });
+	await clientB.agents.registerSession("sp1", { key: `sp1/owl-2@${tB}`, terminal: tB });
+	await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: `${f.repo}-owl-2` });
+	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
 }
 
-function startAckStream(client: AirportClient, towerId: string, terminalKey: string) {
+function startAckStream(client: AirportClient, terminalKey: string) {
 	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
 	const stream = client.events({
-		towerId,
+		towerId: "sp1",
 		scope: ["delivery_created"],
 		onEvent: async () => {
 			const list = await client.deliveries.list(terminalKey);
@@ -60,10 +60,10 @@ function startAckStream(client: AirportClient, towerId: string, terminalKey: str
 describeCli("airport safety guards", target => {
 	test("flight-session guard refuses normal and whitespace AIRPORT_FLIGHT with zero hc calls or mutations, while allowing status, open, and install", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, admin, pilotA } = await setupTower(f);
+		const { ctrlTerm, tA, admin, pilotA } = await setupTower(f);
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "ready task", body: "work" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
-		const flightsBefore = await admin.agents.listFlights(towerId);
+		const flightsBefore = await admin.agents.listFlights("sp1");
 
 		const blockedArgvs: Array<[string[], string]> = [
 			[["new"], "flights do not change the tower"],
@@ -82,7 +82,7 @@ describeCli("airport safety guards", target => {
 			const env = {
 				AIRPORT_ROLE: "flight",
 				AIRPORT_FLIGHT: flightVal,
-				AIRPORT_SPACE: towerId,
+				AIRPORT_SPACE: "sp1",
 				AIRPORT_TOKEN_FILE: pilotA.token_file,
 				HC_TERMINAL_ID: tA,
 			};
@@ -100,13 +100,13 @@ describeCli("airport safety guards", target => {
 		}
 
 		// Ticket and flights remain untouched.
-		expect(await admin.agents.listFlights(towerId)).toEqual(flightsBefore);
+		expect(await admin.agents.listFlights("sp1")).toEqual(flightsBefore);
 		const afterTicket = await admin.tickets.get(ticket.id);
 		expect(afterTicket.ticket.state).toBe("ready");
 		expect(afterTicket.ticket.assigned_to).toBeNull();
 		expect(await admin.deliveries.list(tA)).toEqual([]);
 		// open and install are not flight-restricted commands.
-		const flightEnv = { AIRPORT_FLIGHT: "owl-1", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const flightEnv = { AIRPORT_FLIGHT: "owl-1", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const openRes = await f.run(target, ["open", "finder"], { env: flightEnv });
 		expect(openRes.code).toBe(1);
 		expect(openRes.stderr).toBe("open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower\n");
@@ -118,10 +118,10 @@ describeCli("airport safety guards", target => {
 
 	test("send with forged AIRPORT_FLIGHT refuses to both a flight and controller and posts no delivery or topic", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, tA, tB, admin, pilotA } = await setupTower(f);
+		const { tA, tB, admin, pilotA } = await setupTower(f);
 		const baseFlightEnv = {
 			AIRPORT_ROLE: "flight",
-			AIRPORT_SPACE: towerId,
+			AIRPORT_SPACE: "sp1",
 			AIRPORT_TOKEN_FILE: pilotA.token_file,
 			HC_TERMINAL_ID: tA,
 		};
@@ -146,20 +146,20 @@ describeCli("airport safety guards", target => {
 
 		expect(await admin.deliveries.list(tA)).toEqual([]);
 		expect(await admin.deliveries.list(tB)).toEqual([]);
-		expect(await admin.messageBoard.listTopics(towerId)).toEqual([]);
+		expect(await admin.messageBoard.listTopics("sp1")).toEqual([]);
 	}, 30_000);
 
 	test("agent-shell guard refuses bare and flight-to-controller commands with no side effects, while empty OMPCODE allows send and status", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, tB, admin, pilotA, clientB } = await setupTower(f);
+		const { ctrlTerm, tA, tB, admin, pilotA, clientB } = await setupTower(f);
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "agent shell task", body: "work" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
 
-		const ctrlOmpEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm, OMPCODE: "1" };
+		const ctrlOmpEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm, OMPCODE: "1" };
 		const flightOmpEnv = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_FLIGHT: "owl-1",
-			AIRPORT_SPACE: towerId,
+			AIRPORT_SPACE: "sp1",
 			AIRPORT_TOKEN_FILE: pilotA.token_file,
 			HC_TERMINAL_ID: tA,
 			OMPCODE: "1",
@@ -187,7 +187,7 @@ describeCli("airport safety guards", target => {
 		expect(f.world.calls).toEqual([]);
 		expect(await admin.deliveries.list(tA)).toEqual([]);
 		expect(await admin.deliveries.list(tB)).toEqual([]);
-		expect(await admin.messageBoard.listTopics(towerId)).toEqual([]);
+		expect(await admin.messageBoard.listTopics("sp1")).toEqual([]);
 		const ticketAfter = await admin.tickets.get(ticket.id);
 		expect(ticketAfter.ticket.state).toBe("ready");
 		expect(ticketAfter.ticket.assigned_to).toBeNull();
@@ -198,11 +198,11 @@ describeCli("airport safety guards", target => {
 		expect(statusOmp.stdout).toContain("owl-1");
 
 		// Empty OMPCODE allows send to deliver normally.
-		const ackB = startAckStream(clientB, towerId, tB);
+		const ackB = startAckStream(clientB, tB);
 		await ackB.ready;
 		try {
 			const sent = await f.run(target, ["send", "owl-2", "allowed with empty ompcode"], {
-				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm, OMPCODE: "" },
+				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm, OMPCODE: "" },
 			});
 			expect(sent.stderr).toBe("");
 			expect(sent.code).toBe(0);
@@ -215,18 +215,18 @@ describeCli("airport safety guards", target => {
 
 	test("assign refuses unknown flights, -- ids, non-controller roles, and overlong text with no delivery or ticket change", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, tB, admin } = await setupTower(f);
+		const { ctrlTerm, tA, tB, admin } = await setupTower(f);
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "assign refusal task", body: "work" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		for (const [label, argv, env, expected] of [
 			["unknown flight", ["assign", "ghost-9", String(ticket.id)], ctrlEnv, "no flight ghost-9"],
 			["dash-dash flight id", ["assign", "--bad", String(ticket.id)], ctrlEnv, "no flight --bad"],
 			["overlong text", ["assign", "owl-1", String(ticket.id), "a".repeat(2001)], ctrlEnv, "assign needs a text of at most 2000 characters, with no control character or line separator but newline and tab"],
-			["empty role bare assign", ["assign"], { AIRPORT_ROLE: "", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm }, "assign runs in a controller's session: use the flight tool"],
-			["flight role bare assign", ["assign"], { AIRPORT_ROLE: "flight", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm }, "assign runs in a controller's session: use the flight tool"],
-			["capitalized Controller role", ["assign", "owl-1", String(ticket.id)], { AIRPORT_ROLE: "Controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm }, "assign runs in a controller's session: use the flight tool"],
+			["empty role bare assign", ["assign"], { AIRPORT_ROLE: "", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm }, "assign runs in a controller's session: use the flight tool"],
+			["flight role bare assign", ["assign"], { AIRPORT_ROLE: "flight", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm }, "assign runs in a controller's session: use the flight tool"],
+			["capitalized Controller role", ["assign", "owl-1", String(ticket.id)], { AIRPORT_ROLE: "Controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm }, "assign runs in a controller's session: use the flight tool"],
 		] as Array<[string, string[], Record<string, string>, string]>) {
 			const res = await f.run(target, argv, { env });
 			expect(res.code, label).toBe(1);

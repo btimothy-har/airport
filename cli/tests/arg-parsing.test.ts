@@ -12,9 +12,9 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const tower1 = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower1.id, HC_TERMINAL_ID: ctrlTerm };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		// Empty id passes shape check and gets the operation's id refusal.
 		const emptyId = await f.run(target, ["new"], {
@@ -33,19 +33,19 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		});
 		expect(foreignRes.code).toBe(1);
 		expect(foreignRes.stderr).toBe("flight owl-1: a tower works in its own folder (alpha) only, not plain-folder\n");
-		expect(await admin.agents.listFlights(tower1.id)).toEqual([]);
+		expect(await admin.agents.listFlights("sp1")).toEqual([]);
 
 		// A tower whose own folder is a plain non-git folder gets the plain-omp refusal.
 		const sp2 = f.world.space("sp2", plainDir);
 		const ctrlTerm2 = sp2.tabs[0].terminals[0];
-		const tower2 = await admin.agents.createTower({ place_key: plainDir, place_path: plainDir, repo_label: "plain-folder" });
+		await admin.agents.createTower({ id: "sp2", place_key: plainDir, place_path: plainDir, repo_label: "plain-folder" });
 		const plainRes = await f.run(target, ["new"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower2.id, HC_TERMINAL_ID: ctrlTerm2 },
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp2", HC_TERMINAL_ID: ctrlTerm2 },
 			stdin: JSON.stringify({ id: "owl-1", title: "Checkout flow", charter: "Build it", repo: "" }),
 		});
 		expect(plainRes.code).toBe(1);
 		expect(plainRes.stderr).toContain(`flight owl-1: ${plainDir} is plain omp, not an airport`);
-		expect(await admin.agents.listFlights(tower2.id)).toEqual([]);
+		expect(await admin.agents.listFlights("sp2")).toEqual([]);
 	}, 30_000);
 
 	test("start and close treat single-dash -x as flight id, ignore extra args after first non-flag, and send with empty arg ignores stdin", async () => {
@@ -58,12 +58,12 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		f.world.terminal(tB).status = { app: "omp", state: "idle" };
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		for (const [id, terminal] of [
 			["owl-1", tA],
 			["owl-2", tB],
 		] as const) {
-			await admin.agents.upsertFlight(tower.id, id, {
+			await admin.agents.upsertFlight("sp1", id, {
 				id,
 				title: `flight ${id}`,
 				charter: "work",
@@ -74,7 +74,7 @@ describeCli("airport CLI argument parsing edge cases", target => {
 			});
 		}
 
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm };
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		// Single-dash -x is taken as flight id for both start and close; no terminal killed.
 		for (const op of ["start", "close"]) {
@@ -94,7 +94,7 @@ describeCli("airport CLI argument parsing edge cases", target => {
 		const closeExtra = await f.run(target, ["close", "--flag", "owl-1", "owl-2", "--other"], { env: ctrlEnv });
 		expect(closeExtra.code).toBe(0);
 		expect(closeExtra.stdout).toContain("closed owl-1");
-		expect((await admin.agents.listFlights(tower.id)).map(fl => fl.id)).toEqual(["owl-2"]);
+		expect((await admin.agents.listFlights("sp1")).map(fl => fl.id)).toEqual(["owl-2"]);
 
 		// send with an empty text argument does not fall back to stdin.
 		const emptySend = await f.run(target, ["send", "owl-2", ""], { env: ctrlEnv, stdin: "from stdin" });

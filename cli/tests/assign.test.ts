@@ -19,13 +19,12 @@ async function setupTower(f: CliFixture) {
 	f.world.terminal(tB).status = { app: "omp", state: "idle" };
 
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-	const towerId = tower.id;
+	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 	for (const [id, terminal] of [
 		["owl-1", tA],
 		["owl-2", tB],
 	] as const) {
-		await admin.agents.upsertFlight(towerId, id, {
+		await admin.agents.upsertFlight("sp1", id, {
 			id,
 			title: `flight ${id}`,
 			charter: "work",
@@ -35,26 +34,26 @@ async function setupTower(f: CliFixture) {
 			copy: { path: `${f.repo}-${id}`, branch: `wt/${id}`, base: "main" },
 		});
 	}
-	const pilotA = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: tA });
-	const pilotB = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-2", terminal_key: tB });
+	const pilotA = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-1", terminal_key: tA });
+	const pilotB = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-2", terminal_key: tB });
 	const clientA = createClient({ baseUrl: f.server!.url, tokenFile: pilotA.token_file });
 	const clientB = createClient({ baseUrl: f.server!.url, tokenFile: pilotB.token_file });
-	await clientA.agents.registerSession(towerId, { key: `${towerId}/owl-1@${tA}`, terminal: tA });
-	await clientA.agents.updateSession(towerId, `${towerId}/owl-1@${tA}`, { terminal: tA, worktree: `${f.repo}-owl-1` });
-	await clientB.agents.registerSession(towerId, { key: `${towerId}/owl-2@${tB}`, terminal: tB });
-	await clientB.agents.updateSession(towerId, `${towerId}/owl-2@${tB}`, { terminal: tB, worktree: `${f.repo}-owl-2` });
-	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB, towerId };
+	await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
+	await clientA.agents.updateSession("sp1", `sp1/owl-1@${tA}`, { terminal: tA, worktree: `${f.repo}-owl-1` });
+	await clientB.agents.registerSession("sp1", { key: `sp1/owl-2@${tB}`, terminal: tB });
+	await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: `${f.repo}-owl-2` });
+	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
 }
 
 describeCli("airport assign", target => {
 	test("refuses guards, bad args, 2000-char limit, tags, control chars, wrong place, new, closed, and live-held tickets", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tB, admin, pilotA, clientB, towerId } = await setupTower(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, tB, admin, pilotA, clientB } = await setupTower(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const flightEnv = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_FLIGHT: "owl-1",
-			AIRPORT_SPACE: towerId,
+			AIRPORT_SPACE: "sp1",
 			AIRPORT_TOKEN_FILE: pilotA.token_file,
 			HC_TERMINAL_ID: tA,
 		};
@@ -82,7 +81,7 @@ describeCli("airport assign", target => {
 			["other place", ["assign", "owl-1", String(otherPlace.id)], ctrlEnv, `ticket #${otherPlace.id} is in another place`],
 			["new ticket", ["assign", "owl-1", String(fresh.id)], ctrlEnv, `ticket #${fresh.id} is new: promote it with \`ticket ready\` first`],
 			["closed ticket", ["assign", "owl-1", String(closed.id)], ctrlEnv, `ticket #${closed.id} is closed`],
-			["live held ticket", ["assign", "owl-1", String(held.id)], ctrlEnv, `ticket #${held.id} is held by ${towerId}/owl-2@${tB}: ask its pilot to let it go`],
+			["live held ticket", ["assign", "owl-1", String(held.id)], ctrlEnv, `ticket #${held.id} is held by sp1/owl-2@${tB}: ask its pilot to let it go`],
 		];
 
 		for (const [label, argv, env, expected] of cases) {
@@ -95,16 +94,16 @@ describeCli("airport assign", target => {
 
 	test("assigns, sends back, warns on rival, reassigns from ended holder, withdraws on SIGTERM/SIGINT and 5 s timeout", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, tA, tB, admin, clientA, clientB, towerId } = await setupTower(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, tB, admin, clientA, clientB } = await setupTower(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		const t1 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "first", body: "work" });
 		await admin.tickets.postUpdate(t1.id, { state: "ready", text: "" });
 		const t2 = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "second", body: "work" });
 		await admin.tickets.postUpdate(t2.id, { state: "ready", text: "" });
 
-		const ackA = startAckStream(clientA, tA, "idle_started", towerId);
-		const ackB = startAckStream(clientB, tB, "idle_started", towerId);
+		const ackA = startAckStream(clientA, tA);
+		const ackB = startAckStream(clientB, tB);
 		await Promise.all([ackA.ready, ackB.ready]);
 		try {
 			const assigned = await f.run(target, ["assign", "owl-1", `#${t1.id}`, "x".repeat(2000)], { env: ctrlEnv });
@@ -140,7 +139,7 @@ describeCli("airport assign", target => {
 		for (const sig of ["SIGTERM", "SIGINT"] as const) {
 			const pidFile = path.join(f.repo, `.pid-assign-${sig}`);
 			const watcher = clientA.events({
-				towerId,
+				towerId: "sp1",
 				scope: ["delivery_created"],
 				onEvent: async () => {
 					const pending = (await clientA.deliveries.list(tA)).find(d => d.kind === "assignment" && d.state === "pending");
@@ -169,7 +168,7 @@ describeCli("airport assign", target => {
 		// Claimed-before-stop reports "may have arrived", never "nothing was delivered".
 		const claimPidFile = path.join(f.repo, ".pid-assign-claimed");
 		const claimWatcher = clientA.events({
-			towerId,
+			towerId: "sp1",
 			scope: ["delivery_created"],
 			onEvent: async () => {
 				const pending = (await clientA.deliveries.list(tA)).find(d => d.kind === "assignment" && d.state === "pending");

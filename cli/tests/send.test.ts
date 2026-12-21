@@ -20,13 +20,13 @@ async function setupTowerWithFlights(f: CliFixture) {
 	f.world.terminal(tB).status = { app: "omp", state: "idle" };
 
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 	for (const [id, terminal] of [
 		["owl-1", tA],
 		["owl-2", tB],
 		["owl-s", tStart],
 	] as const) {
-		await admin.agents.upsertFlight(tower.id, id, {
+		await admin.agents.upsertFlight("sp1", id, {
 			id,
 			title: `flight ${id}`,
 			charter: "work",
@@ -36,22 +36,22 @@ async function setupTowerWithFlights(f: CliFixture) {
 			copy: { path: `${f.repo}-${id}`, branch: `wt/${id}`, base: "main" },
 		});
 	}
-	const pilotA = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "owl-1", terminal_key: tA });
-	const pilotB = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "owl-2", terminal_key: tB });
+	const pilotA = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-1", terminal_key: tA });
+	const pilotB = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-2", terminal_key: tB });
 	const clientA = createClient({ baseUrl: f.server!.url, tokenFile: pilotA.token_file });
 	const clientB = createClient({ baseUrl: f.server!.url, tokenFile: pilotB.token_file });
-	return { towerId: tower.id, ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
+	return { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB };
 }
 
 describeCli("airport send", target => {
 	test("refuses guards, bad args, forged AIRPORT_FLIGHT, tags, control chars, starting, and flight tails", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, pilotA } = await setupTowerWithFlights(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, pilotA } = await setupTowerWithFlights(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const flightEnv = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_FLIGHT: "owl-1",
-			AIRPORT_SPACE: towerId,
+			AIRPORT_SPACE: "sp1",
 			AIRPORT_TOKEN_FILE: pilotA.token_file,
 			HC_TERMINAL_ID: tA,
 		};
@@ -86,18 +86,18 @@ describeCli("airport send", target => {
 
 	test("delivers controller, flight, stdin, and topic messages; handles SIGTERM/SIGINT, 5 s withdraw, worktree, and ended flights", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, tB, admin, pilotA, clientA, clientB } = await setupTowerWithFlights(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, tB, admin, pilotA, clientA, clientB } = await setupTowerWithFlights(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const flightEnv = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_FLIGHT: "owl-1",
-			AIRPORT_SPACE: towerId,
+			AIRPORT_SPACE: "sp1",
 			AIRPORT_TOKEN_FILE: pilotA.token_file,
 			HC_TERMINAL_ID: tA,
 		};
 
 		// 1. Live controller send (>2000 chars, blanks preserved, arg wins over stdin, lossy UTF-8 stdin).
-		const ackA = startAckStream(clientA, tA, "idle_started", towerId);
+		const ackA = startAckStream(clientA, tA);
 		await ackA.ready;
 		try {
 			const longText = "x".repeat(2100);
@@ -129,7 +129,7 @@ describeCli("airport send", target => {
 		}
 
 		// 2. Flight-to-flight trims text; failed ack uses flight tail; flight-to-controller creates topic.
-		const ackB = startAckStream(clientB, tB, "idle_started", towerId);
+		const ackB = startAckStream(clientB, tB);
 		await ackB.ready;
 		try {
 			const f2f = await f.run(target, ["send", "owl-2", "  ready to merge  "], { env: flightEnv });
@@ -139,7 +139,7 @@ describeCli("airport send", target => {
 			ackB.stop();
 		}
 
-		const failB = startAckStream(clientB, tB, "failed", towerId);
+		const failB = startAckStream(clientB, tB, "failed");
 		await failB.ready;
 		try {
 			const failed = await f.run(target, ["send", "owl-2", "will fail"], { env: flightEnv });
@@ -151,14 +151,14 @@ describeCli("airport send", target => {
 
 		const toCtrl = await f.run(target, ["send", "controller", "blocked on schema"], { env: flightEnv });
 		expect(toCtrl.code).toBe(0);
-		expect((await admin.messageBoard.listTopics(towerId)).some(t => t.title === "flight owl-1")).toBe(true);
+		expect((await admin.messageBoard.listTopics("sp1")).some(t => t.title === "flight owl-1")).toBe(true);
 
 		// 3. Event-driven SIGTERM and SIGINT withdrawal (no fixed sleep).
 		for (const sig of ["SIGTERM", "SIGINT"] as const) {
 			const pidFile = path.join(f.repo, `.pid-${sig}`);
 			const payload = `abort-${sig}`;
 			const watcher = clientA.events({
-				towerId,
+				towerId: "sp1",
 				scope: ["delivery_created"],
 				onEvent: async () => {
 					const pending = (await clientA.deliveries.list(tA)).find(d => d.payload === payload && d.state === "pending");
@@ -193,7 +193,7 @@ describeCli("airport send", target => {
 			const pidFile = path.join(f.repo, `.pid-${label}`);
 			const payload = `stop-${label}`;
 			const watcher = watchClient.events({
-				towerId,
+				towerId: "sp1",
 				scope: ["delivery_created"],
 				onEvent: async () => {
 					const pending = (await watchClient.deliveries.list(watchTerm)).find(d => d.payload === payload && d.state === "pending");
@@ -225,10 +225,10 @@ describeCli("airport send", target => {
 		const sharedWtLink = `${f.repo}-shared-link`;
 		fs.mkdirSync(sharedWt, { recursive: true });
 		fs.symlinkSync(sharedWt, sharedWtLink);
-		await clientA.agents.registerSession(towerId, { key: `${towerId}/owl-1@${tA}`, terminal: tA });
-		await clientA.agents.updateSession(towerId, `${towerId}/owl-1@${tA}`, { terminal: tA, worktree: sharedWt });
-		await clientB.agents.registerSession(towerId, { key: `${towerId}/owl-2@${tB}`, terminal: tB });
-		await clientB.agents.updateSession(towerId, `${towerId}/owl-2@${tB}`, { terminal: tB, worktree: sharedWtLink });
+		await clientA.agents.registerSession("sp1", { key: `sp1/owl-1@${tA}`, terminal: tA });
+		await clientA.agents.updateSession("sp1", `sp1/owl-1@${tA}`, { terminal: tA, worktree: sharedWt });
+		await clientB.agents.registerSession("sp1", { key: `sp1/owl-2@${tB}`, terminal: tB });
+		await clientB.agents.updateSession("sp1", `sp1/owl-2@${tB}`, { terminal: tB, worktree: sharedWtLink });
 		expect((await f.run(target, ["send", "owl-1", "hi"], { env: ctrlEnv })).stderr).toBe(
 			`flight owl-1 shares its worktree ${sharedWt} with owl-2 (${tB}): bring it to the user\n`,
 		);

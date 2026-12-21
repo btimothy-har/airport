@@ -4,10 +4,10 @@ import { type CliFixture, cleanupCliFixtures, createCliFixture, describeCli } fr
 
 afterEach(cleanupCliFixtures);
 
-function ackStream(client: AirportClient, towerId: string, terminalKey: string, mode: "idle_started" | "failed" = "idle_started") {
+function ackStream(client: AirportClient, terminalKey: string, mode: "idle_started" | "failed" = "idle_started") {
 	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
 	const stream = client.events({
-		towerId,
+		towerId: "sp1",
 		scope: ["delivery_created"],
 		onEvent: async () => {
 			const list = await client.deliveries.list(terminalKey);
@@ -32,13 +32,13 @@ async function setupSendFixture(f: CliFixture) {
 	f.world.terminal(tAB).status = { app: "omp", state: "idle" };
 
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 	for (const [id, terminal] of [
 		["a", tA],
 		["ab", tAB],
 		["st", tStart],
 	] as const) {
-		await admin.agents.upsertFlight(tower.id, id, {
+		await admin.agents.upsertFlight("sp1", id, {
 			id,
 			title: `flight ${id}`,
 			charter: "work",
@@ -49,10 +49,10 @@ async function setupSendFixture(f: CliFixture) {
 		});
 	}
 	const mint = async (flightId: string, terminal: string) => {
-		const m = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: flightId, terminal_key: terminal });
+		const m = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: flightId, terminal_key: terminal });
 		const client = createClient({ baseUrl: f.server!.url, tokenFile: m.token_file });
-		await client.agents.registerSession(tower.id, { key: `${tower.id}/${flightId}@${terminal}`, terminal });
-		await client.agents.updateSession(tower.id, `${tower.id}/${flightId}@${terminal}`, {
+		await client.agents.registerSession("sp1", { key: `sp1/${flightId}@${terminal}`, terminal });
+		await client.agents.updateSession("sp1", `sp1/${flightId}@${terminal}`, {
 			terminal,
 			worktree: `${f.repo}-${flightId}`,
 		});
@@ -61,18 +61,18 @@ async function setupSendFixture(f: CliFixture) {
 	const a = await mint("a", tA);
 	const ab = await mint("ab", tAB);
 	const st = await mint("st", tStart);
-	return { towerId: tower.id, ctrlTerm, tA, tAB, tStart, admin, a, ab, st };
+	return { ctrlTerm, tA, tAB, tStart, admin, a, ab, st };
 }
 
 describeCli("airport send and delivery edge cases", target => {
 	test("exact id, 60-line text, astral 2000/2001 bounds, blank-only rules, empty HC_TERMINAL_ID, and no hc send", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, tAB, admin, a, ab } = await setupSendFixture(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, tAB, admin, a, ab } = await setupSendFixture(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const flightAEnv = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_FLIGHT: "a",
-			AIRPORT_SPACE: towerId,
+			AIRPORT_SPACE: "sp1",
 			AIRPORT_TOKEN_FILE: a.tokenFile,
 			HC_TERMINAL_ID: tA,
 		};
@@ -89,7 +89,7 @@ describeCli("airport send and delivery edge cases", target => {
 			"send needs a text of 1 to 2000 characters, not all blank, with no control character or line separator but newline and tab\n",
 		);
 		const badRole = await f.run(target, ["send", "a", "hi"], {
-			env: { AIRPORT_ROLE: "Controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm },
+			env: { AIRPORT_ROLE: "Controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(badRole.code).toBe(1);
 		expect(badRole.stderr).toBe("send runs in a controller's or a flight's session: use the flight tool\n");
@@ -104,11 +104,11 @@ describeCli("airport send and delivery edge cases", target => {
 		});
 		expect(noTermToCtrl.code).toBe(1);
 		expect(noTermToCtrl.stderr).toBe("a message to the controller needs HC_TERMINAL_ID\n");
-		expect(await admin.messageBoard.listTopics(towerId)).toEqual([]);
+		expect(await admin.messageBoard.listTopics("sp1")).toEqual([]);
 		expect(await a.client.deliveries.list(tA)).toEqual([]);
 		expect(await ab.client.deliveries.list(tAB)).toEqual([]);
-		const ackA = ackStream(a.client, towerId, tA);
-		const ackAB = ackStream(ab.client, towerId, tAB);
+		const ackA = ackStream(a.client, tA);
+		const ackAB = ackStream(ab.client, tAB);
 		await Promise.all([ackA.ready, ackAB.ready]);
 		try {
 			// Exact whole-id match + 60-line text delivered whole to "a", never "ab".
@@ -140,8 +140,8 @@ describeCli("airport send and delivery edge cases", target => {
 
 	test("unreadable hc ls releases nothing, refusals write no row, gone terminal releases on assign, and omp refusal rolls back assign", async () => {
 		const f = await createCliFixture({ server: true });
-		const { towerId, ctrlTerm, tA, tAB, tStart, admin, a, ab, st } = await setupSendFixture(f);
-		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
+		const { ctrlTerm, tA, tAB, tStart, admin, a, ab, st } = await setupSendFixture(f);
+		const ctrlEnv = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 
 		const tk = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "work", body: "b" });
 		await admin.tickets.postUpdate(tk.id, { state: "ready", text: "" });
@@ -153,7 +153,7 @@ describeCli("airport send and delivery edge cases", target => {
 		expect(lsFail.code).toBe(1);
 		expect(lsFail.stderr).toBe("hc ls failed: daemon down\n");
 		expect((await admin.tickets.get(tk.id)).ticket.state).toBe("claimed");
-		expect((await admin.tickets.get(tk.id)).ticket.holder).toBe(`${towerId}/ab@${tAB}`);
+		expect((await admin.tickets.get(tk.id)).ticket.holder).toBe(`sp1/ab@${tAB}`);
 		expect(await ab.client.deliveries.list(tAB)).toEqual([]);
 		f.world.hcFail.delete("ls");
 
@@ -173,7 +173,7 @@ describeCli("airport send and delivery edge cases", target => {
 		expect(await ab.client.deliveries.list(tAB)).toEqual([]);
 
 		// 4. When omp refuses an assignment delivery (mode: "failed"), assign fails and rolls back assigned_to.
-		const failA = ackStream(a.client, towerId, tA, "failed");
+		const failA = ackStream(a.client, tA, "failed");
 		await failA.ready;
 		try {
 			const refused = await f.run(target, ["assign", "a", String(tk.id), "try"], { env: ctrlEnv });
