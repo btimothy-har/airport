@@ -8,6 +8,7 @@ use airport_machine::{
 use tokio::sync::watch;
 
 use crate::log::RequestLog;
+use crate::machine::reconcile::{ReconcileDeps, reconcile_snapshot, reconcile_terminal_ended};
 
 /// Explicit Unix socket path for Herdr core's live feed. Unset or blank means no feed.
 const HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";

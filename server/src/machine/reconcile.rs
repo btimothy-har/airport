@@ -64,6 +64,117 @@ struct SessionCandidate {
     presence_changed_at: Option<i64>,
 }
 
+/// Reconciles every non-ended session and orphaned ticket holder on `terminal` across all active
+/// towers (`towers.ended_at IS NULL`) when Herdr emits `TerminalEnded` or `TerminalLost`.
+pub fn reconcile_terminal_ended(deps: &ReconcileDeps, terminal: &str) -> Result<(), StoreError> {
+    if !deps.feed.is_terminal_gone(terminal) {
+        return Ok(());
+    }
+    reconcile_matching(deps, now_ms(), |t| t == terminal)
+}
+
+/// Reconciles all active towers (`towers.ended_at IS NULL`) against the current connected
+/// `TerminalTable` snapshot (`Connected`, `Reconnected`, `Missed`).
+pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
+    let Some(live_terminals) = deps.feed.live_terminals_snapshot() else {
+        return Ok(());
+    };
+    reconcile_matching(deps, now_ms(), |t| {
+        !t.starts_with("controller:") && !live_terminals.contains(t)
+    })
+}
+
+fn reconcile_matching(
+    deps: &ReconcileDeps,
+    cutoff_ms: i64,
+    matches_term: impl Fn(&str) -> bool,
+) -> Result<(), StoreError> {
+    let mut first_err: Option<StoreError> = None;
+    for tower_id in active_tower_ids(&deps.store)? {
+        let candidates = deps.store.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT tower_id, key, terminal, run_id, presence_changed_at
+                     FROM sessions WHERE tower_id = ?1 AND presence != 'ended'
+                     ORDER BY key ASC",
+                )
+                .map_err(internal)?;
+            stmt.query_map(params![&tower_id], row_to_candidate)
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)
+        })?;
+        for c in candidates {
+            if !matches_term(&c.terminal) || c.presence_changed_at.is_some_and(|t| t > cutoff_ms) {
+                continue;
+            }
+            if let Err(e) =
+                end_session_and_release(deps, &c.tower_id, &c.key, &c.terminal, &c.run_id)
+                && first_err.is_none()
+            {
+                first_err = Some(e);
+            }
+        }
+        for holder in find_orphan_holders(&deps.store, &tower_id, &matches_term)? {
+            if let Err(e) = release_orphan_holder(deps, &tower_id, &holder, Some(cutoff_ms))
+                && first_err.is_none()
+            {
+                first_err = Some(e);
+            }
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+fn row_to_candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionCandidate> {
+    Ok(SessionCandidate {
+        tower_id: r.get(0)?,
+        key: r.get(1)?,
+        terminal: r.get(2)?,
+        run_id: r.get(3)?,
+        presence_changed_at: r.get(4)?,
+    })
+}
+
+fn active_tower_ids(store: &Store) -> Result<Vec<String>, StoreError> {
+    store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare("SELECT id FROM towers WHERE ended_at IS NULL ORDER BY id ASC")
+            .map_err(internal)?;
+        stmt.query_map([], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(internal)
+    })
+}
+
+fn find_orphan_holders(
+    store: &Store,
+    tower_id: &str,
+    mut term_matches: impl FnMut(&str) -> bool,
+) -> Result<Vec<String>, StoreError> {
+    let prefix = format!("{tower_id}/");
+    store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT holder FROM tickets
+                 WHERE holder IS NOT NULL AND state IN ('claimed', 'blocked')
+                 ORDER BY holder ASC",
+            )
+            .map_err(internal)?;
+        let holders = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        Ok(holders
+            .into_iter()
+            .filter(|h| {
+                h.starts_with(&prefix) && h.rsplit_once('@').is_some_and(|(_, t)| term_matches(t))
+            })
+            .collect())
+    })
+}
+
 /// Atomically ends `(tower_id, key, terminal, run_id)` and releases exact-holder tickets when
 /// `session_owns_holder` holds, re-checking active tower and `is_terminal_gone` inside the tx.
 pub(crate) fn end_session_and_release(
