@@ -4,7 +4,7 @@ The reference for the airport: what each part does, what the commands print and 
 
 ## Pages
 
-- [Install, upgrade and uninstall](install-and-upgrade.md)
+- [Install and uninstall](install.md)
 - [Towers](towers.md): when a workspace gets a tower, and how it is restored on demand
 - [The controller](controller.md) and [what it is told](controller-updates.md)
 - [Flights](flights.md)

@@ -2,7 +2,7 @@
 
 What the install writes and where: Herdr's folder, the state folder, the working copies, and omp's agent folder.
 
-What the install writes is described here; the steps and the output are in [Install](install-and-upgrade.md#install).
+What the install writes is described here; the steps and the output are in [Install](install.md#install).
 
 The checkout install copies everything it needs into the Herdr home (`~/.config/herdr-app` by default), lays the extras into omp's agent folder (see [Extras](extras.md)), and removes files under `<herdr home>/airport/` that the install no longer uses. The installed airport does not need the checkout to run, but it does need a running server. The install writes:
 
@@ -29,7 +29,7 @@ The checkout install copies everything it needs into the Herdr home (`~/.config/
 | A flight's working copy (a repository flight's own checkout, made by `flight new` and `flight start`, removed by `flight close` after it saved a patch of what was not committed) | `~/.airport/wt/<place>/<stamp>`, and beside it `<stamp>.patch` once a close saved one. The stamp is the local date and time followed by a UUID (see [Flights](flights.md)). |
 | The extras, the manifest `airport-extras.json` of the files it laid, and `airport-extras.lock`, held while an install lays them (see [Extras](extras.md)) | omp's agent folder |
 
-**Upgrading an existing machine.** Run `git pull`, then `make airport SERVER=1`, and restart `airport-server` (via `airport server-agent on` on macOS, or by stopping and starting `airport-server serve` with `AIRPORT_ADMIN_TOKEN_FILE` or `XDG_CONFIG_HOME` set when using a non-default server home).
+**Reinstalling.** Run `git pull`, then `make airport SERVER=1`, and restart `airport-server` (via `airport server-agent on` on macOS, or by stopping and starting `airport-server serve` with `AIRPORT_ADMIN_TOKEN_FILE` or `XDG_CONFIG_HOME` set when using a non-default server home).
 
 **Server database backups.** `<herdr home>/airport/bin/airport-server backup <destination>` writes a consistent copy of the server database (`AIRPORT_SERVER_DB_PATH`, else `<server home>/airport.db`), whether or not the server is running. The copy has mode 0600, and the command refuses an existing destination or stale SQLite sidecars beside it; `<destination>` must reside on a filesystem that supports hard links. If the source database was left with an unmerged WAL after a crash, running `backup` recovers and merges that WAL into the source database (no data is lost). `server.lock` guards `<server home>`, not the database file: never point two server homes at the same `AIRPORT_SERVER_DB_PATH`.
 

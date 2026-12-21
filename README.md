@@ -25,7 +25,7 @@ make airport SERVER=1
 
 On macOS, run `airport server-agent on` to start the server and enable it at login.
 
-[Install, upgrade and uninstall](docs/install-and-upgrade.md) has the output, the options and what is written where.
+[Install and uninstall](docs/install.md) has the output, the options and what is written where.
 
 ## A first session
 
@@ -50,15 +50,14 @@ You run these in a terminal of your own (the controller runs the rest through it
 | `airport start <flight>` | Starts a flight whose session ended, in the same working copy. |
 | `airport close <flight>` | Ends a flight and removes its working copy, keeping its branch. |
 | `airport scratchpad` | Shows the controller's scratchpad. |
-| `airport upgrade` | Releases are paused; prints how to update from a checkout. |
 | `airport version` | Prints the installed build. |
 
 All of them, with their output and refusals, are in [Commands](docs/commands.md).
 
-## Upgrade, uninstall, problems
+## Reinstall, uninstall, problems
 
 - Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and start the flight again with `airport start <flight>`. A session that is not restarted keeps running the files it started with.
-- Uninstalling means removing the files the install wrote; the list is in [Install, upgrade and uninstall](docs/install-and-upgrade.md#uninstall).
+- Uninstalling means removing the files the install wrote; the list is in [Install and uninstall](docs/install.md#uninstall).
 - Questions and problems: open an issue at <https://github.com/btimothy-har/airport/issues>.
 
 ## Reading further
