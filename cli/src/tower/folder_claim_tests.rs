@@ -8,8 +8,8 @@ use crate::herdr::TerminalInfo;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
-use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::{SystemClock, env_of};
 use airport_protocol::{ControllerRecord, FolderClaim, Tower};
 use std::collections::HashMap;
 use std::fs;
@@ -302,7 +302,7 @@ fn read_live_terminals_fails_closed_and_run_tower_enforces_guards() {
     ];
     for (args, pairs, exp) in cases {
         let owned: Vec<String> = args.iter().map(|s| (*s).into()).collect();
-        let err = run_tower(&owned, &env_of(pairs), None).unwrap_err();
+        let err = run_tower(&owned, &env_of(pairs), None, &SystemClock).unwrap_err();
         assert_eq!(err.message, *exp);
     }
 }
