@@ -1184,6 +1184,7 @@ pub(crate) fn read_tower_status_conn(
             run_id,
             worktree,
             omp_session_id: omp_id,
+            session_file: None,
             presence_changed_at,
             activity,
             activity_changed_at,

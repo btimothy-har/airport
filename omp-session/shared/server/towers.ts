@@ -8,7 +8,7 @@ import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder" | "towerStatus"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -90,6 +90,17 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				if (error instanceof FolderClaimConflictError) {
 					throw new AirportError(folderHeldMessage(error.claim), "folder_claimed");
 				}
+				sessionAirportError(error);
+			}
+		},
+		async towerStatus(space, opts) {
+			try {
+				return await client.agents.getTowerStatus(space, opts);
+			} catch (error) {
+				if (opts?.signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+					throw new AirportError("the call was aborted");
+				}
+				if (error instanceof ClientError && error.status === 404) throw new AirportError(NO_TOWER);
 				sessionAirportError(error);
 			}
 		},

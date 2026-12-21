@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { AirportError, createClient, FolderClaimConflictError } from "../index.ts";
 import { cleanupTestServers, mkHome, startServer } from "./helpers.ts";
 
@@ -165,5 +167,38 @@ describe("agents client", () => {
 			conditions: plain.conditions,
 		});
 		expect(remaining).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });
+
+		const status = await admin.agents.getTowerStatus("t1");
+		expect(status).toMatchObject({ tower_id: "t1", flights: [] });
+	});
+
+	test("getTowerStatus populates session_file for controller/human tokens and omits it for pilot tokens", async () => {
+		const home = mkHome();
+		const sessionDir = path.join(home, ".omp", "agent", "sessions", "proj");
+		fs.mkdirSync(sessionDir, { recursive: true });
+		const sessionFile = path.join(sessionDir, "2026-12-21T00-00-00-000Z_omp-status-1.jsonl");
+		fs.writeFileSync(sessionFile, '{"type":"session"}\n');
+		const srv = await startServer(home, { HOME: home });
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" });
+		await admin.agents.upsertFlight("t1", "a", {
+			id: "a",
+			title: "Parser",
+			charter: "work",
+			repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" },
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "a", terminal_key: "t7" });
+		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
+		await pilot.agents.registerSession("t1", { key: "t1/a@t7", terminal: "t7" });
+		await pilot.agents.updateSession("t1", "t1/a@t7", { terminal: "t7", omp_session_id: "omp-status-1" });
+
+		const adminStatus = await admin.agents.getTowerStatus("t1");
+		expect(adminStatus.flights[0]?.session_file).toBe(sessionFile);
+
+		const pilotStatus = await pilot.agents.getTowerStatus("t1");
+		expect(pilotStatus.flights[0]?.session_file).toBeUndefined();
 	});
 });

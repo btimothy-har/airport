@@ -9,6 +9,8 @@ use crate::agents::towers::{
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
+use airport_machine::host::ProcessEnv;
+use airport_machine::transcripts::{omp_sessions_folder, session_files};
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -318,7 +320,7 @@ pub async fn get_tower_status(
     let pilot_flight_id = (auth.identity.role == TokenRole::Pilot)
         .then_some(auth.identity.flight_id.as_deref())
         .flatten();
-    match store::get_tower_status(
+    let mut status = match store::get_tower_status(
         &state.store,
         &tower_id,
         state.clock,
@@ -326,9 +328,35 @@ pub async fn get_tower_status(
         include_place,
         pilot_flight_id,
     ) {
-        Ok(status) => (StatusCode::OK, Json(status)).into_response(),
-        Err(e) => map_err(e),
+        Ok(s) => s,
+        Err(e) => return map_err(e),
+    };
+    if include_place {
+        let omp_ids: Vec<String> = status
+            .flights
+            .iter()
+            .filter_map(|f| f.omp_session_id.as_deref().filter(|s| !s.is_empty()))
+            .map(ToOwned::to_owned)
+            .collect();
+        if !omp_ids.is_empty()
+            && let Ok(files) = tokio::task::spawn_blocking(move || {
+                let refs: Vec<&str> = omp_ids.iter().map(String::as_str).collect();
+                omp_sessions_folder(&ProcessEnv, None)
+                    .map(|root| session_files(&root, &refs))
+                    .unwrap_or_default()
+            })
+            .await
+        {
+            for flight in &mut status.flights {
+                flight.session_file = flight
+                    .omp_session_id
+                    .as_deref()
+                    .and_then(|id| files.get(id))
+                    .map(|p| p.to_string_lossy().into_owned());
+            }
+        }
     }
+    (StatusCode::OK, Json(status)).into_response()
 }
 
 pub async fn mark_inbox_read(

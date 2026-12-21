@@ -54,6 +54,7 @@ export interface SessionStore {
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
+	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
 	serverCommit(): Promise<string | undefined>;
 
 	// Plans
