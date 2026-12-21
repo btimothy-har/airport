@@ -230,3 +230,42 @@ async fn connects_streams_labels_status_and_reconnects_against_real_scratch_herd
     })
     .await;
 }
+
+#[tokio::test]
+async fn runs_waits_and_reads_terminals_against_real_scratch_herdr_core() {
+    let Some(scratch) = ScratchHerdr::start() else {
+        return;
+    };
+    let c = HerdrClient::new(HerdrEndpoint::from_socket(scratch.socket_path()));
+    let cwd = scratch.root.join("tmp").to_string_lossy().into_owned();
+    let sh = |name: &str, cmd: &str, labels| RunTerminal {
+        argv: vec!["/bin/sh".into(), "-c".into(), cmd.into()],
+        cwd: Some(cwd.clone()),
+        name: Some(name.into()),
+        labels,
+        outlive_parent: true,
+        no_notify: true,
+        ..Default::default()
+    };
+    let labels = BTreeMap::from([("airport.role".into(), "flight".into())]);
+    let r1 = sh("action-exit", "echo line1; echo line2; exit 7", labels);
+    let t1 = c.run_terminal(&r1).await.unwrap();
+    assert_eq!(t1.labels.get("airport.role").unwrap(), "flight");
+    let w1 = c
+        .wait_terminal(&t1.address, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert!(w1.ended && w1.reason == WaitReason::Exit && w1.exit_code == Some(7));
+    let r = c.read_terminal(&t1.address, 20).await.unwrap();
+    assert!(
+        r.complete && r.how == "history" && r.text.contains("line1") && r.text.contains("line2")
+    );
+
+    let r2 = sh("action-live", "sleep 30", BTreeMap::new());
+    let t2 = c.run_terminal(&r2).await.unwrap();
+    let w2 = c
+        .wait_terminal(&t2.address, Duration::from_millis(200))
+        .await
+        .unwrap();
+    assert!(!w2.ended && w2.reason == WaitReason::Timeout);
+}
