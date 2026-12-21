@@ -27,15 +27,20 @@ pub(crate) type RpcLog = Arc<Mutex<Vec<(String, Value)>>>;
 
 pub(crate) fn unique_temp_dir(prefix: &str) -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let base = if Path::new("/tmp").is_dir() {
         PathBuf::from("/tmp")
     } else {
         std::env::temp_dir()
     };
-    let dir = base.join(format!("{prefix}-{}-{seq}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    loop {
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = base.join(format!("{prefix}-{}-{seq}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("create {}: {e}", dir.display()),
+        }
+    }
 }
 
 pub(crate) fn build_test_app_state(

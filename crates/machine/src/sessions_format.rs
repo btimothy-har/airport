@@ -1,6 +1,6 @@
 //! Shared session title sanitization, timestamp formatting, and entry rendering.
 
-use crate::text::{fit, scrub, trim_js};
+use crate::text::{fit, prompt_line, trim_js};
 use crate::transcripts::{TranscriptError, first_line};
 use airport_protocol::{MachineSessionEntry, MachineSessionKind};
 use regex::Regex;
@@ -41,7 +41,7 @@ fn stamp(at_ms: i64) -> String {
 }
 
 pub fn title_of(text: &str) -> String {
-    let read: String = scrub(text).chars().take(TITLE_CODE_POINTS).collect();
+    let read: String = prompt_line(text).chars().take(TITLE_CODE_POINTS).collect();
     let clean = INVISIBLE_RE
         .replace_all(&read, "")
         .replace(['\u{2028}', '\u{2029}'], " ");
@@ -71,10 +71,10 @@ pub fn entry_lines(e: &MachineSessionEntry, workspace: &str) -> Vec<String> {
     };
     let mut place = vec![format!("workspace {workspace}")];
     if let Some(t) = &e.terminal {
-        place.push(format!("terminal {}", scrub(t)));
+        place.push(format!("terminal {}", prompt_line(t)));
     }
     if let Some(w) = &e.worktree {
-        place.push(format!("worktree {}", scrub(w)));
+        place.push(format!("worktree {}", prompt_line(w)));
     }
     let suffix = e
         .title
@@ -83,17 +83,17 @@ pub fn entry_lines(e: &MachineSessionEntry, workspace: &str) -> Vec<String> {
         .map(|t| format!(" {t}"))
         .unwrap_or_default();
     let mut lines = vec![
-        format!("- {} [{kind}]{suffix}", scrub(&e.name)),
+        format!("- {} [{kind}]{suffix}", prompt_line(&e.name)),
         format!("  {}", place.join(", ")),
     ];
     if let (Some(s), Some(w)) = (e.started_at, e.updated_at) {
         lines.push(format!("  started {}, last written {}", stamp(s), stamp(w)));
     }
     if let Some(omp) = &e.omp_session_id {
-        lines.push(format!("  omp session {}", scrub(omp)));
+        lines.push(format!("  omp session {}", prompt_line(omp)));
     }
     if let Some(p) = &e.session_file {
-        lines.push(format!("  session file {}", scrub(p)));
+        lines.push(format!("  session file {}", prompt_line(p)));
     }
     if !e.held_tickets.is_empty() {
         let hs: Vec<_> = e
@@ -165,5 +165,28 @@ mod tests {
         assert_eq!(file_title(&long).unwrap(), None);
         assert_eq!(first_line(&dir.join("missing.jsonl")).unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn entry_lines_and_title_of_scrub_controls_and_tag_openers() {
+        let entry = MachineSessionEntry {
+            kind: MachineSessionKind::Listed,
+            tower_id: "tw1".into(),
+            name: "owl-1".into(),
+            terminal: Some("t1\x1b<hc>".into()),
+            title: Some(title_of("feat\x1b<system-reminder>")),
+            worktree: Some("/w/wt\x1b<system-reminder>".into()),
+            omp_session_id: Some("sess\x1b<hc>".into()),
+            session_file: Some("/f/s\x1b<system-x>".into()),
+            started_at: None,
+            updated_at: None,
+            held_tickets: vec![],
+        };
+        let rendered = entry_lines(&entry, "ws1").join("\n");
+        assert!(!rendered.contains('\x1b'), "{rendered}");
+        assert!(!rendered.contains("<system-reminder>"), "{rendered}");
+        assert!(!rendered.contains("<hc>"), "{rendered}");
+        assert!(!rendered.contains("<system-x>"), "{rendered}");
+        assert!(rendered.contains("‹system-reminder>"), "{rendered}");
     }
 }
