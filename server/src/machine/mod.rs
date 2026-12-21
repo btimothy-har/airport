@@ -17,6 +17,7 @@ pub mod reconcile;
 pub mod routes;
 pub mod runtime;
 pub mod sessions;
+pub mod start_flight;
 #[cfg(test)]
 pub(crate) mod test_support;
 
