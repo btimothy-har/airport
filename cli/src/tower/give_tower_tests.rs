@@ -511,7 +511,6 @@ fn open_tower_cli_returns_exit_code_1_on_server_error_with_zero_herdr_calls() {
             crate::cli::CliIo {
                 cwd: None,
                 user_home: Some(&f.root),
-                columns: None,
             },
         );
         srv.join().unwrap();

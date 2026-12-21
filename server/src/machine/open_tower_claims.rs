@@ -324,3 +324,7 @@ pub(super) fn claim_before_open(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "open_tower_claims_tests.rs"]
+mod tests;

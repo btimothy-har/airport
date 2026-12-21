@@ -1,13 +1,13 @@
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, close_flight, guards, new_flight, ops, park, places, scratchpad, start_flight,
-    status, ticket_views, tower, version,
+    AirportError, close_flight, guards, new_flight, ops, park, places, start_flight, status, tower,
+    version,
 };
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | close <flight> | status [--json [--with-text]] | tickets [--closed] | ticket <n> | scratchpad [--space <id>] [--struck] | open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | close <flight> | status [--json [--with-text]] | open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -20,7 +20,6 @@ pub struct CliOutput {
 pub struct CliIo<'a> {
     pub cwd: Option<&'a Path>,
     pub user_home: Option<&'a Path>,
-    pub columns: Option<usize>,
 }
 pub fn run_cli(
     args: &[String],
@@ -90,27 +89,6 @@ fn dispatch(
         "version" => Ok(vec![version::build_text(
             install_dir.and_then(version::read_build).as_ref(),
         )]),
-        "tickets" => {
-            if let Err(err) = guards::refuse_in_session(env) {
-                return Some(Err(err));
-            }
-            ticket_views::run_tickets(args, env, runner, io.columns)
-        }
-        "ticket" => {
-            if let Err(err) = guards::refuse_in_session(env) {
-                return Some(Err(err));
-            }
-            ticket_views::run_ticket(args, env, runner, io.columns)
-        }
-        "scratchpad" => {
-            if let Err(err) = guards::refuse_as_agent(
-                env,
-                "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own",
-            ) {
-                return Some(Err(err));
-            }
-            scratchpad::run_scratchpad(args, env, runner, io.columns)
-        }
         "server-agent" => {
             let action_str = args.first().map(String::as_str).unwrap_or("");
             let (Some(action), 1) = (ServerAgentAction::parse(action_str), args.len()) else {
@@ -225,26 +203,6 @@ mod tests {
                 &["airport", "close", "owl-1"],
                 &[("AIRPORT_ROLE", "controller"), ("OMPCODE", "1")],
                 "close is refused in an agent's shell: use the flight tool",
-            ),
-            (
-                &["airport", "ticket", "5"],
-                &[("OMPCODE", "1")],
-                "server URL is not configured",
-            ),
-            (
-                &["airport", "ticket", "5"],
-                &[("AIRPORT_ROLE", "flight")],
-                "airport sessions read tickets with the ticket tool",
-            ),
-            (
-                &["airport", "tickets", "--closed"],
-                &[("AIRPORT_ROLE", "flight")],
-                "airport sessions read tickets with the ticket tool",
-            ),
-            (
-                &["airport", "scratchpad"],
-                &[("OMPCODE", "1")],
-                "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own",
             ),
             (
                 &["airport", "server-agent", "on", "extra"],
