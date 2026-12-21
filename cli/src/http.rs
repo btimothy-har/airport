@@ -11,8 +11,8 @@ pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
 pub const TOKEN_FILE_ENV: &str = "AIRPORT_TOKEN_FILE";
 pub const ADMIN_TOKEN_FILE_ENV: &str = "AIRPORT_ADMIN_TOKEN_FILE";
 pub const SERVER_HOME_ENV: &str = "AIRPORT_SERVER_HOME";
-/// Retry budget for pre-connect failures across a 1–2 s server restart; fits under the 5 s
-/// delivery TTL (each attempt carries its own connect/receive timeout).
+/// Retry budget for pre-connect failures across a 1–2 s server restart (each attempt carries its
+/// own connect/receive timeout).
 pub const CONNECT_RETRY_WINDOW: Duration = Duration::from_millis(3_000);
 pub const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(50);
 pub const MAX_RETRY_DELAY: Duration = Duration::from_millis(250);

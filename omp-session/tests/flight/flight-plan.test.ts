@@ -289,7 +289,13 @@ describe("a flight plan, end to end", () => {
 		} finally {
 			liveStream.close();
 		}
-		expect(planShowText(toPlan((await currentPlan())!), Date.now())).toContain("hold 1: step design failed 2 checks; continued 0 times");
+		const listed = (await ctrl.agents.listFlights("sp1")).find(fl => fl.id === "a");
+		expect(listed).toBeDefined();
+		const sessKey = `sp1/${listed!.id}@${listed!.terminal}`;
+		const row = (await ctrl.agents.listSessions("sp1", sessKey)).find(s => s.key === sessKey);
+		expect(row?.omp_session_id).toBeTruthy();
+		const heldPlan = await ctrl.plans.getBySession(row!.omp_session_id!);
+		expect(planShowText(toPlan(heldPlan!), Date.now())).toContain("hold 1: step design failed 2 checks; continued 0 times");
 		// Print-mode (`omp -p`) has no live mailbox stream, so the answer applies and says the flight did not take the message.
 		const answered = await ctrl.machine.answerPlan("sp1", "a", { action: "continue", holds: 1, words: "carry on" });
 		expect(answered.text).toStartWith("answered, but flight a did not take the message: tell it with flight send");

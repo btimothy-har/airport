@@ -12,7 +12,8 @@ fn non_empty(env: &dyn Env, key: &str) -> bool {
     env.get(key).is_some_and(|v| !v.is_empty())
 }
 
-/// A flight runs `status` and nothing else. Checked first, before reading arguments or stdin.
+/// Of `new`, `start`, `close`, and `status`, a flight runs `status` and nothing else.
+/// Checked first, before reading arguments or stdin.
 pub fn refuse_from_flight(op: &str, env: &dyn Env) -> Result<(), AirportError> {
     if !non_empty(env, "AIRPORT_FLIGHT") || op == "status" {
         return Ok(());
