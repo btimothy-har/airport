@@ -71,7 +71,7 @@ describeCli("caller-token selection", target => {
 		}
 	}, 45_000);
 
-	test("pilot session cannot mint, revoke, or run human-only commands even with env guards cleared", async () => {
+	test("pilot session cannot mint or run human-only commands even with env guards cleared", async () => {
 		const f = await createCliFixture({ server: true });
 		const { ctrlTerm, admin } = await setupTower(f);
 		const owlTerm = f.world.shell(f.repo);
@@ -83,13 +83,8 @@ describeCli("caller-token selection", target => {
 		});
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-1", terminal_key: owlTerm });
 
-		const customHome = mkTempDir("airport-caller-pilot-home-");
-		const spaceDir = path.join(customHome, "spaces", "sp1");
-		fs.mkdirSync(spaceDir, { recursive: true });
-		fs.writeFileSync(path.join(spaceDir, "flight-owl-1.token-id"), `${pilotMint.token_id}\n`);
-
 		const pilotEnv = {
-			AIRPORT_HOME: customHome, AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: "sp1",
+			AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: "sp1",
 			HC_TERMINAL_ID: ctrlTerm, AIRPORT_FLIGHT: "", AIRPORT_ROLE: "", OMPCODE: "",
 		};
 		const wrapped = withTempInstall(target);

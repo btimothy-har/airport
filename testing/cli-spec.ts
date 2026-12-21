@@ -4,7 +4,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../core/host/server-env.ts";
-import { type HerdrStandIn, startHerdrStandIn } from "./herdr-standin.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
 import { World } from "./world.ts";
 
@@ -58,7 +57,6 @@ export interface CliFixture {
 	repo: string;
 	placeKey: string;
 	server?: RunningServer;
-	herdr?: HerdrStandIn;
 	unexpected: string[];
 	run(target: CliTarget, argv: string[], opts?: RunOptions): Promise<CliResult>;
 }
@@ -108,11 +106,9 @@ export function initGitRepo(repo: string, gitconfig?: string): string {
 	return fs.realpathSync(repo);
 }
 
-export async function createCliFixture(options: { server?: boolean; herdr?: boolean } = {}): Promise<CliFixture> {
+export async function createCliFixture(options: { server?: boolean } = {}): Promise<CliFixture> {
 	const srvHome = options.server ? mkHome() : undefined;
-	const herdr = options.server && options.herdr ? await startHerdrStandIn(srvHome!, []) : undefined;
-	const server = options.server ? await startServer(srvHome!, herdr ? { AIRPORT_HERDR_SOCKET: herdr.sockPath } : {}) : undefined;
-	if (herdr) await herdr.waitConnected(1);
+	const server = options.server ? await startServer(srvHome!, {}) : undefined;
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-cli-spec-")));
 	const repo = path.join(root, "alpha");
 	const home = path.join(root, "home");
@@ -146,7 +142,6 @@ export async function createCliFixture(options: { server?: boolean; herdr?: bool
 	writeShim(bin, "herdr-app", bridgeUrl);
 
 	cleanups.add(() => {
-		if (herdr) void herdr.close();
 		bridge.stop(true);
 		fs.rmSync(root, { recursive: true, force: true });
 	});
@@ -157,7 +152,6 @@ export async function createCliFixture(options: { server?: boolean; herdr?: bool
 		repo,
 		placeKey: fs.realpathSync.native(repo),
 		server,
-		herdr,
 		unexpected,
 		async run(target, argv, opts = {}) {
 			const env: Record<string, string> = {

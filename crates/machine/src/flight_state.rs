@@ -260,6 +260,19 @@ mod tests {
         assert!(!is_main(&git_f, &wt_sub));
         assert_eq!(normalize_worktree(&git_f, &wt_sub), real_wt);
 
+        // Symlinked main checkout (in both directions), trailing slash, and gone paths.
+        let main_link = base.join("main-link");
+        std::os::unix::fs::symlink(&repo, &main_link).unwrap();
+        assert!(is_main(&git_f, &main_link));
+        assert!(is_main(&git_f, Path::new(&format!("{}/", repo.display()))));
+        let linked_f = sample(&main_link, None, None);
+        assert!(is_main(&linked_f, &sub));
+        let gone_a = base.join("gone-a");
+        let gone_b = base.join("gone-b");
+        let gone_f = sample(&gone_a, None, None);
+        assert!(is_main(&gone_f, &gone_a));
+        assert!(!is_main(&gone_f, &gone_b));
+
         // Custom-command and folder flights compare exact real paths rather than walking up.
         let custom_f = sample(&repo, Some("custom"), None);
         assert!(!is_main(&custom_f, &sub));
@@ -267,5 +280,25 @@ mod tests {
         let folder_f = sample(&repo, None, Some(true));
         assert!(!is_main(&folder_f, &sub));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn session_state_of_parts_enforces_starting_window_boundary() {
+        assert_eq!(
+            session_state_of_parts(true, true, 1_000, 500_000),
+            SessionState::Live
+        );
+        assert_eq!(
+            session_state_of_parts(true, false, 1_000, 1_000 + STARTING_MS - 1),
+            SessionState::Starting
+        );
+        assert_eq!(
+            session_state_of_parts(true, false, 1_000, 1_000 + STARTING_MS),
+            SessionState::Ended
+        );
+        assert_eq!(
+            session_state_of_parts(false, true, 1_000, 2_000),
+            SessionState::Ended
+        );
     }
 }

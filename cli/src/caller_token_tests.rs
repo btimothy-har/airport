@@ -85,8 +85,6 @@ impl CommandRunner for Runner {
             }
             ("hc", ["ls", "--all", "--json"]) => &self.0,
             ("hc", ["run", ..]) => r#"{"address":"t-new"}"#,
-            ("hc", ["wait", ..]) => r#"{"reason":"status"}"#,
-            ("hc", ["kill" | "rm", ..]) | ("herdr-app", ["do", "terminal.park", _]) => "{}",
             ("herdr-app", ["ls"]) => &self.2,
             other => panic!("unexpected command {other:?}"),
         };
@@ -121,7 +119,6 @@ impl Fx {
             ("ctrl.token", "ctrl-secret\n"),
             ("pilot.token", "pilot-secret\n"),
             ("admin.token", "human-secret\n"),
-            ("minted.token", "minted-secret\n"),
             ("xdg/airport/human-token", "human-secret\n"),
             ("srv-home/human-token", "decoy-server-secret\n"),
         ] {

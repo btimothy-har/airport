@@ -180,7 +180,7 @@ mod tests {
         client.unwrap().token_file().unwrap().to_path_buf()
     }
     #[test]
-    fn resolves_admin_caller_and_controller_tokens_including_mint_and_reuse() {
+    fn resolves_admin_caller_and_person_tokens() {
         let req_err = |p| {
             ServerConfig::require_from_env(&env_of(p))
                 .unwrap_err()
@@ -257,7 +257,7 @@ mod tests {
             person_err.message
         );
 
-        // Session with AIRPORT_TOKEN_FILE set uses only that token across caller/controller/admin,
+        // Session with AIRPORT_TOKEN_FILE set uses only that token across caller/admin,
         // even when AIRPORT_SPACE is unset or mismatched and ADMIN_TOKEN_FILE / XDG_CONFIG_HOME exist.
         let flt = [
             (SERVER_URL_FILE_ENV, u),

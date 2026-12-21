@@ -177,12 +177,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_hc_and_app_json_and_space_of() {
+    fn parses_hc_and_app_json() {
         let ls_json = r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":"busy"},{"address":"t2","status":42},{"odd":true}]}"#;
         let r = Fake(|p: &str, a: &[&str]| match (p, a[0]) {
             ("hc", "ls") => out(0, ls_json, ""),
             ("hc", "kill") => out(1, r#"{"error":{"kind":"not_found","message":"gone"}}"#, ""),
-            ("hc", "get") if a[1] == "t5" => out(0, r#"{"labels":{"herdr.space":"sp1"}}"#, ""),
             ("herdr-app", "do") => out(0, r#"{"error":"no Herdr window"}"#, ""),
             _ => out(1, "", "boom"),
         });
