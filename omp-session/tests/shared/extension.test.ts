@@ -293,7 +293,7 @@ describe("what holds whatever the operation", () => {
 		for (const params of [{ op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "merged" }, { op: "note", ticket: id, text: "ok" }]) expect((await controller.run("ticket", params)).text).not.toContain("SECRET");
 	});
 
-	test("the extension runs no program but airport, git, omp and gh: git only to read a branch name, to find a repository and, for a report, its remotes and identity; omp and gh only for a report", async () => {
+	test("the extension runs no program but git, omp and gh: git only to read a branch name, to find a repository and, for a report, its remotes and identity; omp and gh only for a report", async () => {
 		const controller = await polling();
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const abroad = makeRepo(controller.dir, "abroad");
@@ -304,10 +304,10 @@ describe("what holds whatever the operation", () => {
 		for (const ticket of [mine, open]) await flight.server!.admin.tickets.postUpdate(ticket, { state: "ready", text: "" });
 		await flight.run("ticket", { op: "claim", ticket: mine });
 
-		// What each call asks `Bun.spawn` and `Bun.spawnSync` to start. That the programs the extension needs do run is pinned by the scripted `airport` and `git`.
+		// What each call asks `Bun.spawn` and `Bun.spawnSync` to start. That git runs where needed is pinned by the scripted `git`.
 		const started: string[][] = [];
 		const real = { spawn: Bun.spawn, spawnSync: Bun.spawnSync };
-		const allowed: Record<string, string[]> = { nothing: [], git: ["git"], airport: ["airport"], report: ["omp", "git", "gh"] };
+		const allowed: Record<string, string[]> = { nothing: [], git: ["git"], report: ["omp", "git", "gh"] };
 		const outside: Record<string, string[]> = {};
 		// The programs one step starts that it may not start.
 		const step = async (label: string, may: string, run: () => Promise<unknown>): Promise<void> => {

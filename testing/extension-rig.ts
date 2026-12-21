@@ -1,6 +1,6 @@
 /**
- * What the tests of the extension share: a fresh copy of it loaded the way omp loads it, from a folder of its own, beside a scripted `airport` program and a
- * scripted `git`, over a real server and real git repositories, with a scripted `pi` and context.
+ * What the tests of the extension share: a fresh copy of it loaded the way omp loads it, from a folder of its own, beside a scripted `git`, `omp` and `gh`,
+ * over a real server and real git repositories, with a scripted `pi` and context.
  */
 import { expect } from "bun:test";
 import * as fs from "node:fs";

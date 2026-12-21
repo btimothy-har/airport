@@ -963,16 +963,6 @@ describe("omp-session against the server", () => {
 		return { controller, flight };
 	}
 
-	function statusJson(condition?: string, planHolds?: number, listed = true): string {
-		return JSON.stringify({
-			repos: [{ key: ALPHA.main, label: ALPHA.label }],
-			flights: listed
-				? [{ id: "a", title: "Build board", terminal: "t7", session: "live", ...(condition ? { condition } : {}), ...(planHolds !== undefined ? { planHolds } : {}) }]
-				: [],
-			text: listed ? "Status:\n- a [live]" : "Status:\nNo flights.",
-		});
-	}
-
 	test("flight watch persists the controller's look interval on the server", async () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "pushed notices are on" });

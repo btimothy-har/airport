@@ -1,5 +1,4 @@
 export type Condition = "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
-export type SessionState = "starting" | "live" | "ended";
 export const DEFAULT_SESSIONS = 20;
 export const MAX_SESSIONS = 50;
 /** Where tickets live. A repository: `key` the real path of its git common dir, `main` its main checkout. A folder in no repository: `key` from `folderKey`, `main` the folder, `folder` set. */
