@@ -107,8 +107,7 @@ impl ServerConfig {
     }
 
     /// Resolves the person's host token regardless of `AIRPORT_TOKEN_FILE`.
-    /// Sole intentional session caller: `flightplan resume|stop` (`run_flightplan_person`).
-    pub fn person_token_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
+    fn person_token_client(&self, env: &dyn Env) -> Result<HttpClient, AirportError> {
         let file = self.resolve_host_token_file(env).ok_or_else(|| {
             let resolved = default_human_token_path(env, None, None)
                 .map(|p| p.display().to_string())

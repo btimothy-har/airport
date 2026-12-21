@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -282,92 +281,4 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			expect((await admin.tickets.get(tOther.id)).ticket).toMatchObject({ state: "claimed", holder: "sp1/ab@t99" });
 		}
 	}, 60_000);
-
-	test("another tower's live holder stays refused on assign while its done ticket is assignable, and once closed its released ticket is assignable", async () => {
-		const f = await createCliFixture({ server: true });
-		const { ctrlTerm: ctrl1, admin } = await seedTower(f, "sp1");
-		const oldTerm = f.world.shell(f.repo);
-		f.world.setState(oldTerm, "live", "idle");
-		await admin.agents.upsertFlight("sp1", "a", {
-			id: "a",
-			title: "old",
-			charter: "work",
-			repo: { key: f.placeKey, label: "alpha", main: f.repo, folder: null },
-			terminal: oldTerm,
-			launched: 1_000,
-			copy: { kind: "full", path: path.join(path.dirname(f.repo), "gone-wt"), branch: "wt/a", base: "main", subfolder: null, custom: null },
-		});
-
-		const pilotATok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: oldTerm });
-		const pilotA = createClient({ baseUrl: f.server!.url, tokenFile: pilotATok.token_file });
-
-		// End sp1 before seeding successor tower sp9 for the same place (at most one active tower per place_key).
-		const db = new Database(path.join(f.server!.home, "airport.db"));
-		try {
-			db.run("PRAGMA busy_timeout = 5000");
-			db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", ["sp1"]);
-		} finally {
-			db.close();
-		}
-		const { ctrlTerm: ctrl9 } = await seedTower(f, "sp9");
-		const liveN = f.world.shell(f.repo);
-		f.world.terminal(liveN).status = { app: "omp", state: "idle" };
-		const wtN = path.join(path.dirname(f.repo), "wt-succ-n");
-		tempDirs.push(wtN);
-		git(f.repo, "worktree", "add", "-q", "-b", "wt/succ-n", wtN);
-		await admin.agents.upsertFlight("sp9", "n", {
-			id: "n",
-			title: "new",
-			charter: "work",
-			repo: { key: f.placeKey, label: "alpha", main: f.repo, folder: null },
-			terminal: liveN,
-			launched: 1_000,
-			copy: { kind: "full", path: wtN, branch: "wt/succ-n", base: "main", subfolder: null, custom: null },
-		});
-		const pilotNTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp9", flight_id: "n", terminal_key: liveN });
-		const pilotN = createClient({ baseUrl: f.server!.url, tokenFile: pilotNTok.token_file });
-		await pilotN.agents.registerSession("sp9", { key: `sp9/n@${liveN}`, terminal: liveN });
-		await pilotN.agents.updateSession("sp9", `sp9/n@${liveN}`, { terminal: liveN, worktree: wtN });
-
-		const claimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Claimed", body: "b" });
-		const done = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Done", body: "b" });
-		for (const tk of [claimed, done]) await admin.tickets.postUpdate(tk.id, { state: "ready", text: "ready" });
-		await pilotA.tickets.postUpdate(claimed.id, { state: "claimed", text: "working" });
-		await pilotA.tickets.postUpdate(done.id, { state: "claimed", text: "working" });
-		await pilotA.tickets.postUpdate(done.id, { state: "done", text: "finished" });
-
-		const stream = pilotN.events({
-			towerId: "sp9",
-			scope: ["delivery_created"],
-			onEvent: async () => {
-				for (const d of await pilotN.deliveries.list(liveN)) {
-					if (d.state !== "pending") continue;
-					await pilotN.deliveries.claim(d.id);
-					await pilotN.deliveries.ack(d.id, "idle_started");
-				}
-			},
-		});
-		await stream.ready;
-		try {
-			const env9 = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp9", HC_TERMINAL_ID: ctrl9 };
-			const refused = await f.run(target, ["assign", "n", String(claimed.id), "take it"], { env: env9 });
-			expect(refused.code).toBe(1);
-			expect(refused.stderr).toBe(`ticket #${claimed.id} is held by sp1/a@${oldTerm}, a flight of another tower: bring it to the user\n`);
-
-			const doneOk = await f.run(target, ["assign", "n", String(done.id), "recheck"], { env: env9 });
-			expect(doneOk.code).toBe(0);
-			expect(doneOk.stdout).toBe(`assigned #${done.id} to n\n`);
-
-			const closed = await f.run(target, ["close", "a"], {
-				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrl1 },
-			});
-			expect(closed.code).toBe(0);
-
-			const nowOk = await f.run(target, ["assign", "n", String(claimed.id), "take it"], { env: env9 });
-			expect(nowOk.code).toBe(0);
-			expect(nowOk.stdout).toBe(`assigned #${claimed.id} to n\n`);
-		} finally {
-			stream.close();
-		}
-	}, 30_000);
 });

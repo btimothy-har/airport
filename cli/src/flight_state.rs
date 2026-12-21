@@ -16,9 +16,6 @@ use airport_protocol::{
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Why a session's claims go back to the queue, whichever command finds it ended.
-pub const SESSION_ENDED: &str = "the flight's session ended";
-
 pub fn session_state_of(
     terminal: &str,
     launched_ms: i64,

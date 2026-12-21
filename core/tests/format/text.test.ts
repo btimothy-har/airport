@@ -776,6 +776,56 @@ describe("planShowText", () => {
 		expect(shown).toContain('  - P1 "bug": "a:1" [fixed]');
 		expect(shown).toContain('  - P2 "style": "a:2" [declined: "out of scope"]');
 	});
+
+	test("renders failed-hold guidance for 0 and 1 continues, request holds, bidi scrub, and omits empty criteria header", () => {
+		const basePlan = {
+			id: 1,
+			session: "s1",
+			state: "held" as const,
+			base: "main",
+			filed: 1000,
+			holds: 2,
+			objectives: ["Ship \u202Eparser\u2066"],
+			tickets: [42],
+			steps: [
+				{ id: "build", kind: "build" as const, state: "open" as const, goal: "Write parser", criteria: [] as string[], fails: 2, holdsAt: 2, checks: [] },
+				{ id: "review", kind: "review" as const, state: "planned" as const, goal: "Review", criteria: [] as string[], fails: 0, holdsAt: 2, checks: [] },
+			],
+			log: [] as Array<{ seq: number; what: "continued"; who: "controller"; step: string; text: string; at: number }>,
+		};
+
+		const firstHold = planShowText({ ...basePlan, hold: { reason: "failed", step: "build", text: "", since: 1000 } }, 5000);
+		expect(firstHold).toContain('- "Ship \uFFFDparser\uFFFD"');
+		expect(firstHold).not.toContain("\u202E");
+		expect(firstHold).not.toContain("\u2066");
+		expect(firstHold).not.toContain("criteria of build:");
+		expect(firstHold).toContain("Continue only with words that change what the pilot does");
+
+		const secondHold = planShowText(
+			{
+				...basePlan,
+				steps: [{ ...basePlan.steps[0], criteria: ["tests pass"] }, basePlan.steps[1]],
+				hold: { reason: "failed", step: "build", text: "", since: 1000 },
+				log: [{ seq: 1, what: "continued", who: "controller", step: "build", text: "try table", at: 1500 }],
+			},
+			5000,
+		);
+		expect(secondHold).toContain("criteria of build:");
+		expect(secondHold).toContain("This step was continued 1 time and failed again: do not continue it again.");
+
+		for (const [reason, value, expected] of [
+			["drop", undefined, 'hold 2: the pilot asks to drop step build: "not needed"'],
+			["criteria", ["a", "b"], 'hold 2: the pilot asks to change the criteria of step build: "not needed"; new value: "a" | "b"'],
+			["objective", ["new goal"], 'hold 2: the pilot asks to change the objective: "not needed"; new value: "new goal"'],
+		] as const) {
+			const reqHold = planShowText(
+				{ ...basePlan, hold: { reason, step: "build", text: "not needed", value: value ? [...value] : undefined, since: 1000 } },
+				5000,
+			);
+			expect(reqHold, reason).toContain(expected);
+			expect(reqHold, reason).toContain("approve applies the request exactly as asked");
+		}
+	});
 });
 
 describe("since", () => {
