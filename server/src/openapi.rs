@@ -4,6 +4,7 @@ use crate::agents::towers::*;
 use crate::auth::*;
 use crate::contract::*;
 use crate::deliveries::*;
+use crate::machine::*;
 use crate::message_board::*;
 use crate::places::*;
 use crate::plans::*;
@@ -266,6 +267,38 @@ mod paths {
 
     #[utoipa::path(delete, path = "/api/v1/places", params(("folder" = String, Query)), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn delete_place() {}
+
+    // --- Machine Actions ---
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/open", request_body = OpenTowerRequest, responses((status = 200, body = OpenTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_open_tower() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/reconcile", params(("tower_id" = String, Path)), request_body = ReconcileTowerRequest, responses((status = 200, body = ReconcileTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_reconcile_tower() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = NewFlightRequest, responses((status = 201, body = NewFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_new_flight() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = StartFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_start_flight() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = CloseFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_close_flight() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = ParkFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_park_flight() {}
+
+    #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_list_sessions() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/messages", params(("tower_id" = String, Path)), request_body = SendMessageRequest, responses((status = 200, body = SendMessageResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_send_message() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", params(("tower_id" = String, Path), ("flight_id" = String, Path)), request_body = AssignFlightRequest, responses((status = 200, body = AssignFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_assign_flight() {}
+
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer", params(("tower_id" = String, Path), ("flight_id" = String, Path)), request_body = AnswerPlanRequest, responses((status = 200, body = AnswerPlanResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn machine_answer_plan() {}
 }
 
 struct SecurityAddon;
@@ -312,6 +345,10 @@ impl Modify for SecurityAddon {
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
+        paths::machine_open_tower, paths::machine_reconcile_tower, paths::machine_new_flight,
+        paths::machine_start_flight, paths::machine_close_flight, paths::machine_park_flight,
+        paths::machine_list_sessions, paths::machine_send_message, paths::machine_assign_flight,
+        paths::machine_answer_plan,
     ),
     components(schemas(
         ErrorResponse, HealthResponse, Tower, TowerView, CreateTowerRequest, TowerListResponse, TowerViewListResponse,
@@ -358,6 +395,11 @@ impl Modify for SecurityAddon {
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
         PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
         ConnectionRecord, ConnectionListResponse,
+        OpenTowerRequest, OpenTowerResponse, ReconcileTowerRequest, ReconcileTowerResponse,
+        NewFlightRequest, NewFlightResponse, StartFlightResponse, CloseFlightResponse,
+        ParkFlightResponse, MachineSessionKind, MachineSessionEntry, MachineSessionsResponse,
+        SendMessageRequest, SendMessageResponse, AssignFlightRequest, AssignFlightResponse,
+        AnswerPlanRequest, AnswerPlanResponse,
     ))
 )]
 pub struct ApiDoc;
@@ -395,7 +437,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 80);
+        assert_eq!(op_count, 90);
     }
 
     #[tokio::test]
@@ -415,6 +457,20 @@ mod tests {
             )
             .expect("open store"),
         );
+        let controller_mint = crate::auth::store::mint_token(
+            &store,
+            MintTokenRequest {
+                role: TokenRole::Controller,
+                tower_id: Some("t1".into()),
+                flight_id: None,
+                terminal_key: Some("controller:t1".into()),
+            },
+        )
+        .expect("mint controller token");
+        let controller_token = std::fs::read_to_string(&controller_mint.token_file)
+            .expect("read controller token")
+            .trim()
+            .to_string();
         let (events_tx, _) = tokio::sync::broadcast::channel(16);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
@@ -571,10 +627,27 @@ mod tests {
                     StatusCode::UNAUTHORIZED,
                     "unauth {method_name} {concrete}"
                 );
+                let auth_token = if template == "/api/v1/machine/towers/{tower_id}/messages" {
+                    let human_req = Request::builder()
+                        .method(method.clone())
+                        .uri(&concrete)
+                        .header("authorization", format!("Bearer {human_token}"))
+                        .body(Body::empty())
+                        .unwrap();
+                    let human_resp = router.clone().oneshot(human_req).await.unwrap();
+                    assert_eq!(
+                        human_resp.status(),
+                        StatusCode::FORBIDDEN,
+                        "human forbidden on {method_name} {concrete}"
+                    );
+                    &controller_token
+                } else {
+                    &human_token
+                };
                 let req = Request::builder()
                     .method(method)
                     .uri(&concrete)
-                    .header("authorization", format!("Bearer {human_token}"))
+                    .header("authorization", format!("Bearer {auth_token}"))
                     .body(Body::empty())
                     .unwrap();
                 let resp = router.clone().oneshot(req).await.unwrap();
@@ -590,7 +663,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 3);
+        assert_eq!(tested, 13);
         let _ = std::fs::remove_dir_all(&home);
     }
 

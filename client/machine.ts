@@ -1,0 +1,157 @@
+import { AirportError } from "./errors.ts";
+import { encodeSegment, type HttpClient } from "./http.ts";
+import type { components } from "./schema.d.ts";
+
+/** Request timeout (ms) for slow machine actions that create/remove working copies or launch/end terminals. */
+export const MACHINE_LONG_TIMEOUT_MS = 120_000;
+
+export type OpenTowerRequest = components["schemas"]["OpenTowerRequest"];
+export type OpenTowerResponse = components["schemas"]["OpenTowerResponse"];
+export type ReconcileTowerRequest = components["schemas"]["ReconcileTowerRequest"];
+export type ReconcileTowerResponse = components["schemas"]["ReconcileTowerResponse"];
+export type NewFlightRequest = components["schemas"]["NewFlightRequest"];
+export type NewFlightResponse = components["schemas"]["NewFlightResponse"];
+export type StartFlightResponse = components["schemas"]["StartFlightResponse"];
+export type CloseFlightResponse = components["schemas"]["CloseFlightResponse"];
+export type ParkFlightResponse = components["schemas"]["ParkFlightResponse"];
+export type MachineSessionKind = components["schemas"]["MachineSessionKind"];
+export type MachineSessionEntry = components["schemas"]["MachineSessionEntry"];
+export type MachineSessionsResponse = components["schemas"]["MachineSessionsResponse"];
+export type SendMessageRequest = components["schemas"]["SendMessageRequest"];
+export type SendMessageResponse = components["schemas"]["SendMessageResponse"];
+export type AssignFlightRequest = components["schemas"]["AssignFlightRequest"];
+export type AssignFlightResponse = components["schemas"]["AssignFlightResponse"];
+export type AnswerPlanRequest = components["schemas"]["AnswerPlanRequest"];
+export type AnswerPlanResponse = components["schemas"]["AnswerPlanResponse"];
+
+export interface MachineClient {
+	openTower(req: OpenTowerRequest, opts?: { signal?: AbortSignal }): Promise<OpenTowerResponse>;
+	reconcileTower(
+		towerId: string,
+		req?: ReconcileTowerRequest,
+		opts?: { signal?: AbortSignal },
+	): Promise<ReconcileTowerResponse>;
+	newFlight(towerId: string, req: NewFlightRequest): Promise<NewFlightResponse>;
+	startFlight(towerId: string, flightId: string): Promise<StartFlightResponse>;
+	closeFlight(towerId: string, flightId: string): Promise<CloseFlightResponse>;
+	parkFlight(towerId: string, flightId: string, opts?: { signal?: AbortSignal }): Promise<ParkFlightResponse>;
+	listSessions(
+		towerId: string,
+		opts?: { flight?: string; limit?: number; signal?: AbortSignal },
+	): Promise<MachineSessionsResponse>;
+	sendMessage(towerId: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<SendMessageResponse>;
+	assignFlight(
+		towerId: string,
+		flightId: string,
+		req: AssignFlightRequest,
+		opts?: { signal?: AbortSignal },
+	): Promise<AssignFlightResponse>;
+	answerPlan(
+		towerId: string,
+		flightId: string,
+		req: AnswerPlanRequest,
+		opts?: { signal?: AbortSignal },
+	): Promise<AnswerPlanResponse>;
+}
+
+export function createMachineClient(http: HttpClient): MachineClient {
+	return {
+		openTower(req, opts) {
+			return http.request<OpenTowerResponse>({
+				method: "POST",
+				path: "/api/v1/machine/towers/open",
+				body: req,
+				signal: opts?.signal,
+				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
+				errorClass: AirportError,
+			});
+		},
+
+		reconcileTower(towerId, req, opts) {
+			return http.request<ReconcileTowerResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/reconcile`,
+				body: req ?? {},
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+
+		newFlight(towerId, req) {
+			return http.request<NewFlightResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights`,
+				body: req,
+				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
+				errorClass: AirportError,
+			});
+		},
+
+		startFlight(towerId, flightId) {
+			return http.request<StartFlightResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/start`,
+				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
+				errorClass: AirportError,
+			});
+		},
+
+		closeFlight(towerId, flightId) {
+			return http.request<CloseFlightResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/close`,
+				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
+				errorClass: AirportError,
+			});
+		},
+
+		parkFlight(towerId, flightId, opts) {
+			return http.request<ParkFlightResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/park`,
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+
+		listSessions(towerId, opts) {
+			return http.request<MachineSessionsResponse>({
+				method: "GET",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/sessions`,
+				query: { flight: opts?.flight, limit: opts?.limit },
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+
+		sendMessage(towerId, req, opts) {
+			return http.request<SendMessageResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/messages`,
+				body: req,
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+
+		assignFlight(towerId, flightId, req, opts) {
+			return http.request<AssignFlightResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/assign`,
+				body: req,
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+
+		answerPlan(towerId, flightId, req, opts) {
+			return http.request<AnswerPlanResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/plan-answer`,
+				body: req,
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+	};
+}

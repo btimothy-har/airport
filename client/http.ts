@@ -22,6 +22,8 @@ export interface ClientOptions {
 	tokenFile?: string;
 	/** Optional fetch override (defaults to `globalThis.fetch`). */
 	fetch?: FetchLike;
+	/** Optional per-request timeout in milliseconds for non-SSE requests. */
+	timeoutMs?: number;
 }
 
 /** Retry budget for pre-connect failures across a 1–2 s server restart; fits under the 5 s delivery TTL (each attempt keeps its own fetch timeout). */
@@ -72,6 +74,8 @@ export interface RequestOptions {
 	auth?: boolean;
 	errorClass?: ClientErrorConstructor;
 	signal?: AbortSignal;
+	/** Optional per-request timeout override in milliseconds for non-SSE requests. */
+	timeoutMs?: number;
 }
 
 /** Returns a `baseUrl` resolver that reads and trims a server URL file on demand. */
@@ -144,12 +148,14 @@ export class HttpClient {
 	private readonly baseUrlOption: string | (() => string);
 	private readonly tokenOption?: string;
 	private readonly tokenFileOption?: string;
+	private readonly timeoutMsOption?: number;
 
 	constructor(options: ClientOptions) {
 		this.baseUrlOption = options.baseUrl;
 		this.tokenOption = options.token;
 		this.tokenFileOption = options.tokenFile;
 		this.fetchFn = options.fetch ?? globalThis.fetch;
+		this.timeoutMsOption = options.timeoutMs;
 	}
 
 	private resolveBaseUrl(): string {
@@ -174,8 +180,33 @@ export class HttpClient {
 		}
 	}
 
-	/** Sends a single authenticated HTTP attempt with no retry (used directly by `openEventStream`, which owns its reconnect loop). */
-	async send(opts: RequestOptions): Promise<Response> {
+	private buildAttemptSignal(
+		opts: RequestOptions,
+		headers: Record<string, string>,
+	): { signal?: AbortSignal; timeout?: AbortSignal } {
+		const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1];
+		const isEventStream = accept !== undefined && accept.toLowerCase().includes("text/event-stream");
+		const timeoutMs = isEventStream ? undefined : (opts.timeoutMs ?? this.timeoutMsOption);
+		if (timeoutMs === undefined) return { signal: opts.signal };
+		const timeout = AbortSignal.timeout(timeoutMs);
+		const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+		return { signal, timeout };
+	}
+
+	private mapTransportError(error: unknown, callerSignal?: AbortSignal, timeout?: AbortSignal): never {
+		if (timeout?.aborted && !callerSignal?.aborted) {
+			throw new ClientError("server request timed out", 0, "network_error", { cause: error });
+		}
+		if (callerSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+		throw new ClientError(
+			error instanceof Error ? error.message : String(error),
+			0,
+			"network_error",
+			{ cause: error },
+		);
+	}
+
+	private async sendAttempt(opts: RequestOptions): Promise<{ res: Response; timeout?: AbortSignal }> {
 		const url = `${this.resolveBaseUrl()}${opts.path}${buildQuery(opts.query)}`;
 		const headers: Record<string, string> = { ...opts.headers };
 		if (opts.auth !== false) {
@@ -187,26 +218,27 @@ export class HttpClient {
 			headers["content-type"] = "application/json";
 			body = JSON.stringify(opts.body);
 		}
+		const { signal, timeout } = this.buildAttemptSignal(opts, headers);
 		try {
-			return await this.fetchFn(url, { method: opts.method, headers, body, signal: opts.signal });
+			const res = await this.fetchFn(url, { method: opts.method, headers, body, signal });
+			return { res, timeout };
 		} catch (error) {
-			if (opts.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
-			throw new ClientError(
-				error instanceof Error ? error.message : String(error),
-				0,
-				"network_error",
-				{ cause: error },
-			);
+			this.mapTransportError(error, opts.signal, timeout);
 		}
 	}
 
-	private async sendWithRetry(opts: RequestOptions): Promise<Response> {
+	/** Sends a single authenticated HTTP attempt with no retry (used directly by `openEventStream`, which owns its reconnect loop). */
+	async send(opts: RequestOptions): Promise<Response> {
+		return (await this.sendAttempt(opts)).res;
+	}
+
+	private async sendWithRetry(opts: RequestOptions): Promise<{ res: Response; timeout?: AbortSignal }> {
 		const deadline = performance.now() + CONNECT_RETRY_WINDOW_MS;
 		let delayMs = INITIAL_RETRY_DELAY_MS;
 		while (true) {
 			if (opts.signal?.aborted) throw opts.signal.reason;
 			try {
-				return await this.send(opts);
+				return await this.sendAttempt(opts);
 			} catch (error) {
 				if (opts.signal?.aborted) throw opts.signal.reason;
 				if (!isPreConnectFailure(error)) throw error;
@@ -220,7 +252,7 @@ export class HttpClient {
 
 	/** Retries pre-connect failures up to `CONNECT_RETRY_WINDOW_MS`, re-resolving `baseUrl` and token each attempt; never retries post-connect or HTTP errors. */
 	async request<T>(opts: RequestOptions): Promise<T> {
-		const res = await this.sendWithRetry(opts);
+		const { res, timeout } = await this.sendWithRetry(opts);
 		if (!res.ok) {
 			throw await parseErrorResponse(res, opts.method, opts.path, opts.errorClass);
 		}
@@ -228,13 +260,7 @@ export class HttpClient {
 		try {
 			text = await res.text();
 		} catch (error) {
-			if (opts.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
-			throw new ClientError(
-				error instanceof Error ? error.message : String(error),
-				0,
-				"network_error",
-				{ cause: error },
-			);
+			this.mapTransportError(error, opts.signal, timeout);
 		}
 		if (!text) return undefined as T;
 		try {
