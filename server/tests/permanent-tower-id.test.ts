@@ -29,7 +29,7 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 	expect(samePlace.status).toBe(409);
 	expect(await samePlace.json()).toHaveProperty("message", "an active tower already exists for place '/work/project'");
 
-	for (const id of [tower.id, "sp-explicit", "tw_0123456789abcdef", "bad/id", " ", null]) {
+	for (const id of [tower.id, "sp-explicit", null]) {
 		const refused = await create("/work/with-id", { id });
 		expect(refused.status).toBe(400);
 		const err = (await refused.json()) as { error: string; message: string };

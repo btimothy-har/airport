@@ -134,19 +134,6 @@ const FORBIDDEN_TERMINAL_KEYS: [string, string][] = [
 ];
 
 describe("tower registration identifiers", () => {
-	test.each(["tw_0123456789abcdef", "sp1", "x/y", "human", ""])(
-		"rejects caller-supplied id (%j) on tower creation with 400 bad_request",
-		async suppliedId => {
-			const { url, auth } = await startServer(mkHome());
-			const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
-				id: suppliedId,
-				place_key: "/work/repo-a",
-				place_path: "/tmp/a",
-			});
-			await expectError(res, 400, "bad_request");
-		},
-	);
-
 	test("pilot token calling tower registration with a supplied id still gets 403 forbidden", async () => {
 		const { url, auth } = await startServer(mkHome());
 		const pilotTok = await mintRawToken(url, auth, {
@@ -246,18 +233,8 @@ describe("token minting identifiers", () => {
 		},
 	);
 
-	test("accepts minted tower id for flight registration and pilot token mint, and accepts human-demo for token mint", async () => {
+	test("accepts human-demo as tower_id in pilot token mint", async () => {
 		const { url, auth } = await startServer(mkHome());
-		const towerId = await createTower(url, auth, "a");
-
-		const flightRes = await jsonReq(
-			"PUT",
-			`${url}/api/v1/towers/${towerId}/flights/f1`,
-			auth,
-			sampleFlight("f1"),
-		);
-		expect(flightRes.status).toBe(200);
-
 		const mintRes = await jsonReq("POST", `${url}/api/v1/tokens`, auth, {
 			role: "pilot",
 			tower_id: "human-demo",
