@@ -5,8 +5,9 @@
 use crate::AirportError;
 use crate::auth::airport_home;
 use crate::flight_state::SESSION_ENDED;
-use crate::herdr::{TerminalInfo, live_terminals, space_of};
+use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{HttpClient, ServerConfig, encode_segment};
+use crate::ops::resolve_tower_target;
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::tower::controller_command::SpacePaths;
 use airport_machine::flight_state::{
@@ -279,9 +280,10 @@ pub fn run_check(
     clock: &dyn Clock,
 ) -> Result<String, AirportError> {
     let parsed = parse_check_args(args)?;
-    let space = space_of(runner, env)?;
+    let target = resolve_tower_target(runner, env)?;
     let cfg = ServerConfig::require_from_env(env)?;
-    let caller = cfg.caller_client(env, &space)?;
+    let caller = cfg.caller_client(env, "")?;
+    let space = target.tower_id(&caller)?;
     let status_path = format!("/api/v1/towers/{}/status", encode_segment(&space));
     let status: TowerStatusResponse = match caller.request_json("GET", &status_path, true) {
         Ok(s) => s,

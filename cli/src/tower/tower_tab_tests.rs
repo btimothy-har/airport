@@ -458,6 +458,7 @@ fn open_controller_verifies_payload_writes_and_rollback() {
         patch_body["controller"],
         serde_json::json!({"terminal":"t-ctrl","tab":"tb-new","since":10_000,"launched":10_000})
     );
+    assert_eq!(patch_body["workspace_id"], "sp1");
     let calls = http_ok.calls();
     let seq: Vec<(&str, &str)> = calls
         .iter()

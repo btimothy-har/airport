@@ -62,14 +62,14 @@ pub fn file_title(file: &Path) -> Result<Option<String>, TranscriptError> {
         .map(title_of))
 }
 
-pub fn entry_lines(e: &MachineSessionEntry) -> Vec<String> {
+pub fn entry_lines(e: &MachineSessionEntry, workspace: &str) -> Vec<String> {
     let kind = match e.kind {
         MachineSessionKind::Controller => "controller",
         MachineSessionKind::Listed => "listed",
         MachineSessionKind::Earlier => "earlier",
         MachineSessionKind::Closed => "closed",
     };
-    let mut place = vec![format!("workspace {}", e.tower_id)];
+    let mut place = vec![format!("workspace {workspace}")];
     if let Some(t) = &e.terminal {
         place.push(format!("terminal {}", scrub(t)));
     }

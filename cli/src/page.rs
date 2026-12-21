@@ -2,6 +2,7 @@
 
 use crate::AirportError;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
+use crate::ops::resolve_tower_by_ref;
 use crate::ticket_format::{
     Badge, Chip, NOTE_BADGE, TimelineItem, ago, build_timeline, chips_of, clean, close_reason_str,
     closed_badge, holder_text, https_url, log_line, option_of, parse_ticket_id, pull_text,
@@ -10,7 +11,7 @@ use crate::ticket_format::{
 use airport_machine::sessions_format::stamp;
 use airport_machine::text::scrub;
 use airport_machine::{Clock, Env, SystemClock};
-use airport_protocol::{FlightListResponse, FlightRecord, TicketView, Tower};
+use airport_protocol::{FlightListResponse, FlightRecord, TicketView};
 use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fact {
@@ -202,20 +203,19 @@ pub fn format_page(
     }
 }
 
-fn load_tower_flights<T: Transport, C: Clock>(
+fn resolve_tower_and_flights<T: Transport, C: Clock>(
     http: &HttpClient<T, C>,
     space: &str,
-) -> Vec<FlightRecord> {
-    let enc = encode_segment(space);
-    if http
-        .request_json::<Tower>("GET", &format!("/api/v1/towers/{enc}"), true)
-        .is_err()
-    {
-        return Vec::new();
-    }
-    http.request_json::<FlightListResponse>("GET", &format!("/api/v1/towers/{enc}/flights"), true)
+) -> (String, Vec<FlightRecord>) {
+    let Ok(tower) = resolve_tower_by_ref(http, space) else {
+        return (space.to_string(), Vec::new());
+    };
+    let enc = encode_segment(&tower.id);
+    let flights = http
+        .request_json::<FlightListResponse>("GET", &format!("/api/v1/towers/{enc}/flights"), true)
         .map(|r| r.flights)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    (tower.id, flights)
 }
 
 pub fn run_ticket_json_with<T: Transport, C: Clock>(
@@ -235,10 +235,11 @@ pub fn run_ticket_json_with<T: Transport, C: Clock>(
             .map_err(map_err)?;
         children.push(child);
     }
-    let flights = space
-        .map(|sp| load_tower_flights(http, sp))
-        .unwrap_or_default();
-    let page = format_page(&view, &children, space, now_ms(), &flights);
+    let (resolved, flights) = space.map_or((None, Vec::new()), |sp| {
+        let (tid, fl) = resolve_tower_and_flights(http, sp);
+        (Some(tid), fl)
+    });
+    let page = format_page(&view, &children, resolved.as_deref(), now_ms(), &flights);
     serde_json::to_string(&page).map_err(|e| AirportError::new(e.to_string()))
 }
 
@@ -335,7 +336,7 @@ mod tests {
                 Ok(RawResponse {
                     status: 200,
                     reason: "OK".into(),
-                    body: r#"{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha","reports_enabled":false,"created_at":0}"#.into(),
+                    body: r#"{"towers":[{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha","reports_enabled":false,"created_at":0,"workspace_id":"sp1"}]}"#.into(),
                 })
             }
         });
