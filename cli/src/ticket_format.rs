@@ -1,7 +1,7 @@
 //! Shared ticket option parsing, text/time/URL formatting, badges, and update mapping.
 
 use crate::AirportError;
-use crate::text::trim_js;
+use airport_machine::flight_state::flight_of_session;
 use airport_machine::text::scrub;
 use airport_protocol::{
     CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
@@ -103,8 +103,6 @@ pub fn pull_text(pull: &str) -> String {
     }
     "pull request".into()
 }
-
-pub use airport_machine::flight_state::{flight_of_session, terminal_of_session};
 
 pub fn who<'a>(name: &'a str, space: Option<&str>) -> &'a str {
     let Some(sp) = space else { return name };

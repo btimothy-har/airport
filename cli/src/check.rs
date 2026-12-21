@@ -4,12 +4,14 @@
 
 use crate::AirportError;
 use crate::auth::airport_home;
-use crate::flight_state::{SESSION_ENDED, STARTING_MS, flight_session_key, tower_session_prefix};
+use crate::flight_state::SESSION_ENDED;
 use crate::herdr::{TerminalInfo, live_terminals, space_of};
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
-use crate::ticket_format::terminal_of_session;
 use crate::tower::controller_command::SpacePaths;
+use airport_machine::flight_state::{
+    STARTING_MS, flight_session_key, terminal_of_session, tower_session_prefix,
+};
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{

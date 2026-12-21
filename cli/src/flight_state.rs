@@ -3,11 +3,10 @@
 use crate::AirportError;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};
 use crate::http::{HttpClient, encode_segment};
-use crate::ticket_format::flight_of_session;
 use airport_machine::Clock;
-pub use airport_machine::flight_state::{
-    STARTING_MS, SessionState, flight_session_key, flight_session_prefix, is_main,
-    normalize_worktree, session_state_of_parts, tower_session_prefix, worktree_root,
+use airport_machine::flight_state::{
+    SessionState, flight_of_session, flight_session_prefix, normalize_worktree,
+    session_state_of_parts, tower_session_prefix,
 };
 use airport_machine::run::CommandRunner;
 use airport_protocol::{

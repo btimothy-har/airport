@@ -6,9 +6,7 @@ use crate::auth::{
     airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
 };
 use crate::extras::{LockGuard, try_lock_at};
-use crate::flight_state::{
-    end_terminal, flight_session_key, is_main, others_in_worktree, tower_session_prefix,
-};
+use crate::flight_state::{end_terminal, others_in_worktree};
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, ClientError, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
@@ -16,6 +14,7 @@ use crate::http::{
 };
 use crate::text::escape_braces;
 use airport_machine::copies::mkdir_0700;
+use airport_machine::flight_state::{flight_session_key, is_main, tower_session_prefix};
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{

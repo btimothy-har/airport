@@ -1,9 +1,7 @@
 //! Flight plan text formatting, matching `core/store/plans.ts` and `core/format/text.ts`.
 
-use crate::text::trim_js;
-pub use airport_machine::plan_format::{
-    collapse_js_ws, continued_text, continues_count, current_step, declined_section, next_text,
-    quote, step_name, times, wire_str,
+use airport_machine::plan_format::{
+    collapse_js_ws, continues_count, current_step, quote, step_name, times, wire_str,
 };
 use airport_machine::text::scrub;
 use airport_protocol::{Plan, PlanHoldReason, PlanLogWhat, PlanState, PlanStepState, PlanVerdict};

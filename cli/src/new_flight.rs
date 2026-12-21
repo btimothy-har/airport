@@ -2,17 +2,18 @@
 
 use crate::AirportError;
 use crate::auth::{user_home_with_override, user_shell};
-use crate::flight_state::{flight_session_prefix, tower_session_prefix};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
 use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_place_text};
-use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
-use crate::ticket_format::flight_of_session;
+use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE};
 use crate::tower::controller_command::repo_for;
 use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
     make_copy, real,
+};
+use airport_machine::flight_state::{
+    flight_of_session, flight_session_prefix, tower_session_prefix,
 };
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, Env};

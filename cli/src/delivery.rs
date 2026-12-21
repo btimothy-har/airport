@@ -3,9 +3,7 @@
 use crate::AirportError;
 use crate::http::{ClientError, HttpClient, Transport, encode_segment};
 use airport_machine::Clock;
-pub use airport_machine::flight_state::{
-    DELIVERY_MS, is_delivered, may_have_arrived_message, wait_outcome_error,
-};
+use airport_machine::flight_state::{may_have_arrived_message, wait_outcome_error};
 use airport_protocol::{Delivery, DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome};
 use serde::de::IgnoredAny;
 use serde_json::Value;
