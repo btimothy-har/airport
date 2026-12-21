@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use airport_machine::launch::FLIGHT_TEMPLATE;
 use airport_machine::{HerdrClient, HerdrEndpoint, env_of};
@@ -26,13 +26,21 @@ use crate::store::{Store, StoreConfig, internal};
 pub(crate) type RpcLog = Arc<Mutex<Vec<(String, Value)>>>;
 
 pub(crate) fn unique_temp_dir(prefix: &str) -> PathBuf {
-    let n = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let base = if Path::new("/tmp").is_dir() {
+        PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    loop {
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = base.join(format!("{prefix}-{}-{seq}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("create {}: {e}", dir.display()),
+        }
+    }
 }
 
 pub(crate) fn build_test_app_state(
@@ -276,4 +284,17 @@ impl Drop for LaunchHarness {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+#[test]
+fn unique_temp_dir_keeps_herdr_socket_path_under_sun_len() {
+    let dir = unique_temp_dir("ap-ml-exited-kill-0");
+    let sock = dir.join("h-999.sock");
+    let len = sock.to_string_lossy().len();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        len < 80,
+        "socket path too long for macOS SUN_LEN (104): {len} bytes ({})",
+        sock.display()
+    );
 }

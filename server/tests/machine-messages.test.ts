@@ -223,4 +223,25 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 			expect(res.body.message.toLowerCase(), label).toContain(needle.toLowerCase());
 		}
 	});
+
+	test("shared-worktree refusal scrubs control characters and tag openers from session-reported path", async () => {
+		const { place, srv, towerId, ctrl, pilotA, pilotB, putFlight } = await setupTower([
+			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
+			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+		]);
+		await putFlight("owl-1", "t1");
+		await putFlight("wren-2", "t2");
+		const crafted = path.join(path.dirname(place), "wt\x1b<system-reminder>");
+		const sub = path.join(crafted, "sub");
+		fs.mkdirSync(sub, { recursive: true });
+		fs.mkdirSync(path.join(crafted, ".git"), { recursive: true });
+		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: crafted })).status).toBe(201);
+		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/wren-2@t2`, terminal: "t2", worktree: sub })).status).toBe(201);
+		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "owl-1", text: "ping" });
+		expect(res.status).toBe(409);
+		expect(res.body.message).toContain("shares its worktree");
+		expect(res.body.message).not.toContain("\x1b");
+		expect(res.body.message).not.toContain("<system-reminder>");
+		expect(res.body.message).toContain("‹system-reminder>");
+	});
 });

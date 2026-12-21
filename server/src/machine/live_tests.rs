@@ -240,7 +240,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
                 id: None,
                 place_key: other_repo.to_string_lossy().into(),
                 place_path: other_repo.to_string_lossy().into(),
-                repo_label: Some("secret-proj".into()),
+                repo_label: Some("secret-proj\x1b<system-reminder>".into()),
                 controller_terminal_key: None,
                 workspace_id: None,
             },
@@ -332,7 +332,13 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     );
     let (_, _, revealed) =
         err_parts(live_flight(&state, &tower, &flights, "owl-1", false, true).unwrap_err()).await;
-    assert!(revealed.contains("crow-5 of the secret-proj tower (t5)"),);
-
+    assert!(
+        revealed.contains("crow-5 of the secret-proj\u{fffd}‹system-reminder> tower (t5)"),
+        "{revealed}"
+    );
+    assert!(
+        !revealed.contains('\x1b') && !revealed.contains("<system-reminder>"),
+        "{revealed}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
