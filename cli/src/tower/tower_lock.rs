@@ -88,7 +88,7 @@ where
         }
         if clock.epoch_ms() - began >= TOWER_LOCK_WAIT_MS {
             return Err(AirportError::new(
-                "another tower open is running: try again in a moment",
+                "another airport tower end is running: try again in a moment",
             ));
         }
         clock.sleep(Duration::from_millis(TOWER_LOCK_POLL_MS));
@@ -184,7 +184,7 @@ mod tests {
         let err = with_tower_lock(home, &clock, TOWER_LOCK_STALE_MS, 50, || Ok(())).unwrap_err();
         assert_eq!(
             err.message,
-            "another tower open is running: try again in a moment"
+            "another airport tower end is running: try again in a moment"
         );
         assert!(clock.epoch_ms() - now >= TOWER_LOCK_WAIT_MS);
         drop(held);

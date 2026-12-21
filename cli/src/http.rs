@@ -239,20 +239,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         }
     }
 
-    pub fn with_token_file(&self, token_file: PathBuf) -> Self
-    where
-        T: Clone,
-        C: Clone,
-    {
-        Self {
-            transport: self.transport.clone(),
-            clock: self.clock.clone(),
-            base_url: self.base_url.clone(),
-            token_file: Some(token_file),
-            retry: self.retry,
-        }
-    }
-
     pub(crate) fn token_file(&self) -> Option<&std::path::Path> {
         self.token_file.as_deref()
     }
@@ -341,16 +327,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
                 }
             }
         }
-    }
-
-    pub fn send_raw(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<&str>,
-        auth: bool,
-    ) -> Result<RawResponse, ClientError> {
-        self.send_with_retry(method, path, body, auth)
     }
 
     pub fn request_json<R: DeserializeOwned>(

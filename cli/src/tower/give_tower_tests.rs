@@ -274,8 +274,10 @@ fn sync_layout_seam_prints_layout_error_line_when_main_layout_is_unusable() {
         run_open_tower_with(Some(&f.install), || Ok(http.client()), sync_layout_seam).unwrap();
     assert_eq!(out.len(), 1);
     assert!(
-        out[0].starts_with("plain omp\nlayout: "),
-        "expected layout warning after text, got: {:?}",
+        out[0].ends_with(
+            "\nlayout: layouts/main.json has no \"work\" column: Herdr's main layout changed"
+        ),
+        "got: {:?}",
         out[0]
     );
 }

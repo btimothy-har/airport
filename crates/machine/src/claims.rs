@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// How long an unrecorded-controller claim counts as in-flight before it may be freed as stale.
-pub const CLAIM_IN_FLIGHT_MS: i64 = 30_000;
+const CLAIM_IN_FLIGHT_MS: i64 = 30_000;
 
 /// Lexically resolves `.` and `..` components without touching the filesystem.
 pub fn lexical_abs(path: &Path) -> PathBuf {
@@ -43,14 +43,14 @@ pub fn server_place_key(tower: &Tower) -> String {
 }
 
 /// Refusal text when a folder's tower claim is held by another workspace.
-pub fn folder_held_message(workspace_id: &str, place_key: &str) -> String {
+fn folder_held_message(workspace_id: &str, place_key: &str) -> String {
     format!(
         "this folder's tower is already open in workspace {workspace_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
     )
 }
 
 /// Refusal text when a folder's tower claim is held by a tower without a known workspace id.
-pub fn folder_held_by_tower_message(tower_id: &str, place_key: &str) -> String {
+fn folder_held_by_tower_message(tower_id: &str, place_key: &str) -> String {
     format!(
         "this folder's tower is already held by tower {tower_id} (if its session ended, close its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
     )
@@ -217,15 +217,17 @@ mod tests {
         ));
         assert!(is_claim_stale(&c, Some(&reattach), &[], |_| false, at_30s));
 
-        // Detached workspace with an older claim than last launch is stale immediately.
-        let stale_detached = tower_with("tw_0000000000000001", None, "t1", 20_000);
-        assert!(is_claim_stale(
-            &c,
-            Some(&stale_detached),
-            &[],
-            |_| false,
-            at_30s - 1
-        ));
+        // Detached workspace with a claim at or before last launch is stale immediately.
+        for launched in [10_000, 20_000] {
+            let stale_detached = tower_with("tw_0000000000000001", None, "t1", launched);
+            assert!(is_claim_stale(
+                &c,
+                Some(&stale_detached),
+                &[],
+                |_| false,
+                at_30s - 1
+            ));
+        }
     }
 
     #[test]

@@ -504,7 +504,7 @@ export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => (
 	...overrides,
 });
 
-/** Controller launch argv matching `cli/src/tower/controller_command.rs`, used by live omp tests. */
+/** Controller launch argv matching `crates/machine/src/controller.rs`, used by live omp tests. */
 export function controllerArgv(install: string, home: string, space: string, atHome: boolean): string[] {
 	const dir = path.join(home, "spaces", space);
 	return [

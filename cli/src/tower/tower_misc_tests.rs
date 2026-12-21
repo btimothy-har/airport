@@ -222,7 +222,7 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
         raw(200, r#"{"flights":[]}"#),
         raw(200, r#"{"flights":[]}"#),
     ]);
-    let listed = sessions_on_old_files(&install, &home, &runner, &http.store(&home)).unwrap();
+    let listed = sessions_on_old_files(&install, &home, &runner, &http.store()).unwrap();
     assert_eq!(listed.len(), 3);
     for (label, id_part, term) in [
         ("alpha", "controller", "t-c1"),

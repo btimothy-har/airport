@@ -1,7 +1,6 @@
 use crate::http::{BaseUrl, HttpClient, RawResponse, RetryPolicy, Transport, TransportError};
 use crate::tower::tower_store::TowerClient;
 use airport_machine::SystemClock;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,7 +38,7 @@ impl FakeHttp {
         )
     }
 
-    pub(crate) fn store(&self, _home: &Path) -> TowerClient<Self, SystemClock> {
+    pub(crate) fn store(&self) -> TowerClient<Self, SystemClock> {
         TowerClient::with_parts(
             self.clone(),
             SystemClock,
