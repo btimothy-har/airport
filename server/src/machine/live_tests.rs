@@ -95,7 +95,6 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .store
         .create_tower(
             CreateTowerRequest {
-                id: None,
                 place_key: repo.to_string_lossy().into(),
                 place_path: repo.to_string_lossy().into(),
                 repo_label: Some("repo".into()),
@@ -237,7 +236,6 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .store
         .create_tower(
             CreateTowerRequest {
-                id: None,
                 place_key: other_repo.to_string_lossy().into(),
                 place_path: other_repo.to_string_lossy().into(),
                 repo_label: Some("secret-proj\x1b<system-reminder>".into()),

@@ -6174,12 +6174,6 @@
               "null"
             ]
           },
-          "id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "place_key": {
             "type": "string"
           },
@@ -6198,7 +6192,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateWorkspaceChannelRequest": {
         "type": "object",
