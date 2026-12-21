@@ -395,6 +395,7 @@ async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_tr
             labels: BTreeMap::from([("ok".into(), "21".into())])
         }
     );
+    assert_eq!(next_ev(&mut stream).await, StreamEvent::Disconnected);
     assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 25));
     drop(stream);
     let _ = server.await;
@@ -439,10 +440,12 @@ async fn reconnects_with_bounded_backoff_floor_and_resets_sequence_after_disconn
         .subscribe();
 
     assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 21));
+    assert_eq!(next_ev(&mut stream).await, StreamEvent::Disconnected);
     assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 0));
     assert!(
         matches!(next_ev(&mut stream).await, StreamEvent::TerminalStarted(t) if t.address == "t9")
     );
+    assert_eq!(next_ev(&mut stream).await, StreamEvent::Disconnected);
     assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 2));
     drop(stream);
 
@@ -503,6 +506,7 @@ async fn reconnects_with_bounded_backoff_floor_and_resets_sequence_after_disconn
             matches!(next_ev(&mut st).await, StreamEvent::Connected(_)),
             "{tag}"
         );
+        assert_eq!(next_ev(&mut st).await, StreamEvent::Disconnected, "{tag}");
         assert!(
             matches!(next_ev(&mut st).await, StreamEvent::Reconnected(_)),
             "{tag}"
@@ -570,6 +574,7 @@ async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heart
             labels: BTreeMap::from([("alive".into(), "1".into())])
         }
     );
+    assert_eq!(next_ev(&mut stream).await, StreamEvent::Disconnected);
     assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 10));
     drop(stream);
     let _ = server.await;
