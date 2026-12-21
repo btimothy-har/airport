@@ -22,6 +22,8 @@ mod open_tests;
 #[cfg(test)]
 mod tower_misc_tests;
 #[cfg(test)]
+mod tower_reattach_tests;
+#[cfg(test)]
 mod tower_tab_rollback_tests;
 #[cfg(test)]
 mod tower_tab_safety_tests;
