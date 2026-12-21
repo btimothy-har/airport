@@ -330,7 +330,7 @@ pub struct TowerStatusResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::UpdateTowerRequest;
+    use super::{UpdateTowerRequest, WorkingCopyKind, WorkingCopyRecord};
 
     #[test]
     fn update_tower_workspace_id_omitted_vs_null_round_trips() {
@@ -359,5 +359,22 @@ mod tests {
         );
         let back: UpdateTowerRequest = serde_json::from_value(cleared_val).unwrap();
         assert_eq!(back.workspace_id, Some(None));
+    }
+
+    #[test]
+    fn working_copy_record_ignores_unknown_fields_and_omits_them() {
+        for raw in [
+            r#"{"kind":"full","path":"/w","branch":"wt/1","base":"main","custom":null}"#,
+            r#"{"path":"/w","branch":"wt/1","base":"main","custom":"cmd","extra":123}"#,
+        ] {
+            let rec: WorkingCopyRecord = serde_json::from_str(raw).unwrap();
+            assert_eq!(rec.kind, WorkingCopyKind::Full);
+            assert_eq!(rec.path, "/w");
+            assert_eq!(rec.branch, "wt/1");
+            assert_eq!(rec.base, "main");
+            let out = serde_json::to_value(&rec).unwrap();
+            assert!(out.get("custom").is_none(), "{out}");
+            assert!(out.get("extra").is_none(), "{out}");
+        }
     }
 }
