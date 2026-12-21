@@ -23,6 +23,7 @@ pub const AGENT_DIR_ENV: &str = "AIRPORT_SERVER_AGENT_DIR";
 pub const AGENT_LAUNCHCTL_ENV: &str = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
 pub const SERVER_MANAGED_ENV: &str = "AIRPORT_SERVER_MANAGED";
 pub const SERVER_RESTART_INTERVAL_ENV: &str = "AIRPORT_RESTART_INTERVAL_SECS";
+pub const SERVER_HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";
 
 const BOOTOUT_WAIT_ATTEMPTS: usize = 20;
 const BOOTOUT_WAIT_MS: u64 = 100;
@@ -356,21 +357,9 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
             if let Some(secs) = interval {
                 plist_env.insert(SERVER_RESTART_INTERVAL_ENV.into(), secs);
             }
-            let herdr_endpoint = airport_machine::HerdrEndpoint::resolve_from_vars(
-                trimmed(ctx.env, "AIRPORT_HERDR_SOCKET")
-                    .or_else(|| trimmed(ctx.env, "HC_SOCKET"))
-                    .as_deref(),
-                trimmed(ctx.env, "HC_SESSION").as_deref(),
-                trimmed(ctx.env, "XDG_RUNTIME_DIR").as_deref(),
-                trimmed(ctx.env, "XDG_STATE_HOME").as_deref(),
-                trimmed(ctx.env, "HOME")
-                    .as_deref()
-                    .or_else(|| ctx.user_home.to_str()),
-            )
-            .map_err(|e| fail(format!("cannot resolve Herdr socket path: {e}")))?;
-            let herdr_socket = resolve_path(ctx.cwd, herdr_endpoint.socket_path());
+            let herdr_socket = resolve_herdr_socket(ctx.env, ctx.user_home, ctx.cwd)?;
             plist_env.insert(
-                "AIRPORT_HERDR_SOCKET".into(),
+                SERVER_HERDR_SOCKET_ENV.into(),
                 herdr_socket.to_string_lossy().into_owned(),
             );
             let plist = render_agent_plist(&cfg.label, &bin, &srv_home, &plist_env);

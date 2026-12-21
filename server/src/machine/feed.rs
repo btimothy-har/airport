@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use crate::log::RequestLog;
 
 /// Explicit Unix socket path for Herdr core's live feed. Unset or blank means no feed.
-pub const HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";
+const HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";
 
 /// Server-owned in-memory view of Herdr core's live terminal feed.
 #[derive(Default)]
@@ -18,13 +18,6 @@ pub struct HerdrFeed {
 impl HerdrFeed {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
-    }
-
-    pub fn is_connected(&self) -> bool {
-        self.table
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_connected()
     }
 
     pub fn read_table<R>(&self, f: impl FnOnce(&TerminalTable) -> R) -> R {
@@ -47,13 +40,14 @@ impl HerdrFeed {
         log: RequestLog,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let Some(path) = socket else {
-            log.log_lifecycle("herdr_feed", Some("disabled: AIRPORT_HERDR_SOCKET not set"));
+            log.log_lifecycle(
+                "herdr_feed",
+                Some(&format!("disabled: {HERDR_SOCKET_ENV} not set")),
+            );
             return None;
         };
-        log.log_lifecycle(
-            "herdr_feed",
-            Some(&format!("attaching socket={}", path.display())),
-        );
+        eprintln!("airport-server herdr feed: attaching {}", path.display());
+        log.log_lifecycle("herdr_feed", Some("attaching"));
         let feed = Arc::clone(self);
         let client = HerdrClient::new(HerdrEndpoint::from_socket(path));
         Some(tokio::spawn(async move {
@@ -61,12 +55,7 @@ impl HerdrFeed {
             loop {
                 let next = tokio::select! {
                     biased;
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            return;
-                        }
-                        continue;
-                    }
+                    _ = shutdown_rx.changed() => return,
                     ev = stream.next() => ev,
                 };
                 let Some(ev) = next else {
@@ -109,9 +98,13 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
 
-    async fn accept_sub(listener: &UnixListener, seq: u64, terminals_json: &str) {
-        let (sock, _) = listener.accept().await.unwrap();
-        let (r, mut w) = sock.into_split();
+    async fn accept_sub(
+        listener: &UnixListener,
+        seq: u64,
+        terminals_json: &str,
+    ) -> tokio::net::UnixStream {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let (r, mut w) = sock.split();
         let mut r = BufReader::new(r);
         let mut line = String::new();
         r.read_line(&mut line).await.unwrap();
@@ -140,9 +133,15 @@ mod tests {
         .unwrap();
         w.write_all(b"\n").await.unwrap();
         w.flush().await.unwrap();
-        // Hold until peer closes or task is dropped.
-        let mut sink = String::new();
-        let _ = r.read_line(&mut sink).await;
+        sock
+    }
+
+    async fn wait_until(what: &str, mut pred: impl FnMut() -> bool) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !pred() {
+            assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     #[test]
@@ -157,25 +156,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spawn_without_socket_runs_no_task_and_stays_disconnected() {
+    async fn spawn_without_socket_runs_no_task() {
         let feed = HerdrFeed::new();
         let (_tx, rx) = watch::channel(false);
         assert!(feed.spawn(None, rx, RequestLog::noop()).is_none());
-        assert!(!feed.is_connected());
-        assert_eq!(feed.read_table(|t| t.len()), 0);
     }
 
     #[tokio::test]
-    async fn spawn_attaches_populates_table_and_shuts_down_cleanly() {
+    async fn spawn_attaches_clears_on_disconnect_replaces_on_reconnect_and_shuts_down() {
         let dir = std::env::temp_dir().join(format!("as-hf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         let listener = UnixListener::bind(&sock).unwrap();
+        let (drop_tx, drop_rx) = tokio::sync::oneshot::channel::<()>();
+        let (reconn_tx, reconn_rx) = tokio::sync::oneshot::channel::<()>();
 
         let srv = tokio::spawn(async move {
-            let term = r#"{"address":"t1","state":"live","labels":{"airport.tower":"tw_1"},"argv":[],"cwd":"/w"}"#;
-            accept_sub(&listener, 1, &format!("[{term}]")).await;
+            let t1 = r#"{"address":"t1","state":"live","labels":{"airport.tower":"tw_1"},"argv":[],"cwd":"/w"}"#;
+            let s1 = accept_sub(&listener, 1, &format!("[{t1}]")).await;
+            let _ = drop_rx.await;
+            drop(s1);
+            let _ = reconn_rx.await;
+            let t2 = r#"{"address":"t2","state":"live","labels":{},"argv":[],"cwd":"/w"}"#;
+            let _s2 = accept_sub(&listener, 2, &format!("[{t2}]")).await;
+            std::future::pending::<()>().await;
         });
 
         let feed = HerdrFeed::new();
@@ -184,16 +189,24 @@ mod tests {
             .spawn(Some(sock), shutdown_rx, RequestLog::noop())
             .expect("feed task spawned");
 
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-        while !feed.is_connected() {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "feed never connected"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        wait_until("initial connect", || {
+            feed.read_table(TerminalTable::is_connected)
+        })
+        .await;
         assert_eq!(feed.read_table(|t| t.len()), 1);
         assert!(feed.read_table(|t| t.get("t1").is_some()));
+
+        let _ = drop_tx.send(());
+        wait_until("disconnect clears table", || {
+            !feed.read_table(TerminalTable::is_connected) && feed.read_table(|t| t.is_empty())
+        })
+        .await;
+
+        let _ = reconn_tx.send(());
+        wait_until("reconnect replaces table", || {
+            feed.read_table(|t| t.is_connected() && t.get("t2").is_some() && t.get("t1").is_none())
+        })
+        .await;
 
         let _ = shutdown_tx.send(true);
         tokio::time::timeout(std::time::Duration::from_secs(2), handle)

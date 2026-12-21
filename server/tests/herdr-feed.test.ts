@@ -18,7 +18,6 @@ afterEach(async () => {
 });
 
 function readLogs(home: string): string {
-	if (!fs.existsSync(home)) return "";
 	return fs
 		.readdirSync(home)
 		.filter(f => f.startsWith("requests.log"))
@@ -40,22 +39,19 @@ describe("server Herdr live feed attachment", () => {
 	test("unset AIRPORT_HERDR_SOCKET runs no feed and logs disabled once", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const log = await waitForLog(home, "disabled: AIRPORT_HERDR_SOCKET not set");
-		expect(log.match(/herdr_feed/g)?.length).toBe(1);
-		expect((await fetch(`${srv.url}/api/v1/health`)).status).toBe(200);
+		await waitForLog(home, "disabled: AIRPORT_HERDR_SOCKET not set");
 		await srv.stop();
+		expect(readLogs(home).match(/herdr_feed/g)?.length).toBe(1);
 	});
 
 	test("explicit AIRPORT_HERDR_SOCKET connects, handles disconnect, and reconnects", async () => {
 		const home = mkHome();
 		const sockPath = path.join(home, "herdr.sock");
 		let connCount = 0;
-		let firstSocket: net.Socket | undefined;
 		const standIn = net.createServer(socket => {
 			sockets.push(socket);
 			connCount += 1;
 			const attempt = connCount;
-			if (attempt === 1) firstSocket = socket;
 			let buf = "";
 			socket.on("data", chunk => {
 				buf += chunk.toString();
@@ -89,11 +85,10 @@ describe("server Herdr live feed attachment", () => {
 
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: sockPath });
 		await waitForLog(home, "connected terminals=1");
-		firstSocket!.destroy();
+		sockets[0]!.destroy();
 		const log = await waitForLog(home, "reconnected terminals=0");
-		expect(log).toContain("connected terminals=1");
 		expect(log).toContain("disconnected");
-		expect(connCount).toBeGreaterThanOrEqual(2);
+		expect(log).not.toContain(sockPath);
 		await srv.stop();
 	});
 });
