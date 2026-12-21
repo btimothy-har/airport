@@ -6,6 +6,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+const MIN_RECONNECT_DELAY: Duration = Duration::from_millis(10);
+const MIN_TIMEOUT: Duration = Duration::from_millis(10);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HerdrEndpoint {
     socket_path: PathBuf,
@@ -22,22 +25,25 @@ impl HerdrEndpoint {
     /// `HC_SOCKET` if non-empty, else `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, or `HOME`
     /// with `HC_SESSION` (defaulting to `"default"`).
     pub fn from_env() -> Result<Self, HerdrError> {
-        if let Ok(sock) = std::env::var("HC_SOCKET")
-            && !sock.is_empty()
-        {
-            return Ok(Self::from_socket(sock));
-        }
         let var = |k| std::env::var(k).ok();
-        let (s, rt, st, h) = (
+        let (sock, s, rt, st, h) = (
+            var("HC_SOCKET"),
             var("HC_SESSION"),
             var("XDG_RUNTIME_DIR"),
             var("XDG_STATE_HOME"),
             var("HOME"),
         );
-        Self::resolve_from_vars(s.as_deref(), rt.as_deref(), st.as_deref(), h.as_deref())
+        Self::resolve_from_vars(
+            sock.as_deref(),
+            s.as_deref(),
+            rt.as_deref(),
+            st.as_deref(),
+            h.as_deref(),
+        )
     }
 
     pub fn resolve_from_vars(
+        socket: Option<&str>,
         session: Option<&str>,
         xdg_runtime_dir: Option<&str>,
         xdg_state_home: Option<&str>,
@@ -45,6 +51,9 @@ impl HerdrEndpoint {
     ) -> Result<Self, HerdrError> {
         fn non_empty(v: Option<&str>) -> Option<&str> {
             v.filter(|s| !s.is_empty())
+        }
+        if let Some(sock) = non_empty(socket) {
+            return Ok(Self::from_socket(sock));
         }
         let session = non_empty(session).unwrap_or("default");
         let sock = format!("{session}.sock");
@@ -77,7 +86,8 @@ impl HerdrEndpoint {
 /// Bounded exponential backoff policy for [`HerdrClient::subscribe`].
 ///
 /// The first connect attempt runs immediately. `initial_delay` is clamped to `max_delay`,
-/// `multiplier` 0 is treated as 1, and backoff resets only after a snapshot arrives.
+/// delays are floored at 10 ms so a zero policy cannot spin, `multiplier` 0 is treated as 1,
+/// and backoff resets only after a snapshot arrives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconnectPolicy {
     pub initial_delay: Duration,
@@ -97,17 +107,20 @@ impl Default for ReconnectPolicy {
 
 impl ReconnectPolicy {
     pub(crate) fn initial(&self) -> Duration {
-        self.initial_delay.min(self.max_delay)
+        self.initial_delay
+            .min(self.max_delay)
+            .max(MIN_RECONNECT_DELAY)
     }
 
     pub(crate) fn next(&self, current: Duration) -> Duration {
         current
             .saturating_mul(self.multiplier.max(1))
             .min(self.max_delay)
+            .max(MIN_RECONNECT_DELAY)
     }
 }
 
-/// Time limits for Herdr core RPC calls and event-feed silence.
+/// Time limits for Herdr core RPC calls and event-feed silence (floored at 10 ms).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
     /// Bound on connect + `hello` + request (both label calls and `events.subscribe`).
@@ -123,6 +136,16 @@ impl Default for Timeouts {
             request: Duration::from_secs(5),
             feed_idle: Duration::from_secs(45),
         }
+    }
+}
+
+impl Timeouts {
+    pub(crate) fn effective_request(&self) -> Duration {
+        self.request.max(MIN_TIMEOUT)
+    }
+
+    pub(crate) fn effective_feed_idle(&self) -> Duration {
+        self.feed_idle.max(MIN_TIMEOUT)
     }
 }
 
@@ -178,9 +201,9 @@ pub struct TerminalStatus {
     pub state: StatusState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Foreground {
-    pub pid: i32,
+    pub pid: Option<i32>,
     pub name: String,
     pub argv: Vec<String>,
     pub cwd: String,

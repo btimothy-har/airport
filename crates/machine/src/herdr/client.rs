@@ -99,7 +99,7 @@ impl HerdrClient {
         method: &str,
         params: Value,
     ) -> Result<T, HerdrError> {
-        tokio::time::timeout(self.timeouts.request, async {
+        tokio::time::timeout(self.timeouts.effective_request(), async {
             let (mut r, mut w, _) = connect_and_hello(&self.endpoint).await?;
             rpc_call(&mut r, &mut w, 2, method, params).await
         })
@@ -214,7 +214,9 @@ async fn run_stream_loop(
             }
             ever_connected = true;
             delay = policy.initial();
-            if !stream_notifications(&mut reader, &core, seq, timeouts.feed_idle, &tx).await {
+            if !stream_notifications(&mut reader, &core, seq, timeouts.effective_feed_idle(), &tx)
+                .await
+            {
                 return;
             }
         }
@@ -232,7 +234,7 @@ async fn connect_and_subscribe(
     endpoint: &HerdrEndpoint,
     timeouts: Timeouts,
 ) -> Result<(BufReader<OwnedReadHalf>, OwnedWriteHalf, Snapshot), HerdrError> {
-    tokio::time::timeout(timeouts.request, async {
+    tokio::time::timeout(timeouts.effective_request(), async {
         let (mut r, mut w, core) = connect_and_hello(endpoint).await?;
         let sub: WireSubscribeResult =
             rpc_call(&mut r, &mut w, 2, "events.subscribe", json!({})).await?;

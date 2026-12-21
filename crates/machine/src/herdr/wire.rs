@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use super::types::{
@@ -10,6 +10,14 @@ use super::types::{
 };
 
 pub(crate) const PROTOCOL_GENERATION: u32 = 1;
+
+fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Option::unwrap_or_default)
+}
 
 #[derive(Deserialize)]
 struct RpcResponse {
@@ -33,13 +41,27 @@ pub(crate) struct WireHelloResult {
 #[derive(Deserialize)]
 pub(crate) struct WireSubscribeResult {
     pub seq: u64,
-    pub terminals: Vec<WireTerminal>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub terminals: Vec<Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct WireForeground {
+    pub pid: Option<i32>,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub argv: Vec<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub cwd: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
 pub(crate) struct WireStatus {
-    #[serde(default)]
     app: Option<String>,
+    #[serde(deserialize_with = "null_default")]
     state: String,
 }
 
@@ -53,17 +75,23 @@ struct WireStatusEventData {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct WireTerminal {
+    #[serde(deserialize_with = "null_default")]
     pub address: String,
     pub name: Option<String>,
+    #[serde(deserialize_with = "null_default")]
     pub state: String,
+    #[serde(deserialize_with = "null_default")]
     pub labels: BTreeMap<String, String>,
     pub parent: Option<String>,
-    pub foreground: Option<Foreground>,
+    pub foreground: Option<WireForeground>,
     pub status: Option<WireStatus>,
     pub status_ms: Option<u64>,
     pub pid: Option<u32>,
+    #[serde(deserialize_with = "null_default")]
     pub argv: Vec<String>,
+    #[serde(deserialize_with = "null_default")]
     pub cwd: String,
+    #[serde(deserialize_with = "null_default")]
     pub keep: bool,
     #[serde(flatten)]
     pub end: WireEndData,
@@ -102,9 +130,10 @@ struct WireNotification {
 #[derive(Deserialize)]
 struct WireEventParams {
     seq: u64,
-    terminal: String,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    terminal: Option<String>,
     #[serde(default)]
     data: Value,
 }
@@ -171,37 +200,49 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
         )?)),
         "event" => {
             let p: WireEventParams = parse_data("event", note.params)?;
+            let req_term = |kind: &str| {
+                p.terminal
+                    .ok_or_else(|| HerdrError::Protocol(format!("{kind} event missing terminal")))
+            };
             let event = match p.kind.as_str() {
                 "created" => StreamEvent::TerminalStarted(
                     parse_data::<WireTerminal>("created", p.data)?.into(),
                 ),
                 "finished" => StreamEvent::TerminalEnded {
-                    terminal: p.terminal,
+                    terminal: req_term("finished")?,
                     end: parse_data::<WireEndData>("finished", p.data)?.into(),
                 },
                 "lost" => StreamEvent::TerminalLost {
-                    terminal: p.terminal,
+                    terminal: req_term("lost")?,
                     end: parse_data::<WireEndData>("lost", p.data)?.into(),
                 },
                 "restarted" => StreamEvent::TerminalRestarted(
                     parse_data::<WireTerminal>("restarted", p.data)?.into(),
                 ),
-                "foreground" => StreamEvent::ForegroundChanged {
-                    terminal: p.terminal,
-                    foreground: parse_data("foreground", p.data)?,
-                },
+                "foreground" => {
+                    let Ok(fg) = serde_json::from_value::<WireForeground>(p.data) else {
+                        return Ok(ParsedNotification::Ignored);
+                    };
+                    StreamEvent::ForegroundChanged {
+                        terminal: req_term("foreground")?,
+                        foreground: fg.into(),
+                    }
+                }
                 "status" => {
-                    let d: WireStatusEventData = parse_data("status", p.data)?;
+                    let Ok(d) = serde_json::from_value::<WireStatusEventData>(p.data) else {
+                        return Ok(ParsedNotification::Ignored);
+                    };
                     StreamEvent::StatusChanged {
-                        terminal: p.terminal,
+                        terminal: req_term("status")?,
                         status: d.status.map(Into::into),
                         status_ms: d.status_ms,
                     }
                 }
                 "labels" => StreamEvent::LabelsChanged {
-                    terminal: p.terminal,
+                    terminal: req_term("labels")?,
                     labels: parse_data::<WireLabelsData>("labels", p.data)?.labels,
                 },
+                // Unknown event types (such as `doc`) may carry no `terminal` field; skip them cleanly.
                 _ => return Ok(ParsedNotification::Ignored),
             };
             Ok(ParsedNotification::Event {
@@ -210,6 +251,17 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
             })
         }
         _ => Ok(ParsedNotification::Ignored),
+    }
+}
+
+impl From<WireForeground> for Foreground {
+    fn from(w: WireForeground) -> Self {
+        Self {
+            pid: w.pid,
+            name: w.name,
+            argv: w.argv,
+            cwd: w.cwd,
+        }
     }
 }
 
@@ -243,7 +295,7 @@ impl From<WireTerminal> for Terminal {
             state,
             labels: w.labels,
             parent: w.parent,
-            foreground: w.foreground,
+            foreground: w.foreground.map(Into::into),
             status: w.status.map(Into::into),
             status_ms: w.status_ms,
             pid: w.pid,
@@ -256,9 +308,19 @@ impl From<WireTerminal> for Terminal {
 }
 
 pub(crate) fn into_snapshot(core: CoreInfo, sub: WireSubscribeResult) -> Snapshot {
+    // Decode each terminal independently so one odd entry never blinds the whole picture.
+    let terminals = sub
+        .terminals
+        .into_iter()
+        .filter_map(|v| {
+            serde_json::from_value::<WireTerminal>(v)
+                .ok()
+                .map(Into::into)
+        })
+        .collect();
     Snapshot {
         core,
         seq: sub.seq,
-        terminals: sub.terminals.into_iter().map(Into::into).collect(),
+        terminals,
     }
 }

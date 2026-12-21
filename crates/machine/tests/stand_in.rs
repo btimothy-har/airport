@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use airport_machine::{
     CoreInfo, EventStream, FinishReason, Foreground, HerdrClient, HerdrEndpoint, HerdrError,
@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -101,9 +103,28 @@ async fn next_ev(stream: &mut EventStream) -> StreamEvent {
 
 #[test]
 fn resolves_herdr_socket_path_from_environment_variables() {
-    for (label, s, rt, st, home, exp) in [
+    for (label, sock, s, rt, st, home, exp) in [
+        (
+            "HC_SOCKET set wins",
+            Some("/custom/core.sock"),
+            Some("dev"),
+            Some("/run/u"),
+            Some("/st"),
+            Some("/h"),
+            Some(Path::new("/custom/core.sock")),
+        ),
+        (
+            "empty HC_SOCKET falls back to runtime dir",
+            Some(""),
+            Some("dev"),
+            Some("/run/u"),
+            Some("/st"),
+            Some("/h"),
+            Some(Path::new("/run/u/herdr-core/dev.sock")),
+        ),
         (
             "runtime dir wins",
+            None,
             Some("dev"),
             Some("/run/u"),
             Some("/st"),
@@ -114,12 +135,14 @@ fn resolves_herdr_socket_path_from_environment_variables() {
             "state home default session",
             None,
             None,
+            None,
             Some("/st"),
             Some("/h"),
             Some(Path::new("/st/herdr-core/default/default.sock")),
         ),
         (
             "state home named session",
+            None,
             Some("dev"),
             None,
             Some("/st"),
@@ -128,15 +151,16 @@ fn resolves_herdr_socket_path_from_environment_variables() {
         ),
         (
             "home fallback ignores empties",
+            None,
             Some(""),
             Some(""),
             Some(""),
             Some("/h"),
             Some(Path::new("/h/.local/state/herdr-core/default/default.sock")),
         ),
-        ("all missing", None, None, None, None, None),
+        ("all missing", None, None, None, None, None, None),
     ] {
-        let got = HerdrEndpoint::resolve_from_vars(s, rt, st, home);
+        let got = HerdrEndpoint::resolve_from_vars(sock, s, rt, st, home);
         match exp {
             Some(p) => assert_eq!(got.expect(label).socket_path(), p, "{label}"),
             None => assert!(matches!(got, Err(HerdrError::MissingSocketPath)), "{label}"),
@@ -145,14 +169,14 @@ fn resolves_herdr_socket_path_from_environment_variables() {
 }
 
 #[tokio::test]
-async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
+async fn delivers_picture_odd_terminals_status_and_typed_events_in_order() {
     let tmp = TempDir::new("events");
     let sock = tmp.path("h.sock");
     let listener = UnixListener::bind(&sock).unwrap();
 
     let status_rows = [
         (
-            11,
+            12,
             r#"{"status":{"app":"omp","state":"working"},"status_ms":201}"#,
             Some(TerminalStatus {
                 app: Some("omp".into()),
@@ -161,7 +185,7 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
             Some(201),
         ),
         (
-            12,
+            13,
             r#"{"status":{"app":"omp","state":"done"},"status_ms":202}"#,
             Some(TerminalStatus {
                 app: Some("omp".into()),
@@ -170,7 +194,7 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
             Some(202),
         ),
         (
-            13,
+            14,
             r#"{"status":{"app":"omp","state":"blocked"},"status_ms":203}"#,
             Some(TerminalStatus {
                 app: Some("omp".into()),
@@ -179,7 +203,7 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
             Some(203),
         ),
         (
-            14,
+            15,
             r#"{"status":{"app":"omp","state":"error"},"status_ms":204}"#,
             Some(TerminalStatus {
                 app: Some("omp".into()),
@@ -188,7 +212,7 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
             Some(204),
         ),
         (
-            15,
+            16,
             r#"{"status":{"state":"paused"},"status_ms":205}"#,
             Some(TerminalStatus {
                 app: None,
@@ -196,7 +220,16 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
             }),
             Some(205),
         ),
-        (16, r#"{"status":null,"status_ms":206}"#, None, Some(206)),
+        (
+            17,
+            r#"{"status":{},"status_ms":206}"#,
+            Some(TerminalStatus {
+                app: None,
+                state: StatusState::Other(String::new()),
+            }),
+            Some(206),
+        ),
+        (18, r#"{"status":null,"status_ms":207}"#, None, Some(207)),
     ];
     let status_wire: Vec<(u64, String)> = status_rows
         .iter()
@@ -204,41 +237,21 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
         .collect();
 
     let server = tokio::spawn(async move {
-        // Snapshot includes both a normal live terminal (with status) and an unknown-state terminal.
-        let init = format!(
-            "[{},{}]",
-            term_raw("t1", "live", r#"{"a":"1"}"#),
-            term_raw("t5", "starting", "{}")
-        );
+        // Picture holds: normal terminal, unknown-state terminal with missing foreground.pid,
+        // terminal with null fields and stateless status, and one non-object entry that must be skipped.
+        let odd_fg = r#"{"address":"t5","state":"starting","labels":null,"argv":null,"cwd":null,"foreground":{"name":"sh","argv":["sh"],"cwd":"/w"},"status":{}}"#;
+        let init = format!("[{},{odd_fg},42]", term_raw("t1", "live", r#"{"a":"1"}"#));
         let (mut r, mut w) = accept_sub(&listener, 4, &init).await;
         for note in [
             ev_raw(5, "t2", "created", &term_raw("t2", "live", "{}")),
-            ev_raw(
-                6,
-                "t2",
-                "finished",
-                r#"{"reason":"exited","exit_code":42,"signal":null,"finished_ms":1000}"#,
-            ),
-            ev_raw(
-                7,
-                "t3",
-                "lost",
-                r#"{"reason":"signaled","exit_code":null,"signal":9,"finished_ms":null}"#,
-            ),
-            ev_raw(
-                8,
-                "t3",
-                "restarted",
-                &term_raw("t3", "live", r#"{"kept":"1"}"#),
-            ),
-            ev_raw(
-                9,
-                "t1",
-                "foreground",
-                r#"{"pid":55,"name":"vim","argv":["vim","a.rs"],"cwd":"/w"}"#,
-            ),
+            ev_raw(6, "t2", "finished", r#"{"reason":"exited","exit_code":42,"signal":null,"finished_ms":1000}"#),
+            ev_raw(7, "t3", "lost", r#"{"reason":"signaled","exit_code":null,"signal":9,"finished_ms":null}"#),
+            ev_raw(8, "t3", "restarted", &term_raw("t3", "live", r#"{"kept":"1"}"#)),
+            ev_raw(9, "t1", "foreground", r#"{"pid":null,"name":"vim","argv":["vim","a.rs"],"cwd":"/w"}"#),
             r#"{"jsonrpc":"2.0","method":"heartbeat","params":{}}"#.to_string(),
-            ev_raw(10, "t1", "title", r#"{"title":"ignored"}"#),
+            // Unknown event type with NO `terminal` field (like `doc`) must be ignored without reconnecting.
+            r#"{"jsonrpc":"2.0","method":"event","params":{"seq":10,"type":"doc","data":{"name":"herdr-app"}}}"#.to_string(),
+            ev_raw(11, "t1", "foreground", "null"),
         ] {
             send_line(&mut w, &note).await;
         }
@@ -247,13 +260,13 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
         }
         send_line(
             &mut w,
-            &ev_raw(17, "t1", "labels", r#"{"labels":{"k":"v"}}"#),
+            &ev_raw(19, "t1", "labels", r#"{"labels":{"k":"v"}}"#),
         )
         .await;
         send_line(
             &mut w,
             &ev_raw(
-                18,
+                20,
                 "t4",
                 "finished",
                 r#"{"reason":"future_reason","exit_code":null,"signal":null,"finished_ms":2000}"#,
@@ -271,7 +284,7 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
         labels: BTreeMap::from([("a".into(), "1".into())]),
         parent: Some("t0".into()),
         foreground: Some(Foreground {
-            pid: 12,
+            pid: Some(12),
             name: "sh".into(),
             argv: vec!["sh".into()],
             cwd: "/w".into(),
@@ -302,6 +315,14 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
             assert_eq!(
                 snap.terminals[1].state,
                 TerminalState::Other("starting".into())
+            );
+            assert_eq!(snap.terminals[1].foreground.as_ref().unwrap().pid, None);
+            assert_eq!(
+                snap.terminals[1].status,
+                Some(TerminalStatus {
+                    app: None,
+                    state: StatusState::Other(String::new())
+                })
             );
         }
         other => panic!("expected Connected, got {other:?}"),
@@ -341,7 +362,7 @@ async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
         StreamEvent::ForegroundChanged {
             terminal: "t1".into(),
             foreground: Foreground {
-                pid: 55,
+                pid: None,
                 name: "vim".into(),
                 argv: vec!["vim".into(), "a.rs".into()],
                 cwd: "/w".into()
@@ -390,7 +411,7 @@ async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_tr
     let server = tokio::spawn(async move {
         let (mut r, mut w) = accept_sub(&listener, 10, "[]").await;
         let finished_t = r#"{"address":"t1","state":"finished","labels":{"fresh":"1"},"argv":[],"cwd":"/w","reason":"exited","exit_code":7,"finished_ms":999}"#;
-        send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","method":"missed","params":{{"seq":20,"terminals":[{finished_t}]}}}}"#)).await;
+        send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","method":"missed","params":{{"seq":20,"terminals":[{finished_t},"corrupt"]}}}}"#)).await;
         for (seq, k, v) in [(19, "stale", "19"), (20, "stale", "20"), (21, "ok", "21")] {
             send_line(
                 &mut w,
@@ -421,6 +442,7 @@ async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_tr
     match next_ev(&mut stream).await {
         StreamEvent::Missed(s) => {
             assert_eq!(s.seq, 20);
+            assert_eq!(s.terminals.len(), 1);
             assert_eq!(
                 s.terminals[0].end,
                 Some(TerminalEnd {
@@ -445,8 +467,8 @@ async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_tr
     let _ = server.await;
 }
 
-#[tokio::test]
-async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() {
+#[tokio::test(start_paused = true)]
+async fn reconnects_with_bounded_backoff_floor_and_resets_sequence_after_disconnect() {
     let tmp = TempDir::new("reconn");
     let sock = tmp.path("h.sock");
     let listener = UnixListener::bind(&sock).unwrap();
@@ -492,61 +514,70 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
     drop(stream);
 
     let ts = server.await.unwrap();
-    let (d1, d2, d3, d4, d5) = (
-        ts[1] - ts[0],
-        ts[2] - ts[1],
-        ts[3] - ts[2],
-        ts[4] - ts[3],
-        ts[6] - ts[5],
-    );
-    assert!(
-        d1 >= Duration::from_millis(15)
-            && d2 >= Duration::from_millis(30)
-            && d3 >= Duration::from_millis(40)
-            && d3 < Duration::from_millis(100)
-            && d4 >= Duration::from_millis(40)
-            && d4 < Duration::from_millis(120)
-            && d5 < Duration::from_millis(50),
-        "d1={d1:?} d2={d2:?} d3={d3:?} d4={d4:?} d5={d5:?}"
-    );
+    assert_eq!(ts[1] - ts[0], Duration::from_millis(20));
+    assert_eq!(ts[2] - ts[1], Duration::from_millis(40));
+    assert_eq!(ts[3] - ts[2], Duration::from_millis(50));
+    assert_eq!(ts[4] - ts[3], Duration::from_millis(50));
+    assert_eq!(ts[6] - ts[5], Duration::from_millis(20));
 
-    // Clamping: initial_delay > max_delay clamps to 25ms, and multiplier 0 keeps 25ms on a second retry.
-    let clamp_sock = tmp.path("clamp.sock");
-    let clamp_listener = UnixListener::bind(&clamp_sock).unwrap();
-    let clamp_srv = tokio::spawn(async move {
-        drop(accept_sub(&clamp_listener, 0, "[]").await);
-        let t0 = Instant::now();
-        let (s_fail, _) = clamp_listener.accept().await.unwrap();
-        let t1 = Instant::now();
-        drop(s_fail);
-        let (mut r, _w) = accept_sub(&clamp_listener, 0, "[]").await;
-        let t2 = Instant::now();
-        let _ = read_req(&mut r).await;
-        (t1 - t0, t2 - t1)
-    });
-    let mut clamp_stream = HerdrClient::new(HerdrEndpoint::from_socket(&clamp_sock))
-        .with_reconnect_policy(ReconnectPolicy {
-            initial_delay: Duration::from_millis(200),
-            max_delay: Duration::from_millis(25),
-            multiplier: 0,
-        })
-        .subscribe();
-    assert!(matches!(
-        next_ev(&mut clamp_stream).await,
-        StreamEvent::Connected(_)
-    ));
-    assert!(matches!(
-        next_ev(&mut clamp_stream).await,
-        StreamEvent::Reconnected(_)
-    ));
-    drop(clamp_stream);
-    let (w1, w2) = clamp_srv.await.unwrap();
-    assert!(
-        w1 < Duration::from_millis(100)
-            && w2 >= Duration::from_millis(15)
-            && w2 < Duration::from_millis(100),
-        "w1={w1:?} w2={w2:?}"
-    );
+    // Clamping: initial_delay > max_delay clamps to 25ms, multiplier 0 keeps 25ms,
+    // and zero delays/feed_idle are floored at 10ms so the loop never spins.
+    for (tag, policy, timeouts, exp_w1, exp_w2) in [
+        (
+            "clamp",
+            ReconnectPolicy {
+                initial_delay: Duration::from_millis(200),
+                max_delay: Duration::from_millis(25),
+                multiplier: 0,
+            },
+            Timeouts::default(),
+            Duration::from_millis(25),
+            Duration::from_millis(25),
+        ),
+        (
+            "floor",
+            ReconnectPolicy {
+                initial_delay: Duration::ZERO,
+                max_delay: Duration::ZERO,
+                multiplier: 1,
+            },
+            Timeouts {
+                request: Duration::from_secs(1),
+                feed_idle: Duration::ZERO,
+            },
+            Duration::from_millis(10),
+            Duration::from_millis(10),
+        ),
+    ] {
+        let s_path = tmp.path(&format!("{tag}.sock"));
+        let l = UnixListener::bind(&s_path).unwrap();
+        let srv = tokio::spawn(async move {
+            drop(accept_sub(&l, 0, "[]").await);
+            let t0 = Instant::now();
+            let (s_fail, _) = l.accept().await.unwrap();
+            let t1 = Instant::now();
+            drop(s_fail);
+            let (mut r, _w) = accept_sub(&l, 0, "[]").await;
+            let t2 = Instant::now();
+            let _ = read_req(&mut r).await;
+            (t1 - t0, t2 - t1)
+        });
+        let mut st = HerdrClient::new(HerdrEndpoint::from_socket(&s_path))
+            .with_reconnect_policy(policy)
+            .with_timeouts(timeouts)
+            .subscribe();
+        assert!(
+            matches!(next_ev(&mut st).await, StreamEvent::Connected(_)),
+            "{tag}"
+        );
+        assert!(
+            matches!(next_ev(&mut st).await, StreamEvent::Reconnected(_)),
+            "{tag}"
+        );
+        drop(st);
+        let (w1, w2) = srv.await.unwrap();
+        assert_eq!((w1, w2), (exp_w1, exp_w2), "{tag}");
+    }
 }
 
 #[tokio::test]
@@ -556,7 +587,6 @@ async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heart
     let sock = tmp.path("h.sock");
     let listener = UnixListener::bind(&sock).unwrap();
 
-    // 1. Silent label call times out within request timeout.
     let client = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
         .with_reconnect_policy(ReconnectPolicy {
             initial_delay: Duration::from_millis(15),
@@ -565,7 +595,7 @@ async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heart
         })
         .with_timeouts(Timeouts {
             request: Duration::from_millis(50),
-            feed_idle: Duration::from_millis(90),
+            feed_idle: Duration::from_millis(70),
         });
 
     let (res, _) = tokio::join!(client.read_labels("t1"), async {
@@ -574,14 +604,13 @@ async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heart
     });
     assert!(matches!(res, Err(HerdrError::Io(e)) if e.kind() == io::ErrorKind::TimedOut));
 
-    // 2. Silent handshake times out and retries; heartbeats keep feed alive; silence triggers Reconnected.
     let server = tokio::spawn(async move {
-        // Attempt 1: accept and stay silent past request timeout (50ms).
+        // Attempt 1: silent handshake past request timeout (50ms).
         let (_hung, _) = listener.accept().await.unwrap();
-        // Attempt 2: healthy subscribe, send two heartbeats 40ms apart (total 80ms + 40ms > 90ms idle limit
-        // if heartbeats didn't reset the timer), then send a label event, then go silent to trigger idle timeout.
+        // Attempt 2: 3 heartbeats 40ms apart (120ms total > 70ms feed_idle) keep the feed alive
+        // so the label event arrives before any reconnect; then silence triggers Reconnected.
         let (r2, mut w2) = accept_sub(&listener, 1, "[]").await;
-        for _ in 0..2 {
+        for _ in 0..3 {
             tokio::time::sleep(Duration::from_millis(40)).await;
             send_line(
                 &mut w2,
@@ -594,7 +623,6 @@ async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heart
             &ev_raw(2, "t1", "labels", r#"{"labels":{"alive":"1"}}"#),
         )
         .await;
-        // Now stay silent on (r2, w2) until the client times out and reconnects on attempt 3.
         let (mut r3, _w3) = accept_sub(&listener, 10, "[]").await;
         drop((r2, w2));
         let _ = read_req(&mut r3).await;
@@ -615,10 +643,11 @@ async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heart
 }
 
 #[tokio::test]
-async fn waits_until_socket_appears_and_opens_no_connections_after_stream_dropped() {
+async fn waits_until_socket_appears_closes_socket_on_drop_and_opens_no_more() {
     let tmp = TempDir::new("delay");
     let sock = tmp.path("h.sock");
     let accepts = Arc::new(AtomicUsize::new(0));
+    let (eof_tx, eof_rx) = oneshot::channel();
 
     let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
         .with_reconnect_policy(ReconnectPolicy {
@@ -632,7 +661,7 @@ async fn waits_until_socket_appears_and_opens_no_connections_after_stream_droppe
     let listener = UnixListener::bind(&sock).unwrap();
     let accepts_bg = Arc::clone(&accepts);
     let server = tokio::spawn(async move {
-        let mut held = Vec::new();
+        let mut eof_tx = Some(eof_tx);
         while let Ok((s, _)) = listener.accept().await {
             accepts_bg.fetch_add(1, Ordering::SeqCst);
             let (r, mut w) = s.into_split();
@@ -641,7 +670,14 @@ async fn waits_until_socket_appears_and_opens_no_connections_after_stream_droppe
                 send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
                 if let Some(r2) = read_req(&mut r).await {
                     send_line(&mut w, &subscribe_ok(r2["id"].as_u64().unwrap(), 0, "[]")).await;
-                    held.push((r, w));
+                    let tx = eof_tx.take();
+                    tokio::spawn(async move {
+                        let _ = read_req(&mut r).await;
+                        drop(w);
+                        if let Some(tx) = tx {
+                            let _ = tx.send(());
+                        }
+                    });
                 }
             }
         }
@@ -653,7 +689,11 @@ async fn waits_until_socket_appears_and_opens_no_connections_after_stream_droppe
     ));
     let before_drop = accepts.load(Ordering::SeqCst);
     drop(stream);
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    tokio::time::timeout(Duration::from_millis(200), eof_rx)
+        .await
+        .expect("server never observed EOF on held feed socket after drop")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!(accepts.load(Ordering::SeqCst), before_drop);
     server.abort();
 }
