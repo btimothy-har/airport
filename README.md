@@ -4,7 +4,7 @@ The airport is for people who run several coding agents at once and want one of 
 
 - **Controller**: the agent that coordinates a tower. It does not do the work itself.
 - **Flight**: an agent that works one assigned scope in a working copy of its own, on its own branch.
-- **Ticket**: the written record of a piece of work, kept in a file the agents and the airport share.
+- **Ticket**: the written record of a piece of work, stored on `airport-server` and shared by the agents and the airport.
 
 ## What you need
 

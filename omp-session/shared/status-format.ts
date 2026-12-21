@@ -55,9 +55,9 @@ export function formatControllerStatus(
 			},
 			session: sessionState(f),
 			activity: activityText(f),
-			...(f.worktree ? { worktree: scrub(f.worktree) } : {}),
-			...(f.omp_session_id ? { omp: scrub(f.omp_session_id) } : {}),
-			...(f.session_file ? { sessionFile: scrub(f.session_file) } : {}),
+			...(f.worktree ? { worktree: f.worktree } : {}),
+			...(f.omp_session_id ? { omp: f.omp_session_id } : {}),
+			...(f.session_file ? { sessionFile: f.session_file } : {}),
 			...(f.condition ? { condition: f.condition } : {}),
 			...(plan !== undefined ? { plan } : {}),
 			holds: f.holds

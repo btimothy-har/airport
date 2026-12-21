@@ -83,11 +83,6 @@ impl ServerConfig {
         if let Some(tok) = &self.token_file {
             return Ok(Some(self.client(tok.clone())));
         }
-        if is_flight_env(env) {
-            return Err(AirportError::new(format!(
-                "{TOKEN_FILE_ENV} is required for flight commands"
-            )));
-        }
         if is_session_env(env) {
             return Err(AirportError::new(format!(
                 "{TOKEN_FILE_ENV} is required inside an airport session"
@@ -281,7 +276,7 @@ mod tests {
         ] {
             assert_eq!(
                 res.err().unwrap().message,
-                "AIRPORT_TOKEN_FILE is required for flight commands"
+                "AIRPORT_TOKEN_FILE is required inside an airport session"
             );
         }
 
