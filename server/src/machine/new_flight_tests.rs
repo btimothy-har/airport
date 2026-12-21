@@ -172,7 +172,7 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
                 for bird in BIRDS {
                     for n in 10..=99u32 {
                         let name = format!("{bird}-{n}");
-                        if name == "kestrel-11" || name == "kestrel-12" || name == "wren-99" {
+                        if (bird == "kestrel" && n >= 11) || name == "wren-99" {
                             continue;
                         }
                         stmt.execute([&name]).map_err(internal)?;
@@ -184,23 +184,25 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
         })
         .unwrap();
 
-    let resp = handle_new_flight(
-        h.state.clone(),
-        "tw_1".into(),
-        NewFlightRequest {
-            id: None,
-            title: "Auto".into(),
-            charter: "Go".into(),
-            repo: Some(main_s),
-            effort: None,
-        },
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let text = String::from_utf8(body.to_vec()).unwrap();
-    assert!(
-        text.contains("flight wren-99:"),
-        "expected unused bird wren-99 over kestrel-12, got: {text}"
-    );
+    for _ in 0..5 {
+        let resp = handle_new_flight(
+            h.state.clone(),
+            "tw_1".into(),
+            NewFlightRequest {
+                id: None,
+                title: "Auto".into(),
+                charter: "Go".into(),
+                repo: Some(main_s.clone()),
+                effort: None,
+            },
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            text.contains("flight wren-99:"),
+            "expected unused bird wren-99 over kestrel-*, got: {text}"
+        );
+    }
 }
