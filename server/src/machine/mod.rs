@@ -20,6 +20,10 @@ pub fn routes() -> Router<AppState> {
             post(reconcile_tower),
         )
         .route(
+            "/api/v1/machine/towers/{tower_id}/flights",
+            post(new_flight),
+        )
+        .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start",
             post(start_flight),
         )
