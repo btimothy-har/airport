@@ -446,45 +446,44 @@ pub async fn handle_new_flight(
         launched: 0,
         copy: (&copy).into(),
     };
-    let spec = LaunchSpec {
-        tower_label: &tlabel,
-        main: &main_path,
-        worktree: Some(&copy.path),
-        restart: None,
-        parent: None,
-        user_home: Some(&uhome),
-        wait_timeout: env_duration_ms("AIRPORT_LAUNCH_WAIT_MS", LAUNCH_WAIT),
-        launch_gap: env_duration_ms(
-            "AIRPORT_LAUNCH_GAP_MS",
-            Duration::from_millis(LAUNCH_GAP_MS as u64),
-        ),
-        lock_wait: env_duration_ms(
-            "AIRPORT_LAUNCH_LOCK_WAIT_MS",
-            Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64),
-        ),
-    };
-    let mut recorded: Option<FlightRecord> = None;
-    let mut upsert_conflict = false;
+    let mut spec = LaunchSpec::new(&tlabel, &main_path, Some(&copy.path));
+    spec.user_home = Some(&uhome);
+    spec.wait_timeout = env_duration_ms("AIRPORT_LAUNCH_WAIT_MS", LAUNCH_WAIT);
+    spec.launch_gap = env_duration_ms(
+        "AIRPORT_LAUNCH_GAP_MS",
+        Duration::from_millis(LAUNCH_GAP_MS as u64),
+    );
+    spec.lock_wait = env_duration_ms(
+        "AIRPORT_LAUNCH_LOCK_WAIT_MS",
+        Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64),
+    );
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(None::<FlightRecord>));
+    let upsert_conflict = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store_cb = std::sync::Arc::clone(&state.store);
+    let events_cb = state.events_tx.clone();
+    let tower_id_cb = tower.id.clone();
+    let recorded_cb = std::sync::Arc::clone(&recorded);
+    let conflict_cb = std::sync::Arc::clone(&upsert_conflict);
     let launch_res = launch_flight(
         &state,
         &client,
         &tower,
         &draft,
         spec,
-        |next| match upsert_flight(
-            &state.store,
-            &state.events_tx,
-            &tower.id,
+        move |next| match upsert_flight(
+            &store_cb,
+            &events_cb,
+            &tower_id_cb,
             &next.id,
             next.clone(),
             Some("none"),
         ) {
             Ok(saved) => {
-                recorded = Some(saved);
+                *recorded_cb.lock().unwrap() = Some(saved);
                 Ok(())
             }
             Err(StoreError::Conflict(_)) => {
-                upsert_conflict = true;
+                conflict_cb.store(true, std::sync::atomic::Ordering::SeqCst);
                 Err(format!("flight {} exists already", next.id))
             }
             Err(err) => Err(format!("cannot save flight: {err:?}")),
@@ -494,7 +493,7 @@ pub async fn handle_new_flight(
 
     match launch_res {
         Ok(address) => {
-            let flight = recorded.unwrap_or_else(|| {
+            let flight = recorded.lock().unwrap().take().unwrap_or_else(|| {
                 let mut f = draft;
                 f.terminal = address.clone();
                 f
@@ -508,11 +507,113 @@ pub async fn handle_new_flight(
         }
         Err(err) => {
             let msg = drop_worktree(err.message, err.still_running).await;
-            if upsert_conflict {
+            if upsert_conflict.load(std::sync::atomic::Ordering::SeqCst) {
                 conflict(msg)
             } else {
                 unavailable(msg)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airport_machine::launch::BIRDS;
+    use axum::http::StatusCode;
+    use http_body_util::BodyExt;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names() {
+        let h = crate::machine::test_support::LaunchHarness::new("callsign-ex", true);
+        let main_s = h.main.to_string_lossy().into_owned();
+        // Create a second tower and fill 4651 of 4653 callsigns across it, leaving only
+        // "owl-3" (reserved by an open ticket on tw_1) and "wren-99" (completely free).
+        h.state
+            .store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', '/other', '/other', 1000)",
+                    [],
+                )
+                .map_err(internal)?;
+                let tx = c.unchecked_transaction().map_err(internal)?;
+                {
+                    let mut stmt = tx
+                        .prepare(
+                            "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                             VALUES ('tw_2', ?1, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                        )
+                        .map_err(internal)?;
+                    for bird in BIRDS {
+                        for n in 1..=99u32 {
+                            let name = format!("{bird}-{n}");
+                            if name == "owl-3" || name == "wren-99" {
+                                continue;
+                            }
+                            stmt.execute([&name]).map_err(internal)?;
+                        }
+                    }
+                }
+                tx.commit().map_err(internal)?;
+                Ok(())
+            })
+            .unwrap();
+        h.seed_claimed_ticket(1, "tw_1/owl-3@t0");
+        // Verify tw_1 has kestrel-1 (already in tw_2) and reserved owl-3, so picking fails after wren-99.
+        // Since repo is not a git repo, callsign pick succeeds with "wren-99" and reaches repo validation naming "flight wren-99:".
+        let resp = handle_new_flight(
+            h.state.clone(),
+            "tw_1".into(),
+            NewFlightRequest {
+                id: None,
+                title: "Auto".into(),
+                charter: "Go".into(),
+                repo: Some(main_s),
+                effort: None,
+            },
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            text.contains("flight wren-99:"),
+            "expected only free callsign wren-99, got: {text}"
+        );
+
+        // Now take wren-99 in tw_2 as well; only ticket-reserved owl-3 remains, so pick must 409.
+        h.state
+            .store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                     VALUES ('tw_2', 'wren-99', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                    [],
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+        let resp2 = handle_new_flight(
+            h.state.clone(),
+            "tw_1".into(),
+            NewFlightRequest {
+                id: None,
+                title: "Auto".into(),
+                charter: "Go".into(),
+                repo: None,
+                effort: None,
+            },
+        )
+        .await;
+        assert_eq!(resp2.status(), StatusCode::CONFLICT);
+        let body2 = resp2.into_body().collect().await.unwrap().to_bytes();
+        assert!(
+            String::from_utf8(body2.to_vec())
+                .unwrap()
+                .contains("every callsign is taken")
+        );
+        let _ = Arc::strong_count(&h.state.store);
     }
 }

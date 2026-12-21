@@ -17,6 +17,16 @@ afterAll(closeRigs);
 
 const sessionRowOf = async (rig: Rig, space = SPACE, key = SESSION_NAME) =>
 	(await rig.server!.admin.agents.listSessions(space, key)).find(row => row.key === key);
+const upsertAlphaFlight = (rig: Rig) =>
+	rig.server!.admin.agents.upsertFlight(SPACE, "a", {
+		id: "a",
+		title: "Alpha flight",
+		charter: "work",
+		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+		terminal: "t7",
+		launched: 1_000,
+		copy: { path: rig.dir, branch: "wt/a", base: "main" },
+	});
 
 describe("the flight's session", () => {
 	test("a flight registers itself by its name and terminal when its session starts, and records where it is and its omp session id then", async () => {
@@ -67,7 +77,7 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight, SPACE, "sp1/b@t7"))?.worktree).toBeNull();
 	});
 
-	test("a worktree whose recording failed is recorded again at the next turn with its run_id, omp session id, and shutdown goodbye", async () => {
+	test("a worktree whose recording failed is recorded again at the next turn with its run_id and omp session id", async () => {
 		const flight = await boot(FLIGHT_ENV, { tower: false });
 		await flight.fire("session_start");
 		await flight.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
@@ -76,8 +86,6 @@ describe("the flight's session", () => {
 		const row = await sessionRowOf(flight);
 		expect(row).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
-		await flight.fire("session_shutdown");
-		expect(await sessionRowOf(flight)).toMatchObject({ run_id: row!.run_id, presence: "ended", ended_reason: "goodbye" });
 	});
 
 	test("a flight in its main checkout records its omp session id at start and its main worktree only at a turn", async () => {
@@ -138,271 +146,87 @@ describe("the flight's session", () => {
 		expect(await sessionRowOf(flight)).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: null });
 	});
 
-	test("a flight registers a process run_id, binds its SSE stream to run_id, stays live across session_switch and subagent shutdown, and says goodbye on main session_shutdown", async () => {
+	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const sseUrls: string[] = [];
+		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
-		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.includes("/api/v1/events")) sseUrls.push(url);
-			return realFetch(input, init);
+			const res = await realFetch(input, init);
+			if (url.includes("/api/v1/events")) sseCalls.push({ url, status: res.status });
+			return res;
 		}) as typeof fetch;
 		try {
 			await flight.fire("session_start");
 			const started = await sessionRowOf(flight);
 			expect(started?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
-			const waitForPresence = async (want: string) => {
-				for (let i = 0; i < 60; i++) {
-					if ((await sessionRowOf(flight))?.presence === want) return;
-					await Bun.sleep(25); // Poll real Rust server subprocess until async SSE connect commits presence.
-				}
-			};
-			await waitForPresence("live");
-			expect(sseUrls.some(u => u.includes(`run_id=${started!.run_id}`))).toBe(true);
-			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
+			expect(started).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
+			for (let i = 0; i < 60 && sseCalls.length === 0; i++) await Bun.sleep(25);
+			expect(sseCalls.some(c => c.url.includes(`run_id=${started!.run_id}`) && c.status === 200)).toBe(true);
 
 			flight.sessionId = "omp-2";
 			await flight.fire("session_switch");
 			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
-
-			await flight.fire("session_shutdown", {}, flight.ctx({ agent: { kind: "sub" } }));
-			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "live", ended_reason: null });
-
 			await flight.fire("session_shutdown");
-			expect(await sessionRowOf(flight)).toMatchObject({ run_id: started!.run_id, presence: "ended", ended_reason: "goodbye" });
 		} finally {
 			globalThis.fetch = realFetch;
 		}
-	});
-
-	test("a late goodbye from an earlier flight process does not end a newer run", async () => {
-		const first = await boot(FLIGHT_ENV);
-		await first.fire("session_start");
-		const second = await boot(FLIGHT_ENV, { server: { running: first.server!.running } });
-		await second.fire("session_start");
-		const run2 = (await sessionRowOf(second))?.run_id;
-		expect(run2).toMatch(/^run_[0-9a-f]{16}$/);
-		// Poll real Rust server subprocess until async SSE connect commits presence.
-		for (let i = 0; i < 60 && (await sessionRowOf(second))?.presence !== "live"; i++) await Bun.sleep(25);
-		expect((await sessionRowOf(second))?.presence).toBe("live");
-
-		await first.fire("session_shutdown");
-		expect(await sessionRowOf(second)).toMatchObject({ run_id: run2, presence: "live", ended_reason: null });
-		await second.fire("session_shutdown");
 	});
 
 	test("a flight whose run was marked ended while still alive registers a new live run at its next turn and takes deliveries again, while a replaced run stays quiet", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		await flight.fire("session_start");
-		const waitFor = async (pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
-			for (let i = 0; i < 80; i++) {
-				if (pred(await sessionRowOf(flight))) return;
-				await Bun.sleep(25); // Poll real Rust server subprocess for async SSE/presence state.
-			}
-		};
-		await waitFor(r => r?.presence === "live");
-		const run1 = (await sessionRowOf(flight))!.run_id;
-
-		// Case B: server marks the session ended while omp is still running.
-		const endedRes = await fetch(`${flight.server!.running.url}/api/v1/towers/${SPACE}/sessions/${encodeURIComponent(SESSION_NAME)}/ended`, {
-			method: "POST",
-			headers: { authorization: `Bearer ${flight.server!.running.humanToken}`, "content-type": "application/json" },
-			body: JSON.stringify({ run_id: run1 }),
-		});
-		expect(endedRes.status).toBe(200);
-		await waitFor(r => r?.presence === "ended");
-		await Bun.sleep(150); // Let closed SSE reconnect observe 409 "session run has ended".
-
-		// Next turn registers a fresh run, becomes live again, and drains a pending delivery.
-		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-		await waitFor(r => r?.presence === "live" && r.run_id !== run1);
-		const afterRecover = await sessionRowOf(flight);
-		expect(afterRecover).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir, presence: "live", ended_reason: null });
-		expect(afterRecover!.run_id).not.toBe(run1);
-		const run2 = afterRecover!.run_id;
-
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
-		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
-		await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after recovery" });
-		for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
-		expect(flight.sent).toHaveLength(1);
-
-		// Case A: another process replaces run2 with run3 -> old process stays quiet at its next turn.
-		await flight.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7", run_id: "run_0000000000000099" });
-		await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
-		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-		expect((await sessionRowOf(flight))?.run_id).toBe("run_0000000000000099");
-		expect(run2).not.toBe("run_0000000000000099");
-	});
-
-	test("a flight reports working at turn start and idle/error at terminal turn end with its run_id, never on tool_call, non-terminal agent_end, subagent, or before/after registration", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		const activityPosts: { activity: string; run_id?: string }[] = [];
+		let rejectFirstSse = true;
 		const realFetch = globalThis.fetch;
-		let failActivity = false;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "POST" && url.includes("/sessions/") && url.endsWith("/activity")) {
-				activityPosts.push(JSON.parse(String(init.body)));
-				if (failActivity) return new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
+			if (rejectFirstSse && url.includes("/api/v1/events")) {
+				rejectFirstSse = false;
+				return new Response(JSON.stringify({ error: "conflict", message: "session run has ended" }), {
+					status: 409,
+					headers: { "content-type": "application/json" },
+				});
 			}
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			// Unregistered session sends zero activity on agent_end (E8, R5).
-			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
-			expect(activityPosts).toEqual([]);
-
+			const flight = await boot(FLIGHT_ENV);
 			await flight.fire("session_start");
-			const runId = (await sessionRowOf(flight))!.run_id;
-			expect(activityPosts).toEqual([]);
-
-			// E1: before_agent_start reports working; normal agent_end reports idle.
-			expect(await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
-			expect(await sessionRowOf(flight)).toMatchObject({ activity: "working" });
-			expect((await sessionRowOf(flight))?.activity_changed_at).toBeNumber();
-			expect(activityPosts).toEqual([{ activity: "working", run_id: runId }]);
-
-			// E5: tool_call never reports activity.
-			for (const toolName of ["bash", "read", "flight"]) {
-				await flight.fire("tool_call", { toolName }, flight.ctx({ cwd: flight.dir }));
-			}
-			expect(activityPosts).toHaveLength(1);
-
-			// E4: non-terminal agent_end (willContinue without awaitingAsyncWork) does not report idle.
-			await flight.fire("agent_end", { willContinue: true, messages: [{ role: "assistant", stopReason: "toolUse" }] });
-			expect(activityPosts).toHaveLength(1);
-			expect((await sessionRowOf(flight))?.activity).toBe("working");
-
-			// E4: awaitingAsyncWork: true ends the turn and reports idle.
-			await flight.fire("agent_end", { willContinue: true, awaitingAsyncWork: true, messages: [{ role: "assistant", stopReason: "stop" }] });
-			expect((await sessionRowOf(flight))?.activity).toBe("idle");
-			expect(activityPosts).toEqual([{ activity: "working", run_id: runId }, { activity: "idle", run_id: runId }]);
-
-			// E2: assistant stopReason === "error" reports error.
-			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-			await flight.fire("agent_end", { messages: [{ role: "user" }, { role: "assistant", stopReason: "error" }] });
-			expect((await sessionRowOf(flight))?.activity).toBe("error");
-
-			// E3: aborted and empty messages report idle, not error.
-			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] });
-			expect((await sessionRowOf(flight))?.activity).toBe("idle");
-			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-			await flight.fire("agent_end", { messages: [] });
-			expect((await sessionRowOf(flight))?.activity).toBe("idle");
-
-			// E7: subagent turns never report activity.
-			const beforeSub = activityPosts.length;
-			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ agent: { kind: "sub" }, cwd: flight.dir }));
-			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] }, flight.ctx({ agent: { kind: "sub" }, cwd: flight.dir }));
-			expect(activityPosts).toHaveLength(beforeSub);
-			expect((await sessionRowOf(flight))?.activity).toBe("idle");
-
-			// E9: activity HTTP 500 never throws or alters before_agent_start return.
-			failActivity = true;
-			expect(await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
-			await expect(flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] })).resolves.toBeUndefined();
-			failActivity = false;
-
-			// E8: after session_shutdown, agent_end sends zero activity requests.
-			await flight.fire("session_shutdown");
-			const afterShutdown = activityPosts.length;
-			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
-			expect(activityPosts).toHaveLength(afterShutdown);
-		} finally {
-			globalThis.fetch = realFetch;
-		}
-	});
-
-	test("approval and plan-review dialogs report blocked on first open, working on last close, clear on turn end and session switch, and never await inside requested handlers", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		const activityPosts: { activity: string; run_id?: string }[] = [];
-		let releaseSlowPost: (() => void) | undefined;
-		const realFetch = globalThis.fetch;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "POST" && url.includes("/sessions/") && url.endsWith("/activity")) {
-				const parsed = JSON.parse(String(init.body));
-				activityPosts.push(parsed);
-				if (parsed.activity === "blocked" && releaseSlowPost === undefined) {
-					const gate = Promise.withResolvers<void>();
-					releaseSlowPost = gate.resolve;
-					await gate.promise;
+			const waitFor = async (pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
+				for (let i = 0; i < 80; i++) {
+					if (pred(await sessionRowOf(flight))) return;
+					await Bun.sleep(25);
 				}
-			}
-			return realFetch(input, init);
-		}) as typeof fetch;
-		const waitForActivity = async (expected: string) => {
-			const deadline = Date.now() + 2000;
-			while (Date.now() < deadline) {
-				if ((await sessionRowOf(flight))?.activity === expected) return;
-				await Bun.sleep(15);
-			}
-			throw new Error(`timed out waiting for activity=${expected}`);
-		};
-		try {
-			await flight.fire("session_start");
+			};
+			const run1 = (await sessionRowOf(flight))!.run_id;
+			await Bun.sleep(150); // Let SSE observe 409 "session run has ended".
+
+			// Next turn registers a fresh run, becomes live again, and drains a pending delivery.
 			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-			expect((await sessionRowOf(flight))?.activity).toBe("working");
+			await waitFor(r => r?.presence === "live" && r.run_id !== run1);
+			const afterRecover = await sessionRowOf(flight);
+			expect(afterRecover).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir, presence: "live", ended_reason: null });
+			expect(afterRecover!.run_id).not.toBe(run1);
+			const run2 = afterRecover!.run_id;
 
-			// 1. One dialog: requested returns immediately without awaiting the HTTP POST, then transitions to blocked -> working.
-			await flight.fire("tool_approval_requested", { approvalId: "a1", toolCallId: "tc1", toolName: "bash" });
-			expect(releaseSlowPost).toBeDefined();
-			releaseSlowPost!();
-			await waitForActivity("blocked");
-			await flight.fire("tool_approval_resolved", { approvalId: "a1", toolCallId: "tc1", toolName: "bash", approved: true, by: "local" });
-			await waitForActivity("working");
+			const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
+			const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
+			await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after recovery" });
+			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
+			expect(flight.sent).toHaveLength(1);
 
-			// 2. Two overlapping dialogs (approval + plan review): stays blocked until the last closes.
-			await flight.fire("tool_approval_requested", { approvalId: "a2", toolCallId: "tc2", toolName: "bash" });
-			await waitForActivity("blocked");
-			const postsAfterFirst = activityPosts.length;
-			await flight.fire("plan_review_requested", { reviewId: "r1", title: "Plan" });
-			await Bun.sleep(50);
-			expect(activityPosts).toHaveLength(postsAfterFirst);
-			// Resolving a2 while r1 is still open must NOT report working.
-			await flight.fire("tool_approval_resolved", { approvalId: "a2", toolCallId: "tc2", toolName: "bash", approved: true, by: "local" });
-			await Bun.sleep(50);
-			expect((await sessionRowOf(flight))?.activity).toBe("blocked");
-			expect(activityPosts).toHaveLength(postsAfterFirst);
-			// Resolving r1 (last open dialog) reports working.
-			await flight.fire("plan_review_resolved", { reviewId: "r1", choice: "execute", by: "local" });
-			await waitForActivity("working");
-
-			// 3. Dialog still open when turn ends: agent_end clears open dialogs and reports idle; late resolve does not report working.
-			await flight.fire("tool_approval_requested", { approvalId: "a3", toolCallId: "tc3", toolName: "bash" });
-			await waitForActivity("blocked");
-			await flight.fire("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] });
-			expect((await sessionRowOf(flight))?.activity).toBe("idle");
-			const postsAtIdle = activityPosts.length;
-			await flight.fire("tool_approval_resolved", { approvalId: "a3", toolCallId: "tc3", toolName: "bash", approved: false, by: "local" });
-			await Bun.sleep(50);
-			expect(activityPosts).toHaveLength(postsAtIdle);
-			expect((await sessionRowOf(flight))?.activity).toBe("idle");
-
-			// 4. session_switch clears open dialogs, and a subagent's approval dialog still blocks/unblocks the session.
+			// Case A: another process replaces run2 with run3 -> old process stays quiet at its next turn.
+			await flight.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7", run_id: "run_0000000000000099" });
+			await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
 			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-			await flight.fire("plan_review_requested", { reviewId: "r2", title: "Plan 2" });
-			await waitForActivity("blocked");
-			flight.sessionId = "omp-2";
-			await flight.fire("session_switch");
-			const postsAfterSwitch = activityPosts.length;
-			await flight.fire("plan_review_resolved", { reviewId: "r2", choice: undefined, by: "local" });
-			await Bun.sleep(50);
-			expect(activityPosts).toHaveLength(postsAfterSwitch);
-			await flight.fire("tool_approval_requested", { approvalId: "sub1" }, flight.ctx({ agent: { kind: "sub" } }));
-			await waitForActivity("blocked");
-			await flight.fire("tool_approval_resolved", { approvalId: "sub1", approved: true, by: "local" }, flight.ctx({ agent: { kind: "sub" } }));
-			await waitForActivity("working");
+			expect((await sessionRowOf(flight))?.run_id).toBe("run_0000000000000099");
+			expect(run2).not.toBe("run_0000000000000099");
 		} finally {
-			releaseSlowPost?.();
 			globalThis.fetch = realFetch;
 		}
 	});
 
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const pending = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hold while refused" })).delivery;
@@ -443,7 +267,6 @@ describe("the flight's session", () => {
 
 			// Tool calls are NOT blocked while refused (pilot can still message controller).
 			expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
-			flight.program({ out: "sent to the controller: it reads it with its updates\n" });
 			expect(await flight.run("flight", { op: "send", flight: "controller", text: "conflict with falcon-10" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
 
 			// Once the stale holder is ended, next turn recovers automatically and drains the waiting delivery.
@@ -488,9 +311,7 @@ describe("the flight's session", () => {
 			expect(out.systemPrompt[1]).toBe(
 				"# Session registration refused\nThis session is not registered as a flight because flight falcon-10 already holds this working copy or omp session. Stop work in this folder: do not edit files, commit, or take flight work here. Message your controller with `flight send` to resolve the conflict; registration will be retried at the start of each turn.",
 			);
-			// Shutdown when POST /sessions succeeded still sends goodbye.
 			await flight.fire("session_shutdown");
-			expect(await sessionRowOf(flight)).toMatchObject({ presence: "ended", ended_reason: "goodbye" });
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -599,28 +420,39 @@ describe("the flight's session", () => {
 		}
 	});
 
-	test("a real-server registerSession 409 'session run has ended' rotates to a fresh run_id instead of entering permanent refusal", async () => {
+	test("a registerSession 409 'session run has ended' rotates to a fresh run_id instead of entering permanent refusal", async () => {
 		const endedRun = "run_00000000000000aa";
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_RUN_ID: endedRun });
-		await flight.server!.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7", run_id: endedRun });
-		await flight.server!.admin.agents.goodbyeSession(SPACE, SESSION_NAME, { run_id: endedRun });
-
-		await flight.fire("session_start");
-		const row = await sessionRowOf(flight);
-		expect(row).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir });
-		expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
-		expect(row?.run_id).not.toBe(endedRun);
-		expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (init?.method === "POST" && url.endsWith(`/towers/${SPACE}/sessions`) && typeof init.body === "string" && init.body.includes(endedRun)) {
+				return new Response(JSON.stringify({ code: "conflict", message: "session run has ended" }), {
+					status: 409,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await flight.fire("session_start");
+			const row = await sessionRowOf(flight);
+			expect(row).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", worktree: flight.dir });
+			expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
+			expect(row?.run_id).not.toBe(endedRun);
+			expect(await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
-	test("a non-tui flight registers and says goodbye without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
+	test("a non-tui flight registers without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		await flight.fire("session_start", {}, flight.ctx({ mode: "print" }));
 		const row = await sessionRowOf(flight);
-		expect(row).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", presence: "out_of_contact" });
+		expect(row).toMatchObject({ key: SESSION_NAME, omp_session_id: "omp-1", presence: "live" });
 		expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 		await flight.fire("session_shutdown", {}, flight.ctx({ mode: "print" }));
-		expect(await sessionRowOf(flight)).toMatchObject({ run_id: row!.run_id, presence: "ended", ended_reason: "goodbye" });
 
 		const offline = await boot(FLIGHT_ENV);
 		await offline.fire("session_start");
@@ -777,27 +609,49 @@ describe("the flight tool of a flight", () => {
 		expect(await flight.run("flight", { op: "status" })).toEqual(refused("no tower here: run this in a terminal of a Herdr workspace"));
 	});
 
-	test("a flight's send runs the program once with send, the flight and the text as one argument, and answers what it printed", async () => {
+	test("a flight's send to another flight posts to the machine messages route with its pilot token and runs no CLI", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		flight.program({ out: "sent to b\n" });
-		const text = "I change ops.ts too.\n'who' rebases $(first)?";
-		expect(await flight.run("flight", { op: "send", flight: "b", text, ticket: 3, title: "ignored" })).toEqual({ text: "sent to b" });
-		const calls = flight.calls();
-		expect(calls.map(call => call.args)).toEqual([["send", "b", text]]);
-		expect(calls[0].stdin).toBe("");
-		expect(calls[0].env).toMatchObject({ OMPCODE: "unset", AIRPORT_ROLE: "flight", AIRPORT_FLIGHT: "a", AIRPORT_SPACE: SPACE });
+		const realFetch = globalThis.fetch;
+		const seen: { url: string; method?: string; body?: string }[] = [];
+		let next: () => Response = () => new Response(JSON.stringify({ text: "sent to b" }), { status: 200, headers: { "content-type": "application/json" } });
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/messages`)) {
+				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+				return next();
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const text = "I change ops.ts too.\n'who' rebases $(first)?";
+			expect(await flight.run("flight", { op: "send", flight: "b", text, ticket: 3, title: "ignored" })).toEqual({ text: "sent to b" });
+			expect(seen).toEqual([{ url: `${flight.server!.running.url}/api/v1/machine/towers/${SPACE}/messages`, method: "POST", body: JSON.stringify({ to: "b", text }) }]);
+
+			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight b's session has ended: send it to the controller instead" }), { status: 409, headers: { "content-type": "application/json" } });
+			expect(await flight.run("flight", { op: "send", flight: "b", text: "hi" })).toEqual(refused("flight b's session has ended: send it to the controller instead"));
+			expect(flight.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
-	test("a flight's send to the controller runs the program once with send, controller and the text, as it does for a flight, and answers what it printed", async () => {
+	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		flight.program({ out: "sent to the controller: it reads it with its updates\n" });
+		expect(await flight.run("flight", { op: "send", flight: "controller", text: "before upsert" })).toEqual(
+			refused("send needs pilot token to name a flight of this tower"),
+		);
+		await upsertAlphaFlight(flight);
+		const tool = flight.tools.find(found => found.name === "flight")!;
+		const stopped = await tool.execute("call", { op: "send", flight: "controller", text: "never sent" }, AbortSignal.abort(), undefined, flight.ctx());
+		expect(stopped.isError).toBe(true);
+		expect(stopped.content[0].text).toMatch(/abort/i);
+		expect(stopped.content[0].text).toContain("may have arrived");
+		expect(await flight.server!.admin.messageBoard.listTopics(SPACE)).toEqual([]);
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "Which name should it have?" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
-		const calls = flight.calls();
-		expect(calls.map(call => call.args)).toEqual([["send", "controller", "Which name should it have?"]]);
-		expect(calls[0].env).toMatchObject({ AIRPORT_FLIGHT: "a", AIRPORT_SPACE: SPACE });
+		expect(flight.calls()).toEqual([]);
 	});
 
-	test("a flight's send without a flight or a text, and any operation but status and send, is refused before the program runs", async () => {
+	test("a flight's send without a flight or a text, disallowed ops, and a subagent call are refused before any call runs", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		for (const params of [{ op: "send" }, { op: "send", flight: "b" }, { op: "send", text: "hi" }, { op: "send", flight: "", text: "hi" }]) {
 			expect(await flight.run("flight", params)).toEqual(refused("send needs flight, text"));
@@ -805,17 +659,9 @@ describe("the flight tool of a flight", () => {
 		for (const op of ["new", "start", "assign", "close", "watch", "updates", "sessions"]) {
 			expect(await flight.run("flight", { op, flight: "b", ticket: 1, text: "x", seconds: 10 })).toEqual(refused("A flight's flight tool has only status and send."));
 		}
-		expect(flight.calls()).toEqual([]);
-	});
-
-	test("the flight tool refuses with the program's text when it fails, and a flight's subagent is refused before the program runs, a message to the controller included", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		flight.program({ err: "flight b's session has ended: send it to the controller instead", exit: 1 });
-		expect(await flight.run("flight", { op: "send", flight: "b", text: "hi" })).toEqual(refused("flight b's session has ended: send it to the controller instead"));
-		const before = flight.calls().length;
 		for (const params of [{ op: "status" }, { op: "send", flight: "b", text: "hi" }, { op: "send", flight: "controller", text: "hi" }, { op: "updates" }]) {
 			expect(await flight.run("flight", params, flight.ctx({ agent: { kind: "sub" } }))).toEqual(refused("Only a flight's main session uses the flight tool."));
 		}
-		expect(flight.calls()).toHaveLength(before);
+		expect(flight.calls()).toEqual([]);
 	});
 });

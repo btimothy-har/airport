@@ -18,12 +18,18 @@ pub fn validate_agent_identifier(label: &str, raw: &str) -> Result<(), String> {
 }
 
 /// Validates a raw tower identifier before trimming or lookup.
-/// Enforces `validate_agent_identifier` and rejects the case-sensitive reserved names
-/// `human` and anything beginning with `controller:` after trimming.
+/// Enforces `validate_agent_identifier`, rejects `'\\'`, and rejects `.`, `..`, and the
+/// case-sensitive reserved names `human` and anything beginning with `controller:` after trimming.
 /// Ticket authors use `human` and `controller:<tower>` for non-pilot actors.
 pub fn validate_tower_identifier(label: &str, raw: &str) -> Result<(), String> {
     validate_agent_identifier(label, raw)?;
+    if raw.contains('\\') {
+        return Err(format!("{label} must not contain '\\'"));
+    }
     let trimmed = raw.trim();
+    if trimmed == "." || trimmed == ".." {
+        return Err(format!("{label} must not be '.' or '..'"));
+    }
     if trimmed == "human" || trimmed.starts_with("controller:") {
         return Err(format!(
             "{label} must not be 'human' or start with 'controller:'"
@@ -82,8 +88,7 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_place_key;
-
+    use super::{validate_place_key, validate_tower_identifier};
     #[test]
     fn accepts_valid_normalised_folder_paths() {
         for (raw, expected) in [
@@ -139,6 +144,55 @@ mod tests {
             assert!(
                 err.contains(expected_fragment),
                 "{case}: expected {expected_fragment:?} in {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_tower_identifiers_against_traversal_and_reserved_names() {
+        for ok in ["tw_0123456789abcdef", "sp1", "tw.1", "a..b", "..a", "a.."] {
+            assert_eq!(
+                validate_tower_identifier("tower id", ok),
+                Ok(()),
+                "ok={ok:?}"
+            );
+        }
+        for (raw, expected) in [
+            (".", "tower id must not be '.' or '..'"),
+            ("..", "tower id must not be '.' or '..'"),
+            (" . ", "tower id must not be '.' or '..'"),
+            (" .. ", "tower id must not be '.' or '..'"),
+            (r"a\b", r"tower id must not contain '\'"),
+            (r"\", r"tower id must not contain '\'"),
+            (
+                "a/b",
+                "tower id must not contain '/', '@', or control characters",
+            ),
+            (
+                "a@b",
+                "tower id must not contain '/', '@', or control characters",
+            ),
+            (
+                "a\nb",
+                "tower id must not contain '/', '@', or control characters",
+            ),
+            (
+                "human",
+                "tower id must not be 'human' or start with 'controller:'",
+            ),
+            (
+                " human ",
+                "tower id must not be 'human' or start with 'controller:'",
+            ),
+            (
+                "controller:tw1",
+                "tower id must not be 'human' or start with 'controller:'",
+            ),
+        ] {
+            assert_eq!(
+                validate_tower_identifier("tower id", raw),
+                Err(expected.to_string()),
+                "raw={raw:?}"
             );
         }
     }

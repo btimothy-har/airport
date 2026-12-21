@@ -1,3 +1,4 @@
+pub mod controller;
 pub mod copies;
 pub mod flight_state;
 pub mod herdr;

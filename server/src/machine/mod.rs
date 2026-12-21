@@ -1,4 +1,5 @@
 pub mod assign;
+pub mod close;
 pub mod contract;
 pub mod feed;
 pub mod launch;
@@ -12,6 +13,8 @@ pub mod reconcile;
 pub mod routes;
 pub mod runtime;
 pub mod sessions;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use contract::*;
 pub use feed::HerdrFeed;

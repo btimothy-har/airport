@@ -27,7 +27,7 @@ export interface AirportSession {
 	terminal: string;
 	/** The session's name in the ticket store: the controller's, or a flight's `<space>/<flight>@<terminal>`. */
 	self: string;
-	/** Process-scoped run id registered with the server and bound to SSE and goodbye. */
+	/** Process-scoped run id registered with the server and bound to SSE. */
 	runId: string;
 	value: (name: string) => string;
 	store: SessionStore;

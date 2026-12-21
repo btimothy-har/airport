@@ -1,6 +1,6 @@
 use crate::agents;
 use crate::auth::{self, AuthUser, TokenRole};
-use crate::connections::{ConnectionRegistry, PresenceConfig};
+use crate::connections::ConnectionRegistry;
 use crate::contract::{
     EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
 };
@@ -45,7 +45,6 @@ pub struct AppState {
     pub request_log: RequestLog,
     pub in_flight: InFlightTracker,
     pub connections: Arc<ConnectionRegistry>,
-    pub presence: PresenceConfig,
     pub inbox_notifier: Arc<crate::agents::towers::InboxNotifier>,
     pub clock: crate::agents::towers::store::ClockConfig,
     pub herdr: Arc<crate::machine::HerdrFeed>,
@@ -292,33 +291,6 @@ impl Drop for SseCloseGuard {
     }
 }
 
-struct PresenceDisconnectGuard {
-    store: Arc<Store>,
-    events_tx: broadcast::Sender<ServerEvent>,
-    connections: Arc<ConnectionRegistry>,
-    shutdown_tx: watch::Sender<bool>,
-    request_log: RequestLog,
-    bound: Option<(String, String)>,
-    grace_ms: u64,
-}
-
-impl Drop for PresenceDisconnectGuard {
-    fn drop(&mut self) {
-        if let Some((tower_id, session_key)) = self.bound.take() {
-            agents::sessions::store::on_last_sse_disconnect(
-                Arc::clone(&self.store),
-                self.events_tx.clone(),
-                Arc::clone(&self.connections),
-                self.shutdown_tx.clone(),
-                self.request_log.clone(),
-                tower_id,
-                session_key,
-                self.grace_ms,
-            );
-        }
-    }
-}
-
 async fn stream_events(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -417,18 +389,7 @@ async fn stream_events(
         _ => None,
     };
     // Register BEFORE verifying token active and session run state in SQLite so a concurrent
-    // revoke or end either closes this registered stream or is observed here. Declare
-    // disconnect_guard BEFORE conn_guard so every early return unregisters first and then
-    // triggers disconnect handling if this was the last visible connection.
-    let disconnect_guard = PresenceDisconnectGuard {
-        store: Arc::clone(&state.store),
-        events_tx: state.events_tx.clone(),
-        connections: Arc::clone(&state.connections),
-        shutdown_tx: state.shutdown_tx.clone(),
-        request_log: state.request_log.clone(),
-        bound: bound_session.clone(),
-        grace_ms: state.presence.disconnect_grace_ms,
-    };
+    // revoke or end either closes this registered stream or is observed here.
     let (conn_guard, mut close_rx) = state.connections.register(
         &auth.token_id,
         &auth.identity,
@@ -449,15 +410,13 @@ async fn stream_events(
         }
     }
     if let Some((tid, sk)) = &bound_session {
-        match agents::sessions::store::on_sse_connect(
+        match agents::sessions::store::check_sse_session_run(
             &state.store,
-            &state.events_tx,
-            &state.connections,
             tid,
             sk,
             req_run_id.as_deref(),
         ) {
-            Ok(Some(view)) => conn_guard.set_run_id(view.run_id),
+            Ok(Some(run_id)) => conn_guard.set_run_id(run_id),
             Ok(None) => {}
             Err(e) => return map_err(e),
         }
@@ -531,8 +490,6 @@ async fn stream_events(
 
     tokio::spawn(async move {
         let _close_guard = close_guard;
-        // Drop _conn_guard BEFORE _disconnect_guard so session_connection_count reflects this close.
-        let _disconnect_guard = disconnect_guard;
         let _conn_guard = conn_guard;
         let mut last_sent_id = plan.latest_id;
         if let Some(reason) = plan.resync {
@@ -687,7 +644,6 @@ mod tests {
             request_log: RequestLog::noop(),
             in_flight: InFlightTracker::new(),
             connections: ConnectionRegistry::new(),
-            presence: PresenceConfig::default(),
             inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
                 Arc::clone(&store),
                 events_tx.clone(),

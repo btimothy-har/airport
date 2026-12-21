@@ -12,7 +12,7 @@ interface TowerStatusResponse {
 	place_key: string;
 	place_path: string;
 	server_commit: string;
-	controller_presence: "live" | "out_of_contact" | "ended" | null;
+	controller_presence: "live" | "ended" | null;
 	place?: { folder: string; setup_command?: string | null } | null;
 	flights: Array<{
 		id: string;
@@ -41,12 +41,10 @@ interface TowerStatusResponse {
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
-const aborters: AbortController[] = [];
 
 const standIns: HerdrStandIn[] = [];
 
 afterEach(async () => {
-	while (aborters.length) aborters.pop()!.abort();
 	while (procs.length) {
 		const p = procs.pop()!;
 		try {
@@ -160,40 +158,6 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 	).toBe(200);
 }
 
-async function openSse(baseUrl: string, token: string, query: string) {
-	const ac = new AbortController();
-	aborters.push(ac);
-	const res = await fetch(`${baseUrl}/api/v1/events${query}`, {
-		headers: { Authorization: `Bearer ${token}` },
-		signal: ac.signal,
-	});
-	expect(res.status).toBe(200);
-	return { close: () => ac.abort() };
-}
-
-async function waitForPresence(
-	baseUrl: string,
-	token: string,
-	towerId: string,
-	key: string,
-	expected: "live" | "out_of_contact" | "ended",
-	timeoutMs = 2000,
-) {
-	const deadline = Date.now() + timeoutMs;
-	let last: string | undefined;
-	while (Date.now() < deadline) {
-		const res = await req<{ sessions: Array<{ key: string; presence: string }> }>(
-			`${baseUrl}/api/v1/towers/${encodeURIComponent(towerId)}/sessions`,
-			token,
-		);
-		expect(res.status).toBe(200);
-		last = res.body.sessions.find((s) => s.key === key)?.presence;
-		if (last === expected) return;
-		await Bun.sleep(20); // Poll subprocess HTTP state until async presence transition completes.
-	}
-	throw new Error(`timed out waiting for ${key} presence=${expected}; last=${String(last)}`);
-}
-
 describe("read-only tower status endpoint", () => {
 	test("returns complete flights, activity, conditions, plans, holds, assigned, and queue with zero DB writes and no machine-only conditions", async () => {
 		const home = mkHome();
@@ -203,7 +167,6 @@ describe("read-only tower status endpoint", () => {
 		]);
 		standIns.push(standIn);
 		const { url, humanToken } = await startServer(home, {
-			AIRPORT_PRESENCE_GRACE_MS: "80",
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
@@ -240,8 +203,6 @@ describe("read-only tower status endpoint", () => {
 			method: "PATCH",
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
-		await openSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
-		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({
@@ -265,20 +226,23 @@ describe("read-only tower status endpoint", () => {
 			).status,
 		).toBe(200);
 
-		// f2: out_of_contact (connected once, then disconnected past grace) + machine-only shared row in flight_conditions.
+		// Both flights are live; the machine-only marks must not appear in status.
 		await putFlight(url, humanToken, "t1", "f2", "p2");
 		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
 		});
-		const s2 = await openSse(url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
-		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "live");
-		s2.close();
-		await waitForPresence(url, humanToken, "t1", "t1/f2@p2", "out_of_contact");
-		await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+		const marked = await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f2@p2", condition: "shared" }] }),
+			body: JSON.stringify({
+				cursor: 0,
+				conditions: [
+					{ flight_terminal: "f1@p1", condition: "unplaced" },
+					{ flight_terminal: "f2@p2", condition: "shared" },
+				],
+			}),
 		});
+		expect(marked.status).toBe(204);
 
 		// Tickets: claimed by f1, ready unassigned, new (fresh), and done.
 		const tClaimed = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
@@ -378,8 +342,8 @@ describe("read-only tower status endpoint", () => {
 		expect(f1.assigned.map((t) => t.id)).toEqual([tAssigned.body.id]);
 
 		const f2 = st.body.flights.find((f) => f.id === "f2")!;
-		expect(f2.presence).toBe("out_of_contact");
-		expect(f2.condition).toBe("out_of_contact");
+		expect(f2.presence).toBe("live");
+		expect(f2.condition).toBeNull();
 		expect(st.body.flights.some((f) => f.condition === "shared" || f.condition === "unplaced")).toBe(false);
 
 		expect(st.body.queue.ready.map((t) => t.id)).toEqual([tReady.body.id, tAssigned.body.id]);
@@ -453,7 +417,7 @@ describe("read-only tower status endpoint", () => {
 			).status,
 		).toBe(200);
 
-		// Extension registers and connects SSE under its token's key "controller:t1".
+		// The extension registers under its token's key "controller:t1".
 		expect(
 			(
 				await req(`${url}/api/v1/towers/t1/sessions`, ctrl, {
@@ -462,8 +426,6 @@ describe("read-only tower status endpoint", () => {
 				})
 			).status,
 		).toBe(201);
-		await openSse(url, ctrl, `?tower_id=t1&session_key=${encodeURIComponent("controller:t1")}&run_id=rc1`);
-		await waitForPresence(url, humanToken, "t1", "controller:t1", "live");
 
 		const towerView = await req<{ controller_presence: string | null }>(`${url}/api/v1/towers/t1`, humanToken);
 		expect(towerView.status).toBe(200);

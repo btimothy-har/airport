@@ -1,13 +1,14 @@
 //! Folder claims, stale-claim release, and `airport tower release|end [<folder>]`.
 
 use crate::AirportError;
-use crate::auth::{airport_home, is_local_space_id};
+use crate::auth::airport_home;
 use crate::guards;
 use crate::herdr::{self, TerminalInfo};
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, parse_error_response};
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
-use crate::tower::types::AppSpace;
+use airport_machine::controller::is_local_space_id;
+use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::CommandRunner;
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};

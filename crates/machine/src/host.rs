@@ -130,3 +130,10 @@ pub fn atomic_symlink(
     std::os::unix::fs::symlink(target, &tmp)?;
     std::fs::rename(&tmp, link_path)
 }
+
+/// Returns `SHELL` from `env`, falling back to `/bin/zsh` only when unset or empty.
+pub fn user_shell(env: &dyn Env) -> String {
+    env.get("SHELL")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/bin/zsh".to_string())
+}

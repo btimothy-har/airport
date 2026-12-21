@@ -6,6 +6,7 @@ use crate::http::{
 };
 use crate::server_agent::resolve_path;
 use airport_machine::Env;
+use airport_machine::controller::is_local_space_id;
 use std::path::{Path, PathBuf};
 
 /// Matches TS `Boolean(env.AIRPORT_FLIGHT)`: non-empty, untrimmed.
@@ -19,13 +20,6 @@ pub(crate) fn is_session_env(env: &dyn Env) -> bool {
         || ["AIRPORT_ROLE", "AIRPORT_SPACE", "OMPCODE"]
             .iter()
             .any(|k| trimmed_env(env, k).is_some())
-}
-
-pub(crate) fn is_local_space_id(space: &str) -> bool {
-    (1..=80).contains(&space.len())
-        && space
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Resolves the canonical `human-token` path through the shared protocol resolver.
@@ -200,13 +194,6 @@ pub(crate) fn user_home_with_override(
         Some(dir) => Ok(dir.to_path_buf()),
         None => user_home(env),
     }
-}
-
-/// Returns `SHELL` from `env`, falling back to `/bin/zsh` only when unset or empty.
-pub(crate) fn user_shell(env: &dyn Env) -> String {
-    env.get("SHELL")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/zsh".to_string())
 }
 
 /// Resolves the airport state folder from untrimmed non-empty `AIRPORT_HOME`,

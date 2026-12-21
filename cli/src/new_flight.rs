@@ -1,7 +1,7 @@
 //! `airport new` command.
 
 use crate::AirportError;
-use crate::auth::{user_home_with_override, user_shell};
+use crate::auth::user_home_with_override;
 use crate::http::ServerConfig;
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
@@ -14,6 +14,7 @@ use airport_machine::copies::{
 use airport_machine::flight_state::{
     flight_of_session, flight_session_prefix, tower_session_prefix,
 };
+use airport_machine::host::user_shell;
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::repo::repo_for;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};

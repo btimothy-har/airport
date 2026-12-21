@@ -26,13 +26,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     worktree TEXT,
     omp_session_id TEXT,
     run_id TEXT NOT NULL DEFAULT '',
-    presence TEXT NOT NULL DEFAULT 'out_of_contact' CHECK (presence IN ('live', 'out_of_contact', 'ended')),
+    presence TEXT NOT NULL DEFAULT 'live' CHECK (presence IN ('live', 'ended')),
     presence_changed_at INTEGER,
-    grace_until INTEGER,
-    ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('goodbye', 'process_gone')),
-    connected_once INTEGER NOT NULL DEFAULT 0,
-    activity TEXT CHECK (activity IS NULL OR activity IN ('working', 'idle', 'blocked', 'error')),
-    activity_changed_at INTEGER,
+    ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone')),
     PRIMARY KEY (tower_id, key)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_omp_session_id
@@ -48,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flight_conditions (
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
     flight_terminal TEXT NOT NULL,
     condition TEXT NOT NULL CHECK (condition IN (
-        'ended', 'out_of_contact', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle'
+        'ended', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle'
     )),
     hold_number INTEGER,
     PRIMARY KEY (tower_id, flight_terminal, condition)

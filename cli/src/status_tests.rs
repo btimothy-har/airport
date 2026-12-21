@@ -159,7 +159,6 @@ fn sample_status_flight(
         worktree: Some(format!("/wt/{id}")),
         omp_session_id: Some(format!("omp-{id}")),
         presence_changed_at: None,
-        grace_until: None,
         activity,
         activity_changed_at: None,
         condition,
@@ -262,10 +261,6 @@ fn parses_status_flags_ignoring_other_arguments() {
 #[test]
 fn controller_and_flight_status_make_zero_hc_calls_and_only_one_get() {
     let f = StatusFixture::new("zero-hc");
-    let gone_dir = f.home.join("spaces/sp1/gone");
-    fs::create_dir_all(&gone_dir).unwrap();
-    let marker = gone_dir.join("owl-10");
-    fs::write(&marker, "100000\nt1\n").unwrap();
 
     let fl = sample_status_flight(
         "owl-10",
@@ -309,15 +304,6 @@ fn controller_and_flight_status_make_zero_hc_calls_and_only_one_get() {
         assert!(out.stdout[0].contains("server abcdef1"));
         assert!(out.stdout[0].contains("- owl-10 [live] Title owl-10"));
         assert!(out.stdout[0].contains("terminal t1 (working)"));
-        assert!(
-            !out.stdout[0].contains(OUT_OF_CONTACT_HINT),
-            "live flight must not show out-of-contact hint"
-        );
-        assert_eq!(
-            fs::read_to_string(&marker).unwrap(),
-            "100000\nt1\n",
-            "status must never touch gone markers"
-        );
     }
 }
 
@@ -433,23 +419,8 @@ fn snapshot_tree(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 #[test]
-fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
-    let f = StatusFixture::new("ooc");
-    let fl_working = sample_status_flight(
-        "owl-10",
-        "t1",
-        Some(SessionPresence::OutOfContact),
-        Some(SessionActivity::Working),
-        Some(InboxCondition::OutOfContact),
-    );
-    // OutOfContact with unreported activity must render as unknown (never idle/None).
-    let fl_unknown_act = sample_status_flight(
-        "jay-11",
-        "t2",
-        Some(SessionPresence::OutOfContact),
-        None,
-        Some(InboxCondition::OutOfContact),
-    );
+fn unregistered_and_ended_flights_render_without_writes_in_text_and_in_json() {
+    let f = StatusFixture::new("unreg-ended");
     // Presence None with a condition (e.g. unregistered) must render session as unknown.
     let fl_unreg = sample_status_flight(
         "fox-12",
@@ -468,13 +439,7 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
         Some(InboxCondition::Ended),
     );
     fl_ended.holds = vec![ticket_ref(10009, TicketState::Claimed)];
-    let body = serde_json::to_string(&status_response(vec![
-        fl_working,
-        fl_unknown_act,
-        fl_unreg,
-        fl_ended,
-    ]))
-    .unwrap();
+    let body = serde_json::to_string(&status_response(vec![fl_unreg, fl_ended])).unwrap();
     let home_before = snapshot_tree(&f.home);
     let srv_before = snapshot_tree(&f.server_home);
 
@@ -500,24 +465,12 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
     );
     assert_eq!(snapshot_tree(&f.home), home_before);
     assert_eq!(snapshot_tree(&f.server_home), srv_before);
-    assert!(out_txt.stdout[0].contains("- owl-10 [out_of_contact] Title owl-10"));
-    assert!(out_txt.stdout[0].contains("terminal t1 (working)"));
-    assert!(out_txt.stdout[0].contains("- jay-11 [out_of_contact] Title jay-11"));
-    assert!(out_txt.stdout[0].contains("terminal t2 (unknown)"));
     assert!(out_txt.stdout[0].contains("- fox-12 [unknown] Title fox-12"));
     assert!(out_txt.stdout[0].contains("- wren-13 [ended] Title wren-13"));
     assert!(out_txt.stdout[0].contains("terminal t4, omp session"));
     assert!(out_txt.stdout[0].contains("holds: #10009 claimed"));
-    assert!(out_txt.stdout[0].contains("condition: out_of_contact"));
     assert!(out_txt.stdout[0].contains("condition: unregistered"));
     assert!(out_txt.stdout[0].contains("condition: ended"));
-    assert_eq!(
-        out_txt.stdout[0]
-            .lines()
-            .filter(|l| *l == OUT_OF_CONTACT_HINT)
-            .count(),
-        2
-    );
 
     // JSON mode without --with-text
     let http_json = RecordingHttp::with_responses(vec![(200, body)]);
@@ -533,15 +486,11 @@ fn out_of_contact_renders_plainly_with_single_fixed_hint_in_text_and_in_json() {
     assert_eq!(reqs_json.len(), 1);
     let parsed: serde_json::Value = serde_json::from_str(&out_json.stdout[0]).unwrap();
     assert!(parsed.get("text").is_none());
-    assert_eq!(parsed["flights"][0]["session"], "out_of_contact");
-    assert_eq!(parsed["flights"][0]["condition"], "out_of_contact");
-    assert_eq!(parsed["flights"][1]["session"], "out_of_contact");
-    assert_eq!(parsed["flights"][1]["activity"], "unknown");
-    assert_eq!(parsed["flights"][2]["session"], "unknown");
-    assert_eq!(parsed["flights"][2]["condition"], "unregistered");
-    assert_eq!(parsed["flights"][3]["session"], "ended");
-    assert!(parsed["flights"][3]["activity"].is_null());
-    assert_eq!(parsed["flights"][3]["condition"], "ended");
+    assert_eq!(parsed["flights"][0]["session"], "unknown");
+    assert_eq!(parsed["flights"][0]["condition"], "unregistered");
+    assert_eq!(parsed["flights"][1]["session"], "ended");
+    assert!(parsed["flights"][1]["activity"].is_null());
+    assert_eq!(parsed["flights"][1]["condition"], "ended");
 }
 
 #[test]

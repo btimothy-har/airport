@@ -3,7 +3,7 @@
 use crate::copies::mkdir_0700;
 use crate::host::{Clock, SystemClock, write_file_0600};
 use crate::text::{escape_braces, is_js_ws};
-use airport_protocol::FlightRecord;
+use airport_protocol::{FlightEffort, FlightRecord, Tower};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -19,6 +19,7 @@ pub const BIRDS: [&str; 47] = [
     "widgeon",
 ];
 
+pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
 pub const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,6 +276,131 @@ pub async fn acquire_launch_lock(
         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
     }
     Ok(settled_guard)
+}
+
+pub fn flight_token_path(home: &Path, space: &str, id: &str) -> PathBuf {
+    home.join("spaces")
+        .join(space)
+        .join(format!("flight-{id}.token"))
+}
+
+pub fn flight_token_id_path(home: &Path, space: &str, id: &str) -> PathBuf {
+    home.join("spaces")
+        .join(space)
+        .join(format!("flight-{id}.token-id"))
+}
+
+pub fn flight_role_path(home: &Path, space: &str, id: &str) -> PathBuf {
+    home.join("spaces")
+        .join(space)
+        .join(format!("flight-{id}.md"))
+}
+
+pub fn new_run_id() -> Result<String, String> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes).map_err(|e| format!("cannot generate run id: {e}"))?;
+    Ok(format!("run_{:016x}", u64::from_be_bytes(bytes)))
+}
+
+pub fn effort_pick(effort: Option<FlightEffort>) -> Option<(&'static str, &'static str)> {
+    match effort {
+        Some(FlightEffort::Lo) => Some(("smol", "low")),
+        Some(FlightEffort::Hi) => Some(("slow", "high")),
+        _ => None,
+    }
+}
+
+pub fn launch_cwd(main: &Path, worktree: Option<&Path>, subfolder: Option<&str>) -> PathBuf {
+    match worktree {
+        Some(wt) => match subfolder.filter(|s| !s.is_empty()) {
+            Some(sub) if wt.join(sub).is_dir() => wt.join(sub),
+            _ => wt.to_path_buf(),
+        },
+        None => main.to_path_buf(),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ServerUrlArg<'a> {
+    File(&'a Path),
+    Url(&'a str),
+}
+
+impl<'a> ServerUrlArg<'a> {
+    pub fn env_var(self) -> &'static str {
+        match self {
+            Self::File(_) => "AIRPORT_SERVER_URL_FILE",
+            Self::Url(_) => "AIRPORT_SERVER_URL",
+        }
+    }
+
+    pub fn arg_value(self) -> String {
+        match self {
+            Self::File(p) => p.to_string_lossy().into_owned(),
+            Self::Url(u) => u.to_string(),
+        }
+    }
+}
+
+pub fn flight_shell_line(
+    flight: &FlightRecord,
+    restart: Option<&LaunchRestart>,
+    run_id: &str,
+    url: ServerUrlArg<'_>,
+) -> String {
+    let pick = effort_pick(flight.effort);
+    let choose = pick.map_or_else(String::new, |(r, t)| {
+        format!("case \"$(omp config get modelRoles --json 2> /dev/null)\" in *'\"{r}\":'*) effort_flag=--model=@{r} ;; *) effort_flag=--thinking={t} ;; esac; ")
+    });
+    let url_var = url.env_var();
+    let cont = if matches!(restart, Some(LaunchRestart::Continued)) {
+        " --continue"
+    } else {
+        ""
+    };
+    let eff = if pick.is_some() {
+        " \"$effort_flag\""
+    } else {
+        ""
+    };
+    format!(
+        "{choose}unset AIRPORT_ADMIN_TOKEN_FILE; {url_var}=\"${{12}}\" AIRPORT_TOKEN_FILE=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn flight_shell_argv(
+    shell: &str,
+    line: &str,
+    home: &Path,
+    install: &Path,
+    tower: &Tower,
+    flight: &FlightRecord,
+    tower_label: &str,
+    role_path: &Path,
+    restart: Option<&LaunchRestart>,
+    url: ServerUrlArg<'_>,
+) -> Vec<String> {
+    let ps = |p: PathBuf| p.to_string_lossy().into_owned();
+    vec![
+        shell.to_string(),
+        "-lic".to_string(),
+        line.to_string(),
+        "flight".to_string(),
+        flight_charter(flight, restart),
+        flight.id.clone(),
+        ps(install.join("omp-session/flight/flight.yml")),
+        ps(home.to_path_buf()),
+        tower.id.clone(),
+        ps(install.join("omp-session/shared/extension.ts")),
+        tower.place_key.clone(),
+        tower_label.to_string(),
+        flight.repo.main.clone(),
+        ps(role_path.to_path_buf()),
+        flight.title.clone(),
+        url.arg_value(),
+        ps(flight_token_path(home, &tower.id, &flight.id)),
+    ]
 }
 
 #[cfg(test)]

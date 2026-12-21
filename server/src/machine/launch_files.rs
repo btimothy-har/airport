@@ -5,35 +5,16 @@ use std::path::{Path, PathBuf};
 
 use airport_machine::copies::mkdir_0700;
 use airport_machine::host::{atomic_symlink, write_file_0600};
-use airport_machine::launch::flight_role;
+use airport_machine::launch::{
+    FLIGHT_TEMPLATE, flight_role, flight_role_path, flight_token_id_path, flight_token_path,
+};
 use airport_protocol::{FlightRecord, MintTokenRequest, TokenRole};
 
 use crate::auth::AuthIdentity;
-use crate::auth::store::{RevokeOutcome, mint_token, revoke_token};
+use crate::auth::routes::revoke_and_close;
+use crate::auth::store::{RevokeOutcome, mint_token};
+use crate::connections::ConnectionRegistry;
 use crate::store::Store;
-
-pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
-
-pub fn flight_role_path(airport_home: &Path, space: &str, id: &str) -> PathBuf {
-    airport_home
-        .join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.md"))
-}
-
-pub fn flight_token_path(airport_home: &Path, space: &str, id: &str) -> PathBuf {
-    airport_home
-        .join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.token"))
-}
-
-pub fn flight_token_id_path(airport_home: &Path, space: &str, id: &str) -> PathBuf {
-    airport_home
-        .join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.token-id"))
-}
 
 fn tower_controller_identity(space: &str) -> AuthIdentity {
     AuthIdentity {
@@ -67,6 +48,7 @@ pub fn write_flight_role(
 
 pub fn revoke_flight_token(
     store: &Store,
+    connections: &ConnectionRegistry,
     airport_home: &Path,
     space: &str,
     id: &str,
@@ -79,7 +61,12 @@ pub fn revoke_flight_token(
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     if !token_id.is_empty() {
-        match revoke_token(store, &token_id, &tower_controller_identity(space)) {
+        match revoke_and_close(
+            store,
+            connections,
+            &token_id,
+            &tower_controller_identity(space),
+        ) {
             Ok(RevokeOutcome::Revoked | RevokeOutcome::NotFound) => {}
             Ok(RevokeOutcome::BootstrapProtected) => {
                 return Err("cannot revoke bootstrap token".into());
@@ -95,6 +82,7 @@ pub fn revoke_flight_token(
 
 pub fn mint_flight_token(
     store: &Store,
+    connections: &ConnectionRegistry,
     airport_home: &Path,
     space: &str,
     id: &str,
@@ -112,7 +100,12 @@ pub fn mint_flight_token(
     .map_err(|e| format!("cannot mint pilot token: {e:?}"))?;
     let target = Path::new(&minted.token_file);
     if !target.is_absolute() {
-        let _ = revoke_token(store, &minted.token_id, &tower_controller_identity(space));
+        let _ = revoke_and_close(
+            store,
+            connections,
+            &minted.token_id,
+            &tower_controller_identity(space),
+        );
         return Err("server returned a non-absolute token_file path".into());
     }
     let (link, id_file) = (
@@ -126,7 +119,12 @@ pub fn mint_flight_token(
                 .map_err(|e| format!("cannot symlink {}: {e}", link.display()))
         });
     if let Err(err) = write_res {
-        let _ = revoke_token(store, &minted.token_id, &tower_controller_identity(space));
+        let _ = revoke_and_close(
+            store,
+            connections,
+            &minted.token_id,
+            &tower_controller_identity(space),
+        );
         let _ = fs::remove_file(&id_file);
         return Err(err);
     }
@@ -220,8 +218,8 @@ mod tests {
                 .map_err(internal)
             })
             .unwrap();
-
-        mint_flight_token(&store, &ap_home, "tw_1", "falcon-10", "t_new").unwrap();
+        let connections = ConnectionRegistry::new();
+        mint_flight_token(&store, &connections, &ap_home, "tw_1", "falcon-10", "t_new").unwrap();
         let id_file = flight_token_id_path(&ap_home, "tw_1", "falcon-10");
         let link = flight_token_path(&ap_home, "tw_1", "falcon-10");
         assert_eq!(
@@ -249,7 +247,20 @@ mod tests {
         assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from(&stored_file));
         assert!(!fs::read_to_string(&link).unwrap().trim().is_empty());
 
-        revoke_flight_token(&store, &ap_home, "tw_1", "falcon-10").unwrap();
+        let pilot_id = AuthIdentity {
+            role: TokenRole::Pilot,
+            tower_id: Some("tw_1".into()),
+            flight_id: Some("falcon-10".into()),
+            terminal_key: Some("t_new".into()),
+        };
+        let (_conn_guard, close_rx) = connections.register(&token_id, &pilot_id, None, None);
+        assert!(!*close_rx.borrow());
+
+        revoke_flight_token(&store, &connections, &ap_home, "tw_1", "falcon-10").unwrap();
+        assert!(
+            *close_rx.borrow(),
+            "revoking pilot token must close its open connections"
+        );
         assert!(fs::symlink_metadata(&link).is_err() && !id_file.exists());
         let revoked_at: Option<i64> = store
             .with_conn(|c| {
@@ -264,11 +275,21 @@ mod tests {
         assert!(revoked_at.is_some());
 
         // Idempotent when files are already gone.
-        revoke_flight_token(&store, &ap_home, "tw_1", "falcon-10").unwrap();
+        revoke_flight_token(&store, &connections, &ap_home, "tw_1", "falcon-10").unwrap();
 
         // Rollback when symlink rename fails (existing directory at link path): revokes token and removes id file.
         fs::create_dir_all(&link).unwrap();
-        assert!(mint_flight_token(&store, &ap_home, "tw_1", "falcon-10", "t_fail").is_err());
+        assert!(
+            mint_flight_token(
+                &store,
+                &connections,
+                &ap_home,
+                "tw_1",
+                "falcon-10",
+                "t_fail"
+            )
+            .is_err()
+        );
         assert!(!id_file.exists());
         let live_count: i64 = store
             .with_conn(|c| {

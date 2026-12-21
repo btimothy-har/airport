@@ -1,8 +1,9 @@
 use super::*;
-use crate::http::ServerConfig;
+use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, ServerConfig, TOKEN_FILE_ENV};
 use crate::test_support::{FakeClock, spawn_http};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, RunOptions};
+use airport_protocol::FlightEffort;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
@@ -264,14 +265,6 @@ fn launch_flight_happy_path_shell_execution_cwd_and_missing_template() {
         let sh_args = &run_call[dash + 3..]; // <line>, "flight", $1..$13
         let line = &sh_args[0];
         assert!(
-            line.contains("curl -sS --max-time 2 -K -"),
-            "expected stdin curl config in {line}"
-        );
-        assert!(
-            !line.contains("Authorization: Bearer $(cat"),
-            "token must never appear in curl argv: {line}"
-        );
-        assert!(
             !line.contains("pilot-tok"),
             "generated line must hold no token path/text directly: {line}"
         );
@@ -298,7 +291,6 @@ fn launch_flight_happy_path_shell_execution_cwd_and_missing_template() {
             "bad run id: {run_line}"
         );
         assert!(line.contains(&format!("AIRPORT_RUN_ID=\"{run_line}\"")));
-        assert!(line.contains(&format!(r#"{{"run_id":"{run_line}"}}"#)));
         assert!(text.contains("admin=UNSET\n"));
         assert!(text.contains(&format!("url={url}\n")));
         assert!(text.contains(&format!(

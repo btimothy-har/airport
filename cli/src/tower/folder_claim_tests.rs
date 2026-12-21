@@ -3,11 +3,11 @@ use super::folder_claim::{
     ensure_folder_available, folder_held_by_tower_message, folder_held_message, is_claim_stale,
     list_folder_claims, read_live_terminals, revoke_controller_token, run_tower,
 };
-use super::types::{AppSpace, AppTab, AppTerminal};
 use crate::herdr::TerminalInfo;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
+use airport_machine::herdr_app::{AppSpace, AppTab, AppTerminal};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{SystemClock, env_of};
 use airport_protocol::{ControllerRecord, FolderClaim, Tower};
