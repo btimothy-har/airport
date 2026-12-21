@@ -7,4 +7,4 @@ pub mod runtime;
 
 pub use contract::*;
 pub use feed::HerdrFeed;
-pub use runtime::MachineRuntime;
+pub use runtime::{MachineRuntime, SettlingGuard};

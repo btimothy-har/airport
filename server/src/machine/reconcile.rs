@@ -10,6 +10,7 @@ use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
 use crate::contract::ServerEvent;
 use crate::machine::feed::HerdrFeed;
+use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
 
@@ -22,6 +23,7 @@ pub struct ReconcileDeps {
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub connections: Arc<ConnectionRegistry>,
     pub feed: Arc<HerdrFeed>,
+    pub machine: Arc<MachineRuntime>,
 }
 
 /// True iff `session_key` belongs to `tower_id` (`{tower_id}/...`) and ends with `@{terminal}`.
@@ -66,7 +68,7 @@ struct SessionCandidate {
 /// Reconciles every non-ended session and orphaned ticket holder on `terminal` across all active
 /// towers (`towers.ended_at IS NULL`) when Herdr emits `TerminalEnded` or `TerminalLost`.
 pub fn reconcile_terminal_ended(deps: &ReconcileDeps, terminal: &str) -> Result<(), StoreError> {
-    if !deps.feed.is_terminal_gone(terminal) {
+    if deps.machine.is_settling_terminal(terminal) || !deps.feed.is_terminal_gone(terminal) {
         return Ok(());
     }
     reconcile_matching(deps, |t| t == terminal)
@@ -79,7 +81,9 @@ pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
         return Ok(());
     };
     reconcile_matching(deps, |t| {
-        !t.starts_with("controller:") && !live_terminals.contains(t)
+        !t.starts_with("controller:")
+            && !deps.machine.is_settling_terminal(t)
+            && !live_terminals.contains(t)
     })
 }
 
@@ -185,7 +189,10 @@ pub(crate) fn end_session_and_release(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        if !tower_is_active(&tx, tower_id)? || !deps.feed.is_terminal_gone(terminal) {
+        if !tower_is_active(&tx, tower_id)?
+            || deps.machine.is_settling_terminal(terminal)
+            || !deps.feed.is_terminal_gone(terminal)
+        {
             return Ok(None);
         }
         let updated = tx
@@ -250,7 +257,10 @@ pub(crate) fn release_orphan_holder(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        if !tower_is_active(&tx, tower_id)? || !deps.feed.is_terminal_gone(terminal) {
+        if !tower_is_active(&tx, tower_id)?
+            || deps.machine.is_settling_terminal(terminal)
+            || !deps.feed.is_terminal_gone(terminal)
+        {
             return Ok(None);
         }
         let non_ended: Option<(String, Option<i64>)> = tx
@@ -343,6 +353,7 @@ mod tests {
             events_tx,
             connections: ConnectionRegistry::new(),
             feed: HerdrFeed::new(),
+            machine: Arc::new(MachineRuntime::for_tests()),
         };
         (dir, deps, events_rx)
     }

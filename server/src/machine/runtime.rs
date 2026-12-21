@@ -19,6 +19,28 @@ pub struct MachineRuntime {
     pub path_env: Option<String>,
     open_tower_lock: Arc<tokio::sync::Mutex<()>>,
     tower_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    settling_terminals: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+pub struct SettlingGuard {
+    terminal: String,
+    settling: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for SettlingGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .settling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(count) = guard.get_mut(&self.terminal) {
+            if *count <= 1 {
+                guard.remove(&self.terminal);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
 }
 
 fn trimmed_var(env: &dyn Env, key: &str) -> Option<String> {
@@ -77,6 +99,7 @@ impl MachineRuntime {
             path_env,
             open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
             tower_locks: Mutex::new(HashMap::new()),
+            settling_terminals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -93,6 +116,7 @@ impl MachineRuntime {
             path_env: None,
             open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
             tower_locks: Mutex::new(HashMap::new()),
+            settling_terminals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -124,6 +148,26 @@ impl MachineRuntime {
             .iter()
             .map(|p| ("PATH".into(), p.clone()))
             .collect()
+    }
+
+    pub fn hold_settling_terminal(&self, terminal: impl Into<String>) -> SettlingGuard {
+        let terminal = terminal.into();
+        let mut guard = self
+            .settling_terminals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard.entry(terminal.clone()).or_insert(0) += 1;
+        SettlingGuard {
+            terminal,
+            settling: Arc::clone(&self.settling_terminals),
+        }
+    }
+
+    pub fn is_settling_terminal(&self, terminal: &str) -> bool {
+        self.settling_terminals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(terminal)
     }
 }
 
@@ -221,5 +265,19 @@ mod tests {
         assert!(Arc::ptr_eq(&a1, &a2));
         assert!(!Arc::ptr_eq(&a1, &b));
         assert!(Arc::ptr_eq(&rt.open_tower_lock(), &rt.open_tower_lock()));
+    }
+
+    #[test]
+    fn settling_terminal_guard_is_refcounted_and_clears_on_drop() {
+        let rt = MachineRuntime::for_tests();
+        assert!(!rt.is_settling_terminal("t1"));
+        let g1 = rt.hold_settling_terminal("t1");
+        assert!(rt.is_settling_terminal("t1"));
+        assert!(!rt.is_settling_terminal("t2"));
+        let g2 = rt.hold_settling_terminal("t1");
+        drop(g1);
+        assert!(rt.is_settling_terminal("t1"));
+        drop(g2);
+        assert!(!rt.is_settling_terminal("t1"));
     }
 }
