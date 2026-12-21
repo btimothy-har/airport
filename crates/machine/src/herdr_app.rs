@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::run::{CommandRunner, RunOptions};
@@ -129,6 +129,105 @@ pub fn park_terminal(
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct NewTabResult {
+    pub tab: String,
+    pub terminal: String,
+}
+
+#[derive(Deserialize)]
+struct NewSpaceResponse {
+    space: String,
+}
+
+#[derive(Serialize)]
+struct NewTabPayload<'a> {
+    space: &'a str,
+    name: &'a str,
+    folder: &'a str,
+    argv: &'a [String],
+    focus: bool,
+}
+
+/// Lists workspaces and tabs via `herdr-app ls`.
+pub fn list_spaces(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+) -> Result<Vec<AppSpace>, HerdrAppError> {
+    let resp: SpacesResponse = app_json(runner, env, &["ls"])?;
+    Ok(resp.spaces)
+}
+
+/// Creates a new Herdr workspace at `folder` via `herdr-app do space.new` and returns its id.
+pub fn new_space(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+    folder: &str,
+) -> Result<String, HerdrAppError> {
+    let payload = json!({ "folder": folder }).to_string();
+    let resp: NewSpaceResponse = app_json(runner, env, &["do", "space.new", &payload])?;
+    Ok(resp.space)
+}
+
+/// Opens a tab in `space` via `herdr-app do tab.new`.
+pub fn new_tab(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+    space: &str,
+    name: &str,
+    folder: &str,
+    argv: &[String],
+    focus: bool,
+) -> Result<NewTabResult, HerdrAppError> {
+    let payload = serde_json::to_string(&NewTabPayload {
+        space,
+        name,
+        folder,
+        argv,
+        focus,
+    })
+    .map_err(|e| HerdrAppError {
+        message: format!("herdr-app tab.new failed: {e}"),
+        kind: None,
+    })?;
+    app_json(runner, env, &["do", "tab.new", &payload])
+}
+
+/// Moves `tab_id` to 1-based `index` via `herdr-app do tab.move`.
+pub fn move_tab(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+    tab_id: &str,
+    index: usize,
+) -> Result<(), HerdrAppError> {
+    let payload = json!({ "id": tab_id, "index": index }).to_string();
+    let _: Value = app_json(runner, env, &["do", "tab.move", &payload])?;
+    Ok(())
+}
+
+/// Splits `pane` in `direction` via `herdr-app do pane.split`.
+pub fn split_pane(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+    pane: &str,
+    direction: &str,
+) -> Result<(), HerdrAppError> {
+    let payload = json!({ "direction": direction, "pane": pane }).to_string();
+    let _: Value = app_json(runner, env, &["do", "pane.split", &payload])?;
+    Ok(())
+}
+
+/// Focuses `pane` via `herdr-app do pane.focus`.
+pub fn focus_pane(
+    runner: &dyn CommandRunner,
+    env: &[(&str, String)],
+    pane: &str,
+) -> Result<(), HerdrAppError> {
+    let payload = json!({ "pane": pane }).to_string();
+    let _: Value = app_json(runner, env, &["do", "pane.focus", &payload])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +332,57 @@ mod tests {
             assert_eq!(err.kind.as_deref(), kind, "{name}");
             assert!(err.message.contains(needle), "{name}: {}", err.message);
         }
+    }
+
+    #[test]
+    fn tower_wrappers_encode_herdr_app_commands_and_decode_responses() {
+        let ls_runner = ScriptedRunner::new(
+            0,
+            r#"{"spaces":[{"id":"sp1","folder":"/repo","machine":null,"tabs":[],"active":true}]}"#,
+            "",
+        );
+        let spaces = list_spaces(&ls_runner, &[]).unwrap();
+        assert_eq!(spaces.len(), 1);
+        assert_eq!(spaces[0].id, "sp1");
+        assert!(spaces[0].is_local_machine());
+        assert_eq!(ls_runner.seen.lock().unwrap()[0].args, vec!["ls"]);
+
+        let ns_runner = ScriptedRunner::new(0, r#"{"space":"sp2"}"#, "");
+        assert_eq!(new_space(&ns_runner, &[], "/repo").unwrap(), "sp2");
+        assert_eq!(
+            ns_runner.seen.lock().unwrap()[0].args,
+            vec!["do", "space.new", r#"{"folder":"/repo"}"#]
+        );
+
+        let tab_runner = ScriptedRunner::new(0, r#"{"tab":"tb1","terminal":"t9"}"#, "");
+        let argv = vec!["omp".to_string()];
+        let res = new_tab(&tab_runner, &[], "sp1", "tower", "/repo", &argv, false).unwrap();
+        assert_eq!(
+            res,
+            NewTabResult {
+                tab: "tb1".into(),
+                terminal: "t9".into()
+            }
+        );
+
+        let ok_runner = ScriptedRunner::new(0, "{}", "");
+        move_tab(&ok_runner, &[], "tb1", 1).unwrap();
+        split_pane(&ok_runner, &[], "p1", "down").unwrap();
+        focus_pane(&ok_runner, &[], "p1").unwrap();
+        let args: Vec<Vec<String>> = ok_runner
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.args.clone())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                vec!["do", "tab.move", r#"{"id":"tb1","index":1}"#],
+                vec!["do", "pane.split", r#"{"direction":"down","pane":"p1"}"#],
+                vec!["do", "pane.focus", r#"{"pane":"p1"}"#],
+            ]
+        );
     }
 }

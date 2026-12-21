@@ -5,14 +5,14 @@ use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::herdr::{TerminalInfo, app_json, hc_json, label_terminal};
 use crate::http::Transport;
-use crate::places::folder_place_key;
 use crate::tower::controller_command::controller_folder;
 use crate::tower::folder_claim::{
     FolderClaimError, FolderClaimErrorKind, KnownTowerEntry, ensure_folder_available,
     list_folder_claims, read_live_terminals, release_folder_claim, revoke_controller_token,
 };
-use crate::tower::tower_store::{TowerClient, server_place_key, tower_folder};
+use crate::tower::tower_store::{TowerClient, tower_folder};
 use airport_machine::Clock;
+use airport_machine::claims::{folder_place_key, server_place_key};
 use airport_machine::controller::{
     CONTROLLER_STARTING_MS, SpacePaths, controller_argv, is_own_shell, shell_line, write_role,
 };

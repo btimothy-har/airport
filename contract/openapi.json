@@ -713,7 +713,17 @@
               }
             }
           },
-          "501": {
+          "502": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -1293,7 +1303,17 @@
               }
             }
           },
-          "501": {
+          "502": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -7401,18 +7421,15 @@
       },
       "OpenTowerRequest": {
         "type": "object",
-        "required": [
-          "folder"
-        ],
         "properties": {
           "folder": {
-            "type": "string"
-          },
-          "workspace_id": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "restore": {
+            "type": "boolean"
           }
         }
       },

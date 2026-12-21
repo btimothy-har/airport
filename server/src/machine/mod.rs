@@ -8,12 +8,16 @@ pub mod launch_files;
 pub(crate) mod live;
 pub mod messages;
 pub mod new_flight;
+pub mod open_tower;
+mod open_tower_claims;
+mod open_tower_tab;
 pub mod park;
 pub mod plans;
 pub mod reconcile;
 pub mod routes;
 pub mod runtime;
 pub mod sessions;
+pub mod start_flight;
 #[cfg(test)]
 pub(crate) mod test_support;
 

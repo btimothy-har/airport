@@ -1,13 +1,13 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::{AirportError, auth, guards};
+use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     PatchPlaceSettingsRequest, PlaceSettings, PlaceSettingsListResponse,
     ResolvePlaceSettingsResponse, Tower,
 };
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 const PLACE_USAGE: &str = "place needs set | list | show | remove";
 const SET_USAGE: &str = "place set [<folder>] [--worktree-folder <dir> | --clear-worktree-folder] [--extra-path <rel>]... [--clear-extra-paths] [--setup-command <cmd> | --clear-setup-command]";
@@ -127,24 +127,6 @@ fn parse_set_args(args: &[String]) -> Result<ParsedSet, AirportError> {
     Ok(out)
 }
 
-pub(crate) fn lexical_abs(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    if out.as_os_str().is_empty() {
-        PathBuf::from("/")
-    } else {
-        out
-    }
-}
-
 pub fn repo_path(
     given: &str,
     cwd: Option<&Path>,
@@ -165,11 +147,6 @@ pub fn repo_path(
             .join(given)
     };
     Ok(lexical_abs(&joined))
-}
-
-pub fn folder_place_key(dir: &Path) -> String {
-    let resolved = fs::canonicalize(dir).unwrap_or_else(|_| lexical_abs(dir));
-    resolved.to_string_lossy().into_owned()
 }
 
 pub(crate) fn is_server_older(err: &ClientError) -> bool {

@@ -1,10 +1,9 @@
 //! Server `api_version` preflight, install-folder check, and seams for `airport open tower`.
 
 use crate::AirportError;
-use crate::auth::{airport_home, user_home_with_override};
 use crate::herdr::{TerminalInfo, app_json};
-use crate::http::{HttpClient, ServerConfig, Transport};
-use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key};
+use crate::http::{HttpClient, RetryPolicy, ServerConfig, Transport, UreqTransport};
+use crate::places::SERVER_OLDER_MESSAGE;
 use crate::tower::controller_command::controller_folder;
 use crate::tower::folder_claim::{FolderClaimError, ensure_folder_available, read_live_terminals};
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
@@ -13,18 +12,20 @@ use crate::tower::tower_tab::{
     EnsureOutcome, FolderClaimContext, TowerTabContext, ensure_controller, ensure_tower_panes,
     fresh_space, known_map, tower_tab,
 };
+use airport_machine::claims::folder_place_key;
 use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::copies::real;
 use airport_machine::herdr_app::SpacesResponse;
 use airport_machine::repo::server_plain_place_text;
-use airport_machine::run::CommandRunner;
-use airport_machine::{Clock, Env};
-use airport_protocol::{API_VERSION, HealthResponse};
+use airport_machine::{Clock, Env, SystemClock};
+use airport_protocol::{API_VERSION, HealthResponse, OpenTowerRequest, OpenTowerResponse};
 use serde::Serialize;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
+const OPEN_TOWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// Fail-closed check that the running server speaks at least `API_VERSION`.
 /// Older servers omitting `api_version` decode to `0` and are refused with `SERVER_OLDER_MESSAGE`.
 pub fn check_server_api_version<T: Transport, C: Clock>(
@@ -205,19 +206,35 @@ where
     Ok(said)
 }
 
-#[allow(clippy::too_many_arguments)]
+fn open_tower_client(env: &dyn Env) -> Result<HttpClient, AirportError> {
+    let cfg = ServerConfig::require_from_env(env)?;
+    let base = cfg.admin_client(env)?;
+    Ok(HttpClient::with_parts(
+        UreqTransport::with_timeouts(Duration::from_secs(5), OPEN_TOWER_TIMEOUT),
+        SystemClock,
+        cfg.base_url(),
+        base.token_file().map(Path::to_path_buf),
+        RetryPolicy::default(),
+    ))
+}
+
+pub(crate) fn post_open_tower<T: Transport, C: Clock>(
+    client: &HttpClient<T, C>,
+    req: &OpenTowerRequest,
+) -> Result<OpenTowerResponse, AirportError> {
+    client
+        .post_json("/api/v1/machine/towers/open", req, true)
+        .map_err(|err| AirportError::new(err.message))
+}
+
 pub(crate) fn run_open_tower_with<T, C, L>(
     install_dir: Option<&Path>,
-    home: &Path,
-    user_home: &Path,
-    make_store: impl FnOnce() -> Result<TowerClient<T, C>, AirportError>,
-    runner: &dyn CommandRunner,
-    clock: &dyn Clock,
+    make_client: impl FnOnce() -> Result<HttpClient<T, C>, AirportError>,
     layout_sync: L,
 ) -> Result<Vec<String>, AirportError>
 where
-    T: Transport + Clone,
-    C: Clock + Clone,
+    T: Transport,
+    C: Clock,
     L: FnOnce(&Path) -> Result<(), AirportError>,
 {
     let install = require_install_dir(install_dir)?;
@@ -226,25 +243,11 @@ where
         .and_then(|herdr_home| layout_sync(herdr_home).err())
         .map(|err| format!("layout: {}", err.message));
 
-    let store = make_store()?;
-    check_server_api_version(store.admin_client())?;
-    let ctx = TowerTabContext {
-        install,
-        home,
-        user_home,
-        runner,
-        clock,
-    };
-    let said = give_tower(
-        &ctx,
-        &store,
-        true,
-        None::<fn() -> Result<String, FolderClaimError>>,
-        None,
-    )?;
+    let client = make_client()?;
+    let resp = post_open_tower(&client, &OpenTowerRequest::default())?;
     let mut lines = Vec::new();
-    if let Some(msg) = said {
-        lines.push(msg);
+    if !resp.text.is_empty() {
+        lines.push(resp.text);
     }
     if let Some(err) = layout_error {
         lines.push(err);
@@ -259,61 +262,23 @@ where
 pub fn run_open_tower(
     env: &dyn Env,
     install_dir: Option<&Path>,
-    user_home_override: Option<&Path>,
-    runner: &dyn CommandRunner,
-    clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
-    let home = airport_home(env)?;
-    let user_home = user_home_with_override(env, user_home_override)?;
-    run_open_tower_with(
-        install_dir,
-        &home,
-        &user_home,
-        || {
-            let cfg = ServerConfig::require_from_env(env)?;
-            TowerClient::from_config(&cfg, env)
-        },
-        runner,
-        clock,
-        sync_layout_seam,
-    )
+    run_open_tower_with(install_dir, || open_tower_client(env), sync_layout_seam)
 }
 
-/// Runs `give_tower` for `airport choose` on a picked `folder`, using `make_space` only after
-/// folder/claim pre-checks pass.
-pub fn run_choose_give_tower(
-    env: &dyn Env,
-    install_dir: Option<&Path>,
-    user_home: &Path,
-    runner: &dyn CommandRunner,
-    clock: &dyn Clock,
+pub(crate) fn run_choose_open_tower_with<T: Transport, C: Clock>(
+    make_client: impl FnOnce() -> Result<HttpClient<T, C>, AirportError>,
     folder: &str,
-    make_space: &mut dyn FnMut() -> Result<String, AirportError>,
-) -> Result<Option<String>, FolderClaimError> {
-    let install = require_install_dir(install_dir)?;
-    let home = airport_home(env)?;
-    let cfg = ServerConfig::require_from_env(env)?;
-    let store = TowerClient::from_config(&cfg, env)?;
-    check_server_api_version(store.admin_client())?;
-    let ctx = TowerTabContext {
-        install,
-        home: &home,
-        user_home,
-        runner,
-        clock,
+) -> Result<Option<String>, AirportError> {
+    let client = make_client()?;
+    let req = OpenTowerRequest {
+        folder: Some(folder.to_string()),
+        restore: false,
     };
-    give_tower(
-        &ctx,
-        &store,
-        false,
-        Some(|| make_space().map_err(FolderClaimError::from)),
-        Some(Path::new(folder)),
-    )
+    let resp = post_open_tower(&client, &req)?;
+    Ok((!resp.text.is_empty()).then_some(resp.text))
 }
 
-pub fn has_saved_controller(env: &dyn Env, space_id: &str) -> Result<bool, AirportError> {
-    let cfg = ServerConfig::require_from_env(env)?;
-    let store = TowerClient::from_config(&cfg, env)?;
-    let tower = crate::ops::resolve_tower_for_workspace(store.admin_client(), space_id)?;
-    Ok(tower.and_then(|t| t.controller).is_some())
+pub fn run_choose_open_tower(env: &dyn Env, folder: &str) -> Result<Option<String>, AirportError> {
+    run_choose_open_tower_with(|| open_tower_client(env), folder)
 }

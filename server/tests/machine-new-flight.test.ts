@@ -369,6 +369,14 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("falcon-97");
 		expect(listWts().length).toBeGreaterThan(wtsBeforeDrop.length);
 
+		// Missing role template (LaunchErrorKind::Internal): returns 500 internal_error and drops worktree.
+		const wtsBeforeInternal = listWts();
+		fs.rmSync(path.join(installDir, "prompts/templates/FLIGHT_TEMPLATE.md"));
+		const rInternal = await postNew(tower.id, { id: "falcon-96", title: "NoTpl", charter: "Go" });
+		expect(rInternal.status).toBe(500);
+		expect(((await rInternal.json()) as ErrorBody).error).toBe("internal_error");
+		expect(listWts()).toEqual(wtsBeforeInternal);
+
 		// Authorization matrix (including malformed body rejected with 403 before JSON parse).
 		const otherCtrl = await mintTokenFile(srv, { role: "controller", tower_id: "tw_other", flight_id: null, terminal_key: "controller:tw_other" });
 		for (const [hdrs, rawBody, want] of [

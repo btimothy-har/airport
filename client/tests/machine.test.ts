@@ -38,6 +38,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/open",
 				body: { folder: "/work/repo" },
+				error: AirportError,
 			},
 			{
 
@@ -46,6 +47,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/start",
 				body: undefined,
+				error: AirportError,
 			},
 			{
 				name: "closeFlight",
