@@ -1,12 +1,15 @@
 //! Pure flight naming, title normalization, role template, and charter rendering helpers.
 
+use crate::copies::mkdir_0700;
+use crate::host::write_file_0600;
 use crate::text::{escape_braces, is_js_ws};
 use airport_protocol::FlightRecord;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
 pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
 pub const BIRDS: [&str; 47] = [
     "kestrel", "heron", "osprey", "falcon", "plover", "wren", "finch", "sparrow", "curlew",
@@ -191,4 +194,81 @@ pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<O
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+pub const LAUNCH_GAP_MS: i64 = 5_000;
+pub const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
+pub const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
+const LAUNCH_LOCK_POLL: Duration = Duration::from_millis(50);
+
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Holds `<user_home>/.local/state/airport-launch.lock` and records the settlement timestamp in
+/// `<user_home>/.local/state/airport-launch-settled` when dropped.
+pub struct LaunchLockGuard {
+    settled_file: PathBuf,
+    _lock: LockGuard,
+}
+
+impl Drop for LaunchLockGuard {
+    fn drop(&mut self) {
+        let temp = self
+            .settled_file
+            .with_extension(format!("{}.new", std::process::id()));
+        if write_file_0600(&temp, &format!("{}\n", now_epoch_ms())).is_ok() {
+            let _ = fs::rename(&temp, &self.settled_file);
+        }
+    }
+}
+
+/// Acquires `<user_home>/.local/state/airport-launch.lock`, waits until at least `gap` has
+/// elapsed since `<user_home>/.local/state/airport-launch-settled` (capped at `gap`), and returns
+/// a guard that writes the settlement timestamp and removes the lock on drop.
+pub async fn acquire_launch_lock(
+    user_home: &Path,
+    flight_id: &str,
+    gap: Duration,
+    wait_limit: Duration,
+    stale: Duration,
+) -> Result<LaunchLockGuard, String> {
+    let dir = user_home.join(".local/state");
+    mkdir_0700(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let lock = dir.join("airport-launch.lock");
+    let settled_file = dir.join("airport-launch-settled");
+    let deadline = Instant::now() + wait_limit;
+    let guard = loop {
+        if let Some(g) = try_lock_at(&lock, stale, SystemTime::now())
+            .map_err(|e| format!("cannot lock {}: {e}", lock.display()))?
+        {
+            break g;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "flight {flight_id} did not start: other launches held {} for a minute: try again shortly",
+                lock.display()
+            ));
+        }
+        tokio::time::sleep(LAUNCH_LOCK_POLL).await;
+    };
+    let settled_guard = LaunchLockGuard {
+        settled_file: settled_file.clone(),
+        _lock: guard,
+    };
+    let gap_ms = gap.as_millis() as i64;
+    if gap_ms > 0 {
+        let settled = fs::read_to_string(&settled_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0) as i64;
+        let wait_ms = (settled + gap_ms - now_epoch_ms()).min(gap_ms);
+        if wait_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(wait_ms as u64)).await;
+        }
+    }
+    Ok(settled_guard)
 }
