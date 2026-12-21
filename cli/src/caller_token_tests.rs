@@ -402,25 +402,21 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
     });
     f.ok("bypass", "place list", &[P0], "GET /api/v1/places");
     f.ok("bypass", "tower release", &[c0, c0], &s_rel);
-    let hl_v = format!(
-        r#"{{"status":"ok","api_version":{}}}"#,
-        airport_protocol::API_VERSION
-    );
-    let towers_403 = r#"403:{"error":"forbidden","message":"only human tokens can list towers"}"#;
-    let s_open_bypass = format!("GET /api/v1/health NONE; GET /api/v1/towers?place_key={enc_repo}");
-    let open_bypass = f.cli("bypass", "open tower", &[&hl_v, towers_403], &s_open_bypass);
+    let open_403 = r#"403:{"error":"forbidden","message":"human token required"}"#;
+    let open_ok = r#"{"tower_id":"tw_1","workspace_id":"sp1","terminal":"t1","created":true,"plain_omp":false,"text":""}"#;
+    let s_open = "POST /api/v1/machine/towers/open";
+    let open_bypass = f.cli("bypass", "open tower", &[open_403], s_open);
     assert_eq!(open_bypass.code, 1);
     assert!(
         open_bypass
             .stderr
             .iter()
-            .any(|l| l.contains("only human tokens can list towers"))
+            .any(|l| l.contains("human token required"))
     );
 
     // plain terminal: place list and open tower read XDG_CONFIG_HOME/airport/human-token (ignoring decoy server-home/human-token)
     f.ok("plain", "place list", &[P0], "GET /api/v1/places");
-    let open_plain = f.cli("plain", "open tower", &[&hl_v, towers_403], &s_open_bypass);
-    assert_eq!(open_plain.code, 1);
+    f.ok("plain", "open tower", &[open_ok], s_open);
 }
 
 #[test]

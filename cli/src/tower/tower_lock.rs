@@ -1,4 +1,4 @@
-//! Directory lock serializing `open tower` and `choose` for one airport home.
+//! Directory lock serializing `airport tower end` for one airport home (`open tower` and `choose` serialize in `airport-server` under `MachineRuntime::open_tower_lock()`).
 
 use crate::AirportError;
 use airport_machine::Clock;
@@ -22,7 +22,7 @@ fn time_from_ms(ms: i64) -> SystemTime {
     }
 }
 
-/// The tower lock for `home`, or `Ok(None)` while another `open tower` or `choose` holds it.
+/// The tower lock for `home`, or `Ok(None)` while another `airport tower end` holds it.
 pub(crate) fn take_tower_lock(
     home: &Path,
     stale_ms: u64,
@@ -43,8 +43,8 @@ pub(crate) fn take_tower_lock(
     .map_err(|e| AirportError::new(e.to_string()))
 }
 
-/// Runs `work` while holding `<home>/tower.lock`, waiting up to 30 s so concurrent `open tower`
-/// and `choose` calls serialize. Refreshes the lock's mtime every `refresh_ms` while alive.
+/// Runs `work` while holding `<home>/tower.lock`, waiting up to 30 s so concurrent `airport tower end`
+/// calls serialize. Refreshes the lock's mtime every `refresh_ms` while alive.
 pub fn with_tower_lock<T, F>(
     home: &Path,
     clock: &dyn Clock,

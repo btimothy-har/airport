@@ -146,7 +146,7 @@ describeCli("caller-token selection", target => {
 		f.world.shown = { space: "sp1", tab: f.world.spaces.find(s => s.id === "sp1")!.tabs[0].id };
 		const openTowerRes = await f.run(wrapped, ["open", "tower"], { env: pilotEnv });
 		expect(openTowerRes.code).toBe(1);
-		expect(openTowerRes.stderr).toContain("only human tokens can list");
+		expect(openTowerRes.stderr).toContain("human token required");
 
 		// Real server refuses pilot token on POST /api/v1/tokens directly (cli `new` hits places/resolve 403 earlier).
 		const pilotTok = fs.readFileSync(pilotMint.token_file, "utf8").trim();
