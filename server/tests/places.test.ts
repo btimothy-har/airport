@@ -250,7 +250,7 @@ describe("server place settings", () => {
 		const db = new Database(path.join(home, "airport.db"));
 		db.run(
 			"INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)",
-			[sp1, "heron-12", "Legacy", "Legacy", JSON.stringify(baseFlight.repo), "t3", 1002, JSON.stringify({ path: "/wt/legacy", branch: "wt/legacy", base: "refs/heads/main" })],
+			[sp1, "heron-12", "Second", "Second", JSON.stringify(baseFlight.repo), "t3", 1002, JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" })],
 		);
 		db.close();
 
