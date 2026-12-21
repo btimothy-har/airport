@@ -306,6 +306,43 @@ describe("controller inbox read and mark", () => {
 		).toBe(400);
 	});
 
+	test("stale inbox/read condition acknowledgement is ignored without disturbing existing marks", async () => {
+		const home = mkHome();
+		const { url, humanToken, standIn } = await startWithPilot(home);
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+
+		await putFlight(url, humanToken, t1, "f1", "ended flight");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+			method: "POST",
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+		});
+		await finishPilotAndWait(standIn, url, t1, ctrl);
+
+		// Acknowledge f1@p1's active ended condition via /inbox/read.
+		const activeMark = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
+			method: "POST",
+			body: JSON.stringify({
+				conditions: [{ flight_terminal: "f1@p1", condition: "ended" }],
+			}),
+		});
+		expect(activeMark.status).toBe(200);
+
+		// A stale held acknowledgement for a flight that is not held must not store a mark or disturb existing marks.
+		const staleMark = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
+			method: "POST",
+			body: JSON.stringify({
+				conditions: [{ flight_terminal: "f3@p3", condition: "held", hold_number: 1 }],
+			}),
+		});
+		expect(staleMark.status).toBe(200);
+
+		const state = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/${t1}/controller`, ctrl);
+		expect(state.status).toBe(200);
+		expect(state.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "ended" });
+		expect(state.body.conditions.some((c) => c.flight_terminal === "f3@p3")).toBe(false);
+	});
+
 	test("marking only post_cursor without cursor leaves unread ticket updates unread", async () => {
 		const home = mkHome("airport-inbox-nolog-");
 		const { url, humanToken } = await startServer(home);
