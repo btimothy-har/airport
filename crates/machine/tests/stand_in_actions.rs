@@ -143,14 +143,14 @@ async fn rejects_invalid_inputs_before_connecting() {
 async fn waits_for_exit_and_timeout_and_grants_request_timeout_headroom() {
     let (_tmp, l, c) = bind();
     let c = c.with_timeouts(Timeouts {
-        request: ms(80),
+        request: ms(100),
         feed_idle: ms(5000),
     });
     let srv = tokio::spawn(async move {
         let j1 = r#"{"terminal":"t1","ended":true,"reason":"exit","exit_code":7,"signal":null,"status":null,"turn":0,"children":[]}"#;
-        // 110 ms > request (80 ms), < wait (120 ms) + request (80 ms).
+        // 130 ms > max(wait 80 ms, request 100 ms), < wait + request (180 ms).
         let j2 = r#"{"terminal":"t1","ended":false,"reason":"timeout","exit_code":null,"signal":null,"status":"idle","turn":2,"children":[]}"#;
-        let (r1, r2) = (ok(&l, 0, j1).await, ok(&l, 110, j2).await);
+        let (r1, r2) = (ok(&l, 0, j1).await, ok(&l, 130, j2).await);
         let (silent, _) = l.accept().await.unwrap();
         tokio::time::sleep(ms(250)).await;
         drop(silent);
@@ -167,7 +167,7 @@ async fn waits_for_exit_and_timeout_and_grants_request_timeout_headroom() {
         (WaitReason::Exit, None, None, 0)
     );
 
-    let w2 = c.wait_terminal("t1", ms(120)).await.unwrap();
+    let w2 = c.wait_terminal("t1", ms(80)).await.unwrap();
     assert_eq!(
         (w2.ended, w2.reason, w2.exit_code),
         (false, WaitReason::Timeout, None)
