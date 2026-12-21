@@ -26,8 +26,7 @@ const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry, label: (author: string
 };
 /** What a flight's server condition asks of the controller, by condition. `terminal` is the flight's terminal. A screen is read with `--lines 0`: a read of lines above 0 sends scroll input to a program that tracks the mouse. */
 const CONDITION_NEWS: Record<InboxCondition, (terminal: string) => string> = {
-	ended: () => "run `airport check` in bash if you need to inspect the machine, then bring it to the user with whether you would start it again; start it again only on the user's yes.",
-	out_of_contact: () => "run `airport check` in bash to inspect the machine and reconcile its session, then decide whether to start it again or bring it to the user.",
+	ended: () => "bring it to the user with whether you would start it again; start it again only on the user's yes.",
 	unregistered: () => "close it and make it again; the second time, bring it to the user with what you would do.",
 	blocked: terminal => `read its screen with \`hc read ${terminal} --lines 0\`, and bring it to the user with what it waits on.`,
 	error: terminal => `read its screen with \`hc read ${terminal} --lines 0\`; bring it to the user with what it shows and what you would do.`,

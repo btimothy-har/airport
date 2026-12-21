@@ -381,7 +381,6 @@ mod tests {
                     terminal: "p1".into(),
                     run_id: "r1".into(),
                     presence: airport_protocol::SessionPresence::Live,
-                    grace_until: None,
                     ended_reason: None,
                 }),
             ),

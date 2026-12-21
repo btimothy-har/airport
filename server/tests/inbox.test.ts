@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 import { testServerEnv } from "../../testing/server.ts";
 
 interface InboxUnreadCounts {
@@ -30,6 +31,7 @@ interface ControllerInboxResponse {
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
+const standIns: HerdrStandIn[] = [];
 
 afterEach(async () => {
 	while (procs.length) {
@@ -41,6 +43,7 @@ afterEach(async () => {
 			// Best-effort cleanup.
 		}
 	}
+	while (standIns.length) await standIns.pop()!.close();
 	while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
 });
 
@@ -142,6 +145,25 @@ async function createTower(baseUrl: string, humanToken: string, id: string, plac
 	expect(res.status).toBe(201);
 }
 
+async function startWithPilot(home: string) {
+	const standIn = await startHerdrStandIn(home, [{ address: "p1", state: "live" }]);
+	standIns.push(standIn);
+	const server = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+	await standIn.waitConnected();
+	return { ...server, standIn };
+}
+
+async function finishPilotAndWait(standIn: HerdrStandIn, url: string, token: string) {
+	standIn.sendFinished("p1");
+	// Reconciliation runs in the server process; wait until the inbox sees the new condition.
+	for (const deadline = Date.now() + 2000; Date.now() < deadline; await Bun.sleep(20)) {
+		const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, token);
+		expect(inbox.status).toBe(200);
+		if (inbox.body.conditions.some(c => c.flight_terminal === "f1@p1" && c.condition === "ended")) return;
+	}
+	throw new Error("inbox did not report f1@p1 ended");
+}
+
 describe("controller inbox read and mark", () => {
 	test("inbox read performs zero SQLite writes even when controller_state has no row", async () => {
 		const home = mkHome();
@@ -183,7 +205,7 @@ describe("controller inbox read and mark", () => {
 
 	test("create_tower seeds log_cursor, inbox returns unread updates/messages/conditions, and mark read clears them", async () => {
 		const home = mkHome();
-		const { url, humanToken } = await startServer(home);
+		const { url, humanToken, standIn } = await startWithPilot(home);
 
 		// Create an older ticket update before t1 exists; create_tower must seed past it.
 		const preTicket = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
@@ -214,18 +236,14 @@ describe("controller inbox read and mark", () => {
 		);
 		expect(topic.status).toBe(201);
 
-		// 3. Flight f1 registers a session and says goodbye -> unread ended condition.
+		// 3. Herdr finishes the registered session -> unread ended condition.
 		await putFlight(url, humanToken, "t1", "f1", "first flight");
 		const reg = await req<{ run_id: string }>(`${url}/api/v1/towers/t1/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
 		expect(reg.status).toBe(201);
-		const bye = await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1" }),
-		});
-		expect(bye.status).toBe(200);
+		await finishPilotAndWait(standIn, url, ctrl);
 
 		const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
 		expect(inbox.status).toBe(200);
@@ -289,20 +307,16 @@ describe("controller inbox read and mark", () => {
 
 	test("old controller/read and new inbox coexist on shared flight_conditions without re-announcing or losing shared marks", async () => {
 		const home = mkHome();
-		const { url, humanToken } = await startServer(home);
+		const { url, humanToken, standIn } = await startWithPilot(home);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
 
 		await putFlight(url, humanToken, "t1", "f1", "ended flight");
 		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1" }),
-		});
+		await finishPilotAndWait(standIn, url, ctrl);
 
 		// Old caller marks both ended and machine-only shared condition.
 		const oldRead = await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
@@ -322,87 +336,26 @@ describe("controller inbox read and mark", () => {
 		expect(inbox.status).toBe(200);
 		expect(inbox.body.conditions).toEqual([]);
 
-		// Marking out_of_contact via /inbox/read must not break existing /controller/news or GET /controller.
-		const markOoc = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		// A stale held acknowledgement must not add a mark or disturb existing marks.
+		const staleMark = await req<InboxUnreadCounts>(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
-				conditions: [{ flight_terminal: "f3@p3", condition: "out_of_contact" }],
+				conditions: [{ flight_terminal: "f3@p3", condition: "held", hold_number: 1 }],
 			}),
 		});
-		expect(markOoc.status).toBe(200);
+		expect(staleMark.status).toBe(200);
 
-		// Old controller/news and GET /controller must return 200, keep shared intact, and exclude out_of_contact.
 		const oldNews = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/t1/controller/news`, ctrl);
 		expect(oldNews.status).toBe(200);
 		expect(oldNews.body.conditions).toContainEqual({ flight_terminal: "f2@p2", condition: "shared" });
-		expect(oldNews.body.conditions.some((c) => c.condition === "out_of_contact")).toBe(false);
+		expect(oldNews.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "ended" });
+		expect(oldNews.body.conditions.some((c) => c.flight_terminal === "f3@p3")).toBe(false);
 
 		const oldState = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/t1/controller`, ctrl);
 		expect(oldState.status).toBe(200);
 		expect(oldState.body.conditions).toContainEqual({ flight_terminal: "f2@p2", condition: "shared" });
-		expect(oldState.body.conditions.some((c) => c.condition === "out_of_contact")).toBe(false);
-	});
-
-	test("out_of_contact appears in inbox only after SSE connect sets connected_once and clears when a new run registers", async () => {
-		const home = mkHome("airport-ooc-");
-		// AIRPORT_PRESENCE_GRACE_MS also bounds the startup window for a newly registered run
-		// (connected_once = 0), so keep it well above a POST /sessions -> GET /inbox gap under load.
-		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "1000" });
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot = await mintToken(url, humanToken, "pilot", "t1", "f1");
-		await putFlight(url, humanToken, "t1", "f1", "ooc flight");
-
-		// Freshly registered session (never connected SSE): not out_of_contact in inbox.
-		const reg1 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
-			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
-		});
-		expect(reg1.status).toBe(201);
-		expect((await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
-
-		// Open pilot SSE so connected_once flips to 1, then drop SSE and wait for grace expiry.
-		const ac = new AbortController();
-		const sseRes = await fetch(
-			`${url}/api/v1/events?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`,
-			{ headers: { Authorization: `Bearer ${pilot}` }, signal: ac.signal },
-		);
-		expect(sseRes.status).toBe(200);
-		const liveDeadline = Date.now() + 5000;
-		let becameLive = false;
-		while (Date.now() < liveDeadline) {
-			const sessions = await req<{ sessions: Array<{ key: string; presence: string }> }>(
-				`${url}/api/v1/towers/t1/sessions`,
-				humanToken,
-			);
-			if (sessions.body.sessions.find((s) => s.key === "t1/f1@p1")?.presence === "live") {
-				becameLive = true;
-				break;
-			}
-			await Bun.sleep(20); // Poll subprocess HTTP state until async presence transition completes.
-		}
-		expect(becameLive).toBe(true);
-		ac.abort();
-
-		const deadline = Date.now() + 5000;
-		let gotOoc = false;
-		while (Date.now() < deadline) {
-			const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-			if (inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "out_of_contact")) {
-				gotOoc = true;
-				break;
-			}
-			await Bun.sleep(25);
-		}
-		expect(gotOoc).toBe(true);
-
-		// Registering a new run resets connected_once to 0, so out_of_contact disappears from inbox.
-		const reg2 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
-			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r2" }),
-		});
-		expect(reg2.status).toBe(201);
-		expect((await req<ControllerInboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+		expect(oldState.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "ended" });
+		expect(oldState.body.conditions.some((c) => c.flight_terminal === "f3@p3")).toBe(false);
 	});
 
 	test("marking only post_cursor without cursor leaves unread ticket updates unread", async () => {

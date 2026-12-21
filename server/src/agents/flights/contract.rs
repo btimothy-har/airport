@@ -52,8 +52,6 @@ pub struct FlightView {
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presence_changed_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grace_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
