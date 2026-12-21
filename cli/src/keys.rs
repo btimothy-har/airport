@@ -309,7 +309,7 @@ mod tests {
             (
                 "only two keys",
                 Some(
-                    r#"{"layout:airport": {"cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-shift-t": "airport.tickets"}}"#,
+                    r#"{"layout:airport": {"cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit"}}"#,
                 ),
                 r#"has a "layout:airport" section without them"#,
             ),

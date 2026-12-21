@@ -68,7 +68,6 @@ fn kill_terminal(runner: &dyn CommandRunner, address: &str) -> Result<(), Airpor
     }
 }
 
-
 pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>, AirportError> {
     if name == Some("tower") {
         let lines = run_open_tower(
