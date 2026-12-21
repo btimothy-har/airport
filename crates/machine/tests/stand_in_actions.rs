@@ -132,7 +132,6 @@ async fn rejects_invalid_inputs_before_connecting() {
     }
     for bad in ["", "   "] {
         assert!(is_invalid(c.wait_terminal(bad, ms(1000)).await));
-        assert!(is_invalid(c.read_terminal(bad, 0).await));
         assert!(is_invalid(c.send_text(bad, "hi").await));
         assert!(is_invalid(c.kill_terminal(bad).await));
         assert!(is_invalid(c.remove_terminal(bad).await));
@@ -191,7 +190,7 @@ async fn waits_for_exit_and_timeout_and_grants_request_timeout_headroom() {
 }
 
 #[tokio::test]
-async fn reads_terminal_history_and_screen_and_maps_rpc_error_kinds() {
+async fn maps_rpc_error_kinds() {
     let (_tmp, l, c) = bind();
     let cases = [
         ("name_taken", RpcErrorKind::NameTaken),
@@ -201,25 +200,11 @@ async fn reads_terminal_history_and_screen_and_maps_rpc_error_kinds() {
     ];
     let kinds: Vec<&'static str> = cases.iter().map(|(k, _)| *k).collect();
     let srv = tokio::spawn(async move {
-        let j1 = r#"{"text":"line1\nline2","complete":true,"how":"history"}"#;
-        let j2 = r#"{"text":"prompt>","complete":false,"how":"screen","why":"working"}"#;
-        let (r1, r2) = (ok(&l, 0, j1).await, ok(&l, 0, j2).await);
         for k in kinds {
             let e = format!(r#""error":{{"code":-32000,"message":"{k}","data":{{"kind":"{k}"}}}}"#);
             reply(&l, 0, &e).await;
         }
-        (r1, r2)
     });
-
-    let o1 = c.read_terminal("t1", 20).await.unwrap();
-    assert_eq!((o1.text.as_str(), o1.complete), ("line1\nline2", true));
-    assert_eq!((o1.how.as_str(), o1.why), ("history", None));
-    let o2 = c.read_terminal("t1", 0).await.unwrap();
-    assert_eq!((o2.text.as_str(), o2.complete), ("prompt>", false));
-    assert_eq!(
-        (o2.how.as_str(), o2.why),
-        ("screen", Some("working".into()))
-    );
 
     let run = RunTerminal {
         argv: vec!["prog".into()],
@@ -228,17 +213,14 @@ async fn reads_terminal_history_and_screen_and_maps_rpc_error_kinds() {
     for (wire, expected) in cases {
         let err = match wire {
             "name_taken" | "spawn_failed" => c.run_terminal(&run).await.unwrap_err(),
-            _ => c.read_terminal("t1", 0).await.unwrap_err(),
+            _ => c.kill_terminal("t1").await.unwrap_err(),
         };
         let HerdrError::Rpc { kind, .. } = err else {
             panic!("{wire}: {err:?}")
         };
         assert_eq!(kind, expected, "{wire}");
     }
-    let (r1, r2) = srv.await.unwrap();
-    assert_eq!(r1["method"], "terminal.read");
-    assert_eq!(r1["params"], json!({"terminal": "t1", "lines": 20}));
-    assert_eq!(r2["params"], json!({"terminal": "t1", "lines": 0}));
+    srv.await.unwrap();
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ use airport_machine::flight_state::{
     SessionState, flight_of_session, flight_session_key, flight_session_prefix, is_main,
     normalize_worktree, session_state_of_parts, tower_session_prefix,
 };
-use airport_machine::text::scrub;
+use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
 use airport_protocol::{FlightRecord, Tower};
 use axum::http::StatusCode;
@@ -133,7 +133,7 @@ pub(crate) fn others_in_worktree(
             } else if !reveal_other_towers {
                 "a flight of another tower".into()
             } else if let Some(l) = tower_label(t) {
-                format!("{who} of the {} tower ({})", scrub(l), row.terminal)
+                format!("{who} of the {} tower ({})", prompt_line(l), row.terminal)
             } else {
                 format!("{who} of another workspace ({})", row.terminal)
             });
@@ -203,7 +203,7 @@ pub(crate) fn live_flight<'a>(
             };
             return Err(conflict(format!(
                 "flight {id} shares its worktree {} with {}: {tail}",
-                scrub(&wt),
+                prompt_line(&wt),
                 others.join(", ")
             )));
         }
