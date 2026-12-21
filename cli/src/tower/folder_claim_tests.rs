@@ -1,12 +1,14 @@
 use super::folder_claim::{
-    CLAIM_IN_FLIGHT_MS, FolderClaimErrorKind, KnownTowerEntry, claim_folder,
-    ensure_folder_available, folder_held_by_tower_message, folder_held_message, is_claim_stale,
+    FolderClaimErrorKind, KnownTowerEntry, claim_folder, ensure_folder_available, is_claim_stale,
     list_folder_claims, read_live_terminals, revoke_controller_token, run_tower,
 };
 use crate::herdr::TerminalInfo;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
+use airport_machine::claims::{
+    CLAIM_IN_FLIGHT_MS, folder_held_by_tower_message, folder_held_message,
+};
 use airport_machine::herdr_app::{AppSpace, AppTab, AppTerminal};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{SystemClock, env_of};

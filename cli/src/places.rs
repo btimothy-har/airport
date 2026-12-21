@@ -1,5 +1,6 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::{AirportError, auth, guards};
+use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
@@ -133,8 +134,6 @@ fn parse_set_args(args: &[String]) -> Result<ParsedSet, AirportError> {
     Ok(out)
 }
 
-pub(crate) use airport_machine::claims::lexical_abs;
-
 pub fn repo_path(
     given: &str,
     cwd: Option<&Path>,
@@ -156,8 +155,6 @@ pub fn repo_path(
     };
     Ok(lexical_abs(&joined))
 }
-
-pub use airport_machine::claims::folder_place_key;
 
 pub(crate) fn is_server_older(err: &ClientError) -> bool {
     (err.status == 404 && err.code != "not_found") || err.status == 405

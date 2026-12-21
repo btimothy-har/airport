@@ -44,6 +44,10 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 
 		const disc = await postJson(`${srvOff.url}/api/v1/machine/towers/open`, srvOff.humanToken, {});
 		expect(disc.status).toBe(503);
+		// Bad or blank folder is rejected with 400 even when Herdr is disconnected (before feed check / lock).
+		expect((await postJson(`${srvOff.url}/api/v1/machine/towers/open`, srvOff.humanToken, { folder: "" })).status).toBe(400);
+		expect((await postJson(`${srvOff.url}/api/v1/machine/towers/open`, srvOff.humanToken, { folder: "   " })).status).toBe(400);
+		expect((await postJson(`${srvOff.url}/api/v1/machine/towers/open`, srvOff.humanToken, { folder: "relative/dir" })).status).toBe(400);
 		expect((await readJson<{ error: string }>(disc)).error).toBe("herdr_unavailable");
 
 		const home2 = mkHome();

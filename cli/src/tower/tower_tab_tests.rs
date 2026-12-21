@@ -1,4 +1,4 @@
-use super::folder_claim::{FolderClaimErrorKind, folder_held_by_tower_message};
+use super::folder_claim::FolderClaimErrorKind;
 use super::tower_tab::{
     ClaimTicket, EnsureOutcome, FolderClaimContext, TowerTabContext, check_folder_available,
     claim_before_open, ensure_controller, find_controller_tab, open_controller, rollback_claim,
@@ -7,6 +7,7 @@ use super::tower_tab::{
 use crate::http::RawResponse;
 use crate::test_support::FakeHttp;
 use airport_machine::Clock;
+use airport_machine::claims::folder_held_by_tower_message;
 use airport_machine::controller::{
     CONTROLLER_STARTING_MS, CONTROLLER_TEMPLATE, SpacePaths, controller_argv, shell_line,
 };

@@ -98,17 +98,14 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		expect(await snapCtrlTokens()).toEqual(tokensBefore);
 		expect(await snapTower()).toBe(towerBefore);
 
-		// Terminal finishes and sp1 is unlisted -> sp2 reattaches the same permanent tower id.
+		// Terminal finishes and sp1 is unlisted -> wait for feed to apply finished event, then ONE POST reattaches.
 		standIn.setTerminal({ address: "t10", state: "finished" });
 		shim.setSpaces([{ id: "sp2", folder: repo, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t20");
-		let reopened: Response | undefined;
-		for (let i = 0; i < 40; i++) {
-			reopened = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
-			if (reopened.status === 200) break;
-		}
-		expect(reopened?.status).toBe(200);
-		const reBody = await readJson<OpenTowerResponse>(reopened!);
+		await Bun.sleep(100);
+		const reopened = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(reopened.status).toBe(200);
+		const reBody = await readJson<OpenTowerResponse>(reopened);
 		expect(reBody.tower_id).toBe(twId);
 		expect(reBody.workspace_id).toBe("sp2");
 		expect(reBody.terminal).toBe("t20");

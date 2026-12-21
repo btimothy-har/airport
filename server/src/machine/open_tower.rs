@@ -3,13 +3,14 @@
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::live::read_live_terminals;
-use crate::machine::open_tower_claims::{OpenError, ensure_folder_available, folder_place_key};
+use crate::machine::open_tower_claims::{OpenError, ensure_folder_available};
 use crate::machine::open_tower_tab::{
     EnsureOutcome, ensure_controller, ensure_tower_panes, fresh_space, resolve_space_folder,
     run_blocking_app, tower_tab,
 };
 use crate::routes::AppState;
 use crate::store::now_ms;
+use airport_machine::claims::folder_place_key;
 use airport_machine::copies::real;
 use airport_machine::herdr_app::{focus_pane, list_spaces, new_space, new_tab};
 use airport_machine::run::SystemRunner;
@@ -35,9 +36,36 @@ fn known_map(towers: Vec<Tower>) -> HashMap<String, Tower> {
     towers.into_iter().map(|t| (t.id.clone(), t)).collect()
 }
 
+async fn validate_chosen_folder(raw: Option<&str>) -> Result<Option<String>, OpenError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let folder = raw.trim();
+    if folder.is_empty() || !Path::new(folder).is_absolute() {
+        return Err(OpenError::BadRequest(
+            "folder must be an absolute path".into(),
+        ));
+    }
+    let folder_path = std::path::PathBuf::from(folder);
+    let is_dir = tokio::task::spawn_blocking(move || {
+        std::fs::metadata(&folder_path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false)
+    })
+    .await
+    .map_err(|e| OpenError::Internal(format!("check folder task failed: {e}")))?;
+    if !is_dir {
+        return Err(OpenError::BadRequest(format!(
+            "folder is not an existing directory: {folder}"
+        )));
+    }
+    Ok(Some(folder.to_string()))
+}
+
 async fn run_open_tower(
     state: &AppState,
-    req: OpenTowerRequest,
+    chosen_folder: Option<String>,
+    restore: bool,
 ) -> Result<OpenTowerResponse, OpenError> {
     let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
     let client = state.machine.herdr_client()?;
@@ -47,32 +75,8 @@ async fn run_open_tower(
         .as_deref()
         .ok_or_else(|| OpenError::Internal("cannot locate user home directory".into()))?;
 
-    let chosen_folder = req
-        .folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
     let mut made_space: Option<String> = None;
-    if let Some(folder) = chosen_folder {
-        if !Path::new(folder).is_absolute() {
-            return Err(OpenError::BadRequest(
-                "folder must be an absolute path".into(),
-            ));
-        }
-        let folder_path = std::path::PathBuf::from(folder);
-        let is_dir = tokio::task::spawn_blocking(move || {
-            std::fs::metadata(&folder_path)
-                .map(|m| m.is_dir())
-                .unwrap_or(false)
-        })
-        .await
-        .map_err(|e| OpenError::Internal(format!("check folder task failed: {e}")))?;
-        if !is_dir {
-            return Err(OpenError::BadRequest(format!(
-                "folder is not an existing directory: {folder}"
-            )));
-        }
+    if let Some(folder) = chosen_folder.as_deref() {
         let before = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
         let before_known = known_map(state.store.list_towers(None, None)?);
         ensure_folder_available(
@@ -96,7 +100,7 @@ async fn run_open_tower(
         user_home,
         &live,
         made_space.as_deref(),
-        req.restore,
+        restore,
     )
     .await;
 
@@ -251,9 +255,14 @@ pub async fn open_tower(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
+    let chosen_folder = match validate_chosen_folder(req.folder.as_deref()).await {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let restore = req.restore;
     let handle = tokio::spawn(async move {
         let _guard = state.machine.open_tower_lock().lock_owned().await;
-        run_open_tower(&state, req).await
+        run_open_tower(&state, chosen_folder, restore).await
     });
     match handle.await {
         Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),

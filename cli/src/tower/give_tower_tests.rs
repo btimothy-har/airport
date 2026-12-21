@@ -1,4 +1,4 @@
-use super::folder_claim::{FolderClaimError, FolderClaimErrorKind, folder_held_by_tower_message};
+use super::folder_claim::{FolderClaimError, FolderClaimErrorKind};
 use super::give_tower::{
     check_server_api_version, give_tower, require_install_dir, run_choose_open_tower_with,
     run_open_tower_with,
@@ -8,6 +8,7 @@ use super::tower_tab::TowerTabContext;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
+use airport_machine::claims::folder_held_by_tower_message;
 use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
