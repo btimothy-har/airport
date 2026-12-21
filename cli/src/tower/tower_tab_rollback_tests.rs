@@ -90,7 +90,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         repo_label: Some("folder".into()),
         controller_terminal_key: Some("controller:sp1".into()),
         ended_at: None,
-        workspace_id: None,
+        workspace_id: Some("sp1".into()),
         reports_enabled: false,
         created_at: 1_000,
         label: Some("folder".into()),
@@ -106,8 +106,8 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         since: 1_000,
         launched: 1_000,
     });
-    let t_json = serde_json::to_string(&with_ctrl).unwrap();
-    let base_json = serde_json::to_string(&base).unwrap();
+    let t_json = serde_json::json!({"towers":[with_ctrl]}).to_string();
+    let base_json = serde_json::json!({"towers":[base]}).to_string();
     let claim_held = serde_json::to_string(&serde_json::json!({
         "claims": [{"place_key": folder, "tower_id": "sp1", "token_id": "tok_1", "claimed_at": 1_000}]
     }))
@@ -187,9 +187,8 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
     };
     let _ = fs::remove_file(&link);
     let h_ad_m = FakeHttp::new(&[
-        raw(404, "m"),
+        raw(200, &base_json),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &base_json),
         raw(201, &mint_resp),
         raw(200, &claim_resp),
         raw(204, ""),
@@ -201,9 +200,8 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
 
     link_reused();
     let h_ad_h = FakeHttp::new(&[
-        raw(404, "m"),
+        raw(200, &base_json),
         raw(200, &claim_held),
-        raw(201, &base_json),
         raw(200, &claim_resp),
     ]);
     assert!(
@@ -240,7 +238,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
     let h_rel_m = FakeHttp::new(&[
         raw(200, &t_json),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &t_json),
         raw(201, &mint_resp),
         raw(200, &claim_resp),
         raw(204, ""),
@@ -263,7 +260,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
     let h_rel_h = FakeHttp::new(&[
         raw(200, &t_json),
         raw(200, &claim_held),
-        raw(201, &t_json),
         raw(200, &claim_resp),
     ]);
     assert!(
@@ -282,9 +278,8 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
     //    write_role failure CAS-releases the claim taken here and keeps controller.token.
     link_reused();
     let h_ad_taken = FakeHttp::new(&[
-        raw(404, "m"),
+        raw(200, &base_json),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &base_json),
         raw(200, &claim_resp),
         raw(204, ""),
     ]);

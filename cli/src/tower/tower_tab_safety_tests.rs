@@ -4,7 +4,7 @@ use super::tower_tab::{
     open_controller,
 };
 use super::tower_tab_tests::{
-    RecordingRunner, ScriptedRunner, TabFixture, fail, mk_space, mk_tower, ok, raw,
+    RecordingRunner, ScriptedRunner, TabFixture, fail, listed, mk_space, mk_tower, ok, raw,
 };
 use crate::test_support::FakeHttp;
 use airport_protocol::ControllerRecord;
@@ -43,7 +43,7 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         }
     });
     let base_json = serde_json::to_string(&base).unwrap();
-    let http_a = FakeHttp::new(&[raw(201, &base_json), raw(200, &base_json)]);
+    let http_a = FakeHttp::new(&[raw(200, &base_json)]);
     let err = open_controller(
         &f.ctx(&runner_a),
         &http_a.store(&f.home),
@@ -82,7 +82,8 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             ("tb-ctrl", "tower", vec!["t-ctrl"]),
         ],
     );
-    let http_retry = FakeHttp::new(&[raw(200, &saved_json)]);
+    let towers_list = serde_json::json!({"towers": [saved]}).to_string();
+    let http_retry = FakeHttp::new(&[raw(200, &towers_list)]);
     let outcome = ensure_controller(
         &f.ctx(&runner_retry),
         &http_retry.store(&f.home),
@@ -130,7 +131,7 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             other => panic!("unexpected {other:?}"),
         },
     };
-    let http_split = FakeHttp::new(&[raw(201, &saved_json), raw(200, &saved_json)]);
+    let http_split = FakeHttp::new(&[raw(200, &saved_json)]);
     let split_err = open_controller(
         &f.ctx(&runner_split_fail),
         &http_split.store(&f.home),
@@ -152,12 +153,7 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             other => panic!("unexpected {other:?}"),
         }
     });
-    let towers_list = serde_json::json!({"towers": [saved]}).to_string();
-    let http_repair = FakeHttp::new(&[
-        raw(200, &towers_list),
-        raw(200, &saved_json),
-        raw(200, &saved_json),
-    ]);
+    let http_repair = FakeHttp::new(&[raw(200, &towers_list), raw(200, &towers_list)]);
     let said = give_tower(
         &f.ctx(&runner_repair),
         &http_repair.store(&f.home),
@@ -211,11 +207,7 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
             other => panic!("unexpected {other:?}"),
         },
     };
-    let http_focus = FakeHttp::new(&[
-        raw(200, &towers_list),
-        raw(200, &saved_json),
-        raw(200, &saved_json),
-    ]);
+    let http_focus = FakeHttp::new(&[raw(200, &towers_list), raw(200, &towers_list)]);
     let focus_err = give_tower(
         &f.ctx(&runner_focus_fail),
         &http_focus.store(&f.home),
@@ -270,11 +262,9 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
     })
     .to_string();
     let http = FakeHttp::new(&[
-        raw(200, &existing_json),
+        listed(&existing),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &existing_json),
         raw(200, &claim_ok),
-        raw(201, &existing_json),
         raw(200, &existing_json),
     ]);
     let empty_known = HashMap::new();
@@ -369,11 +359,9 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
         let read_live = || Some(HashMap::new());
         let claim_ctx = FolderClaimContext::new(&[], &empty_known, &read_live);
         let http = FakeHttp::new(&[
-            raw(200, &t_json),
+            listed(&tower),
             raw(200, r#"{"claims":[]}"#),
-            raw(201, &t_json),
             raw(200, &claim_ok),
-            raw(201, &t_json),
             raw(200, &t_json),
         ]);
         let sp = mk_space("sp1", sp_folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
@@ -414,7 +402,7 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
             runner: &runner_open,
             clock: &f.clock,
         };
-        let http_open = FakeHttp::new(&[raw(201, &t_json), raw(200, &t_json)]);
+        let http_open = FakeHttp::new(&[raw(200, &t_json)]);
         let claimed_open = ClaimTicket {
             token_file: f.p.dir.join("controller.token"),
             token_id: Some("tok_1".into()),
@@ -467,11 +455,9 @@ fn failed_hc_send_on_relaunch_leaves_launched_unchanged_and_surfaces_error() {
     let claim_ok = f.claim_json("sp1", "tok_1");
     // Extra 200 responses ensure a mutant ignoring send error fails on our assertions, not queue exhaustion.
     let http = FakeHttp::new(&[
-        raw(200, &t_json),
+        listed(&tower),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &t_json),
         raw(200, &claim_ok),
-        raw(201, &t_json),
         raw(200, &t_json),
     ]);
     let sp = mk_space("sp1", &f.folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
@@ -520,11 +506,9 @@ fn relaunch_triggers_for_all_supported_shells() {
             }
         });
         let http = FakeHttp::new(&[
-            raw(200, &t_json),
+            listed(&tower),
             raw(200, r#"{"claims":[]}"#),
-            raw(201, &t_json),
             raw(200, &claim_ok),
-            raw(201, &t_json),
             raw(200, &t_json),
         ]);
         ensure_controller(
@@ -541,29 +525,6 @@ fn relaunch_triggers_for_all_supported_shells() {
             "shell {shell} must relaunch"
         );
     }
-}
-
-#[test]
-fn ensure_tower_exists_refuses_409_collision_on_different_place_key() {
-    let f = TabFixture::new("409-collision", 10_000);
-    let base = mk_tower("sp1", &f.folder);
-    let mut other = mk_tower("sp1", "/other-place");
-    other.place_key = "/other-place".into();
-    let other_json = serde_json::to_string(&other).unwrap();
-
-    let http = FakeHttp::new(&[
-        raw(409, r#"{"error":"conflict","message":"exists"}"#),
-        raw(200, &other_json),
-    ]);
-    let err = http.store(&f.home).ensure_tower_exists(&base).unwrap_err();
-    assert_eq!(
-        err.message,
-        format!(
-            "tower sp1 already exists for folder /other-place, not {}",
-            f.folder
-        )
-    );
-    assert!(!http.has("PATCH", "/api/v1/towers/sp1"));
 }
 
 #[test]

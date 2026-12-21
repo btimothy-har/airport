@@ -6,6 +6,7 @@ pub mod messages;
 pub mod plans;
 pub mod reconcile;
 pub mod routes;
+pub mod sessions;
 
 pub use contract::*;
 pub use feed::HerdrFeed;
