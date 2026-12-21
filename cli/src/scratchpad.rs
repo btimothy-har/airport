@@ -1,12 +1,13 @@
 use crate::AirportError;
 use crate::flight_state::tower_label;
-use crate::http::{ServerConfig, encode_segment};
+use crate::http::ServerConfig;
 use crate::ops::{find_tower_by_ref, resolve_tower_target, workspace_of};
 use crate::ticket_format::option_of;
 use crate::ticket_views::{lines_of, push_wrapped};
 use airport_machine::Env;
 use airport_machine::run::CommandRunner;
 use airport_machine::sessions_format::stamp;
+use airport_machine::text::encode_segment;
 use airport_protocol::{ScratchpadEntry, ScratchpadListResponse};
 
 pub fn scratchpad_text(
