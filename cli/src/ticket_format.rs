@@ -2,6 +2,7 @@
 
 use crate::AirportError;
 use airport_machine::flight_state::flight_of_session;
+use airport_machine::sessions_format::local_tm;
 use airport_machine::text::scrub;
 use airport_machine::text::trim_js;
 use airport_protocol::{
@@ -130,28 +131,6 @@ pub fn holder_text(name: &str, space: Option<&str>, flights: &[FlightRecord]) ->
         return format!("{short} · {}", f.title);
     }
     short.into()
-}
-
-fn local_tm(at_ms: i64) -> libc::tm {
-    let secs = at_ms.div_euclid(1_000) as libc::time_t;
-    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
-    // SAFETY: `localtime_r` writes into stack-allocated `tm`; fallback zeroed `tm` is valid.
-    unsafe {
-        libc::localtime_r(&secs, tm.as_mut_ptr());
-        tm.assume_init()
-    }
-}
-
-pub fn stamp(at_ms: i64) -> String {
-    let tm = local_tm(at_ms);
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min
-    )
 }
 
 pub fn ago(at_ms: i64, now_ms: i64) -> String {

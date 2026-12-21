@@ -281,7 +281,7 @@ async fn serve() -> Result<(), String> {
         airport_server::machine::HerdrFeed::socket_from_env(),
         shutdown_tx.subscribe(),
         request_log.clone(),
-        Some(reconcile_deps),
+        Some((reconcile_deps, Arc::clone(&inbox_notifier))),
     );
     let app = build_router(AppState {
         store,
