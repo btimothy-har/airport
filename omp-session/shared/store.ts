@@ -1,6 +1,7 @@
 /** The session-side store interface: operations the extension performs through the airport server. */
 import type {
 	AckMode,
+	AnswerPlanRequest,
 	AssignFlightRequest,
 	CreateMessageBoardTopicRequest,
 	Delivery,
@@ -111,6 +112,7 @@ export interface SessionStore {
 	sendMessage(space: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
 	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
+	answerPlan(space: string, flightId: string, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */
