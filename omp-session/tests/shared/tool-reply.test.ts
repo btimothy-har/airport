@@ -63,14 +63,12 @@ describe("ticket and flight checks", () => {
 		for (const params of [{ op: "note", ticket: id, text: "  " }, { op: "note", ticket: 0, text: "x" }, { op: "close", ticket: 0, as: "merged" }, { op: "ready", tickets: [0] }]) {
 			expect((await controller.run("ticket", params)).text).not.toMatch(/^(note|close|ready) needs /);
 		}
-		controller.program({ out: "ran" });
 		expect((await controller.run("flight", { op: "send", flight: " ", text: " " })).text).not.toMatch(/^send needs /);
 		expect((await controller.run("flight", { op: "assign", flight: "a", ticket: 0 })).text).not.toMatch(/^assign needs /);
 		expect((await controller.run("flight", { op: "close", flight: " " })).text).not.toMatch(/^close needs /);
-		for (const params of [{ op: "new", flight: " ", title: " ", charter: " " }, { op: "start", flight: " " }]) {
-			expect(await controller.run("flight", params)).toEqual({ text: "ran" });
-		}
-		expect(controller.calls()).toHaveLength(2);
+		expect((await controller.run("flight", { op: "new", flight: " ", title: " ", charter: " " })).text).not.toMatch(/^new needs /);
+		expect((await controller.run("flight", { op: "start", flight: " " })).text).not.toMatch(/^start needs /);
+		expect(controller.calls()).toEqual([]);
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const mine = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		await flight.server!.admin.tickets.postUpdate(mine, { state: "ready", text: "" });
