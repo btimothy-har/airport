@@ -3,7 +3,7 @@
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
-import { AirportError, DEFAULT_SESSIONS, EFFORTS, MAX_SESSIONS, type NewFlight } from "../../core/store/store.ts";
+import { AirportError, DEFAULT_SESSIONS, EFFORTS, MAX_SESSIONS } from "../../core/store/store.ts";
 import { DEFAULT_WATCH_SECONDS } from "../../core/store/tickets/limits.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
@@ -49,16 +49,19 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 		if (op === "assign") {
 			return store.assignFlight(space, flight, { ticket, ...(text ? { text } : {}) }, { signal });
 		}
-		// A close ended midway after the flight left the store loses its answer and orphans its copy cleanup, so `closeFlight` takes no caller abort signal (120 s timeout in `client/machine.ts`).
+		// Launches and closes run to completion without a caller abort signal (120 s timeout in `client/machine.ts`) so no session or copy cleanup is left half done.
 		if (op === "close") return store.closeFlight(space, flight);
-		const args = {
-			new: ["new"],
-			start: ["start", flight],
-			status: ["status"],
-		}[op];
-		// A launch that is ended between its terminal and its record leaves a running session no store lists: `new` and `start` run to their end whatever happens to the call.
-		const signalFor = op === "new" || op === "start" ? undefined : signal;
-		const ran = await runAirport(args, op === "new" ? JSON.stringify({ id: flight || undefined, title, charter, repo: repo || undefined, effort } satisfies NewFlight) : undefined, signalFor);
+		if (op === "new") {
+			return store.newFlight(space, {
+				...(flight ? { id: flight } : {}),
+				title,
+				charter,
+				...(repo ? { repo } : {}),
+				...(effort === undefined ? {} : { effort }),
+			});
+		}
+		if (op === "start") return store.startFlight(space, flight);
+		const ran = await runAirport(["status"], undefined, signal);
 		if (ran.code !== 0) throw new AirportError(ran.text);
 		return ran.text;
 	};

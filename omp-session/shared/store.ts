@@ -14,6 +14,7 @@ import type {
 	MessageBoardPost,
 	MessageBoardTopicSummary,
 	MessageBoardTopicView,
+	NewFlightRequest,
 	PostMessageBoardMessageRequest,
 	SendMessageRequest,
 	TowerStatusResponse,
@@ -115,6 +116,8 @@ export interface SessionStore {
 	answerPlan(space: string, flightId: string, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	parkFlight(space: string, flightId: string): Promise<string>;
 	closeFlight(space: string, flightId: string): Promise<string>;
+	newFlight(space: string, req: NewFlightRequest): Promise<string>;
+	startFlight(space: string, flightId: string): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */

@@ -1525,6 +1525,8 @@ describe("omp-session against the server", () => {
 			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
 			expect(flightA.calls()).toEqual([]);
 			expect(flightB.calls()).toEqual([]);
+			expect(await controller.run("flight", { op: "new", title: "Next", charter: "c" })).toEqual(refused("this operation is not available on the airport server"));
+			expect(await controller.run("flight", { op: "start", flight: "b" })).toEqual(refused("this operation is not available on the airport server"));
 			expect(controller.calls()).toEqual([]);
 		} finally {
 			await standIn.close();
