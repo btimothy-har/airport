@@ -131,6 +131,7 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
         name: "towers_permanent_id",
         ddl: &[
             "ALTER TABLE towers ADD COLUMN ended_at INTEGER;
+             ALTER TABLE towers DROP COLUMN taken_from;
              CREATE UNIQUE INDEX idx_towers_active_place_key ON towers (place_key) WHERE ended_at IS NULL;",
         ],
         migrate: None,
@@ -839,6 +840,18 @@ mod tests {
             })
             .expect("read user_version");
         assert_eq!(version, SCHEMA_STEPS.len() as i64);
+        let columns: Vec<String> = first
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("PRAGMA table_info(towers)")
+                    .map_err(internal)?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(1))
+                    .map_err(internal)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(internal)
+            })
+            .expect("read towers columns");
+        assert!(!columns.iter().any(|c| c == "taken_from"), "{columns:?}");
         first
             .with_conn(|conn| {
                 conn.execute_batch(

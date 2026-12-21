@@ -50,7 +50,7 @@ fn tower_at(place_path: &Path, folder: Option<bool>) -> Tower {
         .unwrap_or("repo");
     serde_json::from_value(serde_json::json!({
         "id": "sp1", "place_key": s, "place_path": s, "repo_label": label,
-        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
         "created_at": 0, "label": label, "folder": s, "space_folder": s,
         "repo": {"key": s, "label": label, "main": s, "folder": folder}, "controller": null
     }))

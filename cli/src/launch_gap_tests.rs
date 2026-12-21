@@ -346,7 +346,7 @@ fn launch_allows_fresh_in_main_beside_another_and_continued_in_own_earlier_workt
     let towers_json = serde_json::json!({
         "towers": [{
             "id": "sp1", "place_key": repo_s, "place_path": repo_s, "repo_label": "alpha",
-            "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+            "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
             "created_at": 0, "label": "alpha", "folder": repo_s, "space_folder": repo_s,
             "repo": null, "controller": null
         }]

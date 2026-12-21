@@ -108,7 +108,7 @@ fn plan_show_omits_empty_criteria_header_scrubs_bidi_and_renders_failed_holds_an
 fn make_fp_ctx(url: &str) -> TowerContext {
     let tower: Tower = serde_json::from_value(serde_json::json!({
         "id": "sp1", "place_key": "/repo", "place_path": "/repo", "repo_label": "alpha",
-        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
         "created_at": 0, "label": "alpha"
     }))
     .unwrap();
