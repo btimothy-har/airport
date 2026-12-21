@@ -230,17 +230,12 @@ describe("read-only tower status endpoint", () => {
 			method: "POST",
 			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
 		});
-		const marked = await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({
-				cursor: 0,
-				conditions: [
-					{ flight_terminal: "f1@p1", condition: "unplaced" },
-					{ flight_terminal: "f2@p2", condition: "shared" },
-				],
-			}),
-		});
-		expect(marked.status).toBe(204);
+		const seedDb = new Database(path.join(home, "airport.db"));
+		seedDb.run(
+			"INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f1@p1', 'unplaced'), (?, 'f2@p2', 'shared')",
+			[t1, t1],
+		);
+		seedDb.close();
 
 		// Tickets: claimed by f1, ready unassigned, new (fresh), and done.
 		const tClaimed = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {

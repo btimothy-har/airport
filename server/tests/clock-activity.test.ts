@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -595,10 +596,9 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
-		await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f-wait@p9", condition: "shared" }] }),
-		});
+		const seedShared = new Database(path.join(home, "airport.db"));
+		seedShared.run("INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f-wait@p9', 'shared')", [t1]);
+		seedShared.close();
 		expect((await req(`${url}/api/v1/towers/${t1}/flights/f1?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
 		expect((await req(`${url}/api/v1/towers/${t1}/flights/f-wait?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(
 			204,
@@ -629,15 +629,10 @@ describe("Herdr activity and server clock", () => {
 			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
 
-		// Record a machine-only unplaced mark on f1@p1 via /controller/read.
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
-					method: "POST",
-					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "unplaced" }] }),
-				})
-			).status,
-		).toBe(204);
+		// Seed a pre-existing machine-only unplaced mark on f1@p1 in flight_conditions.
+		const seedUnplaced = new Database(path.join(home, "airport.db"));
+		seedUnplaced.run("INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f1@p1', 'unplaced')", [t1]);
+		seedUnplaced.close();
 
 		// Activity spell 1: error -> ack -> unplaced mark survives alongside error mark.
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
@@ -771,38 +766,5 @@ describe("Herdr activity and server clock", () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
 		});
-	});
-
-	test("old-style controller/read replaces prior flight condition row without a clear while inbox/read stays keyed per condition", async () => {
-		const home = mkHome("airport-clock-oldread-");
-		const { url, humanToken } = await startServer(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", t1);
-
-		// Old-style caller marks blocked, then marks ended with no cleared_conditions.
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
-					method: "POST",
-					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "blocked" }] }),
-				})
-			).status,
-		).toBe(204);
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
-					method: "POST",
-					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
-				})
-			).status,
-		).toBe(204);
-
-		// Earlier read returns one row (ended), not both blocked and ended.
-		const ctrlState = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
-			`${url}/api/v1/towers/${t1}/controller`,
-			ctrl,
-		);
-		expect(ctrlState.status).toBe(200);
-		expect(ctrlState.body.conditions).toEqual([{ flight_terminal: "f1@p1", condition: "ended" }]);
 	});
 });

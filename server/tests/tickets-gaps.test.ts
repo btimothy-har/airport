@@ -8,7 +8,7 @@ import { api, bearer, mintToken, mkTicket, postUpdate } from "./tickets-fixture.
 import { testServerEnv } from "../../testing/server.ts";
 
 type AssignResp = components["schemas"]["AssignTicketResponse"];
-type ControllerNews = components["schemas"]["ControllerNewsResponse"];
+type ControllerInbox = components["schemas"]["ControllerInboxResponse"];
 type ControllerState = components["schemas"]["ControllerState"];
 type ErrBody = components["schemas"]["ErrorResponse"];
 type LabelList = components["schemas"]["LabelListResponse"];
@@ -139,19 +139,19 @@ const getCtrl = (url: string, tok: string, tower: string) =>
 	api<ControllerState & ErrBody>(url, `/api/v1/towers/${tower}/controller`, "GET", bearer(tok));
 const patchCtrl = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
 	api<ControllerState & ErrBody>(url, `/api/v1/towers/${tower}/controller`, "PATCH", bearer(tok), body);
-const getNews = (url: string, tok: string, tower: string) =>
-	api<ControllerNews & ErrBody>(url, `/api/v1/towers/${tower}/controller/news`, "GET", bearer(tok));
+const getInbox = (url: string, tok: string, tower: string) =>
+	api<ControllerInbox & ErrBody>(url, `/api/v1/towers/${tower}/inbox`, "GET", bearer(tok));
 const markRead = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
-	api<ErrBody>(url, `/api/v1/towers/${tower}/controller/read`, "POST", bearer(tok), body);
+	api<ErrBody>(url, `/api/v1/towers/${tower}/inbox/read`, "POST", bearer(tok), body);
 const regSession = (url: string, tok: string, tower: string, key: string, terminal: string) =>
 	api<SessionRecord>(url, `/api/v1/towers/${tower}/sessions`, "POST", bearer(tok), { key, terminal });
 const patchSession = (url: string, tok: string, tower: string, key: string, body: Record<string, unknown>) =>
 	api<SessionRecord & ErrBody>(url, `/api/v1/towers/${tower}/sessions/${encodeURIComponent(key)}`, "PATCH", bearer(tok), body);
 
 describe("durability and database open", () => {
-	test("live ticket, notes, history, pending news, non-default watch without news cursor, and branch recording survive a server restart", async () => {
+	test("live ticket, notes, history, pending inbox updates, non-default watch, and branch recording survive a server restart", async () => {
 		const w = await setupWorld();
-		expect((await patchCtrl(w.url, w.ctrl1, { start_news: true, watch_seconds: 45 }, w.t1)).status).toBe(200);
+		expect((await patchCtrl(w.url, w.ctrl1, { watch_seconds: 45 }, w.t1)).status).toBe(200);
 		expect((await patchCtrl(w.url, w.ctrl2, { watch_seconds: 75 }, w.t2)).status).toBe(200);
 
 		const t1 = await mkTicket(w.url, w.pilot1a, { title: "Survives restart" });
@@ -163,8 +163,8 @@ describe("durability and database open", () => {
 		await mustUpdate(w.url, w.ctrl1, t2.id, { state: "ready", text: "ready" });
 		await mustUpdate(w.url, w.pilot1a, t2.id, { state: "claimed", text: "claimed" });
 
-		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Tower two ticket" });
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
+		const t2Ticket = await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Tower two ticket" });
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
 
 		await stopServer(w.proc);
 		const restarted = await startAt(w.home);
@@ -180,13 +180,12 @@ describe("durability and database open", () => {
 		]);
 
 		expect((await getCtrl(restarted.url, w.ctrl1, w.t1)).body.watch_seconds).toBe(45);
-		expect((await getNews(restarted.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
+		expect((await getInbox(restarted.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
 
 		expect((await getCtrl(restarted.url, w.ctrl2, w.t2)).body.watch_seconds).toBe(75);
-		// Non-default watch did not initialize log_cursor, so first news poll seeds without replaying history.
-		const newsT2 = await getNews(restarted.url, w.ctrl2, w.t2);
-		expect(newsT2.body.updates).toEqual([]);
-		expect(newsT2.body.cursor).toBeGreaterThan(0);
+		const inboxT2 = await getInbox(restarted.url, w.ctrl2, w.t2);
+		expect(inboxT2.body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t2Ticket.id, "filed"]]);
+		expect(inboxT2.body.cursor).toBeGreaterThan(0);
 
 		expect((await mustUpdate(restarted.url, w.pilot1a, t1.id, { state: "claimed", text: "still going" })).ticket.branch).toBe("feat-keep");
 		expect(
@@ -817,65 +816,56 @@ describe("controller news, state, and session rows", () => {
 		expect([p2.status, p3.status]).toEqual([201, 201]);
 
 		// Opposed read marks advance each cursor independently and explicit 0 leaves initialized cursor alone.
-		expect((await markRead(w.url, w.ctrl1, { cursor: u2, post_cursor: 0 }, w.t1)).status).toBe(204);
-		expect((await markRead(w.url, w.ctrl1, { cursor: 0, post_cursor: p2.body.id }, w.t1)).status).toBe(204);
-		const heard = await getNews(w.url, w.ctrl1, w.t1);
+		expect((await markRead(w.url, w.ctrl1, { cursor: u2, post_cursor: 0 }, w.t1)).status).toBe(200);
+		expect((await markRead(w.url, w.ctrl1, { cursor: 0, post_cursor: p2.body.id }, w.t1)).status).toBe(200);
+		const heard = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(heard.body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
-		expect(heard.body.posts.map(p => p.text)).toEqual(["p3"]);
+		expect(heard.body.messages.map(p => p.text)).toEqual(["p3"]);
 
-		// Changing watch on an initialized tower leaves cursor and unread news untouched.
+		// Changing watch on an initialized tower leaves cursor and unread updates untouched.
 		expect((await patchCtrl(w.url, w.ctrl1, { watch_seconds: 90 }, w.t1)).status).toBe(200);
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
 		expect((await getCtrl(w.url, w.ctrl1, w.t1)).body.watch_seconds).toBe(90);
 
-		// Invalid watch values are rejected without initializing news cursor on fresh tower t1b.
+		// Invalid watch values are rejected without altering state on fresh tower t1b, and inbox read does not mutate log_cursor.
 		for (const bad of [-1, 86401, 1.5]) {
 			expect((await patchCtrl(w.url, ctrl1b, { watch_seconds: bad }, t1b)).status).toBe(400);
 		}
 		expect((await getCtrl(w.url, ctrl1b, t1b)).body).toMatchObject({ watch_seconds: 30, log_cursor: 0 });
-		const t1bNews = await getNews(w.url, ctrl1b, t1b);
-		expect(t1bNews.body.updates).toEqual([]);
-		expect((await getCtrl(w.url, ctrl1b, t1b)).body.log_cursor).toBe(t1bNews.body.cursor);
-		expect(t1bNews.body.cursor).toBeGreaterThan(0);
+		const t1bInbox = await getInbox(w.url, ctrl1b, t1b);
+		expect(t1bInbox.body.updates).toEqual([]);
+		expect((await getCtrl(w.url, ctrl1b, t1b)).body.log_cursor).toBe(0);
+		expect(t1bInbox.body.cursor).toBeGreaterThan(0);
 
-		// Explicit 0 mark on a fresh tower initializes log_cursor to 0 so prior updates in its place appear.
+		// Explicit 0 mark on a fresh tower keeps prior updates in its place unread.
 		const td1 = await mkTicket(w.url, pilot1d, { place_key: "/work/repo-t1d", place_label: "Repo T1D", title: "D1" });
-		expect((await markRead(w.url, ctrl1d, { cursor: 0 }, t1d)).status).toBe(204);
-		expect((await getNews(w.url, ctrl1d, t1d)).body.updates.map(u => u.ticket_id)).toEqual([td1.id]);
+		expect((await markRead(w.url, ctrl1d, { cursor: 0 }, t1d)).status).toBe(200);
+		expect((await getInbox(w.url, ctrl1d, t1d)).body.updates.map(u => u.ticket_id)).toEqual([td1.id]);
 		// Watch-only followed by markRead preserves watch on t1c.
 		const tc1 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C1" });
 		const tc2 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C2" });
 		const uc1 = (await getTicket(w.url, ctrl1c, tc1.id)).body.updates[0]!.id;
 		expect((await patchCtrl(w.url, ctrl1c, { watch_seconds: 60 }, t1c)).status).toBe(200);
-		expect((await markRead(w.url, ctrl1c, { cursor: uc1 }, t1c)).status).toBe(204);
+		expect((await markRead(w.url, ctrl1c, { cursor: uc1 }, t1c)).status).toBe(200);
 		expect((await getCtrl(w.url, ctrl1c, t1c)).body.watch_seconds).toBe(60);
-		expect((await getNews(w.url, ctrl1c, t1c)).body.updates.map(u => u.ticket_id)).toEqual([tc2.id]);
+		expect((await getInbox(w.url, ctrl1c, t1c)).body.updates.map(u => u.ticket_id)).toEqual([tc2.id]);
 	});
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
 		const w = await setupWorld();
+		const db = new Database(path.join(w.home, "airport.db"));
+		try {
+			db.run(
+				"INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f1@term1', 'blocked'), (?, 'f2@term2', 'ended'), (?, 'f1@term1', 'blocked')",
+				[w.t1, w.t1, w.t2],
+			);
+		} finally {
+			db.close();
+		}
 		expect(
-			(await markRead(
-				w.url,
-				w.ctrl1,
-				{
-					cursor: 0,
-					conditions: [
-						{ flight_terminal: "f1@term1", condition: "blocked" },
-						{ flight_terminal: "f2@term2", condition: "ended" },
-					],
-				},
-				w.t1,
-			)).status,
-		).toBe(204);
-		expect(
-			(await markRead(w.url, w.ctrl2, { cursor: 0, conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2)).status,
-		).toBe(204);
-		expect(
-			(await markRead(w.url, w.ctrl2, { cursor: 0, cleared_conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2))
+			(await markRead(w.url, w.ctrl2, { cleared_conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2))
 				.status,
-		).toBe(204);
-
+		).toBe(200);
 		expect((await getCtrl(w.url, w.ctrl1, w.t1)).body.conditions).toHaveLength(2);
 		expect((await getCtrl(w.url, w.ctrl2, w.t2)).body.conditions).toEqual([]);
 
@@ -888,29 +878,27 @@ describe("controller news, state, and session rows", () => {
 		expect((await getCtrl(restarted.url, w.ctrl2, w.t2)).body.conditions).toEqual([]);
 	});
 
-	test("start_news initializes empty state per tower and session-end release is suppressed when the ticket closes", async () => {
+	test("inbox updates isolate per tower and session-end release is suppressed when the ticket closes", async () => {
 		const w = await setupWorld();
 		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl1b" });
 
-		// start_news on empty DB initializes only t1; t1b remains uninitialized.
-		expect((await patchCtrl(w.url, w.ctrl1, { start_news: true }, w.t1)).status).toBe(200);
 		const t = await mkTicket(w.url, w.pilot1a, { title: "First update" });
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t.id, "filed"]]);
-		expect((await getNews(w.url, ctrl1b, t1b)).body.updates).toEqual([]);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t.id, "filed"]]);
+		expect((await getInbox(w.url, ctrl1b, t1b)).body.updates).toEqual([]);
 
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
-		const beforeRelease = await getNews(w.url, w.ctrl1, w.t1);
-		expect((await markRead(w.url, w.ctrl1, { cursor: beforeRelease.body.cursor }, w.t1)).status).toBe(204);
+		const beforeRelease = await getInbox(w.url, w.ctrl1, w.t1);
+		expect((await markRead(w.url, w.ctrl1, { cursor: beforeRelease.body.cursor }, w.t1)).status).toBe(200);
 
 		expect(
 			(await releaseAll(w.url, w.ctrl1, { holder: `${w.t1}/f1@term1`, reason: "flight session ended" })).status,
 		).toBe(200);
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.kind)).toEqual(["release_session_end"]);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.kind)).toEqual(["release_session_end"]);
 
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "closed", text: "drop", closed_as: "dropped" });
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates).toEqual([]);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates).toEqual([]);
 	});
 
 	test("re-registering a session with a new terminal routes PATCH to the new terminal only and worktree-only PATCH preserves omp_session_id", async () => {
