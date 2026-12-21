@@ -57,14 +57,6 @@ pub struct WaitOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ReadOutput {
-    pub text: String,
-    pub complete: bool,
-    pub how: String,
-    pub why: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SendOutcome {
     pub turn: u64,
     pub status: Option<String>,
@@ -125,17 +117,6 @@ impl HerdrClient {
         let params = json!({ "terminal": terminal, "timeout": timeout.as_secs_f64() });
         self.call_with_headroom("terminal.wait", params, timeout)
             .await
-    }
-
-    /// Reads text from `terminal` via `terminal.read` (`lines: 0` on live terminals to avoid mouse-wheel scroll input, see docs/refs/traps.md; finished terminals return retained history).
-    pub async fn read_terminal(
-        &self,
-        terminal: &str,
-        lines: usize,
-    ) -> Result<ReadOutput, HerdrError> {
-        validate_terminal(terminal)?;
-        let params = json!({ "terminal": terminal, "lines": lines });
-        self.call("terminal.read", params).await
     }
 
     /// Pastes `text` into `terminal` and presses Enter via `terminal.send`. Whether the program

@@ -8,7 +8,7 @@ use airport_machine::host::ProcessEnv;
 use airport_machine::sessions_format::{
     DEFAULT_SESSIONS, MAX_SESSIONS, SESSIONS_MARK, entry_lines, file_title, title_of,
 };
-use airport_machine::text::scrub;
+use airport_machine::text::prompt_line;
 use airport_machine::transcripts::{
     controller_files, omp_sessions_folder, session_files, times_of,
 };
@@ -201,7 +201,7 @@ fn build_sessions(
     }
     if entries.is_empty() {
         let text = match flight {
-            Some(f) if any => format!("no earlier session of {}", scrub(f)),
+            Some(f) if any => format!("no earlier session of {}", prompt_line(f)),
             _ => "no earlier sessions".into(),
         };
         return Ok(MachineSessionsResponse {
@@ -216,7 +216,7 @@ fn build_sessions(
     let held = claimed_tickets_by_holder(store)?;
     let mut lines = vec![format!(
         "Earlier sessions of the {} tower's folder, newest first {SESSIONS_MARK}:",
-        scrub(tower_label(&tower).unwrap_or(&tower.place_path))
+        prompt_line(tower_label(&tower).unwrap_or(&tower.place_path))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
     for (mut entry, workspace, key, path) in entries {

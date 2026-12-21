@@ -232,7 +232,7 @@ async fn connects_streams_labels_status_and_reconnects_against_real_scratch_herd
 }
 
 #[tokio::test]
-async fn runs_waits_and_reads_terminals_against_real_scratch_herdr_core() {
+async fn runs_and_waits_terminals_against_real_scratch_herdr_core() {
     let Some(scratch) = ScratchHerdr::start() else {
         return;
     };
@@ -256,10 +256,6 @@ async fn runs_waits_and_reads_terminals_against_real_scratch_herdr_core() {
         .await
         .unwrap();
     assert!(w1.ended && w1.reason == WaitReason::Exit && w1.exit_code == Some(7));
-    let r = c.read_terminal(&t1.address, 20).await.unwrap();
-    assert!(
-        r.complete && r.how == "history" && r.text.contains("line1") && r.text.contains("line2")
-    );
 
     let r2 = sh("action-live", "sleep 30", BTreeMap::new());
     let t2 = c.run_terminal(&r2).await.unwrap();
@@ -289,21 +285,6 @@ async fn sends_kills_removes_and_ends_terminals_against_real_scratch_herdr_core(
     let t1 = c.run_terminal(&sh("action-send", "cat")).await.unwrap();
     let sent = c.send_text(&t1.address, "hello-rpc").await.unwrap();
     assert_eq!(sent.turn, 0);
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if c.read_terminal(&t1.address, 0)
-                .await
-                .unwrap()
-                .text
-                .contains("hello-rpc")
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("timed out waiting for sent text");
     assert!(matches!(
         c.remove_terminal(&t1.address).await,
         Err(HerdrError::Rpc {
