@@ -7,11 +7,11 @@ import { describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
 import { unreadLine } from "../../controller/updates.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
-import { ALPHA, CONTROLLER_ENV, SPACE, boot, type Rig } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, boot, type Rig } from "../../../testing/extension-rig.ts";
 
 const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: SPACE, flight_id: flightId, terminal_key: terminal });
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 
@@ -28,7 +28,7 @@ const waitForLive = async (rig: Rig): Promise<void> => {
 	const admin = rig.server!.admin.agents;
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
-		const row = (await admin.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
+		const row = (await admin.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
 		if (row?.presence === "live") return;
 		await Bun.sleep(20);
 	}
@@ -56,7 +56,7 @@ describe("the controller's pushed inbox notifier", () => {
 		expect(pushed).not.toContain("flight a");
 
 		// A pilot message with distinct secret text pushes count 2 with zero message text.
-		await pilot.messageBoard.createTopic(SPACE, { title: "Question", text: "secret pilot body 999" });
+		await pilot.messageBoard.createTopic(controller.space, { title: "Question", text: "secret pilot body 999" });
 		await waitFor(() => controller.sent.length === 2);
 		expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
 		expect(controller.sent[1][0]).not.toContain("secret pilot body 999");
@@ -202,9 +202,9 @@ describe("the controller's pushed inbox notifier", () => {
 			if (url.includes("/api/v1/events") && !injected) {
 				injected = true;
 				const frames = [
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: SPACE, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`,
 					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: "other", total: 9, updates: 9, messages: 0, conditions: 0 } })}\n\n`,
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: SPACE, total: 6, updates: 5, messages: 1, conditions: 0 } })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 5, messages: 1, conditions: 0 } })}\n\n`,
 					`event: resync\ndata: {}\n\n`,
 				].join("");
 				return new Response(frames, { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -233,7 +233,7 @@ describe("the controller's pushed inbox notifier", () => {
 
 	test("watch 0 stored before session_start silences pushed notices from the start", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		await controller.server!.admin.agents.updateControllerState(SPACE, { watch_seconds: 0 });
+		await controller.server!.admin.agents.updateControllerState(controller.space, { watch_seconds: 0 });
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);

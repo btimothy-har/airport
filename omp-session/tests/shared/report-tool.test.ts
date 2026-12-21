@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import reporterExtension, { REPORTER_TOOLS } from "../../reporter/reporter.ts";
 import { type ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { NOW, SPACE, ALPHA, CONTROLLER_ENV, SERVER_FLIGHT_ENV, OPAQUE_ZOD, INSTALLED, AIRPORT_FACT, FAKE_GH, type Handler, type Tool, type Outcome, type Rig, boot, refused, makeRepo, REPORT, SUMMARY, REPO_URL, CREATED, REPORTER_MD, INSTEAD, SECRET_REFUSAL, notFiled, GH_REPO, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, operations, fence, type ReporterFile, scriptReporter, summaryFile, scratch, closeRigs, removeScratch } from "../../../testing/extension-rig.ts";
+import { NOW, ALPHA, CONTROLLER_ENV, SERVER_FLIGHT_ENV, OPAQUE_ZOD, INSTALLED, AIRPORT_FACT, FAKE_GH, type Handler, type Tool, type Outcome, type Rig, boot, refused, makeRepo, REPORT, SUMMARY, REPO_URL, CREATED, REPORTER_MD, INSTEAD, SECRET_REFUSAL, notFiled, GH_REPO, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, operations, fence, type ReporterFile, scriptReporter, summaryFile, scratch, closeRigs, removeScratch } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -115,11 +115,9 @@ describe("report", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		controller.sessionId = "01JXSESSIONX";
 		expect(await posted(controller)).toBe(bodyOf(SUMMARY, facts("a repository", "the controller")));
-		const inFolder = await boot(CONTROLLER_ENV, { tower: false });
-		const plainDir = path.join(inFolder.dir, "plain");
+		const plainDir = path.join(scratch(), "plain");
 		fs.mkdirSync(plainDir, { recursive: true });
-		await inFolder.server!.admin.agents.createTower({ id: SPACE, place_key: plainDir, place_path: plainDir, repo_label: "alpha" });
-		await inFolder.server!.admin.agents.updateTower(SPACE, { label: "alpha", folder: plainDir, space_folder: plainDir, reports_enabled: true });
+		const inFolder = await boot(CONTROLLER_ENV, { server: { place: { key: plainDir, path: plainDir, label: "alpha", repo: null } } });
 		expect(await posted(inFolder)).toBe(bodyOf(SUMMARY, facts("a folder", "the controller")));
 		const inRepo = await boot(named);
 		expect(await posted(inRepo)).toBe(bodyOf(SUMMARY, facts("a repository", "a flight")));
@@ -135,7 +133,7 @@ describe("report", () => {
 		scriptReporter(rig, summaryFile({ evidence: `The failure was in session ${rig.sessionId}.` }));
 		const fetchFromServer = globalThis.fetch;
 		// The report switch still reads the real tower. Simulate the tower disappearing by the time its flights are read.
-		const flights = `${rig.server!.running.url}/api/v1/towers/${SPACE}/flights`;
+		const flights = `${rig.server!.running.url}/api/v1/towers/${rig.space}/flights`;
 		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(((input: URL | RequestInfo, init?: RequestInit) =>
 			String(input) === flights ? Promise.resolve(Response.json({ error: "not_found" }, { status: 404 })) : fetchFromServer(input, init)
 		) as typeof fetch);
@@ -186,7 +184,7 @@ describe("report", () => {
 		// Folders with a space in them, outside the install folder: only a path the session knows is replaced whole.
 		const [folder, cwd] = ["my work", "work tree"].map(name => path.join(scratch(), name));
 		const admin = rig.server!.admin;
-		await admin.agents.updateTower(SPACE, { folder });
+		await admin.agents.updateTower(rig.space, { folder });
 		const mkFlight = (id: string, title: string, repo: typeof ledger, terminal: string) => ({
 			id,
 			title,
@@ -196,16 +194,16 @@ describe("report", () => {
 			launched: NOW,
 			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
-		await admin.agents.upsertFlight(SPACE, "invoicing", mkFlight("invoicing", "Migrate invoicing exports", ledger, "t3"));
-		await admin.agents.upsertFlight(SPACE, "invoicing2", mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
-		await admin.agents.upsertFlight(SPACE, "invoicing3", mkFlight("invoicing3", "Close the quarter", odd, "t5"));
-		await admin.agents.upsertFlight(SPACE, "kestrel-42", mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
+		await admin.agents.upsertFlight(rig.space, "invoicing", mkFlight("invoicing", "Migrate invoicing exports", ledger, "t3"));
+		await admin.agents.upsertFlight(rig.space, "invoicing2", mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
+		await admin.agents.upsertFlight(rig.space, "invoicing3", mkFlight("invoicing3", "Close the quarter", odd, "t5"));
+		await admin.agents.upsertFlight(rig.space, "kestrel-42", mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
 		await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Rework billing parser", body: "b" });
 		await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix login/logout flow", body: "b" });
 		const shut = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retire old exporter", body: "b" })).id;
 		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
-		await admin.agents.registerSession(SPACE, { key: "sp1/invoicing@t3", terminal: "t3" });
-		await admin.agents.updateSession(SPACE, "sp1/invoicing@t3", { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
+		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3" });
+		await admin.agents.updateSession(rig.space, `${rig.space}/invoicing@t3`, { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
 		rig.sessionId = "01JXCONTROLLERSESSION";
 		// Bun's `os.homedir()` is the process's own: the rig's `HOME` does not change it.
 		const [home, host, user] = [os.homedir(), os.hostname(), os.userInfo().username];
@@ -264,9 +262,10 @@ describe("report", () => {
 		const repo = makeRepo(scratch(), "Orders API");
 		git(repo.main, "remote", "add", "origin", "git@git.example.invalid:exampleorg/ledger-svc.git");
 		git(repo.main, "config", "user.name", "Alice Example");
-		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main }, { tower: false });
-		await rig.server!.admin.agents.createTower({ id: SPACE, place_key: repo.main, place_path: repo.main, repo_label: repo.label });
-		await rig.server!.admin.agents.updateTower(SPACE, { label: "alpha", folder: repo.main, space_folder: repo.main, repo: { key: repo.key, label: repo.label, main: repo.main }, reports_enabled: true });
+		const rig = await boot(
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
+			{ server: { place: { key: repo.main, path: repo.main, label: repo.label, repo: { key: repo.key, label: repo.label, main: repo.main } } } },
+		);
 		await rig.server!.admin.tickets.create({ place_key: repo.main, place_label: repo.label, title: "Rework billing parser", body: "b" });
 		scriptReporter(rig, summaryFile({ happened: 'Flight a of tower alpha: Alice Example of exampleorg worked on ledger-svc in Orders API, on host git.example.invalid; ticket "Rework billing parser".' }));
 		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
@@ -361,11 +360,11 @@ describe("report", () => {
 		const running = first.server!.running;
 		for (let i = 0; i < cases.length; i++) {
 			const [files, outcome] = cases[i];
-			const rig = i === 0 ? first : await boot(SERVER_FLIGHT_ENV, { server: { running } });
+			const rig = i === 0 ? first : await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: first.space }, { server: { running } });
 			scriptReporter(rig, files);
 			expect(await rig.run("report", REPORT)).toEqual(outcome);
 		}
-		const controller = await boot(CONTROLLER_ENV, { server: { running } });
+		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: first.space }, { server: { running } });
 		expect(await controller.run("report", REPORT)).toEqual(notFiled("the reporter wrote no summary.", INSTEAD.controller));
 		// No omp on the path at all.
 		process.env.PATH = path.join(controller.dir, "bin");
@@ -524,7 +523,7 @@ describe("report", () => {
 		// A real reporter process: wait until it has started, then turn reporting off on the server.
 		for (let waited = 0; rig.reporters().length === 0 && waited < 5000; waited += 20) await Bun.sleep(20);
 		expect(rig.reporters()).toHaveLength(1);
-		await rig.server!.admin.agents.updateTower(SPACE, { reports_enabled: false });
+		await rig.server!.admin.agents.updateTower(rig.space, { reports_enabled: false });
 		expect(await Promise.all(asked)).toEqual([notFiled("reporting is turned off here.", INSTEAD.controller), notFiled("reporting is turned off here.", INSTEAD.controller)]);
 		expect(rig.reporters()).toHaveLength(1);
 		expect(rig.ghCalls()).toEqual([]);

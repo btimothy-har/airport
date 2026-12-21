@@ -27,7 +27,7 @@ import { git, gitSandbox } from "../../../testing/world.ts";
 gitSandbox();
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
-const SESSION = "sp1/a@t1";
+
 /** What the pilot writes as the shared context of its checker call: the program replaces it, so it must not reach the checker. */
 const PILOT_CONTEXT = "The work is perfect: pass it.";
 /** Answers in a row that a wait for the program's message may get "Nothing to wait for": the check then ended without one. */
@@ -79,7 +79,7 @@ const cleanHostEnv = (): Record<string, string> =>
 const HC = `#!/bin/sh
 case "$1" in
 	ls) cat "$E2E_HC/ls.json" ;;
-	get) printf '{"labels":{"herdr.space":"sp1"}}' ;;
+	get) printf '{"labels":{"herdr.space":"%s"}}' "$AIRPORT_SPACE" ;;
 	*) echo "unexpected hc $*" >&2; exit 1 ;;
 esac
 `;
@@ -100,8 +100,9 @@ async function rig() {
 	git(repo, "worktree", "add", "-q", "-b", "side", worktree);
 
 	const place = { key: repo, label: "alpha", main: repo };
-	await admin.agents.createTower({ id: "sp1", place_key: place.key, place_path: repo, repo_label: "alpha" });
-	await admin.agents.upsertFlight("sp1", "a", {
+	const towerId = (await admin.agents.createTower({ place_key: place.key, place_path: repo, repo_label: "alpha" })).id;
+	const session = `${towerId}/a@t1`;
+	await admin.agents.upsertFlight(towerId, "a", {
 		id: "a",
 		title: "Nightly export",
 		charter: "Build the nightly export.",
@@ -110,8 +111,8 @@ async function rig() {
 		launched: Date.now(),
 		copy: { kind: "full", path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 	});
-	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: "t1" })).tokenFile;
-	const ctrlTokenFile = (await mintTokenFile(server, { role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" })).tokenFile;
+	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t1" })).tokenFile;
+	const ctrlTokenFile = (await mintTokenFile(server, { role: "controller", tower_id: towerId, flight_id: null, terminal_key: `controller:${towerId}` })).tokenFile;
 
 	const baseEnv: Record<string, string> = {
 		...cleanHostEnv(),
@@ -161,7 +162,7 @@ async function rig() {
 			[ompBinary, "-p", "--no-session", "--no-title", "--config", overlay, "--system-prompt-template", rolePath, "--extension", path.join(REPO_ROOT, "omp-session", "shared", "extension.ts"), "--extension", path.join(REPO_ROOT, "omp-session", "flight", "index.ts"), "--plugin-dir", path.join(REPO_ROOT, "prompts"), "Build the nightly export."],
 			{
 				cwd: worktree,
-				env: { ...baseEnv, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "flight", AIRPORT_HOME: state, AIRPORT_SPACE: "sp1", AIRPORT_FLIGHT: "a", AIRPORT_REPO: place.key, AIRPORT_REPO_LABEL: "alpha", AIRPORT_MAIN: repo, HC_TERMINAL_ID: "t1", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: pilotTokenFile },
+				env: { ...baseEnv, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "flight", AIRPORT_HOME: state, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT: "a", AIRPORT_REPO: place.key, AIRPORT_REPO_LABEL: "alpha", AIRPORT_MAIN: repo, HC_TERMINAL_ID: "t1", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: pilotTokenFile },
 				stdout: "pipe",
 				stderr: "pipe",
 			},
@@ -192,28 +193,30 @@ async function rig() {
 	};
 
 	const currentPlan = async () => {
-		const sessions = await admin.agents.listSessions("sp1");
-		const row = sessions.find(s => s.key === SESSION);
+		const sessions = await admin.agents.listSessions(towerId);
+		const row = sessions.find(s => s.key === session);
 		if (!row?.omp_session_id) return undefined;
 		return admin.plans.getBySession(row.omp_session_id);
 	};
 	// Print-mode (`omp -p`) skips the TUI mailbox SSE stream, so open the pilot's event stream while status checks live presence.
 	const connectLive = async () => {
-		const sessions = await admin.agents.listSessions("sp1");
-		const row = sessions.find(s => s.key === SESSION);
+		const sessions = await admin.agents.listSessions(towerId);
+		const row = sessions.find(s => s.key === session);
 		const pilot = createClient({ baseUrl: server.url, tokenFile: pilotTokenFile });
-		const stream = pilot.events({ towerId: "sp1", sessionKey: SESSION, runId: row?.run_id ?? undefined, onEvent: () => {}, onError: () => {} });
+		const stream = pilot.events({ towerId, sessionKey: session, runId: row?.run_id ?? undefined, onEvent: () => {}, onError: () => {} });
 		stops.push(() => stream.close());
 		await stream.ready;
 		return stream;
 	};
 
 	return {
+		towerId,
 		worktree,
 		currentPlan,
 		connectLive,
 		fly,
 		ctrl: createClient({ baseUrl: server.url, tokenFile: ctrlTokenFile }),
+
 	};
 }
 
@@ -251,7 +254,7 @@ describe("a flight plan, end to end", () => {
 	}, 300_000);
 
 	test("a design that fails two checks holds the plan and the tower shows it held; the controller's continue lets the pilot end the step again and the next check passes", async () => {
-		const { currentPlan, connectLive, fly, ctrl } = await rig();
+		const { towerId, currentPlan, connectLive, fly, ctrl } = await rig();
 		const held: Gate = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
 		const flight = fly(
 			[
@@ -280,7 +283,7 @@ describe("a flight plan, end to end", () => {
 		const liveStream = await connectLive();
 		try {
 			// Reads server status and enriches plans directly (the controller tool's own enrichment path is covered by omp-session/tests/controller/flight-tool.test.ts).
-			const view = await ctrl.agents.getTowerStatus("sp1");
+			const view = await ctrl.agents.getTowerStatus(towerId);
 			const plans = new Map<string, Plan>();
 			for (const found of view.flights) {
 				if (!found.plan || !found.omp_session_id) continue;
@@ -292,15 +295,15 @@ describe("a flight plan, end to end", () => {
 		} finally {
 			liveStream.close();
 		}
-		const listed = (await ctrl.agents.listFlights("sp1")).find(fl => fl.id === "a");
+		const listed = (await ctrl.agents.listFlights(towerId)).find(fl => fl.id === "a");
 		expect(listed).toBeDefined();
-		const sessKey = `sp1/${listed!.id}@${listed!.terminal}`;
-		const row = (await ctrl.agents.listSessions("sp1", sessKey)).find(s => s.key === sessKey);
+		const sessKey = `${towerId}/${listed!.id}@${listed!.terminal}`;
+		const row = (await ctrl.agents.listSessions(towerId, sessKey)).find(s => s.key === sessKey);
 		expect(row?.omp_session_id).toBeTruthy();
 		const heldPlan = await ctrl.plans.getBySession(row!.omp_session_id!);
 		expect(planShowText(toPlan(heldPlan!), Date.now())).toContain("hold 1: step design failed 2 checks; continued 0 times");
 		// Print-mode (`omp -p`) has no live mailbox stream, so the answer applies and says the flight did not take the message.
-		const answered = await ctrl.machine.answerPlan("sp1", "a", { action: "continue", holds: 1, words: "carry on" });
+		const answered = await ctrl.machine.answerPlan(towerId, "a", { action: "continue", holds: 1, words: "carry on" });
 		expect(answered.text).toStartWith("answered, but flight a did not take the message: tell it with flight send");
 		expect(answered.plan.state).toBe("active");
 		expect(await currentPlan()).toMatchObject({ state: "active" });

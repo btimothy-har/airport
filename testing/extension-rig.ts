@@ -179,13 +179,17 @@ export interface BootServerOptions {
 	directUrl?: boolean;
 	/** Initial `reports_enabled` for the created tower. Defaults to `true`. */
 	reportsEnabled?: boolean;
+	/** Override the place (key, path, label, repo) of the created tower; defaults to `ALPHA`. Pass `repo: null` for a plain-folder tower. */
+	place?: { key: string; path: string; label: string; repo?: { key: string; label: string; main: string } | null };
 }
 
 export interface Rig {
 	dir: string;
 	home: string;
 	userHome: string;
-	server?: { running: RunningServer; admin: AirportClient; tokenFile: string };
+	/** The effective tower id (`AIRPORT_SPACE`) this rig was booted with (server-minted when `boot` created the tower). */
+	space: string;
+	server?: { running: RunningServer; admin: AirportClient; tokenFile: string; towerId: string };
 	tools: Tool[];
 	handlers: Map<string, Handler[]>;
 	timers: Timer[];
@@ -311,30 +315,36 @@ export async function boot(
 
 	let serverHandle: Rig["server"];
 	let ownServer: RunningServer | undefined;
+	let effectiveSpace = env.AIRPORT_SPACE ?? SPACE;
 	const serverVars: Record<string, string | undefined> = {};
 	if (server) {
 		const opts: BootServerOptions = server === true ? {} : server;
 		try {
 			const running = opts.running ?? (ownServer = await startServer(path.join(dir, "server")));
 			const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-			const space = env.AIRPORT_SPACE ?? SPACE;
 			if (ownServer && tower) {
-				await admin.agents.createTower({ id: space, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
-				await admin.agents.updateTower(space, {
+				const place = opts.place;
+				const created = await admin.agents.createTower({
+					place_key: place?.key ?? ALPHA.main,
+					place_path: place?.path ?? ALPHA.main,
+					repo_label: place?.label ?? ALPHA.label,
+				});
+				effectiveSpace = created.id;
+				await admin.agents.updateTower(effectiveSpace, {
 					label: TOWER.label,
-					folder: ALPHA.main,
-					space_folder: ALPHA.main,
-					repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+					folder: place?.path ?? ALPHA.main,
+					space_folder: place?.path ?? ALPHA.main,
+					...(place?.repo === null ? {} : { repo: place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main } }),
 					reports_enabled: opts.reportsEnabled ?? true,
 				});
 			}
 			const { tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
-				? { role: "pilot", tower_id: space, flight_id: env.AIRPORT_FLIGHT ?? "a", terminal_key: env.HC_TERMINAL_ID ?? "t7" }
-				: { role: "controller", tower_id: space, terminal_key: `controller:${space}` });
+				? { role: "pilot", tower_id: effectiveSpace, flight_id: env.AIRPORT_FLIGHT ?? "a", terminal_key: env.HC_TERMINAL_ID ?? "t7" }
+				: { role: "controller", tower_id: effectiveSpace, terminal_key: `controller:${effectiveSpace}` });
 			if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
 			else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
 			serverVars[TOKEN_FILE_ENV] = tokenFile;
-			serverHandle = { running, admin, tokenFile };
+			serverHandle = { running, admin, tokenFile, towerId: effectiveSpace };
 		} catch (error) {
 			await ownServer?.stop("SIGKILL");
 			fs.rmSync(dir, { recursive: true, force: true });
@@ -350,6 +360,7 @@ export async function boot(
 		OMPCODE: "1",
 		...serverVars,
 		...env,
+		...(ownServer && tower && env.AIRPORT_SPACE !== undefined && env.AIRPORT_SPACE.trim() !== "" ? { AIRPORT_SPACE: effectiveSpace } : {}),
 	};
 	for (const name of ENV_NAMES) {
 		if (vars[name] === undefined) delete process.env[name];
@@ -369,6 +380,7 @@ export async function boot(
 		dir,
 		home,
 		userHome,
+		space: effectiveSpace,
 		...(serverHandle ? { server: serverHandle } : {}),
 		tools: [],
 		handlers,

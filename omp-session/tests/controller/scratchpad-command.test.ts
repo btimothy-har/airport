@@ -27,7 +27,7 @@ describe("the /scratchpad command", () => {
 	/** The rows of the `at`th view mounted, wide enough for no wrapping, as one text. */
 	const shown = (rig: Rig, at = 0): string => rig.overlays[at].component.render(200).join("\n");
 	const padFor = async (rig: Rig) => {
-		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: SPACE, terminal_key: "t1" });
+		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: rig.space, terminal_key: "t1" });
 		return createClient({ baseUrl: rig.server!.running.url, token }).scratchpad;
 	};
 	const openView = async (rig: Rig, args = "", baseCtx = rig.ctx()): Promise<{ closed: Promise<void> }> => {
@@ -47,14 +47,14 @@ describe("the /scratchpad command", () => {
 		await mounted.promise;
 		return { closed };
 	};
-	const allEntries = async (rig: Rig): Promise<Entry[]> => (await (await padFor(rig)).list(SPACE, { all: true })).entries.map(toScratchpadEntry);
+	const allEntries = async (rig: Rig): Promise<Entry[]> => (await (await padFor(rig)).list(rig.space, { all: true })).entries.map(toScratchpadEntry);
 	/** A standing rule, a plain entry and a struck entry; the entries as the store has them. */
 	const seed = async (rig: Rig): Promise<{ rule: Entry; plain: Entry; struck: Entry }> => {
 		const pad = await padFor(rig);
-		await pad.create(SPACE, { text: "Merge docs on green.", standing_rule: true });
-		await pad.create(SPACE, { text: "Wait for kestrel-42's report.", standing_rule: false });
-		const old = await pad.create(SPACE, { text: "An old yes for the parser.", standing_rule: false });
-		await pad.strike(SPACE, old.id, "done");
+		await pad.create(rig.space, { text: "Merge docs on green.", standing_rule: true });
+		await pad.create(rig.space, { text: "Wait for kestrel-42's report.", standing_rule: false });
+		const old = await pad.create(rig.space, { text: "An old yes for the parser.", standing_rule: false });
+		await pad.strike(rig.space, old.id, "done");
 		const [rule, plain, struck] = await allEntries(rig);
 		return { rule, plain, struck };
 	};
@@ -70,8 +70,8 @@ describe("the /scratchpad command", () => {
 	test("it opens a full-screen view that shows the count line, the rule and the plain entry, shows the struck entry on `s`, closes on `q` and opens again", async () => {
 		const rig = await boot(CONTROLLER_ENV);
 		const { rule, plain, struck } = await seed(rig);
-		const summary = scratchpadSummary(SPACE, TOWER.label, await allEntries(rig));
-		expect(summary).toStartWith(`Scratchpad of alpha (workspace ${SPACE}): `);
+		const summary = scratchpadSummary(rig.space, TOWER.label, await allEntries(rig));
+		expect(summary).toStartWith(`Scratchpad of alpha (workspace ${rig.space}): `);
 
 		const { closed } = await openView(rig);
 		expect(rig.overlays).toHaveLength(1);
@@ -179,7 +179,7 @@ describe("the /scratchpad command", () => {
 		const rig = await boot(CONTROLLER_ENV, { tower: false });
 		const { closed } = await openView(rig);
 		expect(rig.overlays).toHaveLength(1);
-		expect(rig.overlays[0].component.render(200)[0]).toStartWith(`Scratchpad of workspace ${SPACE}: `);
+		expect(rig.overlays[0].component.render(200)[0]).toStartWith(`Scratchpad of workspace ${rig.space}: `);
 		expect(rig.notifications).toEqual([]);
 		rig.overlays[0].component.handleInput("q");
 		await closed;
@@ -189,7 +189,7 @@ describe("the /scratchpad command", () => {
 		const rig = await boot(CONTROLLER_ENV);
 		await seed(rig);
 		const { closed } = await openView(rig);
-		await (await padFor(rig)).create(SPACE, { text: "A late entry.", standing_rule: false });
+		await (await padFor(rig)).create(rig.space, { text: "A late entry.", standing_rule: false });
 		expect(shown(rig, 0)).not.toContain("A late entry.");
 		rig.overlays[0].component.handleInput("q");
 		await closed;
