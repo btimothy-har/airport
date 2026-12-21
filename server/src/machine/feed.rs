@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use airport_machine::{HerdrClient, HerdrEndpoint, StreamEvent, TerminalState, TerminalTable};
+use airport_machine::{
+    HerdrClient, HerdrEndpoint, StreamEvent, Terminal, TerminalState, TerminalTable,
+};
 use tokio::sync::watch;
 
 use crate::log::RequestLog;
@@ -26,14 +28,20 @@ impl HerdrFeed {
         f(&guard)
     }
 
-    /// Returns `true` iff the feed is connected AND `terminal` is absent or `Finished`, read
-    /// atomically under one table lock.
+    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
+    /// absent or `Finished` (never `Live` or `Other`), read atomically under one table lock.
     pub fn is_terminal_gone(&self, terminal: &str) -> bool {
+        if terminal.starts_with("controller:") {
+            return false;
+        }
         self.read_table(|t| {
             t.is_connected()
-                && !matches!(
+                && matches!(
                     t.get(terminal),
-                    Some(term) if term.state == TerminalState::Live
+                    None | Some(Terminal {
+                        state: TerminalState::Finished,
+                        ..
+                    })
                 )
         })
     }

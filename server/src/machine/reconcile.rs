@@ -6,7 +6,6 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 use crate::agents::sessions::store::{SESSION_COLS, insert_presence_event, row_to_session};
-use crate::agents::towers::InboxNotifier;
 use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
 use crate::contract::ServerEvent;
@@ -22,7 +21,6 @@ pub struct ReconcileDeps {
     pub store: Arc<Store>,
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub connections: Arc<ConnectionRegistry>,
-    pub notifier: Arc<InboxNotifier>,
     pub feed: Arc<HerdrFeed>,
 }
 
@@ -30,6 +28,14 @@ pub struct ReconcileDeps {
 pub(crate) fn session_owns_holder(tower_id: &str, session_key: &str, terminal: &str) -> bool {
     session_key.starts_with(&format!("{tower_id}/"))
         && session_key.rsplit_once('@').map(|(_, t)| t) == Some(terminal)
+}
+
+fn tower_is_active(tx: &Transaction<'_>, tower_id: &str) -> Result<bool, StoreError> {
+    match require_active_tower(tx, tower_id) {
+        Ok(()) => Ok(true),
+        Err(StoreError::NotFound(_) | StoreError::Conflict(_)) => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 fn release_tx(
@@ -51,13 +57,6 @@ fn release_tx(
     Ok((released.into_iter().map(|t| t.id).collect(), evs))
 }
 
-fn publish(deps: &ReconcileDeps, tower_id: &str, events: Vec<ServerEvent>) {
-    for ev in events {
-        let _ = deps.events_tx.send(ev);
-    }
-    deps.notifier.notify_tower(tower_id);
-}
-
 /// Atomically ends `(tower_id, key, terminal, run_id)` and releases exact-holder tickets when
 /// `session_owns_holder` holds, re-checking active tower and `is_terminal_gone` inside the tx.
 #[allow(dead_code)]
@@ -74,8 +73,7 @@ pub(crate) fn end_session_and_release(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        if require_active_tower(&tx, tower_id).is_err() || !deps.feed.is_terminal_gone(terminal) {
-            tx.rollback().map_err(internal)?;
+        if !tower_is_active(&tx, tower_id)? || !deps.feed.is_terminal_gone(terminal) {
             return Ok(None);
         }
         let updated = tx
@@ -94,7 +92,6 @@ pub(crate) fn end_session_and_release(
             .optional()
             .map_err(internal)?;
         let Some(updated) = updated else {
-            tx.rollback().map_err(internal)?;
             return Ok(None);
         };
         let mut events = vec![insert_presence_event(&tx, cfg, tower_id, &updated, now)?];
@@ -115,28 +112,34 @@ pub(crate) fn end_session_and_release(
     deps.connections.cancel_timer(tower_id, session_key);
     deps.connections
         .close_session_run(tower_id, session_key, run_id);
-    publish(deps, tower_id, events);
+    for ev in events {
+        let _ = deps.events_tx.send(ev);
+    }
     Ok(Some(released_ids))
 }
 
-/// Releases `claimed`/`blocked` tickets for an own-tower holder whose terminal is gone and which has
-/// no live or newer-than-snapshot non-ended session in `tower_id`.
+/// Releases `claimed`/`blocked` tickets for an own-tower holder (`{tower_id}/...@{terminal}`) whose
+/// terminal is gone and which has no live or newer-than-snapshot non-ended session in `tower_id`.
 #[allow(dead_code)]
 pub(crate) fn release_orphan_holder(
     deps: &ReconcileDeps,
     tower_id: &str,
     holder: &str,
-    terminal: &str,
     snapshot_at: Option<i64>,
 ) -> Result<Vec<i64>, StoreError> {
+    let Some((_, terminal)) = holder.rsplit_once('@') else {
+        return Ok(Vec::new());
+    };
+    if !session_owns_holder(tower_id, holder, terminal) {
+        return Ok(Vec::new());
+    }
     let cfg = deps.store.cfg();
     let now = now_ms();
     let outcome = deps.store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        if require_active_tower(&tx, tower_id).is_err() || !deps.feed.is_terminal_gone(terminal) {
-            tx.rollback().map_err(internal)?;
+        if !tower_is_active(&tx, tower_id)? || !deps.feed.is_terminal_gone(terminal) {
             return Ok(None);
         }
         let non_ended: Option<(String, Option<i64>)> = tx
@@ -152,12 +155,10 @@ pub(crate) fn release_orphan_holder(
             && (!deps.feed.is_terminal_gone(&active_term)
                 || snapshot_at.is_some_and(|snap| changed_at.is_some_and(|t| t > snap)))
         {
-            tx.rollback().map_err(internal)?;
             return Ok(None);
         }
         let (released_ids, events) = release_tx(&tx, cfg, holder, tower_id, now)?;
         if released_ids.is_empty() {
-            tx.rollback().map_err(internal)?;
             return Ok(None);
         }
         tx.commit().map_err(internal)?;
@@ -167,16 +168,20 @@ pub(crate) fn release_orphan_holder(
     let Some((released_ids, events)) = outcome else {
         return Ok(Vec::new());
     };
-    publish(deps, tower_id, events);
+    for ev in events {
+        let _ = deps.events_tx.send(ev);
+    }
     Ok(released_ids)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::sessions::contract::{RegisterSessionRequest, SessionPresence};
+    use crate::agents::sessions::contract::{
+        RegisterSessionRequest, SessionEndedReason, SessionPresence,
+    };
     use crate::agents::sessions::store::{list_sessions, register_session};
-    use crate::agents::towers::store::ClockConfig;
+    use crate::contract::ServerEventData;
     use airport_machine::{CoreInfo, Snapshot, StreamEvent, Terminal, TerminalState};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -222,16 +227,10 @@ mod tests {
             .with_conn(|c| c.execute(sql, []).map_err(internal))
             .unwrap();
         let (events_tx, events_rx) = broadcast::channel(64);
-        let notifier = Arc::new(InboxNotifier::new(
-            Arc::clone(&store),
-            events_tx.clone(),
-            ClockConfig::default(),
-        ));
         let deps = ReconcileDeps {
             store,
             events_tx,
             connections: ConnectionRegistry::new(),
-            notifier,
             feed: HerdrFeed::new(),
         };
         (dir, deps, events_rx)
@@ -277,11 +276,14 @@ mod tests {
 
     #[test]
     fn settle_and_guard_cases() {
-        let (dir, deps, _rx) = setup();
+        let (dir, deps, mut rx) = setup();
         reg(&deps, "t1/f1@p1", "p1", "r1");
+        reg(&deps, "controller:t1", "controller:t1", "rc");
         let tk_same = seed_ticket(&deps, "t1/f1@p1", Some("p1"));
         let tk_other_assign = seed_ticket(&deps, "t1/f1@p1", Some("p2"));
         let tk_other_tower = seed_ticket(&deps, "t2/f1@p9", Some("p9"));
+        let tk_other_suffix = seed_ticket(&deps, "t1/f4@p9", Some("p9"));
+        while rx.try_recv().is_ok() {}
 
         // Guard table: disconnected, live terminal, stale run_id all no-op.
         for (name, ev, run_id) in [
@@ -298,7 +300,7 @@ mod tests {
             );
         }
 
-        // Exact-holder release clears matching assigned_to and preserves non-matching assigned_to.
+        // Exact-holder settle ends session, broadcasts presence event, clears matching assigned_to, preserves other.
         let released = end_session_and_release(&deps, "t1", "t1/f1@p1", "p1", "r1")
             .unwrap()
             .expect("matching run settles");
@@ -309,8 +311,9 @@ mod tests {
             ("ready".into(), None, Some("p2".into()))
         );
 
-        // Forged cross-tower key ends session row without releasing another tower's ticket.
-        reg(&deps, "t2/f1@p9", "ghost", "r1");
+        // Isolate both halves of session_owns_holder: (1) cross-tower with matching suffix, (2) same-tower with mismatched suffix.
+        reg(&deps, "t2/f1@p9", "p9", "r1");
+        reg(&deps, "t1/f4@p9", "p4", "r4");
         assert!(
             end_session_and_release(&deps, "t1", "t2/f1@p9", "ghost", "r1")
                 .unwrap()
@@ -318,6 +321,7 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(ticket_state(&deps, tk_other_tower).0, "claimed");
+        assert_eq!(ticket_state(&deps, tk_other_suffix).0, "claimed");
 
         // Orphan holder: disconnected, live terminal, live session terminal, and newer-session skip; then gone settles.
         reg(&deps, "t1/f2@p2", "p_active", "r2");
@@ -339,6 +343,7 @@ mod tests {
             release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", Some(now_ms() + 60_000)).unwrap(),
             vec![tk_orphan]
         );
+
         // Ended tower refuses any write.
         reg(&deps, "t1/f3@p3", "p3", "r3");
         let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));
@@ -383,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn table_lock_is_not_held_across_sqlite_io() {
+    fn table_lock_is_not_held_across_sqlite_io_and_rechecks_live_inside_tx() {
         let (dir, deps, _rx) = setup();
         reg(&deps, "t1/f1@p1", "p1", "r1");
         deps.feed
@@ -396,13 +401,13 @@ mod tests {
             end_session_and_release(&bg, "t1", "t1/f1@p1", "p1", "r1").unwrap()
         });
 
+        // While worker waits on SQLite, table reads/writes succeed and flipping p1 Live cancels the settle inside the tx.
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(deps.feed.live_terminals_snapshot().is_some());
-        deps.feed
-            .apply_for_test(snap("p1", TerminalState::Finished));
+        deps.feed.apply_for_test(snap("p1", TerminalState::Live));
 
         blocker.execute_batch("ROLLBACK;").unwrap();
-        assert!(handle.join().unwrap().is_some());
+        assert!(handle.join().unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
