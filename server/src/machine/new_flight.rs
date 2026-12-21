@@ -464,32 +464,33 @@ pub async fn handle_new_flight(
     let tower_id_cb = tower.id.clone();
     let recorded_cb = std::sync::Arc::clone(&recorded);
     let conflict_cb = std::sync::Arc::clone(&upsert_conflict);
-    let launch_res = launch_flight(
-        &state,
-        &client,
-        &tower,
-        &draft,
-        spec,
-        move |next| match upsert_flight(
-            &store_cb,
-            &events_cb,
-            &tower_id_cb,
-            &next.id,
-            next.clone(),
-            Some("none"),
-        ) {
-            Ok(saved) => {
-                *recorded_cb.lock().unwrap() = Some(saved);
-                Ok(())
-            }
-            Err(StoreError::Conflict(_)) => {
-                conflict_cb.store(true, std::sync::atomic::Ordering::SeqCst);
-                Err(format!("flight {} exists already", next.id))
-            }
-            Err(err) => Err(format!("cannot save flight: {err:?}")),
-        },
-    )
-    .await;
+    let launch_res =
+        launch_flight(
+            &state,
+            &client,
+            &tower,
+            &draft,
+            spec,
+            move |next| match upsert_flight(
+                &store_cb,
+                &events_cb,
+                &tower_id_cb,
+                &next.id,
+                next.clone(),
+                Some("none"),
+            ) {
+                Ok(saved) => {
+                    *recorded_cb.lock().unwrap() = Some(saved);
+                    Ok(())
+                }
+                Err(StoreError::Conflict(_)) => {
+                    conflict_cb.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Err(format!("flight {} exists already", next.id))
+                }
+                Err(err) => Err(format!("cannot save flight: {err:?}")),
+            },
+        )
+        .await;
 
     match launch_res {
         Ok(address) => {
