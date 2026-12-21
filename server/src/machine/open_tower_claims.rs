@@ -5,24 +5,24 @@ use crate::auth::{AuthIdentity, TokenRole, store as auth_store};
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
+pub(super) use airport_machine::claims::{
+    folder_held_message_for, folder_place_key, server_place_key,
+};
 use airport_machine::controller::SpacePaths;
 use airport_machine::herdr_app::AppSpace;
+use airport_machine::host::atomic_symlink;
 use airport_machine::{Terminal, TerminalState};
 use airport_protocol::{FolderClaim, MintTokenRequest, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::{fs, io};
-
-/// How long an unrecorded-controller claim counts as in-flight before it may be freed as stale.
-pub const CLAIM_IN_FLIGHT_MS: i64 = 30_000;
-
 #[derive(Debug)]
 pub(super) enum OpenError {
     BadRequest(String),
     FolderClaimed(String),
-    HerdrUnavailable,
+    HerdrUnavailable(Option<String>),
     HerdrApp(String),
     Internal(String),
     Store(StoreError),
@@ -39,7 +39,10 @@ impl OpenError {
         match self {
             Self::BadRequest(msg) => api_error(StatusCode::BAD_REQUEST, "bad_request", msg),
             Self::FolderClaimed(msg) => api_error(StatusCode::CONFLICT, "folder_claimed", msg),
-            Self::HerdrUnavailable => crate::machine::live::herdr_unavailable(),
+            Self::HerdrUnavailable(None) => crate::machine::live::herdr_unavailable(),
+            Self::HerdrUnavailable(Some(msg)) => {
+                api_error(StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable", msg)
+            }
             Self::HerdrApp(msg) => api_error(StatusCode::BAD_GATEWAY, "herdr_app_error", msg),
             Self::Internal(msg) => {
                 api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
@@ -58,7 +61,8 @@ impl OpenError {
             | Self::FolderClaimed(m)
             | Self::HerdrApp(m)
             | Self::Internal(m) => m,
-            Self::HerdrUnavailable => "cannot reach Herdr core: try again shortly",
+            Self::HerdrUnavailable(Some(m)) => m,
+            Self::HerdrUnavailable(None) => "cannot reach Herdr core: try again shortly",
             Self::Store(err) => match err {
                 StoreError::BadRequest(m)
                 | StoreError::Forbidden(m)
@@ -68,59 +72,22 @@ impl OpenError {
             },
         }
     }
-}
 
-pub(super) fn lexical_abs(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
+    pub(super) fn with_message(self, msg: String) -> Self {
+        match self {
+            Self::BadRequest(_) => Self::BadRequest(msg),
+            Self::FolderClaimed(_) => Self::FolderClaimed(msg),
+            Self::HerdrUnavailable(_) => Self::HerdrUnavailable(Some(msg)),
+            Self::HerdrApp(_) => Self::HerdrApp(msg),
+            Self::Internal(_) => Self::Internal(msg),
+            Self::Store(err) => Self::Store(match err {
+                StoreError::BadRequest(_) => StoreError::BadRequest(msg),
+                StoreError::Forbidden(_) => StoreError::Forbidden(msg),
+                StoreError::NotFound(_) => StoreError::NotFound(msg),
+                StoreError::Conflict(_) => StoreError::Conflict(msg),
+                StoreError::Internal(_) => StoreError::Internal(msg),
+            }),
         }
-    }
-    if out.as_os_str().is_empty() {
-        PathBuf::from("/")
-    } else {
-        out
-    }
-}
-
-pub(super) fn folder_place_key(dir: &Path) -> String {
-    let resolved = fs::canonicalize(dir).unwrap_or_else(|_| lexical_abs(dir));
-    resolved.to_string_lossy().into_owned()
-}
-
-pub(super) fn server_place_key(tower: &Tower) -> String {
-    if !tower.place_key.is_empty() {
-        return tower.place_key.clone();
-    }
-    let fallback = tower.space_folder.as_deref().unwrap_or(&tower.place_path);
-    folder_place_key(Path::new(fallback))
-}
-
-pub(super) fn folder_held_message(workspace_id: &str, place_key: &str) -> String {
-    format!(
-        "this folder's tower is already open in workspace {workspace_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
-    )
-}
-
-pub(super) fn folder_held_by_tower_message(tower_id: &str, place_key: &str) -> String {
-    format!(
-        "this folder's tower is already held by tower {tower_id} (if its session ended, close its tower terminal in Herdr and open a new tower, or run `airport tower release {place_key}` in a plain terminal)"
-    )
-}
-
-pub(super) fn folder_held_message_for(
-    workspace_id: Option<&str>,
-    tower_id: &str,
-    place_key: &str,
-) -> String {
-    match workspace_id {
-        Some(ws) => folder_held_message(ws, place_key),
-        None => folder_held_by_tower_message(tower_id, place_key),
     }
 }
 
@@ -131,35 +98,16 @@ pub(super) fn is_claim_stale(
     live: &HashMap<String, Terminal>,
     now_ms: i64,
 ) -> bool {
-    let tower = known.get(&claim.tower_id);
-    let Some(controller) = tower.and_then(|t| t.controller.as_ref()) else {
-        return now_ms - claim.claimed_at >= CLAIM_IN_FLIGHT_MS;
-    };
-    if live
-        .get(&controller.terminal)
-        .is_some_and(|info| info.state == TerminalState::Live)
-    {
-        return false;
-    }
-    let Some(ws_id) = tower.and_then(|t| t.workspace_id.as_deref()) else {
-        return if claim.claimed_at > controller.launched {
-            now_ms - claim.claimed_at >= CLAIM_IN_FLIGHT_MS
-        } else {
-            true
-        };
-    };
-    // Fail closed: treat any workspace not explicitly on another machine as the holder's listing.
-    let Some(space) = spaces
-        .iter()
-        .find(|candidate| !matches!(candidate.machine, Some(Some(_))) && candidate.id == ws_id)
-    else {
-        return true;
-    };
-    !space.tabs.iter().any(|tab| {
-        tab.terminals
-            .iter()
-            .any(|each| each.terminal == controller.terminal)
-    })
+    airport_machine::claims::is_claim_stale(
+        claim,
+        known.get(&claim.tower_id),
+        spaces,
+        |term| {
+            live.get(term)
+                .is_some_and(|info| info.state == TerminalState::Live)
+        },
+        now_ms,
+    )
 }
 
 pub(super) fn ensure_folder_available(
@@ -216,21 +164,6 @@ fn read_link_target(link: &Path) -> io::Result<Option<PathBuf>> {
         }
         Err(e) => Err(e),
     }
-}
-
-fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> {
-    if let Some(parent) = link_path.parent() {
-        let mut b = fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(parent)?;
-    }
-    let tmp = link_path.with_extension(format!("token.tmp.{}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, &tmp)?;
-    fs::rename(&tmp, link_path)
 }
 
 fn token_id_from_target(target: &Path) -> Option<String> {

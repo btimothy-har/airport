@@ -1,11 +1,6 @@
 use super::*;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
-use crate::connections::ConnectionRegistry;
-use crate::log::RequestLog;
-use crate::machine::HerdrFeed;
-use crate::restart::InFlightTracker;
-use crate::store::{Store, StoreConfig};
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
 use airport_protocol::{
     CreateTowerRequest, FlightEffort, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
@@ -13,40 +8,14 @@ use airport_protocol::{
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use tokio::sync::{broadcast, watch};
 
 fn test_state() -> (AppState, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "airport-live-test-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let store = Arc::new(
-        Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap(),
+    let dir = crate::machine::test_support::unique_temp_dir("airport-live-test");
+    let state = crate::machine::test_support::build_test_app_state(
+        &dir,
+        Arc::new(crate::machine::MachineRuntime::for_tests()),
+        true,
     );
-    let (events_tx, _) = broadcast::channel(32);
-    let (shutdown_tx, _) = watch::channel(false);
-    let state = AppState {
-        store: Arc::clone(&store),
-        events_tx: events_tx.clone(),
-        shutdown_tx,
-        on_delivery_acked: None,
-        request_log: RequestLog::noop(),
-        in_flight: InFlightTracker::new(),
-        connections: ConnectionRegistry::new(),
-        inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
-            store,
-            events_tx,
-            crate::agents::towers::store::ClockConfig::default(),
-            HerdrFeed::new(),
-        )),
-        clock: crate::agents::towers::store::ClockConfig::default(),
-        herdr: HerdrFeed::new(),
-        machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
-    };
     (state, dir)
 }
 
@@ -62,6 +31,7 @@ fn term(addr: &str, state: TerminalState, status: Option<StatusState>) -> Termin
             app: Some("omp".into()),
             state: s,
         }),
+        status_present: true,
         status_ms: None,
         pid: Some(1),
         argv: vec![],

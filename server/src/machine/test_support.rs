@@ -1,0 +1,279 @@
+//! Shared `AppState` builder, Herdr JSON-RPC stand-in, and launch test harness for `server/src/machine/`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use airport_machine::launch::FLIGHT_TEMPLATE;
+use airport_machine::{HerdrClient, HerdrEndpoint, env_of};
+use airport_protocol::{
+    FlightEffort, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use tokio::sync::{broadcast, watch};
+
+use crate::connections::ConnectionRegistry;
+use crate::log::RequestLog;
+use crate::machine::launch::LaunchSpec;
+use crate::machine::{HerdrFeed, MachineRuntime};
+use crate::restart::InFlightTracker;
+use crate::routes::AppState;
+use crate::store::{Store, StoreConfig, internal};
+
+pub(crate) type RpcLog = Arc<Mutex<Vec<(String, Value)>>>;
+
+pub(crate) fn unique_temp_dir(prefix: &str) -> PathBuf {
+    let n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+pub(crate) fn build_test_app_state(
+    dir: &Path,
+    machine: Arc<MachineRuntime>,
+    for_test_store: bool,
+) -> AppState {
+    let store = if for_test_store {
+        Arc::new(Store::open_for_test(&dir.join("server.db"), dir, StoreConfig::default()).unwrap())
+    } else {
+        Arc::new(
+            Store::open(
+                &dir.join("airport.db"),
+                dir,
+                &dir.join("human-token"),
+                false,
+                StoreConfig::default(),
+            )
+            .unwrap(),
+        )
+    };
+    let (events_tx, _) = broadcast::channel(32);
+    let (shutdown_tx, _) = watch::channel(false);
+    AppState {
+        store: Arc::clone(&store),
+        events_tx: events_tx.clone(),
+        shutdown_tx,
+        on_delivery_acked: None,
+        request_log: RequestLog::noop(),
+        in_flight: InFlightTracker::new(),
+        connections: ConnectionRegistry::new(),
+        inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
+            store,
+            events_tx,
+            crate::agents::towers::store::ClockConfig::default(),
+            HerdrFeed::new(),
+        )),
+        clock: crate::agents::towers::store::ClockConfig::default(),
+        herdr: HerdrFeed::new(),
+        machine,
+    }
+}
+
+pub(crate) fn wire_terminal(address: &str) -> Value {
+    json!({
+        "address": address,
+        "state": "live",
+        "labels": {},
+        "argv": [],
+        "cwd": "/w",
+    })
+}
+
+pub(crate) async fn spawn_herdr<F>(dir: &Path, responder: F) -> (HerdrClient, RpcLog)
+where
+    F: Fn(&str, &Value) -> Value + Send + Sync + 'static,
+{
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let sock = dir.join(format!("h-{id}.sock"));
+    let listener = UnixListener::bind(&sock).unwrap();
+    let log: RpcLog = Arc::new(Mutex::new(Vec::new()));
+    let log_bg = Arc::clone(&log);
+    let responder = Arc::new(responder);
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            let log_conn = Arc::clone(&log_bg);
+            let resp_conn = Arc::clone(&responder);
+            tokio::spawn(async move {
+                let (reader, mut writer) = stream.into_split();
+                let mut lines = BufReader::new(reader).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let req: Value = match serde_json::from_str(&line) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    let id = req["id"].clone();
+                    let method = req["method"].as_str().unwrap_or("").to_string();
+                    let params = req.get("params").cloned().unwrap_or(json!({}));
+                    let reply = if method == "hello" {
+                        json!({ "result": { "generation": 1, "core": { "id": "c1", "name": "test" } } })
+                    } else {
+                        log_conn
+                            .lock()
+                            .unwrap()
+                            .push((method.clone(), params.clone()));
+                        resp_conn(&method, &params)
+                    };
+                    let mut out = json!({ "jsonrpc": "2.0", "id": id });
+                    if let Some(err) = reply.get("error") {
+                        out["error"] = err.clone();
+                    } else {
+                        out["result"] = reply.get("result").cloned().unwrap_or(json!({}));
+                    }
+                    let mut bytes = serde_json::to_vec(&out).unwrap();
+                    bytes.push(b'\n');
+                    if writer.write_all(&bytes).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    (HerdrClient::new(HerdrEndpoint::from_socket(sock)), log)
+}
+
+pub(crate) struct LaunchHarness {
+    pub(crate) dir: PathBuf,
+    pub(crate) state: AppState,
+    pub(crate) tower: Tower,
+    pub(crate) main: PathBuf,
+    pub(crate) worktree: PathBuf,
+    pub(crate) user_home: PathBuf,
+}
+
+impl LaunchHarness {
+    pub(crate) fn new(tag: &str, with_template: bool) -> Self {
+        let dir = unique_temp_dir(&format!("ap-ml-{tag}"));
+        let (srv_home, ap_home, install, user_home, main, worktree) = (
+            dir.join("srv"),
+            dir.join("ap"),
+            dir.join("install"),
+            dir.join("uhome"),
+            dir.join("repo"),
+            dir.join("wt"),
+        );
+        for d in [&srv_home, &ap_home, &install, &user_home, &main, &worktree] {
+            fs::create_dir_all(d).unwrap();
+        }
+        if with_template {
+            fs::create_dir_all(install.join("prompts/templates")).unwrap();
+            fs::write(
+                install.join(FLIGHT_TEMPLATE),
+                "Role {{flight}} on {{tower}} ({{where}})",
+            )
+            .unwrap();
+        }
+        let env = env_of(&[
+            ("AIRPORT_HOME", ap_home.to_str().unwrap()),
+            ("AIRPORT_INSTALL_DIR", install.to_str().unwrap()),
+            ("HOME", user_home.to_str().unwrap()),
+        ]);
+        let machine = Arc::new(MachineRuntime::from_env(
+            &env,
+            srv_home.clone(),
+            "http://127.0.0.1:7420".into(),
+            None,
+            None,
+        ));
+        let state = build_test_app_state(&srv_home, machine, false);
+        let main_s = main.to_string_lossy().into_owned();
+        state
+            .store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_1', ?1, ?1, 1000)",
+                    [&main_s],
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+        let tower = state.store.get_tower("tw_1").unwrap().unwrap();
+        Self {
+            dir,
+            state,
+            tower,
+            main,
+            worktree,
+            user_home,
+        }
+    }
+
+    pub(crate) fn flight(&self, id: &str, effort: Option<FlightEffort>) -> FlightRecord {
+        FlightRecord {
+            id: id.into(),
+            title: "Build launch".into(),
+            charter: "Ship it".into(),
+            effort,
+            terminal: String::new(),
+            launched: 0,
+            repo: PlaceRef {
+                key: self.main.to_string_lossy().into_owned(),
+                label: "repo-a".into(),
+                main: self.main.to_string_lossy().into_owned(),
+                folder: None,
+            },
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: self.worktree.to_string_lossy().into_owned(),
+                branch: format!("flight/{id}"),
+                base: "main".into(),
+                custom: None,
+                subfolder: None,
+            },
+        }
+    }
+
+    pub(crate) fn spec(&self) -> LaunchSpec<'_> {
+        let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
+        s.user_home = Some(&self.user_home);
+        s.wait_timeout = Duration::from_secs(2);
+        s.launch_gap = Duration::ZERO;
+        s.lock_wait = Duration::from_millis(500);
+        s
+    }
+
+    pub(crate) fn seed_claimed_ticket(&self, ticket_id: i64, holder: &str) {
+        let main_s = self.main.to_string_lossy().into_owned();
+        self.state
+            .store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at)
+                     VALUES (?1, ?2, 'repo-a', 'T', 'B', 'claimed', ?3, 'controller:tw_1', 1000, 1000)",
+                    rusqlite::params![ticket_id, main_s, holder],
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+    }
+
+    pub(crate) fn ticket_state_and_holder(&self, ticket_id: i64) -> (String, Option<String>) {
+        self.state
+            .store
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT state, holder FROM tickets WHERE id = ?1",
+                    [ticket_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(internal)
+            })
+            .unwrap()
+    }
+}
+
+impl Drop for LaunchHarness {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}

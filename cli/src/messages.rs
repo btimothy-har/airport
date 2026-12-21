@@ -8,7 +8,7 @@ use crate::delivery::{
 };
 use crate::flight_state::{SESSION_ENDED, others_in_worktree, session_state_of};
 use crate::herdr::{TerminalInfo, live_terminals};
-use crate::http::{ServerConfig, encode_segment};
+use crate::http::ServerConfig;
 use crate::launch::release_all_tickets;
 use crate::ops::{TowerContext, flight_of};
 use crate::text::{check_text, unfit_sender};
@@ -19,6 +19,7 @@ use airport_machine::flight_state::{
     tower_session_prefix,
 };
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_machine::text::{CONTROLLER_SENDER, trim_js};
 use airport_machine::{Clock, Env};
 use airport_protocol::{

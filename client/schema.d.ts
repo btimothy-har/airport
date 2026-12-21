@@ -1546,9 +1546,7 @@ export interface components {
         };
         OpenTowerRequest: {
             folder?: string | null;
-            /** @default true */
-            restore: boolean;
-            workspace_id?: string | null;
+            restore?: boolean;
         };
         OpenTowerResponse: {
             created: boolean;
