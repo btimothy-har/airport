@@ -12,8 +12,8 @@ use crate::agents::towers::contract::{
 use crate::contract::ServerEvent;
 use crate::message_board::store::unread_pilot_posts;
 use crate::store::{
-    Store, StoreError, TOWER_COLS, insert_event_tx, internal, now_ms, row_to_tower,
-    validate_workspace_id, workspace_conflict,
+    Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower, validate_workspace_id,
+    workspace_conflict,
 };
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
