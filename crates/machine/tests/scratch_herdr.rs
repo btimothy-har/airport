@@ -94,9 +94,14 @@ async fn wait_for(
                 return ev;
             }
             if !allow_reconnect
-                && matches!(ev, StreamEvent::Reconnected(_) | StreamEvent::Missed(_))
+                && matches!(
+                    ev,
+                    StreamEvent::Disconnected
+                        | StreamEvent::Reconnected(_)
+                        | StreamEvent::Missed(_)
+                )
             {
-                panic!("unexpected reconnect or missed event before restart: {ev:?}");
+                panic!("unexpected disconnect, reconnect, or missed event before restart: {ev:?}");
             }
         }
         panic!("stream closed before expected event");

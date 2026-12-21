@@ -1,4 +1,5 @@
 mod client;
+mod table;
 mod types;
 mod wire;
 
@@ -6,6 +7,7 @@ mod wire;
 mod tests;
 
 pub use client::{EventStream, HerdrClient};
+pub use table::{TOWER_LABEL_KEY, TerminalTable};
 pub use types::{
     CoreInfo, FinishReason, Foreground, HerdrEndpoint, HerdrError, ReconnectPolicy, RpcErrorKind,
     Snapshot, StatusState, StreamEvent, Terminal, TerminalEnd, TerminalState, TerminalStatus,
