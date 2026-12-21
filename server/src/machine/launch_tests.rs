@@ -207,8 +207,30 @@ fn wire_terminal(addr: &str) -> Value {
 #[tokio::test]
 async fn happy_path_writes_role_spawns_mints_token_and_records() {
     let h = Harness::new("happy", true);
-    let (client, log) = spawn_herdr(&h.dir, |m, _| match m {
-        "terminal.run" => json!({ "result": wire_terminal("t_new") }),
+    // Seed a stale pilot token before launch and verify it is revoked before terminal.run.
+    mint_flight_token(
+        &h.state.store,
+        &h.state.machine.airport_home,
+        "tw_1",
+        "falcon-10",
+        "t_stale",
+    )
+    .unwrap();
+    let stale_id = fs::read_to_string(flight_token_id_path(
+        &h.state.machine.airport_home,
+        "tw_1",
+        "falcon-10",
+    ))
+    .unwrap()
+    .trim()
+    .to_string();
+    let ap_for_cb = h.state.machine.airport_home.clone();
+    let (client, log) = spawn_herdr(&h.dir, move |m, _| match m {
+        "terminal.run" => {
+            assert!(!flight_token_id_path(&ap_for_cb, "tw_1", "falcon-10").exists());
+            assert!(fs::symlink_metadata(flight_token_path(&ap_for_cb, "tw_1", "falcon-10")).is_err());
+            json!({ "result": wire_terminal("t_new") })
+        }
         "terminal.wait" => json!({ "result": { "terminal": "t_new", "ended": false, "reason": "timeout", "turn": 1 } }),
         _ => json!({ "result": {} }),
     })
@@ -221,14 +243,53 @@ async fn happy_path_writes_role_spawns_mints_token_and_records() {
     .await
     .unwrap();
     assert_eq!(addr, "t_new");
-    let role = fs::read_to_string(flight_role_path(
+    let stale_revoked: Option<i64> = h
+        .state
+        .store
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT revoked_at FROM tokens WHERE token_id = ?1",
+                [&stale_id],
+                |r| r.get(0),
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    assert!(stale_revoked.is_some());
+
+    let role_path = flight_role_path(&h.state.machine.airport_home, "tw_1", "falcon-10");
+    let role = fs::read_to_string(&role_path).unwrap();
+    assert!(role.contains("falcon-10") && role.contains("repo-a"));
+    let new_id = fs::read_to_string(flight_token_id_path(
         &h.state.machine.airport_home,
         "tw_1",
         "falcon-10",
     ))
-    .unwrap();
-    assert!(role.contains("falcon-10") && role.contains("repo-a"));
-    assert!(flight_token_id_path(&h.state.machine.airport_home, "tw_1", "falcon-10").is_file());
+    .unwrap()
+    .trim()
+    .to_string();
+    assert_ne!(new_id, stale_id);
+    let stored_file: String = h
+        .state
+        .store
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT token_file FROM tokens WHERE token_id = ?1",
+                [&new_id],
+                |r| r.get(0),
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read_link(flight_token_path(
+            &h.state.machine.airport_home,
+            "tw_1",
+            "falcon-10"
+        ))
+        .unwrap(),
+        PathBuf::from(&stored_file)
+    );
     assert!(
         h.user_home
             .join(".local/state/airport-launch-settled")
@@ -242,20 +303,52 @@ async fn happy_path_writes_role_spawns_mints_token_and_records() {
     let rec = recorded.expect("record called");
     assert_eq!(rec.terminal, "t_new");
     assert!(rec.launched > 0);
+
     let calls = log.lock().unwrap();
     let (_, run_p) = calls.iter().find(|(m, _)| m == "terminal.run").unwrap();
     assert_eq!(
         run_p["cwd"],
         h.worktree.join("sub").to_string_lossy().as_ref()
     );
-    assert_eq!(run_p["labels"]["airport.flight"], "falcon-10");
-    assert_eq!(run_p["parent"], "ctrl_1");
-    let line = run_p["argv"][2].as_str().unwrap();
-    assert!(
-        line.contains("unset AIRPORT_ADMIN_TOKEN_FILE")
-            && line.contains("--model=@smol")
-            && line.contains("AIRPORT_SERVER_URL=")
+    assert_eq!(run_p["name"], terminal_name("falcon-10", "Build launch"));
+    assert_eq!(run_p["outlive_parent"], true);
+    assert_eq!(run_p["no_notify"], true);
+    assert_eq!(
+        run_p["labels"],
+        json!({"airport.tower": "tw_1", "airport.role": "flight", "airport.flight": "falcon-10"})
     );
+    assert_eq!(run_p["parent"], "ctrl_1");
+    let argv = run_p["argv"].as_array().unwrap();
+    let line = argv[2].as_str().unwrap();
+    assert!(line.contains("unset AIRPORT_ADMIN_TOKEN_FILE"));
+    assert!(line.contains("--model=@smol") && line.contains("--thinking=low"));
+    assert!(line.contains("sh -c 'AIRPORT_PID=$$ exec \"$@\"'"));
+    assert!(
+        line.contains("/api/v1/towers/tw_1/sessions/tw_1%2Ffalcon-10%40${HC_TERMINAL_ID}/goodbye")
+    );
+    assert_eq!(argv[3], "flight");
+    assert_eq!(argv[5], "falcon-10");
+    assert_eq!(
+        argv[7],
+        h.state.machine.airport_home.to_string_lossy().as_ref()
+    );
+    assert_eq!(argv[8], "tw_1");
+    assert_eq!(argv[10], "/repo");
+    assert_eq!(argv[11], "repo-a");
+    assert_eq!(argv[12], "/repo");
+    assert_eq!(argv[13], role_path.to_string_lossy().as_ref());
+    assert_eq!(argv[14], "Build launch");
+    assert_eq!(argv[15], "http://127.0.0.1:7777");
+    assert_eq!(
+        argv[16],
+        flight_token_path(&h.state.machine.airport_home, "tw_1", "falcon-10")
+            .to_string_lossy()
+            .as_ref()
+    );
+
+    let (_, wait_p) = calls.iter().find(|(m, _)| m == "terminal.wait").unwrap();
+    assert_eq!(wait_p["terminal"], "t_new");
+    assert_eq!(wait_p["timeout"], 0.05);
 }
 
 #[tokio::test]
@@ -297,16 +390,21 @@ async fn early_exit_record_failure_and_missing_template_rollback_cleanly() {
         _ => json!({ "result": {} }),
     })
     .await;
+    let mut exit_record_called = false;
     let err = launch_flight(
         &h_exit.state,
         &c_exit,
         &h_exit.tower,
         &h_exit.flight,
         h_exit.spec(None),
-        |_| Ok(()),
+        |_| {
+            exit_record_called = true;
+            Ok(())
+        },
     )
     .await
     .unwrap_err();
+    assert!(!exit_record_called);
     assert!(
         !err.still_running
             && err
@@ -321,18 +419,50 @@ async fn early_exit_record_failure_and_missing_template_rollback_cleanly() {
         ))
         .is_err()
     );
-    let st: String = h_exit
+    assert!(
+        !flight_token_id_path(&h_exit.state.machine.airport_home, "tw_1", "falcon-10").exists()
+    );
+    let live_exit_tokens: i64 = h_exit
         .state
         .store
         .with_conn(|c| {
-            c.query_row("SELECT state FROM tickets WHERE id = 7", [], |r| r.get(0))
-                .map_err(internal)
+            c.query_row(
+                "SELECT COUNT(*) FROM tokens WHERE flight_id = 'falcon-10' AND revoked_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    assert_eq!(live_exit_tokens, 0);
+    let (st, reason): (String, String) = h_exit
+        .state
+        .store
+        .with_conn(|c| {
+            let st = c
+                .query_row("SELECT state FROM tickets WHERE id = 7", [], |r| r.get(0))
+                .map_err(internal)?;
+            let txt = c
+                .query_row(
+                    "SELECT text FROM ticket_updates WHERE ticket_id = 7 ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            Ok((st, txt))
         })
         .unwrap();
     assert_eq!(st, "ready");
+    assert_eq!(reason, "the flight did not start");
 
-    // Record failure + kill failure reports still_running: true and revokes token.
+    // Record failure + kill failure reports still_running: true, revokes token, and does NOT release ticket.
     let h_live = Harness::new("still", true);
+    h_live.state.store.with_conn(|c| {
+        c.execute(
+            "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at) VALUES (9, '/repo', 'repo-a', 'T', 'B', 'claimed', 'tw_1/falcon-10@t_live', 'controller', 1000, 1000)",
+            [],
+        ).map_err(internal)
+    }).unwrap();
     let (c_live, _) = spawn_herdr(&h_live.dir, |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_live") }),
         "terminal.wait" => json!({ "result": { "terminal": "t_live", "ended": false, "reason": "timeout", "turn": 1 } }),
@@ -355,6 +485,7 @@ async fn early_exit_record_failure_and_missing_template_rollback_cleanly() {
         err.still_running
             && err.message.contains("db write failed")
             && err.message.contains("terminal t_live may still run")
+            && err.message.contains("end it in Herdr")
     );
     assert!(
         fs::symlink_metadata(flight_token_path(
@@ -364,6 +495,31 @@ async fn early_exit_record_failure_and_missing_template_rollback_cleanly() {
         ))
         .is_err()
     );
+    assert!(
+        !flight_token_id_path(&h_live.state.machine.airport_home, "tw_1", "falcon-10").exists()
+    );
+    let live_still_tokens: i64 = h_live
+        .state
+        .store
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM tokens WHERE flight_id = 'falcon-10' AND revoked_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    assert_eq!(live_still_tokens, 0);
+    let still_ticket_state: String = h_live
+        .state
+        .store
+        .with_conn(|c| {
+            c.query_row("SELECT state FROM tickets WHERE id = 9", [], |r| r.get(0))
+                .map_err(internal)
+        })
+        .unwrap();
+    assert_eq!(still_ticket_state, "claimed");
 }
 
 #[tokio::test]
@@ -472,9 +628,12 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
     fs::create_dir(&lock_dir).unwrap();
     let mut t_spec = h.spec(None);
     t_spec.lock_wait = Duration::from_millis(80);
+    let calls_before_timeout = log.lock().unwrap().len();
     let err = launch_flight(&h.state, &client, &h.tower, &h.flight, t_spec, |_| Ok(()))
         .await
         .unwrap_err();
+    assert!(!err.still_running);
+    assert_eq!(log.lock().unwrap().len(), calls_before_timeout);
     assert_eq!(
         err.message,
         format!(
@@ -485,7 +644,7 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
 
     let lock_bg = lock_dir.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        tokio::time::sleep(Duration::from_millis(45)).await;
         let _ = fs::remove_dir_all(&lock_bg);
     });
     let mut g_spec = h.spec(None);
@@ -494,10 +653,42 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
     launch_flight(&h.state, &client, &h.tower, &h.flight, g_spec, |_| Ok(()))
         .await
         .unwrap();
-    assert!(t0.elapsed() >= Duration::from_millis(35));
+    assert!(t0.elapsed() >= Duration::from_millis(40));
     let t1 = Instant::now();
     launch_flight(&h.state, &client, &h.tower, &h.flight, g_spec, |_| Ok(()))
         .await
         .unwrap();
-    assert!(t1.elapsed() >= Duration::from_millis(35));
+    assert!(t1.elapsed() >= Duration::from_millis(40));
+
+    // Settled timestamp is still written and lock removed even when terminal.run fails.
+    let h_err = Harness::new("runerr", true);
+    let (c_err, _) = spawn_herdr(&h_err.dir, |m, _| match m {
+        "terminal.run" => json!({ "error": { "code": -32000, "message": "spawn refused" } }),
+        _ => json!({ "result": {} }),
+    })
+    .await;
+    assert!(
+        launch_flight(
+            &h_err.state,
+            &c_err,
+            &h_err.tower,
+            &h_err.flight,
+            h_err.spec(None),
+            |_| Ok(())
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        h_err
+            .user_home
+            .join(".local/state/airport-launch-settled")
+            .is_file()
+    );
+    assert!(
+        !h_err
+            .user_home
+            .join(".local/state/airport-launch.lock")
+            .exists()
+    );
 }
