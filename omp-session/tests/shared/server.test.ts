@@ -1147,21 +1147,23 @@ describe("omp-session against the server", () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("ticket", { op: "file", title: "Shared place ticket", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
-		// Seed sp2 as an ended earlier tower for the same place (at most one active tower per place_key).
+		// Boot sp2's pilot before putting the ended tower at the same place.
 		const db = new Database(path.join(controller.server!.running.home, "airport.db"));
+		let foreignFlight;
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
 			db.run(
-				"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at, ended_at) VALUES (?, ?, ?, ?, 0, 1, 1)",
-				["sp2", ALPHA.main, ALPHA.main, ALPHA.label],
+				"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at) VALUES (?, ?, ?, ?, 0, 1)",
+				["sp2", `${ALPHA.main}/foreign-sp2`, ALPHA.main, ALPHA.label],
 			);
+			foreignFlight = await boot(
+				{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
+				{ server: { running: controller.server!.running } },
+			);
+			db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = 'sp2'", [ALPHA.main]);
 		} finally {
 			db.close();
 		}
-		const foreignFlight = await boot(
-			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
-			{ server: { running: controller.server!.running } },
-		);
 		expect(await foreignFlight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		expect(await foreignFlight.run("ticket", { op: "done", ticket: 1, text: "foreign done" })).toEqual({ text: "done: #1" });
 		expect(await foreignFlight.run("ticket", { op: "file", title: "Foreign filed", text: "body" })).toEqual({

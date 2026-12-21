@@ -303,6 +303,9 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			copy: { kind: "full", path: path.join(path.dirname(f.repo), "gone-wt"), branch: "wt/a", base: "main", subfolder: null, custom: null },
 		});
 
+		const pilotATok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: oldTerm });
+		const pilotA = createClient({ baseUrl: f.server!.url, tokenFile: pilotATok.token_file });
+
 		// End sp1 before seeding successor tower sp9 for the same place (at most one active tower per place_key).
 		const db = new Database(path.join(f.server!.home, "airport.db"));
 		try {
@@ -334,8 +337,6 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		const claimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Claimed", body: "b" });
 		const done = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Done", body: "b" });
 		for (const tk of [claimed, done]) await admin.tickets.postUpdate(tk.id, { state: "ready", text: "ready" });
-		const pilotATok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: oldTerm });
-		const pilotA = createClient({ baseUrl: f.server!.url, tokenFile: pilotATok.token_file });
 		await pilotA.tickets.postUpdate(claimed.id, { state: "claimed", text: "working" });
 		await pilotA.tickets.postUpdate(done.id, { state: "claimed", text: "working" });
 		await pilotA.tickets.postUpdate(done.id, { state: "done", text: "finished" });

@@ -1,7 +1,7 @@
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
-use crate::agents::towers::store::require_tower;
+use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::identifiers::validate_tower_identifier;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
@@ -200,7 +200,7 @@ pub fn upsert_flight(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        require_tower(&tx, tower_id)?;
+        require_active_tower(&tx, tower_id)?;
         if expected != ExpectedTerminal::Any {
             let current: Option<String> = tx
                 .query_row(

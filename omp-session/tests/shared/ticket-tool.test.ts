@@ -15,7 +15,6 @@ afterEach(closeRigs);
 afterAll(closeRigs);
 
 const serverClients = new WeakMap<RunningServer, Map<string, AirportClient>>();
-const serverTowers = new WeakMap<RunningServer, Set<string>>();
 
 async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<AirportClient> {
 	const srv = rig.server!;
@@ -24,38 +23,25 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	if (!cache) serverClients.set(srv.running, (cache = new Map()));
 	const existing = cache.get(who);
 	if (existing) return existing;
-	let towers = serverTowers.get(srv.running);
-	if (!towers) serverTowers.set(srv.running, (towers = new Set([SPACE])));
-	const ensureTower = async (towerId: string) => {
-		if (towers!.has(towerId)) return;
-		towers!.add(towerId);
-		if (place === ALPHA.main) {
-			// Seed an ended earlier tower when reusing the active tower's place_key.
-			const db = new Database(path.join(srv.running.home, "airport.db"));
-			try {
-				db.run("PRAGMA busy_timeout = 5000");
-				db.run(
-					"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at, ended_at) VALUES (?, ?, ?, ?, 0, 1, 1)",
-					[towerId, place, place, path.basename(place)],
-				);
-			} finally {
-				db.close();
-			}
-			return;
-		}
-		await srv.admin.agents.createTower({ id: towerId, place_key: place, place_path: place, repo_label: path.basename(place) });
+	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
+	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
+	if (!towerId) throw new Error(`unsupported actor: ${who}`);
+	const ensureTower = async () => {
+		if (towerId === SPACE) return;
+		await srv.admin.agents.createTower({ id: towerId, place_key: `${ALPHA.main}/foreign-${towerId}`, place_path: place, repo_label: path.basename(place) });
 	};
-	let minted;
-	if (who.startsWith("controller:")) {
-		const towerId = who.slice("controller:".length);
-		await ensureTower(towerId);
-		minted = await mintTokenFile(srv.running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
-	} else {
-		const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
-		if (!match) throw new Error(`unsupported actor: ${who}`);
-		const [, towerId, flightId, terminal] = match;
-		await ensureTower(towerId);
-		minted = await mintTokenFile(srv.running, { role: "pilot", tower_id: towerId, flight_id: flightId, terminal_key: terminal });
+	await ensureTower();
+	const minted = await mintTokenFile(srv.running, match
+		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
+		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
+	if (towerId !== SPACE) {
+		const db = new Database(path.join(srv.running.home, "airport.db"));
+		try {
+			db.run("PRAGMA busy_timeout = 5000");
+			db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = ?", [place, towerId]);
+		} finally {
+			db.close();
+		}
 	}
 	const client = createClient({ baseUrl: srv.running.url, token: minted.token });
 	cache.set(who, client);

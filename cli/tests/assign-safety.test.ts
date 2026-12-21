@@ -139,20 +139,22 @@ describeCli("airport assign safety and edge cases", target => {
 			expect(ackA.acked).toHaveLength(1);
 
 			// 3. Another tower's live holder refused (nothing delivered, holder kept).
-			// Seed sp2 as an ended earlier tower for the same place (at most one active tower per place_key).
+			// Register sp2's pilot before putting the ended tower at the same place.
+			const tOther = f.world.shell(f.repo);
+			f.world.terminal(tOther).status = { app: "omp", state: "idle" };
 			const db = new Database(path.join(f.server!.home, "airport.db"));
+			let clientOther;
 			try {
 				db.run("PRAGMA busy_timeout = 5000");
 				db.run(
-					"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at, ended_at) VALUES (?, ?, ?, ?, 0, 1, 1)",
-					["sp2", f.placeKey, f.repo, "beta"],
+					"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at) VALUES (?, ?, ?, ?, 0, 1)",
+					["sp2", `${f.placeKey}/other`, f.repo, "beta"],
 				);
+				clientOther = await mint("lark", tOther, "sp2");
+				db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = 'sp2'", [f.placeKey]);
 			} finally {
 				db.close();
 			}
-			const tOther = f.world.shell(f.repo);
-			f.world.terminal(tOther).status = { app: "omp", state: "idle" };
-			const clientOther = await mint("lark", tOther, "sp2");
 			const tOtherHeld = await fileReady("other-tower");
 			await clientOther.tickets.postUpdate(tOtherHeld.id, { state: "claimed", text: "elsewhere" });
 

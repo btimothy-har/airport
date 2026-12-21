@@ -51,6 +51,10 @@ describe("agents client", () => {
 		expect((await agents.listTowers({ place_key: "/tmp/t1" })).map(t => t.id)).toEqual(["t1"]);
 		await agents.updateTower("t2", { workspace_id: null });
 		expect(await agents.listTowers({ workspace_id: "ws-two" })).toEqual([]);
+		const ended = await agents.endTower("t2");
+		expect(ended).toMatchObject({ ended: true, released_tickets: [], tower: { id: "t2", workspace_id: null } });
+		expect(ended.tower.ended_at).toBeGreaterThan(0);
+		expect(await agents.endTower("t2")).toMatchObject({ ended: false, released_tickets: [] });
 	});
 
 	test("tower settings are visible through tower lookup and scrub context", async () => {

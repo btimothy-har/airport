@@ -169,6 +169,7 @@ pub fn create_delivery_tx(
     cfg: StoreConfig,
     input: CreateDeliveryInput<'_>,
 ) -> Result<(Delivery, ServerEvent), StoreError> {
+    crate::agents::towers::store::require_tower_not_ended(tx, &input.tower_id)?;
     let nonce = random_hex(6).map_err(internal)?;
     let payload_json = serde_json::to_string(&input.payload).map_err(internal)?;
     tx.execute(

@@ -6,6 +6,7 @@ export type Tower = components["schemas"]["Tower"];
 export type TowerListResponse = components["schemas"]["TowerListResponse"];
 export type CreateTowerRequest = components["schemas"]["CreateTowerRequest"];
 export type UpdateTowerRequest = components["schemas"]["UpdateTowerRequest"];
+export type EndTowerResponse = components["schemas"]["EndTowerResponse"];
 export type PlaceRef = components["schemas"]["PlaceRef"];
 export type WorkingCopyKind = components["schemas"]["WorkingCopyKind"];
 export type WorkingCopyRecord = components["schemas"]["WorkingCopyRecord"];
@@ -61,6 +62,7 @@ export interface AgentsClient {
 	createTower(req: CreateTowerRequest): Promise<Tower>;
 	getTower(towerId: string): Promise<Tower>;
 	updateTower(towerId: string, req: UpdateTowerRequest): Promise<Tower>;
+	endTower(towerId: string): Promise<EndTowerResponse>;
 
 	listFlights(towerId: string): Promise<FlightRecord[]>;
 	upsertFlight(
@@ -125,6 +127,14 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				method: "PATCH",
 				path: `/api/v1/towers/${encodeSegment(towerId)}`,
 				body: req,
+				errorClass: AirportError,
+			});
+		},
+
+		endTower(towerId) {
+			return http.request<EndTowerResponse>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/end`,
 				errorClass: AirportError,
 			});
 		},

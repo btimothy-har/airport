@@ -3646,6 +3646,66 @@
         }
       }
     },
+    "/api/v1/towers/{tower_id}/end": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "end_tower",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndTowerResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/towers/{tower_id}/flights": {
       "get": {
         "tags": [
@@ -6610,6 +6670,29 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "EndTowerResponse": {
+        "type": "object",
+        "required": [
+          "tower",
+          "ended",
+          "released_tickets"
+        ],
+        "properties": {
+          "ended": {
+            "type": "boolean"
+          },
+          "released_tickets": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "tower": {
+            "$ref": "#/components/schemas/Tower"
           }
         }
       },
