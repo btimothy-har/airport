@@ -4,10 +4,7 @@ use crate::AirportError;
 use crate::auth::user_home_with_override;
 use crate::herdr::{app_json, hc_json};
 use crate::tower::choosers::{ALL_CHOOSER_TITLES, ChooserKind};
-use crate::tower::folder_claim::{FolderClaimError, FolderClaimErrorKind};
-use crate::tower::give_tower::{
-    has_saved_controller, require_install_dir, run_choose_give_tower, run_open_tower,
-};
+use crate::tower::give_tower::{require_install_dir, run_choose_open_tower, run_open_tower};
 use airport_machine::run::{CommandRunner, exit_code};
 use airport_machine::{Clock, Env};
 use serde_json::Value;
@@ -30,10 +27,7 @@ pub struct OpenContext<'a> {
 
 pub type InteractiveFn<'a> =
     &'a dyn Fn(&str, &[String], &Path, &[(String, String)]) -> Result<i32, AirportError>;
-pub type GiveTowerFn<'a> = &'a dyn Fn(
-    &str,
-    &mut dyn FnMut() -> Result<String, AirportError>,
-) -> Result<Option<String>, FolderClaimError>;
+pub type OpenChosenFn<'a> = &'a dyn Fn(&str) -> Result<Option<String>, AirportError>;
 
 fn system_interactive(
     program: &str,
@@ -70,13 +64,7 @@ fn kill_terminal(runner: &dyn CommandRunner, address: &str) -> Result<(), Airpor
 
 pub fn open(ctx: &OpenContext<'_>, name: Option<&str>) -> Result<Option<String>, AirportError> {
     if name == Some("tower") {
-        let lines = run_open_tower(
-            ctx.env,
-            ctx.install_dir,
-            Some(ctx.user_home),
-            ctx.runner,
-            ctx.clock,
-        )?;
+        let lines = run_open_tower(ctx.env, ctx.install_dir)?;
         return Ok((!lines.is_empty()).then(|| lines.join("\n")));
     }
     let Some(chooser) = ChooserKind::parse(name) else {
@@ -218,8 +206,7 @@ pub fn choose(
     ctx: &ChooseContext<'_>,
     name: Option<&str>,
     interactive: InteractiveFn<'_>,
-    give_tower: GiveTowerFn<'_>,
-    load_controller: &dyn Fn(&str) -> Result<bool, AirportError>,
+    open_chosen: OpenChosenFn<'_>,
 ) -> Result<Option<String>, AirportError> {
     let Some(chooser) = ChooserKind::parse(name) else {
         return Err(AirportError::new("choose needs a chooser: yazi or lazygit"));
@@ -240,44 +227,13 @@ pub fn choose(
     if folder.is_empty() {
         return Ok(None);
     }
-    let mut made: Option<String> = None;
-    let mut make_space = || -> Result<String, AirportError> {
-        let payload = serde_json::json!({ "folder": folder }).to_string();
-        let res: Value = app_json(ctx.runner, &["do", "space.new", &payload])?;
-        let id = res["space"].as_str().unwrap_or_default().to_string();
-        made = Some(id.clone());
-        Ok(id)
-    };
-    match give_tower(&folder, &mut make_space) {
-        Ok(said) => Ok(said),
-        Err(e) => {
-            if let Some(space_id) = made
-                && !matches!(
-                    e.kind,
-                    FolderClaimErrorKind::FolderClaimed | FolderClaimErrorKind::ServerOlder
-                )
-            {
-                let layout = if load_controller(&space_id)? {
-                    "made with an incomplete tower layout"
-                } else {
-                    "made without its tower"
-                };
-                return Err(AirportError::new(format!(
-                    "{}; the workspace {space_id} was {layout}: run airport open tower in it",
-                    e.message
-                )));
-            }
-            Err(e.into())
-        }
-    }
+    open_chosen(&folder)
 }
 
 pub fn run_choose(
     args: &[String],
     env: &dyn Env,
-    install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
-    clock: &dyn Clock,
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Vec<String>, AirportError> {
@@ -292,16 +248,12 @@ pub fn run_choose(
         user_home: &uhome,
         cwd: &current,
     };
-    let give = |folder: &str, make_space: &mut dyn FnMut() -> Result<String, AirportError>| {
-        run_choose_give_tower(env, install_dir, &uhome, runner, clock, folder, make_space)
-    };
-    let load_ctrl = |space_id: &str| has_saved_controller(env, space_id);
+    let open_chosen = |folder: &str| run_choose_open_tower(env, folder);
     Ok(choose(
         &ctx,
         args.first().map(String::as_str),
         &system_interactive,
-        &give,
-        &load_ctrl,
+        &open_chosen,
     )?
     .into_iter()
     .collect())
