@@ -16,6 +16,7 @@ use airport_machine::flight_state::{
     flight_of_session, flight_session_prefix, tower_session_prefix,
 };
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::text::{is_js_ws, trim_js};
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightListResponse, FlightRecord, PlaceRef, TicketListResponse, Tower,

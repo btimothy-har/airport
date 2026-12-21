@@ -3,6 +3,7 @@
 use crate::AirportError;
 use airport_machine::flight_state::flight_of_session;
 use airport_machine::text::scrub;
+use airport_machine::text::trim_js;
 use airport_protocol::{
     CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
     TicketUpdateKind,

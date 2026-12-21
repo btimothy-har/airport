@@ -2,9 +2,7 @@
 
 use crate::AirportError;
 use crate::auth::{airport_home, user_home_with_override, user_shell};
-use crate::flight_state::{
-    assigned_line, assigned_tickets, end_terminal, flight_omp, flight_session_key, session_row,
-};
+use crate::flight_state::{assigned_line, assigned_tickets, end_terminal, flight_omp, session_row};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{release_all_tickets, revoke_flight_token};
 use crate::ops::{TowerContext, flight_of};

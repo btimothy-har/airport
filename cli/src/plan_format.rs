@@ -4,6 +4,7 @@ use airport_machine::plan_format::{
     collapse_js_ws, continues_count, current_step, quote, step_name, times, wire_str,
 };
 use airport_machine::text::scrub;
+use airport_machine::text::trim_js;
 use airport_protocol::{Plan, PlanHoldReason, PlanLogWhat, PlanState, PlanStepState, PlanVerdict};
 
 const TRIES: i64 = 2;

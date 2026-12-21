@@ -208,6 +208,7 @@ pub fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>,
 mod tests {
     use super::*;
     use airport_machine::copies::real;
+    use airport_machine::flight_state::{is_main, worktree_root};
     use airport_machine::run::{CommandOutput, RunOptions};
     use std::fs;
     use std::sync::Mutex;
