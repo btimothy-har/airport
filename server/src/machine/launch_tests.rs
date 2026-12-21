@@ -258,8 +258,17 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
     assert!(err.message.contains("went back into") && err.message.contains("osprey-2"));
 
     // Launch lock spacing + timeout when held.
-    let (client2, _) = spawn_herdr(&h.dir, |m, _| match m {
-        "terminal.run" => json!({ "result": wire_terminal("t_s") }),
+    // Measure the gap between the two `terminal.run` calls themselves: `LaunchLockGuard` writes
+    // `airport-launch-settled` right after `terminal.run` #1 (before `mint_flight_token` and
+    // `terminal.wait`), so timing only after `launch_flight` #1 returns would subtract post-run
+    // work from the gap.
+    let run_times: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+    let run_times_cb = Arc::clone(&run_times);
+    let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
+        "terminal.run" => {
+            run_times_cb.lock().unwrap().push(Instant::now());
+            json!({ "result": wire_terminal("t_s") })
+        }
         "terminal.wait" => {
             json!({ "result": { "terminal": "t_s", "ended": false, "reason": "timeout", "turn": 1 } })
         }
@@ -271,12 +280,16 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
     launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
         .await
         .unwrap();
-    let t1 = Instant::now();
     launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
         .await
         .unwrap();
-    assert!(t1.elapsed() >= Duration::from_millis(40));
-
+    let times = run_times.lock().unwrap().clone();
+    assert_eq!(times.len(), 2);
+    assert!(
+        times[1].duration_since(times[0]) >= Duration::from_millis(75),
+        "expected >= 75ms between terminal.run calls for 80ms gap, got {:?}",
+        times[1].duration_since(times[0])
+    );
     let lock_dir = h.user_home.join(".local/state/airport-launch.lock");
     fs::create_dir_all(&lock_dir).unwrap();
     let mut spec3 = h.spec();
