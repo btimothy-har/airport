@@ -283,7 +283,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = CloseFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_close_flight() {}
 
-    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = ParkFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = ParkFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_park_flight() {}
 
     #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -586,6 +586,10 @@ mod tests {
             ),
             (
                 "post",
+                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park",
+            ),
+            (
+                "post",
                 "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close",
             ),
         ];
@@ -646,7 +650,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 8);
+        assert_eq!(tested, 7);
         let _ = std::fs::remove_dir_all(&home);
     }
 

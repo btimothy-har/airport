@@ -61,7 +61,11 @@ pub(crate) fn classify_server_error(status: axum::http::StatusCode, msg: &str) -
         return "herdr_unavailable";
     }
     if status == axum::http::StatusCode::BAD_GATEWAY {
-        return "herdr_error";
+        return if msg.contains("herdr-app") {
+            "herdr_app_error"
+        } else {
+            "herdr_error"
+        };
     }
     let lower = msg.to_ascii_lowercase();
     const RULES: &[(&str, &[&str])] = &[

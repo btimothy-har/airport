@@ -1,6 +1,7 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
+use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
 use crate::machine::{assign, close, messages, plans};
 use crate::routes::AppState;
@@ -33,7 +34,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park",
-            post(park_flight),
+            post(park::park_flight),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/sessions",
@@ -64,7 +65,7 @@ fn require_human(auth: &AuthUser) -> Result<(), Response> {
     ))
 }
 
-fn require_human_or_own_flight(
+pub(super) fn require_human_or_own_flight(
     auth: &AuthUser,
     tower_id: &str,
     flight_id: &str,
@@ -139,15 +140,6 @@ pub async fn start_flight(
     not_implemented().await
 }
 
-pub async fn park_flight(
-    auth: AuthUser,
-    Path((tower_id, flight_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = require_human_or_own_flight(&auth, &tower_id, &flight_id) {
-        return resp;
-    }
-    not_implemented().await
-}
 
 pub async fn list_sessions(
     State(state): State<AppState>,
