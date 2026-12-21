@@ -483,6 +483,7 @@ mod tests {
             presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
+            herdr: crate::machine::HerdrFeed::new(),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),

@@ -535,3 +535,71 @@ fn all_six_partial_overrides_refused_and_default_plist_and_launchctl_used() {
         vec!["print", "gui/501/com.btimothy-har.airport.server"]
     );
 }
+
+#[test]
+fn on_pins_herdr_socket_path_in_plist() {
+    let b = Box_::new("herdr-pin");
+    let plist = b.root.join("agents/com.ex.h.plist");
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], PathBuf);
+    let cases: &[Case<'_>] = &[
+        (
+            "default from user_home",
+            &[],
+            b.root
+                .join("home/.local/state/herdr-core/default/default.sock"),
+        ),
+        (
+            "relative HC_SOCKET",
+            &[("HC_SOCKET", "custom/herdr.sock")],
+            b.root.join("custom/herdr.sock"),
+        ),
+        (
+            "XDG_RUNTIME_DIR and HC_SESSION",
+            &[("XDG_RUNTIME_DIR", "/run/u"), ("HC_SESSION", "work")],
+            PathBuf::from("/run/u/herdr-core/work.sock"),
+        ),
+        (
+            "XDG_STATE_HOME",
+            &[("XDG_STATE_HOME", "/st")],
+            PathBuf::from("/st/herdr-core/default/default.sock"),
+        ),
+        (
+            "explicit AIRPORT_HERDR_SOCKET overrides HC_SOCKET",
+            &[
+                (SERVER_HERDR_SOCKET_ENV, "rel/explicit.sock"),
+                ("HC_SOCKET", "custom/herdr.sock"),
+            ],
+            b.root.join("rel/explicit.sock"),
+        ),
+        (
+            "blank AIRPORT_HERDR_SOCKET falls back to HC_SOCKET",
+            &[
+                (SERVER_HERDR_SOCKET_ENV, "   "),
+                ("HC_SOCKET", "custom/herdr.sock"),
+            ],
+            b.root.join("custom/herdr.sock"),
+        ),
+    ];
+    for (case, overrides, want_sock) in cases {
+        let e = b.env("com.ex.h", overrides);
+        let (r, _) = b.run(Act::On, &e, |_, a| match a[0] {
+            "print" => out(113, "", ""),
+            "status" => out(1, "", "not running\n"),
+            _ => out(0, "", ""),
+        });
+        r.unwrap_or_else(|err| panic!("{case}: {err:?}"));
+        let compact: String = fs::read_to_string(&plist)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect();
+        let want = format!(
+            "<key>AIRPORT_HERDR_SOCKET</key><string>{}</string>",
+            want_sock.display()
+        );
+        assert!(
+            compact.contains(&want),
+            "{case}: missing {want} in:\n{compact}"
+        );
+    }
+}

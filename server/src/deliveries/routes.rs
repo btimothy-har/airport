@@ -429,6 +429,7 @@ mod tests {
             presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
+            herdr: crate::machine::HerdrFeed::new(),
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),
