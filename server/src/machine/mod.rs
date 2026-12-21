@@ -1,3 +1,4 @@
+pub mod assign;
 pub mod contract;
 pub mod feed;
 pub(crate) mod live;
