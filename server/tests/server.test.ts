@@ -5,7 +5,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
-import { importFixture, runMigrate } from "./import-fixture.ts";
 
 type Tower = components["schemas"]["Tower"];
 type ServerEvent = components["schemas"]["ServerEvent"];
@@ -537,8 +536,8 @@ describe("airport HTTP server", () => {
 	});
 
 	test.each([
-		["no subcommand", [], "usage: airport-server <serve|status|openapi|migrate|backup>\n"],
-		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|migrate|backup>\n"],
+		["no subcommand", [], "usage: airport-server <serve|status|openapi|backup>\n"],
+		["unknown subcommand", ["nope"], "usage: airport-server <serve|status|openapi|backup>\n"],
 		["status with extra arg", ["status", "--extra"], "usage: airport-server status\n"],
 	])("prints exact usage line for %s", async (_label, args, expectedStderr) => {
 		expect(await runCli(args)).toEqual({
@@ -603,21 +602,13 @@ describe("airport HTTP server", () => {
 		expect(fs.existsSync(path.join(homeB, "server.lock"))).toBe(false);
 	});
 
-	test("openapi and migrate succeed while serve holds the home lock", async () => {
+	test("openapi succeeds while serve holds the home lock", async () => {
 		const home = mkHome();
 		await startServer(home);
 
 		const openapi = await runCli(["openapi"], { AIRPORT_SERVER_HOME: home });
 		expect(openapi.exitCode).toBe(0);
 		expect(JSON.parse(openapi.stdout).openapi).toBeDefined();
-
-		const fixture = importFixture();
-		const migrate = runMigrate(
-			["--from", fixture.copyDir, "--to", fixture.targetDb],
-			{ ...fixture.env, AIRPORT_SERVER_HOME: home },
-		);
-		expect(migrate.exitCode).toBe(0);
-		expect(fs.existsSync(fixture.targetDb)).toBe(true);
 	});
 
 	test("status prints the address and exits 0 when running on IPv4 or IPv6", async () => {
