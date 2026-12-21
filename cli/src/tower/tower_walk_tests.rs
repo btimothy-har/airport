@@ -1,12 +1,12 @@
-use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::folder_claim::FolderClaimError;
 use super::give_tower::give_tower;
 use super::tower_store::TowerClient;
-use super::tower_tab::{CONTROLLER_STARTING_MS, TowerTabContext};
-use super::types::{AppSpace, AppTab, AppTerminal};
+use super::tower_tab::TowerTabContext;
 use crate::http::{BaseUrl, RawResponse, RetryPolicy, Transport, TransportError};
 use crate::test_support::FakeClock;
 use airport_machine::SystemClock;
+use airport_machine::controller::{CONTROLLER_STARTING_MS, CONTROLLER_TEMPLATE, SpacePaths};
+use airport_machine::herdr_app::{AppSpace, AppTab, AppTerminal};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, CreateTowerRequest, Tower, UpdateTowerRequest};
 use std::collections::HashMap;

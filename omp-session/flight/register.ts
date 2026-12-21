@@ -150,10 +150,7 @@ export function registerFlight(s: AirportSession): void {
 			if (op !== "status" && op !== "send") return reply("A flight's flight tool has only status and send.", true);
 			try {
 				needs(op, asked, FLIGHT_NEEDS[op]);
-				if (op === "send") {
-					const ran = await runAirport(["send", flight, text], undefined, signal);
-					return reply(ran.text, ran.code !== 0);
-				}
+				if (op === "send") return reply(await store.sendMessage(space, { to: flight, text }, { signal }));
 				const ran = await runAirport(["status", "--json"], undefined, signal);
 				if (ran.code !== 0) return reply(ran.text, true);
 				const status: StatusJson = JSON.parse(ran.out);

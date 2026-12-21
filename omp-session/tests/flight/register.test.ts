@@ -17,6 +17,16 @@ afterAll(closeRigs);
 
 const sessionRowOf = async (rig: Rig, space = SPACE, key = SESSION_NAME) =>
 	(await rig.server!.admin.agents.listSessions(space, key)).find(row => row.key === key);
+const upsertAlphaFlight = (rig: Rig) =>
+	rig.server!.admin.agents.upsertFlight(SPACE, "a", {
+		id: "a",
+		title: "Alpha flight",
+		charter: "work",
+		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+		terminal: "t7",
+		launched: 1_000,
+		copy: { path: rig.dir, branch: "wt/a", base: "main" },
+	});
 
 describe("the flight's session", () => {
 	test("a flight registers itself by its name and terminal when its session starts, and records where it is and its omp session id then", async () => {
@@ -403,6 +413,7 @@ describe("the flight's session", () => {
 
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: SPACE, terminal_key: CONTROLLER_NAME });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const pending = (await ctrl.deliveries.create({ tower_id: SPACE, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hold while refused" })).delivery;
@@ -443,7 +454,6 @@ describe("the flight's session", () => {
 
 			// Tool calls are NOT blocked while refused (pilot can still message controller).
 			expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: flight.dir }))).toBeUndefined();
-			flight.program({ out: "sent to the controller: it reads it with its updates\n" });
 			expect(await flight.run("flight", { op: "send", flight: "controller", text: "conflict with falcon-10" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
 
 			// Once the stale holder is ended, next turn recovers automatically and drains the waiting delivery.
@@ -777,27 +787,49 @@ describe("the flight tool of a flight", () => {
 		expect(await flight.run("flight", { op: "status" })).toEqual(refused("no tower here: run this in a terminal of a Herdr workspace"));
 	});
 
-	test("a flight's send runs the program once with send, the flight and the text as one argument, and answers what it printed", async () => {
+	test("a flight's send to another flight posts to the machine messages route with its pilot token and runs no CLI", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		flight.program({ out: "sent to b\n" });
-		const text = "I change ops.ts too.\n'who' rebases $(first)?";
-		expect(await flight.run("flight", { op: "send", flight: "b", text, ticket: 3, title: "ignored" })).toEqual({ text: "sent to b" });
-		const calls = flight.calls();
-		expect(calls.map(call => call.args)).toEqual([["send", "b", text]]);
-		expect(calls[0].stdin).toBe("");
-		expect(calls[0].env).toMatchObject({ OMPCODE: "unset", AIRPORT_ROLE: "flight", AIRPORT_FLIGHT: "a", AIRPORT_SPACE: SPACE });
+		const realFetch = globalThis.fetch;
+		const seen: { url: string; method?: string; body?: string }[] = [];
+		let next: () => Response = () => new Response(JSON.stringify({ text: "sent to b" }), { status: 200, headers: { "content-type": "application/json" } });
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/messages`)) {
+				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+				return next();
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const text = "I change ops.ts too.\n'who' rebases $(first)?";
+			expect(await flight.run("flight", { op: "send", flight: "b", text, ticket: 3, title: "ignored" })).toEqual({ text: "sent to b" });
+			expect(seen).toEqual([{ url: `${flight.server!.running.url}/api/v1/machine/towers/${SPACE}/messages`, method: "POST", body: JSON.stringify({ to: "b", text }) }]);
+
+			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight b's session has ended: send it to the controller instead" }), { status: 409, headers: { "content-type": "application/json" } });
+			expect(await flight.run("flight", { op: "send", flight: "b", text: "hi" })).toEqual(refused("flight b's session has ended: send it to the controller instead"));
+			expect(flight.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
-	test("a flight's send to the controller runs the program once with send, controller and the text, as it does for a flight, and answers what it printed", async () => {
+	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		flight.program({ out: "sent to the controller: it reads it with its updates\n" });
+		expect(await flight.run("flight", { op: "send", flight: "controller", text: "before upsert" })).toEqual(
+			refused("send needs pilot token to name a flight of this tower"),
+		);
+		await upsertAlphaFlight(flight);
+		const tool = flight.tools.find(found => found.name === "flight")!;
+		const stopped = await tool.execute("call", { op: "send", flight: "controller", text: "never sent" }, AbortSignal.abort(), undefined, flight.ctx());
+		expect(stopped.isError).toBe(true);
+		expect(stopped.content[0].text).toMatch(/abort/i);
+		expect(stopped.content[0].text).toContain("may have arrived");
+		expect(await flight.server!.admin.messageBoard.listTopics(SPACE)).toEqual([]);
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "Which name should it have?" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
-		const calls = flight.calls();
-		expect(calls.map(call => call.args)).toEqual([["send", "controller", "Which name should it have?"]]);
-		expect(calls[0].env).toMatchObject({ AIRPORT_FLIGHT: "a", AIRPORT_SPACE: SPACE });
+		expect(flight.calls()).toEqual([]);
 	});
 
-	test("a flight's send without a flight or a text, and any operation but status and send, is refused before the program runs", async () => {
+	test("a flight's send without a flight or a text, disallowed ops, and a subagent call are refused before any call runs", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		for (const params of [{ op: "send" }, { op: "send", flight: "b" }, { op: "send", text: "hi" }, { op: "send", flight: "", text: "hi" }]) {
 			expect(await flight.run("flight", params)).toEqual(refused("send needs flight, text"));
@@ -805,17 +837,9 @@ describe("the flight tool of a flight", () => {
 		for (const op of ["new", "start", "assign", "close", "watch", "updates", "sessions"]) {
 			expect(await flight.run("flight", { op, flight: "b", ticket: 1, text: "x", seconds: 10 })).toEqual(refused("A flight's flight tool has only status and send."));
 		}
-		expect(flight.calls()).toEqual([]);
-	});
-
-	test("the flight tool refuses with the program's text when it fails, and a flight's subagent is refused before the program runs, a message to the controller included", async () => {
-		const flight = await boot(FLIGHT_ENV);
-		flight.program({ err: "flight b's session has ended: send it to the controller instead", exit: 1 });
-		expect(await flight.run("flight", { op: "send", flight: "b", text: "hi" })).toEqual(refused("flight b's session has ended: send it to the controller instead"));
-		const before = flight.calls().length;
 		for (const params of [{ op: "status" }, { op: "send", flight: "b", text: "hi" }, { op: "send", flight: "controller", text: "hi" }, { op: "updates" }]) {
 			expect(await flight.run("flight", params, flight.ctx({ agent: { kind: "sub" } }))).toEqual(refused("Only a flight's main session uses the flight tool."));
 		}
-		expect(flight.calls()).toHaveLength(before);
+		expect(flight.calls()).toEqual([]);
 	});
 });

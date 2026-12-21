@@ -1,11 +1,12 @@
 //! Read-only listing of earlier sessions of the tower's folder.
 
 use crate::AirportError;
-use crate::auth::{airport_home, is_local_space_id};
+use crate::auth::airport_home;
 use crate::flight_state::tower_label;
 use crate::http::{ServerConfig, encode_segment, get_json};
 use crate::ops::{TowerContext, workspace_of};
 use airport_machine::Env;
+use airport_machine::controller::is_local_space_id;
 use airport_machine::copies::real;
 use airport_machine::flight_state::{flight_of_session, flight_session_key, tower_session_prefix};
 use airport_machine::sessions_format::{

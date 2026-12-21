@@ -9,7 +9,7 @@ use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{HttpClient, ServerConfig, encode_segment};
 use crate::ops::resolve_tower_target;
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
-use crate::tower::controller_command::SpacePaths;
+use airport_machine::controller::SpacePaths;
 use airport_machine::flight_state::{
     STARTING_MS, flight_session_key, terminal_of_session, tower_session_prefix,
 };
@@ -305,7 +305,7 @@ pub fn run_check(
 
     let live = live_terminals(runner)?;
     let home = airport_home(env)?;
-    let paths = SpacePaths::new(&home, &space)?;
+    let paths = SpacePaths::new(&home, &space).map_err(AirportError::new)?;
     let now = clock.epoch_ms();
     let label = status_label(&status);
     let dry_suffix = if parsed.dry_run { " (dry run)" } else { "" };
