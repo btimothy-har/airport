@@ -319,19 +319,26 @@ mod tests {
         );
         assert_eq!(ticket_state(&deps, tk_other_tower).0, "claimed");
 
-        // Orphan holder: newer-session guard skips, then older snapshot settles.
-        reg(&deps, "t1/f2@p2", "p2", "r2");
+        // Orphan holder: disconnected, live terminal, live session terminal, and newer-session skip; then gone settles.
+        reg(&deps, "t1/f2@p2", "p_active", "r2");
         let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
-        assert!(
-            release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", Some(now_ms() - 60_000))
-                .unwrap()
-                .is_empty()
-        );
+        for (ev, snap_at) in [
+            (StreamEvent::Disconnected, None),
+            (snap("p2", TerminalState::Live), None),
+            (snap("p_active", TerminalState::Live), None),
+            (snap("p1", TerminalState::Finished), Some(now_ms() - 60_000)),
+        ] {
+            deps.feed.apply_for_test(ev);
+            assert!(
+                release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", snap_at)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
         assert_eq!(
             release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", Some(now_ms() + 60_000)).unwrap(),
             vec![tk_orphan]
         );
-
         // Ended tower refuses any write.
         reg(&deps, "t1/f3@p3", "p3", "r3");
         let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));
