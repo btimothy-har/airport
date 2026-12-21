@@ -9,7 +9,7 @@ afterEach(cleanupCliFixtures);
 describeCli("airport tower end CLI specs", target => {
 	test("refuses agent shells and folders without an active tower", async () => {
 		const f = await createCliFixture({ server: true });
-		for (const env of [{ AIRPORT_ROLE: "controller" }, { AIRPORT_ROLE: "flight" }, { OMPCODE: "1" }]) {
+		for (const env of [{ AIRPORT_ROLE: "controller" }, { AIRPORT_ROLE: "flight" }, { OMPCODE: "1" }] as Record<string, string>[]) {
 			expect(await f.run(target, ["tower", "end", f.repo], { env })).toEqual({
 				code: 1,
 				stdout: "",
