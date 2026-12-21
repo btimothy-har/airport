@@ -6,6 +6,7 @@ pub(crate) mod live;
 pub mod messages;
 pub mod open_tower;
 mod open_tower_claims;
+mod open_tower_tab;
 pub mod park;
 pub mod plans;
 pub mod reconcile;
