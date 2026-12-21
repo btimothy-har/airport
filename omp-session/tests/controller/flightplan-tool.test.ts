@@ -85,7 +85,7 @@ describe("flightplan: the controller's tool", () => {
 			const tool = controller.tools.find(found => found.name === "flightplan")!;
 			const stopped = await tool.execute("call", { op: "approve", flight: "a", holds: 1 }, AbortSignal.abort(), undefined, controller.ctx());
 			expect(stopped.isError).toBe(true);
-			expect(stopped.content[0].text).toMatch(/abort/i);
+			expect(stopped.content[0].text).toBe("the plan answer was aborted: check flightplan show before answering again");
 			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;

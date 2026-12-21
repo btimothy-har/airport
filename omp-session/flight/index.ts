@@ -183,7 +183,7 @@ function personTokenFileOf(env: NodeJS.ProcessEnv): string {
 }
 
 /** Builds the typed `/flightplan resume|stop` handler backed directly by `client.plans` with the person's access token only. */
-function createPersonPlanAct(env: NodeJS.ProcessEnv): Flight["personAct"] {
+export function createPersonPlanAct(env: NodeJS.ProcessEnv): Flight["personAct"] {
 	const config = serverConfigOf(env);
 	const baseUrl = config?.url ?? (config?.urlFile ? readUrlFile(config.urlFile) : undefined);
 	return async ask => {
@@ -213,6 +213,9 @@ function createPersonPlanAct(env: NodeJS.ProcessEnv): Flight["personAct"] {
 			return "plan" in done ? { next: nextText(done.plan) } : done;
 		} catch (error) {
 			if (error instanceof ClientError) {
+				if (error.status === 401 || error.code === "unauthorized" || error.code === "token_unavailable") {
+					return { why: `the airport server refused the person token in ${tokenFile}` };
+				}
 				const msg = error.code !== "http_error" && error.status === 403 && error.message.trim() !== ""
 					? scrub(error.message.trim())
 					: fixedServerErrorMessage(error);
