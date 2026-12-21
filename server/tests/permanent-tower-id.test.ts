@@ -45,6 +45,33 @@ test("creating a tower without an ID mints one and enforces unique active places
 	expect(await withKey.json()).toHaveProperty("controller_terminal_key", "custom-key");
 });
 
+test("create tower rejects '.', '..', padded dots, and backslashes in id and workspace_id while allowing non-traversal dots", async () => {
+	const { url, humanToken } = await startServer(mkHome());
+	const hdrs = { authorization: `Bearer ${humanToken}`, "content-type": "application/json" };
+	const postTower = (body: Record<string, unknown>) =>
+		fetch(`${url}/api/v1/towers`, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
+
+	for (const id of [".", "..", " . ", " .. ", "a\\b", "\\"]) {
+		const res = await postTower({ id, place_key: "/work/bad", place_path: "/work/bad" });
+		expect(res.status).toBe(400);
+		const err = (await res.json()) as { error: string };
+		expect(err.error).toBe("bad_request");
+	}
+	for (const workspace_id of [".", "..", " .. ", "a\\b"]) {
+		const res = await postTower({ place_key: "/work/bad-ws", place_path: "/work/bad-ws", workspace_id });
+		expect(res.status).toBe(400);
+		const err = (await res.json()) as { error: string };
+		expect(err.error).toBe("bad_request");
+	}
+	const before = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: unknown[] };
+	expect(before.towers).toEqual([]);
+
+	const ok = await postTower({ id: "tw.1", place_key: "/work/dot-ok", place_path: "/work/dot-ok" });
+	expect(ok.status).toBe(201);
+	const after = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ id: string }> };
+	expect(after.towers.map(t => t.id)).toEqual(["tw.1"]);
+});
+
 async function workspaceFixture() {
 	const server = await startServer(mkHome());
 	function request(path: string, method = "GET", body?: object, token = server.humanToken) {
