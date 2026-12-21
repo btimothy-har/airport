@@ -8,7 +8,6 @@
 - In a shell an omp agent started (`OMPCODE` not empty) both put the `ticket` tool's marking line (`AGENT_TEXT_MARK`) first, since such an agent is not an airport session.
 - Names of the workspace's own controller and flights are shown short (`controller`, the flight id); any other name is shown whole. `ticket` knows the workspace only when it runs in one of its terminals.
 - `tickets` lists the tower's own place only (its `place_key`), as `status` does.
-- The board's two commands (`board`, `ticket <n> --json`) follow the same rules and are refused in an omp agent's shell (`refuseInAgentShell`): they print agents' text with no marking line. The board shows it as plain text, never through `TextView`'s markdown or HTML, which open links and fetch images, and offers a link only for an `https:` pull request. Because the server holds the tickets, `airport board` returns empty `watch` and `watch_file` fields (`cli/src/board.rs`), and the mod refreshes on its 5-second poll.
 
 ## The ticket store
 

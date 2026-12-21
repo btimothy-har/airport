@@ -47,10 +47,9 @@ interface FakeTerminal {
 	/** `created_ms` of `hc get`: when the core made the terminal, in the clock of the airport's `ctx.now()`. A test deletes it to script an `hc` that gives none. */
 	createdMs?: number;
 }
-/** A tab's panes as Herdr keeps them: a binary tree of splits whose leaves are terminals and mod panes. `ls` lists only the terminals. */
+/** A tab's panes as Herdr keeps them: a binary tree of splits whose leaves are terminals. */
 export type PaneNode =
 	| { kind: "terminal"; pane: string; terminal: string }
-	| { kind: "mod"; pane: string; mod: string; props: unknown }
 	| { kind: "row" | "column"; children: [PaneNode, PaneNode] };
 interface FakeTab {
 	id: string;
@@ -133,7 +132,7 @@ function parseRun(args: string[]): LaunchCall | undefined {
  */
 export class World {
 	spaces: FakeSpace[] = [];
-	/** Mod popups currently showing, by name: `mod.open` toggles one and `herdr-app status` lists them. */
+	/** Overlays currently showing, by name, as `herdr-app status` lists them. */
 	overlays: string[] = [];
 	terminals = new Map<string, FakeTerminal>();
 	shown: { space: string | null; tab: string | null; pane?: string } = { space: null, tab: null };
@@ -408,7 +407,6 @@ export class World {
 			return reply({ spaces, recent: [] });
 		}
 		if (args.length === 1 && args[0] === "status") return reply({ overlays: [...this.overlays] });
-		if (args[0] === "do" && args.length === 2 && args[1] === "airport-tickets.focus") return reply({ ok: true });
 		if (args[0] !== "do" || args.length !== 3) throw new Error(`unexpected command: herdr-app ${args.join(" ")}`);
 		const command = args[1];
 		const a = JSON.parse(args[2]) as Args;
@@ -419,13 +417,6 @@ export class World {
 			case "tab.new": {
 				const space = this.spaces.find(candidate => candidate.id === a.space);
 				if (!space) return reply({ error: "no such space" }, 1);
-				// A tab made for a mod holds the mod's pane and no terminal.
-				if (typeof a.mod === "string") {
-					const modTab: FakeTab = { id: `tb${++this.#next}`, name: String(a.name), terminals: [], tree: { kind: "mod", pane: `pm${++this.#next}`, mod: a.mod, props: a.props } };
-					space.tabs.push(modTab);
-					if (a.focus !== false) this.shown = { space: space.id, tab: modTab.id };
-					return reply({ space: space.id, tab: modTab.id });
-				}
 				const argv = a.argv as string[];
 				const folder = String(a.folder);
 				const terminal = `t${++this.#next}`;
@@ -479,12 +470,6 @@ export class World {
 				if (a.confirmed !== true) return reply({ error: "close needs confirmed" }, 1);
 				this.closeTab(String(a.id));
 				return reply({ ok: true });
-			case "tab.select": {
-				const space = owner(a.id);
-				if (!space) return reply({ error: "no such tab" }, 1);
-				this.shown = { space: space.id, tab: String(a.id) };
-				return reply({ ok: true });
-			}
 			case "space.new": {
 				const space = this.space(`sp${++this.#next}`, String(a.folder));
 				// Herdr: `focus: false` keeps the shown space, and shows the new one only when none was.
@@ -502,13 +487,6 @@ export class World {
 				// Herdr answers a park of a terminal in no tab, or of none, as it answers any other.
 				for (const space of this.spaces) for (const tab of space.tabs) tab.terminals = tab.terminals.filter(terminal => terminal !== a.terminal);
 				return reply({ pending: true, terminal: a.terminal });
-			}
-			case "mod.open": {
-				const name = String(a.name);
-				const index = this.overlays.indexOf(name);
-				if (index >= 0) this.overlays.splice(index, 1);
-				else this.overlays.push(name);
-				return reply({ ok: true });
 			}
 			default:
 				throw new Error(`unexpected command: herdr-app do ${command}`);
