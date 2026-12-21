@@ -712,6 +712,7 @@ mod tests {
                         place_path: format!("/tmp/repo-{i}"),
                         repo_label: None,
                         controller_terminal_key: None,
+                        workspace_id: None,
                     },
                     &events_tx,
                 )

@@ -57,7 +57,7 @@ export class FolderClaimConflictError extends AirportError {
 }
 
 export interface AgentsClient {
-	listTowers(): Promise<Tower[]>;
+	listTowers(opts?: { place_key?: string; workspace_id?: string }): Promise<Tower[]>;
 	createTower(req: CreateTowerRequest): Promise<Tower>;
 	getTower(towerId: string): Promise<Tower>;
 	updateTower(towerId: string, req: UpdateTowerRequest): Promise<Tower>;
@@ -93,10 +93,11 @@ export interface AgentsClient {
 
 export function createAgentsClient(http: HttpClient): AgentsClient {
 	return {
-		async listTowers() {
+		async listTowers(opts) {
 			const res = await http.request<TowerListResponse>({
 				method: "GET",
 				path: "/api/v1/towers",
+				query: opts,
 				errorClass: AirportError,
 			});
 			return res.towers;
