@@ -314,6 +314,60 @@ fn table_lock_is_not_held_across_sqlite_io_and_rechecks_live_inside_tx() {
 }
 
 #[test]
+fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_controller() {
+    let (dir, deps, _rx) = setup();
+    reg(&deps, "controller:t1", "c1", "rc1");
+    let snap_with = |labels: std::collections::BTreeMap<String, String>| {
+        StreamEvent::Connected(Snapshot {
+            core: CoreInfo {
+                id: "c1".into(),
+                name: "t".into(),
+            },
+            seq: 1,
+            terminals: vec![Terminal {
+                address: "c1".into(),
+                state: TerminalState::Live,
+                name: None,
+                labels,
+                parent: None,
+                foreground: None,
+                status: None,
+                status_present: true,
+                status_ms: None,
+                pid: Some(1),
+                argv: vec![],
+                cwd: "/w".into(),
+                keep: false,
+                end: None,
+            }],
+        })
+    };
+    // Matching controller labels keep controller:t1 live across snapshot.
+    deps.feed
+        .apply_for_test(snap_with(std::collections::BTreeMap::from([
+            ("airport.tower".into(), "t1".into()),
+            ("airport.role".into(), "controller".into()),
+        ])));
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        SessionPresence::Live
+    );
+    // Foreign controller labels end controller:t1 across snapshot.
+    deps.feed
+        .apply_for_test(snap_with(std::collections::BTreeMap::from([
+            ("airport.tower".into(), "t2".into()),
+            ("airport.role".into(), "controller".into()),
+        ])));
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        SessionPresence::Ended
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faults() {
     let (dir, deps, _rx) = setup();
     deps.store

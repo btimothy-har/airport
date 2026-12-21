@@ -53,8 +53,10 @@ fn check_ticket_holder(
     };
     let runs = by
         .split_once('/')
-        .and_then(|(tw, rest)| rest.rsplit_once('@').map(|(fl, t)| (tw, fl, t)))
-        .and_then(|(tw, fl, t)| flight_terminal(live, tw, fl, t))
+        .and_then(|(tw, _)| {
+            terminal_of_session(by)
+                .and_then(|t| flight_terminal(live, tw, flight_of_session(by), t))
+        })
         .is_some_and(|i| i.state == TerminalState::Live);
     let ended_holder = owner_of(by).is_some_and(|owner| {
         flight_session_key(tower_id, &owner.id, &owner.terminal) == by
