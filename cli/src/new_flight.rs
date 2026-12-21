@@ -2,9 +2,6 @@
 
 use crate::AirportError;
 use crate::auth::{user_home_with_override, user_shell};
-use crate::copies::{
-    CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy, real,
-};
 use crate::flight_state::{flight_session_prefix, tower_session_prefix};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
@@ -13,6 +10,10 @@ use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_pla
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
 use crate::ticket_format::flight_of_session;
 use crate::tower::controller_command::repo_for;
+use airport_machine::copies::{
+    CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
+    make_copy, real,
+};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, Env};
 use airport_protocol::{
@@ -376,7 +377,7 @@ pub fn create(
                 &copy_ctx,
                 &copy_repo,
                 &copy,
-                AirportError::new(e.message),
+                CopyError::new(e.message),
                 false,
             )
         })?;
@@ -421,7 +422,15 @@ pub fn create(
             Err(err) => Err(AirportError::new(err.message)),
         }
     })
-    .map_err(|err| drop_fresh(&copy_ctx, &copy_repo, &copy, err.error, err.still_running))?;
+    .map_err(|err| {
+        drop_fresh(
+            &copy_ctx,
+            &copy_repo,
+            &copy,
+            CopyError::new(err.error.message),
+            err.still_running,
+        )
+    })?;
 
     Ok(format!("started {id} · {title} as {address}"))
 }

@@ -1,11 +1,11 @@
+use super::CopyError;
 use super::{
     CopyContext, Git, Repo, TREE_TIMEOUT, WorkingCopy, WorkingCopyKind, claim_folder, first_line,
     folder_name, io_error_code, make_full_copy, mkdir_0700, real, stamp_of, start_point,
     subfolder_of,
 };
-use crate::AirportError;
-use airport_machine::run::{CommandOutput, RunOptions};
-use airport_machine::text::prompt_line;
+use crate::run::{CommandOutput, RunOptions};
+use crate::text::prompt_line;
 pub use airport_protocol::PlaceSettings;
 use std::collections::HashSet;
 use std::fs;
@@ -39,7 +39,7 @@ pub(super) fn checked(git: &Git<'_>, args: &[&str], label: &str) -> Result<Comma
     }
 }
 
-fn checkout_kind(ctx: &CopyContext<'_>, tower_dir: &Path) -> Result<WorkingCopyKind, AirportError> {
+fn checkout_kind(ctx: &CopyContext<'_>, tower_dir: &Path) -> Result<WorkingCopyKind, CopyError> {
     let res = Git {
         ctx,
         dir: tower_dir,
@@ -56,7 +56,7 @@ fn checkout_kind(ctx: &CopyContext<'_>, tower_dir: &Path) -> Result<WorkingCopyK
     } else {
         &res.stdout
     };
-    Err(AirportError::new(format!(
+    Err(CopyError::new(format!(
         "git cannot read core.sparseCheckout in {}: {}",
         tower_dir.display(),
         prompt_line(&first_line(raw))
@@ -99,7 +99,7 @@ pub fn make_copy(
     place: &Repo,
     flight: &str,
     server: ServerCopyOptions<'_>,
-) -> Result<WorkingCopy, AirportError> {
+) -> Result<WorkingCopy, CopyError> {
     make_copy_with_setup_timeout(ctx, place, flight, server, TREE_TIMEOUT)
 }
 
@@ -109,7 +109,7 @@ pub(super) fn make_copy_with_setup_timeout(
     flight: &str,
     server: ServerCopyOptions<'_>,
     setup_timeout: Duration,
-) -> Result<WorkingCopy, AirportError> {
+) -> Result<WorkingCopy, CopyError> {
     let rel = subfolder_of(&place.main, server.tower_dir);
     let kind = checkout_kind(ctx, server.tower_dir)?;
     if kind == WorkingCopyKind::Full && server.place.is_none() {
@@ -127,7 +127,7 @@ pub(super) fn make_copy_with_setup_timeout(
         .cloned()
         .collect();
     if kind == WorkingCopyKind::Partial && sparse_paths.is_empty() {
-        return Err(AirportError::new(
+        return Err(CopyError::new(
             "this repository has a sparse checkout: open the tower in a subfolder, or set --extra-path for this place",
         ));
     }
@@ -144,7 +144,7 @@ pub(super) fn make_copy_with_setup_timeout(
             "extensions.worktreeConfig",
         ]);
         if cfg.code == 1 || (cfg.code == 0 && cfg.stdout.trim() == "false") {
-            return Err(AirportError::new(format!(
+            return Err(CopyError::new(format!(
                 "this repository's sparse checkout does not have extensions.worktreeConfig enabled; run `git -C \"{}\" config extensions.worktreeConfig true` once so partial copies do not modify shared git config",
                 place.main.display()
             )));
@@ -155,7 +155,7 @@ pub(super) fn make_copy_with_setup_timeout(
             } else {
                 &cfg.stdout
             };
-            return Err(AirportError::new(format!(
+            return Err(CopyError::new(format!(
                 "git cannot read extensions.worktreeConfig in {}: {}",
                 server.tower_dir.display(),
                 prompt_line(&first_line(raw))
@@ -184,7 +184,7 @@ pub(super) fn make_copy_with_setup_timeout(
                 dir.display()
             )
         };
-        return Err(AirportError::new(msg));
+        return Err(CopyError::new(msg));
     }
     let real_dir = real(&dir);
     let ts = stamp_of(ctx.clock.now_system());
@@ -198,7 +198,7 @@ pub(super) fn make_copy_with_setup_timeout(
     )?;
     let folder_s = folder.to_string_lossy().into_owned();
     let fail = |msg: String, added: bool| {
-        AirportError::new(format!("{msg}{}", rollback(ctx, place, &folder, added)))
+        CopyError::new(format!("{msg}{}", rollback(ctx, place, &folder, added)))
     };
 
     let main_git = Git {

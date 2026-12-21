@@ -1,11 +1,11 @@
+use super::CopyError;
 use super::{
     CopyContext, PlaceSettings, RandomUuid, Repo, ServerCopyOptions, UuidGen, WorkingCopy,
     make_copy, make_full_copy,
 };
-use crate::AirportError;
-use airport_machine::env_of;
-use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
-use airport_machine::{Clock, Env};
+use crate::env_of;
+use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
+use crate::{Clock, Env};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -276,7 +276,7 @@ impl Scratch {
         &self,
         runner: &dyn CommandRunner,
         tower: &Path,
-    ) -> Result<WorkingCopy, AirportError> {
+    ) -> Result<WorkingCopy, CopyError> {
         let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
         make_full_copy(
             &self.ctx(runner, &env, &clock, &RandomUuid),
@@ -307,7 +307,7 @@ pub(super) fn make_with(
     flight: &str,
     tower: &Path,
     place: Option<&PlaceSettings>,
-) -> Result<WorkingCopy, AirportError> {
+) -> Result<WorkingCopy, CopyError> {
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     make_copy(
         &s.ctx(runner, &env, &clock, &RandomUuid),

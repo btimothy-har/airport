@@ -2,9 +2,6 @@
 
 use crate::AirportError;
 use crate::auth::{user_home_with_override, user_shell};
-use crate::copies::{
-    CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy,
-};
 use crate::flight_state::{
     SessionState, assigned_line, assigned_tickets, end_terminal, flight_session_key, is_main,
     others_in_worktree, session_row, session_state_of, tower_label,
@@ -16,6 +13,10 @@ use crate::launch::{
 };
 use crate::ops::{TowerContext, flight_of};
 use crate::places::resolve_place;
+use airport_machine::copies::{
+    CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
+    make_copy,
+};
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::WorkingCopyRecord;
@@ -201,7 +202,14 @@ pub fn start(
         Ok(text) => Ok(text),
         Err(err) => {
             let failed = if let Some(c) = &made_copy {
-                drop_fresh(&copy_ctx, &copy_repo, c, err.error, err.still_running)
+                drop_fresh(
+                    &copy_ctx,
+                    &copy_repo,
+                    c,
+                    CopyError::new(err.error.message),
+                    err.still_running,
+                )
+                .into()
             } else {
                 err.error
             };

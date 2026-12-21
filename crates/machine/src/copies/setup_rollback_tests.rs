@@ -1,7 +1,7 @@
 use super::partial::make_copy_with_setup_timeout;
 use super::test_support::*;
 use super::*;
-use airport_machine::env_of;
+use crate::env_of;
 use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

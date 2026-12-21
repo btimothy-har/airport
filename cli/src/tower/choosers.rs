@@ -1,8 +1,8 @@
 //! Folder choosers (`yazi` and `lazygit`).
 
 use crate::AirportError;
-use crate::copies::real;
 use airport_machine::Env;
+use airport_machine::copies::real;
 use airport_machine::run::{CommandRunner, RunOptions};
 use std::fs;
 use std::path::{Path, PathBuf};
