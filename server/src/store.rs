@@ -229,14 +229,6 @@ fn apply_fresh_schema(conn: &mut Connection) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
-pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), String> {
-    if check_schema_version(conn)? {
-        apply_fresh_schema(conn)?;
-    }
-    Ok(())
-}
-
 fn mint_tower_id() -> Result<String, StoreError> {
     use std::fmt::Write as _;
 

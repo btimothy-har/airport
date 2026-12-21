@@ -345,28 +345,6 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        #[cfg(unix)]
-        Some("migrate") => match airport_server::import::migrate(args, server_home()) {
-            Ok(report) => {
-                for warning in report.warnings {
-                    eprintln!("airport-server migrate: warning: {warning}");
-                }
-                print!("{}", report.proof);
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                for warning in err.warnings {
-                    eprintln!("airport-server migrate: warning: {warning}");
-                }
-                eprintln!("airport-server migrate: {}", err.message);
-                ExitCode::FAILURE
-            }
-        },
-        #[cfg(not(unix))]
-        Some("migrate") => {
-            eprintln!("airport-server migrate: offline migration is supported on Unix only");
-            ExitCode::FAILURE
-        }
         Some("backup") => {
             let dest = match (args.next(), args.next()) {
                 (Some(d), None) if !d.is_empty() => PathBuf::from(d),
@@ -384,7 +362,7 @@ async fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: airport-server <serve|status|openapi|migrate|backup>");
+            eprintln!("usage: airport-server <serve|status|openapi|backup>");
             ExitCode::FAILURE
         }
     }
