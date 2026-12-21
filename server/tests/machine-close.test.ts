@@ -1,24 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import * as net from "node:net";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import { startHerdrStandIn, type HerdrStandIn, type StandInTerminal } from "../../testing/herdr-standin.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer, type RunningServer } from "../../testing/server.ts";
 
 type CloseFlightResponse = components["schemas"]["CloseFlightResponse"];
-type StandInTerm = { address: string; state: "live" | "finished" };
 
-const servers: net.Server[] = [];
-const sockets: net.Socket[] = [];
+const standIns: HerdrStandIn[] = [];
 
 afterEach(async () => {
 	await cleanupTestServers();
-	while (sockets.length) sockets.pop()!.destroy();
-	while (servers.length) {
-		const closed = Promise.withResolvers<void>();
-		servers.pop()!.close(() => closed.resolve());
-		await closed.promise;
-	}
+	while (standIns.length) await standIns.pop()!.close();
 });
 
 interface StandInOpts {
@@ -27,63 +20,32 @@ interface StandInOpts {
 	emitEndedOnKill?: boolean;
 }
 
-async function startStandIn(home: string, initialTerms: StandInTerm[], opts: StandInOpts = {}) {
-	const sockPath = path.join(home, "herdr.sock");
-	const connected = Promise.withResolvers<void>();
+async function startStandIn(home: string, initialTerms: StandInTerminal[], opts: StandInOpts = {}) {
 	const calls: Array<{ method: string; terminal?: string }> = [];
-	const wire = initialTerms.map(t => ({ labels: {}, argv: [], cwd: "/w", ...t }));
-	let subSocket: net.Socket | null = null;
-	let seq = 1;
-
-	const standIn = net.createServer(socket => {
-		sockets.push(socket);
-		let buf = "";
-		socket.on("data", chunk => {
-			buf += chunk.toString();
-			for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
-				const line = buf.slice(0, nl).trim();
-				buf = buf.slice(nl + 1);
-				if (!line) continue;
-				const req = JSON.parse(line) as { id: number; method: string; params?: { terminal?: string } };
-				const term = req.params?.terminal;
-				calls.push({ method: req.method, terminal: term });
-				const reply = (result: unknown) => socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
-				const fail = (kind: string, message: string) =>
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message, data: { kind } } })}\n`);
-				if (req.method === "hello") {
-					reply({ generation: 1, core: { id: "c1", name: "standin" } });
-				} else if (req.method === "events.subscribe") {
-					subSocket = socket;
-					reply({ seq, terminals: wire });
-					connected.resolve();
-				} else if (req.method === "terminal.kill") {
-					if (opts.failKill && term === opts.failKill.terminal) {
-						fail(opts.failKill.kind, `${term} unavailable`);
-					} else if (opts.notFound?.includes(term ?? "")) {
-						fail("not_found", "no such terminal");
-					} else {
-						if (opts.emitEndedOnKill && subSocket && term) {
-							subSocket.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal: term, type: "terminal.ended", data: {} } })}\n`);
-							// Let the background Herdr feed process terminal.ended while terminal.kill is still in flight to prove SettlingGuard blocks reconcile_terminal_ended.
-							setTimeout(() => reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" }), 150);
-						} else {
-							reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" });
-						}
-					}
-				} else if (req.method === "terminal.wait") {
-					reply({ terminal: term, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
-				} else if (req.method === "terminal.rm") {
-					reply({ removed: term });
-				}
+	let standIn!: HerdrStandIn;
+	standIn = await startHerdrStandIn(home, initialTerms, (req, reply, fail) => {
+		const term = typeof req.params?.terminal === "string" ? req.params.terminal : undefined;
+		calls.push({ method: req.method, terminal: term });
+		if (req.method === "terminal.kill") {
+			if (opts.failKill && term === opts.failKill.terminal) {
+				fail(opts.failKill.kind, `${term} unavailable`);
+			} else if (opts.notFound?.includes(term ?? "")) {
+				fail("not_found", "no such terminal");
+			} else if (opts.emitEndedOnKill && term) {
+				standIn.sendFinished(term, "exited", 0);
+				// Let the background Herdr feed process the finished event while terminal.kill is in flight to prove SettlingGuard blocks reconcile_terminal_ended.
+				setTimeout(() => reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" }), 150);
+			} else {
+				reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" });
 			}
-		});
+		} else if (req.method === "terminal.wait") {
+			reply({ terminal: term, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
+		} else if (req.method === "terminal.rm") {
+			reply({ removed: term });
+		}
 	});
-	servers.push(standIn);
-	const listening = Promise.withResolvers<void>();
-	standIn.once("error", listening.reject);
-	standIn.listen(sockPath, listening.resolve);
-	await listening.promise;
-	return { sockPath, calls, waitConnected: () => connected.promise };
+	standIns.push(standIn);
+	return { sockPath: standIn.sockPath, calls, waitConnected: () => standIn.waitConnected() };
 }
 
 const hdrs = (tok: string) => ({ authorization: `Bearer ${tok}`, "content-type": "application/json" });
