@@ -94,3 +94,99 @@ where
         clock.sleep(Duration::from_millis(TOWER_LOCK_POLL_MS));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airport_machine::SystemClock;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let ns = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir =
+                std::env::temp_dir().join(format!("airport-tl-{tag}-{}-{ns}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(fs::canonicalize(&dir).unwrap())
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn tower_lock_serializes_replaces_stale_and_times_out() {
+        let tmp = TempDir::new("lock");
+        let home = &tmp.0;
+        let now = SystemClock.epoch_ms();
+
+        let first = take_tower_lock(home, TOWER_LOCK_STALE_MS, now)
+            .unwrap()
+            .unwrap();
+        assert!(
+            take_tower_lock(home, TOWER_LOCK_STALE_MS, now)
+                .unwrap()
+                .is_none()
+        );
+        drop(first);
+        assert!(!home.join("tower.lock").exists());
+
+        let stale = take_tower_lock(home, TOWER_LOCK_STALE_MS, now)
+            .unwrap()
+            .unwrap();
+        std::mem::forget(stale);
+        let at_stale = now + TOWER_LOCK_STALE_MS as i64 + 1_000;
+        let taken = take_tower_lock(home, TOWER_LOCK_STALE_MS, at_stale)
+            .unwrap()
+            .unwrap();
+        drop(taken);
+
+        let val = with_tower_lock(home, &SystemClock, TOWER_LOCK_STALE_MS, 25, || {
+            let lock_dir = home.join("tower.lock");
+            let old = SystemTime::now() - Duration::from_secs(3600);
+            fs::File::open(&lock_dir)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(120));
+            let refreshed = fs::metadata(&lock_dir).unwrap().modified().unwrap();
+            assert!(refreshed > old);
+            Ok(42)
+        })
+        .unwrap();
+        assert_eq!(val, 42);
+        assert!(!home.join("tower.lock").exists());
+
+        struct StepClock(Cell<i64>);
+        impl Clock for StepClock {
+            fn now(&self) -> Instant {
+                Instant::now()
+            }
+            fn sleep(&self, d: Duration) {
+                self.0.set(self.0.get() + d.as_millis() as i64);
+            }
+            fn epoch_ms(&self) -> i64 {
+                self.0.get()
+            }
+        }
+        let held = take_tower_lock(home, TOWER_LOCK_STALE_MS, now)
+            .unwrap()
+            .unwrap();
+        let clock = StepClock(Cell::new(now));
+        let err = with_tower_lock(home, &clock, TOWER_LOCK_STALE_MS, 50, || Ok(())).unwrap_err();
+        assert_eq!(
+            err.message,
+            "another tower open is running: try again in a moment"
+        );
+        assert!(clock.epoch_ms() - now >= TOWER_LOCK_WAIT_MS);
+        drop(held);
+    }
+}

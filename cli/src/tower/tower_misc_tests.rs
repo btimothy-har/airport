@@ -1,11 +1,9 @@
-use super::controller_command::controller_folder;
 use super::old_files::sessions_on_old_files;
 use crate::http::RawResponse;
 use crate::park::run_park;
 use crate::test_support::FakeHttp;
 use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 use airport_machine::env_of;
-use airport_machine::herdr_app::{AppSpace, AppTab, AppTerminal};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
@@ -83,78 +81,6 @@ fn raw(status: u16, body: &str) -> RawResponse {
         reason: String::new(),
         body: body.into(),
     }
-}
-
-#[test]
-fn controller_folder_resolves_linked_worktree_to_main_checkout_and_handles_unreadable_terminal() {
-    let tmp = TempRoot::new("ctrl-folder");
-    let main_repo = tmp.0.join("main-repo");
-    let linked_wt = tmp.0.join("linked-wt");
-    fs::create_dir_all(&main_repo).unwrap();
-    for args in [
-        &["init", "-b", "main"][..],
-        &["config", "user.email", "t@t"],
-        &["config", "user.name", "t"],
-        &[
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "init",
-        ],
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "feat-1",
-            linked_wt.to_str().unwrap(),
-        ],
-    ] {
-        let mut full = vec!["-C", main_repo.to_str().unwrap()];
-        full.extend_from_slice(args);
-        assert_eq!(
-            SystemRunner.run("git", &full, RunOptions::default()).code,
-            0
-        );
-    }
-
-    // 1. Linked worktree resolves to its main checkout.
-    let sp_wt = AppSpace {
-        id: "sp1".into(),
-        folder: linked_wt.display().to_string(),
-        machine: Some(None),
-        active: true,
-        tabs: vec![],
-    };
-    let runner_noop = RecordingRunner::new(|p: &str, a: &[&str]| panic!("unexpected {p} {a:?}"));
-    let cf_wt = controller_folder(&runner_noop, &tmp.0, &sp_wt, None).unwrap();
-    assert_eq!(cf_wt.folder, main_repo.display().to_string());
-    assert_eq!(
-        cf_wt.repo.as_ref().unwrap().main,
-        main_repo.display().to_string()
-    );
-
-    // 2. Space folder inside a repo with an unreadable terminal still resolves to the main checkout.
-    let sub = main_repo.join("sub");
-    fs::create_dir_all(&sub).unwrap();
-    let sp_sub = AppSpace {
-        id: "sp2".into(),
-        folder: sub.display().to_string(),
-        machine: Some(None),
-        active: true,
-        tabs: vec![AppTab {
-            id: "tb1".into(),
-            name: "1".into(),
-            terminals: vec![AppTerminal {
-                terminal: "t-unreadable".into(),
-                pane: "p1".into(),
-            }],
-        }],
-    };
-    let runner_fail_get = RecordingRunner::new(|_: &str, _: &[&str]| fail("hc get failed"));
-    let cf_sub = controller_folder(&runner_fail_get, &tmp.0, &sp_sub, None).unwrap();
-    assert_eq!(cf_sub.folder, main_repo.display().to_string());
 }
 
 #[test]

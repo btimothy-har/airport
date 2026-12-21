@@ -1,29 +1,21 @@
-//! Folder claims, stale-claim release, and `airport tower release|end [<folder>]`.
+//! Folder claim inspection/release and `airport tower release|end [<folder>]`.
 
 use crate::AirportError;
 use crate::auth::airport_home;
 use crate::guards;
-use crate::herdr::{self, TerminalInfo};
-use crate::http::{ClientError, HttpClient, ServerConfig, Transport, parse_error_response};
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
-use airport_machine::claims::{folder_held_message_for, folder_place_key, lexical_abs};
+use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::controller::is_local_space_id;
-use airport_machine::herdr_app::AppSpace;
-use airport_machine::run::CommandRunner;
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
-use airport_protocol::{
-    EndTowerResponse, FolderClaim, FolderClaimConflictResponse, FolderClaimListResponse, Tower,
-    TowerListResponse,
-};
-use std::collections::HashMap;
+use airport_protocol::{EndTowerResponse, FolderClaim, FolderClaimListResponse, TowerListResponse};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {
-    FolderClaimed,
     ServerOlder,
     Forbidden,
     Conflict,
@@ -42,10 +34,6 @@ impl FolderClaimError {
             kind,
             message: message.into(),
         }
-    }
-
-    pub fn folder_claimed(message: impl Into<String>) -> Self {
-        Self::new(FolderClaimErrorKind::FolderClaimed, message)
     }
 
     pub fn server_older() -> Self {
@@ -79,46 +67,6 @@ impl From<AirportError> for FolderClaimError {
         Self::other(err.message)
     }
 }
-
-#[derive(Debug, Clone, Default)]
-pub struct KnownTowerEntry {
-    pub tower: Option<Tower>,
-    pub error: Option<String>,
-}
-
-/// Reads `hc ls --all --json` for stale-claim checks; returns `None` on any error so cleanup fails closed.
-pub fn read_live_terminals(runner: &dyn CommandRunner) -> Option<HashMap<String, TerminalInfo>> {
-    herdr::live_terminals(runner).ok()
-}
-
-/// Whether `claim` is demonstrably stale: fails closed (`false`) when `hc ls --all` is unavailable or
-/// reports the holder's controller terminal `live`, when that terminal still sits in a tab of the
-/// holder's listed workspace, or when the holder has no recorded controller yet (or no attached
-/// workspace for a claim newer than its last launch) and the claim is younger than `CLAIM_IN_FLIGHT_MS`.
-pub fn is_claim_stale(
-    claim: &FolderClaim,
-    known: &HashMap<String, KnownTowerEntry>,
-    spaces: &[AppSpace],
-    live: Option<&HashMap<String, TerminalInfo>>,
-    now_ms: i64,
-) -> bool {
-    let Some(live) = live else {
-        return false;
-    };
-    let entry = known.get(&claim.tower_id);
-    if entry.and_then(|e| e.error.as_ref()).is_some() {
-        return false;
-    }
-    let tower = entry.and_then(|e| e.tower.as_ref());
-    airport_machine::claims::is_claim_stale(
-        claim,
-        tower,
-        spaces,
-        |term| live.get(term).is_some_and(|info| info.state == "live"),
-        now_ms,
-    )
-}
-
 pub fn list_folder_claims<T: Transport, C: Clock>(
     admin: &HttpClient<T, C>,
     place_key: Option<&str>,
@@ -135,33 +83,6 @@ pub fn list_folder_claims<T: Transport, C: Clock>(
         }
     })?;
     Ok(resp.claims)
-}
-
-pub fn claim_folder<T: Transport, C: Clock>(
-    controller: &HttpClient<T, C>,
-    space: &str,
-) -> Result<FolderClaim, FolderClaimError> {
-    let path = format!("/api/v1/towers/{}/claim", encode_segment(space));
-    let resp = controller.send_raw("POST", &path, None, true)?;
-    if (200..300).contains(&resp.status) {
-        return serde_json::from_str(&resp.body)
-            .map_err(|e| FolderClaimError::other(e.to_string()));
-    }
-    if resp.status == 409
-        && let Ok(conflict) = serde_json::from_str::<FolderClaimConflictResponse>(&resp.body)
-        && conflict.error == "folder_claimed"
-    {
-        return Err(FolderClaimError::folder_claimed(folder_held_message_for(
-            conflict.claim.workspace_id.as_deref(),
-            &conflict.claim.tower_id,
-            &conflict.claim.place_key,
-        )));
-    }
-    let err = parse_error_response(resp.status, &resp.reason, &resp.body);
-    if err.status == 404 && err.code != "not_found" {
-        return Err(FolderClaimError::server_older());
-    }
-    Err(FolderClaimError::from(err))
 }
 
 pub fn release_folder_claim<T: Transport, C: Clock>(
@@ -205,41 +126,6 @@ pub fn revoke_controller_token<T: Transport, C: Clock>(
         return Err(FolderClaimError::other(err.to_string()));
     }
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn ensure_folder_available<T: Transport, C: Clock, F>(
-    admin: &HttpClient<T, C>,
-    place_key: &str,
-    space_id: Option<&str>,
-    spaces: &[AppSpace],
-    known: &HashMap<String, KnownTowerEntry>,
-    resolve_live: F,
-    now_ms: i64,
-) -> Result<Option<String>, FolderClaimError>
-where
-    F: FnOnce() -> Option<HashMap<String, TerminalInfo>>,
-{
-    let claims = list_folder_claims(admin, Some(place_key))?;
-    let Some(claim) = claims.first() else {
-        return Ok(None);
-    };
-    let holder_ws = known
-        .get(&claim.tower_id)
-        .and_then(|e| e.tower.as_ref())
-        .and_then(crate::ops::workspace_of);
-    if space_id.is_some() && space_id == holder_ws {
-        return Ok(Some(claim.token_id.clone()));
-    }
-    if is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms) {
-        release_folder_claim(admin, &claim.tower_id, Some(&claim.token_id))?;
-        return Ok(None);
-    }
-    Err(FolderClaimError::folder_claimed(folder_held_message_for(
-        holder_ws,
-        &claim.tower_id,
-        &claim.place_key,
-    )))
 }
 
 fn resolve_folder_arg(
