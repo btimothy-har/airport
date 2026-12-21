@@ -5,35 +5,14 @@ use std::path::{Path, PathBuf};
 
 use airport_machine::copies::mkdir_0700;
 use airport_machine::host::{atomic_symlink, write_file_0600};
-use airport_machine::launch::flight_role;
+use airport_machine::launch::{
+    FLIGHT_TEMPLATE, flight_role, flight_role_path, flight_token_id_path, flight_token_path,
+};
 use airport_protocol::{FlightRecord, MintTokenRequest, TokenRole};
 
 use crate::auth::AuthIdentity;
 use crate::auth::store::{RevokeOutcome, mint_token, revoke_token};
 use crate::store::Store;
-
-pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
-
-pub fn flight_role_path(airport_home: &Path, space: &str, id: &str) -> PathBuf {
-    airport_home
-        .join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.md"))
-}
-
-pub fn flight_token_path(airport_home: &Path, space: &str, id: &str) -> PathBuf {
-    airport_home
-        .join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.token"))
-}
-
-pub fn flight_token_id_path(airport_home: &Path, space: &str, id: &str) -> PathBuf {
-    airport_home
-        .join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.token-id"))
-}
 
 fn tower_controller_identity(space: &str) -> AuthIdentity {
     AuthIdentity {

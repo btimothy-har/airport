@@ -202,13 +202,6 @@ pub(crate) fn user_home_with_override(
     }
 }
 
-/// Returns `SHELL` from `env`, falling back to `/bin/zsh` only when unset or empty.
-pub(crate) fn user_shell(env: &dyn Env) -> String {
-    env.get("SHELL")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/bin/zsh".to_string())
-}
-
 /// Resolves the airport state folder from untrimmed non-empty `AIRPORT_HOME`,
 /// `XDG_STATE_HOME` (`<xdg>/airport`), or `HOME` (else the passwd entry)
 /// (`<home>/.local/state/airport`).

@@ -1,13 +1,17 @@
 use super::*;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use airport_machine::launch::{
+    FLIGHT_TEMPLATE, flight_role_path, flight_token_id_path, flight_token_path,
+};
 use airport_machine::{
     CoreInfo, HerdrEndpoint, Snapshot, StatusState, StreamEvent, Terminal, TerminalState,
     TerminalStatus, env_of,
 };
-use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+use airport_protocol::{FlightEffort, PlaceRef, WorkingCopyKind, WorkingCopyRecord};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
@@ -18,7 +22,6 @@ use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store::register_session;
 use crate::connections::{ConnectionRegistry, PresenceConfig};
 use crate::log::RequestLog;
-use crate::machine::launch_files::{FLIGHT_TEMPLATE, flight_role_path, flight_token_id_path};
 use crate::machine::{HerdrFeed, MachineRuntime};
 use crate::restart::InFlightTracker;
 use crate::store::{Store, StoreConfig};

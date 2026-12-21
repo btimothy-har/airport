@@ -1,8 +1,9 @@
 use super::*;
-use crate::http::ServerConfig;
+use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, ServerConfig, TOKEN_FILE_ENV};
 use crate::test_support::{FakeClock, spawn_http};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, RunOptions};
+use airport_protocol::FlightEffort;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 

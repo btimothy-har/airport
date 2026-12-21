@@ -1,23 +1,21 @@
 //! Shared server-side flight launch sequence used by `new` (4.5b) and `start` (4.6).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use airport_machine::flight_state::{flight_session_key, is_main};
-use airport_machine::host::{Env, ProcessEnv, user_home_from_env};
+use airport_machine::host::{ProcessEnv, user_home_from_env, user_shell};
 use airport_machine::launch::{
-    LAUNCH_LOCK_STALE, LaunchRestart, acquire_launch_lock, flight_charter, terminal_name,
+    LAUNCH_LOCK_STALE, LaunchRestart, ServerUrlArg, acquire_launch_lock, flight_shell_argv,
+    flight_shell_line, launch_cwd, new_run_id, terminal_name,
 };
-use airport_machine::text::encode_segment;
 use airport_machine::{HerdrClient, RunTerminal, WaitReason};
-use airport_protocol::{FlightEffort, FlightRecord, Tower};
+use airport_protocol::{FlightRecord, Tower};
 use rusqlite::TransactionBehavior;
 
 use crate::agents::sessions::store::list_sessions as list_session_rows;
-use crate::machine::launch_files::{
-    flight_token_path, mint_flight_token, revoke_flight_token, write_flight_role,
-};
+use crate::machine::launch_files::{mint_flight_token, revoke_flight_token, write_flight_role};
 use crate::machine::live::{others_in_worktree, read_live_terminals};
 use crate::routes::AppState;
 use crate::store::{StoreError, internal, now_ms};
@@ -52,19 +50,6 @@ impl LaunchError {
             still_running: false,
         }
     }
-}
-
-fn new_run_id() -> Result<String, String> {
-    let mut bytes = [0u8; 8];
-    getrandom::getrandom(&mut bytes).map_err(|e| format!("cannot generate run id: {e}"))?;
-    Ok(format!("run_{:016x}", u64::from_be_bytes(bytes)))
-}
-
-fn user_shell() -> String {
-    ProcessEnv
-        .get("SHELL")
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "/bin/sh".into())
 }
 
 fn release_tickets_after_failed_launch(
@@ -119,62 +104,26 @@ where
             user_home_from_env(&ProcessEnv).ok_or_else(|| LaunchError::plain("HOME is not set"))?
         }
     };
-    let pick = match flight.effort {
-        Some(FlightEffort::Lo) => Some(("smol", "low")),
-        Some(FlightEffort::Hi) => Some(("slow", "high")),
-        _ => None,
-    };
-    let choose = pick.map_or_else(String::new, |(r, t)| {
-        format!(
-            "case \"$(omp config get modelRoles --json 2> /dev/null)\" in *'\"{r}\":'*) effort_flag=--model=@{r} ;; *) effort_flag=--thinking={t} ;; esac; "
-        )
-    });
-    let cont = if matches!(spec.restart, Some(LaunchRestart::Continued)) {
-        " --continue"
-    } else {
-        ""
-    };
-    let eff = if pick.is_some() {
-        " \"$effort_flag\""
-    } else {
-        ""
-    };
     let run_id = new_run_id().map_err(LaunchError::plain)?;
-    let tower_enc = encode_segment(&tower.id);
-    let sess_prefix = encode_segment(&format!("{}/{}@", tower.id, flight.id));
-    let line = format!(
-        "{choose}unset AIRPORT_ADMIN_TOKEN_FILE; AIRPORT_SERVER_URL=\"${{12}}\" AIRPORT_TOKEN_FILE=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\"; _rc=$?; if [ -n \"${{HC_TERMINAL_ID:-}}\" ] && [ -r \"${{13}}\" ] && _tok=$(cat \"${{13}}\" 2>/dev/null) && [ -n \"$_tok\" ]; then _url=\"${{12}}\"; if [ -n \"$_url\" ]; then printf 'header = \"Authorization: Bearer %s\"\\n' \"$_tok\" | curl -sS --max-time 2 -K - -X POST -H 'Content-Type: application/json' -d '{{\"run_id\":\"{run_id}\"}}' \"${{_url%/}}/api/v1/towers/{tower_enc}/sessions/{sess_prefix}${{HC_TERMINAL_ID}}/goodbye\" >/dev/null 2>&1 || true; fi; fi; exit $_rc"
+    let url_arg = ServerUrlArg::Url(&state.machine.server_url);
+    let line = flight_shell_line(&tower.id, flight, spec.restart, &run_id, url_arg);
+    let cwd = launch_cwd(spec.main, spec.worktree, flight.copy.subfolder.as_deref());
+    let shell = user_shell(&ProcessEnv);
+    let argv = flight_shell_argv(
+        &shell,
+        &line,
+        home,
+        install,
+        tower,
+        flight,
+        spec.tower_label,
+        &role_path,
+        spec.restart,
+        url_arg,
     );
-
-    let cwd = match spec.worktree {
-        Some(wt) => match flight.copy.subfolder.as_deref().filter(|s| !s.is_empty()) {
-            Some(sub) if wt.join(sub).is_dir() => wt.join(sub),
-            _ => wt.to_path_buf(),
-        },
-        None => spec.main.to_path_buf(),
-    };
-    let ps = |p: PathBuf| p.to_string_lossy().into_owned();
     let req = RunTerminal {
-        argv: vec![
-            user_shell(),
-            "-lic".into(),
-            line,
-            "flight".into(),
-            flight_charter(flight, spec.restart),
-            flight.id.clone(),
-            ps(install.join("omp-session/flight/flight.yml")),
-            ps(home.clone()),
-            tower.id.clone(),
-            ps(install.join("omp-session/shared/extension.ts")),
-            tower.place_key.clone(),
-            spec.tower_label.to_string(),
-            flight.repo.main.clone(),
-            ps(role_path),
-            flight.title.clone(),
-            state.machine.server_url.clone(),
-            ps(flight_token_path(home, &tower.id, &flight.id)),
-        ],
-        cwd: Some(ps(cwd)),
+        argv,
+        cwd: Some(cwd.to_string_lossy().into_owned()),
         name: Some(terminal_name(&flight.id, &flight.title)),
         labels: BTreeMap::from([
             ("airport.tower".into(), tower.id.clone()),

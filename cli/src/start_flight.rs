@@ -1,7 +1,7 @@
 //! `airport start <flight>` command.
 
 use crate::AirportError;
-use crate::auth::{user_home_with_override, user_shell};
+use crate::auth::user_home_with_override;
 use crate::flight_state::{
     assigned_line, assigned_tickets, end_terminal, others_in_worktree, session_row,
     session_state_of, tower_label,
@@ -16,6 +16,7 @@ use airport_machine::copies::{
     make_copy,
 };
 use airport_machine::flight_state::{SessionState, flight_session_key, is_main};
+use airport_machine::host::user_shell;
 use airport_machine::launch::LaunchRestart;
 use airport_machine::run::CommandRunner;
 use airport_machine::text::encode_segment;
