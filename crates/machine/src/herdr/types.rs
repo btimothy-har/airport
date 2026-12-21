@@ -18,7 +18,15 @@ impl HerdrEndpoint {
         }
     }
 
+    /// Resolves the Herdr core socket path from the process environment:
+    /// `HC_SOCKET` if non-empty, else `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, or `HOME`
+    /// with `HC_SESSION` (defaulting to `"default"`).
     pub fn from_env() -> Result<Self, HerdrError> {
+        if let Ok(sock) = std::env::var("HC_SOCKET")
+            && !sock.is_empty()
+        {
+            return Ok(Self::from_socket(sock));
+        }
         let var = |k| std::env::var(k).ok();
         let (s, rt, st, h) = (
             var("HC_SESSION"),
@@ -66,6 +74,10 @@ impl HerdrEndpoint {
     }
 }
 
+/// Bounded exponential backoff policy for [`HerdrClient::subscribe`].
+///
+/// The first connect attempt runs immediately. `initial_delay` is clamped to `max_delay`,
+/// `multiplier` 0 is treated as 1, and backoff resets only after a snapshot arrives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconnectPolicy {
     pub initial_delay: Duration,
@@ -174,6 +186,10 @@ pub struct Snapshot {
     pub terminals: Vec<Terminal>,
 }
 
+/// Typed events emitted by [`EventStream::next`].
+///
+/// `Connected` is emitted once on the first connection; every subsequent reconnect emits
+/// `Reconnected`; `Missed` replaces the full picture when the subscriber fell behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
     Connected(Snapshot),
@@ -236,10 +252,12 @@ pub enum HerdrError {
 impl fmt::Display for HerdrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingSocketPath => write!(
-                f,
-                "cannot determine Herdr core socket path from environment"
-            ),
+            Self::MissingSocketPath => {
+                write!(
+                    f,
+                    "cannot determine Herdr core socket path from environment"
+                )
+            }
             Self::InvalidInput(m) => write!(f, "invalid input: {m}"),
             Self::Connect { path, source } => {
                 write!(f, "failed to connect to {}: {source}", path.display())

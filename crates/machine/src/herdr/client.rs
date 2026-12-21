@@ -16,6 +16,7 @@ use super::wire::{
     decode_response, encode_request, into_snapshot, parse_notification,
 };
 
+// Bounded so a slow consumer stops reading the socket and Herdr core's `missed` snapshot recovers it.
 const STREAM_CHANNEL_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone)]
@@ -37,6 +38,9 @@ impl HerdrClient {
         self
     }
 
+    /// Starts one long-lived background connection to Herdr core's event feed with bounded-backoff
+    /// reconnect. Connect, I/O, and protocol errors trigger reconnects rather than ending the stream;
+    /// dropping the returned [`EventStream`] stops the background task.
     pub fn subscribe(&self) -> EventStream {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
         let (endpoint, policy) = (self.endpoint.clone(), self.reconnect.clone());
@@ -44,6 +48,7 @@ impl HerdrClient {
         EventStream { rx }
     }
 
+    /// Reads the current label map of `terminal` via `terminal.get`.
     pub async fn read_labels(
         &self,
         terminal: &str,
@@ -55,6 +60,8 @@ impl HerdrClient {
         Ok(Terminal::try_from(raw)?.labels)
     }
 
+    /// Updates labels on `terminal` via `terminal.label` (an empty value `""` removes that key)
+    /// and returns the server's resulting full label map.
     pub async fn set_labels<K, V, I>(
         &self,
         terminal: &str,
@@ -94,6 +101,7 @@ pub struct EventStream {
 }
 
 impl EventStream {
+    /// Yields the next [`StreamEvent`], reconnecting automatically across disconnects.
     pub async fn next(&mut self) -> Option<StreamEvent> {
         self.rx.recv().await
     }
@@ -108,6 +116,7 @@ fn validate_terminal(terminal: &str) -> Result<(), HerdrError> {
     Ok(())
 }
 
+// Connect directly to the Unix socket; `hc connect` would auto-start herdr-core when stopped.
 async fn connect_and_hello(
     endpoint: &HerdrEndpoint,
 ) -> Result<(BufReader<OwnedReadHalf>, OwnedWriteHalf, CoreInfo), HerdrError> {
@@ -149,7 +158,6 @@ async fn rpc_call<T: DeserializeOwned>(
         .write_all(req.as_bytes())
         .await
         .map_err(HerdrError::Io)?;
-    writer.flush().await.map_err(HerdrError::Io)?;
     let mut line = String::new();
     if reader.read_line(&mut line).await.map_err(HerdrError::Io)? == 0 {
         return Err(HerdrError::Io(io::Error::new(
@@ -157,7 +165,7 @@ async fn rpc_call<T: DeserializeOwned>(
             "Herdr core closed connection before reply",
         )));
     }
-    decode_response(line.trim_end_matches(['\r', '\n']), id)
+    decode_response(&line, id)
 }
 
 async fn run_stream_loop(
@@ -168,7 +176,7 @@ async fn run_stream_loop(
     let mut ever_connected = false;
     let mut delay = policy.initial();
 
-    while !tx.is_closed() {
+    loop {
         let attempt = tokio::select! {
             biased;
             _ = tx.closed() => return,
@@ -177,7 +185,7 @@ async fn run_stream_loop(
 
         if let Ok((mut reader, _writer, snapshot)) = attempt {
             let core = snapshot.core.clone();
-            let mut last_seq = snapshot.seq;
+            let seq = snapshot.seq;
             let first = if ever_connected {
                 StreamEvent::Reconnected(snapshot)
             } else {
@@ -188,7 +196,7 @@ async fn run_stream_loop(
             }
             ever_connected = true;
             delay = policy.initial();
-            if !stream_notifications(&mut reader, &core, &mut last_seq, &tx).await {
+            if !stream_notifications(&mut reader, &core, seq, &tx).await {
                 return;
             }
         }
@@ -214,7 +222,7 @@ async fn connect_and_subscribe(
 async fn stream_notifications(
     reader: &mut BufReader<OwnedReadHalf>,
     core: &CoreInfo,
-    last_seq: &mut u64,
+    mut last_seq: u64,
     tx: &mpsc::Sender<StreamEvent>,
 ) -> bool {
     let mut line = String::new();
@@ -225,32 +233,27 @@ async fn stream_notifications(
             _ = tx.closed() => return false,
             res = reader.read_line(&mut line) => res,
         };
-        let n = match read {
+        match read {
             Ok(0) | Err(_) => return true,
-            Ok(n) => n,
-        };
-        let trimmed = line[..n].trim_end_matches(['\r', '\n']);
+            Ok(_) => {}
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             continue;
         }
         match parse_notification(trimmed) {
             Ok(ParsedNotification::Ignored) => {}
-            Ok(ParsedNotification::Missed { seq, terminals }) => {
-                *last_seq = seq;
-                if tx
-                    .send(StreamEvent::Missed(Snapshot {
-                        core: core.clone(),
-                        seq,
-                        terminals,
-                    }))
-                    .await
-                    .is_err()
-                {
-                    return false;
+            Ok(ParsedNotification::Missed(sub)) => match into_snapshot(core.clone(), sub) {
+                Ok(snap) => {
+                    last_seq = snap.seq;
+                    if tx.send(StreamEvent::Missed(snap)).await.is_err() {
+                        return false;
+                    }
                 }
-            }
-            Ok(ParsedNotification::Event { seq, event }) if seq > *last_seq => {
-                *last_seq = seq;
+                Err(_) => return true,
+            },
+            Ok(ParsedNotification::Event { seq, event }) if seq > last_seq => {
+                last_seq = seq;
                 if tx.send(*event).await.is_err() {
                     return false;
                 }

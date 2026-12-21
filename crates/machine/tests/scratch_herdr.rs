@@ -18,11 +18,13 @@ struct ScratchHerdr {
 impl ScratchHerdr {
     fn start() -> Option<Self> {
         let path_env = std::env::var("PATH").unwrap_or_default();
-        if !Command::new("hc")
+        let has_hc = Command::new("hc")
+            .env_clear()
+            .env("PATH", &path_env)
             .arg("--version")
             .output()
-            .is_ok_and(|o| o.status.success())
-        {
+            .is_ok_and(|o| o.status.success());
+        if !has_hc {
             if std::env::var("AIRPORT_REQUIRE_HERDR").as_deref() == Ok("1") {
                 panic!("AIRPORT_REQUIRE_HERDR=1 but `hc` is not on PATH");
             }
@@ -83,12 +85,18 @@ impl Drop for ScratchHerdr {
 
 async fn wait_for(
     stream: &mut EventStream,
+    allow_reconnect: bool,
     mut pred: impl FnMut(&StreamEvent) -> bool,
 ) -> StreamEvent {
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(ev) = stream.next().await {
             if pred(&ev) {
                 return ev;
+            }
+            if !allow_reconnect
+                && matches!(ev, StreamEvent::Reconnected(_) | StreamEvent::Missed(_))
+            {
+                panic!("unexpected reconnect or missed event before restart: {ev:?}");
             }
         }
         panic!("stream closed before expected event");
@@ -110,8 +118,10 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
         });
     let mut stream = client.subscribe();
 
-    let StreamEvent::Connected(snap) =
-        wait_for(&mut stream, |e| matches!(e, StreamEvent::Connected(_))).await
+    let StreamEvent::Connected(snap) = wait_for(&mut stream, false, |e| {
+        matches!(e, StreamEvent::Connected(_))
+    })
+    .await
     else {
         unreachable!()
     };
@@ -128,7 +138,7 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
                 "--",
                 "/bin/sh",
                 "-c",
-                "sleep 0.5; exit 42"
+                "sleep 0.5; exit 42",
             ])
             .status
             .success()
@@ -136,6 +146,7 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
 
     let StreamEvent::TerminalStarted(term) = wait_for(
         &mut stream,
+        false,
         |e| matches!(e, StreamEvent::TerminalStarted(t) if t.name.as_deref() == Some("probe")),
     )
     .await
@@ -152,7 +163,7 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
             .unwrap(),
         BTreeMap::from([
             ("airport.role".into(), "flight".into()),
-            ("temp".into(), "drop".into())
+            ("temp".into(), "drop".into()),
         ])
     );
     let after_rm = client.set_labels(&addr, [("temp", "")]).await.unwrap();
@@ -162,11 +173,27 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
     );
     assert_eq!(client.read_labels(&addr).await.unwrap(), after_rm);
 
-    wait_for(&mut stream, |e| matches!(e, StreamEvent::LabelsChanged { terminal, labels } if terminal == &addr && labels == &after_rm)).await;
-    wait_for(&mut stream, |e| matches!(e, StreamEvent::TerminalEnded { terminal, end } if terminal == &addr && end.reason == Some(FinishReason::Exited) && end.exit_code == Some(42))).await;
+    wait_for(&mut stream, false, |e| {
+        matches!(e, StreamEvent::LabelsChanged { terminal, labels } if terminal == &addr && labels == &after_rm)
+    })
+    .await;
+    wait_for(&mut stream, false, |e| {
+        matches!(e, StreamEvent::ForegroundChanged { terminal, foreground } if terminal == &addr && !foreground.name.is_empty())
+    })
+    .await;
+    wait_for(&mut stream, false, |e| {
+        matches!(e, StreamEvent::TerminalEnded { terminal, end } if terminal == &addr && end.reason == Some(FinishReason::Exited) && end.exit_code == Some(42))
+    })
+    .await;
 
     assert!(scratch.hc(&["server", "restart"]).status.success());
-    wait_for(&mut stream, |e| {
-        matches!(e, StreamEvent::Reconnected(s) if s.core.id == core_id && s.terminals.iter().any(|t| t.address == addr && t.state == TerminalState::Finished && t.labels.get("airport.role").map(String::as_str) == Some("flight")))
-    }).await;
+    wait_for(&mut stream, true, |e| {
+        matches!(e, StreamEvent::Reconnected(s) if s.core.id == core_id && s.terminals.iter().any(|t| {
+            t.address == addr
+                && t.state == TerminalState::Finished
+                && t.labels.get("airport.role").map(String::as_str) == Some("flight")
+                && t.end.as_ref().is_some_and(|end| end.reason == Some(FinishReason::Exited) && end.exit_code == Some(42))
+        }))
+    })
+    .await;
 }

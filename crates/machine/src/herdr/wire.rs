@@ -21,12 +21,7 @@ struct RpcResponse {
 #[derive(Deserialize)]
 struct RpcErrorObj {
     message: String,
-    data: Option<RpcErrorData>,
-}
-
-#[derive(Deserialize)]
-struct RpcErrorData {
-    kind: Option<String>,
+    data: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -54,19 +49,26 @@ pub(crate) struct WireTerminal {
     pub argv: Vec<String>,
     pub cwd: String,
     pub keep: bool,
-    pub reason: Option<String>,
-    pub exit_code: Option<i32>,
-    pub signal: Option<i32>,
-    pub finished_ms: Option<u64>,
+    #[serde(flatten)]
+    pub end: WireEndData,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct WireEndData {
+pub(crate) struct WireEndData {
     reason: Option<String>,
     exit_code: Option<i32>,
     signal: Option<i32>,
     finished_ms: Option<u64>,
+}
+
+impl WireEndData {
+    fn is_any_set(&self) -> bool {
+        self.reason.is_some()
+            || self.exit_code.is_some()
+            || self.signal.is_some()
+            || self.finished_ms.is_some()
+    }
 }
 
 #[derive(Deserialize)]
@@ -92,7 +94,7 @@ struct WireEventParams {
 }
 
 pub(crate) enum ParsedNotification {
-    Missed { seq: u64, terminals: Vec<Terminal> },
+    Missed(WireSubscribeResult),
     Event { seq: u64, event: Box<StreamEvent> },
     Ignored,
 }
@@ -126,8 +128,14 @@ pub(crate) fn decode_response<T: DeserializeOwned>(
         )));
     }
     if let Some(err) = resp.error {
+        let kind = err
+            .data
+            .as_ref()
+            .and_then(|d| d.get("kind"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         return Err(HerdrError::Rpc {
-            kind: RpcErrorKind::from_wire(err.data.and_then(|d| d.kind)),
+            kind: RpcErrorKind::from_wire(kind),
             message: err.message,
         });
     }
@@ -141,18 +149,10 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
     let note: WireNotification =
         serde_json::from_str(line).map_err(|e| proto_err("notification JSON", e))?;
     match note.method.as_str() {
-        "missed" => {
-            let sub: WireSubscribeResult = parse_data("missed", note.params)?;
-            let terminals = sub
-                .terminals
-                .into_iter()
-                .map(Terminal::try_from)
-                .collect::<Result<_, _>>()?;
-            Ok(ParsedNotification::Missed {
-                seq: sub.seq,
-                terminals,
-            })
-        }
+        "missed" => Ok(ParsedNotification::Missed(parse_data(
+            "missed",
+            note.params,
+        )?)),
         "event" => {
             let p: WireEventParams = parse_data("event", note.params)?;
             let event = match p.kind.as_str() {
@@ -214,17 +214,7 @@ impl TryFrom<WireTerminal> for Terminal {
             "finished" => TerminalState::Finished,
             other => return Err(HerdrError::Protocol(format!("unknown state: {other:?}"))),
         };
-        let has_end = state == TerminalState::Finished
-            || w.reason.is_some()
-            || w.exit_code.is_some()
-            || w.signal.is_some()
-            || w.finished_ms.is_some();
-        let end = has_end.then(|| TerminalEnd {
-            reason: w.reason.map(FinishReason::from_wire),
-            exit_code: w.exit_code,
-            signal: w.signal,
-            finished_ms: w.finished_ms,
-        });
+        let end = (state == TerminalState::Finished || w.end.is_any_set()).then(|| w.end.into());
         Ok(Self {
             address: w.address,
             name: w.name,

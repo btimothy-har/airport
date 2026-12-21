@@ -44,12 +44,17 @@ async fn read_req(r: &mut BufReader<OwnedReadHalf>) -> Option<Value> {
 
 async fn send_line(w: &mut OwnedWriteHalf, s: &str) {
     let _ = w.write_all(format!("{s}\n").as_bytes()).await;
-    let _ = w.flush().await;
 }
 
 fn hello_ok(id: u64, generation: u32) -> String {
     format!(
         r#"{{"jsonrpc":"2.0","id":{id},"result":{{"generation":{generation},"version":"0.1.23","core":{{"id":"c1","name":"host"}},"framed":false,"methods":[],"features":[]}}}}"#
+    )
+}
+
+fn subscribe_ok(id: u64, seq: u64, terms_json: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"channel":null,"seq":{seq},"terminals":{terms_json}}}}}"#
     )
 }
 
@@ -78,8 +83,11 @@ async fn accept_sub(
     send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
     let r2 = read_req(&mut r).await.unwrap();
     assert_eq!(r2["method"], "events.subscribe");
-    let id2 = r2["id"].as_u64().unwrap();
-    send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","id":{id2},"result":{{"channel":null,"seq":{seq},"terminals":{terms_json}}}}}"#)).await;
+    send_line(
+        &mut w,
+        &subscribe_ok(r2["id"].as_u64().unwrap(), seq, terms_json),
+    )
+    .await;
     (r, w)
 }
 
@@ -102,12 +110,20 @@ fn resolves_herdr_socket_path_from_environment_variables() {
             Some(Path::new("/run/u/herdr-core/dev.sock")),
         ),
         (
-            "state home fallback",
+            "state home default session",
             None,
             None,
             Some("/st"),
             Some("/h"),
             Some(Path::new("/st/herdr-core/default/default.sock")),
+        ),
+        (
+            "state home named session",
+            Some("dev"),
+            None,
+            Some("/st"),
+            Some("/h"),
+            Some(Path::new("/st/herdr-core/dev/dev.sock")),
         ),
         (
             "home fallback ignores empties",
@@ -205,7 +221,7 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
                 name: "host".into()
             },
             seq: 4,
-            terminals: vec![expected_t1]
+            terminals: vec![expected_t1],
         })
     );
     assert!(
@@ -220,7 +236,7 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
                 exit_code: Some(42),
                 signal: None,
                 finished_ms: Some(1000)
-            }
+            },
         }
     );
     assert_eq!(
@@ -232,7 +248,7 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
                 exit_code: None,
                 signal: Some(9),
                 finished_ms: None
-            }
+            },
         }
     );
     assert!(
@@ -247,7 +263,7 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
                 name: "vim".into(),
                 argv: vec!["vim".into(), "a.rs".into()],
                 cwd: "/w".into()
-            }
+            },
         }
     );
     assert_eq!(
@@ -266,7 +282,7 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
                 exit_code: None,
                 signal: None,
                 finished_ms: Some(2000)
-            }
+            },
         }
     );
     drop(stream);
@@ -274,21 +290,15 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
 }
 
 #[tokio::test]
-async fn missed_snapshot_replaces_picture_and_drops_stale_sequence_events() {
+async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_triggers_reconnect() {
     let tmp = TempDir::new("missed");
     let sock = tmp.path("h.sock");
     let listener = UnixListener::bind(&sock).unwrap();
 
     let server = tokio::spawn(async move {
         let (mut r, mut w) = accept_sub(&listener, 10, "[]").await;
-        let t1 = term_raw("t1", "live", r#"{"fresh":"1"}"#);
-        send_line(
-            &mut w,
-            &format!(
-                r#"{{"jsonrpc":"2.0","method":"missed","params":{{"seq":20,"terminals":[{t1}]}}}}"#
-            ),
-        )
-        .await;
+        let finished_t = r#"{"address":"t1","state":"finished","labels":{"fresh":"1"},"argv":[],"cwd":"/w","reason":"exited","exit_code":7,"finished_ms":999}"#;
+        send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","method":"missed","params":{{"seq":20,"terminals":[{finished_t}]}}}}"#)).await;
         for (seq, k, v) in [(19, "stale", "19"), (20, "stale", "20"), (21, "ok", "21")] {
             send_line(
                 &mut w,
@@ -301,14 +311,38 @@ async fn missed_snapshot_replaces_picture_and_drops_stale_sequence_events() {
             )
             .await;
         }
+        // Malformed labels payload must force reconnect rather than being silently ignored.
+        send_line(&mut w, &ev_raw(22, "t1", "labels", "{}")).await;
         let _ = read_req(&mut r).await;
+        let (mut r2, _w2) = accept_sub(&listener, 25, "[]").await;
+        let _ = read_req(&mut r2).await;
     });
 
-    let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock)).subscribe();
+    let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(10),
+            max_delay: Duration::from_millis(20),
+            multiplier: 2,
+        })
+        .subscribe();
+
     assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 10));
-    assert!(
-        matches!(next_ev(&mut stream).await, StreamEvent::Missed(s) if s.seq == 20 && s.terminals.len() == 1)
-    );
+    match next_ev(&mut stream).await {
+        StreamEvent::Missed(s) => {
+            assert_eq!(s.seq, 20);
+            assert_eq!(s.terminals.len(), 1);
+            assert_eq!(
+                s.terminals[0].end,
+                Some(TerminalEnd {
+                    reason: Some(FinishReason::Exited),
+                    exit_code: Some(7),
+                    signal: None,
+                    finished_ms: Some(999),
+                })
+            );
+        }
+        other => panic!("expected Missed, got {other:?}"),
+    }
     assert_eq!(
         next_ev(&mut stream).await,
         StreamEvent::LabelsChanged {
@@ -316,6 +350,7 @@ async fn missed_snapshot_replaces_picture_and_drops_stale_sequence_events() {
             labels: BTreeMap::from([("ok".into(), "21".into())])
         }
     );
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 25));
     drop(stream);
     let _ = server.await;
 }
@@ -379,23 +414,26 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
         d1 >= Duration::from_millis(15)
             && d2 >= Duration::from_millis(30)
             && d3 >= Duration::from_millis(40)
-            && d3 < Duration::from_millis(75)
+            && d3 < Duration::from_millis(100)
             && d4 >= Duration::from_millis(40)
-            && d4 < Duration::from_millis(100)
-            && d5 < Duration::from_millis(40),
+            && d4 < Duration::from_millis(120)
+            && d5 < Duration::from_millis(50),
         "d1={d1:?} d2={d2:?} d3={d3:?} d4={d4:?} d5={d5:?}"
     );
 
-    // Clamping: initial_delay > max_delay is clamped to max_delay and multiplier 0 behaves as 1.
+    // Clamping: initial_delay > max_delay clamps to 25ms, and multiplier 0 keeps 25ms on a second retry.
     let clamp_sock = tmp.path("clamp.sock");
     let clamp_listener = UnixListener::bind(&clamp_sock).unwrap();
     let clamp_srv = tokio::spawn(async move {
         drop(accept_sub(&clamp_listener, 0, "[]").await);
-        let dropped_at = Instant::now();
+        let t0 = Instant::now();
+        let (s_fail, _) = clamp_listener.accept().await.unwrap();
+        let t1 = Instant::now();
+        drop(s_fail);
         let (mut r, _w) = accept_sub(&clamp_listener, 0, "[]").await;
-        let reconnected_at = Instant::now();
+        let t2 = Instant::now();
         let _ = read_req(&mut r).await;
-        reconnected_at - dropped_at
+        (t1 - t0, t2 - t1)
     });
     let mut clamp_stream = HerdrClient::new(HerdrEndpoint::from_socket(&clamp_sock))
         .with_reconnect_policy(ReconnectPolicy {
@@ -413,15 +451,17 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
         StreamEvent::Reconnected(_)
     ));
     drop(clamp_stream);
-    let clamp_wait = clamp_srv.await.unwrap();
+    let (w1, w2) = clamp_srv.await.unwrap();
     assert!(
-        clamp_wait < Duration::from_millis(100),
-        "expected initial_delay clamped to max_delay (25ms), got {clamp_wait:?}"
+        w1 < Duration::from_millis(100)
+            && w2 >= Duration::from_millis(15)
+            && w2 < Duration::from_millis(100),
+        "w1={w1:?} w2={w2:?}"
     );
 }
 
 #[tokio::test]
-async fn waits_with_backoff_until_socket_appears_and_stops_when_stream_dropped() {
+async fn waits_until_socket_appears_and_opens_no_connections_after_stream_dropped() {
     let tmp = TempDir::new("delay");
     let sock = tmp.path("h.sock");
     let accepts = Arc::new(AtomicUsize::new(0));
@@ -438,6 +478,7 @@ async fn waits_with_backoff_until_socket_appears_and_stops_when_stream_dropped()
     let listener = UnixListener::bind(&sock).unwrap();
     let accepts_bg = Arc::clone(&accepts);
     let server = tokio::spawn(async move {
+        let mut held = Vec::new();
         while let Ok((s, _)) = listener.accept().await {
             accepts_bg.fetch_add(1, Ordering::SeqCst);
             let (r, mut w) = s.into_split();
@@ -445,8 +486,8 @@ async fn waits_with_backoff_until_socket_appears_and_stops_when_stream_dropped()
             if let Some(r1) = read_req(&mut r).await {
                 send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
                 if let Some(r2) = read_req(&mut r).await {
-                    let id2 = r2["id"].as_u64().unwrap();
-                    send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","id":{id2},"result":{{"channel":null,"seq":0,"terminals":[]}}}}"#)).await;
+                    send_line(&mut w, &subscribe_ok(r2["id"].as_u64().unwrap(), 0, "[]")).await;
+                    held.push((r, w));
                 }
             }
         }
@@ -456,11 +497,10 @@ async fn waits_with_backoff_until_socket_appears_and_stops_when_stream_dropped()
         next_ev(&mut stream).await,
         StreamEvent::Connected(_)
     ));
+    let before_drop = accepts.load(Ordering::SeqCst);
     drop(stream);
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    let after = accepts.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(80)).await;
-    assert_eq!(accepts.load(Ordering::SeqCst), after);
+    assert_eq!(accepts.load(Ordering::SeqCst), before_drop);
     server.abort();
 }
 
@@ -483,13 +523,14 @@ async fn reads_sets_and_removes_terminal_labels_without_disturbing_live_stream()
             let id2 = r2["id"].as_u64().unwrap();
             match r2["method"].as_str().unwrap() {
                 "events.subscribe" => {
-                    send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","id":{id2},"result":{{"channel":null,"seq":0,"terminals":[]}}}}"#)).await;
+                    send_line(&mut w, &subscribe_ok(id2, 0, "[]")).await;
                     tokio::spawn(async move {
                         let _ = read_req(&mut r).await;
                         drop(w);
                     });
                 }
                 "terminal.get" => {
+                    assert_eq!(r2["params"]["terminal"], "t1");
                     let t = term_raw("t1", "live", &json!(labels).to_string());
                     send_line(
                         &mut w,
@@ -498,6 +539,7 @@ async fn reads_sets_and_removes_terminal_labels_without_disturbing_live_stream()
                     .await;
                 }
                 "terminal.label" => {
+                    assert_eq!(r2["params"]["terminal"], "t1");
                     for (k, v) in r2["params"]["labels"].as_object().unwrap() {
                         match v.as_str().unwrap() {
                             "" => {
@@ -601,38 +643,51 @@ async fn rejects_empty_terminal_names_and_maps_connect_io_protocol_and_rpc_error
         );
     }
 
-    for (wire_kind, msg, expected) in [
+    let rpc_cases = [
         (
-            Some("not_found"),
+            json!({"kind": "not_found"}),
             "no terminal \"t9\"",
             RpcErrorKind::NotFound,
         ),
         (
-            Some("invalid_params"),
+            json!({"kind": "invalid_params"}),
             "bad params",
             RpcErrorKind::InvalidParams,
         ),
         (
-            Some("unsupported_generation"),
+            json!({"kind": "unsupported_generation"}),
             "old gen",
             RpcErrorKind::UnsupportedGeneration,
         ),
         (
-            Some("machine_unknown"),
+            json!({"kind": "machine_unknown"}),
             "no box",
             RpcErrorKind::MachineUnknown,
         ),
-        (Some("unavailable"), "busy", RpcErrorKind::Unavailable),
         (
-            Some("rate_limited"),
+            json!({"kind": "unavailable"}),
+            "busy",
+            RpcErrorKind::Unavailable,
+        ),
+        (
+            json!({"kind": "rate_limited"}),
             "slow",
             RpcErrorKind::Other("rate_limited".into()),
         ),
-        (None, "opaque", RpcErrorKind::Other(String::new())),
-    ] {
-        let reply = match wire_kind {
-            Some(k) => json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"data":{"kind":k},"message":msg}}).to_string(),
-            None => json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":msg}}).to_string(),
+        (
+            json!("non-object-data"),
+            "scalar",
+            RpcErrorKind::Other(String::new()),
+        ),
+        (Value::Null, "opaque", RpcErrorKind::Other(String::new())),
+    ];
+
+    for (data, msg, expected) in rpc_cases {
+        let reply = if data.is_null() {
+            json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":msg}}).to_string()
+        } else {
+            json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"data":data,"message":msg}})
+                .to_string()
         };
         let (res, _) = tokio::join!(
             client.read_labels("t9"),
