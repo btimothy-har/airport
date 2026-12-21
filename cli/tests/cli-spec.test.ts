@@ -135,4 +135,28 @@ describeCli("airport CLI behaviour specs", target => {
 			stderr: "airport place show runs in a terminal of yours or a controller's session, not in a flight's session\n",
 		});
 	});
+
+	test("place show defaults to cwd, clear refuses an unconfigured folder, and a second remove finds no settings", async () => {
+		const f = await createCliFixture({ server: true });
+
+		const setRes = await f.run(target, ["place", "set", f.repo, "--setup-command", "bin/setup"]);
+		expect(setRes.code).toBe(0);
+
+		const showCwd = await f.run(target, ["place", "show"]);
+		expect(showCwd.code).toBe(0);
+		expect(showCwd.stdout).toContain(f.repo);
+		expect(showCwd.stdout).toContain("setup command: bin/setup");
+
+		const unconfigured = path.join(f.repo, "unconfigured-sub");
+		const clearUnconfigured = await f.run(target, ["place", "set", unconfigured, "--clear-setup-command"]);
+		expect(clearUnconfigured.code).toBe(1);
+		expect(clearUnconfigured.stderr).toBe(`no place settings exist for ${unconfigured}; give at least one setting to save\n`);
+
+		const firstRemove = await f.run(target, ["place", "remove", f.repo]);
+		expect(firstRemove.code).toBe(0);
+
+		const secondRemove = await f.run(target, ["place", "remove", f.repo]);
+		expect(secondRemove.code).toBe(1);
+		expect(secondRemove.stderr).toBe(`no place settings for '${f.repo}'\n`);
+	}, 30_000);
 });
