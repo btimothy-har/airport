@@ -152,7 +152,7 @@ impl Drop for LockGuard {
     }
 }
 
-fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(suffix);
     PathBuf::from(os)

@@ -43,12 +43,6 @@ fn io_err(e: io::Error) -> AirportError {
     AirportError::new(e.to_string())
 }
 
-fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(suffix);
-    PathBuf::from(os)
-}
-
 fn is_laid(to: &str) -> bool {
     if to.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
         return false;
@@ -178,7 +172,10 @@ fn read_manifest(file: &Path) -> io::Result<Result<ManifestEntries, &'static str
 /// Replaces `target` with `data` by writing a staged sibling file and renaming it into place,
 /// so nothing reads half a file; the staged file is removed whether write or rename fails.
 pub fn replace(target: &Path, data: &[u8]) -> io::Result<()> {
-    let staged = sibling_with_suffix(target, &format!(".new-{}", std::process::id()));
+    let staged = airport_machine::launch::sibling_with_suffix(
+        target,
+        &format!(".new-{}", std::process::id()),
+    );
     let result = fs::write(&staged, data).and_then(|()| fs::rename(&staged, target));
     if result.is_err() {
         let _ = fs::remove_file(&staged);
