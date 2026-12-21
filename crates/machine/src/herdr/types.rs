@@ -105,15 +105,14 @@ impl Default for ReconnectPolicy {
     }
 }
 
-#[allow(dead_code)]
 impl ReconnectPolicy {
-    pub(crate) fn initial(&self) -> Duration {
+    pub fn initial(&self) -> Duration {
         self.initial_delay
             .min(self.max_delay)
             .max(MIN_RECONNECT_DELAY)
     }
 
-    pub(crate) fn next(&self, current: Duration) -> Duration {
+    pub fn next(&self, current: Duration) -> Duration {
         current
             .saturating_mul(self.multiplier.max(1))
             .min(self.max_delay)
@@ -140,13 +139,12 @@ impl Default for Timeouts {
     }
 }
 
-#[allow(dead_code)]
 impl Timeouts {
-    pub(crate) fn effective_request(&self) -> Duration {
+    pub fn effective_request(&self) -> Duration {
         self.request.max(MIN_TIMEOUT)
     }
 
-    pub(crate) fn effective_feed_idle(&self) -> Duration {
+    pub fn effective_feed_idle(&self) -> Duration {
         self.feed_idle.max(MIN_TIMEOUT)
     }
 }
@@ -164,16 +162,6 @@ pub enum TerminalState {
     Other(String),
 }
 
-impl TerminalState {
-    pub(crate) fn from_wire(raw: String) -> Self {
-        match raw.as_str() {
-            "live" => Self::Live,
-            "finished" => Self::Finished,
-            _ => Self::Other(raw),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusState {
     Idle,
@@ -182,19 +170,6 @@ pub enum StatusState {
     Blocked,
     Error,
     Other(String),
-}
-
-impl StatusState {
-    pub(crate) fn from_wire(raw: String) -> Self {
-        match raw.as_str() {
-            "idle" => Self::Idle,
-            "working" => Self::Working,
-            "done" => Self::Done,
-            "blocked" => Self::Blocked,
-            "error" => Self::Error,
-            _ => Self::Other(raw),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,22 +197,6 @@ pub enum FinishReason {
     StoppedByRestart,
     SpawnPending,
     Other(String),
-}
-
-impl FinishReason {
-    pub(crate) fn from_wire(raw: String) -> Self {
-        match raw.as_str() {
-            "exited" => Self::Exited,
-            "killed" => Self::Killed,
-            "server_stop" => Self::ServerStop,
-            "host_shutdown" => Self::HostShutdown,
-            "signaled" => Self::Signaled,
-            "holder_lost" => Self::HolderLost,
-            "stopped_by_restart" => Self::StoppedByRestart,
-            "spawn_pending" => Self::SpawnPending,
-            _ => Self::Other(raw),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,20 +273,6 @@ pub enum RpcErrorKind {
     MachineUnknown,
     Unavailable,
     Other(String),
-}
-
-impl RpcErrorKind {
-    pub(crate) fn from_wire(raw: Option<String>) -> Self {
-        match raw.as_deref() {
-            Some("not_found") => Self::NotFound,
-            Some("invalid_params") => Self::InvalidParams,
-            Some("unsupported_generation") => Self::UnsupportedGeneration,
-            Some("machine_unknown") => Self::MachineUnknown,
-            Some("unavailable") => Self::Unavailable,
-            Some(other) => Self::Other(other.to_owned()),
-            None => Self::Other(String::new()),
-        }
-    }
 }
 
 #[derive(Debug)]

@@ -1,8 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::types::*;
-use super::wire::*;
+use super::types::{HerdrEndpoint, HerdrError, ReconnectPolicy, Timeouts};
 
 #[test]
 fn resolves_socket_path_from_env() {
@@ -52,6 +51,12 @@ fn clamps_caps_and_floors_backoff_and_timeouts() {
         multiplier: 2,
     };
     assert_eq!((p.initial(), p.next(ms(40))), (ms(20), ms(50)));
+    let clamped = ReconnectPolicy {
+        initial_delay: ms(200),
+        max_delay: ms(25),
+        multiplier: 0,
+    };
+    assert_eq!((clamped.initial(), clamped.next(ms(25))), (ms(25), ms(25)));
     let z = ReconnectPolicy {
         initial_delay: Duration::ZERO,
         max_delay: Duration::ZERO,
@@ -65,60 +70,5 @@ fn clamps_caps_and_floors_backoff_and_timeouts() {
     assert_eq!(
         (t.effective_request(), t.effective_feed_idle()),
         (ms(10), ms(10))
-    );
-}
-
-#[test]
-fn decodes_responses_snapshots_and_notifications_leniently() {
-    type V = serde_json::Value;
-    assert!(matches!(
-        decode_response::<V>(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#, 1),
-        Err(HerdrError::Protocol(_))
-    ));
-    let e1 = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":{"kind":"not_found"},"message":"gone"}}"#;
-    assert!(matches!(
-        decode_response::<V>(e1, 1),
-        Err(HerdrError::Rpc {
-            kind: RpcErrorKind::NotFound,
-            ..
-        })
-    ));
-    let e2 = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"data":"raw","message":"x"}}"#;
-    assert!(
-        matches!(decode_response::<V>(e2, 1), Err(HerdrError::Rpc { kind: RpcErrorKind::Other(k), .. }) if k.is_empty())
-    );
-
-    let sub: WireSubscribeResult = serde_json::from_str(
-        r#"{"seq":4,"terminals":[{"address":"t1","state":"starting","labels":null,"argv":null,"cwd":null,"foreground":{"name":"sh","argv":["sh"],"cwd":"/w"},"status":{}},42]}"#,
-    ).unwrap();
-    let snap = into_snapshot(
-        CoreInfo {
-            id: "c1".into(),
-            name: "h".into(),
-        },
-        sub,
-    );
-    assert_eq!((snap.seq, snap.terminals.len()), (4, 1));
-    assert_eq!(
-        snap.terminals[0].state,
-        TerminalState::Other("starting".into())
-    );
-    assert_eq!(snap.terminals[0].foreground.as_ref().unwrap().pid, None);
-    assert_eq!(
-        snap.terminals[0].status.as_ref().unwrap().state,
-        StatusState::Other(String::new())
-    );
-
-    assert!(matches!(
-        parse_notification(
-            r#"{"jsonrpc":"2.0","method":"event","params":{"seq":1,"type":"doc","data":{}}}"#
-        )
-        .unwrap(),
-        ParsedNotification::Ignored
-    ));
-    assert!(matches!(parse_notification(r#"{"jsonrpc":"2.0","method":"event","params":{"seq":2,"terminal":"t1","type":"foreground","data":null}}"#).unwrap(), ParsedNotification::Ignored));
-    let fin = parse_notification(r#"{"jsonrpc":"2.0","method":"event","params":{"seq":3,"terminal":"t1","type":"finished","data":{"reason":"exited","exit_code":7}}}"#).unwrap();
-    assert!(
-        matches!(fin, ParsedNotification::Event { seq: 3, event } if matches!(*event, StreamEvent::TerminalEnded { ref terminal, ref end } if terminal == "t1" && end.reason == Some(FinishReason::Exited) && end.exit_code == Some(7)))
     );
 }
