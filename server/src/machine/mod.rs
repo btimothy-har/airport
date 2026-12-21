@@ -3,6 +3,7 @@ pub mod contract;
 pub mod feed;
 pub(crate) mod live;
 pub mod messages;
+pub mod plans;
 pub mod reconcile;
 pub mod routes;
 pub mod sessions;

@@ -295,7 +295,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", params(("tower_id" = String, Path), ("flight_id" = String, Path)), request_body = AssignFlightRequest, responses((status = 200, body = AssignFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_assign_flight() {}
 
-    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer", params(("tower_id" = String, Path), ("flight_id" = String, Path)), request_body = AnswerPlanRequest, responses((status = 200, body = AnswerPlanResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer", params(("tower_id" = String, Path), ("flight_id" = String, Path)), request_body = AnswerPlanRequest, responses((status = 200, body = AnswerPlanResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn machine_answer_plan() {}
 }
 
@@ -578,6 +578,10 @@ mod tests {
                 "post",
                 "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign",
             ),
+            (
+                "post",
+                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer",
+            ),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -636,7 +640,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 10);
+        assert_eq!(tested, 9);
         let _ = std::fs::remove_dir_all(&home);
     }
 

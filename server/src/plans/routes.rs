@@ -50,7 +50,7 @@ fn in_plan_scope(owner: &PlanOwner, id: &AuthIdentity) -> bool {
     }
 }
 
-fn authorize_act(
+pub(crate) fn authorize_act(
     owner: &PlanOwner,
     id: &AuthIdentity,
     req: &PlanActRequest,
