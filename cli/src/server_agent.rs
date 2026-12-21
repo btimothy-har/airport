@@ -23,6 +23,7 @@ pub const AGENT_DIR_ENV: &str = "AIRPORT_SERVER_AGENT_DIR";
 pub const AGENT_LAUNCHCTL_ENV: &str = "AIRPORT_SERVER_AGENT_LAUNCHCTL";
 pub const SERVER_MANAGED_ENV: &str = "AIRPORT_SERVER_MANAGED";
 pub const SERVER_RESTART_INTERVAL_ENV: &str = "AIRPORT_RESTART_INTERVAL_SECS";
+pub const SERVER_HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";
 
 const BOOTOUT_WAIT_ATTEMPTS: usize = 20;
 const BOOTOUT_WAIT_MS: u64 = 100;
@@ -221,6 +222,24 @@ fn resolve_server_home(env: &dyn Env, user_home: &Path, cwd: &Path) -> PathBuf {
     server_home_from_env(env, user_home, cwd)
 }
 
+fn resolve_herdr_socket(
+    env: &dyn Env,
+    user_home: &Path,
+    cwd: &Path,
+) -> Result<PathBuf, AirportError> {
+    let endpoint = airport_machine::HerdrEndpoint::resolve_from_vars(
+        trimmed(env, SERVER_HERDR_SOCKET_ENV)
+            .or_else(|| trimmed(env, "HC_SOCKET"))
+            .as_deref(),
+        trimmed(env, "HC_SESSION").as_deref(),
+        trimmed(env, "XDG_RUNTIME_DIR").as_deref(),
+        trimmed(env, "XDG_STATE_HOME").as_deref(),
+        user_home.to_str(),
+    )
+    .map_err(|e| fail(format!("cannot resolve Herdr socket path: {e}")))?;
+    Ok(resolve_path(cwd, endpoint.socket_path()))
+}
+
 fn output_detail(out: &CommandOutput) -> &str {
     (if out.stderr.is_empty() {
         &out.stdout
@@ -356,6 +375,11 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
             if let Some(secs) = interval {
                 plist_env.insert(SERVER_RESTART_INTERVAL_ENV.into(), secs);
             }
+            let herdr_socket = resolve_herdr_socket(ctx.env, ctx.user_home, ctx.cwd)?;
+            plist_env.insert(
+                SERVER_HERDR_SOCKET_ENV.into(),
+                herdr_socket.to_string_lossy().into_owned(),
+            );
             let plist = render_agent_plist(&cfg.label, &bin, &srv_home, &plist_env);
             replace_file(&cfg.plist_path, &plist)
                 .map_err(|e| io_fail("write", &cfg.plist_path, e))?;
