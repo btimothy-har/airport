@@ -269,3 +269,55 @@ async fn runs_waits_and_reads_terminals_against_real_scratch_herdr_core() {
         .unwrap();
     assert!(!w2.ended && w2.reason == WaitReason::Timeout);
 }
+
+#[tokio::test]
+async fn sends_kills_removes_and_ends_terminals_against_real_scratch_herdr_core() {
+    let Some(scratch) = ScratchHerdr::start() else {
+        return;
+    };
+    let c = HerdrClient::new(HerdrEndpoint::from_socket(scratch.socket_path()));
+    let cwd = scratch.root.join("tmp").to_string_lossy().into_owned();
+    let sh = |name: &str, cmd: &str| RunTerminal {
+        argv: vec!["/bin/sh".into(), "-c".into(), cmd.into()],
+        cwd: Some(cwd.clone()),
+        name: Some(name.into()),
+        outlive_parent: true,
+        no_notify: true,
+        ..Default::default()
+    };
+
+    let t1 = c.run_terminal(&sh("action-send", "cat")).await.unwrap();
+    let sent = c.send_text(&t1.address, "hello-rpc").await.unwrap();
+    assert_eq!(sent.turn, 0);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        c.read_terminal(&t1.address, 0)
+            .await
+            .unwrap()
+            .text
+            .contains("hello-rpc")
+    );
+    assert!(matches!(
+        c.remove_terminal(&t1.address).await,
+        Err(airport_machine::HerdrError::Rpc {
+            kind: airport_machine::RpcErrorKind::Live,
+            ..
+        })
+    ));
+    let killed = c.kill_terminal(&t1.address).await.unwrap();
+    assert_eq!(killed.state, TerminalState::Finished);
+    let w = c
+        .wait_terminal(&t1.address, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert!(w.ended && w.reason == WaitReason::Exit);
+    assert_eq!(c.remove_terminal(&t1.address).await.unwrap(), t1.address);
+
+    let t2 = c.run_terminal(&sh("action-end", "sleep 30")).await.unwrap();
+    c.end_terminal(&t2.address, Duration::from_secs(5))
+        .await
+        .unwrap();
+    c.end_terminal(&t2.address, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::client::{HerdrClient, validate_terminal};
-use super::types::{HerdrError, Terminal};
+use super::types::{HerdrError, RpcErrorKind, Terminal};
 use super::wire::WireTerminal;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -62,6 +62,18 @@ pub struct ReadOutput {
     pub complete: bool,
     pub how: String,
     pub why: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SendOutcome {
+    pub turn: u64,
+    pub status: Option<String>,
+    pub started: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct WireRemoveResult {
+    removed: String,
 }
 
 impl HerdrClient {
@@ -129,5 +141,63 @@ impl HerdrClient {
         validate_terminal(terminal)?;
         let params = json!({ "terminal": terminal, "lines": lines });
         self.call("terminal.read", params).await
+    }
+
+    /// Pastes `text` into `terminal` and submits it with Enter via `terminal.send`.
+    pub async fn send_text(&self, terminal: &str, text: &str) -> Result<SendOutcome, HerdrError> {
+        validate_terminal(terminal)?;
+        let params = json!({ "terminal": terminal, "text": text });
+        self.call("terminal.send", params).await
+    }
+
+    /// Kills `terminal` via `terminal.kill` and returns its updated [`Terminal`].
+    pub async fn kill_terminal(&self, terminal: &str) -> Result<Terminal, HerdrError> {
+        validate_terminal(terminal)?;
+        let raw: WireTerminal = self
+            .call("terminal.kill", json!({ "terminal": terminal }))
+            .await?;
+        Ok(Terminal::from(raw))
+    }
+
+    /// Removes a finished `terminal` via `terminal.rm` and returns the removed address.
+    pub async fn remove_terminal(&self, terminal: &str) -> Result<String, HerdrError> {
+        validate_terminal(terminal)?;
+        let raw: WireRemoveResult = self
+            .call("terminal.rm", json!({ "terminal": terminal }))
+            .await?;
+        Ok(raw.removed)
+    }
+
+    /// Ends `terminal` by running `kill`, `wait(wait_timeout)`, and `rm` in order. Every step runs
+    /// regardless of earlier failures; `RpcErrorKind::NotFound` is ignored and the first other
+    /// error is returned.
+    pub async fn end_terminal(
+        &self,
+        terminal: &str,
+        wait_timeout: Duration,
+    ) -> Result<(), HerdrError> {
+        validate_terminal(terminal)?;
+        let mut first_err: Option<HerdrError> = None;
+        let mut record = |res: Result<(), HerdrError>| {
+            if let Err(err) = res
+                && !matches!(
+                    err,
+                    HerdrError::Rpc {
+                        kind: RpcErrorKind::NotFound,
+                        ..
+                    }
+                )
+                && first_err.is_none()
+            {
+                first_err = Some(err);
+            }
+        };
+        record(self.kill_terminal(terminal).await.map(|_| ()));
+        record(self.wait_terminal(terminal, wait_timeout).await.map(|_| ()));
+        record(self.remove_terminal(terminal).await.map(|_| ()));
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 }
