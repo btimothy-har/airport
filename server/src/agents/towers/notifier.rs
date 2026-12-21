@@ -12,6 +12,7 @@ pub struct InboxNotifier {
     store: Arc<Store>,
     events_tx: broadcast::Sender<ServerEvent>,
     clock: ClockConfig,
+    herdr: Arc<crate::machine::HerdrFeed>,
     last_pushed: Mutex<HashMap<String, InboxUnreadCounts>>,
 }
 
@@ -20,11 +21,13 @@ impl InboxNotifier {
         store: Arc<Store>,
         events_tx: broadcast::Sender<ServerEvent>,
         clock: ClockConfig,
+        herdr: Arc<crate::machine::HerdrFeed>,
     ) -> Self {
         Self {
             store,
             events_tx,
             clock,
+            herdr,
             last_pushed: Mutex::new(HashMap::new()),
         }
     }
@@ -34,10 +37,9 @@ impl InboxNotifier {
         let tower_ids = self.all_tower_ids();
         let mut guard = self.last_pushed.lock().unwrap_or_else(|e| e.into_inner());
         for tower_id in tower_ids {
-            if let Ok(counts) = self
-                .store
-                .with_conn(|conn| read_inbox_conn(conn, &tower_id, self.clock).map(|r| r.counts))
-            {
+            if let Ok(counts) = self.store.with_conn(|conn| {
+                read_inbox_conn(conn, &tower_id, self.clock, &self.herdr).map(|r| r.counts)
+            }) {
                 guard.insert(tower_id, counts);
             }
         }
@@ -46,10 +48,9 @@ impl InboxNotifier {
     /// Re-evaluate a tower's unread counts and broadcast `inbox_unread_updated` only if changed.
     pub fn notify_tower(&self, tower_id: &str) {
         let mut guard = self.last_pushed.lock().unwrap_or_else(|e| e.into_inner());
-        let counts = match self
-            .store
-            .with_conn(|conn| read_inbox_conn(conn, tower_id, self.clock).map(|r| r.counts))
-        {
+        let counts = match self.store.with_conn(|conn| {
+            read_inbox_conn(conn, tower_id, self.clock, &self.herdr).map(|r| r.counts)
+        }) {
             Ok(c) => c,
             Err(_) => {
                 guard.remove(tower_id);
@@ -74,9 +75,10 @@ impl InboxNotifier {
         store: &Store,
         tower_id: &str,
         clock: ClockConfig,
+        herdr: &crate::machine::HerdrFeed,
     ) -> Option<ServerEvent> {
         let counts = store
-            .with_conn(|conn| read_inbox_conn(conn, tower_id, clock).map(|r| r.counts))
+            .with_conn(|conn| read_inbox_conn(conn, tower_id, clock, herdr).map(|r| r.counts))
             .ok()?;
         if counts.total == 0 {
             return None;
@@ -138,8 +140,14 @@ impl InboxNotifier {
                 continue;
             };
             let conditions = match self.store.with_conn(|conn| {
-                super::store::unread_conditions_conn(conn, &tower_id, &place_key, self.clock)
-                    .map(|c| c.len())
+                super::store::unread_conditions_conn(
+                    conn,
+                    &tower_id,
+                    &place_key,
+                    self.clock,
+                    &self.herdr,
+                )
+                .map(|c| c.len())
             }) {
                 Ok(n) => n,
                 Err(_) => {
@@ -326,7 +334,12 @@ mod tests {
             .expect("seed 50 towers and 2000 tickets");
 
         let (tx, mut rx) = broadcast::channel(64);
-        let notifier = InboxNotifier::new(Arc::clone(&store), tx, ClockConfig::default());
+        let notifier = InboxNotifier::new(
+            Arc::clone(&store),
+            tx,
+            ClockConfig::default(),
+            crate::machine::HerdrFeed::new(),
+        );
         notifier.seed_at_boot();
 
         let t_before = Instant::now();

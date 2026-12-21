@@ -415,6 +415,7 @@ mod tests {
             Arc::clone(&store),
             events_tx.clone(),
             crate::agents::towers::store::ClockConfig::default(),
+            crate::machine::HerdrFeed::new(),
         ));
         let state = AppState {
             store,

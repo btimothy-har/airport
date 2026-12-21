@@ -235,6 +235,7 @@ mod tests {
                 store,
                 events_tx,
                 crate::agents::towers::store::ClockConfig::default(),
+                HerdrFeed::new(),
             )),
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: HerdrFeed::new(),

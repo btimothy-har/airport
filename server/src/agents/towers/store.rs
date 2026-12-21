@@ -738,13 +738,13 @@ pub(crate) fn evaluate_flight_conditions(
     tower_id: &str,
     place_key: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
     now: i64,
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
             "SELECT f.id, f.terminal, f.launched,
                     s.presence, s.presence_changed_at, s.grace_until, s.connected_once,
-                    s.activity, s.activity_changed_at,
                     fp.state, fp.holds,
                     (
                         SELECT MIN(CASE
@@ -782,9 +782,7 @@ pub(crate) fn evaluate_flight_conditions(
                 r.get::<_, Option<i64>>(6)?,
                 r.get::<_, Option<String>>(7)?,
                 r.get::<_, Option<i64>>(8)?,
-                r.get::<_, Option<String>>(9)?,
-                r.get::<_, Option<i64>>(10)?,
-                r.get::<_, Option<i64>>(11)?,
+                r.get::<_, Option<i64>>(9)?,
             ))
         })
         .map_err(internal)?;
@@ -799,12 +797,11 @@ pub(crate) fn evaluate_flight_conditions(
             presence_changed_at,
             grace_until,
             connected_once,
-            activity,
-            activity_changed_at,
             plan_state,
             plan_holds,
             work_since,
         ) = row.map_err(internal)?;
+        let (activity, activity_changed_at) = herdr.terminal_activity(&terminal);
         let flight_terminal = format!("{flight_id}@{terminal}");
         let entry = match presence.as_deref() {
             Some("ended") => Some(InboxConditionEntry {
@@ -832,12 +829,14 @@ pub(crate) fn evaluate_flight_conditions(
                     hold_number: None,
                 })
             }
-            Some("live") if activity.as_deref() == Some("blocked") => Some(InboxConditionEntry {
-                flight_terminal,
-                condition: InboxCondition::Blocked,
-                hold_number: None,
-            }),
-            Some("live") if activity.as_deref() == Some("error") => Some(InboxConditionEntry {
+            Some("live") if activity == Some(SessionActivity::Blocked) => {
+                Some(InboxConditionEntry {
+                    flight_terminal,
+                    condition: InboxCondition::Blocked,
+                    hold_number: None,
+                })
+            }
+            Some("live") if activity == Some(SessionActivity::Error) => Some(InboxConditionEntry {
                 flight_terminal,
                 condition: InboxCondition::Error,
                 hold_number: None,
@@ -848,7 +847,7 @@ pub(crate) fn evaluate_flight_conditions(
                 hold_number: plan_holds.filter(|&h| h >= 1),
             }),
             Some("live")
-                if activity.as_deref() == Some("idle")
+                if activity == Some(SessionActivity::Idle)
                     && let Some(ws) = work_since
                     && activity_changed_at
                         .is_some_and(|t| now.saturating_sub(t.max(ws)) >= clock.idle_ms) =>
@@ -873,6 +872,7 @@ pub(crate) fn read_inbox_conn(
     conn: &Connection,
     tower_id: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
 ) -> Result<ControllerInboxResponse, StoreError> {
     let (tower_place, created_log_cursor): (String, Option<i64>) = conn
         .query_row(
@@ -905,7 +905,7 @@ pub(crate) fn read_inbox_conn(
     let messages = unread_pilot_posts(conn, tower_id, after_post)?;
     let post_cursor = after_post.max(messages.last().map(|p| p.id).unwrap_or(0));
 
-    let conditions = unread_conditions_conn(conn, tower_id, &tower_place, clock)?;
+    let conditions = unread_conditions_conn(conn, tower_id, &tower_place, clock, herdr)?;
 
     let counts = InboxUnreadCounts {
         total: updates.len() + messages.len() + conditions.len(),
@@ -930,10 +930,11 @@ pub(crate) fn unread_conditions_conn(
     tower_id: &str,
     place_key: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let acked = read_acked_inbox_conditions(conn, tower_id)?;
     Ok(
-        evaluate_flight_conditions(conn, tower_id, place_key, clock, now_ms())?
+        evaluate_flight_conditions(conn, tower_id, place_key, clock, herdr, now_ms())?
             .into_iter()
             .filter(|c| {
                 !acked.iter().any(|a| {
@@ -951,16 +952,6 @@ fn parse_status_presence(s: &str) -> Option<SessionPresence> {
         "live" => Some(SessionPresence::Live),
         "out_of_contact" => Some(SessionPresence::OutOfContact),
         "ended" => Some(SessionPresence::Ended),
-        _ => None,
-    }
-}
-
-fn parse_status_activity(s: &str) -> Option<SessionActivity> {
-    match s {
-        "working" => Some(SessionActivity::Working),
-        "idle" => Some(SessionActivity::Idle),
-        "blocked" => Some(SessionActivity::Blocked),
-        "error" => Some(SessionActivity::Error),
         _ => None,
     }
 }
@@ -1005,6 +996,7 @@ pub(crate) fn read_tower_status_conn(
     conn: &Connection,
     tower_id: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
     include_place: bool,
     pilot_flight_id: Option<&str>,
 ) -> Result<TowerStatusResponse, StoreError> {
@@ -1051,7 +1043,7 @@ pub(crate) fn read_tower_status_conn(
     };
 
     let eval_conditions =
-        evaluate_flight_conditions(conn, tower_id, &tower.place_key, clock, now_ms())?;
+        evaluate_flight_conditions(conn, tower_id, &tower.place_key, clock, herdr, now_ms())?;
     let mut cond_map = std::collections::HashMap::new();
     for c in eval_conditions {
         cond_map.insert(c.flight_terminal, (c.condition, c.hold_number));
@@ -1072,8 +1064,6 @@ pub(crate) fn read_tower_status_conn(
         presence: String,
         presence_changed_at: Option<i64>,
         grace_until: Option<i64>,
-        activity: Option<String>,
-        activity_changed_at: Option<i64>,
         omp_session_id: Option<String>,
     }
 
@@ -1113,7 +1103,7 @@ pub(crate) fn read_tower_status_conn(
         let ft = format!("{}@{}", fr.id, fr.terminal);
         let sess: Option<StatusSessionRow> = conn
             .query_row(
-                "SELECT run_id, worktree, presence, presence_changed_at, grace_until, activity, activity_changed_at, omp_session_id
+                "SELECT run_id, worktree, presence, presence_changed_at, grace_until, omp_session_id
                  FROM sessions WHERE tower_id = ?1 AND key = ?2",
                 params![tower_id, sk],
                 |r| {
@@ -1123,9 +1113,7 @@ pub(crate) fn read_tower_status_conn(
                         presence: r.get(2)?,
                         presence_changed_at: r.get(3)?,
                         grace_until: r.get(4)?,
-                        activity: r.get(5)?,
-                        activity_changed_at: r.get(6)?,
-                        omp_session_id: r.get(7)?,
+                        omp_session_id: r.get(5)?,
                     })
                 },
             )
@@ -1141,16 +1129,24 @@ pub(crate) fn read_tower_status_conn(
             activity_changed_at,
             omp_id,
         ) = match sess {
-            Some(s) => (
-                Some(s.run_id),
-                s.worktree,
-                parse_status_presence(&s.presence),
-                s.presence_changed_at,
-                s.grace_until,
-                s.activity.as_deref().and_then(parse_status_activity),
-                s.activity_changed_at,
-                s.omp_session_id,
-            ),
+            Some(s) => {
+                let parsed_presence = parse_status_presence(&s.presence);
+                let (act, act_at) = if parsed_presence == Some(SessionPresence::Ended) {
+                    (None, None)
+                } else {
+                    herdr.terminal_activity(&fr.terminal)
+                };
+                (
+                    Some(s.run_id),
+                    s.worktree,
+                    parsed_presence,
+                    s.presence_changed_at,
+                    s.grace_until,
+                    act,
+                    act_at,
+                    s.omp_session_id,
+                )
+            }
             None => (None, None, None, None, None, None, None, None),
         };
         let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str());
@@ -1292,11 +1288,12 @@ pub fn get_tower_status(
     store: &Store,
     tower_id: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
     include_place: bool,
     pilot_flight_id: Option<&str>,
 ) -> Result<TowerStatusResponse, StoreError> {
     store.with_conn(|conn| {
-        read_tower_status_conn(conn, tower_id, clock, include_place, pilot_flight_id)
+        read_tower_status_conn(conn, tower_id, clock, herdr, include_place, pilot_flight_id)
     })
 }
 
@@ -1304,12 +1301,15 @@ pub fn get_controller_inbox(
     store: &Store,
     tower_id: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
     include_status: bool,
 ) -> Result<ControllerInboxResponse, StoreError> {
     store.with_conn(|conn| {
-        let mut inbox = read_inbox_conn(conn, tower_id, clock)?;
+        let mut inbox = read_inbox_conn(conn, tower_id, clock, herdr)?;
         if include_status {
-            inbox.status = Some(read_tower_status_conn(conn, tower_id, clock, true, None)?);
+            inbox.status = Some(read_tower_status_conn(
+                conn, tower_id, clock, herdr, true, None,
+            )?);
         }
         Ok(inbox)
     })
@@ -1319,6 +1319,7 @@ pub fn mark_inbox_read(
     store: &Store,
     tower_id: &str,
     clock: ClockConfig,
+    herdr: &crate::machine::HerdrFeed,
     req: MarkInboxReadRequest,
 ) -> Result<InboxUnreadCounts, StoreError> {
     if let Some(c) = req.cursor
@@ -1389,7 +1390,7 @@ pub fn mark_inbox_read(
             .map_err(internal)?;
         }
         if !req.conditions.is_empty() {
-            let current = evaluate_flight_conditions(&tx, tower_id, &tower_place, clock, now_ms())?;
+            let current = evaluate_flight_conditions(&tx, tower_id, &tower_place, clock, herdr, now_ms())?;
             for entry in &req.conditions {
                 let still_active = current.iter().any(|c| {
                     c.flight_terminal == entry.flight_terminal
@@ -1428,7 +1429,7 @@ pub fn mark_inbox_read(
             )
             .map_err(internal)?;
         }
-        let counts = read_inbox_conn(&tx, tower_id, clock)?.counts;
+        let counts = read_inbox_conn(&tx, tower_id, clock, herdr)?.counts;
         tx.commit().map_err(internal)?;
         Ok(counts)
     })

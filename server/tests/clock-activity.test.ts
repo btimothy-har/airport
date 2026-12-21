@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
+import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 
 interface SessionView {
 	key: string;
@@ -22,6 +23,14 @@ const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 const aborters: AbortController[] = [];
+const standIns: HerdrStandIn[] = [];
+async function attachHerdr(home: string, terms: string[]) {
+	const s = await startHerdrStandIn(home, terms.map(address => ({ address, state: "live" as const })));
+	standIns.push(s);
+	return s;
+}
+const waitCond = (url: string, ctrl: string, ft: string, cond: string, present = true) =>
+	waitFor(async () => (await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions.some(c => c.flight_terminal === ft && c.condition === cond) === present);
 
 afterEach(async () => {
 	while (aborters.length) aborters.pop()!.abort();
@@ -34,6 +43,7 @@ afterEach(async () => {
 			// Best-effort cleanup.
 		}
 	}
+	while (standIns.length) await standIns.pop()!.close();
 	while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
 });
 
@@ -282,10 +292,13 @@ describe("session activity report and server clock", () => {
 
 	test("server clock fires idle once per spell for claimed/assigned tickets and never for ticketless flights", async () => {
 		const home = mkHome();
+		const standIn = await attachHerdr(home, ["p1", "p2"]);
 		const { url, humanToken } = await startServer(home, {
 			AIRPORT_IDLE_MS: "200",
 			AIRPORT_CLOCK_TICK_MS: "40",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
+		await standIn.waitConnected(1);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
@@ -331,16 +344,9 @@ describe("session activity report and server clock", () => {
 			).status,
 		).toBe(200);
 
-		// Both f1 (has assigned ticket) and f2 (ticketless) report idle.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r1" }),
-		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff2%40p2/activity`, pilot2, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r2" }),
-		});
-
+		// Both f1 (has assigned ticket) and f2 (ticketless) report idle via Herdr.
+		standIn.sendStatus("p1", { state: "idle" }, Date.now());
+		standIn.sendStatus("p2", { state: "idle" }, Date.now());
 		// Clock tick crosses 200ms -> f1 gets idle (pushed via SSE), f2 never gets idle.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
@@ -405,12 +411,16 @@ describe("session activity report and server clock", () => {
 
 	test("server restart preserves idle activity_changed_at, acknowledged marks, and in-flight idle window for a second flight", async () => {
 		const home = mkHome("airport-clock-restart-");
+		const tIdle1 = Date.now();
+		const standIn = await attachHerdr(home, ["p1", "p2"]);
 		const env = {
 			AIRPORT_IDLE_MS: "300",
 			AIRPORT_CLOCK_TICK_MS: "40",
 			AIRPORT_RESTART_GRACE_MS: "700",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		};
 		const first = await startServer(home, env);
+		await standIn.waitConnected(1);
 		await createTower(first.url, first.humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(first.url, first.humanToken, "controller", "t1");
 		const pilot1 = await mintToken(first.url, first.humanToken, "pilot", "t1", "f1", "p1");
@@ -457,11 +467,7 @@ describe("session activity report and server clock", () => {
 		}
 
 		// f1 goes idle, crosses 300ms, and is acknowledged before restart.
-		const idle1 = await req<SessionView>(`${first.url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r1" }),
-		});
-		const origChangedAt1 = idle1.body.activity_changed_at!;
+		standIn.sendStatus("p1", { state: "idle" }, tIdle1);
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${first.url}/api/v1/towers/t1/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
@@ -472,12 +478,12 @@ describe("session activity report and server clock", () => {
 		});
 
 		// f2 goes idle shortly before restart (below 300ms) and must cross 300ms after reconnect without resetting.
-		const idle2 = await req<SessionView>(`${first.url}/api/v1/towers/t1/sessions/t1%2Ff2%40p2/activity`, pilot2, {
-			method: "POST",
-			body: JSON.stringify({ activity: "idle", run_id: "r2" }),
-		});
-		const origChangedAt2 = idle2.body.activity_changed_at!;
-		await Bun.sleep(100);
+		const tIdle2 = Date.now();
+		standIn.sendStatus("p2", { state: "idle" }, tIdle2);
+		standIn.setNextSnapshot([
+			{ address: "p1", state: "live", status: { state: "idle" }, status_ms: tIdle1 },
+			{ address: "p2", state: "live", status: { state: "idle" }, status_ms: tIdle2 },
+		]);
 
 		sse1.close();
 		sse2.close();
@@ -486,9 +492,9 @@ describe("session activity report and server clock", () => {
 
 		// Restart server and reconnect both pilots within restart grace.
 		const second = await startServer(home, env);
+		await standIn.waitConnected(2);
 		await connectSse(second.url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
 		await connectSse(second.url, pilot2, `?tower_id=t1&session_key=${encodeURIComponent("t1/f2@p2")}&run_id=r2`);
-
 		// f2 crosses the 300ms threshold using its preserved pre-restart timestamp, while f1 stays acknowledged.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
@@ -497,20 +503,23 @@ describe("session activity report and server clock", () => {
 		const inboxAfter = await req<InboxResponse>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
 		expect(inboxAfter.body.conditions).toEqual([{ flight_terminal: "f2@p2", condition: "idle" }]);
 
-		const sessions = await req<{ sessions: SessionView[] }>(
-			`${second.url}/api/v1/towers/t1/sessions`,
+		const statusAfter = await req<{ flights: Array<{ id: string; activity_changed_at: number | null }> }>(
+			`${second.url}/api/v1/towers/t1/status`,
 			second.humanToken,
 		);
-		expect(sessions.body.sessions.find((s) => s.key === "t1/f1@p1")!.activity_changed_at).toBe(origChangedAt1);
-		expect(sessions.body.sessions.find((s) => s.key === "t1/f2@p2")!.activity_changed_at).toBe(origChangedAt2);
+		expect(statusAfter.body.flights.find((f) => f.id === "f1")!.activity_changed_at).toBe(tIdle1);
+		expect(statusAfter.body.flights.find((f) => f.id === "f2")!.activity_changed_at).toBe(tIdle2);
 	});
 
 	test("evaluates unregistered, blocked, error, and precedence correctly", async () => {
 		const home = mkHome("airport-cond-");
+		const standIn = await attachHerdr(home, ["p1"]);
 		const { url, humanToken } = await startServer(home, {
 			AIRPORT_UNREGISTERED_MS: "150",
 			AIRPORT_CLOCK_TICK_MS: "40",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
+		await standIn.waitConnected(1);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
@@ -525,23 +534,14 @@ describe("session activity report and server clock", () => {
 		await connectSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
 		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "blocked", run_id: "r1" }),
-		});
-
+		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "blocked");
 		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
 		expect(inbox1.body.conditions).toContainEqual({ flight_terminal: "f-unreg@p9", condition: "unregistered" });
 		expect(inbox1.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "blocked" });
-
-		// Switching to error replaces blocked.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "error", run_id: "r1" }),
-		});
-		const inbox2 = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
-		expect(inbox2.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "error" });
-
+		standIn.sendStatus("p1", { state: "error" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "error");
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "error" });
 		// Ending session takes precedence over error.
 		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/goodbye`, pilot1, {
 			method: "POST",
@@ -600,11 +600,14 @@ describe("session activity report and server clock", () => {
 
 	test("recovery clears marks on new run, plan resume, and delete_flight while preserving unplaced and shared marks", async () => {
 		const home = mkHome("airport-recovery-");
+		const standIn = await attachHerdr(home, ["p1"]);
 		const { url, humanToken } = await startServer(home, {
 			AIRPORT_IDLE_MS: "100",
 			AIRPORT_UNREGISTERED_MS: "180",
 			AIRPORT_CLOCK_TICK_MS: "40",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
+		await standIn.waitConnected(1);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
@@ -690,19 +693,10 @@ describe("session activity report and server clock", () => {
 		});
 
 		// Blocked beats held.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "blocked", run_id: "r1" }),
-		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
-			flight_terminal: "f1@p1",
-			condition: "blocked",
-		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r1" }),
-		});
-
+		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "blocked");
+		standIn.sendStatus("p1", { state: "working" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "held");
 		// Mark held read, then act_on_plan leaves held -> held mark is removed from flight_conditions synchronously.
 		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
@@ -769,11 +763,14 @@ describe("session activity report and server clock", () => {
 
 	test("second spells announce again for out_of_contact, held with new hold number, and error->idle->error while preserving unplaced", async () => {
 		const home = mkHome("airport-clock-second-spell-");
+		const standIn = await attachHerdr(home, ["p1"]);
 		const { url, humanToken } = await startServer(home, {
 			AIRPORT_IDLE_MS: "250",
 			AIRPORT_CLOCK_TICK_MS: "40",
 			AIRPORT_PRESENCE_GRACE_MS: "80",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
+		await standIn.waitConnected(1);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1");
@@ -821,14 +818,8 @@ describe("session activity report and server clock", () => {
 		).toBe(204);
 
 		// Activity spell 1: error -> ack -> unplaced mark survives alongside error mark.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1", activity: "error" }),
-		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
-			flight_terminal: "f1@p1",
-			condition: "error",
-		});
+		standIn.sendStatus("p1", { state: "error" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "error");
 		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "error" }] }),
@@ -840,23 +831,12 @@ describe("session activity report and server clock", () => {
 		expect(ctrlState.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "unplaced" });
 
 		// Transition error -> idle -> error (without working): second error spell MUST be announced.
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1", activity: "idle" }),
-		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1", activity: "error" }),
-		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
-			flight_terminal: "f1@p1",
-			condition: "error",
-		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1", activity: "working" }),
-		});
-
+		standIn.sendStatus("p1", { state: "idle" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "error", false);
+		standIn.sendStatus("p1", { state: "error" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "error");
+		standIn.sendStatus("p1", { state: "working" }, Date.now());
+		await waitCond(url, ctrl, "f1@p1", "error", false);
 		// Held with hold 1 -> mark -> resume -> hold 2 MUST announce again with hold_number: 2.
 		expect(
 			(
@@ -928,10 +908,13 @@ describe("session activity report and server clock", () => {
 
 	test("assigning work to a long-idle flight starts the idle clock from when work arrived", async () => {
 		const home = mkHome("airport-clock-worksince-");
+		const standIn = await attachHerdr(home, ["p1"]);
 		const { url, humanToken } = await startServer(home, {
 			AIRPORT_IDLE_MS: "250",
 			AIRPORT_CLOCK_TICK_MS: "40",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
+		await standIn.waitConnected(1);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1");
@@ -944,10 +927,7 @@ describe("session activity report and server clock", () => {
 		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
 
 		// Flight goes idle with NO work and waits past idle_ms (320ms > 250ms).
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ run_id: "r1", activity: "idle" }),
-		});
+		standIn.sendStatus("p1", { state: "idle" }, Date.now());
 		await Bun.sleep(320);
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
 
