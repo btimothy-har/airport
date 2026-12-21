@@ -64,8 +64,11 @@ async function startStandIn(home: string, initialTerms: StandInTerm[], opts: Sta
 					} else {
 						if (opts.emitEndedOnKill && subSocket && term) {
 							subSocket.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal: term, type: "terminal.ended", data: {} } })}\n`);
+							// Let the background Herdr feed process terminal.ended while terminal.kill is still in flight to prove SettlingGuard blocks reconcile_terminal_ended.
+							setTimeout(() => reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" }), 150);
+						} else {
+							reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" });
 						}
-						reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" });
 					}
 				} else if (req.method === "terminal.wait") {
 					reply({ terminal: term, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
@@ -173,7 +176,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const failBody = await readJson<{ error: string; message: string }>(failRes);
 		expect(failBody.error).toBe("herdr_error");
 		expect(failBody.message).toContain("flight hawk-1: terminal t1 could not be ended");
-		expect((await fetch(`${srv2.url}/api/v1/towers/tw1/flights`, { headers: hdrs(p2) })).status).toBe(200);
+		const flightsRes = await fetch(`${srv2.url}/api/v1/towers/tw1/flights`, { headers: hdrs(p2) });
+		expect(flightsRes.status).toBe(200);
+		expect((await readJson<{ flights: Array<{ id: string }> }>(flightsRes)).flights.map(f => f.id)).toEqual(["hawk-1"]);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv2.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(srv2.humanToken) }))).ticket.state).toBe("claimed");
 		expect(fs.existsSync(wt2)).toBe(true);
 	}, 15_000);
@@ -219,8 +224,18 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect(body.text).toContain("closed hawk-1");
 		expect(body.text).toContain(`Back in the queue: #${held.id}`);
 		expect(body.text).toContain(`#${assigned.id}`);
+		expect(body.text).toContain(body.patch_path!);
 		expect(body.text).toContain(transcriptFile);
 		expect(fs.existsSync(wt)).toBe(false);
+		expect(standIn.calls.some(c => c.method === "terminal.kill" && c.terminal === "t1")).toBe(true);
+		expect(standIn.calls.some(c => c.method === "terminal.rm" && c.terminal === "t1")).toBe(true);
+
+		const sessions = await readJson<{ sessions: Array<{ key: string; presence: string; ended_reason?: string }> }>(
+			await fetch(`${srv.url}/api/v1/towers/tw1/sessions`, { headers: hdrs(human) }),
+		);
+		const settled = sessions.sessions.find(s => s.key === "tw1/hawk-1@t1");
+		expect(settled?.presence).toBe("ended");
+		expect(settled?.ended_reason).toBe("process_gone");
 
 		const heldView = await readJson<{ ticket: { state: string }; updates: Array<{ text: string }> }>(
 			await fetch(`${srv.url}/api/v1/tickets/${held.id}`, { headers: hdrs(human) }),

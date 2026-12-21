@@ -581,6 +581,16 @@ mod tests {
                 "herdr_unavailable",
             ),
             (
+                S::BAD_GATEWAY,
+                "herdr-app terminal.park failed: no such tab",
+                "herdr_app_error",
+            ),
+            (
+                S::BAD_GATEWAY,
+                "flight hawk-1: terminal t1 could not be ended (unavailable)",
+                "herdr_error",
+            ),
+            (
                 S::INTERNAL_SERVER_ERROR,
                 "invalid type: string \"SECRET_USER_NOTE\", expected u64",
                 "json_decode_error",
