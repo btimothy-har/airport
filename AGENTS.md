@@ -1,6 +1,6 @@
 # airport: working on this extension
 
-A Herdr extension, not an omp plugin. Four parts: `airport-server` (the HTTP server that owns flight operations and records, tickets, message board persistence, scratchpads, deliveries, and flight plans), the `airport` CLI (local entry points for opening towers and views, managing places, install, and `server-agent`), a small Herdr key-bridge mod that forwards airport keys to `airport open` (no timer), and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension. The CLI and the extensions talk to `airport-server` over HTTP. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
+A Herdr extension, not an omp plugin. Four parts: `airport-server` (the HTTP server that owns flight operations and records, tickets, message board persistence, scratchpads, deliveries, and flight plans), the `airport` CLI, a small Herdr key-bridge mod that forwards airport keys to `airport open` (no timer), and one omp extension that every controller and flight is started with; a flight also loads the flight plan engine (`omp-session/flight/`), a second extension. The CLI and the extensions talk to `airport-server` over HTTP. What it does and how to install it: [README.md](README.md), with the reference in [docs/](docs/README.md).
 
 This file is a map. The detail is in [docs/refs/](docs/refs/README.md): read the file there that covers what you change before you change it, and keep it true in the same change.
 
@@ -37,7 +37,7 @@ The Rust HTTP server, shared wire types, machine library, and Rust CLI live in a
 | flight and tower machine operations | [`server/src/machine/`](server/src/machine/) |
 | tower, flight, and session records | [`server/src/agents/`](server/src/agents/) |
 | message board data and routes | [`server/src/message_board/`](server/src/message_board/) |
-| `airport` CLI entry points (`open`, `tower`, `place`, `install`, `server-agent`, `version`) | [`cli/src/`](cli/src/) |
+| `airport` CLI entry points | [`cli/src/`](cli/src/) |
 | checkout install, server login agent, extras | [docs/refs/layout-install.md](docs/refs/layout-install.md) |
 | the omp extensions, the flight plan engine, the reporter | [docs/refs/layout-omp-session.md](docs/refs/layout-omp-session.md) |
 | a role prompt, the template builder, a skill or agent | [docs/refs/layout-prompts.md](docs/refs/layout-prompts.md) |

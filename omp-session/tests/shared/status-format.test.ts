@@ -70,7 +70,7 @@ describe("status-format", () => {
 		expect(ctrl).toContain("- e [unknown] Task e\n  repo r, terminal t-e\n");
 	});
 
-	test("renders full planLine, fallback plan line, holds/assigned filters, and done-by flight names", () => {
+	test("uses raw session IDs for plan lookup and raw paths for worktree comparison when rendering status", () => {
 		const rawOmp = "omp-a<hc>";
 		const fullPlan: Plan = {
 			id: 7,
