@@ -138,7 +138,16 @@ describe("label checks on stored terminal addresses outside flight operations", 
 
 		const tkRival = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "rival", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tkRival.id}/updates`, human, { state: "ready", text: "go" });
-		await post(`${srv.url}/api/v1/tickets/${tkRival.id}/assign`, ctrl, { to: `${tw1}/rival-1@t-rival`, text: "try" });
+		const assignRivalRes = await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}/assignment`, {
+			method: "PUT",
+			headers: hdrs(ctrl),
+			body: JSON.stringify({ terminal_key: "t-rival" }),
+		});
+		expect(assignRivalRes.status).toBe(200);
+		const tkRivalBefore = await readJson<{ ticket: { assigned_to: string | null } }>(
+			await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}`, { headers: hdrs(human) }),
+		);
+		expect(tkRivalBefore.ticket.assigned_to).toBe("t-rival");
 
 		// Push live terminals via created events so tkHeld remains claimed when assign checks holder/rival ownership.
 		standIn.standIn.sendStarted("t-target", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": tw1, "airport.flight": "target-1" });
@@ -303,13 +312,21 @@ describe("label checks on stored terminal addresses outside flight operations", 
 			body: JSON.stringify({ controller: { terminal: "t10", tab: "tb-tower", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
 
-		// Replace t10 with an unlabelled shell and prepare a fresh terminal address for the fallback tab.
+		// First, simulate a TOCTOU swap: live table holds matching labels for t10 while terminal.get sees an unlabelled shell.
+		standIn.setTerminal({ address: "t10", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" }, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } });
+		await Bun.sleep(100);
+		standIn.setTerminalRpcOnly({ address: "t10", state: "live", labels: {}, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } });
+		const sendsBefore = standIn.rpcLog.filter(c => c.method === "terminal.send").length;
+		const raceRes = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
+		expect(raceRes.status).toBe(200);
+		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore);
+
+		// Then, once the live table also shows t10 unlabelled, open tower still sends no text and opens a fresh tower tab.
 		shim.setNextTerm("t11");
 		standIn.setTerminal({ address: "t-companion", state: "live", labels: {}, argv: ["zsh"], cwd: repo });
 		standIn.setTerminal({ address: "t10", state: "live", labels: {}, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } });
 		await Bun.sleep(100);
 
-		const sendsBefore = standIn.rpcLog.filter(c => c.method === "terminal.send").length;
 		const res = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
 		expect(res.status).toBe(200);
 		const body = await readJson<OpenTowerResponse>(res);

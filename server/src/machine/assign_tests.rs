@@ -98,6 +98,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         flight("wren-2", "t2", now),
         flight("lark-3", "t3", now - 200_000),
         flight("hawk-4", "t4", now - 50_000),
+        flight("finch-5", "t-foreign-owner", now),
     ];
     let owl = &flights[0];
     let live: HashMap<String, Terminal> = [
@@ -158,6 +159,24 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             "t-other-done".into(),
             term("t-other-done", TerminalState::Finished, None, None),
         ),
+        (
+            "t-foreign-unlisted".into(),
+            term(
+                "t-foreign-unlisted",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_2", "other-1")),
+            ),
+        ),
+        (
+            "t-foreign-owner".into(),
+            term(
+                "t-foreign-owner",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_2", "other-1")),
+            ),
+        ),
     ]
     .into_iter()
     .collect();
@@ -208,6 +227,10 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             "other tower gone",
             ticket(TicketState::Claimed, Some("tw_2/crow-5@t-missing")),
         ),
+        (
+            "unlisted foreign labels",
+            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-foreign-unlisted")),
+        ),
     ] {
         assert!(
             check_ticket_holder("tw_1", &flights, owl, &tk, &live, now).is_ok(),
@@ -225,6 +248,11 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             "claimed starting",
             ticket(TicketState::Claimed, Some("tw_1/hawk-4@t4")),
             "ask its pilot to let it go",
+        ),
+        (
+            "ready foreign owner labels",
+            ticket(TicketState::Ready, Some("tw_1/finch-5@t-foreign-owner")),
+            "the session of flight finch-5 has ended: close that flight, or start it again on the user's yes",
         ),
         (
             "blocked live",

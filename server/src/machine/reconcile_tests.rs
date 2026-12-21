@@ -229,6 +229,23 @@ fn settle_and_guard_cases() {
         vec![tk_orphan]
     );
 
+    // Orphan holder whose terminal or active session terminal was reused under foreign labels still releases.
+    let tk_foreign_orphan = seed_ticket(&deps, "t1/f4@p4", Some("p4"));
+    deps.feed
+        .apply_for_test(snap_for("p4", "other", TerminalState::Live));
+    assert_eq!(
+        release_orphan_holder(&deps, "t1", "t1/f4@p4", None).unwrap(),
+        vec![tk_foreign_orphan]
+    );
+    reg(&deps, "t1/f5@p5", "p5_active", "r5");
+    let tk_foreign_active = seed_ticket(&deps, "t1/f5@p5", Some("p5"));
+    deps.feed
+        .apply_for_test(snap_for("p5_active", "other", TerminalState::Live));
+    assert_eq!(
+        release_orphan_holder(&deps, "t1", "t1/f5@p5", None).unwrap(),
+        vec![tk_foreign_active]
+    );
+
     // Ended tower refuses any write.
     reg(&deps, "t1/f3@p3", "p3", "r3");
     let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));

@@ -83,6 +83,10 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null, Date.now(), merged.labels);
 			}
 		},
+		setTerminalRpcOnly(t: StandInTerminal) {
+			const merged = { labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t };
+			terms.set(t.address, merged);
+		},
 	};
 }
 
