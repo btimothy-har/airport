@@ -27,13 +27,19 @@ test("creating a tower without an ID mints one and enforces unique active places
 
 	const samePlace = await create("/work/project");
 	expect(samePlace.status).toBe(409);
+	expect(await samePlace.json()).toHaveProperty("message", "an active tower already exists for place '/work/project'");
 	const sameId = await create("/work/another", { id: tower.id });
 	expect(sameId.status).toBe(409);
+	expect(await sameId.json()).toHaveProperty("message", `tower '${tower.id}' already exists`);
 
 	for (const id of ["bad/id", " "]) {
 		const invalid = await create("/work/another", { id });
 		expect(invalid.status).toBe(400);
 	}
+
+	const explicitNoKey = await create("/work/explicit", { id: "sp-explicit" });
+	expect(explicitNoKey.status).toBe(201);
+	expect(await explicitNoKey.json()).toMatchObject({ id: "sp-explicit", controller_terminal_key: null });
 
 	const withKey = await create("/work/another", { controller_terminal_key: "custom-key" });
 	expect(withKey.status).toBe(201);

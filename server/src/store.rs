@@ -838,7 +838,7 @@ mod tests {
                     .map_err(internal)
             })
             .expect("read user_version");
-        assert_eq!(version, 17);
+        assert_eq!(version, SCHEMA_STEPS.len() as i64);
         first
             .with_conn(|conn| {
                 conn.execute_batch(
