@@ -18,6 +18,7 @@ fn term(addr: &str, state: TerminalState, status: Option<StatusState>) -> Termin
             app: Some("omp".into()),
             state: s,
         }),
+        status_present: true,
         status_ms: None,
         pid: Some(1),
         argv: vec![],

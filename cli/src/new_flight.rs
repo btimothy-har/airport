@@ -5,8 +5,9 @@ use crate::auth::user_home_with_override;
 use crate::http::ServerConfig;
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
-use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_place_text};
+use crate::places::{repo_path, resolve_place};
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE};
+use airport_machine::claims::folder_place_key;
 use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
     make_copy, real,
@@ -17,6 +18,7 @@ use airport_machine::flight_state::{
 use airport_machine::host::user_shell;
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::repo::repo_for;
+use airport_machine::repo::server_plain_place_text;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::text::encode_segment;
 use airport_machine::text::trim_js;

@@ -1,0 +1,59 @@
+//! Single source of truth for open-ticket actor reservations and `done_by` lookup.
+
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::store::{Store, StoreError, internal};
+
+/// SQL returning the latest `kind = 'done'` update author for a ticket.
+pub(crate) const DONE_BY_SQL: &str = "SELECT author FROM ticket_updates
+     WHERE ticket_id = ?1 AND kind = 'done'
+     ORDER BY id DESC LIMIT 1";
+
+pub(crate) fn latest_done_author(
+    conn: &Connection,
+    ticket_id: i64,
+) -> Result<Option<String>, StoreError> {
+    conn.query_row(DONE_BY_SQL, params![ticket_id], |r| r.get(0))
+        .optional()
+        .map_err(internal)
+}
+
+/// Returns every open ticket's active actor (`holder`, or `latest_done_author` when `state = 'done'`)
+/// whose session key starts with `prefix`.
+pub fn open_ticket_actors_with_prefix(
+    store: &Store,
+    prefix: &str,
+) -> Result<HashSet<String>, StoreError> {
+    store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, state, holder FROM tickets
+                 WHERE state IN ('new', 'ready', 'claimed', 'blocked', 'done')",
+            )
+            .map_err(internal)?;
+        let rows: Vec<(i64, String, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        drop(stmt);
+        let mut out = HashSet::new();
+        for (tid, state, holder) in rows {
+            let actor = if let Some(h) = holder {
+                Some(h)
+            } else if state == "done" {
+                latest_done_author(conn, tid)?
+            } else {
+                None
+            };
+            if let Some(a) = actor
+                && a.starts_with(prefix)
+            {
+                out.insert(a);
+            }
+        }
+        Ok(out)
+    })
+}

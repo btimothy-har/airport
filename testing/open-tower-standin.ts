@@ -1,0 +1,224 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+	startHerdrStandIn,
+	wireTerminal,
+	type HerdrStandIn,
+	type StandInTerminal,
+} from "./herdr-standin.ts";
+
+export { initGitRepo } from "./cli-spec.ts";
+export type { StandInTerminal as StandInTerm } from "./herdr-standin.ts";
+
+export type AppSpaceFixture = {
+	id: string;
+	folder: string;
+	machine: string | null;
+	active?: boolean;
+	tabs: Array<{ id: string; name: string; terminals: Array<{ terminal: string; pane: string }> }>;
+};
+
+const activeStandIns: HerdrStandIn[] = [];
+
+export async function cleanupStandIns() {
+	while (activeStandIns.length) await activeStandIns.pop()!.close();
+}
+
+export async function startStandIn(home: string, initialTerms: StandInTerminal[]) {
+	const terms = new Map<string, StandInTerminal>();
+	for (const t of initialTerms) terms.set(t.address, { labels: {}, argv: [], cwd: "/w", ...t });
+	const rpcLog: Array<{ method: string; params: Record<string, unknown> }> = [];
+
+	const herdr = await startHerdrStandIn(home, initialTerms, (req, reply, fail) => {
+		const params = req.params ?? {};
+		if (req.method === "terminal.get") {
+			rpcLog.push({ method: req.method, params });
+			const t = terms.get(String(params.terminal ?? ""));
+			if (t) reply(wireTerminal(t));
+			else fail("not_found", "not found");
+		} else if (req.method === "terminal.label") {
+			rpcLog.push({ method: req.method, params });
+			const addr = String(params.terminal ?? "");
+			const existing = terms.get(addr) ?? { address: addr, state: "live", labels: {}, argv: [], cwd: "/w" };
+			existing.labels = { ...(existing.labels ?? {}), ...(params.labels as Record<string, string>) };
+			terms.set(addr, existing);
+			reply(wireTerminal(existing));
+		} else if (req.method === "terminal.send") {
+			rpcLog.push({ method: req.method, params });
+			reply({ turn: 1, status: null, started: true });
+		}
+	});
+	activeStandIns.push(herdr);
+
+	return {
+		sockPath: herdr.sockPath,
+		rpcLog,
+		waitConnected: () => herdr.waitConnected(1),
+		setTerminal(t: StandInTerminal) {
+			const merged = { labels: {}, argv: [], cwd: "/w", ...t };
+			terms.set(t.address, merged);
+			if (merged.state === "finished") {
+				herdr.sendFinished(merged.address, "exited", 0);
+			} else {
+				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null);
+			}
+		},
+	};
+}
+
+export function makeInstallDir(home: string, withTemplate = true): string {
+	const install = path.join(home, "install");
+	if (withTemplate) {
+		const tpl = path.join(install, "prompts/templates/CONTROLLER_TEMPLATE.md");
+		fs.mkdirSync(path.dirname(tpl), { recursive: true });
+		fs.writeFileSync(tpl, "controller of {{label}}\n{{scope}}\n");
+	} else {
+		fs.mkdirSync(install, { recursive: true });
+	}
+	return install;
+}
+
+export function makeHerdrAppShim(
+	home: string,
+	initialSpaces: AppSpaceFixture[],
+	opts?: { failTabNew?: boolean; newTabTerminal?: string; newSpaceId?: string },
+) {
+	const binDir = path.join(home, "bin");
+	const statePath = path.join(home, "herdr-state.json");
+	const logPath = path.join(home, "herdr-app.log");
+	fs.mkdirSync(binDir, { recursive: true });
+	fs.writeFileSync(
+		statePath,
+		JSON.stringify({
+			spaces: initialSpaces,
+			failTabNew: opts?.failTabNew ?? false,
+			failTabMove: false,
+			nextTerm: opts?.newTabTerminal ?? "t10",
+			nextSpace: opts?.newSpaceId ?? "sp-new",
+			blockOnCmd: null,
+			enteredFile: null,
+			releaseFile: null,
+		}),
+	);
+	const script = `#!/usr/bin/env bun
+import * as fs from "node:fs";
+const statePath = ${JSON.stringify(statePath)};
+const logPath = ${JSON.stringify(logPath)};
+const args = process.argv.slice(2);
+fs.appendFileSync(logPath, args.join(" ") + "\\n");
+const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+if (args[0] === "ls") {
+	console.log(JSON.stringify({ spaces: st.spaces }));
+	process.exit(0);
+}
+if (args[0] === "do") {
+	const cmd = args[1];
+	const payload = args[2] ? JSON.parse(args[2]) : {};
+	if (st.blockOnCmd && cmd === st.blockOnCmd && st.enteredFile && st.releaseFile) {
+		fs.writeFileSync(st.enteredFile, "entered");
+		const sab = new Int32Array(new SharedArrayBuffer(4));
+		while (!fs.existsSync(st.releaseFile)) {
+			Atomics.wait(sab, 0, 0, 10);
+		}
+	}
+	if (cmd === "space.new") {
+		const id = st.nextSpace;
+		for (const sp of st.spaces) sp.active = false;
+		st.spaces.push({ id, folder: payload.folder, machine: null, active: true, tabs: [] });
+		fs.writeFileSync(statePath, JSON.stringify(st));
+		console.log(JSON.stringify({ space: id }));
+		process.exit(0);
+	}
+	if (cmd === "tab.new") {
+		if (st.failTabNew) {
+			console.log(JSON.stringify({ error: "tab.new refused" }));
+			process.exit(1);
+		}
+		const tabId = "tb-" + payload.name;
+		const term = st.nextTerm;
+		const sp = st.spaces.find((s: { id: string }) => s.id === payload.space);
+		if (sp) sp.tabs.push({ id: tabId, name: payload.name, terminals: [{ terminal: term, pane: "p-" + term }] });
+		fs.writeFileSync(statePath, JSON.stringify(st));
+		console.log(JSON.stringify({ tab: tabId, terminal: term }));
+		process.exit(0);
+	}
+	if (cmd === "tab.move") {
+		if (st.failTabMove) {
+			console.log(JSON.stringify({ error: "tab.move refused" }));
+			process.exit(1);
+		}
+		console.log(JSON.stringify({}));
+		process.exit(0);
+	}
+	if (cmd === "pane.split") {
+		for (const sp of st.spaces) {
+			for (const tb of sp.tabs) {
+				if (tb.terminals.some((e: { pane: string }) => e.pane === payload.pane)) {
+					tb.terminals.push({ terminal: "t-companion", pane: "p-companion" });
+				}
+			}
+		}
+		fs.writeFileSync(statePath, JSON.stringify(st));
+		console.log(JSON.stringify({}));
+		process.exit(0);
+	}
+	console.log(JSON.stringify({}));
+	process.exit(0);
+}
+console.log(JSON.stringify({ error: "unknown" }));
+process.exit(1);
+`;
+	fs.writeFileSync(path.join(binDir, "herdr-app"), script, { mode: 0o755 });
+	return {
+		binDir,
+		statePath,
+		setSpaces(spaces: AppSpaceFixture[]) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.spaces = spaces;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setFailTabNew(fail: boolean) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.failTabNew = fail;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setFailTabMove(fail: boolean) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.failTabMove = fail;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setNextSpace(spaceId: string) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.nextSpace = spaceId;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setBlock(cmd: string | null, enteredFile: string | null, releaseFile: string | null) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.blockOnCmd = cmd;
+			st.enteredFile = enteredFile;
+			st.releaseFile = releaseFile;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		setNextTerm(term: string) {
+			const st = JSON.parse(fs.readFileSync(statePath, "utf8"));
+			st.nextTerm = term;
+			fs.writeFileSync(statePath, JSON.stringify(st));
+		},
+		readLog: () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean) : []),
+		clearLog: () => {
+			if (fs.existsSync(logPath)) fs.unlinkSync(logPath);
+		},
+	};
+}
+
+export const postJson = (url: string, tok: string, body: unknown = {}, signal?: AbortSignal) =>
+	fetch(url, {
+		method: "POST",
+		headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+		body: JSON.stringify(body),
+		signal,
+	});
+
+export async function readJson<T>(res: Response): Promise<T> {
+	return (await res.json()) as T;
+}

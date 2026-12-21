@@ -71,16 +71,7 @@ fn derive_sent_back(
     if ticket.state != TicketState::Done {
         return Ok(false);
     }
-    let done_author: Option<String> = tx
-        .query_row(
-            "SELECT author FROM ticket_updates
-             WHERE ticket_id = ?1 AND kind = 'done'
-             ORDER BY id DESC LIMIT 1",
-            params![ticket.id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
+    let done_author = crate::tickets::reserved::latest_done_author(tx, ticket.id)?;
     let Some(author) = done_author else {
         return Ok(false);
     };
