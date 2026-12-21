@@ -26,28 +26,6 @@ pub struct UpdateControllerStateRequest {
     #[serde(default)]
     #[schema(minimum = 0, maximum = 86400)]
     pub watch_seconds: Option<i64>,
-    #[serde(default)]
-    pub start_news: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct ControllerNewsResponse {
-    pub updates: Vec<TicketUpdate>,
-    pub cursor: i64,
-    pub posts: Vec<MessageBoardPost>,
-    pub post_cursor: i64,
-    pub conditions: Vec<ConditionEntry>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct MarkControllerReadRequest {
-    pub cursor: i64,
-    #[serde(default)]
-    pub post_cursor: Option<i64>,
-    #[serde(default)]
-    pub conditions: Vec<ConditionEntry>,
-    #[serde(default)]
-    pub cleared_conditions: Vec<ConditionEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]

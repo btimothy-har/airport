@@ -3,11 +3,10 @@ use crate::agents::flights::{
 };
 use crate::agents::sessions::{SessionActivity, SessionPresence};
 use crate::agents::towers::contract::{
-    ControllerInboxResponse, ControllerNewsResponse, ControllerState, EndTowerResponse,
-    FolderClaim, FolderClaimHolder, InboxUnreadCounts, MarkControllerReadRequest,
-    MarkInboxReadRequest, ScrubContextResponse, Tower, TowerStatusFlight, TowerStatusPlanSummary,
-    TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef, UpdateControllerStateRequest,
-    UpdateTowerRequest,
+    ControllerInboxResponse, ControllerState, EndTowerResponse, FolderClaim, FolderClaimHolder,
+    InboxUnreadCounts, MarkInboxReadRequest, ScrubContextResponse, Tower, TowerStatusFlight,
+    TowerStatusPlanSummary, TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef,
+    UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::contract::ServerEvent;
 use crate::message_board::store::unread_pilot_posts;
@@ -116,19 +115,6 @@ fn tower_place_key(conn: &Connection, tower_id: &str) -> Result<String, StoreErr
     .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))
 }
 
-fn condition_to_str(c: FlightCondition) -> &'static str {
-    match c {
-        FlightCondition::Ended => "ended",
-        FlightCondition::Blocked => "blocked",
-        FlightCondition::Error => "error",
-        FlightCondition::Unplaced => "unplaced",
-        FlightCondition::Shared => "shared",
-        FlightCondition::Unregistered => "unregistered",
-        FlightCondition::Held => "held",
-        FlightCondition::Idle => "idle",
-    }
-}
-
 fn str_to_condition(s: &str) -> rusqlite::Result<FlightCondition> {
     match s {
         "ended" => Ok(FlightCondition::Ended),
@@ -145,27 +131,6 @@ fn str_to_condition(s: &str) -> rusqlite::Result<FlightCondition> {
             rusqlite::types::Type::Text,
         )),
     }
-}
-
-fn validate_condition_entry(entry: &ConditionEntry) -> Result<(), StoreError> {
-    if entry.flight_terminal.trim().is_empty() {
-        return Err(StoreError::BadRequest(
-            "flight_terminal must be non-empty".into(),
-        ));
-    }
-    if let Some(n) = entry.hold_number {
-        if entry.condition != FlightCondition::Held {
-            return Err(StoreError::BadRequest(
-                "hold_number is only allowed when condition is 'held'".into(),
-            ));
-        }
-        if n < 1 {
-            return Err(StoreError::BadRequest(
-                "hold_number must be 1 or greater".into(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn read_conditions(
@@ -288,20 +253,6 @@ fn read_controller_state(
         post_cursor: post_cursor.unwrap_or(0),
         conditions,
     })
-}
-
-fn seed_log_cursor(
-    tx: &rusqlite::Transaction<'_>,
-    tower_id: &str,
-    cursor: i64,
-) -> Result<(), StoreError> {
-    tx.execute(
-        "INSERT INTO controller_state (tower_id, log_cursor) VALUES (?1, ?2)
-         ON CONFLICT (tower_id) DO UPDATE SET log_cursor = COALESCE(log_cursor, excluded.log_cursor)",
-        params![tower_id, cursor],
-    )
-    .map_err(internal)?;
-    Ok(())
 }
 
 pub fn update_tower(
@@ -570,145 +521,9 @@ pub fn update_controller_state(
             )
             .map_err(internal)?;
         }
-        if req.start_news == Some(true) {
-            let newest = newest_update_id(&tx)?;
-            seed_log_cursor(&tx, tower_id, newest)?;
-        }
         let state = read_controller_state(&tx, tower_id)?;
         tx.commit().map_err(internal)?;
         Ok(state)
-    })
-}
-
-pub fn get_controller_news(
-    store: &Store,
-    tower_id: &str,
-    place: Option<&str>,
-) -> Result<ControllerNewsResponse, StoreError> {
-    let validated_place = match place {
-        Some(raw) if !raw.trim().is_empty() => Some(
-            crate::identifiers::validate_place_key("place", raw).map_err(StoreError::BadRequest)?,
-        ),
-        _ => None,
-    };
-    store.with_conn(|conn| {
-        // Single transaction keeps `newest_update_id` and `controller_news` on the same
-        // SQLite snapshot so the returned cursor matches the updates window.
-        let tx = conn.transaction().map_err(internal)?;
-        let tower_place = tower_place_key(&tx, tower_id)?;
-        let conditions = read_conditions(&tx, tower_id)?;
-        let existing: Option<(Option<i64>, Option<i64>)> = tx
-            .query_row(
-                "SELECT log_cursor, post_cursor FROM controller_state WHERE tower_id = ?1",
-                params![tower_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(internal)?;
-        let (existing_cursor, existing_post_cursor) = existing.unwrap_or((None, None));
-        let newest = newest_update_id(&tx)?;
-        let (updates, cursor) = match existing_cursor {
-            None => {
-                seed_log_cursor(&tx, tower_id, newest)?;
-                (Vec::new(), newest)
-            }
-            Some(after) => {
-                let updates = controller_news(
-                    &tx,
-                    tower_id,
-                    &tower_place,
-                    validated_place.as_deref(),
-                    after,
-                )?;
-                (updates, after.max(newest))
-            }
-        };
-        // Pilot posts are never seeded on read so posts written before the controller's
-        // first poll stay unread until explicitly marked read.
-        let after_post = existing_post_cursor.unwrap_or(0);
-        let posts = unread_pilot_posts(&tx, tower_id, after_post)?;
-        let post_cursor = after_post.max(posts.last().map(|p| p.id).unwrap_or(0));
-        tx.commit().map_err(internal)?;
-        Ok(ControllerNewsResponse {
-            updates,
-            cursor,
-            posts,
-            post_cursor,
-            conditions,
-        })
-    })
-}
-
-pub fn mark_controller_read(
-    store: &Store,
-    tower_id: &str,
-    req: MarkControllerReadRequest,
-) -> Result<(), StoreError> {
-    if req.cursor < 0 {
-        return Err(StoreError::BadRequest("cursor must be 0 or greater".into()));
-    }
-    if let Some(pc) = req.post_cursor
-        && pc < 0
-    {
-        return Err(StoreError::BadRequest(
-            "post_cursor must be 0 or greater".into(),
-        ));
-    }
-    for entry in req.conditions.iter().chain(req.cleared_conditions.iter()) {
-        validate_condition_entry(entry)?;
-    }
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
-        tx.execute(
-            "INSERT INTO controller_state (tower_id, log_cursor, post_cursor) VALUES (?1, ?2, ?3)
-             ON CONFLICT (tower_id) DO UPDATE SET
-                 log_cursor = MAX(COALESCE(log_cursor, 0), excluded.log_cursor),
-                 post_cursor = CASE
-                     WHEN excluded.post_cursor IS NULL THEN post_cursor
-                     ELSE MAX(COALESCE(post_cursor, 0), excluded.post_cursor)
-                 END",
-            params![tower_id, req.cursor, req.post_cursor],
-        )
-        .map_err(internal)?;
-        for entry in &req.conditions {
-            tx.execute(
-                "DELETE FROM flight_conditions
-                 WHERE tower_id = ?1
-                   AND flight_terminal = ?2",
-                params![tower_id, entry.flight_terminal],
-            )
-            .map_err(internal)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO flight_conditions (tower_id, flight_terminal, condition, hold_number)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    tower_id,
-                    entry.flight_terminal,
-                    condition_to_str(entry.condition),
-                    entry.hold_number,
-                ],
-            )
-            .map_err(internal)?;
-        }
-        for entry in &req.cleared_conditions {
-            tx.execute(
-                "DELETE FROM flight_conditions
-                 WHERE tower_id = ?1
-                   AND flight_terminal = ?2
-                   AND condition = ?3
-                   AND hold_number IS ?4",
-                params![
-                    tower_id,
-                    entry.flight_terminal,
-                    condition_to_str(entry.condition),
-                    entry.hold_number,
-                ],
-            )
-            .map_err(internal)?;
-        }
-        tx.commit().map_err(internal)?;
-        Ok(())
     })
 }
 
@@ -852,7 +667,7 @@ pub(crate) fn read_inbox_conn(
     let (updates, cursor) = match effective_cursor {
         None => (Vec::new(), newest),
         Some(after) => {
-            let updates = controller_news(conn, tower_id, &tower_place, None, after)?;
+            let updates = controller_news(conn, tower_id, &tower_place, after)?;
             (updates, after.max(newest))
         }
     };

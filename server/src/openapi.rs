@@ -201,12 +201,6 @@ mod paths {
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), request_body = UpdateControllerStateRequest, responses((status = 200, body = ControllerState), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn update_controller_state() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller/news", params(("tower_id" = String, Path), ("place" = Option<String>, Query)), responses((status = 200, body = ControllerNewsResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_controller_news() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/controller/read", params(("tower_id" = String, Path)), request_body = MarkControllerReadRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn mark_controller_read() {}
-
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/inbox", params(("tower_id" = String, Path), ("include_status" = Option<bool>, Query)), responses((status = 200, body = ControllerInboxResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_controller_inbox() {}
 
@@ -326,8 +320,8 @@ impl Modify for SecurityAddon {
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::update_tower, paths::end_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
-        paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
-        paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
+        paths::get_controller_state, paths::update_controller_state,
+        paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
@@ -369,8 +363,8 @@ impl Modify for SecurityAddon {
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
         SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView,
         SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest,
-        ConditionEntry, ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
-        MarkControllerReadRequest, InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
+        ConditionEntry, ControllerState, UpdateControllerStateRequest,
+        InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
         ScrubContextResponse,
         PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
@@ -423,7 +417,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 85);
+        assert_eq!(op_count, 83);
     }
 
     #[tokio::test]
@@ -521,8 +515,6 @@ mod tests {
             ("post", "/api/v1/towers/{tower_id}/end"),
             ("get", "/api/v1/towers/{tower_id}/controller"),
             ("patch", "/api/v1/towers/{tower_id}/controller"),
-            ("get", "/api/v1/towers/{tower_id}/controller/news"),
-            ("post", "/api/v1/towers/{tower_id}/controller/read"),
             ("get", "/api/v1/towers/{tower_id}/scrub-context"),
             ("get", "/api/v1/folder-claims"),
             ("post", "/api/v1/towers/{tower_id}/claim"),

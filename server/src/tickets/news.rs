@@ -22,15 +22,8 @@ pub(crate) fn controller_news(
     conn: &Connection,
     tower_id: &str,
     tower_place: &str,
-    place_param: Option<&str>,
     after: i64,
 ) -> Result<Vec<TicketUpdate>, StoreError> {
-    if place_param
-        .map(str::trim)
-        .is_some_and(|key| !key.is_empty() && key != tower_place)
-    {
-        return Ok(Vec::new());
-    }
     let tower_prefix = format!("{tower_id}/");
 
     conn.prepare(

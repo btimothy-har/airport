@@ -103,16 +103,13 @@ describe("agents client", () => {
 		expect((await agents.listSessions(towerId)).map(s => s.key)).toEqual([`${towerId}/f2@p2`]);
 	});
 
-	test("controller news returns recorded read marks, post_cursor, and hold_number conditions", async () => {
+	test("the controller's updated watch interval is returned on a later read", async () => {
 		const { agents, towerId } = await agentsAtTower();
-		const conditions = [{ flight_terminal: "f1@p1", condition: "held", hold_number: 2 }] as const;
-		await agents.markControllerRead(towerId, { cursor: 7, post_cursor: 4, conditions: [...conditions] });
-		expect(await agents.getControllerNews(towerId, "/tmp/t1")).toMatchObject({
-			cursor: 7,
-			post_cursor: 4,
-			posts: [],
-			conditions,
+		expect(await agents.updateControllerState(towerId, { watch_seconds: 45 })).toMatchObject({
+			tower_id: towerId,
+			watch_seconds: 45,
 		});
+		expect(await agents.getControllerState(towerId)).toMatchObject({ tower_id: towerId, watch_seconds: 45 });
 	});
 
 	test("folder claims can be claimed, listed, conflicted with typed holder, and released via CAS", async () => {

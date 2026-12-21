@@ -18,8 +18,6 @@ export type ControllerRecord = components["schemas"]["ControllerRecord"];
 export type ControllerState = components["schemas"]["ControllerState"];
 export type ConditionEntry = components["schemas"]["ConditionEntry"];
 export type UpdateControllerStateRequest = components["schemas"]["UpdateControllerStateRequest"];
-export type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
-export type MarkControllerReadRequest = components["schemas"]["MarkControllerReadRequest"];
 export type InboxCondition = components["schemas"]["InboxCondition"];
 export type InboxConditionEntry = components["schemas"]["InboxConditionEntry"];
 export type InboxUnreadCounts = components["schemas"]["InboxUnreadCounts"];
@@ -78,8 +76,6 @@ export interface AgentsClient {
 
 	getControllerState(towerId: string): Promise<ControllerState>;
 	updateControllerState(towerId: string, req: UpdateControllerStateRequest): Promise<ControllerState>;
-	getControllerNews(towerId: string, place?: string): Promise<ControllerNewsResponse>;
-	markControllerRead(towerId: string, req: MarkControllerReadRequest): Promise<void>;
 	getControllerInbox(towerId: string, opts?: { includeStatus?: boolean }): Promise<ControllerInboxResponse>;
 	markInboxRead(towerId: string, req: MarkInboxReadRequest): Promise<InboxUnreadCounts>;
 	getTowerStatus(towerId: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
@@ -213,24 +209,6 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return http.request<ControllerState>({
 				method: "PATCH",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/controller`,
-				body: req,
-				errorClass: AirportError,
-			});
-		},
-
-		getControllerNews(towerId, place) {
-			return http.request<ControllerNewsResponse>({
-				method: "GET",
-				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/news`,
-				query: { place },
-				errorClass: AirportError,
-			});
-		},
-
-		markControllerRead(towerId, req) {
-			return http.request<void>({
-				method: "POST",
-				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/read`,
 				body: req,
 				errorClass: AirportError,
 			});

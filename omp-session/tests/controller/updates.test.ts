@@ -1,6 +1,6 @@
 /**
  * Tests of server-backed `flight updates` (`updates.ts` + `server/news.ts`):
- * `/inbox` + `/inbox/read` only (zero CLI subprocesses, zero `markControllerRead` / `getControllerNews`),
+ * `/inbox` + `/inbox/read` only (zero CLI subprocesses),
  * optional `status: true`, all 6 server `InboxCondition` kinds, `PULL_COUNT` & `PULL_LIMIT` cursor safety, and abort safety.
  */
 import { describe, expect, test } from "bun:test";
@@ -28,7 +28,7 @@ const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = 
 };
 
 describe("server-backed flight updates", () => {
-	test("flight updates without status uses /inbox and /inbox/read with zero CLI calls or earlier controller/read calls, and omits status", async () => {
+	test("flight updates without status uses /inbox and /inbox/read with zero CLI calls, and omits status", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const pilot = await pilotClient(controller);
 		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix auth", body: "b" });
@@ -44,7 +44,6 @@ describe("server-backed flight updates", () => {
 		try {
 			const first = await controller.run("flight", { op: "updates" });
 			expect(first.isError).toBeUndefined();
-			expect(urls.some(u => u.includes("/controller/read") || u.includes("/controller/news"))).toBe(false);
 			expect(urls.some(u => u.includes(`/towers/${controller.space}/inbox`) && !u.includes("include_status=true"))).toBe(true);
 			expect(urls.some(u => u.includes(`POST`) && u.includes(`/towers/${controller.space}/inbox/read`))).toBe(true);
 

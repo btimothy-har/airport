@@ -480,17 +480,12 @@ describe("single-place towers, cross-place controller access, and between-tower 
 	});
 
 	test.each([
-		["ticket list", (bad: string, _t1: string) => `/api/v1/tickets?place=${encodeURIComponent(bad)}`, false],
-		["labels list", (bad: string, _t1: string) => `/api/v1/labels?place=${encodeURIComponent(bad)}`, false],
-		["controller news", (bad: string, t1: string) => `/api/v1/towers/${t1}/controller/news?place=${encodeURIComponent(bad)}`, true],
-	] as const)("refuses invalid place query filter on %s with 400", async (_label, pathFor, useController) => {
+		["ticket list", (bad: string) => `/api/v1/tickets?place=${encodeURIComponent(bad)}`],
+		["labels list", (bad: string) => `/api/v1/labels?place=${encodeURIComponent(bad)}`],
+	] as const)("refuses invalid place query filter on %s with 400", async (_label, pathFor) => {
 		const s = await startServer();
-		const t1 = await mkTower(s.url, s.humanToken, "/work/repo");
-		const token = useController
-			? await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" })
-			: s.humanToken;
 		for (const bad of ["/work/repo/.git", "folder:/work/notes", " /work/repo"]) {
-			const res = await api<{ error: string }>(s.url, pathFor(bad, t1), "GET", bearer(token));
+			const res = await api<{ error: string }>(s.url, pathFor(bad), "GET", bearer(s.humanToken));
 			expect(res.status).toBe(400);
 			expect(res.body.error).toBe("bad_request");
 		}

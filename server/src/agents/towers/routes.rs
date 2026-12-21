@@ -2,9 +2,8 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::agents::towers::store::{self, ClaimOutcome};
 use crate::agents::towers::{
-    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimListResponse,
-    MarkControllerReadRequest, MarkInboxReadRequest, TowerViewListResponse,
-    UpdateControllerStateRequest, UpdateTowerRequest,
+    CreateTowerRequest, FolderClaimConflictResponse, FolderClaimListResponse, MarkInboxReadRequest,
+    TowerViewListResponse, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -37,14 +36,6 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/towers/{tower_id}/controller",
             get(get_controller_state).patch(update_controller_state),
         )
-        .route(
-            "/api/v1/towers/{tower_id}/controller/news",
-            get(get_controller_news),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/controller/read",
-            post(mark_controller_read),
-        )
         .route("/api/v1/towers/{tower_id}/inbox", get(get_controller_inbox))
         .route(
             "/api/v1/towers/{tower_id}/inbox/read",
@@ -55,11 +46,6 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/towers/{tower_id}/scrub-context",
             get(get_scrub_context),
         )
-}
-
-#[derive(Deserialize)]
-pub struct ControllerNewsQuery {
-    place: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -245,43 +231,6 @@ pub async fn update_controller_state(
         Ok(cs) => {
             state.inbox_notifier.notify_tower(&tower_id);
             (StatusCode::OK, Json(cs)).into_response()
-        }
-        Err(e) => map_err(e),
-    }
-}
-
-pub async fn get_controller_news(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(tower_id): Path<String>,
-    Query(query): Query<ControllerNewsQuery>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    match store::get_controller_news(&state.store, &tower_id, query.place.as_deref()) {
-        Ok(news) => (StatusCode::OK, Json(news)).into_response(),
-        Err(e) => map_err(e),
-    }
-}
-
-pub async fn mark_controller_read(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(tower_id): Path<String>,
-    payload: Result<Json<MarkControllerReadRequest>, JsonRejection>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    let Json(req) = match payload {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
-    };
-    match store::mark_controller_read(&state.store, &tower_id, req) {
-        Ok(()) => {
-            state.inbox_notifier.notify_tower(&tower_id);
-            StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => map_err(e),
     }
