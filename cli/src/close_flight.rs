@@ -2,7 +2,6 @@
 
 use crate::AirportError;
 use crate::auth::{airport_home, user_home_with_override, user_shell};
-use crate::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
 use crate::flight_state::{
     assigned_line, assigned_tickets, end_terminal, flight_omp, flight_session_key, session_row,
 };
@@ -10,6 +9,7 @@ use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{release_all_tickets, revoke_flight_token};
 use crate::ops::{TowerContext, flight_of};
 use crate::sessions::{omp_sessions_folder, session_files};
+use airport_machine::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::WorkingCopyRecord;

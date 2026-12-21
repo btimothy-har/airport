@@ -1,6 +1,6 @@
 use super::test_support::{FixedClock, SandboxRunner, Scratch, run_git};
 use super::{CopyContext, RandomUuid, ServerCopyOptions, make_copy};
-use airport_machine::env_of;
+use crate::env_of;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};

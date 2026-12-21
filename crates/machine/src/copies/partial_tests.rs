@@ -1,7 +1,7 @@
 use super::test_support::*;
 use super::*;
-use airport_machine::env_of;
-use airport_machine::run::{CommandRunner, RunOptions, SystemRunner};
+use crate::env_of;
+use crate::run::{CommandRunner, RunOptions, SystemRunner};
 use std::fs;
 
 #[test]

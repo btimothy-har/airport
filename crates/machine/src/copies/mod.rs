@@ -1,7 +1,6 @@
-use crate::AirportError;
-use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
-use airport_machine::text::scrub;
-use airport_machine::{Clock, Env};
+use crate::run::{CommandOutput, CommandRunner, RunOptions};
+use crate::text::scrub;
+use crate::{Clock, Env};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -9,6 +8,27 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const NET_TIMEOUT: Duration = Duration::from_secs(120);
 pub const TREE_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyError {
+    pub message: String,
+}
+
+impl CopyError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for CopyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CopyError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
@@ -85,7 +105,7 @@ pub(crate) fn first_line(text: &str) -> String {
     scrub(chosen).chars().take(200).collect()
 }
 
-pub(crate) fn real(target: &Path) -> PathBuf {
+pub fn real(target: &Path) -> PathBuf {
     fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf())
 }
 
@@ -109,7 +129,7 @@ pub(crate) fn folder_name(label: &str) -> String {
     }
 }
 
-pub(crate) fn mkdir_0700(dir: &Path) -> io::Result<()> {
+pub fn mkdir_0700(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -124,7 +144,7 @@ pub(crate) fn mkdir_0700(dir: &Path) -> io::Result<()> {
 
 /// Returns the POSIX errno name if known, else the numeric errno (never raw `io::Error` text,
 /// matching TypeScript's `error.code`).
-pub(crate) fn io_error_code(err: &io::Error) -> String {
+pub fn io_error_code(err: &io::Error) -> String {
     #[cfg(unix)]
     if let Some(code) = err.raw_os_error() {
         return match code {
@@ -220,7 +240,7 @@ pub fn subfolder_of(root: &Path, target: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, AirportError> {
+pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
     let git = Git {
         ctx,
         dir: &place.main,
@@ -232,7 +252,7 @@ pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String,
                 return Ok(r);
             }
         }
-        return Err(AirportError::new(format!(
+        return Err(CopyError::new(format!(
             "{} has no origin and no local main or master branch to start from",
             place.main.display()
         )));
@@ -262,7 +282,7 @@ pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String,
             &quiet,
         );
         if asked.code != 0 {
-            return Err(AirportError::new(format!(
+            return Err(CopyError::new(format!(
                 "git ls-remote --symref origin HEAD failed: {}",
                 first_line(&asked.stderr)
             )));
@@ -274,15 +294,13 @@ pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String,
             .unwrap_or("")
             .to_string();
         if branch.is_empty() {
-            return Err(AirportError::new(
-                "origin has no default branch to start from",
-            ));
+            return Err(CopyError::new("origin has no default branch to start from"));
         }
     }
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
     let fetched = git.exec(&["fetch", "origin", &refspec], Some(NET_TIMEOUT), &quiet);
     if fetched.code != 0 {
-        return Err(AirportError::new(format!(
+        return Err(CopyError::new(format!(
             "git fetch origin {refspec} failed: {}",
             first_line(&fetched.stderr)
         )));
@@ -297,7 +315,7 @@ pub(crate) fn claim_folder(
     patch_dir: &Path,
     timestamp: &str,
     custom_root: Option<&Path>,
-) -> Result<(PathBuf, String), AirportError> {
+) -> Result<(PathBuf, String), CopyError> {
     let git = Git {
         ctx,
         dir: &place.main,
@@ -324,7 +342,7 @@ pub(crate) fn claim_folder(
                         folder.display()
                     ),
                 };
-                return Err(AirportError::new(msg));
+                return Err(CopyError::new(msg));
             }
         }
         let r = format!("refs/heads/{branch}");
@@ -343,7 +361,7 @@ pub fn make_full_copy(
     ctx: &CopyContext<'_>,
     place: &Repo,
     tower_dir: &Path,
-) -> Result<WorkingCopy, AirportError> {
+) -> Result<WorkingCopy, CopyError> {
     let rel = subfolder_of(&place.main, tower_dir);
     let git = Git {
         ctx,
@@ -355,7 +373,7 @@ pub fn make_full_copy(
         .join(".airport/wt")
         .join(folder_name(&place.label));
     mkdir_0700(&dir).map_err(|e| {
-        AirportError::new(format!(
+        CopyError::new(format!(
             "cannot create working copy folder {}: {}",
             dir.display(),
             io_error_code(&e)
@@ -379,7 +397,7 @@ pub fn make_full_copy(
     if added.code != 0 {
         let _ = git.timed(&["worktree", "remove", "--force", &folder_s], TREE_TIMEOUT);
         let _ = fs::remove_dir_all(&folder);
-        return Err(AirportError::new(format!(
+        return Err(CopyError::new(format!(
             "git worktree add {} failed: {}",
             folder.display(),
             first_line(&added.stderr)
@@ -395,8 +413,8 @@ pub fn make_full_copy(
     })
 }
 
-pub fn could_not_make(id: &str, error: AirportError) -> AirportError {
-    AirportError::new(format!(
+pub fn could_not_make(id: &str, error: CopyError) -> CopyError {
+    CopyError::new(format!(
         "flight {id}: could not make its working copy: {}",
         error.message
     ))

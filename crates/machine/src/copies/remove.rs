@@ -1,8 +1,8 @@
+use super::CopyError;
 use super::{
     CopyContext, Git, Repo, TREE_TIMEOUT, WorkingCopy, WorkingCopyKind, first_line, folder_name,
     io_error_code, mkdir_0700, real,
 };
-use crate::AirportError;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -257,15 +257,15 @@ pub fn drop_fresh(
     ctx: &CopyContext<'_>,
     place: &Repo,
     copy: &WorkingCopy,
-    error: AirportError,
+    error: CopyError,
     still_running: bool,
-) -> AirportError {
+) -> CopyError {
     if still_running {
         return error;
     }
     let removed = remove_copy(ctx, place, copy);
     if removed.kept {
-        AirportError::new(format!("{}; {}", error.message, removed.line))
+        CopyError::new(format!("{}; {}", error.message, removed.line))
     } else {
         error
     }

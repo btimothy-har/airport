@@ -5,7 +5,6 @@ use crate::AirportError;
 use crate::auth::{
     airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
 };
-use crate::copies::mkdir_0700;
 use crate::extras::{LockGuard, try_lock_at};
 use crate::flight_state::{
     end_terminal, flight_session_key, is_main, others_in_worktree, tower_session_prefix,
@@ -16,6 +15,7 @@ use crate::http::{
     ServerConfig, TOKEN_FILE_ENV, encode_segment,
 };
 use crate::text::escape_braces;
+use airport_machine::copies::mkdir_0700;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
