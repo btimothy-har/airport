@@ -120,15 +120,14 @@ pub(crate) fn others_in_worktree(
             let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
                 continue;
             };
+            let who = flight_of_session(&row.key);
             if row.key.starts_with(&own_prefix)
                 || normalize_worktree(flight, Path::new(wt)) != target
-                || !live
-                    .get(&row.terminal)
+                || !flight_terminal(live, &t.id, who, &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
             }
-            let who = flight_of_session(&row.key);
             out.push(if row.key.starts_with(&own_space) {
                 format!("{who} ({})", row.terminal)
             } else if !reveal_other_towers {

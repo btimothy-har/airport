@@ -212,8 +212,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const standIn3 = await startStandIn(
 			home3,
 			[
-				{ address: "t1", state: "finished" },
-				{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+				{ address: "t1", state: "finished", labels: { "airport.tower": "tw1", "airport.flight": "hawk-1" } },
+				{ address: "t2", state: "live", labels: { "airport.tower": "tw2", "airport.flight": "jay-2" }, status: { app: "omp", state: "idle" } },
 			],
 			{
 				onRun: async (_params, address) => {

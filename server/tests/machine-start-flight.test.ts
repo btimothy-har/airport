@@ -225,9 +225,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const repoOther = path.join(home, "other-repo");
 		fs.mkdirSync(repoOther, { recursive: true });
 		const standIn = await startStandIn(home, [
-			{ address: "t1", state: "finished" },
-			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
-			{ address: "t3", state: "live", status: { app: "omp", state: "idle" } },
+			{ address: "t1", state: "finished", labels: { "airport.tower": "tw1", "airport.flight": "hawk-1" } },
+			{ address: "t2", state: "live", labels: { "airport.tower": "tw1", "airport.flight": "owl-2" }, status: { app: "omp", state: "idle" } },
+			{ address: "t3", state: "live", labels: { "airport.tower": "tw2", "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
 		]);
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();

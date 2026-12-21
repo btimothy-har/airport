@@ -248,14 +248,75 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         )
         .unwrap();
     let shared_sub2 = shared_wt.join("sub2");
+    let shared_sub3 = shared_wt.join("sub3");
     std::fs::create_dir_all(&shared_sub2).unwrap();
+    std::fs::create_dir_all(&shared_sub3).unwrap();
+    // A stale session whose address now carries another flight's labels (t4 belongs to hawk-4) is ignored.
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            key: format!("{}/crow-5@t4", other_tower.id),
+            key: format!("{}/stale-9@t4", other_tower.id),
             terminal: "t4".into(),
+            worktree: Some(shared_sub3.to_string_lossy().into()),
+            omp_session_id: None,
+            run_id: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        others_in_worktree(
+            &state,
+            &tower,
+            &flights[0],
+            &shared_wt,
+            &read_live_terminals(&state).unwrap(),
+            true
+        )
+        .unwrap()
+        .iter()
+        .all(|s| !s.contains("stale-9"))
+    );
+    state.herdr.apply_for_test(StreamEvent::Connected(Snapshot {
+        core: CoreInfo {
+            id: "c1".into(),
+            name: "host".into(),
+        },
+        seq: 2,
+        terminals: vec![
+            term(
+                "t1",
+                &tower.id,
+                "owl-1",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+            ),
+            term("t2", &tower.id, "wren-2", TerminalState::Live, None),
+            term("t3", &tower.id, "lark-3", TerminalState::Finished, None),
+            term(
+                "t4",
+                &tower.id,
+                "hawk-4",
+                TerminalState::Live,
+                Some(StatusState::Working),
+            ),
+            term(
+                "t5",
+                &other_tower.id,
+                "crow-5",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+            ),
+        ],
+    }));
+    sessions_store::register_session(
+        &state.store,
+        &state.events_tx,
+        &other_tower.id,
+        RegisterSessionRequest {
+            key: format!("{}/crow-5@t5", other_tower.id),
+            terminal: "t5".into(),
             worktree: Some(shared_sub2.to_string_lossy().into()),
             omp_session_id: None,
             run_id: None,
@@ -271,10 +332,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     );
     let (_, _, revealed) =
         err_parts(live_flight(&state, &tower, &flights, "owl-1", false, true).unwrap_err()).await;
-    assert!(
-        revealed.contains("crow-5 of the secret-proj tower (t4)"),
-        "{revealed}"
-    );
+    assert!(revealed.contains("crow-5 of the secret-proj tower (t5)"),);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
