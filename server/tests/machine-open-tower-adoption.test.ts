@@ -84,7 +84,9 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		]);
 		standIn.setFailGet("t-unreadable");
 		const unreadable = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		const unreadableBody = await readJson<{ error: string; message: string }>(unreadable);
 		expect(unreadable.status).toBe(502);
+		expect(unreadableBody.message).toContain("cannot read t-unreadable");
 		expect(shim.readLog().some(l => l.startsWith("do tab.new"))).toBe(false);
 		standIn.setFailGet(null);
 
@@ -165,17 +167,21 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		const twAfterSync = await readJson<{ controller?: { tab: string } | null }>(await fetch(`${srv.url}/api/v1/towers/${dangTower.id}`, { headers: auth }));
 		expect(twAfterSync.controller?.tab).toBe("tb-renamed");
 
-		// pane.focus failure is surfaced as 502.
+		// pane.focus failure is surfaced as 502 with its error text.
 		shim.setFailPaneFocus(true);
 		const focusFail = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
+		const focusFailBody = await readJson<{ error: string; message: string }>(focusFail);
 		expect(focusFail.status).toBe(502);
+		expect(focusFailBody.message).toContain("pane.focus refused");
 		shim.setFailPaneFocus(false);
 
-		// Closed tower tab: restore=false keeps it closed (no tab.new); restore=true remakes it once in recorded folder.
+		// Closed tower tab: restore=false keeps it closed (no tab.new) and fails with the missing-tab message; restore=true remakes it once in recorded folder.
 		shim.setSpaces([{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }]);
 		shim.clearLog();
 		const keptClosed = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: false });
+		const keptClosedBody = await readJson<{ error: string; message: string }>(keptClosed);
 		expect(keptClosed.status).toBe(502);
+		expect(keptClosedBody.message).toBe("tower tab tb-renamed does not list controller terminal t10");
 		expect(shim.readLog().some(l => l.startsWith("do tab.new"))).toBe(false);
 
 		shim.setNextTerm("t11");
