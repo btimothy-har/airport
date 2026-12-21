@@ -54,6 +54,7 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 			const existing = terms.get(addr) ?? { address: addr, state: "live", labels: {}, argv: [], cwd: "/w" };
 			existing.labels = { ...(existing.labels ?? {}), ...(params.labels as Record<string, string>) };
 			terms.set(addr, existing);
+			herdr.sendLabels(addr, existing.labels);
 			reply(wireTerminal(existing));
 		} else if (req.method === "terminal.send") {
 			rpcLog.push({ method: req.method, params });
@@ -74,12 +75,12 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 		setFailLabel(v: boolean) { failLabel = v; },
 		setFailGet(addr: string | null) { failGetFor = addr; },
 		setTerminal(t: StandInTerminal) {
-			const merged = { labels: {}, argv: [], cwd: "/w", ...t };
+			const merged = { labels: terms.get(t.address)?.labels ?? {}, argv: [], cwd: "/w", ...t };
 			terms.set(t.address, merged);
 			if (merged.state === "finished") {
 				herdr.sendFinished(merged.address, "exited", 0);
 			} else {
-				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null);
+				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null, Date.now(), merged.labels);
 			}
 		},
 	};

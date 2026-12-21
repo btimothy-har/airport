@@ -6,12 +6,22 @@ use airport_protocol::{
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
 
-fn term(addr: &str, state: TerminalState, status: Option<StatusState>) -> Terminal {
+fn term(
+    addr: &str,
+    state: TerminalState,
+    status: Option<StatusState>,
+    owner: Option<(&str, &str)>,
+) -> Terminal {
+    let mut labels = BTreeMap::new();
+    if let Some((tw, fl)) = owner {
+        labels.insert("airport.tower".into(), tw.into());
+        labels.insert("airport.flight".into(), fl.into());
+    }
     Terminal {
         address: addr.into(),
         name: None,
         state,
-        labels: BTreeMap::new(),
+        labels,
         parent: None,
         foreground: None,
         status: status.map(|s| TerminalStatus {
@@ -93,25 +103,47 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
     let live: HashMap<String, Terminal> = [
         (
             "t1".into(),
-            term("t1", TerminalState::Live, Some(StatusState::Idle)),
+            term(
+                "t1",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_1", "owl-1")),
+            ),
         ),
         (
             "t2".into(),
-            term("t2", TerminalState::Live, Some(StatusState::Working)),
+            term(
+                "t2",
+                TerminalState::Live,
+                Some(StatusState::Working),
+                Some(("tw_1", "wren-2")),
+            ),
         ),
-        ("t3".into(), term("t3", TerminalState::Finished, None)),
-        ("t4".into(), term("t4", TerminalState::Live, None)),
         (
             "t9".into(),
-            term("t9", TerminalState::Live, Some(StatusState::Idle)),
+            term(
+                "t9",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_1", "gone-9")),
+            ),
+        ),
+        (
+            "t10".into(),
+            term(
+                "t10",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(("tw_2", "crow-5")),
+            ),
         ),
         (
             "t-closed-done".into(),
-            term("t-closed-done", TerminalState::Finished, None),
+            term("t-closed-done", TerminalState::Finished, None, None),
         ),
         (
             "t-other-done".into(),
-            term("t-other-done", TerminalState::Finished, None),
+            term("t-other-done", TerminalState::Finished, None, None),
         ),
     ]
     .into_iter()
@@ -208,7 +240,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         ),
         (
             "foreign tower live",
-            ticket(TicketState::Claimed, Some("tw_2/crow-5@t9")),
+            ticket(TicketState::Claimed, Some("tw_2/crow-5@t10")),
             "a flight of another tower",
         ),
     ] {

@@ -67,7 +67,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({ controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
-		standIn.setTerminal({ address: "t-rival", state: "live" });
+		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": rival.id, "airport.role": "controller" } });
 		const db = new Database(path.join(home, "airport.db"));
 		db.run("DELETE FROM folder_claims WHERE tower_id = ?", [twId]);
 		db.run("INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at) VALUES (?, ?, ?, ?)", [repo, rival.id, rivalTok.tokenId, Date.now()]);

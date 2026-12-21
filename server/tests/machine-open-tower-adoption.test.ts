@@ -159,7 +159,7 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		expect(fs.existsSync(fs.readlinkSync(link))).toBe(true);
 
 		// Stale tab id is resynced on restore.
-		standIn.setTerminal({ address: "t10", state: "live", status: { app: "omp", state: "idle" } });
+		standIn.setTerminal({ address: "t10", state: "live", labels: { "airport.tower": dangTower.id, "airport.role": "controller" }, status: { app: "omp", state: "idle" } });
 		shim.setSpaces([
 			{ id: "sp1", folder: repo, machine: null, active: true, tabs: [{ id: "tb-renamed", name: "tower", terminals: [{ terminal: "t10", pane: "p-t10" }, { terminal: "t-comp", pane: "p-comp" }] }] },
 		]);

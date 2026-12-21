@@ -11,11 +11,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 
 fn snap(address: &str, state: TerminalState) -> StreamEvent {
+    snap_for(address, "f1", state)
+}
+
+fn snap_for(address: &str, flight: &str, state: TerminalState) -> StreamEvent {
+    let labels = std::collections::BTreeMap::from([
+        ("airport.tower".into(), "t1".into()),
+        ("airport.flight".into(), flight.into()),
+    ]);
     let t = Terminal {
         address: address.into(),
         state,
         name: None,
-        labels: Default::default(),
+        labels,
         parent: None,
         foreground: None,
         status: None,
@@ -205,8 +213,8 @@ fn settle_and_guard_cases() {
     let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
     for (ev, snap_at) in [
         (StreamEvent::Disconnected, None),
-        (snap("p2", TerminalState::Live), None),
-        (snap("p_active", TerminalState::Live), None),
+        (snap_for("p2", "f2", TerminalState::Live), None),
+        (snap_for("p_active", "f2", TerminalState::Live), None),
         (snap("p1", TerminalState::Finished), Some(now_ms() - 60_000)),
     ] {
         deps.feed.apply_for_test(ev);

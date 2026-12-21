@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use crate::agents::towers::InboxNotifier;
 use crate::agents::towers::store::clear_terminal_activity_marks;
 use crate::log::RequestLog;
+use crate::machine::live::{is_flight_terminal, is_session_terminal};
 use crate::machine::reconcile::{ReconcileDeps, reconcile_snapshot, reconcile_terminal_ended};
 /// Explicit Unix socket path for Herdr core's live feed. Unset or blank means no feed.
 const HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";
@@ -50,6 +51,27 @@ impl HerdrFeed {
         })
     }
 
+    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
+    /// absent, `Finished`, or carries labels that do not name `(tower_id, session_key)`.
+    pub fn is_session_terminal_gone(
+        &self,
+        tower_id: &str,
+        session_key: &str,
+        terminal: &str,
+    ) -> bool {
+        if terminal.starts_with("controller:") {
+            return false;
+        }
+        self.read_table(|t| {
+            t.is_connected()
+                && match t.get(terminal) {
+                    None => true,
+                    Some(term) if !is_session_terminal(term, tower_id, session_key) => true,
+                    Some(term) => term.state == TerminalState::Finished,
+                }
+        })
+    }
+
     /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and Herdr
     /// positively reports `terminal` as `Finished` (never `None` / absent, `Live`, or `Other`).
     pub fn is_terminal_finished(&self, terminal: &str) -> bool {
@@ -68,8 +90,8 @@ impl HerdrFeed {
         })
     }
 
-    /// Copies the set of live terminal addresses while connected; returns `None` when disconnected.
-    pub fn live_terminals_snapshot(&self) -> Option<HashSet<String>> {
+    /// Copies live terminals keyed by address while connected; returns `None` when disconnected.
+    pub fn live_terminals_snapshot(&self) -> Option<HashMap<String, Terminal>> {
         self.read_table(|t| {
             if !t.is_connected() {
                 return None;
@@ -77,7 +99,7 @@ impl HerdrFeed {
             Some(
                 t.terminals()
                     .filter(|term| term.state == TerminalState::Live)
-                    .map(|term| term.address.clone())
+                    .map(|term| (term.address.clone(), term.clone()))
                     .collect(),
             )
         })
@@ -93,6 +115,34 @@ impl HerdrFeed {
                 return (None, None);
             };
             if term.state != TerminalState::Live {
+                return (None, None);
+            }
+            let Some(act) = map_status_state(term.status.as_ref()) else {
+                return (None, None);
+            };
+            (
+                Some(act),
+                term.status_ms.and_then(|ms| i64::try_from(ms).ok()),
+            )
+        })
+    }
+
+    /// Returns `(activity, status_ms)` for a live Herdr terminal only when its labels still name
+    /// `(tower_id, flight_id)`; otherwise `(None, None)`.
+    pub fn flight_terminal_activity(
+        &self,
+        tower_id: &str,
+        flight_id: &str,
+        terminal: &str,
+    ) -> (Option<SessionActivity>, Option<i64>) {
+        self.read_table(|t| {
+            if !t.is_connected() {
+                return (None, None);
+            }
+            let Some(term) = t.get(terminal) else {
+                return (None, None);
+            };
+            if term.state != TerminalState::Live || !is_flight_terminal(term, tower_id, flight_id) {
                 return (None, None);
             }
             let Some(act) = map_status_state(term.status.as_ref()) else {

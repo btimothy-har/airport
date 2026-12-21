@@ -218,8 +218,7 @@ pub async fn handle_new_flight(
     };
     let parent_terminal: Option<String> = match &tower.controller {
         Some(ctrl) => match read_live_terminals(&state) {
-            Ok(live) => live
-                .get(&ctrl.terminal)
+            Ok(live) => crate::machine::live::controller_terminal(&live, &tower.id, &ctrl.terminal)
                 .is_some_and(|t| t.state == TerminalState::Live)
                 .then(|| ctrl.terminal.clone()),
             Err(resp) => return resp,

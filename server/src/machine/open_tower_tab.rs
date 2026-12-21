@@ -1,7 +1,7 @@
 //! Controller tab, pane, adoption, creation, and `ownShell` relaunch helpers for `open_tower`.
 
 use crate::agents::towers::store as towers_store;
-use crate::machine::live::tower_label;
+use crate::machine::live::{controller_terminal, is_controller_terminal, tower_label};
 use crate::machine::open_tower_claims::{
     ClaimTicket, OpenError, claim_before_open, ensure_folder_available, rollback_claim,
 };
@@ -284,7 +284,8 @@ pub(super) async fn ensure_controller(
         .as_ref()
         .filter(|t| t.workspace_id.as_deref() == Some(space.id.as_str()))
         .and_then(|t| t.controller.as_ref());
-    let index = controller.and_then(|c| {
+    let index = existing.as_ref().zip(controller).and_then(|(t, c)| {
+        controller_terminal(live, &t.id, &c.terminal)?;
         space
             .tabs
             .iter()
@@ -401,7 +402,7 @@ pub(super) async fn ensure_controller(
         .get_terminal(&current.terminal)
         .await
         .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
-    if !info.status_present || info.status.is_some() {
+    if !is_controller_terminal(&info, &tower.id) || !info.status_present || info.status.is_some() {
         return Ok((EnsureOutcome::Kept, Some(tower)));
     }
     let fg_name = info.foreground.as_ref().map(|f| f.name.as_str());

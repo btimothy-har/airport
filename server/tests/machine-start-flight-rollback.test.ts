@@ -180,6 +180,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 			body: JSON.stringify({ controller: { terminal: "tctrl", tab: "tab1", since: Date.now(), launched: Date.now() } }),
 		})).status).toBe(200);
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		standIn.standIn.sendLabels("tctrl", { "airport.tower": tw1, "airport.role": "controller" });
+		await Bun.sleep(50);
 
 		const okRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, human);
 		expect(okRes.status).toBe(200);

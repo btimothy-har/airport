@@ -39,6 +39,7 @@ export interface HerdrStandIn {
 	waitConnected(attempt?: number, timeoutMs?: number): Promise<void>;
 	sendStarted(terminal: string, status?: { app?: string; state: string } | null, statusMs?: number | null, labels?: Record<string, string>): void;
 	sendStatus(terminal: string, status: { app?: string; state: string } | null, statusMs?: number | null): void;
+	sendLabels(terminal: string, labels: Record<string, string>): void;
 	sendFinished(terminal: string, reason?: string, exitCode?: number): void;
 	setNextSnapshot(terms: StandInTerminal[]): void;
 	dropClient(): void;
@@ -86,6 +87,7 @@ export async function startHerdrStandIn(
 		},
 		sendStarted: (terminal, status = null, statusMs = Date.now(), labels = {}) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "created", data: { address: terminal, state: "live", labels, argv: [], cwd: "/w", status, status_ms: statusMs } } }),
 		sendStatus: (terminal, status, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "status", data: { status, status_ms: statusMs } } }),
+		sendLabels: (terminal, labels) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } }),
 		sendFinished: (terminal, reason = "exited", exitCode = 0) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "finished", data: { reason, exit_code: exitCode } } }),
 		setNextSnapshot: terms => { nextTerms = terms; },
 		dropClient: () => { active?.destroy(); active = null; },

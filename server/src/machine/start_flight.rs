@@ -283,7 +283,7 @@ pub async fn start_flight(
                 .controller
                 .as_ref()
                 .filter(|c| {
-                    live.get(&c.terminal)
+                    crate::machine::live::controller_terminal(&live, &tower.id, &c.terminal)
                         .is_some_and(|t| t.state == TerminalState::Live)
                 })
                 .map(|c| c.terminal.as_str());

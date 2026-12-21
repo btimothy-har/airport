@@ -39,6 +39,29 @@ pub(crate) fn session_state_of_terminal(
     )
 }
 
+/// True iff `term`'s labels name flight `(tower_id, flight_id)` (`airport.tower`, `airport.flight`).
+pub(crate) fn is_flight_terminal(term: &Terminal, tower_id: &str, flight_id: &str) -> bool {
+    term.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
+        && term.labels.get("airport.flight").map(String::as_str) == Some(flight_id)
+}
+
+/// True iff `term`'s labels name `tower_id`'s controller (`airport.tower`, `airport.role = "controller"`).
+pub(crate) fn is_controller_terminal(term: &Terminal, tower_id: &str) -> bool {
+    term.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
+        && term.labels.get("airport.role").map(String::as_str) == Some("controller")
+}
+
+/// True iff `term`'s labels name `session_key` in `tower_id` (controller labels when
+/// `flight_of_session(session_key) == "controller"`, else flight labels).
+pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: &str) -> bool {
+    let flight = flight_of_session(session_key);
+    if flight == "controller" {
+        is_controller_terminal(term, tower_id)
+    } else {
+        is_flight_terminal(term, tower_id, flight)
+    }
+}
+
 /// Returns the live-table entry for `flight`'s terminal only when its labels still name
 /// `(tower_id, flight_id)` (`airport.tower` and `airport.flight`). Any entry at that address with
 /// missing or different labels is treated as gone (`None`).
@@ -48,10 +71,19 @@ pub(crate) fn flight_terminal<'a>(
     flight_id: &str,
     terminal: &str,
 ) -> Option<&'a Terminal> {
-    live.get(terminal).filter(|t| {
-        t.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
-            && t.labels.get("airport.flight").map(String::as_str) == Some(flight_id)
-    })
+    live.get(terminal)
+        .filter(|t| is_flight_terminal(t, tower_id, flight_id))
+}
+
+/// Returns the live-table entry for `tower_id`'s controller terminal only when its labels still
+/// name `tower_id` with `airport.role = "controller"`. Missing or foreign labels return `None`.
+pub(crate) fn controller_terminal<'a>(
+    live: &'a HashMap<String, Terminal>,
+    tower_id: &str,
+    terminal: &str,
+) -> Option<&'a Terminal> {
+    live.get(terminal)
+        .filter(|t| is_controller_terminal(t, tower_id))
 }
 
 pub(crate) fn read_live_terminals(state: &AppState) -> Result<HashMap<String, Terminal>, Response> {

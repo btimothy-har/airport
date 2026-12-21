@@ -20,7 +20,7 @@ afterEach(async () => {
 	}
 });
 
-type StandInTerm = { address: string; state: "live" | "finished" };
+type StandInTerm = { address: string; state: "live" | "finished"; labels?: Record<string, string> };
 
 async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 	const sockPath = path.join(home, "herdr.sock");
@@ -28,7 +28,7 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 	let seq = 0;
 	let connCount = 0;
 	let activeSocket: net.Socket | null = null;
-	const wire = (terms: StandInTerm[]) => terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" }));
+	const wire = (terms: StandInTerm[]) => terms.map(t => ({ labels: {}, argv: [], cwd: "/w", ...t }));
 	const writeJson = (s: net.Socket, obj: unknown) => s.write(`${JSON.stringify(obj)}\n`);
 
 	const standIn = net.createServer(socket => {
@@ -227,7 +227,11 @@ describe("Herdr feed automatic reconciliation", () => {
 			holdTicket(srv.url, tok, p3, "/tmp/p1", "claimed"),
 			holdTicket(srv.url, tok, po, "/tmp/p1", "claimed"),
 		]);
-		standIn.setNextSnapshot([{ address: "p1", state: "live" }, { address: "p2", state: "finished" }, { address: "c1", state: "live" }]);
+		standIn.setNextSnapshot([
+			{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
+			{ address: "p2", state: "finished", labels: { "airport.tower": t1, "airport.flight": "f2" } },
+			{ address: "c1", state: "live", labels: { "airport.tower": t1, "airport.role": "controller" } },
+		]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
 		await waitUntil("Reconnected settled p2, p3, orphan", async () => {
@@ -243,7 +247,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		expect((await ticketOf(srv.url, tok, tk3.id)).ticket.state).toBe("ready");
 
 		standIn.sendEvent("p_old", "finished", { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() });
-		standIn.sendMissed([{ address: "c1", state: "live" }]);
+		standIn.sendMissed([{ address: "c1", state: "live", labels: { "airport.tower": t1, "airport.role": "controller" } }]);
 		await waitUntil("Missed ended p1", async () => (await sessionsOf(srv.url, tok, t1)).find(s => s.key === `${t1}/f1@p1`)?.presence === "ended");
 		expect((await ticketOf(srv.url, tok, tk1.id)).ticket.state).toBe("ready");
 		expect((await sessionsOf(srv.url, tok, tOld)).find(s => s.key === `${tOld}/f1@p_old`)?.presence).not.toBe("ended");

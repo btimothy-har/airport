@@ -10,6 +10,7 @@ use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
 use crate::contract::ServerEvent;
 use crate::machine::feed::HerdrFeed;
+use crate::machine::live::is_session_terminal;
 use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
@@ -71,7 +72,7 @@ pub fn reconcile_terminal_ended(deps: &ReconcileDeps, terminal: &str) -> Result<
     if deps.machine.is_settling_terminal(terminal) || !deps.feed.is_terminal_gone(terminal) {
         return Ok(());
     }
-    reconcile_matching(deps, |t| t == terminal)
+    reconcile_matching(deps, |_tower, _key, t| t == terminal)
 }
 
 /// Reconciles all active towers (`towers.ended_at IS NULL`) against the current connected
@@ -80,16 +81,18 @@ pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
     let Some(live_terminals) = deps.feed.live_terminals_snapshot() else {
         return Ok(());
     };
-    reconcile_matching(deps, |t| {
+    reconcile_matching(deps, |tower_id, session_key, t| {
         !t.starts_with("controller:")
             && !deps.machine.is_settling_terminal(t)
-            && !live_terminals.contains(t)
+            && !live_terminals
+                .get(t)
+                .is_some_and(|term| is_session_terminal(term, tower_id, session_key))
     })
 }
 
 fn reconcile_matching(
     deps: &ReconcileDeps,
-    matches_term: impl Fn(&str) -> bool,
+    matches_term: impl Fn(&str, &str, &str) -> bool,
 ) -> Result<(), StoreError> {
     let cutoff_ms = now_ms();
     let mut first_err: Option<StoreError> = None;
@@ -115,7 +118,9 @@ fn reconcile_matching(
             .map_err(internal)
         })?;
         for c in candidates {
-            if !matches_term(&c.terminal) || c.presence_changed_at.is_some_and(|t| t > cutoff_ms) {
+            if !matches_term(&tower_id, &c.key, &c.terminal)
+                || c.presence_changed_at.is_some_and(|t| t > cutoff_ms)
+            {
                 continue;
             }
             if let Err(e) = end_session_and_release(deps, &tower_id, &c.key, &c.terminal, &c.run_id)
@@ -150,7 +155,7 @@ fn active_tower_ids(store: &Store) -> Result<Vec<String>, StoreError> {
 fn find_orphan_holders(
     store: &Store,
     tower_id: &str,
-    mut term_matches: impl FnMut(&str) -> bool,
+    mut term_matches: impl FnMut(&str, &str, &str) -> bool,
 ) -> Result<Vec<String>, StoreError> {
     let prefix = format!("{tower_id}/");
     store.with_conn(|conn| {
@@ -169,7 +174,10 @@ fn find_orphan_holders(
             .map_err(internal)?;
         Ok(holders
             .into_iter()
-            .filter(|h| h.rsplit_once('@').is_some_and(|(_, t)| term_matches(t)))
+            .filter(|h| {
+                h.rsplit_once('@')
+                    .is_some_and(|(_, t)| term_matches(tower_id, h, t))
+            })
             .collect())
     })
 }
@@ -191,7 +199,9 @@ pub(crate) fn end_session_and_release(
             .map_err(internal)?;
         if !tower_is_active(&tx, tower_id)?
             || deps.machine.is_settling_terminal(terminal)
-            || !deps.feed.is_terminal_gone(terminal)
+            || !deps
+                .feed
+                .is_session_terminal_gone(tower_id, session_key, terminal)
         {
             return Ok(None);
         }
@@ -258,7 +268,9 @@ pub(crate) fn release_orphan_holder(
             .map_err(internal)?;
         if !tower_is_active(&tx, tower_id)?
             || deps.machine.is_settling_terminal(terminal)
-            || !deps.feed.is_terminal_gone(terminal)
+            || !deps
+                .feed
+                .is_session_terminal_gone(tower_id, holder, terminal)
         {
             return Ok(None);
         }
@@ -272,7 +284,9 @@ pub(crate) fn release_orphan_holder(
             .optional()
             .map_err(internal)?;
         if let Some((active_term, changed_at)) = non_ended
-            && (!deps.feed.is_terminal_gone(&active_term)
+            && (!deps
+                .feed
+                .is_session_terminal_gone(tower_id, holder, &active_term)
                 || snapshot_at.is_some_and(|snap| changed_at.is_some_and(|t| t > snap)))
         {
             return Ok(None);
