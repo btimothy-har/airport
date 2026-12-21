@@ -140,3 +140,67 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
             .contains("a closed flight of this tower had that name and still holds open tickets")
     );
 }
+
+#[tokio::test]
+async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
+    let h = crate::machine::test_support::LaunchHarness::new("callsign-beside", true);
+    let main_s = h.main.to_string_lossy().into_owned();
+    // Seed kestrel-11 on tw_1, and fill every other pickable callsign in tw_2 EXCEPT
+    // kestrel-12 (same bird as tw_1) and wren-99 (unused bird on tw_1).
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', '/other', '/other', 1000)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                 VALUES ('tw_1', 'kestrel-11', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                [],
+            )
+            .map_err(internal)?;
+            let tx = c.unchecked_transaction().map_err(internal)?;
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
+                         VALUES ('tw_2', ?1, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                    )
+                    .map_err(internal)?;
+                for bird in BIRDS {
+                    for n in 10..=99u32 {
+                        let name = format!("{bird}-{n}");
+                        if name == "kestrel-11" || name == "kestrel-12" || name == "wren-99" {
+                            continue;
+                        }
+                        stmt.execute([&name]).map_err(internal)?;
+                    }
+                }
+            }
+            tx.commit().map_err(internal)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let resp = handle_new_flight(
+        h.state.clone(),
+        "tw_1".into(),
+        NewFlightRequest {
+            id: None,
+            title: "Auto".into(),
+            charter: "Go".into(),
+            repo: Some(main_s),
+            effort: None,
+        },
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        text.contains("flight wren-99:"),
+        "expected unused bird wren-99 over kestrel-12, got: {text}"
+    );
+}

@@ -2,6 +2,7 @@ pub mod assign;
 pub mod close;
 pub mod contract;
 pub mod feed;
+pub(crate) mod flight_repo;
 pub mod launch;
 pub mod launch_files;
 pub(crate) mod live;
