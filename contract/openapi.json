@@ -7399,14 +7399,7 @@
             ]
           },
           "restore": {
-            "type": "boolean",
-            "default": true
-          },
-          "workspace_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "boolean"
           }
         }
       },

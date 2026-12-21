@@ -216,6 +216,7 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
                     app: Some("omp".into()),
                     state: StatusState::Idle,
                 }),
+                status_present: true,
                 status_ms: None,
                 pid: Some(1),
                 argv: vec![],

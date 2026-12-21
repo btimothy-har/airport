@@ -402,7 +402,7 @@ pub(super) async fn ensure_controller(
         .get_terminal(&current.terminal)
         .await
         .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
-    if info.status.is_some() {
+    if !info.status_present || info.status.is_some() {
         return Ok((EnsureOutcome::Kept, Some(tower)));
     }
     let fg_name = info.foreground.as_ref().map(|f| f.name.as_str());

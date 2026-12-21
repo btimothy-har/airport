@@ -39,7 +39,7 @@ async fn run_open_tower(
     state: &AppState,
     req: OpenTowerRequest,
 ) -> Result<OpenTowerResponse, OpenError> {
-    let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable)?;
+    let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
     let client = state.machine.herdr_client()?;
     let user_home = state
         .machine
@@ -52,30 +52,27 @@ async fn run_open_tower(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let mut target_ws = req
-        .workspace_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-
-    if chosen_folder.is_some() && target_ws.is_some() {
-        return Err(OpenError::BadRequest(
-            "give folder or workspace_id, not both".into(),
-        ));
-    }
-    if let Some(folder) = chosen_folder
-        && !Path::new(folder).is_absolute()
-    {
-        return Err(OpenError::BadRequest(
-            "folder must be an absolute path".into(),
-        ));
-    }
 
     let mut made_space: Option<String> = None;
-    if let Some(folder) = chosen_folder
-        && target_ws.is_none()
-    {
+    if let Some(folder) = chosen_folder {
+        if !Path::new(folder).is_absolute() {
+            return Err(OpenError::BadRequest(
+                "folder must be an absolute path".into(),
+            ));
+        }
+        let folder_path = std::path::PathBuf::from(folder);
+        let is_dir = tokio::task::spawn_blocking(move || {
+            std::fs::metadata(&folder_path)
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+        })
+        .await
+        .map_err(|e| OpenError::Internal(format!("check folder task failed: {e}")))?;
+        if !is_dir {
+            return Err(OpenError::BadRequest(format!(
+                "folder is not an existing directory: {folder}"
+            )));
+        }
         let before = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
         let before_known = known_map(state.store.list_towers(None, None)?);
         ensure_folder_available(
@@ -90,8 +87,7 @@ async fn run_open_tower(
         let folder_s = folder.to_string();
         let created_ws =
             run_blocking_app(state, move |env| new_space(&SystemRunner, env, &folder_s)).await?;
-        made_space = Some(created_ws.clone());
-        target_ws = Some(created_ws);
+        made_space = Some(created_ws);
     }
 
     let result = run_open_in_space(
@@ -99,7 +95,7 @@ async fn run_open_tower(
         &client,
         user_home,
         &live,
-        target_ws.as_deref(),
+        made_space.as_deref(),
         req.restore,
     )
     .await;
@@ -112,9 +108,9 @@ async fn run_open_tower(
             {
                 let has_ctrl = state
                     .store
-                    .list_towers(None, Some(&space_id))
-                    .ok()
-                    .and_then(|ts| ts.into_iter().next())
+                    .list_towers(None, Some(&space_id))?
+                    .into_iter()
+                    .next()
                     .and_then(|t| t.controller)
                     .is_some();
                 let layout = if has_ctrl {
@@ -126,11 +122,7 @@ async fn run_open_tower(
                     "{}; the workspace {space_id} was {layout}: run airport open tower in it",
                     err.message()
                 );
-                return Err(match err {
-                    OpenError::BadRequest(_) => OpenError::BadRequest(wrapped),
-                    OpenError::HerdrApp(_) => OpenError::HerdrApp(wrapped),
-                    _ => OpenError::Internal(wrapped),
-                });
+                return Err(err.with_message(wrapped));
             }
             Err(err)
         }
@@ -259,9 +251,17 @@ pub async fn open_tower(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    let _guard = state.machine.open_tower_lock().lock_owned().await;
-    match run_open_tower(&state, req).await {
-        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
-        Err(err) => err.into_response(),
+    let handle = tokio::spawn(async move {
+        let _guard = state.machine.open_tower_lock().lock_owned().await;
+        run_open_tower(&state, req).await
+    });
+    match handle.await {
+        Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
+        Ok(Err(err)) => err.into_response(),
+        Err(err) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            format!("open tower task failed: {err}"),
+        ),
     }
 }

@@ -133,6 +133,7 @@ fn terminal_activity_and_last_activity_transitions() {
             parent: None,
             foreground: None,
             status: st.map(|state| TerminalStatus { app: None, state }),
+            status_present: true,
             status_ms: ms,
             pid: None,
             argv: vec![],

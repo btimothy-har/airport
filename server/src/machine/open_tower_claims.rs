@@ -22,7 +22,7 @@ use std::{fs, io};
 pub(super) enum OpenError {
     BadRequest(String),
     FolderClaimed(String),
-    HerdrUnavailable,
+    HerdrUnavailable(Option<String>),
     HerdrApp(String),
     Internal(String),
     Store(StoreError),
@@ -39,7 +39,10 @@ impl OpenError {
         match self {
             Self::BadRequest(msg) => api_error(StatusCode::BAD_REQUEST, "bad_request", msg),
             Self::FolderClaimed(msg) => api_error(StatusCode::CONFLICT, "folder_claimed", msg),
-            Self::HerdrUnavailable => crate::machine::live::herdr_unavailable(),
+            Self::HerdrUnavailable(None) => crate::machine::live::herdr_unavailable(),
+            Self::HerdrUnavailable(Some(msg)) => {
+                api_error(StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable", msg)
+            }
             Self::HerdrApp(msg) => api_error(StatusCode::BAD_GATEWAY, "herdr_app_error", msg),
             Self::Internal(msg) => {
                 api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
@@ -58,7 +61,8 @@ impl OpenError {
             | Self::FolderClaimed(m)
             | Self::HerdrApp(m)
             | Self::Internal(m) => m,
-            Self::HerdrUnavailable => "cannot reach Herdr core: try again shortly",
+            Self::HerdrUnavailable(Some(m)) => m,
+            Self::HerdrUnavailable(None) => "cannot reach Herdr core: try again shortly",
             Self::Store(err) => match err {
                 StoreError::BadRequest(m)
                 | StoreError::Forbidden(m)
@@ -66,6 +70,23 @@ impl OpenError {
                 | StoreError::Conflict(m)
                 | StoreError::Internal(m) => m,
             },
+        }
+    }
+
+    pub(super) fn with_message(self, msg: String) -> Self {
+        match self {
+            Self::BadRequest(_) => Self::BadRequest(msg),
+            Self::FolderClaimed(_) => Self::FolderClaimed(msg),
+            Self::HerdrUnavailable(_) => Self::HerdrUnavailable(Some(msg)),
+            Self::HerdrApp(_) => Self::HerdrApp(msg),
+            Self::Internal(_) => Self::Internal(msg),
+            Self::Store(err) => Self::Store(match err {
+                StoreError::BadRequest(_) => StoreError::BadRequest(msg),
+                StoreError::Forbidden(_) => StoreError::Forbidden(msg),
+                StoreError::NotFound(_) => StoreError::NotFound(msg),
+                StoreError::Conflict(_) => StoreError::Conflict(msg),
+                StoreError::Internal(_) => StoreError::Internal(msg),
+            }),
         }
     }
 }

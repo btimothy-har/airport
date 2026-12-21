@@ -123,6 +123,7 @@ mod tests {
             parent: None,
             foreground: None,
             status: None,
+            status_present: true,
             status_ms: None,
             pid: Some(100),
             argv: vec![],
