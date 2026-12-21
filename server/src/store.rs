@@ -8,13 +8,8 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-type SchemaMigrate = fn(&rusqlite::Transaction<'_>) -> Result<(), String>;
-
-struct SchemaStep {
-    name: &'static str,
-    ddl: &'static [&'static str],
-    migrate: Option<SchemaMigrate>,
-}
+/// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
+const SCHEMA_VERSION: i64 = 17;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -23,10 +18,17 @@ CREATE TABLE towers (
     place_path TEXT NOT NULL,
     repo_label TEXT,
     controller_terminal_key TEXT,
-    taken_from TEXT,
     reports_enabled INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    label TEXT,
+    folder TEXT,
+    space_folder TEXT,
+    repo_json TEXT,
+    controller_json TEXT,
+    created_log_cursor INTEGER,
+    ended_at INTEGER
 );
+CREATE UNIQUE INDEX idx_towers_active_place_key ON towers (place_key) WHERE ended_at IS NULL;
 CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_type TEXT NOT NULL,
@@ -42,100 +44,17 @@ CREATE TABLE server_meta (
 INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');
 ";
 
-const MIN_EXISTING_SCHEMA_VERSION: usize = 17;
-
-/// Ordered, append-only schema steps; `PRAGMA user_version` equals the count applied.
-/// Later pieces append one step here without touching any version number.
-const SCHEMA_STEPS: &[SchemaStep] = &[
-    SchemaStep {
-        name: "core",
-        ddl: &[CORE_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "auth_and_deliveries",
-        ddl: &[crate::auth::TOKENS_DDL, crate::deliveries::DELIVERIES_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "workspace_core",
-        ddl: &[crate::workspace::store::WORKSPACE_CORE_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "scratchpad",
-        ddl: &[crate::scratchpad::SCRATCHPAD_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "message_board",
-        ddl: &[crate::message_board::MESSAGE_BOARD_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "agents",
-        ddl: &[crate::agents::AGENTS_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "plans",
-        ddl: &[crate::plans::PLANS_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "tickets",
-        ddl: &[crate::tickets::TICKETS_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "controller_session_needs",
-        ddl: &[crate::agents::CONTROLLER_SESSION_NEEDS_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "folder_claims",
-        ddl: &[crate::agents::FOLDER_CLAIMS_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "place_settings",
-        ddl: &[crate::places::PLACES_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "unique_session_omp_id",
-        ddl: &[crate::agents::SESSIONS_UNIQUE_OMP_ID_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "ticket_update_kind",
-        ddl: &[crate::tickets::TICKET_UPDATE_KIND_DDL],
-        migrate: Some(crate::tickets::backfill_ticket_update_kinds),
-    },
-    SchemaStep {
-        name: "session_presence",
-        ddl: &[crate::agents::SESSIONS_PRESENCE_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "session_activity_and_conditions",
-        ddl: &[crate::agents::SESSION_ACTIVITY_AND_CONDITIONS_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "flight_conditions_per_condition_key",
-        ddl: &[crate::agents::FLIGHT_CONDITIONS_PER_CONDITION_KEY_DDL],
-        migrate: None,
-    },
-    SchemaStep {
-        name: "towers_permanent_id",
-        ddl: &[
-            "ALTER TABLE towers ADD COLUMN ended_at INTEGER;
-             ALTER TABLE towers DROP COLUMN taken_from;
-             CREATE UNIQUE INDEX idx_towers_active_place_key ON towers (place_key) WHERE ended_at IS NULL;",
-        ],
-        migrate: None,
-    },
+const SCHEMA_DDL: &[&str] = &[
+    CORE_DDL,
+    crate::auth::TOKENS_DDL,
+    crate::deliveries::DELIVERIES_DDL,
+    crate::workspace::store::WORKSPACE_CORE_DDL,
+    crate::scratchpad::SCRATCHPAD_DDL,
+    crate::message_board::MESSAGE_BOARD_DDL,
+    crate::agents::AGENTS_DDL,
+    crate::plans::PLANS_DDL,
+    crate::tickets::TICKETS_DDL,
+    crate::places::PLACES_DDL,
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -274,20 +193,12 @@ impl Drop for HomeLock {
     }
 }
 
-fn schema_version(conn: &Connection) -> Result<usize, String> {
+fn check_schema_version(conn: &Connection) -> Result<bool, String> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|e| format!("read user_version: {e}"))?;
-    let max_version = SCHEMA_STEPS.len() as i64;
-    if version < 0 || version > max_version {
-        return Err(format!(
-            "unsupported database user_version {version} (max supported {max_version})"
-        ));
-    }
-    if version > 0 && (version as usize) < MIN_EXISTING_SCHEMA_VERSION {
-        return Err(format!(
-            "database schema version {version} uses the old per-workspace tower layout and is not supported by this build (requires version {MIN_EXISTING_SCHEMA_VERSION}); move the old database and human-token aside to start fresh"
-        ));
+    if version == SCHEMA_VERSION {
+        return Ok(false);
     }
     if version == 0 {
         let existing: i64 = conn
@@ -296,35 +207,34 @@ fn schema_version(conn: &Connection) -> Result<usize, String> {
         if existing > 0 {
             return Err("refusing to initialize non-empty database with user_version 0".into());
         }
+        return Ok(true);
     }
-    Ok(version as usize)
+    Err(format!(
+        "this database was made by another build of the airport (schema version {version}, this build uses {SCHEMA_VERSION}): move it and its person token aside to start fresh"
+    ))
 }
 
-fn apply_schema_steps(conn: &mut Connection, from_version: usize) -> Result<(), String> {
-    for (idx, step) in SCHEMA_STEPS.iter().enumerate().skip(from_version) {
-        let next_version = idx + 1;
-        let tx = conn
-            .transaction()
-            .map_err(|e| format!("schema step {} tx: {e}", step.name))?;
-        for sql in step.ddl {
-            tx.execute_batch(sql)
-                .map_err(|e| format!("schema step {} ddl: {e}", step.name))?;
-        }
-        if let Some(migrate) = step.migrate {
-            migrate(&tx).map_err(|e| format!("schema step {} migrate: {e}", step.name))?;
-        }
-        tx.execute_batch(&format!("PRAGMA user_version = {next_version};"))
-            .map_err(|e| format!("schema step {} user_version: {e}", step.name))?;
-        tx.commit()
-            .map_err(|e| format!("schema step {} commit: {e}", step.name))?;
+fn apply_fresh_schema(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("schema init tx: {e}"))?;
+    for sql in SCHEMA_DDL {
+        tx.execute_batch(sql)
+            .map_err(|e| format!("schema init ddl: {e}"))?;
     }
+    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
+        .map_err(|e| format!("schema init user_version: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("schema init commit: {e}"))?;
     Ok(())
 }
 
 #[cfg(unix)]
 pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), String> {
-    let version = schema_version(conn)?;
-    apply_schema_steps(conn, version)
+    if check_schema_version(conn)? {
+        apply_fresh_schema(conn)?;
+    }
+    Ok(())
 }
 
 fn mint_tower_id() -> Result<String, StoreError> {
@@ -356,13 +266,15 @@ impl Store {
             ));
         }
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
-        let version = schema_version(&conn)?;
+        let needs_init = check_schema_version(&conn)?;
         set_mode(path, 0o600)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
         )
         .map_err(|e| format!("pragmas: {e}"))?;
-        apply_schema_steps(&mut conn, version)?;
+        if needs_init {
+            apply_fresh_schema(&mut conn)?;
+        }
         if let Err(err) = crate::auth::ensure_bootstrap_human_token(
             &conn,
             home_dir,
@@ -384,7 +296,7 @@ impl Store {
             conn: Mutex::new(conn),
             cfg,
             home_dir: home_dir.to_path_buf(),
-            created: version == 0,
+            created: needs_init,
         })
     }
 
@@ -785,44 +697,59 @@ mod tests {
     }
 
     #[test]
-    fn older_schema_is_refused_without_modifying_file() {
-        let home = temp_dir("old");
-        let db_path = home.join("airport.db");
-        let conn = Connection::open(&db_path).expect("open v1 db");
-        conn.execute_batch(CORE_DDL).expect("apply step 1");
-        conn.execute_batch("PRAGMA user_version = 1;")
-            .expect("set v1");
-        drop(conn);
-
-        let before = fs::read(&db_path).expect("read before");
-        let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
-            Ok(_) => panic!("old schema version must be refused"),
-            Err(err) => err,
-        };
-        assert!(err.contains("old per-workspace tower layout"), "{err}");
-        assert_eq!(fs::read(&db_path).expect("read after"), before);
-        assert!(!home.join("human-token").exists());
-        let _ = fs::remove_dir_all(&home);
+    fn other_schema_versions_are_refused_without_modifying_file() {
+        for other_version in [-1, 1, SCHEMA_VERSION - 1, SCHEMA_VERSION + 1] {
+            let home = temp_dir(&format!("ver-{other_version}"));
+            let db_path = home.join("airport.db");
+            {
+                let conn = Connection::open(&db_path).expect("open db");
+                conn.execute_batch(&format!(
+                    "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
+                     INSERT INTO sentinel VALUES (1);
+                     PRAGMA user_version = {other_version};"
+                ))
+                .expect("seed db");
+            }
+            let before = fs::read(&db_path).expect("read before");
+            let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
+                Ok(_) => panic!("schema version {other_version} must be refused"),
+                Err(err) => err,
+            };
+            assert_eq!(
+                err,
+                format!(
+                    "this database was made by another build of the airport (schema version {other_version}, this build uses {SCHEMA_VERSION}): move it and its person token aside to start fresh"
+                )
+            );
+            assert_eq!(fs::read(&db_path).expect("read after"), before);
+            assert!(!home.join("human-token").exists());
+            let _ = fs::remove_dir_all(&home);
+        }
     }
 
     #[test]
-    fn higher_schema_version_is_refused_without_modifying_file() {
-        let home = temp_dir("future");
+    fn nonempty_zero_version_database_is_refused_without_modifying_file() {
+        let home = temp_dir("ver-0-nonempty");
         let db_path = home.join("airport.db");
-        let future_version = SCHEMA_STEPS.len() as i64 + 1;
         {
-            let conn = Connection::open(&db_path).expect("open future db");
-            conn.execute_batch(&format!("PRAGMA user_version = {future_version};"))
-                .expect("set future version");
+            let conn = Connection::open(&db_path).expect("open db");
+            conn.execute_batch(
+                "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
+                 INSERT INTO sentinel VALUES (1);",
+            )
+            .expect("seed db");
         }
         let before = fs::read(&db_path).expect("read before");
         let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
-            Ok(_) => panic!("future schema version must be refused"),
+            Ok(_) => panic!("non-empty user_version 0 database must be refused"),
             Err(err) => err,
         };
-        assert!(err.contains("unsupported database user_version"), "{err}");
-        let after = fs::read(&db_path).expect("read after");
-        assert_eq!(before, after);
+        assert_eq!(
+            err,
+            "refusing to initialize non-empty database with user_version 0"
+        );
+        assert_eq!(fs::read(&db_path).expect("read after"), before);
+        assert!(!home.join("human-token").exists());
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -839,7 +766,7 @@ mod tests {
                     .map_err(internal)
             })
             .expect("read user_version");
-        assert_eq!(version, SCHEMA_STEPS.len() as i64);
+        assert_eq!(version, SCHEMA_VERSION);
         let columns: Vec<String> = first
             .with_conn(|conn| {
                 let mut stmt = conn
