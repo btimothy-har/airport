@@ -4,12 +4,15 @@ use crate::agents::flights::{
 use crate::agents::sessions::{SessionActivity, SessionPresence};
 use crate::agents::towers::contract::{
     ControllerInboxResponse, ControllerNewsResponse, ControllerState, FolderClaim,
-    InboxUnreadCounts, MarkControllerReadRequest, MarkInboxReadRequest, ScrubContextResponse,
-    Tower, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue, TowerStatusResponse,
-    TowerStatusTicketRef, UpdateControllerStateRequest, UpdateTowerRequest,
+    FolderClaimHolder, InboxUnreadCounts, MarkControllerReadRequest, MarkInboxReadRequest,
+    ScrubContextResponse, Tower, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
+    TowerStatusResponse, TowerStatusTicketRef, UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::message_board::store::unread_pilot_posts;
-use crate::store::{Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower};
+use crate::store::{
+    Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower, validate_workspace_id,
+    workspace_conflict,
+};
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
@@ -320,6 +323,11 @@ pub fn update_tower(
             "controller terminal and tab must be non-empty".into(),
         ));
     }
+    let workspace_id = req
+        .workspace_id
+        .as_ref()
+        .map(|value| value.as_deref().map(validate_workspace_id).transpose())
+        .transpose()?;
     let repo_json = req
         .repo
         .as_ref()
@@ -374,6 +382,7 @@ pub fn update_tower(
             .map(|c| c.terminal.clone())
             .or(existing.controller_terminal_key);
         let next_reports = req.reports_enabled.unwrap_or(existing.reports_enabled);
+        let next_workspace = workspace_id.unwrap_or(existing.workspace_id.as_deref());
 
         tx.execute(
             "UPDATE towers
@@ -385,7 +394,8 @@ pub fn update_tower(
                  folder = COALESCE(?7, folder),
                  space_folder = COALESCE(?8, space_folder),
                  repo_json = COALESCE(?9, repo_json),
-                 controller_json = COALESCE(?10, controller_json)
+                 controller_json = COALESCE(?10, controller_json),
+                 workspace_id = ?11
              WHERE id = ?1",
             params![
                 tower_id,
@@ -398,9 +408,10 @@ pub fn update_tower(
                 req.space_folder,
                 repo_json,
                 controller_json,
+                next_workspace,
             ],
         )
-        .map_err(internal)?;
+        .map_err(|err| workspace_conflict(&err, next_workspace).unwrap_or_else(|| internal(err)))?;
 
         let updated = tx
             .query_row(&select_sql, params![tower_id], row_to_tower)
@@ -1362,7 +1373,7 @@ pub fn get_scrub_context(
 #[derive(Debug)]
 pub enum ClaimOutcome {
     Claimed(FolderClaim),
-    Held(FolderClaim),
+    Held(FolderClaimHolder),
     TokenRevoked,
 }
 
@@ -1437,18 +1448,22 @@ pub fn claim_folder(
         let place_key = tower_place_key(&tx, tower_id)?;
         let existing = tx
             .query_row(
-                "SELECT place_key, tower_id, token_id, claimed_at
-                 FROM folder_claims WHERE place_key = ?1",
+                "SELECT c.place_key, c.tower_id, c.token_id, c.claimed_at, t.workspace_id
+                 FROM folder_claims c JOIN towers t ON t.id = c.tower_id WHERE c.place_key = ?1",
                 params![place_key],
-                row_to_claim,
+                |r| Ok((row_to_claim(r)?, r.get(4)?)),
             )
             .optional()
             .map_err(internal)?;
-        if let Some(claim) = existing {
+        if let Some((claim, workspace_id)) = existing {
             if claim.tower_id == tower_id && claim.token_id == token_id {
                 return Ok(ClaimOutcome::Claimed(claim));
             }
-            return Ok(ClaimOutcome::Held(claim));
+            return Ok(ClaimOutcome::Held(FolderClaimHolder {
+                place_key: claim.place_key,
+                tower_id: claim.tower_id,
+                workspace_id,
+            }));
         }
         let claim = FolderClaim {
             place_key,
@@ -1485,23 +1500,21 @@ pub fn release_folder_claim(
         ));
     }
     store.with_conn(|conn| {
-        match expected_token_id {
-            Some(tok) => {
-                conn.execute(
-                    "DELETE FROM folder_claims WHERE tower_id = ?1 AND token_id = ?2",
-                    params![tower_id, tok.trim()],
-                )
-                .map_err(internal)?;
-            }
-            None => {
-                conn.execute(
-                    "DELETE FROM folder_claims WHERE tower_id = ?1",
-                    params![tower_id],
-                )
-                .map_err(internal)?;
-            }
+        let tx = conn.transaction().map_err(internal)?;
+        let removed = tx
+            .execute(
+                "DELETE FROM folder_claims WHERE tower_id = ?1 AND (?2 IS NULL OR token_id = ?2)",
+                params![tower_id, expected_token_id.map(str::trim)],
+            )
+            .map_err(internal)?;
+        if removed > 0 {
+            tx.execute(
+                "UPDATE towers SET workspace_id = NULL WHERE id = ?1",
+                params![tower_id],
+            )
+            .map_err(internal)?;
         }
-        Ok(())
+        tx.commit().map_err(internal)
     })
 }
 
@@ -1531,6 +1544,7 @@ mod tests {
                     place_path: "/work/repo".into(),
                     repo_label: None,
                     controller_terminal_key: None,
+                    workspace_id: None,
                 },
                 &tx,
             )

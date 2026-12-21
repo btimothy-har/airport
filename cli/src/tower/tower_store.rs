@@ -119,6 +119,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             place_path: base.place_path.clone(),
             repo_label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
             controller_terminal_key: Some(format!("controller:{}", base.id)),
+            workspace_id: None,
         };
         match self
             .admin
@@ -195,6 +196,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             repo: base.repo.clone(),
             controller: Some(controller.clone()),
             reports_enabled: None,
+            workspace_id: None,
         };
         let _: Tower = self.admin.patch_json(&path, &req, true)?;
         Ok(())

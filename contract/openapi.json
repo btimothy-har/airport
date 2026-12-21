@@ -3020,6 +3020,24 @@
           "paths"
         ],
         "operationId": "list_towers",
+        "parameters": [
+          {
+            "name": "place_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -3188,6 +3206,16 @@
             }
           },
           "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "",
             "content": {
               "application/json": {
@@ -6389,6 +6417,12 @@
               "string",
               "null"
             ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -6829,6 +6863,12 @@
           },
           "tower_id": {
             "type": "string"
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -10084,6 +10124,12 @@
               "string",
               "null"
             ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -10522,6 +10568,12 @@
             ]
           },
           "space_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
             "type": [
               "string",
               "null"

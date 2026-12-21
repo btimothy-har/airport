@@ -94,6 +94,8 @@ pub struct Tower {
     pub repo: Option<PlaceRef>,
     #[serde(default)]
     pub controller: Option<ControllerRecord>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +139,8 @@ pub struct FolderClaimListResponse {
 pub struct FolderClaimHolder {
     pub place_key: String,
     pub tower_id: String,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +162,8 @@ pub struct CreateTowerRequest {
     pub repo_label: Option<String>,
     #[serde(default)]
     pub controller_terminal_key: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +181,19 @@ pub struct UpdateTowerRequest {
     pub controller: Option<ControllerRecord>,
     #[serde(default)]
     pub reports_enabled: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_workspace_patch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workspace_id: Option<Option<String>>,
+}
+
+fn deserialize_workspace_patch<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,4 +323,38 @@ pub struct TowerStatusResponse {
     pub place: Option<crate::PlaceSettings>,
     pub flights: Vec<TowerStatusFlight>,
     pub queue: TowerStatusQueue,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateTowerRequest;
+
+    #[test]
+    fn update_tower_workspace_id_omitted_vs_null_round_trips() {
+        let omitted = UpdateTowerRequest {
+            label: None,
+            folder: None,
+            space_folder: None,
+            repo: None,
+            controller: None,
+            workspace_id: None,
+            reports_enabled: None,
+        };
+        let omitted_val = serde_json::to_value(&omitted).unwrap();
+        assert!(omitted_val.get("workspace_id").is_none(), "{omitted_val}");
+        let back: UpdateTowerRequest = serde_json::from_value(omitted_val).unwrap();
+        assert_eq!(back.workspace_id, None);
+
+        let cleared = UpdateTowerRequest {
+            workspace_id: Some(None),
+            ..omitted
+        };
+        let cleared_val = serde_json::to_value(&cleared).unwrap();
+        assert_eq!(
+            cleared_val.get("workspace_id"),
+            Some(&serde_json::Value::Null)
+        );
+        let back: UpdateTowerRequest = serde_json::from_value(cleared_val).unwrap();
+        assert_eq!(back.workspace_id, Some(None));
+    }
 }

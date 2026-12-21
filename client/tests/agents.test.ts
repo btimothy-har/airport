@@ -44,6 +44,15 @@ describe("agents client", () => {
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
 	});
 
+	test("tower filters and explicit workspace clearing go through the client", async () => {
+		const agents = await agentsAtTower();
+		await agents.createTower({ id: "t2", place_key: "/tmp/t2", place_path: "/tmp/t2", workspace_id: "ws-two" });
+		expect((await agents.listTowers({ workspace_id: "ws-two" })).map(t => t.id)).toEqual(["t2"]);
+		expect((await agents.listTowers({ place_key: "/tmp/t1" })).map(t => t.id)).toEqual(["t1"]);
+		await agents.updateTower("t2", { workspace_id: null });
+		expect(await agents.listTowers({ workspace_id: "ws-two" })).toEqual([]);
+	});
+
 	test("tower settings are visible through tower lookup and scrub context", async () => {
 		const agents = await agentsAtTower();
 		await agents.updateTower("t1", { label: "renamed", reports_enabled: true });

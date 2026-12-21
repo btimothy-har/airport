@@ -13,6 +13,7 @@ fn mk_tower(id: &str, place_key: &str, label: &str) -> Tower {
         repo_label: Some(label.into()),
         controller_terminal_key: None,
         ended_at: None,
+        workspace_id: None,
         reports_enabled: false,
         created_at: 0,
         label: None,
