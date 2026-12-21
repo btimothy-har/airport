@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::FakeClock;
+use airport_machine::flight_state::is_main;
 use airport_machine::run::{CommandOutput, RunOptions};
 use std::collections::HashMap;
 use std::fs;

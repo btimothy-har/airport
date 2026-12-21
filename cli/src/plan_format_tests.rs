@@ -1,7 +1,7 @@
 use super::*;
 use airport_protocol::{
-    PlanActor, PlanCheck, PlanFinding, PlanFindingAnswer, PlanHold, PlanLogEntry, PlanPriority,
-    PlanText,
+    PlanActor, PlanCheck, PlanFinding, PlanFindingAnswer, PlanFindingDisposition, PlanHold,
+    PlanLogEntry, PlanPriority, PlanStep, PlanStepKind, PlanText,
 };
 
 fn base_plan() -> Plan {
