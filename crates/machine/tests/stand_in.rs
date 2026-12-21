@@ -330,7 +330,8 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
         let mut ts = Vec::new();
         drop(accept_sub(&listener, 21, "[]").await);
         ts.push(Instant::now());
-        for _ in 0..2 {
+        // Three rejected attempts: capped waits are 20, 40, 50, 50ms (uncapped would reach 160ms).
+        for _ in 0..3 {
             let (s, _) = listener.accept().await.unwrap();
             ts.push(Instant::now());
             drop(s);
@@ -353,7 +354,7 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
     let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
         .with_reconnect_policy(ReconnectPolicy {
             initial_delay: Duration::from_millis(20),
-            max_delay: Duration::from_millis(80),
+            max_delay: Duration::from_millis(50),
             multiplier: 2,
         })
         .subscribe();
@@ -367,13 +368,55 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
     drop(stream);
 
     let ts = server.await.unwrap();
-    let (d1, d2, d3, d4) = (ts[1] - ts[0], ts[2] - ts[1], ts[3] - ts[2], ts[5] - ts[4]);
+    let (d1, d2, d3, d4, d5) = (
+        ts[1] - ts[0],
+        ts[2] - ts[1],
+        ts[3] - ts[2],
+        ts[4] - ts[3],
+        ts[6] - ts[5],
+    );
     assert!(
         d1 >= Duration::from_millis(15)
             && d2 >= Duration::from_millis(30)
-            && d3 >= Duration::from_millis(65)
-            && d4 < Duration::from_millis(60),
-        "d1={d1:?} d2={d2:?} d3={d3:?} d4={d4:?}"
+            && d3 >= Duration::from_millis(40)
+            && d3 < Duration::from_millis(75)
+            && d4 >= Duration::from_millis(40)
+            && d4 < Duration::from_millis(100)
+            && d5 < Duration::from_millis(40),
+        "d1={d1:?} d2={d2:?} d3={d3:?} d4={d4:?} d5={d5:?}"
+    );
+
+    // Clamping: initial_delay > max_delay is clamped to max_delay and multiplier 0 behaves as 1.
+    let clamp_sock = tmp.path("clamp.sock");
+    let clamp_listener = UnixListener::bind(&clamp_sock).unwrap();
+    let clamp_srv = tokio::spawn(async move {
+        drop(accept_sub(&clamp_listener, 0, "[]").await);
+        let dropped_at = Instant::now();
+        let (mut r, _w) = accept_sub(&clamp_listener, 0, "[]").await;
+        let reconnected_at = Instant::now();
+        let _ = read_req(&mut r).await;
+        reconnected_at - dropped_at
+    });
+    let mut clamp_stream = HerdrClient::new(HerdrEndpoint::from_socket(&clamp_sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(200),
+            max_delay: Duration::from_millis(25),
+            multiplier: 0,
+        })
+        .subscribe();
+    assert!(matches!(
+        next_ev(&mut clamp_stream).await,
+        StreamEvent::Connected(_)
+    ));
+    assert!(matches!(
+        next_ev(&mut clamp_stream).await,
+        StreamEvent::Reconnected(_)
+    ));
+    drop(clamp_stream);
+    let clamp_wait = clamp_srv.await.unwrap();
+    assert!(
+        clamp_wait < Duration::from_millis(100),
+        "expected initial_delay clamped to max_delay (25ms), got {clamp_wait:?}"
     );
 }
 
