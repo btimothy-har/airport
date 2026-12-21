@@ -28,7 +28,7 @@ fn local_tm(at_ms: i64) -> libc::tm {
     }
 }
 
-pub fn stamp(at_ms: i64) -> String {
+fn stamp(at_ms: i64) -> String {
     let tm = local_tm(at_ms);
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",

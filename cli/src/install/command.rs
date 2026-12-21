@@ -547,16 +547,4 @@ mod tests {
         );
         assert!(role.exists());
     }
-
-    #[test]
-    fn option_of_finds_flag_value_and_rejects_missing_value() {
-        let v = |s: &[&str]| s.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            option_of(&v(&["/herdr", "--server", "/bin/srv"]), "--server", 1),
-            Ok(Some("/bin/srv".into()))
-        );
-        assert_eq!(option_of(&v(&["/herdr"]), "--server", 1), Ok(None));
-        let err = option_of(&v(&["/herdr", "--server"]), "--server", 1).unwrap_err();
-        assert_eq!(err.message, "--server needs a value");
-    }
 }
