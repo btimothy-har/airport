@@ -271,7 +271,9 @@ describe("server session presence", () => {
 		expect(sameRun.body.run_id).toBe("r1");
 		standIn.sendFinished("p1");
 		await waitForSession(url, humanToken, "t1", key, s => s.presence === "ended");
-		standIn.sendStarted("p1");
+		standIn.setNextSnapshot([{ address: "p1", state: "live" }]);
+		standIn.dropClient();
+		await standIn.waitConnected(2);
 		const fresh = await registerSession(url, pilot.raw, "t1", { key, terminal: "p1" });
 		expect(fresh.status).toBe(201);
 		expect(fresh.body).toMatchObject({ presence: "live", ended_reason: null });
