@@ -208,6 +208,7 @@ impl CommandRunner for StatefulHerdr {
                 }
                 ok("{}".into())
             }
+            ("hc", Some("label"), _) => ok("{}".into()),
             other => panic!("unexpected command {other:?}"),
         }
     }

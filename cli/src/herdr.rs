@@ -108,6 +108,17 @@ fn hc_json_opt<T: DeserializeOwned>(
     decode(&label, body.unwrap())
 }
 
+pub fn label_terminal(
+    runner: &dyn CommandRunner,
+    terminal: &str,
+    labels: &[(&str, &str)],
+) -> Result<(), HerdrError> {
+    let assignments: Vec<_> = labels.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut args = vec!["label", "--json", terminal];
+    args.extend(assignments.iter().map(String::as_str));
+    hc_json::<Value>(runner, &args).map(|_| ())
+}
+
 pub fn app_json<T: DeserializeOwned>(
     runner: &dyn CommandRunner,
     args: &[&str],

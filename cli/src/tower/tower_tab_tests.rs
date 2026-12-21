@@ -408,6 +408,7 @@ fn open_controller_verifies_payload_writes_and_rollback() {
         ("herdr-app", "do") if args[1] == "tab.new" => {
             ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
         }
+        ("hc", "label") => ok("{}"),
         ("herdr-app", "do") if args[1] == "tab.move" || args[1] == "pane.split" => ok("{}"),
         ("herdr-app", "ls") => ok(&ls_after),
         _ => fail("unexpected"),
@@ -598,7 +599,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         let body = (*hc_body).to_string();
         let r = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
             ("hc", "get") => ok(&body),
-            ("hc", "send") => ok("{}"),
+            ("hc", "send" | "label") => ok("{}"),
             _ => fail("unexpected"),
         });
         let out =
@@ -665,7 +666,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
     ]);
     let r_home = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#),
-        ("hc", "send") => ok("{}"),
+        ("hc", "send" | "label") => ok("{}"),
         _ => fail("unexpected"),
     });
     ensure_controller(
@@ -773,7 +774,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
     assert!(old_p.omp_sessions.join("s.jsonl").exists());
     assert!(fs::symlink_metadata(f.p.dir.join("controller.token")).is_err());
 
-    // Tower with no controller returns Created, opens controller tab without listing towers.
+    // Even if both label attempts fail, create and record the controller without rolling back.
     let http_resume = FakeHttp::new(&[
         raw(200, &base_json),
         raw(200, r#"{"claims":[]}"#),
@@ -787,6 +788,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         ("herdr-app", "do") if args[1] == "tab.new" => {
             ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
         }
+        ("hc", "label") => fail("label unavailable"),
         ("herdr-app", "do") if args[1] == "tab.move" || args[1] == "pane.split" => ok("{}"),
         ("herdr-app", "ls") => ok(&ls_after),
         _ => fail("unexpected"),
@@ -818,6 +820,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         ("hc", "get") => ok(&format!(
             r#"{{"cwd":"{ad_folder}","argv":["omp","--system-prompt-template={role}"]}}"#
         )),
+        ("hc", "label") => ok("{}"),
         ("git", "rev-parse") => fail(not_git),
         _ => fail("unexpected"),
     });

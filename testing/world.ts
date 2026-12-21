@@ -42,7 +42,7 @@ interface FakeTerminal {
 	parent: string | null;
 	/** The `hc run --name`; none for a terminal Herdr made. */
 	name: string | null;
-	/** The terminal's own labels (`hc run --label`); `hc get` adds the workspace labels of a terminal Herdr made. */
+	/** The terminal's own labels (`hc run --label` or `hc label`); `hc get` adds workspace labels. */
 	labels: Record<string, string>;
 	/** `created_ms` of `hc get`: when the core made the terminal, in the clock of the airport's `ctx.now()`. A test deletes it to script an `hc` that gives none. */
 	createdMs?: number;
@@ -114,10 +114,15 @@ function parseRun(args: string[]): LaunchCall | undefined {
 	if (fixed.some((flag, index) => flags[index] !== flag)) return undefined;
 	const rest = flags.slice(fixed.length);
 	const parent = rest[0] === "--parent" ? rest.splice(0, 2)[1] : undefined;
-	if (rest.length !== 6 || rest[0] !== "--name" || rest[2] !== "--cwd" || rest[4] !== "--label") return undefined;
+	if (rest.length < 4 || rest.length % 2 !== 0 || rest[0] !== "--name" || rest[2] !== "--cwd") return undefined;
 	if (argv.length < 15 || argv.length > 18 || argv[1] !== "-lic" || argv[3] !== "flight") return undefined;
-	const [key, ...value] = rest[5].split("=");
-	return { parent, name: rest[1], cwd: rest[3], labels: { [key]: value.join("=") }, argv };
+	const labels: Record<string, string> = {};
+	for (let i = 4; i < rest.length; i += 2) {
+		const eq = rest[i + 1].indexOf("=");
+		if (rest[i] !== "--label" || eq <= 0) return undefined;
+		labels[rest[i + 1].slice(0, eq)] = rest[i + 1].slice(eq + 1);
+	}
+	return { parent, name: rest[1], cwd: rest[3], labels, argv };
 }
 
 /**
@@ -288,7 +293,8 @@ export class World {
 	};
 
 	#hc(args: string[]): Result {
-		const target = args[TERMINAL_ARG[args[0]]];
+		const addressIndex = args[0] === "label" ? (args[1] === "--json" ? 2 : 1) : TERMINAL_ARG[args[0]];
+		const target = args[addressIndex];
 		const failure = this.hcFail.get(`${args[0]}:${target}`) ?? this.hcFail.get(args[0]);
 		if (failure) return hcError(failure.kind, failure.message);
 		if (args[0] === "get" && args[2] === "--json" && args.length === 3) {
@@ -300,6 +306,22 @@ export class World {
 				if (tab) Object.assign(labels, { "herdr.space": space.id, "herdr.tab": tab.id });
 			}
 			return reply({ address: args[1], ...terminal, labels, created_ms: terminal.createdMs });
+		}
+		if (args[0] === "label") {
+			const terminal = this.terminals.get(target);
+			if (!terminal) return hcError("not_found", `no terminal ${target}`);
+			const assignments = args.slice(addressIndex + 1);
+			if (assignments.length === 0 || assignments.some(label => label.indexOf("=") <= 0)) {
+				return hcError("invalid_params", "expected key=value labels");
+			}
+			for (const label of assignments) {
+				const eq = label.indexOf("=");
+				const key = label.slice(0, eq);
+				const value = label.slice(eq + 1);
+				if (value === "") delete terminal.labels[key];
+				else terminal.labels[key] = value;
+			}
+			return reply({ address: target, ...terminal });
 		}
 		if (args.join(" ") === "ls --all --json") {
 			const terminals = [...this.terminals].map(([address, terminal]) => ({ address, state: terminal.state, ...(terminal.status ? { status: terminal.status.state } : {}) }));

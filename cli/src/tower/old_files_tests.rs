@@ -121,7 +121,11 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             mk_fl("f2", "t-shell"),
             mk_fl("f3", "t-exited"),
             mk_fl("f4", "t-bad"),
-            mk_fl("f5", "t-numlbl")
+            mk_fl("f5", "t-numlbl"),
+            mk_fl("f6", "t-wrong-tower"),
+            mk_fl("f7", "t-wrong-role"),
+            mk_fl("f8", "t-wrong-flight"),
+            mk_fl("f9", "t-legacy")
         ]
     }))
     .unwrap();
@@ -142,7 +146,11 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
                     {"address":"t-shell","state":"live","status":null},
                     {"address":"t-exited","state":"exited","status":"idle"},
                     {"address":"t-bad","state":"live","status":"idle"},
-                    {"address":"t-numlbl","state":"live","status":"idle"}
+                    {"address":"t-numlbl","state":"live","status":"idle"},
+                    {"address":"t-wrong-tower","state":"live","status":"idle"},
+                    {"address":"t-wrong-role","state":"live","status":"idle"},
+                    {"address":"t-wrong-flight","state":"live","status":"idle"},
+                    {"address":"t-legacy","state":"live","status":"idle"}
                 ]}"#),
             // Non-string extra label must not hide controller or flight terminals.
             "get" if args[1] == "t-ctrl" => ok(&format!(

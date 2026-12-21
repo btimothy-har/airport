@@ -17,6 +17,7 @@ function withTempInstall(target: CliTarget): CliTarget {
 	tempDirs.push(install);
 	fs.mkdirSync(path.join(install, "prompts/templates"), { recursive: true });
 	fs.writeFileSync(path.join(install, "prompts/templates/CONTROLLER_TEMPLATE.md"), "controller of {{label}}\n{{scope}}\n");
+	fs.writeFileSync(path.join(install, "prompts/templates/FLIGHT_TEMPLATE.md"), "flight {{flight}} of {{tower}} {{where}}\n");
 	fs.mkdirSync(path.join(install, "bin"), { recursive: true });
 	const bin = path.join(install, "bin/airport");
 	fs.copyFileSync(target.cmd[0], bin);
@@ -118,4 +119,32 @@ describeCli("airport open tower CLI specs", target => {
 		expect((await admin.agents.listTowers()).map(t => t.id)).toEqual(["sp1"]);
 		expect(sp2.tabs.some(t => t.name === "tower")).toBe(false);
 	});
+
+	test("opening a tower and launching a flight label both terminals with their Airport identities", async () => {
+		const f = await createCliFixture({ server: true });
+		const runTarget = withTempInstall(target);
+		const space = f.world.space("sp1", f.repo);
+		f.world.shown = { space: "sp1", tab: space.tabs[0].id };
+
+		const opened = await f.run(runTarget, ["open", "tower"]);
+		expect(opened).toMatchObject({ code: 0, stderr: "" });
+		const controller = space.tabs[0].terminals[0];
+		expect(f.world.terminals.get(controller)?.labels).toEqual({
+			"airport.tower": "sp1",
+			"airport.role": "controller",
+		});
+
+		const launched = await f.run(runTarget, ["new"], {
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: controller },
+			stdin: JSON.stringify({ id: "kestrel-10", title: "Fix parser", charter: "Ship it" }),
+		});
+		expect(launched).toMatchObject({ code: 0, stderr: "" });
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		const [flight] = await admin.agents.listFlights("sp1");
+		expect(f.world.terminals.get(flight.terminal)?.labels).toEqual({
+			"airport.tower": "sp1",
+			"airport.role": "flight",
+			"airport.flight": "kestrel-10",
+		});
+	}, 30_000);
 });
