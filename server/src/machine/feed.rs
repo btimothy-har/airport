@@ -1,15 +1,18 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use airport_machine::{
-    HerdrClient, HerdrEndpoint, StreamEvent, Terminal, TerminalState, TerminalTable,
+    HerdrClient, HerdrEndpoint, StatusState, StreamEvent, Terminal, TerminalState, TerminalStatus,
+    TerminalTable,
 };
+use airport_protocol::SessionActivity;
 use tokio::sync::watch;
 
+use crate::agents::towers::InboxNotifier;
+use crate::agents::towers::store::clear_terminal_activity_marks;
 use crate::log::RequestLog;
 use crate::machine::reconcile::{ReconcileDeps, reconcile_snapshot, reconcile_terminal_ended};
-
 /// Explicit Unix socket path for Herdr core's live feed. Unset or blank means no feed.
 const HERDR_SOCKET_ENV: &str = "AIRPORT_HERDR_SOCKET";
 
@@ -62,6 +65,28 @@ impl HerdrFeed {
         })
     }
 
+    /// Returns `(activity, status_ms)` for a live Herdr terminal while connected, or `(None, None)`.
+    pub fn terminal_activity(&self, terminal: &str) -> (Option<SessionActivity>, Option<i64>) {
+        self.read_table(|t| {
+            if !t.is_connected() {
+                return (None, None);
+            }
+            let Some(term) = t.get(terminal) else {
+                return (None, None);
+            };
+            if term.state != TerminalState::Live {
+                return (None, None);
+            }
+            let Some(act) = map_status_state(term.status.as_ref()) else {
+                return (None, None);
+            };
+            (
+                Some(act),
+                term.status_ms.and_then(|ms| i64::try_from(ms).ok()),
+            )
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn apply_for_test(&self, ev: StreamEvent) {
         self.table
@@ -83,7 +108,7 @@ impl HerdrFeed {
         socket: Option<PathBuf>,
         mut shutdown_rx: watch::Receiver<bool>,
         log: RequestLog,
-        reconcile: Option<ReconcileDeps>,
+        runtime: Option<(ReconcileDeps, Arc<InboxNotifier>)>,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let Some(path) = socket else {
             log.log_lifecycle(
@@ -98,6 +123,7 @@ impl HerdrFeed {
         let client = HerdrClient::new(HerdrEndpoint::from_socket(path));
         Some(tokio::spawn(async move {
             let mut stream = client.subscribe();
+            let mut last_activity: HashMap<String, Option<SessionActivity>> = HashMap::new();
             loop {
                 let next = tokio::select! {
                     biased;
@@ -120,16 +146,7 @@ impl HerdrFeed {
                     StreamEvent::Disconnected => Some("disconnected".to_string()),
                     _ => None,
                 };
-                let action = match &ev {
-                    StreamEvent::Connected(_)
-                    | StreamEvent::Reconnected(_)
-                    | StreamEvent::Missed(_) => Some(ReconcileAction::Snapshot),
-                    StreamEvent::TerminalEnded { terminal, .. }
-                    | StreamEvent::TerminalLost { terminal, .. } => {
-                        Some(ReconcileAction::TerminalEnded(terminal.clone()))
-                    }
-                    _ => None,
-                };
+                let (reconcile_action, act_event) = classify_event(&ev);
                 feed.table
                     .write()
                     .unwrap_or_else(|e| e.into_inner())
@@ -137,22 +154,49 @@ impl HerdrFeed {
                 if let Some(detail) = note {
                     log.log_lifecycle("herdr_feed", Some(&detail));
                 }
-                if let (Some(deps), Some(action)) = (&reconcile, action) {
-                    let deps = deps.clone();
-                    let res = tokio::task::spawn_blocking(move || match action {
-                        ReconcileAction::Snapshot => reconcile_snapshot(&deps),
-                        ReconcileAction::TerminalEnded(terminal) => {
-                            reconcile_terminal_ended(&deps, &terminal)
+                let (changed_terms, notify_all) =
+                    update_last_activity(&feed, &mut last_activity, act_event);
+                if let Some((deps, notifier)) = &runtime {
+                    if !changed_terms.is_empty() {
+                        let store = Arc::clone(&deps.store);
+                        let res = tokio::task::spawn_blocking(move || {
+                            clear_terminal_activity_marks(&store, &changed_terms)
+                        })
+                        .await;
+                        match res {
+                            Ok(Ok(towers)) if !notify_all => {
+                                for t in towers {
+                                    notifier.notify_tower(&t);
+                                }
+                            }
+                            Ok(Ok(_)) => {}
+                            Ok(Err(err)) => log.log_job_error(
+                                "herdr_activity",
+                                crate::log::classify_store_error(&err),
+                            ),
+                            Err(_) => log.log_job_error("herdr_activity", "task_failed"),
                         }
-                    })
-                    .await;
-                    match res {
-                        Ok(Ok(())) => {}
-                        Ok(Err(err)) => log.log_job_error(
-                            "herdr_reconcile",
-                            crate::log::classify_store_error(&err),
-                        ),
-                        Err(_) => log.log_job_error("herdr_reconcile", "task_failed"),
+                    }
+                    if let Some(action) = reconcile_action {
+                        let deps = deps.clone();
+                        let res = tokio::task::spawn_blocking(move || match action {
+                            ReconcileAction::Snapshot => reconcile_snapshot(&deps),
+                            ReconcileAction::TerminalEnded(terminal) => {
+                                reconcile_terminal_ended(&deps, &terminal)
+                            }
+                        })
+                        .await;
+                        match res {
+                            Ok(Ok(())) => {}
+                            Ok(Err(err)) => log.log_job_error(
+                                "herdr_reconcile",
+                                crate::log::classify_store_error(&err),
+                            ),
+                            Err(_) => log.log_job_error("herdr_reconcile", "task_failed"),
+                        }
+                    }
+                    if notify_all {
+                        notifier.notify_all_towers();
                     }
                 }
             }
@@ -163,6 +207,96 @@ impl HerdrFeed {
 enum ReconcileAction {
     Snapshot,
     TerminalEnded(String),
+}
+
+enum ActivityEvent {
+    InitialSnapshot,
+    RefreshSnapshot,
+    Disconnected,
+    TerminalUpdated(String),
+    TerminalPruned(String),
+}
+
+fn classify_event(ev: &StreamEvent) -> (Option<ReconcileAction>, Option<ActivityEvent>) {
+    match ev {
+        StreamEvent::Connected(_) => (
+            Some(ReconcileAction::Snapshot),
+            Some(ActivityEvent::InitialSnapshot),
+        ),
+        StreamEvent::Reconnected(_) | StreamEvent::Missed(_) => (
+            Some(ReconcileAction::Snapshot),
+            Some(ActivityEvent::RefreshSnapshot),
+        ),
+        StreamEvent::Disconnected => (None, Some(ActivityEvent::Disconnected)),
+        StreamEvent::TerminalEnded { terminal, .. }
+        | StreamEvent::TerminalLost { terminal, .. } => (
+            Some(ReconcileAction::TerminalEnded(terminal.clone())),
+            Some(ActivityEvent::TerminalPruned(terminal.clone())),
+        ),
+        StreamEvent::StatusChanged { terminal, .. } => {
+            (None, Some(ActivityEvent::TerminalUpdated(terminal.clone())))
+        }
+        StreamEvent::TerminalStarted(t) | StreamEvent::TerminalRestarted(t) => (
+            None,
+            Some(ActivityEvent::TerminalUpdated(t.address.clone())),
+        ),
+        _ => (None, None),
+    }
+}
+
+fn update_last_activity(
+    feed: &HerdrFeed,
+    last: &mut HashMap<String, Option<SessionActivity>>,
+    ev: Option<ActivityEvent>,
+) -> (Vec<String>, bool) {
+    let Some(ev) = ev else {
+        return (Vec::new(), false);
+    };
+    match ev {
+        ActivityEvent::InitialSnapshot => {
+            *last = snapshot_activities(feed);
+            (Vec::new(), true)
+        }
+        ActivityEvent::RefreshSnapshot => {
+            let next = snapshot_activities(feed);
+            let changed = next
+                .iter()
+                .filter(|(addr, act)| last.get(*addr).is_some_and(|prev| prev != *act))
+                .map(|(addr, _)| addr.clone())
+                .collect();
+            *last = next;
+            (changed, true)
+        }
+        ActivityEvent::Disconnected => (Vec::new(), true),
+        ActivityEvent::TerminalPruned(term) => {
+            last.remove(&term);
+            (Vec::new(), false)
+        }
+        ActivityEvent::TerminalUpdated(term) => {
+            let (next, _) = feed.terminal_activity(&term);
+            let changed = last.insert(term.clone(), next) != Some(next);
+            (if changed { vec![term] } else { Vec::new() }, false)
+        }
+    }
+}
+
+fn snapshot_activities(feed: &HerdrFeed) -> HashMap<String, Option<SessionActivity>> {
+    feed.read_table(|t| {
+        t.terminals()
+            .filter(|term| term.state == TerminalState::Live)
+            .map(|term| (term.address.clone(), map_status_state(term.status.as_ref())))
+            .collect()
+    })
+}
+
+fn map_status_state(status: Option<&TerminalStatus>) -> Option<SessionActivity> {
+    match status.map(|s| &s.state) {
+        Some(StatusState::Working) => Some(SessionActivity::Working),
+        Some(StatusState::Idle | StatusState::Done) => Some(SessionActivity::Idle),
+        Some(StatusState::Blocked) => Some(SessionActivity::Blocked),
+        Some(StatusState::Error) => Some(SessionActivity::Error),
+        None | Some(StatusState::Other(_)) => None,
+    }
 }
 
 fn socket_from_value(raw: Option<&str>) -> Option<PathBuf> {
@@ -294,5 +428,142 @@ mod tests {
             .unwrap();
         srv.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn terminal_activity_and_last_activity_transitions() {
+        use airport_machine::{CoreInfo, Snapshot};
+        let mk =
+            |addr: &str, state: TerminalState, st: Option<StatusState>, ms: Option<u64>| Terminal {
+                address: addr.into(),
+                name: None,
+                state,
+                labels: Default::default(),
+                parent: None,
+                foreground: None,
+                status: st.map(|state| TerminalStatus { app: None, state }),
+                status_ms: ms,
+                pid: None,
+                argv: vec![],
+                cwd: "/w".into(),
+                keep: false,
+                end: None,
+            };
+        let snap = |terms: Vec<Terminal>| Snapshot {
+            core: CoreInfo {
+                id: "c1".into(),
+                name: "s".into(),
+            },
+            seq: 1,
+            terminals: terms,
+        };
+        let feed = HerdrFeed::new();
+        let mut last = HashMap::new();
+        assert_eq!(feed.terminal_activity("pw"), (None, None));
+
+        let cases = [
+            (
+                "pw",
+                TerminalState::Live,
+                Some(StatusState::Working),
+                Some(10),
+                (Some(SessionActivity::Working), Some(10)),
+            ),
+            (
+                "pi",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+                Some(20),
+                (Some(SessionActivity::Idle), Some(20)),
+            ),
+            (
+                "pd",
+                TerminalState::Live,
+                Some(StatusState::Done),
+                Some(30),
+                (Some(SessionActivity::Idle), Some(30)),
+            ),
+            (
+                "pb",
+                TerminalState::Live,
+                Some(StatusState::Blocked),
+                Some(40),
+                (Some(SessionActivity::Blocked), Some(40)),
+            ),
+            (
+                "pe",
+                TerminalState::Live,
+                Some(StatusState::Error),
+                Some(50),
+                (Some(SessionActivity::Error), Some(50)),
+            ),
+            ("pn", TerminalState::Live, None, None, (None, None)),
+            (
+                "po",
+                TerminalState::Live,
+                Some(StatusState::Other("x".into())),
+                Some(60),
+                (None, None),
+            ),
+            (
+                "pf",
+                TerminalState::Finished,
+                Some(StatusState::Working),
+                Some(70),
+                (None, None),
+            ),
+        ];
+        feed.apply_for_test(StreamEvent::Connected(snap(
+            cases
+                .iter()
+                .map(|(a, s, st, ms, _)| mk(a, s.clone(), st.clone(), *ms))
+                .collect(),
+        )));
+        for (addr, _, _, _, expected) in &cases {
+            assert_eq!(feed.terminal_activity(addr), *expected);
+        }
+        // Initial Connected seeds last_activity without clearing ack marks.
+        assert_eq!(
+            update_last_activity(&feed, &mut last, Some(ActivityEvent::InitialSnapshot)),
+            (vec![], true)
+        );
+        // Idle -> Done keeps mapped activity unchanged (no clear).
+        feed.apply_for_test(StreamEvent::StatusChanged {
+            terminal: "pi".into(),
+            status: Some(TerminalStatus {
+                app: None,
+                state: StatusState::Done,
+            }),
+            status_ms: Some(25),
+        });
+        assert_eq!(
+            update_last_activity(
+                &feed,
+                &mut last,
+                Some(ActivityEvent::TerminalUpdated("pi".into()))
+            ),
+            (vec![], false)
+        );
+        // Disconnected suppresses reads while preserving last_activity.
+        feed.apply_for_test(StreamEvent::Disconnected);
+        assert_eq!(feed.terminal_activity("pw"), (None, None));
+        assert_eq!(
+            update_last_activity(&feed, &mut last, Some(ActivityEvent::Disconnected)),
+            (vec![], true)
+        );
+        // Reconnected with unchanged pi preserves ack; changed pb->Error clears pb only.
+        feed.apply_for_test(StreamEvent::Reconnected(snap(vec![
+            mk("pi", TerminalState::Live, Some(StatusState::Idle), Some(25)),
+            mk(
+                "pb",
+                TerminalState::Live,
+                Some(StatusState::Error),
+                Some(99),
+            ),
+        ])));
+        assert_eq!(
+            update_last_activity(&feed, &mut last, Some(ActivityEvent::RefreshSnapshot)),
+            (vec!["pb".to_string()], true)
+        );
     }
 }

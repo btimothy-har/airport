@@ -1434,6 +1434,52 @@ pub fn mark_inbox_read(
     })
 }
 
+/// Clears `idle`/`blocked`/`error` ack marks for active-tower flights on `terminals` and returns
+/// the affected active tower IDs.
+pub(crate) fn clear_terminal_activity_marks(
+    store: &Store,
+    terminals: &[String],
+) -> Result<Vec<String>, StoreError> {
+    if terminals.is_empty() {
+        return Ok(Vec::new());
+    }
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let mut towers = Vec::new();
+        let mut seen = HashSet::new();
+        for terminal in terminals {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT f.tower_id, f.id FROM flights f
+                     JOIN towers t ON t.id = f.tower_id
+                     WHERE t.ended_at IS NULL AND f.terminal = ?1",
+                )
+                .map_err(internal)?;
+            let flights: Vec<(String, String)> = stmt
+                .query_map(params![terminal], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)?;
+            drop(stmt);
+            for (tower_id, flight_id) in flights {
+                let ft = format!("{flight_id}@{terminal}");
+                tx.execute(
+                    "DELETE FROM flight_conditions
+                     WHERE tower_id = ?1 AND flight_terminal = ?2
+                       AND condition IN ('idle', 'blocked', 'error')",
+                    params![tower_id, ft],
+                )
+                .map_err(internal)?;
+                if seen.insert(tower_id.clone()) {
+                    towers.push(tower_id);
+                }
+            }
+        }
+        tx.commit().map_err(internal)?;
+        Ok(towers)
+    })
+}
+
 fn push_unique(out: &mut Vec<String>, seen: &mut HashSet<String>, value: Option<String>) {
     if let Some(v) = value {
         let trimmed = v.trim();
