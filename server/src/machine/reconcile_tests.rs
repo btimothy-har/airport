@@ -166,7 +166,6 @@ fn settle_and_guard_cases() {
         ended_row.ended_reason,
         Some(SessionEndedReason::ProcessGone)
     );
-    assert_eq!(ended_row.grace_until, None);
     assert!(matches!(
         &rx.try_recv().unwrap().data,
         ServerEventData::SessionPresenceUpdated(d) if d.presence == SessionPresence::Ended

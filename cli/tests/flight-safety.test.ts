@@ -148,7 +148,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			}, 30_000);
 	}
 
-	test("exact matching separates prefix-colliding flight ids and terminal addresses across check, close, and --parent", async () => {
+	test("exact matching separates prefix-colliding flight ids and terminal addresses across close and --parent", async () => {
 		const f = await createCliFixture({ server: true });
 		const { sp, admin } = await seedTower(f, "sp1", "t1");
 		const callerTerm = f.world.shell(f.repo);
@@ -191,12 +191,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 
 		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: callerTerm };
 
-		// 1. check: unlisted t1 is gone while t10 is ok.
-		const chk = await f.run(target, ["check", "--dry-run"], { env });
-		expect(chk.code).toBe(0);
-		expect(chk.stdout).toContain("- a (t1): gone (first sighting; dry run)");
-		expect(chk.stdout).toContain("- ab (t10): ok");
-		// 2. new omits --parent when controller terminal t1 is unlisted even though t10 is live.
+		// 1. new omits --parent when controller terminal t1 is unlisted even though t10 is live.
 		const made = await f.run(withTempInstall(target), ["new"], {
 			env,
 			stdin: JSON.stringify({ id: "c", title: "work c", charter: "charter c" }),
@@ -204,7 +199,7 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 		expect(made.code).toBe(0);
 		expect(f.world.runs().at(-1)?.parent).toBeUndefined();
 
-		// 3. close ab ends t10 only and keeps flight a.
+		// 2. close ab ends t10 only and keeps flight a.
 		f.world.calls.length = 0;
 		const cl = await f.run(target, ["close", "ab"], { env });
 		expect(cl.code).toBe(0);

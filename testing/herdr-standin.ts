@@ -66,3 +66,23 @@ export async function startHerdrStandIn(
 		async close() { while (sockets.length) sockets.pop()!.destroy(); await new Promise<void>(r => server.close(() => r())); },
 	};
 }
+
+export async function endSessionViaHerdr(
+	admin: { agents: { listSessions(space: string, prefix?: string): Promise<Array<{ key: string; presence: string }>> } },
+	herdr: HerdrStandIn,
+	space: string,
+	key: string,
+	snapshot: StandInTerminal[],
+) {
+	herdr.setNextSnapshot(snapshot);
+	herdr.dropClient();
+	await herdr.waitConnected(2);
+	const deadline = Date.now() + 4_000;
+	while (Date.now() < deadline) {
+		const sessions = await admin.agents.listSessions(space, key);
+		if (sessions.find(s => s.key === key)?.presence === "ended") return;
+		// Real-server integration poll: Herdr snapshot reconciliation runs asynchronously on the server.
+		await Bun.sleep(25);
+	}
+	throw new Error(`timed out waiting for ${key} to end via Herdr`);
+}

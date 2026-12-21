@@ -62,7 +62,7 @@ pub(crate) fn settle_and_delete_flight(
             .prepare(&format!(
                 "UPDATE sessions
                  SET presence = 'ended', ended_reason = 'process_gone',
-                     grace_until = NULL, presence_changed_at = ?4
+                     presence_changed_at = ?4
                  WHERE tower_id = ?1 AND (key = ?2 OR instr(key, ?3) = 1) AND presence != 'ended'
                  RETURNING {SESSION_COLS}"
             ))

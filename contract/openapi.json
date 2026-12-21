@@ -1376,86 +1376,6 @@
         }
       }
     },
-    "/api/v1/machine/towers/{tower_id}/reconcile": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "machine_reconcile_tower",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReconcileTowerRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReconcileTowerResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/machine/towers/{tower_id}/sessions": {
       "get": {
         "tags": [
@@ -4770,262 +4690,6 @@
         }
       }
     },
-    "/api/v1/towers/{tower_id}/sessions/{session_key}/activity": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "report_session_activity",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReportSessionActivityRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/sessions/{session_key}/ended": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "ended_session",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EndSessionRequest"
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/sessions/{session_key}/goodbye": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "goodbye_session",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EndSessionRequest"
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/towers/{tower_id}/status": {
       "get": {
         "tags": [
@@ -6672,17 +6336,6 @@
           }
         }
       },
-      "EndSessionRequest": {
-        "type": "object",
-        "properties": {
-          "run_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "EndTowerResponse": {
         "type": "object",
         "required": [
@@ -6853,13 +6506,6 @@
           {
             "type": "object",
             "properties": {
-              "grace_until": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int64"
-              },
               "presence": {
                 "oneOf": [
                   {
@@ -7006,7 +6652,6 @@
         "type": "string",
         "enum": [
           "ended",
-          "out_of_contact",
           "blocked",
           "error",
           "unregistered",
@@ -8924,49 +8569,6 @@
           }
         }
       },
-      "ReconcileTowerRequest": {
-        "type": "object",
-        "properties": {
-          "dry_run": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ReconcileTowerResponse": {
-        "type": "object",
-        "required": [
-          "dry_run",
-          "checked_flights",
-          "ended_sessions",
-          "released_tickets",
-          "text"
-        ],
-        "properties": {
-          "checked_flights": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "dry_run": {
-            "type": "boolean"
-          },
-          "ended_sessions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "released_tickets": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          "text": {
-            "type": "string"
-          }
-        }
-      },
       "RegisterSessionRequest": {
         "type": "object",
         "required": [
@@ -9028,23 +8630,6 @@
             "items": {
               "$ref": "#/components/schemas/Ticket"
             }
-          }
-        }
-      },
-      "ReportSessionActivityRequest": {
-        "type": "object",
-        "required": [
-          "activity"
-        ],
-        "properties": {
-          "activity": {
-            "$ref": "#/components/schemas/SessionActivity"
-          },
-          "run_id": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -9357,7 +8942,6 @@
       "SessionEndedReason": {
         "type": "string",
         "enum": [
-          "goodbye",
           "process_gone"
         ]
       },
@@ -9379,7 +8963,6 @@
         "type": "string",
         "enum": [
           "live",
-          "out_of_contact",
           "ended"
         ]
       },
@@ -9402,13 +8985,6 @@
                 "$ref": "#/components/schemas/SessionEndedReason"
               }
             ]
-          },
-          "grace_until": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
           },
           "presence": {
             "$ref": "#/components/schemas/SessionPresence"
@@ -9463,23 +9039,6 @@
           "presence"
         ],
         "properties": {
-          "activity": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SessionActivity"
-              }
-            ]
-          },
-          "activity_changed_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
           "ended_reason": {
             "oneOf": [
               {
@@ -9489,13 +9048,6 @@
                 "$ref": "#/components/schemas/SessionEndedReason"
               }
             ]
-          },
-          "grace_until": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
           },
           "key": {
             "type": "string"
@@ -10298,13 +9850,6 @@
                 "$ref": "#/components/schemas/FlightEffort"
               }
             ]
-          },
-          "grace_until": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
           },
           "hold_number": {
             "type": [

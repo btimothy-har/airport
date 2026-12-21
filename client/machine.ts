@@ -9,8 +9,6 @@ export const MACHINE_DELIVERY_TIMEOUT_MS = 30_000;
 
 export type OpenTowerRequest = components["schemas"]["OpenTowerRequest"];
 export type OpenTowerResponse = components["schemas"]["OpenTowerResponse"];
-export type ReconcileTowerRequest = components["schemas"]["ReconcileTowerRequest"];
-export type ReconcileTowerResponse = components["schemas"]["ReconcileTowerResponse"];
 export type NewFlightRequest = components["schemas"]["NewFlightRequest"];
 export type NewFlightResponse = components["schemas"]["NewFlightResponse"];
 export type StartFlightResponse = components["schemas"]["StartFlightResponse"];
@@ -28,11 +26,6 @@ export type AnswerPlanResponse = components["schemas"]["AnswerPlanResponse"];
 
 export interface MachineClient {
 	openTower(req: OpenTowerRequest, opts?: { signal?: AbortSignal }): Promise<OpenTowerResponse>;
-	reconcileTower(
-		towerId: string,
-		req?: ReconcileTowerRequest,
-		opts?: { signal?: AbortSignal },
-	): Promise<ReconcileTowerResponse>;
 	/** Deliberately takes no caller `AbortSignal` so caller cancellation cannot cut working-copy or terminal setup/cleanup short. */
 	newFlight(towerId: string, req: NewFlightRequest): Promise<NewFlightResponse>;
 	/** Deliberately takes no caller `AbortSignal` so caller cancellation cannot cut working-copy or terminal restart short. */
@@ -68,16 +61,6 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				body: req,
 				signal: opts?.signal,
 				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
-				errorClass: AirportError,
-			});
-		},
-
-		reconcileTower(towerId, req, opts) {
-			return http.request<ReconcileTowerResponse>({
-				method: "POST",
-				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/reconcile`,
-				body: req ?? {},
-				signal: opts?.signal,
 				errorClass: AirportError,
 			});
 		},
