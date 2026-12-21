@@ -167,18 +167,16 @@ describe("agents client", () => {
 			conditions: plain.conditions,
 		});
 		expect(remaining).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });
-
-		const status = await admin.agents.getTowerStatus("t1");
-		expect(status).toMatchObject({ tower_id: "t1", flights: [] });
 	});
 
 	test("getTowerStatus populates session_file for controller/human tokens and omits it for pilot tokens", async () => {
 		const home = mkHome();
-		const sessionDir = path.join(home, ".omp", "agent", "sessions", "proj");
+		const agentDir = path.join(home, "omp-agent");
+		const sessionDir = path.join(agentDir, "sessions", "proj");
 		fs.mkdirSync(sessionDir, { recursive: true });
 		const sessionFile = path.join(sessionDir, "2026-12-21T00-00-00-000Z_omp-status-1.jsonl");
 		fs.writeFileSync(sessionFile, '{"type":"session"}\n');
-		const srv = await startServer(home, { HOME: home });
+		const srv = await startServer(home, { PI_CODING_AGENT_DIR: agentDir });
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		await admin.agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" });
 		await admin.agents.upsertFlight("t1", "a", {

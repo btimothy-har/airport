@@ -1316,7 +1316,13 @@ describe("omp-session against the server", () => {
 		await second.fire("session_start");
 		expect(second.statuses).toContainEqual([
 			"airport-folder-claim",
-			`this folder's tower is already open in workspace ${SPACE} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
+			`this folder's tower is already held by tower ${SPACE} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
+		]);
+		await admin.agents.updateTower(SPACE, { workspace_id: "ws-1" });
+		await second.fire("session_start");
+		expect(second.statuses).toContainEqual([
+			"airport-folder-claim",
+			`this folder's tower is already open in workspace ws-1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
 		]);
 		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
 		const listed = await second.run("ticket", { op: "list" });

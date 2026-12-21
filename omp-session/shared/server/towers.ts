@@ -100,7 +100,7 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				if (opts?.signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
 					throw new AirportError("the call was aborted");
 				}
-				if (error instanceof ClientError && error.status === 404) throw new AirportError(NO_TOWER);
+				if (error instanceof ClientError && error.status === 404 && error.code === "not_found") throw new AirportError(NO_TOWER);
 				sessionAirportError(error);
 			}
 		},
