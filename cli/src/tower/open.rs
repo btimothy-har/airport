@@ -290,9 +290,7 @@ pub fn choose(
 pub fn run_choose(
     args: &[String],
     env: &dyn Env,
-    _install_dir: Option<&Path>,
     runner: &dyn CommandRunner,
-    _clock: &dyn Clock,
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Vec<String>, AirportError> {
