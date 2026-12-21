@@ -84,63 +84,63 @@ async function mintRole(
 	return { token: fs.readFileSync(data.token_file, "utf8").trim(), token_id: data.token_id };
 }
 
-async function createTower(url: string, human: string, id: string) {
+async function createTower(url: string, human: string, slug: string): Promise<string> {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(human), "content-type": "application/json" },
 		body: JSON.stringify({
-			id,
-			place_key: `/work/place-${id}`,
-			place_path: `/places/${id}`,
-			repo_label: `repo-${id}`,
-			controller_terminal_key: `controller:${id}`,
+			place_key: `/work/place-${slug}`,
+			place_path: `/places/${slug}`,
+			repo_label: `repo-${slug}`,
 		}),
 	});
 	expect(res.status).toBe(201);
+	const { id } = (await res.json()) as { id: string };
+	return id;
 }
 
 async function setupWorld() {
 	const home = mkHome();
 	const srv = await startServer(home);
-	await createTower(srv.url, srv.human, "t1");
-	await createTower(srv.url, srv.human, "t2");
+	const t1 = await createTower(srv.url, srv.human, "t1");
+	const t2 = await createTower(srv.url, srv.human, "t2");
 	const ctrl1 = await mintRole(srv.url, srv.human, {
 		role: "controller",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: null,
-		terminal_key: "controller:t1",
+		terminal_key: `controller:${t1}`,
 	});
 	const ctrl2 = await mintRole(srv.url, srv.human, {
 		role: "controller",
-		tower_id: "t2",
+		tower_id: t2,
 		flight_id: null,
-		terminal_key: "controller:t2",
+		terminal_key: `controller:${t2}`,
 	});
 	const falcon = await mintRole(srv.url, srv.human, {
 		role: "pilot",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: "falcon-10",
 		terminal_key: "t1m1",
 	});
 	const heron = await mintRole(srv.url, srv.human, {
 		role: "pilot",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: "heron-20",
 		terminal_key: "t1m2",
 	});
 	const kestrel = await mintRole(srv.url, srv.human, {
 		role: "pilot",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: "kestrel-30",
 		terminal_key: "t1m3",
 	});
 	const osprey = await mintRole(srv.url, srv.human, {
 		role: "pilot",
-		tower_id: "t2",
+		tower_id: t2,
 		flight_id: "osprey-30",
 		terminal_key: "t2m1",
 	});
-	return { home, ...srv, ctrl1, ctrl2, falcon, heron, kestrel, osprey };
+	return { home, ...srv, t1, t2, ctrl1, ctrl2, falcon, heron, kestrel, osprey };
 }
 
 async function jsonReq(url: string, tok: string, method: string, body?: unknown) {
@@ -161,7 +161,7 @@ describe("message board", () => {
 		const w = await setupWorld();
 
 		// Pilot creates topic A with trimmed fields, ticket_id, and deduplicated mentions.
-		const a = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.falcon.token, "POST", {
+		const a = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.falcon.token, "POST", {
 			title: "  Schema check  ",
 			text: "  First post\nline 2  ",
 			ticket_id: 42,
@@ -169,7 +169,7 @@ describe("message board", () => {
 		});
 		expect(a.res.status).toBe(201);
 		const topicA = a.body as MessageBoardTopicView;
-		expect(topicA.tower_id).toBe("t1");
+		expect(topicA.tower_id).toBe(w.t1);
 		expect(topicA.title).toBe("Schema check");
 		expect(topicA.ticket_id).toBe(42);
 		expect(topicA.subscribers).toEqual([]);
@@ -183,7 +183,7 @@ describe("message board", () => {
 		});
 
 		// Controller creates topic B without ticket_id or mentions.
-		const b = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+		const b = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 			title: "Sync",
 			text: "Status update",
 		});
@@ -198,7 +198,7 @@ describe("message board", () => {
 		});
 
 		// Before reply, newest-first order puts topic B ahead of topic A.
-		const beforeReply = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "GET");
+		const beforeReply = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "GET");
 		expect(beforeReply.res.status).toBe(200);
 		expect((beforeReply.body as MessageBoardTopicListResponse).topics.map((t) => t.id)).toEqual([
 			topicB.id,
@@ -223,13 +223,13 @@ describe("message board", () => {
 		});
 
 		// List all topics: ordered newest activity first with exact summary fields.
-		const all = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "GET");
+		const all = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "GET");
 		expect(all.res.status).toBe(200);
 		const list = (all.body as MessageBoardTopicListResponse).topics;
 		expect(list).toEqual([
 			{
 				id: topicA.id,
-				tower_id: "t1",
+				tower_id: w.t1,
 				title: "Schema check",
 				ticket_id: 42,
 				post_count: 2,
@@ -238,7 +238,7 @@ describe("message board", () => {
 			},
 			{
 				id: topicB.id,
-				tower_id: "t1",
+				tower_id: w.t1,
 				title: "Sync",
 				ticket_id: null,
 				post_count: 1,
@@ -249,7 +249,7 @@ describe("message board", () => {
 
 		// Filter by ticket_id returns only matching topics.
 		const filtered = await jsonReq(
-			`${w.url}/api/v1/towers/t1/message-board/topics?ticket_id=42`,
+			`${w.url}/api/v1/towers/${w.t1}/message-board/topics?ticket_id=42`,
 			w.ctrl1.token,
 			"GET",
 		);
@@ -265,7 +265,7 @@ describe("message board", () => {
 		expect(view.res.status).toBe(200);
 		expect(view.body as MessageBoardTopicView).toEqual({
 			id: topicA.id,
-			tower_id: "t1",
+			tower_id: w.t1,
 			title: "Schema check",
 			ticket_id: 42,
 			created_at: topicA.created_at,
@@ -291,7 +291,7 @@ describe("message board", () => {
 		};
 
 		// Topic creation mention-only fan-out (unsubscribed heron gets 1; self falcon and controller get 0).
-		const created = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.falcon.token, "POST", {
+		const created = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.falcon.token, "POST", {
 			title: "Pilot topic title",
 			text: "Initial post",
 			mentions: ["heron-20", "falcon-10", "controller"],
@@ -303,7 +303,7 @@ describe("message board", () => {
 		expect(heronInit).toHaveLength(1);
 		expect(heronInit[0].expires_at - heronInit[0].created_at).toBe(86_400_000);
 		expect(heronInit[0]).toMatchObject({
-			tower_id: "t1",
+			tower_id: w.t1,
 			terminal_key: "t1m2",
 			kind: "board",
 			sender: "falcon-10",
@@ -320,7 +320,7 @@ describe("message board", () => {
 			},
 		});
 		expect(await listDeliv(w.falcon.token, "t1m1")).toHaveLength(0);
-		expect(await listDeliv(w.ctrl1.token, "controller:t1")).toHaveLength(0);
+		expect(await listDeliv(w.ctrl1.token, `controller:${w.t1}`)).toHaveLength(0);
 
 		// Mention-only delivery on a reply (unsubscribed kestrel gets 1).
 		const mentionReply = await jsonReq(`${w.url}/api/v1/message-board/topics/${topic.id}/posts`, w.falcon.token, "POST", {
@@ -356,7 +356,7 @@ describe("message board", () => {
 		});
 		expect(await listDeliv(w.kestrel.token, "t1m3")).toHaveLength(2);
 		expect(await listDeliv(w.falcon.token, "t1m1")).toHaveLength(0);
-		expect(await listDeliv(w.ctrl1.token, "controller:t1")).toHaveLength(0);
+		expect(await listDeliv(w.ctrl1.token, `controller:${w.t1}`)).toHaveLength(0);
 		// Check t2m1 with human token (no tower filter) to prove no cross-tower leak occurred.
 		expect(await listDeliv(w.human, "t2m1")).toHaveLength(0);
 
@@ -384,7 +384,7 @@ describe("message board", () => {
 		expect(await listDeliv(w.ctrl1.token, "t1m3")).toHaveLength(2);
 
 		// Controller-created topic keeps topic_title under controller framing.
-		const ctrlTopic = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+		const ctrlTopic = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 			title: "Controller notice",
 			text: "Release window open",
 			mentions: ["heron-20"],
@@ -397,7 +397,7 @@ describe("message board", () => {
 		// Mint replacement token for kestrel on t1m4 -> new post delivers to t1m4, not revoked t1m3.
 		const kestrel2 = await mintRole(w.url, w.human, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: w.t1,
 			flight_id: "kestrel-30",
 			terminal_key: "t1m4",
 		});
@@ -412,21 +412,21 @@ describe("message board", () => {
 	test("enforces role matrix, tower isolation, 404s, JSON extractor envelopes, and no side effects on refusal", async () => {
 		const w = await setupWorld();
 		const t1Topic = (
-			await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+			await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 				title: "T1 topic",
 				text: "Body",
 			})
 		).body as MessageBoardTopicView;
 		const t2Topic = (
-			await jsonReq(`${w.url}/api/v1/towers/t2/message-board/topics`, w.ctrl2.token, "POST", {
+			await jsonReq(`${w.url}/api/v1/towers/${w.t2}/message-board/topics`, w.ctrl2.token, "POST", {
 				title: "T2 topic",
 				text: "Body",
 			})
 		).body as MessageBoardTopicView;
 
 		const endpoints: Array<[string, string, unknown?]> = [
-			["GET", `/api/v1/towers/t1/message-board/topics`],
-			["POST", `/api/v1/towers/t1/message-board/topics`, { title: "X", text: "Y" }],
+			["GET", `/api/v1/towers/${w.t1}/message-board/topics`],
+			["POST", `/api/v1/towers/${w.t1}/message-board/topics`, { title: "X", text: "Y" }],
 			["GET", `/api/v1/message-board/topics/${t1Topic.id}`],
 			["POST", `/api/v1/message-board/topics/${t1Topic.id}/posts`, { text: "Y" }],
 			["POST", `/api/v1/message-board/topics/${t1Topic.id}/subscribe`],
@@ -445,12 +445,12 @@ describe("message board", () => {
 		}
 
 		// Same-tower pilot reads both GET endpoints -> 200.
-		expect((await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.falcon.token, "GET")).res.status).toBe(200);
+		expect((await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.falcon.token, "GET")).res.status).toBe(200);
 		expect((await jsonReq(`${w.url}/api/v1/message-board/topics/${t1Topic.id}`, w.falcon.token, "GET")).res.status).toBe(200);
 
 		// Human reads both towers (200), gets 404 on missing GET targets, and 403 on every write (even nonexistent/malformed path).
-		expect((await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.human, "GET")).res.status).toBe(200);
-		expect((await jsonReq(`${w.url}/api/v1/towers/t2/message-board/topics`, w.human, "GET")).res.status).toBe(200);
+		expect((await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.human, "GET")).res.status).toBe(200);
+		expect((await jsonReq(`${w.url}/api/v1/towers/${w.t2}/message-board/topics`, w.human, "GET")).res.status).toBe(200);
 		expect((await jsonReq(`${w.url}/api/v1/message-board/topics/${t1Topic.id}`, w.human, "GET")).res.status).toBe(200);
 		expect((await jsonReq(`${w.url}/api/v1/message-board/topics/${t2Topic.id}`, w.human, "GET")).res.status).toBe(200);
 		const missingTower = await jsonReq(`${w.url}/api/v1/towers/no-such-tower/message-board/topics`, w.human, "GET");
@@ -461,7 +461,7 @@ describe("message board", () => {
 		expect(missingTopic.body.error).toBe("not_found");
 
 		for (const [method, ep, body] of [
-			["POST", `/api/v1/towers/t1/message-board/topics`, { title: "X", text: "Y" }],
+			["POST", `/api/v1/towers/${w.t1}/message-board/topics`, { title: "X", text: "Y" }],
 			["POST", `/api/v1/towers/no-such-tower/message-board/topics`, { title: "X", text: "Y" }],
 			["POST", `/api/v1/message-board/topics/${t1Topic.id}/posts`, { text: "Y" }],
 			["POST", `/api/v1/message-board/topics/999999/posts`, { text: "Y" }],
@@ -512,12 +512,12 @@ describe("message board", () => {
 		// Pilot token missing flight_id -> 403 forbidden on all writes.
 		const noFlight = await mintRole(w.url, w.human, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: w.t1,
 			flight_id: null,
 			terminal_key: "t1m9",
 		});
 		for (const [method, ep, body] of [
-			["POST", `/api/v1/towers/t1/message-board/topics`, { title: "X", text: "Y" }],
+			["POST", `/api/v1/towers/${w.t1}/message-board/topics`, { title: "X", text: "Y" }],
 			["POST", `/api/v1/message-board/topics/${t1Topic.id}/posts`, { text: "Y" }],
 			["POST", `/api/v1/message-board/topics/${t1Topic.id}/subscribe`],
 			["DELETE", `/api/v1/message-board/topics/${t1Topic.id}/subscribe`],
@@ -529,10 +529,10 @@ describe("message board", () => {
 
 		// Extractor rejections return JSON 400 bad_request envelope.
 		for (const [method, ep, rawBody] of [
-			["GET", `/api/v1/towers/t1/message-board/topics?ticket_id=abc`, undefined],
+			["GET", `/api/v1/towers/${w.t1}/message-board/topics?ticket_id=abc`, undefined],
 			["GET", `/api/v1/message-board/topics/abc`, undefined],
-			["POST", `/api/v1/towers/t1/message-board/topics`, "{not-json"],
-			["POST", `/api/v1/towers/t1/message-board/topics`, JSON.stringify({ text: "missing title" })],
+			["POST", `/api/v1/towers/${w.t1}/message-board/topics`, "{not-json"],
+			["POST", `/api/v1/towers/${w.t1}/message-board/topics`, JSON.stringify({ text: "missing title" })],
 			["POST", `/api/v1/message-board/topics/${t1Topic.id}/posts`, "{not-json"],
 		] as Array<[string, string, string | undefined]>) {
 			const res = await fetch(`${w.url}${ep}`, {
@@ -546,7 +546,7 @@ describe("message board", () => {
 		}
 
 		// Board state is untouched after all refusals.
-		const afterRefusals = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.human, "GET");
+		const afterRefusals = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.human, "GET");
 		const topics = (afterRefusals.body as MessageBoardTopicListResponse).topics;
 		expect(topics).toHaveLength(1);
 		expect(topics[0].id).toBe(t1Topic.id);
@@ -559,7 +559,7 @@ describe("message board", () => {
 		// Boundary valid title (120 code points) and text (8000 code points), round-tripped on GET.
 		const maxTitle = "é".repeat(120);
 		const maxText = "é".repeat(8000);
-		const boundary = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+		const boundary = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 			title: maxTitle,
 			text: maxText,
 		});
@@ -604,7 +604,7 @@ describe("message board", () => {
 			["fullwidth system tag", "\uFF1C\uFF33\uFF39\uFF33\uFF34\uFF25\uFF2D\uFF0Dfoo"],
 		];
 		for (const [label, title] of badTitles) {
-			const r = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+			const r = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 				title,
 				text: "ok",
 			});
@@ -637,7 +637,7 @@ describe("message board", () => {
 			const rReply = await jsonReq(`${w.url}/api/v1/message-board/topics/${topic.id}/posts`, w.ctrl1.token, "POST", { text });
 			expect(rReply.res.status, `reply bad text: ${label}`).toBe(400);
 			expect(rReply.body.error).toBe("bad_request");
-			const rCreate = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+			const rCreate = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 				title: "ok",
 				text,
 			});
@@ -678,7 +678,7 @@ describe("message board", () => {
 			});
 			expect(rReply.res.status, `reply bad mentions: ${label}`).toBe(400);
 			expect(rReply.body.error).toBe("bad_request");
-			const rCreate = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+			const rCreate = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 				title: "ok",
 				text: "ok",
 				mentions,
@@ -687,7 +687,7 @@ describe("message board", () => {
 			expect(rCreate.body.error).toBe("bad_request");
 		}
 		for (const badTicket of [0, -5]) {
-			const rPost = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.ctrl1.token, "POST", {
+			const rPost = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.ctrl1.token, "POST", {
 				title: "ok",
 				text: "ok",
 				ticket_id: badTicket,
@@ -695,7 +695,7 @@ describe("message board", () => {
 			expect(rPost.res.status, `POST ticket_id=${badTicket}`).toBe(400);
 			expect(rPost.body.error).toBe("bad_request");
 			const rGet = await jsonReq(
-				`${w.url}/api/v1/towers/t1/message-board/topics?ticket_id=${badTicket}`,
+				`${w.url}/api/v1/towers/${w.t1}/message-board/topics?ticket_id=${badTicket}`,
 				w.ctrl1.token,
 				"GET",
 			);
@@ -708,11 +708,11 @@ describe("message board", () => {
 		const w = await setupWorld();
 		const ac1 = new AbortController();
 		const ac2 = new AbortController();
-		const sse1 = await fetch(`${w.url}/api/v1/events?tower_id=t1`, {
+		const sse1 = await fetch(`${w.url}/api/v1/events?tower_id=${w.t1}`, {
 			headers: bearer(w.ctrl1.token),
 			signal: ac1.signal,
 		});
-		const sse2 = await fetch(`${w.url}/api/v1/events?tower_id=t2`, {
+		const sse2 = await fetch(`${w.url}/api/v1/events?tower_id=${w.t2}`, {
 			headers: bearer(w.ctrl2.token),
 			signal: ac2.signal,
 		});
@@ -751,7 +751,7 @@ describe("message board", () => {
 
 		const pending1 = readEvents(sse1, 3);
 
-		const created = await jsonReq(`${w.url}/api/v1/towers/t1/message-board/topics`, w.falcon.token, "POST", {
+		const created = await jsonReq(`${w.url}/api/v1/towers/${w.t1}/message-board/topics`, w.falcon.token, "POST", {
 			title: "SSE topic",
 			text: "Secret probe text",
 		});
@@ -767,17 +767,17 @@ describe("message board", () => {
 		const t1Events = await pending1;
 		expect(t1Events).toHaveLength(3);
 		expect(t1Events[0].type).toBe("message_board_topic_created");
-		expect(t1Events[0].data).toEqual({ tower_id: "t1", topic_id: topic.id });
+		expect(t1Events[0].data).toEqual({ tower_id: w.t1, topic_id: topic.id });
 		expect(t1Events[1].type).toBe("message_board_post_created");
 		expect(t1Events[1].data).toEqual({
-			tower_id: "t1",
+			tower_id: w.t1,
 			topic_id: topic.id,
 			post_id: topic.posts[0].id,
 			post_count: 1,
 		});
 		expect(t1Events[2].type).toBe("message_board_post_created");
 		expect(t1Events[2].data).toEqual({
-			tower_id: "t1",
+			tower_id: w.t1,
 			topic_id: topic.id,
 			post_id: replyPost.id,
 			post_count: 2,
@@ -788,7 +788,7 @@ describe("message board", () => {
 
 		// Reconnect with Last-Event-ID right before the first board event and verify exact persisted replay.
 		const acReplay = new AbortController();
-		const replayRes = await fetch(`${w.url}/api/v1/events?tower_id=t1`, {
+		const replayRes = await fetch(`${w.url}/api/v1/events?tower_id=${w.t1}`, {
 			headers: { ...bearer(w.ctrl1.token), "last-event-id": String(t1Events[0].id - 1) },
 			signal: acReplay.signal,
 		});
@@ -799,14 +799,14 @@ describe("message board", () => {
 
 		// Tower t2 controller sees only t2's own topic event, never t1's.
 		const pending2 = readEvents(sse2, 2);
-		const t2Created = await jsonReq(`${w.url}/api/v1/towers/t2/message-board/topics`, w.osprey.token, "POST", {
+		const t2Created = await jsonReq(`${w.url}/api/v1/towers/${w.t2}/message-board/topics`, w.osprey.token, "POST", {
 			title: "T2 only",
 			text: "Isolated",
 		});
 		expect(t2Created.res.status).toBe(201);
 		const t2Topic = t2Created.body as MessageBoardTopicView;
 		const t2Events = await pending2;
-		expect(t2Events.map((e) => e.data.tower_id)).toEqual(["t2", "t2"]);
+		expect(t2Events.map((e) => e.data.tower_id)).toEqual([w.t2, w.t2]);
 		expect(t2Events.map((e) => e.data.topic_id)).toEqual([t2Topic.id, t2Topic.id]);
 
 		ac1.abort();

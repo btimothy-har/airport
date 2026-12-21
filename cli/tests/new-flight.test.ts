@@ -30,14 +30,14 @@ describeCli("airport new", target => {
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.updateTower(tower.id, {
 			label: "alpha",
 			folder: f.repo,
 			space_folder: f.repo,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 		});
-		await admin.agents.upsertFlight("sp1", "existing", {
+		await admin.agents.upsertFlight(tower.id, "existing", {
 			id: "existing",
 			title: "Old",
 			charter: "Old",
@@ -48,11 +48,11 @@ describeCli("airport new", target => {
 		});
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "T", body: "B" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "retired-10", terminal_key: "t8" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "retired-10", terminal_key: "t8" });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotMint.token_file });
 		await pilot.tickets.postUpdate(ticket.id, { state: "claimed", text: "taking it" });
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm };
 		const runNew = (stdin: string, extra: Record<string, string> = {}) =>
 			f.run(target, ["new"], { env: { ...env, ...extra }, stdin });
 
@@ -83,8 +83,8 @@ describeCli("airport new", target => {
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.updateTower(tower.id, {
 			label: "alpha",
 			folder: f.repo,
 			space_folder: f.repo,
@@ -95,7 +95,7 @@ describeCli("airport new", target => {
 		const customWt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-new-wt-")));
 		tempDirs.push(customWt);
 		await admin.places.set({ folder: f.placeKey, worktree_folder: customWt });
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm };
 		const wrapped = withTempInstall(target);
 
 		// 1. A new flight uses the configured worktree root and effort.
@@ -105,7 +105,7 @@ describeCli("airport new", target => {
 		});
 		expect(created.code).toBe(0);
 		expect(created.stderr).toBe("");
-		const flights = await admin.agents.listFlights("sp1");
+		const flights = await admin.agents.listFlights(tower.id);
 		expect(flights.length).toBe(1);
 		const fl = flights[0];
 		expect(fl.effort).toBe("hi");
@@ -121,7 +121,7 @@ describeCli("airport new", target => {
 		});
 		expect(early.code).toBe(1);
 		expect(early.stderr).toBe("flight early-99999 did not start (exit 4)\n");
-		expect((await admin.agents.listFlights("sp1")).map(x => x.id)).toEqual([fl.id]);
+		expect((await admin.agents.listFlights(tower.id)).map(x => x.id)).toEqual([fl.id]);
 		expect(fs.readdirSync(customWt)).toEqual([path.basename(fl.copy.path)]);
 
 		// 3. hc wait failure + hc kill failure -> still-running keeps the working copy on disk.
@@ -133,7 +133,7 @@ describeCli("airport new", target => {
 		});
 		expect(stuck.code).toBe(1);
 		expect(stuck.stderr).toContain("may still run: it could not be ended (hc kill failed: no); end it in Herdr");
-		expect((await admin.agents.listFlights("sp1")).map(x => x.id)).toEqual([fl.id]);
+		expect((await admin.agents.listFlights(tower.id)).map(x => x.id)).toEqual([fl.id]);
 		expect(fs.readdirSync(customWt).length).toBe(2);
 	}, 45_000);
 });

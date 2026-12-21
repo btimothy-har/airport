@@ -8,15 +8,15 @@ describe("plans client", () => {
 	test("create, get, getBySession (including encoded ids), and act work end to end against the real server", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
-		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
+		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const tower = await humanClient.agents.createTower({ place_key: "/work/r-t1", place_path: "/work/r-t1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1", terminal_key: "p1" });
+		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
-		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const sessionId = "sess/1:a";
-		await humanClient.agents.createTower({ id: "t1", place_key: "/work/r-t1", place_path: "/work/r-t1" });
-		await pilotClient.agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1" });
-		await pilotClient.agents.updateSession("t1", "t1/f1@p1", { terminal: "p1", omp_session_id: sessionId });
+		await pilotClient.agents.registerSession(tower.id, { key: `${tower.id}/f1@p1`, terminal: "p1" });
+		await pilotClient.agents.updateSession(tower.id, `${tower.id}/f1@p1`, { terminal: "p1", omp_session_id: sessionId });
 		expect(await pilotClient.plans.getBySession(sessionId)).toBeUndefined();
 		const created = await pilotClient.plans.create({
 			omp_session_id: sessionId,

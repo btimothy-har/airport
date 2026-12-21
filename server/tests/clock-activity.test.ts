@@ -27,8 +27,8 @@ async function attachHerdr(home: string, terms: string[]) {
 	standIns.push(s);
 	return s;
 }
-const waitCond = (url: string, ctrl: string, ft: string, cond: string, present = true) =>
-	waitFor(async () => (await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions.some(c => c.flight_terminal === ft && c.condition === cond) === present);
+const waitCond = (url: string, towerId: string, ctrl: string, ft: string, cond: string, present = true) =>
+	waitFor(async () => (await req<InboxResponse>(`${url}/api/v1/towers/${towerId}/inbox`, ctrl)).body.conditions.some(c => c.flight_terminal === ft && c.condition === cond) === present);
 
 afterEach(async () => {
 	while (aborters.length) aborters.pop()!.abort();
@@ -93,15 +93,13 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 	return { status: res.status, body: (text ? JSON.parse(text) : undefined) as T };
 }
 
-async function createTower(baseUrl: string, humanToken: string, id: string, place_key: string) {
-	expect(
-		(
-			await req(`${baseUrl}/api/v1/towers`, humanToken, {
-				method: "POST",
-				body: JSON.stringify({ id, place_key, place_path: place_key }),
-			})
-		).status,
-	).toBe(201);
+async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
+	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
+		method: "POST",
+		body: JSON.stringify({ place_key, place_path: place_key }),
+	});
+	expect(res.status).toBe(201);
+	return res.body.id;
 }
 
 async function mintToken(
@@ -207,22 +205,22 @@ describe("Herdr activity and server clock", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
-		const pilot2 = await mintToken(url, humanToken, "pilot", "t1", "f2", "p2");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
+		const pilot2 = await mintToken(url, humanToken, "pilot", t1, "f2", "p2");
 
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		await putFlight(url, humanToken, "t1", "f2", "p2");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		await putFlight(url, humanToken, t1, "f1", "p1");
+		await putFlight(url, humanToken, t1, "f2", "p2");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
+			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
 		});
-		const ctrlSse = await connectSse(url, ctrl, "?tower_id=t1&scope=inbox_unread_updated");
+		const ctrlSse = await connectSse(url, ctrl, `?tower_id=${t1}&scope=inbox_unread_updated`);
 
 		// Create a ready ticket and assign it to f1 (unclaimed assignment qualifies for idle).
 		// Create a ticket, mark it ready, and assign it to f1 (unclaimed assignment qualifies for idle).
@@ -253,10 +251,10 @@ describe("Herdr activity and server clock", () => {
 		standIn.sendStatus("p2", { state: "idle" }, Date.now());
 		// Clock tick crosses 200ms -> f1 gets idle (pushed via SSE), f2 never gets idle.
 		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
 		});
-		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 		expect(inbox1.body.conditions).toEqual([{ flight_terminal: "f1@p1", condition: "idle" }]);
 		expect(inbox1.body.conditions.some((c) => c.flight_terminal === "f2@p2")).toBe(false);
 		await waitFor(async () =>
@@ -265,7 +263,7 @@ describe("Herdr activity and server clock", () => {
 
 		// Mark idle read -> pushes conditions: 0 and staying idle does not re-announce.
 		const eventsBeforeRead = ctrlSse.events.length;
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "idle" }] }),
 		});
@@ -275,7 +273,7 @@ describe("Herdr activity and server clock", () => {
 				.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 0),
 		);
 		await Bun.sleep(100);
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toEqual([]);
 
 		// Claimed ticket also qualifies for idle (f2 claims a ticket while already idle -> crosses threshold).
 		const tkt2 = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
@@ -295,14 +293,14 @@ describe("Herdr activity and server clock", () => {
 			).status,
 		).toBe(201);
 		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f2@p2" && c.condition === "idle");
 		});
 		// Transitioning working -> idle via Herdr clears the idle mark -> a second idle spell >= 200ms announces again.
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
-		await waitFor(async () => (await req<{ flights: Array<{ id: string; activity: string | null }> }>(`${url}/api/v1/towers/t1/status`, humanToken)).body.flights.find((f) => f.id === "f1")?.activity === "working");
+		await waitFor(async () => (await req<{ flights: Array<{ id: string; activity: string | null }> }>(`${url}/api/v1/towers/${t1}/status`, humanToken)).body.flights.find((f) => f.id === "f1")?.activity === "working");
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "idle");
+		await waitCond(url, t1, ctrl, "f1@p1", "idle");
 	});
 
 	test("server restart preserves idle activity_changed_at, acknowledged marks, and in-flight idle window for a second flight", async () => {
@@ -316,19 +314,19 @@ describe("Herdr activity and server clock", () => {
 		};
 		const first = await startServer(home, env);
 		await standIn.waitConnected(1);
-		await createTower(first.url, first.humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(first.url, first.humanToken, "controller", "t1");
-		const pilot1 = await mintToken(first.url, first.humanToken, "pilot", "t1", "f1", "p1");
-		const pilot2 = await mintToken(first.url, first.humanToken, "pilot", "t1", "f2", "p2");
-		await putFlight(first.url, first.humanToken, "t1", "f1", "p1");
-		await putFlight(first.url, first.humanToken, "t1", "f2", "p2");
-		await req(`${first.url}/api/v1/towers/t1/sessions`, first.humanToken, {
+		const t1 = await createTower(first.url, first.humanToken, "/work/p1");
+		const ctrl = await mintToken(first.url, first.humanToken, "controller", t1);
+		const pilot1 = await mintToken(first.url, first.humanToken, "pilot", t1, "f1", "p1");
+		const pilot2 = await mintToken(first.url, first.humanToken, "pilot", t1, "f2", "p2");
+		await putFlight(first.url, first.humanToken, t1, "f1", "p1");
+		await putFlight(first.url, first.humanToken, t1, "f2", "p2");
+		await req(`${first.url}/api/v1/towers/${t1}/sessions`, first.humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${first.url}/api/v1/towers/t1/sessions`, first.humanToken, {
+		await req(`${first.url}/api/v1/towers/${t1}/sessions`, first.humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
+			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
 		});
 
 		for (const [title, term] of [
@@ -352,10 +350,10 @@ describe("Herdr activity and server clock", () => {
 		// f1 goes idle, crosses 300ms, and is acknowledged before restart.
 		standIn.sendStatus("p1", { state: "idle" }, tIdle1);
 		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${first.url}/api/v1/towers/t1/inbox`, ctrl);
+			const inbox = await req<InboxResponse>(`${first.url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
 		});
-		await req(`${first.url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await req(`${first.url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "idle" }] }),
 		});
@@ -376,14 +374,14 @@ describe("Herdr activity and server clock", () => {
 		await standIn.waitConnected(2);
 		// f2 crosses the 300ms threshold using its preserved pre-restart timestamp, while f1 stays acknowledged.
 		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
+			const inbox = await req<InboxResponse>(`${second.url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f2@p2" && c.condition === "idle");
 		});
-		const inboxAfter = await req<InboxResponse>(`${second.url}/api/v1/towers/t1/inbox`, ctrl);
+		const inboxAfter = await req<InboxResponse>(`${second.url}/api/v1/towers/${t1}/inbox`, ctrl);
 		expect(inboxAfter.body.conditions).toEqual([{ flight_terminal: "f2@p2", condition: "idle" }]);
 
 		const statusAfter = await req<{ flights: Array<{ id: string; activity_changed_at: number | null }> }>(
-			`${second.url}/api/v1/towers/t1/status`,
+			`${second.url}/api/v1/towers/${t1}/status`,
 			second.humanToken,
 		);
 		expect(statusAfter.body.flights.find((f) => f.id === "f1")!.activity_changed_at).toBe(tIdle1);
@@ -399,63 +397,63 @@ describe("Herdr activity and server clock", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
 
 		// Unregistered flight launched > 150ms ago -> unregistered condition.
-		await putFlight(url, humanToken, "t1", "f-unreg", "p9", Date.now() - 500);
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		await putFlight(url, humanToken, t1, "f-unreg", "p9", Date.now() - 500);
+		await putFlight(url, humanToken, t1, "f1", "p1");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
 
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "blocked");
-		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
+		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 		expect(inbox1.body.conditions).toContainEqual({ flight_terminal: "f-unreg@p9", condition: "unregistered" });
 		expect(inbox1.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "blocked" });
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "error");
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "error" });
+		await waitCond(url, t1, ctrl, "f1@p1", "error");
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "error" });
 		// Ending session takes precedence over error.
 		standIn.sendFinished("p1");
-		await waitCond(url, ctrl, "f1@p1", "ended");
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).not.toContainEqual({
+		await waitCond(url, t1, ctrl, "f1@p1", "ended");
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).not.toContainEqual({
 			flight_terminal: "f1@p1",
 			condition: "error",
 		});
 		// Marking unregistered read, registering the flight's session (clears the mark), and forgetting it re-surfaces unregistered.
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+				await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 					method: "POST",
 					body: JSON.stringify({ conditions: [{ flight_terminal: "f-unreg@p9", condition: "unregistered" }] }),
 				})
 			).status,
 		).toBe(200);
 		expect(
-			(await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions,
+			(await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions,
 		).not.toContainEqual({ flight_terminal: "f-unreg@p9", condition: "unregistered" });
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+				await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 					method: "POST",
-					body: JSON.stringify({ key: "t1/f-unreg@p9", terminal: "p9", run_id: "r9" }),
+					body: JSON.stringify({ key: `${t1}/f-unreg@p9`, terminal: "p9", run_id: "r9" }),
 				})
 			).status,
 		).toBe(201);
 		expect(
 			(
 				await req(
-					`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f-unreg@")}`,
+					`${url}/api/v1/towers/${t1}/sessions?prefix=${encodeURIComponent(`${t1}/f-unreg@`)}`,
 					humanToken,
 					{ method: "DELETE" },
 				)
 			).status,
 		).toBe(204);
-		await waitCond(url, ctrl, "f-unreg@p9", "unregistered");
+		await waitCond(url, t1, ctrl, "f-unreg@p9", "unregistered");
 	});
 
 	test("recovery clears marks on new run, plan resume, and delete_flight while preserving unplaced and shared marks", async () => {
@@ -468,29 +466,29 @@ describe("Herdr activity and server clock", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
 
 		// Unregistered is absent before threshold and appears after AIRPORT_UNREGISTERED_MS.
-		await putFlight(url, humanToken, "t1", "f-wait", "p9", Date.now());
+		await putFlight(url, humanToken, t1, "f-wait", "p9", Date.now());
 		expect(
-			(await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions.some(
+			(await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions.some(
 				(c) => c.flight_terminal === "f-wait@p9",
 			),
 		).toBe(false);
 		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f-wait@p9" && c.condition === "unregistered");
 		});
 
 		// Register f1@p1 with omp_session_id, create a held plan -> held with hold_number: 1, beats idle, loses to blocked.
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		await putFlight(url, humanToken, t1, "f1", "p1");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@p1`)}`, humanToken, {
 			method: "PATCH",
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
@@ -541,7 +539,7 @@ describe("Herdr activity and server clock", () => {
 		});
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
 		await Bun.sleep(130);
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_terminal: "f1@p1",
 			condition: "held",
 			hold_number: 1,
@@ -549,11 +547,11 @@ describe("Herdr activity and server clock", () => {
 
 		// Blocked beats held.
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "blocked");
+		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "held");
+		await waitCond(url, t1, ctrl, "f1@p1", "held");
 		// Mark held read, then act_on_plan leaves held -> held mark is removed from flight_conditions synchronously.
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "held", hold_number: 1 }] }),
 		});
@@ -566,7 +564,7 @@ describe("Herdr activity and server clock", () => {
 			).status,
 		).toBe(200);
 		const ctrlStateAfterResume = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
-			`${url}/api/v1/towers/t1/controller`,
+			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
 		expect(ctrlStateAfterResume.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "held")).toBe(
@@ -575,38 +573,38 @@ describe("Herdr activity and server clock", () => {
 
 		// End r1, mark ended read, register new run r2 -> ended mark cleared synchronously, so ending r2 announces again.
 		standIn.sendFinished("p1");
-		await waitCond(url, ctrl, "f1@p1", "ended");
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await waitCond(url, t1, ctrl, "f1@p1", "ended");
+		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
 		standIn.setNextSnapshot([{ address: "p1", state: "live", status: { state: "blocked" }, status_ms: Date.now() }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
-		const r2 = await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		const r2 = await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r2" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r2" }),
 		});
 		expect(r2.status).toBe(201);
-		await waitCond(url, ctrl, "f1@p1", "blocked");
+		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
 		standIn.sendFinished("p1");
-		await waitCond(url, ctrl, "f1@p1", "ended");
+		await waitCond(url, t1, ctrl, "f1@p1", "ended");
 
 		// delete_flight removes server-owned ended mark on f1@p1 while preserving machine-only shared mark on f-wait@p9.
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
-		await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+		await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f-wait@p9", condition: "shared" }] }),
 		});
-		expect((await req(`${url}/api/v1/towers/t1/flights/f1?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
-		expect((await req(`${url}/api/v1/towers/t1/flights/f-wait?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(
+		expect((await req(`${url}/api/v1/towers/${t1}/flights/f1?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
+		expect((await req(`${url}/api/v1/towers/${t1}/flights/f-wait?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(
 			204,
 		);
 		const stateAfterDel = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
-			`${url}/api/v1/towers/t1/controller`,
+			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
 		expect(stateAfterDel.body.conditions.some((c) => c.flight_terminal === "f1@p1")).toBe(false);
@@ -622,19 +620,19 @@ describe("Herdr activity and server clock", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1");
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1");
+		await putFlight(url, humanToken, t1, "f1", "p1");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
 
 		// Record a machine-only unplaced mark on f1@p1 via /controller/read.
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+				await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
 					method: "POST",
 					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "unplaced" }] }),
 				})
@@ -643,28 +641,28 @@ describe("Herdr activity and server clock", () => {
 
 		// Activity spell 1: error -> ack -> unplaced mark survives alongside error mark.
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "error");
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await waitCond(url, t1, ctrl, "f1@p1", "error");
+		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "error" }] }),
 		});
 		const ctrlState = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
-			`${url}/api/v1/towers/t1/controller`,
+			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
 		expect(ctrlState.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "unplaced" });
 
 		// Transition error -> idle -> error (without working): second error spell MUST be announced.
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "error", false);
+		await waitCond(url, t1, ctrl, "f1@p1", "error", false);
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "error");
+		await waitCond(url, t1, ctrl, "f1@p1", "error");
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
-		await waitCond(url, ctrl, "f1@p1", "error", false);
+		await waitCond(url, t1, ctrl, "f1@p1", "error", false);
 		// Held with hold 1 -> mark -> resume -> hold 2 MUST announce again with hold_number: 2.
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1`, humanToken, {
+				await req(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@p1`)}`, humanToken, {
 					method: "PATCH",
 					body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-spell" }),
 				})
@@ -696,16 +694,16 @@ describe("Herdr activity and server clock", () => {
 				})
 			).status,
 		).toBe(200);
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_terminal: "f1@p1",
 			condition: "held",
 			hold_number: 1,
 		});
-		await req(`${url}/api/v1/towers/t1/inbox/read`, ctrl, {
+		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "held", hold_number: 1 }] }),
 		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toEqual([]);
 
 		expect(
 			(
@@ -723,7 +721,7 @@ describe("Herdr activity and server clock", () => {
 				})
 			).status,
 		).toBe(200);
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toContainEqual({
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_terminal: "f1@p1",
 			condition: "held",
 			hold_number: 2,
@@ -739,19 +737,19 @@ describe("Herdr activity and server clock", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1");
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1");
+		await putFlight(url, humanToken, t1, "f1", "p1");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
 
 		// Flight goes idle with NO work and waits past idle_ms (320ms > 250ms).
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
 		await Bun.sleep(320);
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toEqual([]);
 
 		// Assign a ready ticket: must NOT fire idle immediately (0ms < 250ms since work arrived).
 		const ticket = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
@@ -766,11 +764,11 @@ describe("Herdr activity and server clock", () => {
 			method: "PUT",
 			body: JSON.stringify({ terminal_key: "p1" }),
 		});
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl)).body.conditions).toEqual([]);
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toEqual([]);
 
 		// After idle_ms elapses while assigned, idle fires.
 		await waitFor(async () => {
-			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/t1/inbox`, ctrl);
+			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
 		});
 	});
@@ -778,13 +776,13 @@ describe("Herdr activity and server clock", () => {
 	test("old-style controller/read replaces prior flight condition row without a clear while inbox/read stays keyed per condition", async () => {
 		const home = mkHome("airport-clock-oldread-");
 		const { url, humanToken } = await startServer(home);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
 
 		// Old-style caller marks blocked, then marks ended with no cleared_conditions.
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+				await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
 					method: "POST",
 					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "blocked" }] }),
 				})
@@ -792,7 +790,7 @@ describe("Herdr activity and server clock", () => {
 		).toBe(204);
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+				await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
 					method: "POST",
 					body: JSON.stringify({ cursor: 0, conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 				})
@@ -801,7 +799,7 @@ describe("Herdr activity and server clock", () => {
 
 		// Earlier read returns one row (ended), not both blocked and ended.
 		const ctrlState = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
-			`${url}/api/v1/towers/t1/controller`,
+			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
 		expect(ctrlState.status).toBe(200);

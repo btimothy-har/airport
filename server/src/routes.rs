@@ -667,7 +667,7 @@ mod tests {
             store
                 .create_tower(
                     CreateTowerRequest {
-                        id: Some(format!("t-{i}")),
+                        id: None,
                         place_key: format!("/tmp/repo-{i}"),
                         place_path: format!("/tmp/repo-{i}"),
                         repo_label: None,
