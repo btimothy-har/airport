@@ -85,7 +85,7 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     // 2. Capitalised workspace Sp2 is preserved in both tower and flights requests.
     let tower_json = serde_json::json!({
         "id": "Sp2", "place_key": "/r", "place_path": "/r", "repo_label": "r",
-        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
         "created_at": 0, "label": "r", "folder": "/r", "space_folder": "/r",
         "repo": null, "controller": null
     })

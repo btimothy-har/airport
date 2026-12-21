@@ -67,7 +67,7 @@ impl Harness {
         let p = self.p("repo").display().to_string();
         serde_json::from_value(serde_json::json!({
             "id": "sp1", "place_key": p, "place_path": p, "repo_label": "alpha",
-            "controller_terminal_key": ctrl, "taken_from": null, "reports_enabled": false,
+            "controller_terminal_key": ctrl, "ended_at": null, "reports_enabled": false,
             "created_at": 0, "label": "alpha", "folder": p, "space_folder": p, "repo": null,
             "controller": ctrl.map(|t| serde_json::json!({"terminal": t, "tab": "tab-1", "since": 0, "launched": 0}))
         }))

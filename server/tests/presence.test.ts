@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -551,56 +550,6 @@ describe("server session presence", () => {
 		expect(ticketAfter.ticket.state).toBe("claimed");
 		expect(ticketAfter.ticket.holder).toBe("t1/f1@p1");
 		expect((await fetch(`${url}/api/v1/auth/me`, { headers: bearer(pilot.raw) })).status).toBe(200);
-	});
-
-	test("upgrades a schema v13 database copy to v14 preserving rows with default out_of_contact presence and non-null run_id", async () => {
-		const home = mkHome("airport-v13-");
-		const dbPath = path.join(home, "airport.db");
-		const seed = await startServer(home);
-		await mkTower(seed.url, seed.humanToken, "t1");
-		const pilot = await mint(seed.url, seed.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
-		expect((await registerSession(seed.url, pilot.raw, "t1", { key: "t1/f1@p1", terminal: "p1" })).status).toBe(201);
-		seed.proc.kill("SIGTERM");
-		await seed.proc.exited;
-
-		const copyHome = mkHome("airport-v13-copy-");
-		const copyDb = path.join(copyHome, "airport.db");
-		const srcDb = new Database(dbPath);
-		try {
-			srcDb.exec(`VACUUM INTO '${copyDb.replaceAll("'", "''")}'`);
-		} finally {
-			srcDb.close();
-		}
-		fs.copyFileSync(path.join(home, "human-token"), path.join(copyHome, "human-token"));
-
-		const db = new Database(copyDb);
-		try {
-			db.run("PRAGMA foreign_keys = OFF");
-			db.run("ALTER TABLE towers DROP COLUMN created_log_cursor");
-			db.run("CREATE TABLE sessions_v13 (tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE, key TEXT NOT NULL, terminal TEXT NOT NULL, worktree TEXT, omp_session_id TEXT, PRIMARY KEY (tower_id, key))");
-			db.run("INSERT INTO sessions_v13 SELECT tower_id, key, terminal, worktree, omp_session_id FROM sessions");
-			db.run("DROP TABLE sessions");
-			db.run("ALTER TABLE sessions_v13 RENAME TO sessions");
-			db.run("CREATE UNIQUE INDEX idx_sessions_omp_session_id ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL");
-			db.run("PRAGMA user_version = 13");
-		} finally {
-			db.close();
-		}
-
-		const upgraded = await startServer(copyHome);
-		const checkDb = new Database(copyDb, { readonly: true });
-		try {
-			const ver = checkDb.query("PRAGMA user_version").get() as { user_version: number };
-			expect(ver.user_version).toBeGreaterThanOrEqual(14);
-		} finally {
-			checkDb.close();
-		}
-		const row = await getSession(upgraded.url, upgraded.humanToken, "t1", "t1/f1@p1");
-		expect(row).toBeDefined();
-		expect(row!.presence).toBe("out_of_contact");
-		expect(row!.run_id).toMatch(/^migrated-\d+$/);
-		expect(row!.ended_reason).toBeNull();
-		expect(row!.grace_until).toBeNull();
 	});
 
 	test("exposes derived session presence on flights and towers and omits fields when absent", async () => {

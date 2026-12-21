@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
 import { type CliFixture, cleanupCliFixtures, createCliFixture, describeCli, startAckStream } from "../../testing/cli-spec.ts";
 
@@ -137,7 +139,17 @@ describeCli("airport assign safety and edge cases", target => {
 			expect(ackA.acked).toHaveLength(1);
 
 			// 3. Another tower's live holder refused (nothing delivered, holder kept).
-			await admin.agents.createTower({ id: "sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "beta" });
+			// Seed sp2 as an ended earlier tower for the same place (at most one active tower per place_key).
+			const db = new Database(path.join(f.server!.home, "airport.db"));
+			try {
+				db.run("PRAGMA busy_timeout = 5000");
+				db.run(
+					"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at, ended_at) VALUES (?, ?, ?, ?, 0, 1, 1)",
+					["sp2", f.placeKey, f.repo, "beta"],
+				);
+			} finally {
+				db.close();
+			}
 			const tOther = f.world.shell(f.repo);
 			f.world.terminal(tOther).status = { app: "omp", state: "idle" };
 			const clientOther = await mint("lark", tOther, "sp2");

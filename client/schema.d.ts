@@ -1292,7 +1292,7 @@ export interface components {
         };
         CreateTowerRequest: {
             controller_terminal_key?: string | null;
-            id: string;
+            id?: string | null;
             place_key: string;
             place_path: string;
             repo_label?: string | null;
@@ -2139,6 +2139,8 @@ export interface components {
             controller_terminal_key?: string | null;
             /** Format: int64 */
             created_at: number;
+            /** Format: int64 */
+            ended_at?: number | null;
             folder?: string | null;
             id: string;
             label?: string | null;
@@ -2148,7 +2150,6 @@ export interface components {
             repo_label?: string | null;
             reports_enabled: boolean;
             space_folder?: string | null;
-            taken_from?: string | null;
         };
         TowerListResponse: {
             towers: components["schemas"]["Tower"][];

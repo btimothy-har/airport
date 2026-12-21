@@ -62,7 +62,7 @@ fn flight(id: &str, terminal: &str, launched: i64, main: &str, wt: &str) -> Flig
 fn tower_rec(id: &str, label: Option<&str>, place: &str) -> Tower {
     serde_json::from_value(serde_json::json!({
         "id": id, "place_key": place, "place_path": place, "repo_label": label,
-        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
         "created_at": 0, "label": label
     }))
     .unwrap()

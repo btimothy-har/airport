@@ -763,11 +763,9 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
-		// Create three towers for the same place_key and one tower for a different place_key.
+		// Create two towers for distinct places.
 		for (const [id, place_key] of [
-			["t1", "/work/repo-shared"],
-			["t2", "/work/repo-shared"],
-			["t2b", "/work/repo-shared"],
+			["t1", "/work/repo-t1"],
 			["t3", "/work/repo-other"],
 		]) {
 			const res = await fetch(`${url}/api/v1/towers`, {
@@ -1015,7 +1013,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const { url, auth: humanAuth } = await startServer(home);
 		for (const [id, place_key] of [
 			["t1", "/work/repo-same"],
-			["t1-old", "/work/repo-same"],
+			["t1-old", "/work/repo-old"],
 			["t2", "/work/repo-other"],
 		]) {
 			const res = await fetch(`${url}/api/v1/towers`, {

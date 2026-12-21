@@ -36,7 +36,7 @@ fn known_ctrl(id: &str, term: &str) -> HashMap<String, KnownTowerEntry> {
         place_path: "/repos/alpha".into(),
         repo_label: Some("alpha".into()),
         controller_terminal_key: Some(format!("controller:{id}")),
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some("alpha".into()),

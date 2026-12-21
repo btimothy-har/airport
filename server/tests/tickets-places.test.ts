@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -496,22 +497,29 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		}
 	});
 
-	test("two towers at the same folder share the ticket queue across listing and pilot claiming", async () => {
+	test("a replacement tower at the same folder sees and lets its pilot claim tickets from an ended tower", async () => {
 		const s = await startServer();
 		await mkTower(s.url, s.humanToken, "t1", "/work/shared");
-		await mkTower(s.url, s.humanToken, "t2", "/work/shared");
 		const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-		const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t2", terminal_key: "ctrl2" });
-		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f2", terminal_key: "term2" });
 
 		const filed = await mkTicket(s.url, ctrl1, { place_key: "/work/shared", title: "Shared work" });
+		const ready = await api(s.url, `/api/v1/tickets/${filed.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" });
+		expect(ready.status).toBe(201);
+
+		const db = new Database(path.join(s.home, "airport.db"));
+		try {
+			db.query("UPDATE towers SET ended_at = created_at WHERE id = 't1'").run();
+		} finally {
+			db.close();
+		}
+
+		await mkTower(s.url, s.humanToken, "t2", "/work/shared");
+		const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t2", terminal_key: "ctrl2" });
+		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f2", terminal_key: "term2" });
 
 		const listed = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl2));
 		expect(listed.status).toBe(200);
 		expect(listed.body.tickets.map(t => t.ticket.id)).toEqual([filed.id]);
-
-		const ready = await api(s.url, `/api/v1/tickets/${filed.id}/updates`, "POST", bearer(ctrl1), { state: "ready", text: "go" });
-		expect(ready.status).toBe(201);
 
 		const claimed = await api<{ ticket: Ticket }>(s.url, `/api/v1/tickets/${filed.id}/updates`, "POST", bearer(pilot2), {
 			state: "claimed",

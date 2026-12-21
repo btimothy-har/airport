@@ -203,7 +203,7 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
         place_path: "/r".into(),
         repo_label: Some(label.into()),
         controller_terminal_key: Some(format!("controller:{id}")),
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some(label.into()),

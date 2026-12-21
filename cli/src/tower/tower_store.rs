@@ -114,7 +114,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
     pub fn ensure_tower_exists(&self, base: &Tower) -> Result<(), FolderClaimError> {
         let place_key = server_place_key(base);
         let req = CreateTowerRequest {
-            id: base.id.clone(),
+            id: Some(base.id.clone()),
             place_key: place_key.clone(),
             place_path: base.place_path.clone(),
             repo_label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),

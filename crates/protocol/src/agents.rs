@@ -80,7 +80,8 @@ pub struct Tower {
     pub place_path: String,
     pub repo_label: Option<String>,
     pub controller_terminal_key: Option<String>,
-    pub taken_from: Option<String>,
+    #[serde(default)]
+    pub ended_at: Option<i64>,
     pub reports_enabled: bool,
     pub created_at: i64,
     #[serde(default)]
@@ -149,7 +150,8 @@ pub struct FolderClaimConflictResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateTowerRequest {
-    pub id: String,
+    #[serde(default)]
+    pub id: Option<String>,
     pub place_key: String,
     pub place_path: String,
     #[serde(default)]

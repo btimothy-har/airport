@@ -28,7 +28,7 @@ fn run_sessions_without_omp_folder_keeps_gathering_order_and_filters_other_folde
 
     let tower: Tower = serde_json::from_value(serde_json::json!({
         "id": "sp1", "place_key": repo_s, "place_path": repo_s, "repo_label": "alpha",
-        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
         "created_at": 0, "label": "alpha"
     }))
     .unwrap();
@@ -37,7 +37,7 @@ fn run_sessions_without_omp_folder_keeps_gathering_order_and_filters_other_folde
             tower,
             {
                 "id": "sp-other", "place_key": "/elsewhere", "place_path": "/elsewhere",
-                "repo_label": "other", "controller_terminal_key": null, "taken_from": null,
+                "repo_label": "other", "controller_terminal_key": null, "ended_at": null,
                 "reports_enabled": false, "created_at": 0, "label": "other"
             }
         ]

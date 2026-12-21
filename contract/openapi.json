@@ -6362,7 +6362,6 @@
       "CreateTowerRequest": {
         "type": "object",
         "required": [
-          "id",
           "place_key",
           "place_path"
         ],
@@ -6374,7 +6373,10 @@
             ]
           },
           "id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "place_key": {
             "type": "string"
@@ -10031,6 +10033,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "folder": {
             "type": [
               "string",
@@ -10072,12 +10081,6 @@
             "type": "boolean"
           },
           "space_folder": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "taken_from": {
             "type": [
               "string",
               "null"

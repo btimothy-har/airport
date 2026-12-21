@@ -2,6 +2,7 @@
  * Behaviour of the server-backed `SessionStore` seam in `omp-session/` against a real Rust server on a temporary home.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -1156,12 +1157,17 @@ describe("omp-session against the server", () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("ticket", { op: "file", title: "Shared place ticket", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
-		await controller.server!.admin.agents.createTower({
-			id: "sp2",
-			place_key: ALPHA.main,
-			place_path: ALPHA.main,
-			repo_label: ALPHA.label,
-		});
+		// Seed sp2 as an ended earlier tower for the same place (at most one active tower per place_key).
+		const db = new Database(path.join(controller.server!.running.home, "airport.db"));
+		try {
+			db.run("PRAGMA busy_timeout = 5000");
+			db.run(
+				"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at, ended_at) VALUES (?, ?, ?, ?, 0, 1, 1)",
+				["sp2", ALPHA.main, ALPHA.main, ALPHA.label],
+			);
+		} finally {
+			db.close();
+		}
 		const foreignFlight = await boot(
 			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
 			{ server: { running: controller.server!.running } },

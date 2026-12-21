@@ -73,7 +73,7 @@ fn make_ctx(
     );
     let tower: Tower = serde_json::from_value(serde_json::json!({
         "id": "sp1", "place_key": key, "place_path": main_s, "repo_label": "repo",
-        "controller_terminal_key": null, "taken_from": null, "reports_enabled": false,
+        "controller_terminal_key": null, "ended_at": null, "reports_enabled": false,
         "created_at": 0, "label": "repo", "folder": main_s, "space_folder": main_s,
         "repo": {"key": key, "label": "repo", "main": main_s}, "controller": null
     }))

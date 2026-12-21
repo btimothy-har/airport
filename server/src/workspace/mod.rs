@@ -22,7 +22,7 @@ mod tests {
         store
             .create_tower(
                 CreateTowerRequest {
-                    id: "t1".into(),
+                    id: Some("t1".into()),
                     place_key: "/tmp/repo".into(),
                     place_path: "/tmp/repo".into(),
                     repo_label: None,

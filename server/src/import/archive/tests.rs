@@ -118,6 +118,43 @@ fn write_tower(copy_root: &Path, id: &str, doc: Value) -> PathBuf {
     write_store(copy_root, id, &doc.to_string())
 }
 
+#[test]
+fn importing_multiple_towers_for_same_place_marks_older_towers_ended() {
+    let tmp = TempDir::new("shared-place");
+    for (id, folder, since) in [
+        ("a-new", "/sample/shared", Some(200)),
+        ("z-old", "/sample/shared", Some(100)),
+        ("solo", "/sample/other", Some(50)),
+        ("tie-a", "/sample/tied", None),
+        ("tie-z", "/sample/tied", None),
+    ] {
+        let mut doc = tower_doc(id, id);
+        doc["folder"] = json!(folder);
+        if let Some(s) = since {
+            doc["controller"] = json!({"terminal": id, "tab": "tab", "since": s, "launched": s});
+        }
+        write_tower(tmp.path(), id, doc);
+    }
+    let target = target_db();
+    let scan = towers(tmp.path()).unwrap();
+    copy_scan(&target, &legacy_db(), &scratch_db(), scan).unwrap();
+
+    let rows = query_json_rows(
+        &target,
+        "SELECT json_array(id, created_at, ended_at) FROM towers ORDER BY id",
+    );
+    assert_eq!(
+        rows,
+        [
+            json!(["a-new", 200, null]),
+            json!(["solo", 50, null]),
+            json!(["tie-a", 0, 0]),
+            json!(["tie-z", 0, null]),
+            json!(["z-old", 100, 100]),
+        ]
+    );
+}
+
 fn sample_plan_doc(id: i64, session: &str, state: &str, holds: i64) -> String {
     let mut doc = json!({
         "id": id, "session": session, "state": state, "base": "origin/main",

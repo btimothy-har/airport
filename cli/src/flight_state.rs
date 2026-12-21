@@ -359,7 +359,7 @@ mod tests {
             place_path: place_path.into(),
             repo_label: None,
             controller_terminal_key: None,
-            taken_from: None,
+            ended_at: None,
             reports_enabled: false,
             created_at: 0,
             label: label.map(String::from),
