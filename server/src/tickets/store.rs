@@ -12,8 +12,8 @@ pub use crate::tickets::metadata::{
 };
 use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
-    release_kind_for, state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state,
-    validate_body, validate_non_empty, validate_title,
+    state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
+    validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -89,7 +89,6 @@ CREATE TABLE IF NOT EXISTS ticket_withdrawals (
     withdrawn_at INTEGER NOT NULL,
     PRIMARY KEY (ticket_id, terminal_key)
 );";
-
 
 pub(crate) const TICKET_COLS: &str = "id, place_key, place_label, title, body, state, rank, filed_by, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as, parent, created_at, updated_at";
 
