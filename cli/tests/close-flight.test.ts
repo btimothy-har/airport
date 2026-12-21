@@ -25,13 +25,14 @@ describeCli("airport close", target => {
 		const liveTerm = f.world.shell(f.repo);
 		f.world.setState(liveTerm, "live", "idle");
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.updateTower(towerId, {
 			label: "alpha", folder: f.repo, space_folder: f.repo,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
 		});
-		await admin.agents.upsertFlight("sp1", "kestrel-10", {
+		await admin.agents.upsertFlight(towerId, "kestrel-10", {
 			id: "kestrel-10", title: "Fix parser", charter: "Ship it",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			terminal: liveTerm, launched: 1000,
@@ -39,11 +40,11 @@ describeCli("airport close", target => {
 		});
 		const claimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Claimed", body: "b" });
 		await admin.tickets.postUpdate(claimed.id, { state: "ready", text: "ready" });
-		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-10", terminal_key: liveTerm });
+		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "kestrel-10", terminal_key: liveTerm });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
 		await pilot.tickets.postUpdate(claimed.id, { state: "claimed", text: "working" });
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const runClose = (args: string[], extra: Record<string, string> = {}) =>
 			f.run(target, ["close", ...args], { env: { ...env, ...extra } });
 
@@ -59,7 +60,7 @@ describeCli("airport close", target => {
 		expect(unendable.stderr).toBe(`flight kestrel-10: terminal ${liveTerm} could not be ended (hc kill failed: still busy): end it, then close again\n`);
 		// Claimed ticket stays claimed and flight stays in the tower.
 		expect((await admin.tickets.get(claimed.id)).ticket.state).toBe("claimed");
-		expect((await admin.agents.listFlights("sp1")).some(fl => fl.id === "kestrel-10")).toBe(true);
+		expect((await admin.agents.listFlights(towerId)).some(fl => fl.id === "kestrel-10")).toBe(true);
 	}, 30_000);
 
 	test("closes flight, releases claimed but keeps done ticket, saves patch before removing worktree, keeps branch, and prints session file", async () => {
@@ -69,8 +70,9 @@ describeCli("airport close", target => {
 		const flightTerm = f.world.shell(f.repo);
 		f.world.setState(flightTerm, "live", "idle");
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const towerId = tower.id;
+		await admin.agents.updateTower(towerId, {
 			label: "alpha", folder: f.repo, space_folder: f.repo,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
@@ -83,7 +85,7 @@ describeCli("airport close", target => {
 		git(f.repo, "worktree", "add", "-b", "wt/kestrel-10", wtPath);
 		fs.writeFileSync(path.join(wtPath, "dirty.txt"), "uncommitted work\n");
 
-		await admin.agents.upsertFlight("sp1", "kestrel-10", {
+		await admin.agents.upsertFlight(towerId, "kestrel-10", {
 			id: "kestrel-10", title: "Fix parser", charter: "Ship it",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			terminal: flightTerm, launched: 1000,
@@ -97,11 +99,11 @@ describeCli("airport close", target => {
 		fs.mkdirSync(sessDir, { recursive: true });
 		const sessFile = path.join(sessDir, "2026-12-20T00-00-00-000Z_omp-sess-1.jsonl");
 		fs.writeFileSync(sessFile, '{"type":"session"}\n');
-		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-10", terminal_key: flightTerm });
+		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "kestrel-10", terminal_key: flightTerm });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
-		const sessKey = `sp1/kestrel-10@${flightTerm}`;
-		await pilot.agents.registerSession("sp1", { key: sessKey, terminal: flightTerm });
-		await pilot.agents.updateSession("sp1", sessKey, { terminal: flightTerm, worktree: wtPath, omp_session_id: "omp-sess-1" });
+		const sessKey = `${towerId}/kestrel-10@${flightTerm}`;
+		await pilot.agents.registerSession(towerId, { key: sessKey, terminal: flightTerm });
+		await pilot.agents.updateSession(towerId, sessKey, { terminal: flightTerm, worktree: wtPath, omp_session_id: "omp-sess-1" });
 
 		// Claimed ticket (must be released), done ticket (must stay done), assigned-only ticket (reported).
 		const claimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Claimed", body: "b" });
@@ -116,12 +118,12 @@ describeCli("airport close", target => {
 		await admin.tickets.assign(assigned.id, { terminal_key: flightTerm, text: "take it" });
 		// Ticket claimed by another session of the same flight must stay claimed after close.
 		const otherTerm = f.world.shell(f.repo);
-		const otherTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-10", terminal_key: otherTerm });
+		const otherTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "kestrel-10", terminal_key: otherTerm });
 		const otherPilot = createClient({ baseUrl: f.server!.url, tokenFile: otherTok.token_file });
 		const otherClaimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Other session", body: "b" });
 		await admin.tickets.postUpdate(otherClaimed.id, { state: "ready", text: "ready" });
 		await otherPilot.tickets.postUpdate(otherClaimed.id, { state: "claimed", text: "taken elsewhere" });
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: ompDir };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm, PI_CODING_AGENT_DIR: ompDir };
 		const res = await f.run(target, ["close", "kestrel-10"], { env });
 		expect(res.code).toBe(0);
 		expect(res.stderr).toBe("");
@@ -138,6 +140,6 @@ describeCli("airport close", target => {
 		expect(claimedAfter.updates.at(-1)?.text).toBe("the flight was closed");
 		expect((await admin.tickets.get(doneT.id)).ticket.state).toBe("done");
 		expect((await admin.tickets.get(otherClaimed.id)).ticket.state).toBe("claimed");
-		expect((await admin.agents.listFlights("sp1")).some(fl => fl.id === "kestrel-10")).toBe(false);
+		expect((await admin.agents.listFlights(towerId)).some(fl => fl.id === "kestrel-10")).toBe(false);
 	}, 30_000);
 });

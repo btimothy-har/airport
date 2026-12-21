@@ -9,11 +9,11 @@ describe("tickets client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "/work/repo-a", place_path: "/tmp/t1" });
-		await human.agents.createTower({ id: "t2", place_key: "/work/repo-b", place_path: "/tmp/t2" });
+		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", place_path: "/tmp/t1" });
+		await human.agents.createTower({ place_key: "/work/repo-b", place_path: "/tmp/t2" });
 
-		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "ctrl1" });
-		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
+		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null, terminal_key: "ctrl1" });
+		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlTok.tokenFile });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 
@@ -72,11 +72,11 @@ describe("tickets client", () => {
 		const fetched = await ctrl.tickets.get(child.id);
 		expect(fetched.updates.map(u => u.state)).toEqual(["new", "ready", "claimed"]);
 
-		const released = await ctrl.tickets.releaseAll({ holder: "t1/f1@p1", reason: "flight closed" });
+		const released = await ctrl.tickets.releaseAll({ holder: `${t1.id}/f1@p1`, reason: "flight closed" });
 		expect(released.map(t => t.id)).toEqual([child.id]);
 		expect(released[0]!.state).toBe("ready");
 
-		const places = await human.tickets.listPlaces("controller:t1");
+		const places = await human.tickets.listPlaces(`controller:${t1.id}`);
 		expect(places).toEqual([{ key: "/work/repo-a", label: "Repo A" }]);
 
 		const labels = await ctrl.tickets.listLabels("/work/repo-a");
@@ -90,13 +90,13 @@ describe("tickets client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await human.agents.createTower({ id: "t1", place_key: "/work/repo-a", place_path: "/tmp/t1" });
-		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
+		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", place_path: "/tmp/t1" });
+		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 
 		await expect(pilot.tickets.get(99999)).rejects.toThrow(TicketError);
 		await expect(pilot.tickets.get(99999)).rejects.toMatchObject({ status: 404, code: "not_found" });
-		await expect(pilot.tickets.releaseAll({ holder: "t1/f1@p1", reason: "nope" })).rejects.toMatchObject({
+		await expect(pilot.tickets.releaseAll({ holder: `${t1.id}/f1@p1`, reason: "nope" })).rejects.toMatchObject({
 			status: 403,
 			code: "forbidden",
 		});

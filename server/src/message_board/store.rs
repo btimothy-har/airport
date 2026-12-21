@@ -688,14 +688,14 @@ mod tests {
         let store =
             Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap();
         let (tx, _) = broadcast::channel(32);
-        store
+        let tower = store
             .create_tower(
                 CreateTowerRequest {
-                    id: Some("t1".into()),
+                    id: None,
                     place_key: "/places/t1".into(),
                     place_path: "/places/t1".into(),
                     repo_label: None,
-                    controller_terminal_key: Some("controller:t1".into()),
+                    controller_terminal_key: None,
                     workspace_id: None,
                 },
                 &tx,
@@ -706,7 +706,7 @@ mod tests {
                 &store,
                 MintTokenRequest {
                     role: TokenRole::Pilot,
-                    tower_id: Some("t1".into()),
+                    tower_id: Some(tower.id.clone()),
                     flight_id: Some(fid.into()),
                     terminal_key: Some(tk.into()),
                 },
@@ -741,7 +741,7 @@ mod tests {
         let err = create_topic(
             &store,
             &tx,
-            "t1",
+            &tower.id,
             PostActor {
                 kind: MessageBoardAuthorKind::Controller,
                 author: "controller".into(),
@@ -765,7 +765,7 @@ mod tests {
         let topic = create_topic(
             &store,
             &tx,
-            "t1",
+            &tower.id,
             PostActor {
                 kind: MessageBoardAuthorKind::Controller,
                 author: "controller".into(),
@@ -785,7 +785,7 @@ mod tests {
             &store,
             &tx,
             topic.id,
-            "t1",
+            &tower.id,
             PostActor {
                 kind: MessageBoardAuthorKind::Controller,
                 author: "controller".into(),

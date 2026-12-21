@@ -8,15 +8,15 @@ async function seedTower(f: CliFixture, space = "sp1") {
 	const sp = f.world.space(space, f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: space, place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-	await admin.agents.updateTower(space, {
+	const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	await admin.agents.updateTower(tower.id, {
 		label: "alpha",
 		folder: f.repo,
 		space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo },
 		controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1_000, launched: 1_000 },
 	});
-	return { sp, ctrlTerm, admin };
+	return { towerId: tower.id, sp, ctrlTerm, admin };
 }
 
 function herdrMutations(f: CliFixture): string[][] {
@@ -28,10 +28,10 @@ function herdrMutations(f: CliFixture): string[][] {
 describeCli("airport status safety, settling, and privacy", target => {
 	test("status text and JSON carry no ticket title, body, or note", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await seedTower(f);
+		const { towerId, ctrlTerm, admin } = await seedTower(f);
 		const liveTerm = f.world.shell(f.repo);
 		f.world.setState(liveTerm, "live", "working");
-		await admin.agents.upsertFlight("sp1", "a", {
+		await admin.agents.upsertFlight(towerId, "a", {
 			id: "a",
 			title: "Work",
 			charter: "Ship it",
@@ -54,11 +54,11 @@ describeCli("airport status safety, settling, and privacy", target => {
 			body: "SECRET-BODY-CLAIMED",
 		});
 		await admin.tickets.postUpdate(tClaimed.id, { state: "ready", text: "SECRET-NOTE-READY" });
-		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "a", terminal_key: liveTerm });
+		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: liveTerm });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
 		await pilot.tickets.postUpdate(tClaimed.id, { state: "claimed", text: "SECRET-NOTE-CLAIMED" });
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const textRes = await f.run(target, ["status"], { env });
 		const jsonRes = await f.run(target, ["status", "--json"], { env });
 		expect(textRes.code).toBe(0);
@@ -74,7 +74,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 
 	test("status is strictly read-only: leaves ended flights and claims untouched and makes zero Herdr mutations", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await seedTower(f);
+		const { towerId, ctrlTerm, admin } = await seedTower(f);
 
 		const tLive = f.world.shell(f.repo);
 		const tStarting = f.world.shell(f.repo);
@@ -92,7 +92,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 			["end-1", tEnded1, now - 5_000],
 			["end-2", tEnded2, now - 5_000],
 		] as const) {
-			await admin.agents.upsertFlight("sp1", id, {
+			await admin.agents.upsertFlight(towerId, id, {
 				id,
 				title: id,
 				charter: "c",
@@ -104,21 +104,21 @@ describeCli("airport status safety, settling, and privacy", target => {
 		}
 
 		// Exercise both cases: end-1 has a session row and end-2 does not.
-		const end1Tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "end-1", terminal_key: tEnded1 });
+		const end1Tok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "end-1", terminal_key: tEnded1 });
 		const end1Client = createClient({ baseUrl: f.server!.url, tokenFile: end1Tok.token_file });
-		await end1Client.agents.registerSession("sp1", { key: `sp1/end-1@${tEnded1}`, terminal: tEnded1 });
+		await end1Client.agents.registerSession(towerId, { key: `${towerId}/end-1@${tEnded1}`, terminal: tEnded1 });
 
 		const tEarlierLive = f.world.shell(f.repo);
 		const tOtherTowerLive = f.world.shell(f.repo);
 		f.world.setState(tEarlierLive, "live", "idle");
 		f.world.setState(tOtherTowerLive, "live", "idle");
 		const otherPlaceKey = `${f.placeKey}-other`;
-		await admin.agents.createTower({ id: "sp2", place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
+		const otherTower = await admin.agents.createTower({ place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
 
-		const mkClaimed = async (flightId: string, term: string, markDone = false, towerId = "sp1", placeKey = f.placeKey) => {
+		const mkClaimed = async (flightId: string, term: string, markDone = false, tid = towerId, placeKey = f.placeKey) => {
 			const tk = await admin.tickets.create({ place_key: placeKey, place_label: "alpha", title: flightId, body: "b" });
 			await admin.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
-			const tok = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: flightId, terminal_key: term });
+			const tok = await admin.http.mintToken({ role: "pilot", tower_id: tid, flight_id: flightId, terminal_key: term });
 			const cl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
 			await cl.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
 			if (markDone) await cl.tickets.postUpdate(tk.id, { state: "done", text: "d" });
@@ -131,29 +131,29 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const end1DoneTk = await mkClaimed("end-1", tEnded1, true);
 		const end2NoRowTk = await mkClaimed("end-2", tEnded2);
 		const earlierTk = await mkClaimed("end-1", tEarlierLive);
-		const otherTowerTk = await mkClaimed("end-1", tOtherTowerLive, false, "sp2", otherPlaceKey);
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const otherTowerTk = await mkClaimed("end-1", tOtherTowerLive, false, otherTower.id, otherPlaceKey);
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const first = await f.run(target, ["status"], { env });
 		expect(first.code).toBe(0);
 
 		// Read-only: every claimed ticket stays claimed.
-		expect((await admin.tickets.get(liveTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/live-1@${tLive}` });
-		expect((await admin.tickets.get(startTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/start-1@${tStarting}` });
-		expect((await admin.tickets.get(end1Tk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-1@${tEnded1}` });
+		expect((await admin.tickets.get(liveTk)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/live-1@${tLive}` });
+		expect((await admin.tickets.get(startTk)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/start-1@${tStarting}` });
+		expect((await admin.tickets.get(end1Tk)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/end-1@${tEnded1}` });
 		expect((await admin.tickets.get(end1DoneTk)).ticket).toMatchObject({ state: "done", holder: null });
-		expect((await admin.tickets.get(end2NoRowTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-2@${tEnded2}` });
-		expect((await admin.tickets.get(earlierTk)).ticket).toMatchObject({ state: "claimed", holder: `sp1/end-1@${tEarlierLive}` });
-		expect((await admin.tickets.get(otherTowerTk)).ticket).toMatchObject({ state: "claimed", holder: `sp2/end-1@${tOtherTowerLive}` });
+		expect((await admin.tickets.get(end2NoRowTk)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/end-2@${tEnded2}` });
+		expect((await admin.tickets.get(earlierTk)).ticket).toMatchObject({ state: "claimed", holder: `${towerId}/end-1@${tEarlierLive}` });
+		expect((await admin.tickets.get(otherTowerTk)).ticket).toMatchObject({ state: "claimed", holder: `${otherTower.id}/end-1@${tOtherTowerLive}` });
 		expect(herdrMutations(f)).toEqual([]);
 		expect(f.world.calls.some(c => c[0] === "hc" && c[1] === "ls")).toBe(false);
 	}, 30_000);
 
 	test("status does not attribute a different workspace's claims to a same-id flight", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await seedTower(f, "sp1");
+		const { towerId, ctrlTerm, admin } = await seedTower(f, "sp1");
 		const tA = f.world.shell(f.repo);
 		f.world.setState(tA, "live", "working");
-		await admin.agents.upsertFlight("sp1", "a", {
+		await admin.agents.upsertFlight(towerId, "a", {
 			id: "a",
 			title: "Work",
 			charter: "c",
@@ -166,13 +166,13 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const tSp2 = f.world.shell(f.repo);
 		f.world.setState(tSp2, "live", "idle");
 		const otherPlaceKey = `${f.placeKey}-other`;
-		await admin.agents.createTower({ id: "sp2", place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
-		const sp2Tok = await admin.http.mintToken({ role: "pilot", tower_id: "sp2", flight_id: "a", terminal_key: tSp2 });
+		const otherTower = await admin.agents.createTower({ place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
+		const sp2Tok = await admin.http.mintToken({ role: "pilot", tower_id: otherTower.id, flight_id: "a", terminal_key: tSp2 });
 		const sp2Pilot = createClient({ baseUrl: f.server!.url, tokenFile: sp2Tok.token_file });
 		const otherWsTk = await admin.tickets.create({ place_key: otherPlaceKey, place_label: "alpha", title: "other ws", body: "b" });
 		await admin.tickets.postUpdate(otherWsTk.id, { state: "ready", text: "r" });
 		await sp2Pilot.tickets.postUpdate(otherWsTk.id, { state: "claimed", text: "c" });
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId, HC_TERMINAL_ID: ctrlTerm };
 		const res = await f.run(target, ["status", "--json"], { env });
 		expect(res.code).toBe(0);
 		expect(JSON.parse(res.stdout).flights).toContainEqual(expect.objectContaining({ id: "a", terminal: tA, session: "starting" }));
@@ -180,7 +180,7 @@ describeCli("airport status safety, settling, and privacy", target => {
 		const textRes = await f.run(target, ["status"], { env });
 		expect(textRes.code).toBe(0);
 		expect(textRes.stdout).not.toContain("holds:");
-		expect((await admin.tickets.get(otherWsTk.id)).ticket).toMatchObject({ state: "claimed", holder: `sp2/a@${tSp2}` });
+		expect((await admin.tickets.get(otherWsTk.id)).ticket).toMatchObject({ state: "claimed", holder: `${otherTower.id}/a@${tSp2}` });
 		expect(herdrMutations(f)).toEqual([]);
 	}, 30_000);
 });

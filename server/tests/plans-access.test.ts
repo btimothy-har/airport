@@ -162,26 +162,30 @@ async function registerSession(
 
 async function setupWorld() {
 	const { url, human } = await startServer();
-	for (const id of ["t1", "t2"]) {
+	const towerIds: string[] = [];
+	for (const slug of ["t1", "t2"]) {
 		const res = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(human), "content-type": "application/json" },
-			body: JSON.stringify({ id, place_key: `/work/r-${id}`, place_path: `/work/r-${id}` }),
+			body: JSON.stringify({ place_key: `/work/r-${slug}`, place_path: `/work/r-${slug}` }),
 		});
 		expect(res.status).toBe(201);
+		const { id } = (await res.json()) as { id: string };
+		towerIds.push(id);
 	}
-	const pilot1 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term-f1" });
-	const pilot2 = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "term-f2" });
-	const pilotNoFlightA = await mintRole(url, human, { role: "pilot", tower_id: "t1", terminal_key: "term-nf-a" });
-	const pilotNoFlightB = await mintRole(url, human, { role: "pilot", tower_id: "t1", terminal_key: "term-nf-b" });
-	const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: "t1", terminal_key: "term-c1" });
-	const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: "t2", terminal_key: "term-c2" });
-	const pilotOtherTower = await mintRole(url, human, { role: "pilot", tower_id: "t2", flight_id: "f1", terminal_key: "term-t2-f1" });
-	await registerSession(url, human, "t1", "t1/f1@term-f1", "term-f1", "sess-f1");
-	await registerSession(url, human, "t1", "t1/f2@term-f2", "term-f2", "sess-f2");
-	await registerSession(url, human, "t1", "t1/nf@term-nf-a", "term-nf-a", "sess-nf");
-	await registerSession(url, human, "t2", "t2/f1@term-t2-f1", "term-t2-f1", "sess-t2-f1");
-	return { url, human, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, ctrl1, ctrl2, pilotOtherTower };
+	const [t1, t2] = towerIds as [string, string];
+	const pilot1 = await mintRole(url, human, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1" });
+	const pilot2 = await mintRole(url, human, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term-f2" });
+	const pilotNoFlightA = await mintRole(url, human, { role: "pilot", tower_id: t1, terminal_key: "term-nf-a" });
+	const pilotNoFlightB = await mintRole(url, human, { role: "pilot", tower_id: t1, terminal_key: "term-nf-b" });
+	const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, terminal_key: "term-c1" });
+	const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, terminal_key: "term-c2" });
+	const pilotOtherTower = await mintRole(url, human, { role: "pilot", tower_id: t2, flight_id: "f1", terminal_key: "term-t2-f1" });
+	await registerSession(url, human, t1, `${t1}/f1@term-f1`, "term-f1", "sess-f1");
+	await registerSession(url, human, t1, `${t1}/f2@term-f2`, "term-f2", "sess-f2");
+	await registerSession(url, human, t1, `${t1}/nf@term-nf-a`, "term-nf-a", "sess-nf");
+	await registerSession(url, human, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1", "sess-t2-f1");
+	return { url, human, t1, t2, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, ctrl1, ctrl2, pilotOtherTower };
 }
 
 describe("flight plans access control and SSE visibility", () => {
@@ -261,10 +265,10 @@ describe("flight plans access control and SSE visibility", () => {
 	});
 
 	test("pilots can file a plan only for an omp_session_id owned by their own flight and terminal", async () => {
-		const { url, human, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, pilotOtherTower } = await setupWorld();
+		const { url, human, t1, pilot1, pilot2, pilotNoFlightA, pilotNoFlightB, pilotOtherTower } = await setupWorld();
 		// Rows whose tower and terminal match the caller, but whose session key names another flight or terminal.
-		await registerSession(url, human, "t1", "t1/f2@term-f1", "term-f1", "sess-wrong-flight-key");
-		await registerSession(url, human, "t1", "t1/nf@term-other", "term-nf-a", "sess-wrong-term-suffix");
+		await registerSession(url, human, t1, `${t1}/f2@term-f1`, "term-f1", "sess-wrong-flight-key");
+		await registerSession(url, human, t1, `${t1}/nf@term-other`, "term-nf-a", "sess-wrong-term-suffix");
 
 		for (const [label, tok, sessionId] of [
 			["same-tower other flight before plan exists", pilot2, "sess-f1"],
@@ -294,11 +298,11 @@ describe("flight plans access control and SSE visibility", () => {
 	});
 
 	test("a pilot cannot PATCH its own session to another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
-		const { url, human, pilot1, pilot2, pilotOtherTower } = await setupWorld();
+		const { url, human, t1, t2, pilot1, pilot2, pilotOtherTower } = await setupWorld();
 		// Same-tower and other-tower pilots cannot steal pilot1's omp_session_id via PATCH, and filing stays 403.
 		for (const [label, tok, tower, key, terminal] of [
-			["same-tower other flight", pilot2, "t1", "t1/f2@term-f2", "term-f2"],
-			["other-tower pilot", pilotOtherTower, "t2", "t2/f1@term-t2-f1", "term-t2-f1"],
+			["same-tower other flight", pilot2, t1, `${t1}/f2@term-f2`, "term-f2"],
+			["other-tower pilot", pilotOtherTower, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1"],
 		] as const) {
 			const patch = await fetch(`${url}/api/v1/towers/${tower}/sessions/${encodeURIComponent(key)}`, {
 				method: "PATCH",
@@ -312,7 +316,7 @@ describe("flight plans access control and SSE visibility", () => {
 		}
 
 		// Re-patching the same row with its own omp_session_id stays 200.
-		const samePatch = await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/f1@term-f1")}`, {
+		const samePatch = await fetch(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@term-f1`)}`, {
 			method: "PATCH",
 			headers: { ...bearer(pilot1), "content-type": "application/json" },
 			body: JSON.stringify({ terminal: "term-f1", worktree: "/wt/f1", omp_session_id: "sess-f1" }),
@@ -320,21 +324,21 @@ describe("flight plans access control and SSE visibility", () => {
 		expect(samePatch.status).toBe(200);
 
 		// Re-registering pilot1's session preserves its omp_session_id and worktree rather than clearing them.
-		const rereg = await fetch(`${url}/api/v1/towers/t1/sessions`, {
+		const rereg = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(pilot1), "content-type": "application/json" },
-			body: JSON.stringify({ key: "t1/f1@term-f1", terminal: "term-f1" }),
+			body: JSON.stringify({ key: `${t1}/f1@term-f1`, terminal: "term-f1" }),
 		});
 		expect(rereg.status).toBe(201);
 		expect(await rereg.json()).toMatchObject({
-			key: "t1/f1@term-f1",
+			key: `${t1}/f1@term-f1`,
 			terminal: "term-f1",
 			worktree: "/wt/f1",
 			omp_session_id: "sess-f1",
 		});
 
 		// After re-register, pilot2 still gets 409 on PATCH and 403 on POST /plans, while pilot1 can file.
-		const afterRereg = await fetch(`${url}/api/v1/towers/t1/sessions/${encodeURIComponent("t1/f2@term-f2")}`, {
+		const afterRereg = await fetch(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f2@term-f2`)}`, {
 			method: "PATCH",
 			headers: { ...bearer(pilot2), "content-type": "application/json" },
 			body: JSON.stringify({ terminal: "term-f2", omp_session_id: "sess-f1" }),
@@ -343,17 +347,17 @@ describe("flight plans access control and SSE visibility", () => {
 		expect((await postPlan(url, pilot2, "sess-f1")).status).toBe(403);
 
 		// A restarted flight (`--continue`) in a new terminal transfers its own omp_session_id off its old terminal row and can file.
-		const pilot1Restarted = await mintRole(url, human, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term-f1b" });
-		await registerSession(url, pilot1Restarted, "t1", "t1/f1@term-f1b", "term-f1b", "sess-f1");
-		const listed = (await (await fetch(`${url}/api/v1/towers/t1/sessions?prefix=${encodeURIComponent("t1/f1@")}`, { headers: bearer(human) })).json()) as {
+		const pilot1Restarted = await mintRole(url, human, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1b" });
+		await registerSession(url, pilot1Restarted, t1, `${t1}/f1@term-f1b`, "term-f1b", "sess-f1");
+		const listed = (await (await fetch(`${url}/api/v1/towers/${t1}/sessions?prefix=${encodeURIComponent(`${t1}/f1@`)}`, { headers: bearer(human) })).json()) as {
 			sessions: { key: string; omp_session_id: string | null }[];
 		};
-		expect(listed.sessions.find(s => s.key === "t1/f1@term-f1")?.omp_session_id).toBeNull();
-		expect(listed.sessions.find(s => s.key === "t1/f1@term-f1b")?.omp_session_id).toBe("sess-f1");
+		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1`)?.omp_session_id).toBeNull();
+		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1b`)?.omp_session_id).toBe("sess-f1");
 		expect((await postPlan(url, pilot1Restarted, "sess-f1")).status).toBe(201);
 	});
 	test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {
-		const { url, human, pilot1, ctrl1, ctrl2 } = await setupWorld();
+		const { url, human, t1, pilot1, ctrl1, ctrl2 } = await setupWorld();
 		const sseHuman = await openSse(`${url}/api/v1/events`, bearer(human));
 		const sseCtrl1 = await openSse(`${url}/api/v1/events`, bearer(ctrl1));
 		const sseCtrl2 = await openSse(`${url}/api/v1/events`, bearer(ctrl2));
@@ -366,10 +370,10 @@ describe("flight plans access control and SSE visibility", () => {
 			const c2Ev = await sseCtrl2.nextEvent(250);
 
 			expect(hEv?.event).toBe("plan_updated");
-			expect(hEv?.data?.tower_id).toBe("t1");
+			expect(hEv?.data?.tower_id).toBe(t1);
 			expect(hEv?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-f1", state: "active", holds: 0 });
 			expect(c1Ev?.event).toBe("plan_updated");
-			expect(c1Ev?.data?.tower_id).toBe("t1");
+			expect(c1Ev?.data?.tower_id).toBe(t1);
 			expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "sess-f1", state: "active", holds: 0 });
 			expect(c2Ev).toBeNull();
 		} finally {
