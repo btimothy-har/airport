@@ -1,7 +1,7 @@
 use super::*;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
-use crate::connections::{ConnectionRegistry, PresenceConfig};
+use crate::connections::ConnectionRegistry;
 use crate::log::RequestLog;
 use crate::machine::HerdrFeed;
 use crate::restart::InFlightTracker;
@@ -37,7 +37,6 @@ fn test_state() -> (AppState, std::path::PathBuf) {
         request_log: RequestLog::noop(),
         in_flight: InFlightTracker::new(),
         connections: ConnectionRegistry::new(),
-        presence: PresenceConfig::default(),
         inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
             store,
             events_tx,

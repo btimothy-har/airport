@@ -249,18 +249,7 @@ async fn serve() -> Result<(), String> {
     let in_flight = InFlightTracker::new();
     let restart_cfg = RestartConfig::from_env();
     let connections = airport_server::connections::ConnectionRegistry::new();
-    let presence = airport_server::connections::PresenceConfig::from_env();
-    airport_server::agents::sessions::store::transition_sessions_on_boot(
-        Arc::clone(&store),
-        &events_tx,
-        Arc::clone(&connections),
-        shutdown_tx.clone(),
-        request_log.clone(),
-        presence.restart_grace_ms,
-    )?;
-    let clock = airport_server::agents::towers::store::ClockConfig::from_env_with_grace(
-        presence.disconnect_grace_ms,
-    );
+    let clock = airport_server::agents::towers::store::ClockConfig::from_env();
     let herdr = airport_server::machine::HerdrFeed::new();
     let inbox_notifier = Arc::new(airport_server::agents::towers::InboxNotifier::new(
         Arc::clone(&store),
@@ -301,7 +290,6 @@ async fn serve() -> Result<(), String> {
         request_log: request_log.clone(),
         in_flight: in_flight.clone(),
         connections,
-        presence,
         inbox_notifier,
         clock,
         herdr,

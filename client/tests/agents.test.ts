@@ -102,22 +102,6 @@ describe("agents client", () => {
 		expect((await agents.listSessions("t1")).map(s => s.key)).toEqual(["t1/f2@p2"]);
 	});
 
-	test("registerSession with run_id and goodbyeSession end only the matching run", async () => {
-		const agents = await agentsAtTower();
-		const first = await agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000001" });
-		expect(first).toMatchObject({ key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000001", presence: "out_of_contact", ended_reason: null });
-
-		const ended = await agents.goodbyeSession("t1", "t1/f1@p1", { run_id: "run_0000000000000001" });
-		expect(ended).toMatchObject({ run_id: "run_0000000000000001", presence: "ended", ended_reason: "goodbye" });
-
-		const second = await agents.registerSession("t1", { key: "t1/f1@p1", terminal: "p1", run_id: "run_0000000000000002" });
-		expect(second).toMatchObject({ run_id: "run_0000000000000002", presence: "out_of_contact", ended_reason: null });
-
-		// A late goodbye for the earlier run is a no-op and leaves the newer run intact.
-		const late = await agents.goodbyeSession("t1", "t1/f1@p1", { run_id: "run_0000000000000001" });
-		expect(late).toMatchObject({ run_id: "run_0000000000000002", presence: "out_of_contact", ended_reason: null });
-	});
-
 	test("controller news returns recorded read marks, post_cursor, and hold_number conditions", async () => {
 		const agents = await agentsAtTower();
 		const conditions = [{ flight_terminal: "f1@p1", condition: "held", hold_number: 2 }] as const;
@@ -181,28 +165,5 @@ describe("agents client", () => {
 			conditions: plain.conditions,
 		});
 		expect(remaining).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });
-	});
-
-	test("reportSessionActivity updates all four activity states, ignores stale runs, and rejects ended runs with 409", async () => {
-		const agents = await agentsAtTower();
-		await agents.registerSession("t1", { key: "t1/a@t7", terminal: "t7", run_id: "run_1" });
-		for (const activity of ["working", "blocked", "error", "idle"] as const) {
-			const updated = await agents.reportSessionActivity("t1", "t1/a@t7", { activity, run_id: "run_1" });
-			expect(updated.activity).toBe(activity);
-			expect(updated.activity_changed_at).toBeNumber();
-		}
-		// Stale run_id is a 200 no-op leaving current activity unchanged.
-		const stale = await agents.reportSessionActivity("t1", "t1/a@t7", { activity: "working", run_id: "run_old" });
-		expect(stale.activity).toBe("idle");
-		// Ended run returns 409 conflict.
-		await agents.goodbyeSession("t1", "t1/a@t7", { run_id: "run_1" });
-		let conflict: unknown;
-		try {
-			await agents.reportSessionActivity("t1", "t1/a@t7", { activity: "working", run_id: "run_1" });
-		} catch (error) {
-			conflict = error;
-		}
-		expect(conflict).toBeInstanceOf(AirportError);
-		expect(conflict).toMatchObject({ status: 409, code: "conflict" });
 	});
 });

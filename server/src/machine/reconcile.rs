@@ -200,7 +200,7 @@ pub(crate) fn end_session_and_release(
                 &format!(
                     "UPDATE sessions
                      SET presence = 'ended', ended_reason = 'process_gone',
-                         grace_until = NULL, presence_changed_at = ?5
+                         presence_changed_at = ?5
                      WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3
                        AND run_id = ?4 AND presence != 'ended'
                      RETURNING {SESSION_COLS}"
@@ -228,7 +228,6 @@ pub(crate) fn end_session_and_release(
     let Some((released_ids, events)) = outcome else {
         return Ok(None);
     };
-    deps.connections.cancel_timer(tower_id, session_key);
     deps.connections
         .close_session_run(tower_id, session_key, run_id);
     for ev in events {

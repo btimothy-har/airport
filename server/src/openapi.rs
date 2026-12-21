@@ -195,13 +195,6 @@ mod paths {
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/sessions/{session_key}", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = UpdateSessionRequest, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn update_session() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/goodbye", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = Option<EndSessionRequest>, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
-    pub async fn goodbye_session() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/ended", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = Option<EndSessionRequest>, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
-    pub async fn ended_session() {}
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions/{session_key}/activity", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = ReportSessionActivityRequest, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
-    pub async fn report_session_activity() {}
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerState), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_controller_state() {}
 
@@ -271,9 +264,6 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/machine/towers/open", request_body = OpenTowerRequest, responses((status = 200, body = OpenTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn machine_open_tower() {}
 
-    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/reconcile", params(("tower_id" = String, Path)), request_body = ReconcileTowerRequest, responses((status = 200, body = ReconcileTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn machine_reconcile_tower() {}
-
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = NewFlightRequest, responses((status = 201, body = NewFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn machine_new_flight() {}
 
@@ -336,13 +326,12 @@ impl Modify for SecurityAddon {
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::update_tower, paths::end_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
-        paths::goodbye_session, paths::ended_session, paths::report_session_activity,
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
         paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
-        paths::machine_open_tower, paths::machine_reconcile_tower, paths::machine_new_flight,
+        paths::machine_open_tower, paths::machine_new_flight,
         paths::machine_start_flight, paths::machine_close_flight, paths::machine_park_flight,
         paths::machine_list_sessions, paths::machine_send_message, paths::machine_assign_flight,
         paths::machine_answer_plan,
@@ -378,8 +367,8 @@ impl Modify for SecurityAddon {
         StrikeScratchpadEntryRequest,
         FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
-        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, ReportSessionActivityRequest, SessionView,
-        SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest, EndSessionRequest,
+        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView,
+        SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest,
         ConditionEntry, ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
         MarkControllerReadRequest, InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
@@ -392,7 +381,7 @@ impl Modify for SecurityAddon {
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
         PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
         ConnectionRecord, ConnectionListResponse,
-        OpenTowerRequest, OpenTowerResponse, ReconcileTowerRequest, ReconcileTowerResponse,
+        OpenTowerRequest, OpenTowerResponse,
         NewFlightRequest, NewFlightResponse, StartFlightResponse, CloseFlightResponse,
         ParkFlightResponse, MachineSessionKind, MachineSessionEntry, MachineSessionsResponse,
         SendMessageRequest, SendMessageResponse, AssignFlightRequest, AssignFlightResponse,
@@ -434,7 +423,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 89);
+        assert_eq!(op_count, 85);
     }
 
     #[tokio::test]
@@ -470,7 +459,6 @@ mod tests {
             request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
-            presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
@@ -559,21 +547,9 @@ mod tests {
             ("put", "/api/v1/places"),
             ("patch", "/api/v1/places"),
             ("delete", "/api/v1/places"),
-            (
-                "post",
-                "/api/v1/towers/{tower_id}/sessions/{session_key}/goodbye",
-            ),
-            (
-                "post",
-                "/api/v1/towers/{tower_id}/sessions/{session_key}/ended",
-            ),
             ("get", "/api/v1/towers/{tower_id}/inbox"),
             ("post", "/api/v1/towers/{tower_id}/inbox/read"),
             ("get", "/api/v1/towers/{tower_id}/status"),
-            (
-                "post",
-                "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
-            ),
             ("get", "/api/v1/machine/towers/{tower_id}/sessions"),
             ("post", "/api/v1/machine/towers/{tower_id}/messages"),
             (
@@ -650,7 +626,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 7);
+        assert_eq!(tested, 6);
         let _ = std::fs::remove_dir_all(&home);
     }
 
