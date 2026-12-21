@@ -1,5 +1,6 @@
 //! `airport start <flight>` command.
 
+use crate::AirportError;
 use crate::auth::{user_home_with_override, user_shell};
 use crate::copies::{
     CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy,
@@ -15,8 +16,8 @@ use crate::launch::{
 };
 use crate::ops::{TowerContext, flight_of};
 use crate::places::resolve_place;
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::CommandRunner;
+use airport_machine::{Clock, Env};
 use airport_protocol::WorkingCopyRecord;
 use serde::de::IgnoredAny;
 use std::path::{Path, PathBuf};

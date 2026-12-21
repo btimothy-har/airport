@@ -1,7 +1,8 @@
 //! Directory lock serializing `open tower` and `choose` for one airport home.
 
+use crate::AirportError;
 use crate::extras::{LockGuard, try_lock_at};
-use crate::{AirportError, Clock};
+use airport_machine::Clock;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};

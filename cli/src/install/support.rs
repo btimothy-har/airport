@@ -384,7 +384,7 @@ pub fn link_into_bin(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);

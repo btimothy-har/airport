@@ -1,5 +1,6 @@
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
-use crate::{AirportError, Clock, Env, auth, guards};
+use crate::{AirportError, auth, guards};
+use airport_machine::{Clock, Env};
 use airport_protocol::{
     PatchPlaceSettingsRequest, PlaceSettings, PlaceSettingsListResponse,
     ResolvePlaceSettingsResponse, Tower,
@@ -359,7 +360,7 @@ pub fn run_place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
 
     fn ss(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()

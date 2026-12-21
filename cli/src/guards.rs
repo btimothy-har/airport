@@ -3,7 +3,8 @@
 //! These are guards against mistakes, not security barriers: they rest on `AIRPORT_ROLE`,
 //! `AIRPORT_FLIGHT`, and `OMPCODE`, which a session can set or unset.
 
-use crate::{AirportError, Env};
+use crate::AirportError;
+use airport_machine::Env;
 
 pub const CONTROLLER_ROLE: &str = "controller";
 
@@ -119,7 +120,7 @@ pub fn refuse_server_agent_in_session(action: &str, env: &dyn Env) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
 
     #[test]
     fn flight_guard_allows_status_and_send_and_refuses_others() {

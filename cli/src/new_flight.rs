@@ -1,5 +1,6 @@
 //! `airport new` command.
 
+use crate::AirportError;
 use crate::auth::{user_home_with_override, user_shell};
 use crate::copies::{
     CopyContext, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh, make_copy, real,
@@ -12,8 +13,8 @@ use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_pla
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE, is_js_ws, trim_js};
 use crate::ticket_format::flight_of_session;
 use crate::tower::controller_command::repo_for;
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightListResponse, FlightRecord, PlaceRef, TicketListResponse, Tower,
     TowerListResponse,

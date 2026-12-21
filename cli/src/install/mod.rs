@@ -28,8 +28,9 @@ use crate::launch::FLIGHT_TEMPLATE;
 use crate::server_agent::resolve_path;
 use crate::tower::controller_command::CONTROLLER_TEMPLATE;
 use crate::version::Build;
-use crate::{AirportError, Clock, Env, auth, herdr};
+use crate::{AirportError, auth, herdr};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::{Clock, Env};
 use support::{
     check_no_symlink_dir, check_tree_dirs_no_symlinks, copy_file, copy_tree, default_server_home,
     io_err_at, is_inside, link_into_bin, quote_shell, read_wrapper, server_home, stage_executable,

@@ -1,6 +1,7 @@
+use crate::AirportError;
 use crate::text::scrub;
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::{Clock, Env};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};

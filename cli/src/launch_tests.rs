@@ -1,7 +1,7 @@
 use super::*;
 use crate::http::ServerConfig;
-use crate::test_env::env_of;
 use crate::test_support::{FakeClock, spawn_http};
+use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, RunOptions};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;

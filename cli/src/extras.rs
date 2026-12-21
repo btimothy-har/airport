@@ -11,7 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{AirportError, Clock, Env, SystemClock};
+use crate::AirportError;
+use airport_machine::{Clock, Env, SystemClock};
 
 const EXTRAS_MANIFEST: &str = "airport-extras.json";
 const EXTRAS_LOCK: &str = "airport-extras.lock";

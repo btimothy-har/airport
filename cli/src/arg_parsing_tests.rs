@@ -1,9 +1,9 @@
-use crate::SystemClock;
 use crate::cli::{USAGE, run_cli};
 use crate::messages::{parse_assign_args, parse_send_args};
 use crate::new_flight::{NEW_USAGE, parse_new_flight};
 use crate::status::parse_status_args;
-use crate::test_env::env_of;
+use airport_machine::SystemClock;
+use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 
 struct ForbidRunner;

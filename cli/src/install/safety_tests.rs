@@ -1,9 +1,9 @@
 use super::tests::{FakeHerdr, Sandbox, snapshot_tree, stub_which};
 use super::*;
-use crate::SystemClock;
 use crate::extras::lay_extras;
-use crate::test_env::env_of;
 use crate::version::Build;
+use airport_machine::SystemClock;
+use airport_machine::env_of;
 use std::collections::BTreeSet;
 use std::os::unix::fs::symlink;
 use std::sync::Mutex;

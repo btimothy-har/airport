@@ -1,6 +1,7 @@
 //! Tower tab folder-claim orchestration (`claim_before_open`, `rollback_claim`,
 //! `check_folder_available`, and lazy once-only `FolderClaimContext`).
 
+use crate::AirportError;
 use crate::copies::real;
 use crate::flight_state::tower_label;
 use crate::herdr::{TerminalInfo, app_json, hc_json, label_terminal};
@@ -15,7 +16,7 @@ use crate::tower::folder_claim::{
 };
 use crate::tower::tower_store::{TowerClient, server_place_key, tower_folder};
 use crate::tower::types::{AppSpace, AppTab, SpacesResponse};
-use crate::{AirportError, Clock};
+use airport_machine::Clock;
 use airport_machine::run::CommandRunner;
 use airport_protocol::{ControllerRecord, Tower};
 use regex::Regex;

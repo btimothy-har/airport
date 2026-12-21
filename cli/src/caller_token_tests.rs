@@ -5,9 +5,9 @@ use crate::http::{
 };
 use crate::launch::{mint_flight_token, revoke_flight_token};
 use crate::new_flight::{NewFlightInput, create};
-use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
 use crate::{board, ops, scratchpad, ticket_views};
+use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use std::collections::HashMap;
 use std::fs;

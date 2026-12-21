@@ -1,7 +1,7 @@
 mod tower_http;
 pub(crate) use tower_http::FakeHttp;
 
-use crate::Clock;
+use airport_machine::Clock;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::Mutex;

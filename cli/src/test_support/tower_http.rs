@@ -1,6 +1,6 @@
-use crate::SystemClock;
 use crate::http::{BaseUrl, HttpClient, RawResponse, RetryPolicy, Transport, TransportError};
 use crate::tower::tower_store::TowerClient;
+use airport_machine::SystemClock;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
