@@ -2,6 +2,7 @@ use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::herdr::space_of;
 use crate::http::{ServerConfig, encode_segment, get_json};
+use crate::ops::{resolve_tower_for_workspace, resolve_tower_target, session_tower_id};
 use crate::text::{char_width, display_width, fit};
 use crate::ticket_format::{
     SHOWN, TimelineItem, build_timeline, close_reason_str, holder_text, log_line, parse_ticket_id,
@@ -12,7 +13,7 @@ use airport_machine::run::CommandRunner;
 use airport_machine::text::scrub;
 use airport_protocol::{
     FlightListResponse, FlightRecord, ListedTicket, TicketLabel, TicketListResponse, TicketState,
-    TicketView, Tower,
+    TicketView,
 };
 use regex::Regex;
 use std::collections::HashSet;
@@ -325,16 +326,11 @@ pub fn run_tickets(
     columns: Option<usize>,
 ) -> Result<Vec<String>, AirportError> {
     let closed = args.iter().any(|a| a == "--closed");
-    let space = space_of(runner, env)?;
-    let client = ServerConfig::require_from_env(env)?.caller_client(env, &space)?;
+    let target = resolve_tower_target(runner, env)?;
+    let client = ServerConfig::require_from_env(env)?.caller_client(env, "")?;
+    let tower = target.tower(&client)?;
+    let space = tower.id.clone();
     let seg = encode_segment(&space);
-    let tower: Tower = match client.request_json("GET", &format!("/api/v1/towers/{seg}"), true) {
-        Ok(t) => t,
-        Err(e) if e.status == 404 => {
-            return Err(AirportError::new("this workspace has no tower yet"));
-        }
-        Err(e) => return Err(AirportError::new(e.message)),
-    };
     let flights: FlightListResponse = get_json(&client, &format!("/api/v1/towers/{seg}/flights"))?;
     let mut query = format!("/api/v1/tickets?place={}", encode_segment(&tower.place_key));
     if !closed {
@@ -361,12 +357,17 @@ pub fn run_ticket(
 ) -> Result<Vec<String>, AirportError> {
     let id = parse_ticket_id(args.first().map(String::as_str))
         .ok_or_else(|| AirportError::new("ticket needs a ticket number"))?;
-    let space = env
-        .get("HC_TERMINAL_ID")
-        .filter(|v| !v.is_empty())
-        .and_then(|_| space_of(runner, env).ok());
-    let client =
-        ServerConfig::require_from_env(env)?.caller_client(env, space.as_deref().unwrap_or(""))?;
+    let client = ServerConfig::require_from_env(env)?.caller_client(env, "")?;
+    let space = if let Some(tid) = session_tower_id(env) {
+        Some(tid)
+    } else if env.get("HC_TERMINAL_ID").is_some_and(|v| !v.is_empty()) {
+        space_of(runner, env)
+            .ok()
+            .and_then(|ws| resolve_tower_for_workspace(&client, &ws).ok().flatten())
+            .map(|t| t.id)
+    } else {
+        None
+    };
     let flights = space
         .as_deref()
         .and_then(|sp| {

@@ -142,7 +142,7 @@ fn run_board_surfaces_transport_faults_and_500_and_maps_flights_404_to_no_tower(
             Ok(RawResponse {
                 status: 200,
                 reason: "OK".into(),
-                body: r#"{"id":"sp1","place_key":"/p","place_path":"/p","repo_label":"alpha","reports_enabled":false,"created_at":0}"#
+                body: r#"{"towers":[{"id":"tw_abc","place_key":"/p","place_path":"/p","repo_label":"alpha","reports_enabled":false,"created_at":0,"workspace_id":"sp1"}]}"#
                     .into(),
             })
         }
