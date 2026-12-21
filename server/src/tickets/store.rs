@@ -235,12 +235,12 @@ pub(crate) fn check_place_access(caller: &CallerScope, place_key: &str) -> Resul
     Ok(())
 }
 
-pub(crate) fn event_tower_for_place_id(
+pub(crate) fn event_tower_or_newest_for_place(
     conn: &Connection,
-    tower_id: Option<&str>,
+    event_tower_id: Option<&str>,
     place_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    if let Some(tid) = tower_id {
+    if let Some(tid) = event_tower_id {
         return Ok(Some(tid.to_string()));
     }
     conn.query_row(
@@ -257,7 +257,7 @@ pub(crate) fn event_tower_for_place(
     caller: &CallerScope,
     place_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    event_tower_for_place_id(conn, caller.tower_id.as_deref(), place_key)
+    event_tower_or_newest_for_place(conn, caller.tower_id.as_deref(), place_key)
 }
 
 pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTicket> {

@@ -7,8 +7,8 @@ use crate::tickets::contract::{
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
-    event_tower_for_place_id, holder_belongs_to_other_tower, insert_update_tx, require_ticket,
-    row_to_stored_ticket, row_to_update,
+    event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
+    require_ticket, row_to_stored_ticket, row_to_update,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -595,15 +595,18 @@ pub fn release_all_tickets(
 }
 
 /// Releases all `claimed` and `blocked` tickets held by exact literal `holder` inside an existing
-/// SQLite transaction, clearing `assigned_to` only when it matches `holder`'s terminal suffix.
-/// Returns the updated tickets and persisted `TicketUpdated` events for broadcast after commit.
+/// SQLite transaction, recording a `release_session_end` update and clearing `assigned_to` only
+/// when it matches `holder`'s terminal suffix. `event_tower_id` sets the audience tower on emitted
+/// `TicketUpdated` events (`None` falls back to the newest tower of each ticket's place) and does
+/// not restrict which tickets are released; callers enforce authorization. Returns the updated
+/// tickets and persisted events for broadcast after commit.
 pub(crate) fn release_tickets_for_holder_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     holder: &str,
     author: &str,
     reason: &str,
-    tower_id: Option<&str>,
+    event_tower_id: Option<&str>,
     now: i64,
 ) -> Result<(Vec<Ticket>, Vec<ServerEvent>), StoreError> {
     let held = tx
@@ -647,7 +650,7 @@ pub(crate) fn release_tickets_for_holder_tx(
             },
         )?;
         let updated = require_ticket(tx, tid)?.ticket;
-        let ev_tower = event_tower_for_place_id(tx, tower_id, &updated.place_key)?;
+        let ev_tower = event_tower_or_newest_for_place(tx, event_tower_id, &updated.place_key)?;
         let event = insert_event_tx(
             tx,
             cfg,
