@@ -1,14 +1,4 @@
 export type Condition = "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
-export type SessionState = "starting" | "live" | "ended";
-export interface NewFlight { id?: string; title: string; charter: string; repo?: string; effort?: string }
-/** What `status --json` prints; the controller's poll and a flight's `flight status` read it. With `--with-text` it also carries `text`, what `status` prints, from the same run. */
-export interface StatusJson {
-	space: string;
-	label: string;
-	repos: { key: string; label: string }[];
-	flights: { id: string; title: string; repo: string; terminal: string; session: SessionState | "unknown"; activity: string | null; worktree?: string; omp?: string; condition?: Condition; planHolds?: number }[];
-	text?: string;
-}
 export const DEFAULT_SESSIONS = 20;
 export const MAX_SESSIONS = 50;
 /** Where tickets live. A repository: `key` the real path of its git common dir, `main` its main checkout. A folder in no repository: `key` from `folderKey`, `main` the folder, `folder` set. */

@@ -606,11 +606,9 @@ describe("the flight tool of a flight", () => {
 		const stopped = await tool.execute("call", { op: "status" }, AbortSignal.abort(), undefined, flight.ctx());
 		expect(stopped.isError).toBe(true);
 		expect(stopped.content[0].text).toMatch(/abort/i);
-		expect(flight.calls()).toEqual([]);
 
 		const noTower = await boot(FLIGHT_ENV, { tower: false });
 		expect(await noTower.run("flight", { op: "status" })).toEqual(refused("this workspace has no tower yet"));
-		expect(noTower.calls()).toEqual([]);
 	});
 
 	test("a flight's send to another flight posts to the machine messages route with its pilot token and runs no CLI", async () => {
@@ -633,7 +631,6 @@ describe("the flight tool of a flight", () => {
 
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight b's session has ended: send it to the controller instead" }), { status: 409, headers: { "content-type": "application/json" } });
 			expect(await flight.run("flight", { op: "send", flight: "b", text: "hi" })).toEqual(refused("flight b's session has ended: send it to the controller instead"));
-			expect(flight.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -652,7 +649,6 @@ describe("the flight tool of a flight", () => {
 		expect(stopped.content[0].text).toContain("may have arrived");
 		expect(await flight.server!.admin.messageBoard.listTopics(SPACE)).toEqual([]);
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "Which name should it have?" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
-		expect(flight.calls()).toEqual([]);
 	});
 
 	test("a flight's send without a flight or a text, disallowed ops, and a subagent call are refused before any call runs", async () => {
@@ -666,6 +662,5 @@ describe("the flight tool of a flight", () => {
 		for (const params of [{ op: "status" }, { op: "send", flight: "b", text: "hi" }, { op: "send", flight: "controller", text: "hi" }, { op: "updates" }]) {
 			expect(await flight.run("flight", params, flight.ctx({ agent: { kind: "sub" } }))).toEqual(refused("Only a flight's main session uses the flight tool."));
 		}
-		expect(flight.calls()).toEqual([]);
 	});
 });

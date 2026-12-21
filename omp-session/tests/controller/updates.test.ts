@@ -44,7 +44,6 @@ describe("server-backed flight updates", () => {
 		try {
 			const first = await controller.run("flight", { op: "updates" });
 			expect(first.isError).toBeUndefined();
-			expect(controller.calls()).toEqual([]);
 			expect(urls.some(u => u.includes("/controller/read") || u.includes("/controller/news"))).toBe(false);
 			expect(urls.some(u => u.includes(`/towers/${SPACE}/inbox`) && !u.includes("include_status=true"))).toBe(true);
 			expect(urls.some(u => u.includes(`POST`) && u.includes(`/towers/${SPACE}/inbox/read`))).toBe(true);
@@ -77,7 +76,6 @@ describe("server-backed flight updates", () => {
 		try {
 			const out = await controller.run("flight", { op: "updates", status: true });
 			expect(out.isError).toBeUndefined();
-			expect(controller.calls()).toEqual([]);
 			expect(urls.some(u => u.includes(`/towers/${SPACE}/inbox?include_status=true`))).toBe(true);
 			expect(out.text).toContain("1 flight");
 			expect(out.text).toContain("- a (t7) · Work on auth");

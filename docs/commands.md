@@ -15,7 +15,7 @@ Every `airport` command, with what it prints and when it is refused.
 
 `status` reads tower state only from the server (a plain terminal asks `hc get` for its workspace id and resolves the attached tower via `GET /api/v1/towers?workspace_id=`; a session reads its permanent tower id from `AIRPORT_SPACE`), changes no ticket, reads no terminal list, resolves the session-file line from the flight's current `omp` id only (no fallback to an earlier session), and puts nothing back (the server reconciles ended sessions directly from Herdr core's live feed).
 
-Here `airport` is `<herdr home>/airport/airport`. The controller's `flight` tool runs `airport` for `new`, `start`, `close` and `status`, and calls `airport-server` directly for `send`, `assign`, `sessions`, `updates` (see [What the controller is told](controller-updates.md)), and `watch` (0, or 5 to 86400 seconds); its `flightplan` tool calls `airport-server` directly. `airport status` shows no ticket title, ticket text or note text:
+Here `airport` is `<herdr home>/airport/airport`. The controller's `flight` tool calls `airport-server` directly for every op (`new`, `start`, `close`, `status`, `send`, `assign`, `sessions`, `updates` — see [What the controller is told](controller-updates.md) — and `watch`, 0 or 5 to 86400 seconds); its `flightplan` tool calls `airport-server` directly too. `airport status` shows no ticket title, ticket text or note text:
 
 ```
 Tower alpha: 2 flights, airport 0.2.0 (abc1234)
