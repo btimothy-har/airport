@@ -123,7 +123,7 @@ impl ReconnectPolicy {
 /// Time limits for Herdr core RPC calls and event-feed silence (floored at 10 ms).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
-    /// Bound on connect + `hello` + request (both label calls and `events.subscribe`).
+    /// Bound on connect + `hello` + request for one-shot RPCs and `events.subscribe`; `wait_terminal` adds it to its wait timeout.
     pub request: Duration,
     /// Bound on silence on an established event feed before treating it as lost.
     /// Herdr core sends `heartbeat` every 15 s, so the default is 45 s (three intervals).
@@ -313,6 +313,10 @@ pub enum RpcErrorKind {
     UnsupportedGeneration,
     MachineUnknown,
     Unavailable,
+    NameTaken,
+    SpawnFailed,
+    Live,
+    Finished,
     Other(String),
 }
 
@@ -324,6 +328,10 @@ impl RpcErrorKind {
             Some("unsupported_generation") => Self::UnsupportedGeneration,
             Some("machine_unknown") => Self::MachineUnknown,
             Some("unavailable") => Self::Unavailable,
+            Some("name_taken") => Self::NameTaken,
+            Some("spawn_failed") => Self::SpawnFailed,
+            Some("live") => Self::Live,
+            Some("finished") => Self::Finished,
             Some(other) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }

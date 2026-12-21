@@ -5,6 +5,12 @@ use unicode_normalization::UnicodeNormalization;
 // Explicit JS `\s` (excludes U+0085 NEL, which Rust's `\s` includes) plus format,
 // default-ignorable, and nonspacing mark characters, matching `GAP` in `core/format/text.ts`.
 pub const GAP: &str = r"[\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Mn}]*";
+pub const CONTROLLER_SENDER: &str = "controller";
+pub const MAX_MESSAGE_LENGTH: usize = 2000;
+
+static UNFIT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?iu)<{GAP}(?:/{GAP})?(?:hc|system-)")).expect("valid UNFIT_TAG_RE")
+});
 
 static TAG_OPEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"(?iu)(<)({GAP}(?:/{GAP})?[A-Za-z])")).expect("valid TAG_OPEN_RE")
@@ -44,6 +50,54 @@ pub fn prompt_line(line: &str) -> String {
         opened.into_owned()
     };
     CF_RE.replace_all(&scrub(&safe), "\u{fffd}").into_owned()
+}
+
+/// JavaScript `\s` / `String.prototype.trim` whitespace set (includes U+FEFF, excludes U+0085).
+pub fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
+}
+
+pub fn trim_js(text: &str) -> &str {
+    text.trim_matches(is_js_ws)
+}
+
+/// Refuses text that holds disallowed control characters/line separators, exceeds `MAX_MESSAGE_LENGTH`
+/// code points (when `limited`), is blank (when `blank`), or carries an `<hc>` / `<system-…>` tag.
+pub fn check_text(op: &str, text: &str, blank: bool, limited: bool) -> Result<(), String> {
+    let has_control = text.chars().any(|c| {
+        (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}')
+    });
+    if (blank && trim_js(text).is_empty())
+        || (limited && text.chars().count() > MAX_MESSAGE_LENGTH)
+        || has_control
+    {
+        let size = if limited {
+            if blank {
+                format!("of 1 to {MAX_MESSAGE_LENGTH} characters, not all blank, ")
+            } else {
+                format!("of at most {MAX_MESSAGE_LENGTH} characters, ")
+            }
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "{op} needs a text {size}with no control character or line separator but newline and tab"
+        ));
+    }
+    if UNFIT_TAG_RE.is_match(text) || UNFIT_TAG_RE.is_match(&text.nfkc().collect::<String>()) {
+        return Err(format!("{op} needs a text with no <hc> or <system-…> tag"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

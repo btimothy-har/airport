@@ -1,4 +1,5 @@
 use super::*;
+use airport_machine::flight_state::terminal_of_session;
 use airport_protocol::{CloseReason, ListedTicket, TicketState, TicketUpdate, TicketUpdateKind};
 
 #[test]

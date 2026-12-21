@@ -3,27 +3,20 @@
 use crate::AirportError;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};
 use crate::http::{HttpClient, encode_segment};
-use crate::ticket_format::flight_of_session;
 use airport_machine::Clock;
-use airport_machine::copies::real;
+use airport_machine::flight_state::{
+    SessionState, flight_of_session, flight_session_prefix, normalize_worktree,
+    session_state_of_parts, tower_session_prefix,
+};
 use airport_machine::run::CommandRunner;
 use airport_protocol::{
     FlightRecord, SessionListResponse, SessionRecord, TicketListResponse, Tower, TowerListResponse,
 };
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-/// How long a terminal may run without an agent showing before its session counts as ended.
-pub const STARTING_MS: i64 = 120_000;
+use std::path::Path;
 
 /// Why a session's claims go back to the queue, whichever command finds it ended.
 pub const SESSION_ENDED: &str = "the flight's session ended";
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionState {
-    Starting,
-    Live,
-    Ended,
-}
 
 pub fn session_state_of(
     terminal: &str,
@@ -31,16 +24,15 @@ pub fn session_state_of(
     live: &HashMap<String, TerminalInfo>,
     clock: &dyn Clock,
 ) -> SessionState {
-    let Some(info) = live.get(terminal).filter(|i| i.state == "live") else {
+    let Some(info) = live.get(terminal) else {
         return SessionState::Ended;
     };
-    if info.status.is_some() {
-        SessionState::Live
-    } else if clock.epoch_ms() - launched_ms < STARTING_MS {
-        SessionState::Starting
-    } else {
-        SessionState::Ended
-    }
+    session_state_of_parts(
+        info.state == "live",
+        info.status.is_some(),
+        launched_ms,
+        clock.epoch_ms(),
+    )
 }
 
 /// Ends a flight's terminal. Every step runs regardless of earlier failures; returns the first
@@ -61,58 +53,6 @@ pub fn end_terminal(runner: &dyn CommandRunner, terminal: &str) -> Option<String
         }
     }
     left
-}
-
-/// The Git worktree root holding `dir`: walks up from `real(dir)` to the nearest folder
-/// containing a `.git` entry (file or directory), else `real(dir)`. A missing path is returned
-/// as given.
-pub fn worktree_root(dir: &Path) -> PathBuf {
-    if !dir.exists() {
-        return dir.to_path_buf();
-    }
-    let start = real(dir);
-    let mut cur = start.as_path();
-    loop {
-        if cur.join(".git").exists() {
-            return cur.to_path_buf();
-        }
-        let Some(parent) = cur.parent() else {
-            return start;
-        };
-        if parent == cur {
-            return start;
-        }
-        cur = parent;
-    }
-}
-
-/// The folder used to compare `dir` against `flight`: Git worktree root for Git repository
-/// flights, exact real path for custom-command copies and folder places.
-pub fn normalize_worktree(flight: &FlightRecord, dir: &Path) -> PathBuf {
-    if flight.copy.custom.as_deref().is_some_and(|s| !s.is_empty())
-        || flight.repo.folder == Some(true)
-    {
-        real(dir)
-    } else {
-        worktree_root(dir)
-    }
-}
-
-/// Whether `dir` is inside the flight's main checkout.
-pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
-    normalize_worktree(flight, dir) == real(Path::new(&flight.repo.main))
-}
-
-pub(crate) fn flight_session_key(space: &str, flight: &str, terminal: &str) -> String {
-    [space, "/", flight, "@", terminal].concat()
-}
-
-pub(crate) fn flight_session_prefix(space: &str, flight: &str) -> String {
-    [space, "/", flight, "@"].concat()
-}
-
-pub(crate) fn tower_session_prefix(space: &str) -> String {
-    [space, "/"].concat()
 }
 
 pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
@@ -267,6 +207,8 @@ pub fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use airport_machine::copies::real;
+    use airport_machine::flight_state::{is_main, worktree_root};
     use airport_machine::run::{CommandOutput, RunOptions};
     use std::fs;
     use std::sync::Mutex;
