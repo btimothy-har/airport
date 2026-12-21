@@ -5,7 +5,6 @@ use serde::de::DeserializeOwned;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 pub const SERVER_URL_ENV: &str = "AIRPORT_SERVER_URL";
 pub const SERVER_URL_FILE_ENV: &str = "AIRPORT_SERVER_URL_FILE";
@@ -320,15 +319,10 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         path: &str,
         body: Option<&str>,
         auth: bool,
-        stop: Option<&AtomicBool>,
     ) -> Result<RawResponse, ClientError> {
         let deadline = self.clock.now() + self.retry.window;
         let mut delay = self.retry.initial_delay;
-        let stopped_err = || ClientError::new(0, "stopped", "stopped");
         loop {
-            if stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
-                return Err(stopped_err());
-            }
             let attempt = (|| {
                 let url = format!("{}{}", self.resolve_base_url()?, path);
                 let token = if auth { self.resolve_token()? } else { None };
@@ -338,27 +332,12 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
                 Ok(resp) => return Ok(resp),
                 Err(TransportError::Fatal(err)) => return Err(err),
                 Err(TransportError::PreConnect(err)) => {
-                    if stop.is_some_and(|s| s.load(Ordering::SeqCst)) {
-                        return Err(stopped_err());
-                    }
                     let now = self.clock.now();
                     if now >= deadline {
                         return Err(err);
                     }
-                    let mut remaining = delay.min(deadline - now);
-                    if let Some(flag) = stop {
-                        let slice = Duration::from_millis(15);
-                        while !remaining.is_zero() {
-                            let step = remaining.min(slice);
-                            self.clock.sleep(step);
-                            if flag.load(Ordering::SeqCst) {
-                                return Err(stopped_err());
-                            }
-                            remaining = remaining.saturating_sub(step);
-                        }
-                    } else {
-                        self.clock.sleep(remaining);
-                    }
+                    let remaining = delay.min(deadline - now);
+                    self.clock.sleep(remaining);
                     delay = (delay * 2).min(self.retry.max_delay);
                 }
             }
@@ -372,7 +351,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         body: Option<&str>,
         auth: bool,
     ) -> Result<RawResponse, ClientError> {
-        self.send_with_retry(method, path, body, auth, None)
+        self.send_with_retry(method, path, body, auth)
     }
 
     pub fn request_json<R: DeserializeOwned>(
@@ -381,7 +360,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         path: &str,
         auth: bool,
     ) -> Result<R, ClientError> {
-        self.request_with_body(method, path, None, auth, None)
+        self.request_with_body(method, path, None, auth)
     }
 
     pub fn post_json<B: Serialize, R: DeserializeOwned>(
@@ -392,7 +371,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
     ) -> Result<R, ClientError> {
         let json = serde_json::to_string(body)
             .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
-        self.request_with_body("POST", path, Some(&json), auth, None)
+        self.request_with_body("POST", path, Some(&json), auth)
     }
 
     pub fn patch_json<B: Serialize, R: DeserializeOwned>(
@@ -403,7 +382,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
     ) -> Result<R, ClientError> {
         let json = serde_json::to_string(body)
             .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
-        self.request_with_body("PATCH", path, Some(&json), auth, None)
+        self.request_with_body("PATCH", path, Some(&json), auth)
     }
 
     pub fn put_json<B: Serialize, R: DeserializeOwned>(
@@ -414,31 +393,7 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
     ) -> Result<R, ClientError> {
         let json = serde_json::to_string(body)
             .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
-        self.request_with_body("PUT", path, Some(&json), auth, None)
-    }
-
-    pub fn post_json_stop<B: Serialize, R: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &B,
-        auth: bool,
-        stop: &AtomicBool,
-    ) -> Result<R, ClientError> {
-        let json = serde_json::to_string(body)
-            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
-        self.request_with_body("POST", path, Some(&json), auth, Some(stop))
-    }
-
-    pub fn put_json_stop<B: Serialize, R: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &B,
-        auth: bool,
-        stop: &AtomicBool,
-    ) -> Result<R, ClientError> {
-        let json = serde_json::to_string(body)
-            .map_err(|e| ClientError::new(0, "network_error", e.to_string()))?;
-        self.request_with_body("PUT", path, Some(&json), auth, Some(stop))
+        self.request_with_body("PUT", path, Some(&json), auth)
     }
 
     fn request_with_body<R: DeserializeOwned>(
@@ -447,9 +402,8 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         path: &str,
         body: Option<&str>,
         auth: bool,
-        stop: Option<&AtomicBool>,
     ) -> Result<R, ClientError> {
-        let resp = self.send_with_retry(method, path, body, auth, stop)?;
+        let resp = self.send_with_retry(method, path, body, auth)?;
         if !(200..300).contains(&resp.status) {
             return Err(parse_error_response(resp.status, &resp.reason, &resp.body));
         }
@@ -881,52 +835,5 @@ mod tests {
             c.transport.bodies.borrow()[1].as_deref(),
             Some(r#"{"b":2}"#)
         );
-    }
-
-    #[test]
-    fn stop_flag_cancels_pre_connect_retry_without_further_attempts() {
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        struct StopOnFirst {
-            calls: std::cell::Cell<usize>,
-            stop: std::sync::Arc<AtomicBool>,
-        }
-        impl Transport for StopOnFirst {
-            fn send(
-                &self,
-                _: &str,
-                _: &str,
-                _: Option<&str>,
-                _: Option<&str>,
-            ) -> Result<RawResponse, TransportError> {
-                self.calls.set(self.calls.get() + 1);
-                self.stop.store(true, Ordering::SeqCst);
-                Err(TransportError::PreConnect(ClientError::new(
-                    0,
-                    "network_error",
-                    "refused",
-                )))
-            }
-        }
-        let t = StopOnFirst {
-            calls: std::cell::Cell::new(0),
-            stop: stop.clone(),
-        };
-        let c = HttpClient::with_parts(
-            t,
-            FakeClock::new(),
-            BaseUrl::Static("http://127.0.0.1:9999".into()),
-            None,
-            RetryPolicy::default(),
-        );
-        let err = c
-            .post_json_stop::<_, serde_json::Value>(
-                "/api/v1/deliveries?wait=true",
-                &1,
-                false,
-                &stop,
-            )
-            .unwrap_err();
-        assert_eq!(err.code, "stopped");
-        assert_eq!(c.transport.calls.get(), 1);
     }
 }

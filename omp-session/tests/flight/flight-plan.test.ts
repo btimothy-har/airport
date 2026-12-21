@@ -2,7 +2,7 @@
  * A flight plan end to end, in a real omp against a stand-in provider (no credentials, nothing is spent) and a real scratch
  * airport server. A flight is started with the flags its launch line gives it (the airport's extension, the flight plan engine,
  * the airport's plugin root and the flight overlay's `task` setting) in a linked worktree. Only `hc` is a stub, a shell script
- * that lists two live terminals. The controller reads and answers through the built Rust `airport` binary.
+ * that lists two live terminals. The controller reads status through the built Rust `airport` binary and answers the plan through the server HTTP API.
  *
  * The pilot's model is scripted, and so is the checker's: a `flight-validator` subagent, the requests that carry a `yield` tool.
  * One flight files a plan of research, build and review, ends the build naming a commit it made and passes its check: the plan
@@ -14,7 +14,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createClient } from "../../../client/index.ts";
-import { flightRole } from "../../../core/format/text.ts";
+import { flightRole, planShowText } from "../../../core/format/text.ts";
+import { toPlan } from "../../../core/store/server-map.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { type ProviderRequest, partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
@@ -212,6 +213,7 @@ async function rig() {
 		currentPlan,
 		connectLive,
 		fly,
+		ctrl: createClient({ baseUrl: server.url, tokenFile: ctrlTokenFile }),
 		airport: async (...args: string[]): Promise<string> => {
 			const proc = Bun.spawn([RUST_BIN, ...args], { env: { ...baseEnv, AIRPORT_ROLE: "controller", AIRPORT_HOME: state, AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: "t0", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: ctrlTokenFile }, stdout: "pipe", stderr: "pipe" });
 			const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -254,7 +256,7 @@ describe("a flight plan, end to end", () => {
 	}, 300_000);
 
 	test("a design that fails two checks holds the plan and the tower shows it held; the controller's continue lets the pilot end the step again and the next check passes", async () => {
-		const { currentPlan, connectLive, fly, airport } = await rig();
+		const { currentPlan, connectLive, fly, ctrl, airport } = await rig();
 		const held: Gate = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
 		const flight = fly(
 			[
@@ -287,9 +289,11 @@ describe("a flight plan, end to end", () => {
 		} finally {
 			liveStream.close();
 		}
-		expect(await airport("flightplan", "show", "a")).toContain("hold 1: step design failed 2 checks; continued 0 times");
-		// The stub `hc` refuses every send, so the answer applies and says the flight did not take the message.
-		expect(await airport("flightplan", "continue", "a", "1", "carry", "on")).toStartWith("answered, but flight a did not take the message: tell it with flight send");
+		expect(planShowText(toPlan((await currentPlan())!), Date.now())).toContain("hold 1: step design failed 2 checks; continued 0 times");
+		// Print-mode (`omp -p`) has no live mailbox stream, so the answer applies and says the flight did not take the message.
+		const answered = await ctrl.machine.answerPlan("sp1", "a", { action: "continue", holds: 1, words: "carry on" });
+		expect(answered.text).toStartWith("answered, but flight a did not take the message: tell it with flight send");
+		expect(answered.plan.state).toBe("active");
 		expect(await currentPlan()).toMatchObject({ state: "active" });
 		held.release.resolve();
 		await flight.land();

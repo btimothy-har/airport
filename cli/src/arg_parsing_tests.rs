@@ -1,5 +1,4 @@
 use crate::cli::{USAGE, run_cli};
-use crate::messages::{parse_assign_args, parse_send_args};
 use crate::new_flight::{NEW_USAGE, parse_new_flight};
 use crate::status::parse_status_args;
 use airport_machine::SystemClock;
@@ -77,7 +76,7 @@ fn parse_new_flight_rejects_all_invalid_json_shapes_and_accepts_empty_strings_an
 }
 
 #[test]
-fn parse_status_assign_start_close_and_send_edge_cases() {
+fn parse_status_start_and_close_edge_cases() {
     // status --json in any position.
     for args in [
         &["x", "--json"][..],
@@ -92,29 +91,6 @@ fn parse_status_assign_start_close_and_send_edge_cases() {
         "--JSON", "--Json", "--jsonx", "--json=1", "-json", "json", "-j", " --json",
     ] {
         assert!(!parse_status_args(&sv(&[arg])).json, "arg={arg:?}");
-    }
-
-    // All 13 invalid assign argument combinations.
-    for bad in [
-        &[][..],
-        &["a"][..],
-        &["a", "x"][..],
-        &["a", "0"][..],
-        &["a", "#0"][..],
-        &["a", "1.5"][..],
-        &["a", "-1"][..],
-        &["a", "3x"][..],
-        &["a", "#"][..],
-        &["a", "##3"][..],
-        &["a", ""][..],
-        &["3", "a"][..],
-        &["", "3"][..],
-    ] {
-        assert_eq!(
-            parse_assign_args(&sv(bad)).unwrap_err().message,
-            "assign needs flight, ticket",
-            "bad={bad:?}"
-        );
     }
 
     // start and close with only -- flags or empty first arg fail before running anything.
@@ -134,16 +110,4 @@ fn parse_status_assign_start_close_and_send_edge_cases() {
         assert!(out.stdout.is_empty(), "args={args:?}");
         assert_eq!(out.stderr, vec![expected], "args={args:?}");
     }
-
-    // send with an empty argument after the flight id fails without reading stdin.
-    assert_eq!(
-        parse_send_args(&sv(&["owl-1", ""]), Some("from stdin"))
-            .unwrap_err()
-            .message,
-        "send needs flight, text"
-    );
-    assert_eq!(
-        parse_send_args(&sv(&["owl-1", "hi"]), Some("ignored stdin")).unwrap(),
-        ("owl-1".to_string(), "hi".to_string())
-    );
 }

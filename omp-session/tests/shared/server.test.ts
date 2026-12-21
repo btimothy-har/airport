@@ -539,36 +539,10 @@ describe("omp-session against the server", () => {
 			expect(continued.state).toBe("active");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
 
-			// A third failed check opens hold #2, which the person lifts via `/flightplan resume` through `runAirport` -> `airport flightplan resume`.
+			// A third failed check opens hold #2, which the person lifts via `/flightplan resume`.
 			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha], answers: [{ disposition: "fixed" }] })).content[0].text).toContain("build#4");
 			await dispatchCheck("build#4", "fail");
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
-
-			const runRustResume = (args: string[], env: Record<string, string | undefined>): { code: number; stderr: string } => {
-				const clean: Record<string, string> = {};
-				for (const [k, v] of Object.entries(env)) {
-					if (v !== undefined) clean[k] = v;
-				}
-				const res = Bun.spawnSync([rustBin, ...args], { cwd: repoDir, env: clean, stdout: "pipe", stderr: "pipe" });
-				return { code: res.exitCode, stderr: res.stderr.toString("utf8").trim() };
-			};
-
-			// CLI `OMPCODE` guard refuses agent shells before hitting the server.
-			const blocked = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "carry on"], { ...process.env, OMPCODE: "1" });
-			expect(blocked.code).toBe(1);
-			expect(blocked.stderr).toBe("flightplan is refused in an agent's shell: use the flightplan tool");
-
-			// `airport flightplan resume` refuses a plan belonging to another tower.
-			await flight.server!.admin.agents.createTower({
-				id: "other-space",
-				place_key: BRAVO.main,
-				place_path: BRAVO.main,
-				repo_label: BRAVO.label,
-			});
-			const wrongTower = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined, [ADMIN_TOKEN_FILE_ENV]: undefined });
-			expect(wrongTower.code).toBe(1);
-			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
-
 			// Person `/flightplan resume` slash command calls the server directly using the person token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);

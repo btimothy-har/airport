@@ -24,7 +24,6 @@ const TW0: &str = r#"{"towers":[]}"#;
 const PN: &str = r#"{"matched":null,"place":null}"#;
 const P0: &str = r#"{"places":[]}"#;
 const OPEN: &str = "state=new&state=ready&state=claimed&state=blocked&state=done";
-const DELIV: &str = r#"{"delivery":{"id":1,"tower_id":"sp1","terminal_key":"t-1","kind":"direct","sender":"controller","nonce":"0123456789ab","payload":"hi","state":"delivered","ack_mode":"idle_started","expect_report":false,"created_at":1,"expires_at":5001},"outcome":"idle_started"}"#;
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn auth_for(mode: &str) -> Option<&'static str> {
@@ -57,19 +56,6 @@ fn sess(key: &str, term: &str, wt: Option<&Path>, omp: &str) -> String {
     let w = serde_json::to_string(&wt.map(|p| p.display().to_string())).unwrap();
     format!(
         r#"{{"sessions":[{{"key":"{key}","terminal":"{term}","worktree":{w},"omp_session_id":"{omp}"}}]}}"#
-    )
-}
-
-fn plan(held: bool) -> String {
-    const HOLD: &str =
-        r#"{"reason":"failed","step":"build","text":"failed","value":null,"since":1}"#;
-    let (st, h) = if held {
-        ("held", HOLD)
-    } else {
-        ("active", "null")
-    };
-    format!(
-        r#"{{"id":1,"omp_session_id":"omp-1","state":"{st}","base":"main","filed":1,"closed":null,"ended":null,"hold":{h},"holds":1,"objectives":["ship"],"tickets":[99999],"steps":[],"log":[]}}"#
     )
 }
 
@@ -340,18 +326,12 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
         r#"{"address":"t-1","state":"live","status":"idle"}"#,
         false,
     );
-    let (tj, repo, enc, oq) = (f.tower(), f.p("repo"), f.enc(), f.open_q());
-    let f1 = f.flights(&[("owl-1", "t-1", &repo)]);
-    let s1 = sess("sp1/owl-1@t-1", "t-1", None, "omp-1");
-    let sw = sess("sp1/owl-1@t-1", "t-1", Some(&f.p("wt-1")), "omp-1");
+    let (tj, enc, oq) = (f.tower(), f.enc(), f.open_q());
     let t = f.ticket();
     let tv = format!(
         r#"{{"ticket":{t},"updates":[],"labels":[],"waits_for":[],"waited_on_by":[],"sessions":[],"children":[]}}"#
     );
-    let aj = format!(
-        r#"{{"recorded":true,"sent_back":false,"ticket":{t},"delivery_id":1,"delivery_outcome":"idle_started"}}"#
-    );
-    let (pa, ph, tw1) = (plan(false), plan(true), format!(r#"{{"towers":[{tj}]}}"#));
+    let tw1 = format!(r#"{{"towers":[{tj}]}}"#);
     let rq = format!("/api/v1/places/resolve?folder={enc}");
     let st_json = format!(
         r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
@@ -359,27 +339,11 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
         repo = f.s("repo"),
     );
 
-    let r_as = [&tj, &f1, &sw, TW0, &sw, &tv, &aj];
-    let r_sn = [&tj, &f1, &s1, DELIV];
     let r_st = [st_json.as_str()];
-    let r_ss = [&tj, F0, &tw1, F0, S0];
-    let r_fs = [tj.as_str(), &f1, &s1, &pa];
-    let r_fc = [tj.as_str(), &f1, &s1, &ph, &ph, &pa, DELIV];
-    let s_as = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/towers; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/tickets/99999; PUT /api/v1/tickets/99999/assignment?wait=true";
-    let s_sn = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; POST /api/v1/deliveries?wait=true";
     let s_st = "GET /api/v1/towers/sp1/status";
-    let s_ss = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2F";
-    let s_fs = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/plans/by-session/omp-1";
-    let s_fc = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-1%40t-1; GET /api/v1/plans/by-session/omp-1; GET /api/v1/plans/by-session/omp-1; POST /api/v1/plans/1/act; POST /api/v1/deliveries?wait=true";
     let s_ps = format!("GET /api/v1/towers/sp1; GET {rq}");
-    f.ok("ctrl", "assign owl-1 99999", &r_as, s_as);
-    f.ok("ctrl", "send owl-1 hello", &r_sn, s_sn);
     f.ok("ctrl", "status", &r_st, s_st);
-    f.ok("ctrl", "sessions", &r_ss, s_ss);
-    f.ok("ctrl", "flightplan show owl-1", &r_fs, s_fs);
-    f.ok("ctrl", "flightplan continue owl-1 1 go", &r_fc, s_fc);
     f.ok("ctrl", "place show", &[&tj, PN], &s_ps);
-
     // board, tickets, ticket, scratchpad
     let s_b = format!(
         "GET /api/v1/towers?workspace_id=sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/places; GET /api/v1/tickets?place={enc}"
@@ -411,33 +375,17 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
 fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
     let terms = r#"{"address":"t-pilot","state":"live","status":"idle"},{"address":"t-2","state":"live","status":"idle"}"#;
     let f = Fx::new("pilot-plain", terms, true);
-    let (tj, repo, ah) = (f.tower(), f.p("repo"), f.p("ahome"));
-    let f2 = f.flights(&[("owl-1", "t-pilot", &repo), ("owl-2", "t-2", &repo)]);
-    let s2 = sess("sp1/owl-2@t-2", "t-2", None, "omp-2");
-    let (pa, ph) = (plan(false), plan(true));
+    let ah = f.p("ahome");
     let st_json = format!(
         r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
         pk = f.s("place_key"),
         repo = f.s("repo"),
     );
 
-    let r_sc = [&tj, &f2, r#"201:{"id":1}"#];
-    let r_so = [&tj, &f2, &s2, DELIV];
     let r_st = [st_json.as_str()];
-    let r_rs = [ph.as_str(), &ph, &pa];
-    let r_sp = [ph.as_str(), &pa];
-    let s_sc = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; POST /api/v1/towers/sp1/message-board/topics";
-    let s_so = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/towers/sp1/sessions?prefix=sp1%2Fowl-2%40t-2; POST /api/v1/deliveries?wait=true";
     let s_st = "GET /api/v1/towers/sp1/status";
-    let s_rs = "GET /api/v1/plans/by-session/omp-1; GET /api/v1/plans/by-session/omp-1; POST /api/v1/plans/1/act HUMAN";
-    let s_sp = "GET /api/v1/plans/by-session/omp-1; POST /api/v1/plans/1/act HUMAN";
-    f.ok("pilot", "send controller hi", &r_sc, s_sc);
-    f.ok("pilot", "send owl-2 hi", &r_so, s_so);
     f.ok("pilot", "status", &r_st, s_st);
     f.ok("pilot", "park", &[], "");
-    f.ok("pilot", "flightplan resume omp-1 1 go", &r_rs, s_rs);
-    f.ok("pilot", "flightplan stop omp-1 done", &r_sp, s_sp);
-
     // pilot bypassing env guards: mint (403), revoke, place list, tower release, open tower
     let c0 = r#"{"claims":[]}"#;
     let mint_403 = r#"403:{"error":"forbidden","message":"pilots cannot mint tokens"}"#;

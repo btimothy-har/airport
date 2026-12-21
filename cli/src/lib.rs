@@ -2,17 +2,14 @@ pub mod auth;
 pub mod board;
 pub mod cli;
 pub mod close_flight;
-pub mod delivery;
 pub mod extras;
 pub mod flight_state;
-pub mod flightplan;
 pub mod guards;
 pub mod herdr;
 pub mod http;
 pub mod install;
 pub mod keys;
 pub mod launch;
-pub mod messages;
 pub mod new_flight;
 pub mod ops;
 pub mod page;
@@ -21,7 +18,6 @@ pub mod places;
 pub mod plan_format;
 pub mod scratchpad;
 pub mod server_agent;
-pub mod sessions;
 pub mod start_flight;
 pub mod status;
 pub mod text;
@@ -47,12 +43,6 @@ impl AirportError {
 
 impl From<airport_machine::copies::CopyError> for AirportError {
     fn from(error: airport_machine::copies::CopyError) -> Self {
-        Self::new(error.message)
-    }
-}
-
-impl From<airport_machine::transcripts::TranscriptError> for AirportError {
-    fn from(error: airport_machine::transcripts::TranscriptError) -> Self {
         Self::new(error.message)
     }
 }
@@ -110,11 +100,6 @@ pub fn run_process() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let _stop_guard = matches!(
-        args.get(1).map(String::as_str),
-        Some("send" | "assign" | "flightplan")
-    )
-    .then(delivery::StopGuard::install);
     let out = cli::run_cli_with_io(
         &args,
         &env,
@@ -148,9 +133,6 @@ pub fn run_process() -> ExitCode {
 
 #[cfg(test)]
 mod guards_dispatch_tests;
-
-#[cfg(test)]
-mod flightplan_stop_tests;
 
 #[cfg(test)]
 pub(crate) mod test_support;

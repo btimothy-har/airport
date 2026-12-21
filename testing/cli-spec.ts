@@ -222,26 +222,3 @@ export async function createCliFixture(options: { server?: boolean; herdr?: bool
 		},
 	};
 }
-
-export function startAckStream(
-	client: AirportClient,
-	terminalKey: string,
-	mode: "idle_started" | "queued_aside" | "failed" = "idle_started",
-	towerId = "sp1",
-) {
-	const acked: Array<{ kind: string; sender: string; payload: unknown }> = [];
-	const stream = client.events({
-		towerId,
-		scope: ["delivery_created"],
-		onEvent: async () => {
-			const list = await client.deliveries.list(terminalKey);
-			for (const d of list) {
-				if (d.state !== "pending") continue;
-				const claimed = await client.deliveries.claim(d.id);
-				acked.push({ kind: claimed.kind, sender: claimed.sender, payload: claimed.payload });
-				await client.deliveries.ack(d.id, mode);
-			}
-		},
-	});
-	return { acked, ready: stream.ready, stop: () => stream.close() };
-}
