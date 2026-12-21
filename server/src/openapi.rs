@@ -574,6 +574,7 @@ mod tests {
                 "post",
                 "/api/v1/towers/{tower_id}/sessions/{session_key}/activity",
             ),
+            ("post", "/api/v1/machine/towers/{tower_id}/flights"),
             ("get", "/api/v1/machine/towers/{tower_id}/sessions"),
             ("post", "/api/v1/machine/towers/{tower_id}/messages"),
             (
@@ -646,7 +647,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 8);
+        assert_eq!(tested, 7);
         let _ = std::fs::remove_dir_all(&home);
     }
 

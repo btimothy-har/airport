@@ -123,11 +123,16 @@ pub async fn reconcile_tower(auth: AuthUser, Path(tower_id): Path<String>) -> Re
     not_implemented().await
 }
 
-pub async fn new_flight(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
+pub async fn new_flight(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    axum::Json(req): axum::Json<airport_protocol::NewFlightRequest>,
+) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    not_implemented().await
+    crate::machine::new_flight::handle_new_flight(state, tower_id, req).await
 }
 
 pub async fn start_flight(

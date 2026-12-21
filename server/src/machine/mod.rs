@@ -5,6 +5,7 @@ pub mod launch;
 pub mod launch_files;
 pub(crate) mod live;
 pub mod messages;
+pub mod new_flight;
 pub mod park;
 pub mod plans;
 pub mod reconcile;
