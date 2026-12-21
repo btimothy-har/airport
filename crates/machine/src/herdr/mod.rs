@@ -1,4 +1,6 @@
 mod types;
+#[allow(dead_code)]
+mod wire;
 
 #[cfg(test)]
 mod tests;
