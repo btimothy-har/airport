@@ -2,6 +2,7 @@ import { type AgentsClient, createAgentsClient } from "./agents.ts";
 import { createDeliveriesClient, type DeliveriesClient } from "./deliveries.ts";
 import { type EventStream, type EventStreamOptions, openEventStream } from "./events.ts";
 import { type ClientOptions, HttpClient } from "./http.ts";
+import { createMachineClient, type MachineClient } from "./machine.ts";
 import { createMessageBoardClient, type MessageBoardClient } from "./message-board.ts";
 import { createPlacesClient, type PlacesClient } from "./places.ts";
 import { createPlansClient, type PlansClient } from "./plans.ts";
@@ -17,6 +18,7 @@ export interface AirportClient {
 	readonly places: PlacesClient;
 	readonly scratchpad: ScratchpadClient;
 	readonly plans: PlansClient;
+	readonly machine: MachineClient;
 	events(options: EventStreamOptions): EventStream;
 }
 
@@ -31,6 +33,7 @@ export function createClient(options: ClientOptions): AirportClient {
 		places: createPlacesClient(http),
 		scratchpad: createScratchpadClient(http),
 		plans: createPlansClient(http),
+		machine: createMachineClient(http),
 		events: eventOptions => openEventStream(http, eventOptions),
 	};
 }
@@ -40,6 +43,7 @@ export * from "./deliveries.ts";
 export * from "./errors.ts";
 export * from "./events.ts";
 export * from "./http.ts";
+export * from "./machine.ts";
 export * from "./message-board.ts";
 export * from "./places.ts";
 export * from "./plans.ts";

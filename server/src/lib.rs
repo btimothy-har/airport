@@ -9,6 +9,7 @@ pub mod identifiers;
 #[cfg(unix)]
 pub mod import;
 pub mod log;
+pub mod machine;
 pub mod message_board;
 pub mod openapi;
 pub mod places;
