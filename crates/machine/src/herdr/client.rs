@@ -9,7 +9,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 
 use super::types::{
-    CoreInfo, HerdrEndpoint, HerdrError, ReconnectPolicy, Snapshot, StreamEvent, Terminal,
+    CoreInfo, HerdrEndpoint, HerdrError, ReconnectPolicy, Snapshot, StreamEvent, Terminal, Timeouts,
 };
 use super::wire::{
     PROTOCOL_GENERATION, ParsedNotification, WireHelloResult, WireSubscribeResult, WireTerminal,
@@ -23,6 +23,7 @@ const STREAM_CHANNEL_CAPACITY: usize = 256;
 pub struct HerdrClient {
     endpoint: HerdrEndpoint,
     reconnect: ReconnectPolicy,
+    timeouts: Timeouts,
 }
 
 impl HerdrClient {
@@ -30,6 +31,7 @@ impl HerdrClient {
         Self {
             endpoint,
             reconnect: ReconnectPolicy::default(),
+            timeouts: Timeouts::default(),
         }
     }
 
@@ -38,13 +40,19 @@ impl HerdrClient {
         self
     }
 
+    pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+        self.timeouts = timeouts;
+        self
+    }
+
     /// Starts one long-lived background connection to Herdr core's event feed with bounded-backoff
-    /// reconnect. Connect, I/O, and protocol errors trigger reconnects rather than ending the stream;
-    /// dropping the returned [`EventStream`] stops the background task.
+    /// reconnect. Connect, I/O, timeout, and protocol errors trigger reconnects rather than ending
+    /// the stream; dropping the returned [`EventStream`] stops the background task.
     pub fn subscribe(&self) -> EventStream {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let (endpoint, policy) = (self.endpoint.clone(), self.reconnect.clone());
-        tokio::spawn(run_stream_loop(endpoint, policy, tx));
+        let (endpoint, policy, timeouts) =
+            (self.endpoint.clone(), self.reconnect.clone(), self.timeouts);
+        tokio::spawn(run_stream_loop(endpoint, policy, timeouts, tx));
         EventStream { rx }
     }
 
@@ -57,7 +65,7 @@ impl HerdrClient {
         let raw: WireTerminal = self
             .call("terminal.get", json!({ "terminal": terminal }))
             .await?;
-        Ok(Terminal::try_from(raw)?.labels)
+        Ok(Terminal::from(raw).labels)
     }
 
     /// Updates labels on `terminal` via `terminal.label` (an empty value `""` removes that key)
@@ -83,7 +91,7 @@ impl HerdrClient {
                 json!({ "terminal": terminal, "labels": map }),
             )
             .await?;
-        Ok(Terminal::try_from(raw)?.labels)
+        Ok(Terminal::from(raw).labels)
     }
 
     async fn call<T: DeserializeOwned>(
@@ -91,8 +99,17 @@ impl HerdrClient {
         method: &str,
         params: Value,
     ) -> Result<T, HerdrError> {
-        let (mut r, mut w, _) = connect_and_hello(&self.endpoint).await?;
-        rpc_call(&mut r, &mut w, 2, method, params).await
+        tokio::time::timeout(self.timeouts.request, async {
+            let (mut r, mut w, _) = connect_and_hello(&self.endpoint).await?;
+            rpc_call(&mut r, &mut w, 2, method, params).await
+        })
+        .await
+        .map_err(|_| {
+            HerdrError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Herdr core {method} timed out"),
+            ))
+        })?
     }
 }
 
@@ -171,6 +188,7 @@ async fn rpc_call<T: DeserializeOwned>(
 async fn run_stream_loop(
     endpoint: HerdrEndpoint,
     policy: ReconnectPolicy,
+    timeouts: Timeouts,
     tx: mpsc::Sender<StreamEvent>,
 ) {
     let mut ever_connected = false;
@@ -180,7 +198,7 @@ async fn run_stream_loop(
         let attempt = tokio::select! {
             biased;
             _ = tx.closed() => return,
-            res = connect_and_subscribe(&endpoint) => res,
+            res = connect_and_subscribe(&endpoint, timeouts) => res,
         };
 
         if let Ok((mut reader, _writer, snapshot)) = attempt {
@@ -196,7 +214,7 @@ async fn run_stream_loop(
             }
             ever_connected = true;
             delay = policy.initial();
-            if !stream_notifications(&mut reader, &core, seq, &tx).await {
+            if !stream_notifications(&mut reader, &core, seq, timeouts.feed_idle, &tx).await {
                 return;
             }
         }
@@ -212,17 +230,28 @@ async fn run_stream_loop(
 
 async fn connect_and_subscribe(
     endpoint: &HerdrEndpoint,
+    timeouts: Timeouts,
 ) -> Result<(BufReader<OwnedReadHalf>, OwnedWriteHalf, Snapshot), HerdrError> {
-    let (mut r, mut w, core) = connect_and_hello(endpoint).await?;
-    let sub: WireSubscribeResult =
-        rpc_call(&mut r, &mut w, 2, "events.subscribe", json!({})).await?;
-    Ok((r, w, into_snapshot(core, sub)?))
+    tokio::time::timeout(timeouts.request, async {
+        let (mut r, mut w, core) = connect_and_hello(endpoint).await?;
+        let sub: WireSubscribeResult =
+            rpc_call(&mut r, &mut w, 2, "events.subscribe", json!({})).await?;
+        Ok((r, w, into_snapshot(core, sub)))
+    })
+    .await
+    .map_err(|_| {
+        HerdrError::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Herdr core subscribe timed out",
+        ))
+    })?
 }
 
 async fn stream_notifications(
     reader: &mut BufReader<OwnedReadHalf>,
     core: &CoreInfo,
     mut last_seq: u64,
+    feed_idle: std::time::Duration,
     tx: &mpsc::Sender<StreamEvent>,
 ) -> bool {
     let mut line = String::new();
@@ -231,11 +260,11 @@ async fn stream_notifications(
         let read = tokio::select! {
             biased;
             _ = tx.closed() => return false,
-            res = reader.read_line(&mut line) => res,
+            res = tokio::time::timeout(feed_idle, reader.read_line(&mut line)) => res,
         };
         match read {
-            Ok(0) | Err(_) => return true,
-            Ok(_) => {}
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return true,
+            Ok(Ok(_)) => {}
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
@@ -243,15 +272,13 @@ async fn stream_notifications(
         }
         match parse_notification(trimmed) {
             Ok(ParsedNotification::Ignored) => {}
-            Ok(ParsedNotification::Missed(sub)) => match into_snapshot(core.clone(), sub) {
-                Ok(snap) => {
-                    last_seq = snap.seq;
-                    if tx.send(StreamEvent::Missed(snap)).await.is_err() {
-                        return false;
-                    }
+            Ok(ParsedNotification::Missed(sub)) => {
+                let snap = into_snapshot(core.clone(), sub);
+                last_seq = snap.seq;
+                if tx.send(StreamEvent::Missed(snap)).await.is_err() {
+                    return false;
                 }
-                Err(_) => return true,
-            },
+            }
             Ok(ParsedNotification::Event { seq, event }) if seq > last_seq => {
                 last_seq = seq;
                 if tx.send(*event).await.is_err() {

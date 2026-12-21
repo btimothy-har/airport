@@ -5,8 +5,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::types::{
-    CoreInfo, FinishReason, Foreground, HerdrError, RpcErrorKind, Snapshot, StreamEvent, Terminal,
-    TerminalEnd, TerminalState,
+    CoreInfo, FinishReason, Foreground, HerdrError, RpcErrorKind, Snapshot, StatusState,
+    StreamEvent, Terminal, TerminalEnd, TerminalState, TerminalStatus,
 };
 
 pub(crate) const PROTOCOL_GENERATION: u32 = 1;
@@ -36,6 +36,20 @@ pub(crate) struct WireSubscribeResult {
     pub terminals: Vec<WireTerminal>,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct WireStatus {
+    #[serde(default)]
+    app: Option<String>,
+    state: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WireStatusEventData {
+    status: Option<WireStatus>,
+    status_ms: Option<u64>,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct WireTerminal {
@@ -45,6 +59,8 @@ pub(crate) struct WireTerminal {
     pub labels: BTreeMap<String, String>,
     pub parent: Option<String>,
     pub foreground: Option<Foreground>,
+    pub status: Option<WireStatus>,
+    pub status_ms: Option<u64>,
     pub pid: Option<u32>,
     pub argv: Vec<String>,
     pub cwd: String,
@@ -156,11 +172,9 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
         "event" => {
             let p: WireEventParams = parse_data("event", note.params)?;
             let event = match p.kind.as_str() {
-                "created" => {
-                    StreamEvent::TerminalStarted(Terminal::try_from(parse_data::<WireTerminal>(
-                        "created", p.data,
-                    )?)?)
-                }
+                "created" => StreamEvent::TerminalStarted(
+                    parse_data::<WireTerminal>("created", p.data)?.into(),
+                ),
                 "finished" => StreamEvent::TerminalEnded {
                     terminal: p.terminal,
                     end: parse_data::<WireEndData>("finished", p.data)?.into(),
@@ -169,16 +183,21 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
                     terminal: p.terminal,
                     end: parse_data::<WireEndData>("lost", p.data)?.into(),
                 },
-                "restarted" => {
-                    StreamEvent::TerminalRestarted(Terminal::try_from(parse_data::<WireTerminal>(
-                        "restarted",
-                        p.data,
-                    )?)?)
-                }
+                "restarted" => StreamEvent::TerminalRestarted(
+                    parse_data::<WireTerminal>("restarted", p.data)?.into(),
+                ),
                 "foreground" => StreamEvent::ForegroundChanged {
                     terminal: p.terminal,
                     foreground: parse_data("foreground", p.data)?,
                 },
+                "status" => {
+                    let d: WireStatusEventData = parse_data("status", p.data)?;
+                    StreamEvent::StatusChanged {
+                        terminal: p.terminal,
+                        status: d.status.map(Into::into),
+                        status_ms: d.status_ms,
+                    }
+                }
                 "labels" => StreamEvent::LabelsChanged {
                     terminal: p.terminal,
                     labels: parse_data::<WireLabelsData>("labels", p.data)?.labels,
@@ -194,6 +213,15 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
     }
 }
 
+impl From<WireStatus> for TerminalStatus {
+    fn from(w: WireStatus) -> Self {
+        Self {
+            app: w.app,
+            state: StatusState::from_wire(w.state),
+        }
+    }
+}
+
 impl From<WireEndData> for TerminalEnd {
     fn from(w: WireEndData) -> Self {
         Self {
@@ -205,44 +233,32 @@ impl From<WireEndData> for TerminalEnd {
     }
 }
 
-impl TryFrom<WireTerminal> for Terminal {
-    type Error = HerdrError;
-
-    fn try_from(w: WireTerminal) -> Result<Self, Self::Error> {
-        let state = match w.state.as_str() {
-            "live" => TerminalState::Live,
-            "finished" => TerminalState::Finished,
-            other => return Err(HerdrError::Protocol(format!("unknown state: {other:?}"))),
-        };
+impl From<WireTerminal> for Terminal {
+    fn from(w: WireTerminal) -> Self {
+        let state = TerminalState::from_wire(w.state);
         let end = (state == TerminalState::Finished || w.end.is_any_set()).then(|| w.end.into());
-        Ok(Self {
+        Self {
             address: w.address,
             name: w.name,
             state,
             labels: w.labels,
             parent: w.parent,
             foreground: w.foreground,
+            status: w.status.map(Into::into),
+            status_ms: w.status_ms,
             pid: w.pid,
             argv: w.argv,
             cwd: w.cwd,
             keep: w.keep,
             end,
-        })
+        }
     }
 }
 
-pub(crate) fn into_snapshot(
-    core: CoreInfo,
-    sub: WireSubscribeResult,
-) -> Result<Snapshot, HerdrError> {
-    let terminals = sub
-        .terminals
-        .into_iter()
-        .map(Terminal::try_from)
-        .collect::<Result<_, _>>()?;
-    Ok(Snapshot {
+pub(crate) fn into_snapshot(core: CoreInfo, sub: WireSubscribeResult) -> Snapshot {
+    Snapshot {
         core,
         seq: sub.seq,
-        terminals,
-    })
+        terminals: sub.terminals.into_iter().map(Into::into).collect(),
+    }
 }

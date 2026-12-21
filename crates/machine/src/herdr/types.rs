@@ -107,16 +107,75 @@ impl ReconnectPolicy {
     }
 }
 
+/// Time limits for Herdr core RPC calls and event-feed silence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    /// Bound on connect + `hello` + request (both label calls and `events.subscribe`).
+    pub request: Duration,
+    /// Bound on silence on an established event feed before treating it as lost.
+    /// Herdr core sends `heartbeat` every 15 s, so the default is 45 s (three intervals).
+    pub feed_idle: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(5),
+            feed_idle: Duration::from_secs(45),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CoreInfo {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalState {
     Live,
     Finished,
+    Other(String),
+}
+
+impl TerminalState {
+    pub(crate) fn from_wire(raw: String) -> Self {
+        match raw.as_str() {
+            "live" => Self::Live,
+            "finished" => Self::Finished,
+            _ => Self::Other(raw),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusState {
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
+    Other(String),
+}
+
+impl StatusState {
+    pub(crate) fn from_wire(raw: String) -> Self {
+        match raw.as_str() {
+            "idle" => Self::Idle,
+            "working" => Self::Working,
+            "done" => Self::Done,
+            "blocked" => Self::Blocked,
+            "error" => Self::Error,
+            _ => Self::Other(raw),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalStatus {
+    pub app: Option<String>,
+    pub state: StatusState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -172,6 +231,8 @@ pub struct Terminal {
     pub labels: BTreeMap<String, String>,
     pub parent: Option<String>,
     pub foreground: Option<Foreground>,
+    pub status: Option<TerminalStatus>,
+    pub status_ms: Option<u64>,
     pub pid: Option<u32>,
     pub argv: Vec<String>,
     pub cwd: String,
@@ -208,6 +269,11 @@ pub enum StreamEvent {
     ForegroundChanged {
         terminal: String,
         foreground: Foreground,
+    },
+    StatusChanged {
+        terminal: String,
+        status: Option<TerminalStatus>,
+        status_ms: Option<u64>,
     },
     LabelsChanged {
         terminal: String,

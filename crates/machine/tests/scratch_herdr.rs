@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use airport_machine::{
-    EventStream, FinishReason, HerdrClient, HerdrEndpoint, ReconnectPolicy, StreamEvent,
-    TerminalState,
+    EventStream, FinishReason, HerdrClient, HerdrEndpoint, ReconnectPolicy, StatusState,
+    StreamEvent, TerminalState,
 };
 
 struct ScratchHerdr {
@@ -106,7 +106,7 @@ async fn wait_for(
 }
 
 #[tokio::test]
-async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core() {
+async fn connects_streams_labels_status_and_reconnects_against_real_scratch_herdr_core() {
     let Some(scratch) = ScratchHerdr::start() else {
         return;
     };
@@ -138,7 +138,7 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
                 "--",
                 "/bin/sh",
                 "-c",
-                "sleep 0.5; exit 42",
+                "printf '\\033]7501;app=omp:state=done\\007'; sleep 0.5; exit 42",
             ])
             .status
             .success()
@@ -173,18 +173,46 @@ async fn connects_streams_labels_and_reconnects_against_real_scratch_herdr_core(
     );
     assert_eq!(client.read_labels(&addr).await.unwrap(), after_rm);
 
+    let (mut saw_status, mut saw_labels, mut saw_fg) = (false, false, false);
     wait_for(&mut stream, false, |e| {
-        matches!(e, StreamEvent::LabelsChanged { terminal, labels } if terminal == &addr && labels == &after_rm)
+        match e {
+            StreamEvent::StatusChanged {
+                terminal,
+                status: Some(st),
+                status_ms: Some(_),
+            } if terminal == &addr
+                && st.app.as_deref() == Some("omp")
+                && st.state == StatusState::Done =>
+            {
+                saw_status = true;
+            }
+            StreamEvent::LabelsChanged { terminal, labels }
+                if terminal == &addr && labels == &after_rm =>
+            {
+                saw_labels = true;
+            }
+            StreamEvent::ForegroundChanged {
+                terminal,
+                foreground,
+            } if terminal == &addr && !foreground.name.is_empty() => {
+                saw_fg = true;
+            }
+            StreamEvent::TerminalEnded { terminal, end }
+                if terminal == &addr
+                    && end.reason == Some(FinishReason::Exited)
+                    && end.exit_code == Some(42) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        false
     })
     .await;
-    wait_for(&mut stream, false, |e| {
-        matches!(e, StreamEvent::ForegroundChanged { terminal, foreground } if terminal == &addr && !foreground.name.is_empty())
-    })
-    .await;
-    wait_for(&mut stream, false, |e| {
-        matches!(e, StreamEvent::TerminalEnded { terminal, end } if terminal == &addr && end.reason == Some(FinishReason::Exited) && end.exit_code == Some(42))
-    })
-    .await;
+    assert!(
+        saw_status && saw_labels && saw_fg,
+        "saw_status={saw_status} saw_labels={saw_labels} saw_fg={saw_fg}"
+    );
 
     assert!(scratch.hc(&["server", "restart"]).status.success());
     wait_for(&mut stream, true, |e| {

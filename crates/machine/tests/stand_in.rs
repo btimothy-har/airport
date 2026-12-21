@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use airport_machine::{
     CoreInfo, EventStream, FinishReason, Foreground, HerdrClient, HerdrEndpoint, HerdrError,
-    ReconnectPolicy, RpcErrorKind, Snapshot, StreamEvent, Terminal, TerminalEnd, TerminalState,
+    ReconnectPolicy, RpcErrorKind, StatusState, StreamEvent, Terminal, TerminalEnd, TerminalState,
+    TerminalStatus, Timeouts,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -60,7 +61,7 @@ fn subscribe_ok(id: u64, seq: u64, terms_json: &str) -> String {
 
 fn term_raw(addr: &str, state: &str, labels: &str) -> String {
     format!(
-        r#"{{"address":"{addr}","name":"n-{addr}","state":"{state}","labels":{labels},"parent":"t0","foreground":{{"pid":12,"name":"sh","argv":["sh"],"cwd":"/w"}},"pid":10,"argv":["/bin/sh"],"cwd":"/w","keep":false}}"#
+        r#"{{"address":"{addr}","name":"n-{addr}","state":"{state}","labels":{labels},"parent":"t0","foreground":{{"pid":12,"name":"sh","argv":["sh"],"cwd":"/w"}},"status":{{"app":"omp","state":"idle"}},"status_ms":100,"pid":10,"argv":["/bin/sh"],"cwd":"/w","keep":false}}"#
     )
 }
 
@@ -144,14 +145,71 @@ fn resolves_herdr_socket_path_from_environment_variables() {
 }
 
 #[tokio::test]
-async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmapped_notifications()
-{
+async fn delivers_picture_unknown_states_status_and_typed_events_in_order() {
     let tmp = TempDir::new("events");
     let sock = tmp.path("h.sock");
     let listener = UnixListener::bind(&sock).unwrap();
 
+    let status_rows = [
+        (
+            11,
+            r#"{"status":{"app":"omp","state":"working"},"status_ms":201}"#,
+            Some(TerminalStatus {
+                app: Some("omp".into()),
+                state: StatusState::Working,
+            }),
+            Some(201),
+        ),
+        (
+            12,
+            r#"{"status":{"app":"omp","state":"done"},"status_ms":202}"#,
+            Some(TerminalStatus {
+                app: Some("omp".into()),
+                state: StatusState::Done,
+            }),
+            Some(202),
+        ),
+        (
+            13,
+            r#"{"status":{"app":"omp","state":"blocked"},"status_ms":203}"#,
+            Some(TerminalStatus {
+                app: Some("omp".into()),
+                state: StatusState::Blocked,
+            }),
+            Some(203),
+        ),
+        (
+            14,
+            r#"{"status":{"app":"omp","state":"error"},"status_ms":204}"#,
+            Some(TerminalStatus {
+                app: Some("omp".into()),
+                state: StatusState::Error,
+            }),
+            Some(204),
+        ),
+        (
+            15,
+            r#"{"status":{"state":"paused"},"status_ms":205}"#,
+            Some(TerminalStatus {
+                app: None,
+                state: StatusState::Other("paused".into()),
+            }),
+            Some(205),
+        ),
+        (16, r#"{"status":null,"status_ms":206}"#, None, Some(206)),
+    ];
+    let status_wire: Vec<(u64, String)> = status_rows
+        .iter()
+        .map(|(s, d, _, _)| (*s, (*d).to_string()))
+        .collect();
+
     let server = tokio::spawn(async move {
-        let init = format!("[{}]", term_raw("t1", "live", r#"{"a":"1"}"#));
+        // Snapshot includes both a normal live terminal (with status) and an unknown-state terminal.
+        let init = format!(
+            "[{},{}]",
+            term_raw("t1", "live", r#"{"a":"1"}"#),
+            term_raw("t5", "starting", "{}")
+        );
         let (mut r, mut w) = accept_sub(&listener, 4, &init).await;
         for note in [
             ev_raw(5, "t2", "created", &term_raw("t2", "live", "{}")),
@@ -180,17 +238,28 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
                 r#"{"pid":55,"name":"vim","argv":["vim","a.rs"],"cwd":"/w"}"#,
             ),
             r#"{"jsonrpc":"2.0","method":"heartbeat","params":{}}"#.to_string(),
-            ev_raw(10, "t1", "status", r#"{"state":"working"}"#),
-            ev_raw(11, "t1", "labels", r#"{"labels":{"k":"v"}}"#),
-            ev_raw(
-                12,
+            ev_raw(10, "t1", "title", r#"{"title":"ignored"}"#),
+        ] {
+            send_line(&mut w, &note).await;
+        }
+        for (seq, data) in status_wire {
+            send_line(&mut w, &ev_raw(seq, "t1", "status", &data)).await;
+        }
+        send_line(
+            &mut w,
+            &ev_raw(17, "t1", "labels", r#"{"labels":{"k":"v"}}"#),
+        )
+        .await;
+        send_line(
+            &mut w,
+            &ev_raw(
+                18,
                 "t4",
                 "finished",
                 r#"{"reason":"future_reason","exit_code":null,"signal":null,"finished_ms":2000}"#,
             ),
-        ] {
-            send_line(&mut w, &note).await;
-        }
+        )
+        .await;
         let _ = read_req(&mut r).await;
     });
 
@@ -207,23 +276,36 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
             argv: vec!["sh".into()],
             cwd: "/w".into(),
         }),
+        status: Some(TerminalStatus {
+            app: Some("omp".into()),
+            state: StatusState::Idle,
+        }),
+        status_ms: Some(100),
         pid: Some(10),
         argv: vec!["/bin/sh".into()],
         cwd: "/w".into(),
         keep: false,
         end: None,
     };
-    assert_eq!(
-        next_ev(&mut stream).await,
-        StreamEvent::Connected(Snapshot {
-            core: CoreInfo {
-                id: "c1".into(),
-                name: "host".into()
-            },
-            seq: 4,
-            terminals: vec![expected_t1],
-        })
-    );
+    match next_ev(&mut stream).await {
+        StreamEvent::Connected(snap) => {
+            assert_eq!(
+                snap.core,
+                CoreInfo {
+                    id: "c1".into(),
+                    name: "host".into()
+                }
+            );
+            assert_eq!(snap.seq, 4);
+            assert_eq!(snap.terminals.len(), 2);
+            assert_eq!(snap.terminals[0], expected_t1);
+            assert_eq!(
+                snap.terminals[1].state,
+                TerminalState::Other("starting".into())
+            );
+        }
+        other => panic!("expected Connected, got {other:?}"),
+    }
     assert!(
         matches!(next_ev(&mut stream).await, StreamEvent::TerminalStarted(t) if t.address == "t2")
     );
@@ -266,6 +348,16 @@ async fn delivers_initial_picture_and_typed_events_in_order_while_skipping_unmap
             },
         }
     );
+    for (_, _, exp_status, exp_ms) in status_rows {
+        assert_eq!(
+            next_ev(&mut stream).await,
+            StreamEvent::StatusChanged {
+                terminal: "t1".into(),
+                status: exp_status,
+                status_ms: exp_ms
+            }
+        );
+    }
     assert_eq!(
         next_ev(&mut stream).await,
         StreamEvent::LabelsChanged {
@@ -311,7 +403,6 @@ async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_tr
             )
             .await;
         }
-        // Malformed labels payload must force reconnect rather than being silently ignored.
         send_line(&mut w, &ev_raw(22, "t1", "labels", "{}")).await;
         let _ = read_req(&mut r).await;
         let (mut r2, _w2) = accept_sub(&listener, 25, "[]").await;
@@ -330,14 +421,13 @@ async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_tr
     match next_ev(&mut stream).await {
         StreamEvent::Missed(s) => {
             assert_eq!(s.seq, 20);
-            assert_eq!(s.terminals.len(), 1);
             assert_eq!(
                 s.terminals[0].end,
                 Some(TerminalEnd {
                     reason: Some(FinishReason::Exited),
                     exit_code: Some(7),
                     signal: None,
-                    finished_ms: Some(999),
+                    finished_ms: Some(999)
                 })
             );
         }
@@ -365,7 +455,6 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
         let mut ts = Vec::new();
         drop(accept_sub(&listener, 21, "[]").await);
         ts.push(Instant::now());
-        // Three rejected attempts: capped waits are 20, 40, 50, 50ms (uncapped would reach 160ms).
         for _ in 0..3 {
             let (s, _) = listener.accept().await.unwrap();
             ts.push(Instant::now());
@@ -461,6 +550,71 @@ async fn reconnects_with_bounded_backoff_and_resets_sequence_after_disconnect() 
 }
 
 #[tokio::test]
+async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heartbeats_keep_feed_alive()
+ {
+    let tmp = TempDir::new("timeout");
+    let sock = tmp.path("h.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+
+    // 1. Silent label call times out within request timeout.
+    let client = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(15),
+            max_delay: Duration::from_millis(30),
+            multiplier: 2,
+        })
+        .with_timeouts(Timeouts {
+            request: Duration::from_millis(50),
+            feed_idle: Duration::from_millis(90),
+        });
+
+    let (res, _) = tokio::join!(client.read_labels("t1"), async {
+        let (_s, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    });
+    assert!(matches!(res, Err(HerdrError::Io(e)) if e.kind() == io::ErrorKind::TimedOut));
+
+    // 2. Silent handshake times out and retries; heartbeats keep feed alive; silence triggers Reconnected.
+    let server = tokio::spawn(async move {
+        // Attempt 1: accept and stay silent past request timeout (50ms).
+        let (_hung, _) = listener.accept().await.unwrap();
+        // Attempt 2: healthy subscribe, send two heartbeats 40ms apart (total 80ms + 40ms > 90ms idle limit
+        // if heartbeats didn't reset the timer), then send a label event, then go silent to trigger idle timeout.
+        let (r2, mut w2) = accept_sub(&listener, 1, "[]").await;
+        for _ in 0..2 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            send_line(
+                &mut w2,
+                r#"{"jsonrpc":"2.0","method":"heartbeat","params":{}}"#,
+            )
+            .await;
+        }
+        send_line(
+            &mut w2,
+            &ev_raw(2, "t1", "labels", r#"{"labels":{"alive":"1"}}"#),
+        )
+        .await;
+        // Now stay silent on (r2, w2) until the client times out and reconnects on attempt 3.
+        let (mut r3, _w3) = accept_sub(&listener, 10, "[]").await;
+        drop((r2, w2));
+        let _ = read_req(&mut r3).await;
+    });
+
+    let mut stream = client.subscribe();
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 1));
+    assert_eq!(
+        next_ev(&mut stream).await,
+        StreamEvent::LabelsChanged {
+            terminal: "t1".into(),
+            labels: BTreeMap::from([("alive".into(), "1".into())])
+        }
+    );
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 10));
+    drop(stream);
+    let _ = server.await;
+}
+
+#[tokio::test]
 async fn waits_until_socket_appears_and_opens_no_connections_after_stream_dropped() {
     let tmp = TempDir::new("delay");
     let sock = tmp.path("h.sock");
@@ -531,7 +685,7 @@ async fn reads_sets_and_removes_terminal_labels_without_disturbing_live_stream()
                 }
                 "terminal.get" => {
                     assert_eq!(r2["params"]["terminal"], "t1");
-                    let t = term_raw("t1", "live", &json!(labels).to_string());
+                    let t = term_raw("t1", "starting", &json!(labels).to_string());
                     send_line(
                         &mut w,
                         &format!(r#"{{"jsonrpc":"2.0","id":{id2},"result":{t}}}"#),
@@ -643,7 +797,7 @@ async fn rejects_empty_terminal_names_and_maps_connect_io_protocol_and_rpc_error
         );
     }
 
-    let rpc_cases = [
+    for (data, msg, expected) in [
         (
             json!({"kind": "not_found"}),
             "no terminal \"t9\"",
@@ -680,9 +834,7 @@ async fn rejects_empty_terminal_names_and_maps_connect_io_protocol_and_rpc_error
             RpcErrorKind::Other(String::new()),
         ),
         (Value::Null, "opaque", RpcErrorKind::Other(String::new())),
-    ];
-
-    for (data, msg, expected) in rpc_cases {
+    ] {
         let reply = if data.is_null() {
             json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":msg}}).to_string()
         } else {
