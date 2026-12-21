@@ -54,7 +54,12 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		await client.agents.registerSession(oldTower.id, { key: `${oldTower.id}/f0@t0`, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
 		await client.agents.endTower(oldTower.id);
 
-		const newTower = await client.agents.createTower({ place_key: repoA, place_path: repoA, repo_label: "repo-a" });
+		const newTower = await client.agents.createTower({
+			place_key: repoA,
+			place_path: repoA,
+			repo_label: "repo-a",
+			workspace_id: "sp_attached",
+		});
 		const otherTower = await client.agents.createTower({ place_key: repoB, place_path: repoB, repo_label: "repo-b" });
 		await client.agents.upsertFlight(newTower.id, "f1", makeFlight("f1", "Active task", "t2", repoA));
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t1`, terminal: "t1", omp_session_id: "omp-earlier" });
@@ -72,8 +77,16 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		await pilotClient.tickets.postUpdate(tkClaimed.id, { state: "claimed", text: "taking" });
 		const tkReady = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Ready", body: "b" });
 		await client.tickets.postUpdate(tkReady.id, { state: "ready", text: "ready" });
-
+		const dbPath = path.join(home, "airport.db");
+		const snapFs = () => [
+			fs.statSync(dbPath).size,
+			fs.statSync(dbPath).mtimeMs,
+			fs.readdirSync(path.join(ompDir, "sessions", "p")).sort(),
+			fs.readdirSync(path.join(airportHome, "spaces", newTower.id, "sessions")).sort(),
+		];
+		const before = snapFs();
 		const res = await client.machine.listSessions(newTower.id);
+		expect(snapFs()).toEqual(before);
 		expect(res.more).toBe(0);
 		expect(res.sessions.map(s => [s.name, s.kind, s.tower_id, s.title, s.held_tickets])).toEqual([
 			["f1", "listed", newTower.id, "Active task", [tkClaimed.id]],
@@ -83,10 +96,13 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		]);
 		expect(res.sessions.slice(0, 3).map(s => s.session_file)).toEqual([tListed, tCtrl, tClosed]);
 		expect(res.text).toContain("Earlier sessions of the repo-a tower's folder, newest first");
-		expect(res.text).toContain(`holds #${tkClaimed.id} claimed`);
+		expect(res.text).toContain(`- f1 [listed] Active task\n  workspace sp_attached, terminal t2, worktree ${repoA}-wt-f1`);
+		expect(res.text).toContain(`  omp session omp-listed\n  session file ${tListed}\n  holds #${tkClaimed.id} claimed`);
+		expect(res.text).toContain(`- controller [controller] repo-a\n  workspace sp_attached`);
+		expect(res.text).toContain(`- f0 [closed] Oldwork\n  workspace ${oldTower.id}, terminal t0, worktree ${repoA}-wt-f0`);
+		expect(res.text).toContain("  started ");
 		expect(res.text).not.toContain(`#${tkReady.id}`);
 		expect(res.text).not.toContain(otherTower.id);
-
 		expect((await client.machine.listSessions(newTower.id, { flight: "controller" })).sessions.map(s => s.kind)).toEqual(["controller"]);
 		const limited = await client.machine.listSessions(newTower.id, { flight: "f1", limit: 1 });
 		expect(limited.sessions.map(s => s.kind)).toEqual(["listed"]);
