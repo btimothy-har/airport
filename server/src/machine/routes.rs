@@ -1,7 +1,7 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
-use crate::machine::messages;
+use crate::machine::{assign, messages};
 use crate::routes::AppState;
 use axum::{
     Router,
@@ -44,7 +44,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign",
-            post(assign_flight),
+            post(assign::assign_flight),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer",
@@ -159,16 +159,6 @@ pub async fn park_flight(
 }
 
 pub async fn list_sessions(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    not_implemented().await
-}
-
-pub async fn assign_flight(
-    auth: AuthUser,
-    Path((tower_id, _flight_id)): Path<(String, String)>,
-) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }

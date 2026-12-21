@@ -102,6 +102,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/assign",
 				body: { ticket: 7, text: "go" },
+				error: AirportError,
 			},
 			{
 				name: "answerPlan",
