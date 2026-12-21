@@ -68,7 +68,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
         place_path: "/r".into(),
         repo_label: Some(label.into()),
         controller_terminal_key: Some(format!("controller:{id}")),
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some(label.into()),

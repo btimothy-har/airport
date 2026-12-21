@@ -114,11 +114,9 @@ async function setupWorld() {
 
 async function seedTower(
 	url: string,
-	home: string,
 	human: string,
 	id: string,
 	placeKey: string,
-	takenFrom?: string,
 ) {
 	const { res } = await postJson(url, "/api/v1/towers", human, {
 		id,
@@ -126,14 +124,6 @@ async function seedTower(
 		place_path: placeKey,
 	});
 	expect(res.status).toBe(201);
-	if (takenFrom !== undefined) {
-		const db = new Database(path.join(home, "airport.db"));
-		try {
-			db.query("UPDATE towers SET taken_from = ? WHERE id = ?").run(takenFrom, id);
-		} finally {
-			db.close();
-		}
-	}
 }
 
 async function postJson(url: string, endpoint: string, tok: string | null, body: Record<string, unknown>) {
@@ -615,10 +605,9 @@ describe("scratchpad HTTP API", () => {
 		}
 	});
 
-	test("two towers at one folder share reading, searching, getting, striking, standing rules, and the 50-entry cap", async () => {
+	test("a replacement tower at the same folder shares reading, searching, getting, striking, standing rules, and the 50-entry cap with an ended tower", async () => {
 		const { home, url, human, ctrl1, ctrl2 } = await setupWorld();
-		await seedTower(url, home, human, "t1", "/work/place-a");
-		await seedTower(url, home, human, "t2", "/work/place-a");
+		await seedTower(url, human, "t1", "/work/place-a");
 
 		const rule = (await postEntry(url, "t1", ctrl1, {
 			text: "Merge docs on green",
@@ -630,9 +619,22 @@ describe("scratchpad HTTP API", () => {
 			standing_rule: false,
 			evidence: "status update",
 		})).body as ScratchpadEntry;
+		for (let n = 0; n < 28; n++) {
+			expect((await postEntry(url, "t1", ctrl1, { text: `t1 pad ${n}`, standing_rule: false })).res.status).toBe(201);
+		}
 
-		const allFromT2 = (await listEntries(url, "t2", ctrl2, "all=true")).body as ScratchpadListResponse;
-		expect(allFromT2.entries.map(e => e.id)).toEqual([rule.id, note.id]);
+		const db = new Database(path.join(home, "airport.db"));
+		try {
+			db.query("UPDATE towers SET ended_at = created_at WHERE id = 't1'").run();
+		} finally {
+			db.close();
+		}
+		await seedTower(url, human, "t2", "/work/place-a");
+
+		const allFromT2 = (await listEntries(url, "t2", ctrl2, "all=true&limit=50")).body as ScratchpadListResponse;
+		expect(allFromT2.entries).toHaveLength(30);
+		expect(allFromT2.entries.map(e => e.id)).toContain(rule.id);
+		expect(allFromT2.entries.map(e => e.id)).toContain(note.id);
 
 		const rulesFromT2 = (await listEntries(url, "t2", ctrl2, "standing_rule=true")).body as ScratchpadListResponse;
 		expect(rulesFromT2.entries.map(e => e.id)).toEqual([rule.id]);
@@ -643,37 +645,26 @@ describe("scratchpad HTTP API", () => {
 		const getFromT2 = (await listEntries(url, "t2", ctrl2, `ids=${rule.id}`)).body as ScratchpadListResponse;
 		expect(getFromT2.entries.map(e => [e.id, e.evidence])).toEqual([[rule.id, "agreed in chat"]]);
 
-		// t2 strikes t1's note; t1 sees it struck and sees a new entry written by t2.
+		// t2 strikes t1's note (29 standing), writes one (30 standing), then fills to 50 across both towers.
 		const struck = await strikeEntry(url, "t2", note.id, ctrl2, "report arrived");
 		expect(struck.res.status).toBe(200);
 		expect((struck.body as ScratchpadEntry).reason).toBe("report arrived");
 
-		const fromT2 = (await postEntry(url, "t2", ctrl2, {
-			text: "Follow up on release",
-			standing_rule: false,
-		})).body as ScratchpadEntry;
-		const activeFromT1 = (await listEntries(url, "t1", ctrl1)).body as ScratchpadListResponse;
-		expect(activeFromT1.entries.map(e => e.id)).toEqual([fromT2.id, rule.id]);
-
-		// 2 entries already stand across the folder (rule from t1, fromT2 from t2); fill to 50 across both towers.
-		for (let n = 0; n < 28; n++) {
-			expect((await postEntry(url, "t1", ctrl1, { text: `t1 pad ${n}`, standing_rule: false })).res.status).toBe(201);
-		}
+		expect((await postEntry(url, "t2", ctrl2, { text: "Follow up on release", standing_rule: false })).res.status).toBe(201);
 		for (let n = 0; n < 20; n++) {
 			expect((await postEntry(url, "t2", ctrl2, { text: `t2 pad ${n}`, standing_rule: false })).res.status).toBe(201);
 		}
-		expect((await postEntry(url, "t1", ctrl1, { text: "over cap from t1", standing_rule: false })).res.status).toBe(409);
 		expect((await postEntry(url, "t2", ctrl2, { text: "over cap from t2", standing_rule: false })).res.status).toBe(409);
 
-		// Striking one entry from t1 frees room for t2.
-		expect((await strikeEntry(url, "t1", fromT2.id, ctrl1, "done")).res.status).toBe(200);
+		// Striking an ended-tower entry frees room for t2.
+		expect((await strikeEntry(url, "t2", rule.id, ctrl2, "done")).res.status).toBe(200);
 		expect((await postEntry(url, "t2", ctrl2, { text: "fits after strike", standing_rule: false })).res.status).toBe(201);
 	});
 
 	test("a tower at another folder sees no entries from the first folder, cannot strike them, and has its own 50-entry cap", async () => {
-		const { home, url, human, ctrl1, ctrl2 } = await setupWorld();
-		await seedTower(url, home, human, "t1", "/work/place-a");
-		await seedTower(url, home, human, "t2", "/work/place-b");
+		const { url, human, ctrl1, ctrl2 } = await setupWorld();
+		await seedTower(url, human, "t1", "/work/place-a");
+		await seedTower(url, human, "t2", "/work/place-b");
 
 		for (let n = 1; n <= 50; n++) {
 			expect((await postEntry(url, "t1", ctrl1, { text: `place-a entry ${n}`, standing_rule: n === 1 })).res.status).toBe(201);
@@ -695,7 +686,7 @@ describe("scratchpad HTTP API", () => {
 	test("an existing database with entries under an earlier tower shows them to a current tower at the same folder after server start", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
-		await seedTower(first.url, home, first.human, "t-old", "/work/place-a");
+		await seedTower(first.url, first.human, "t-old", "/work/place-a");
 		const oldCtrl = await mintRole(first.url, first.human, {
 			role: "controller",
 			tower_id: "t-old",
@@ -711,9 +702,15 @@ describe("scratchpad HTTP API", () => {
 		// Stop the first server and start a fresh server on the same home directory.
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
+		const db = new Database(path.join(home, "airport.db"));
+		try {
+			db.query("UPDATE towers SET ended_at = created_at WHERE id = 't-old'").run();
+		} finally {
+			db.close();
+		}
 
 		const restarted = await startServer(home);
-		await seedTower(restarted.url, home, restarted.human, "t-new", "/work/place-a");
+		await seedTower(restarted.url, restarted.human, "t-new", "/work/place-a");
 		const newCtrl = await mintRole(restarted.url, restarted.human, {
 			role: "controller",
 			tower_id: "t-new",

@@ -705,9 +705,9 @@ mod tests {
             store
                 .create_tower(
                     CreateTowerRequest {
-                        id: format!("t-{i}"),
-                        place_key: "/tmp/repo".into(),
-                        place_path: "/tmp/repo".into(),
+                        id: Some(format!("t-{i}")),
+                        place_key: format!("/tmp/repo-{i}"),
+                        place_path: format!("/tmp/repo-{i}"),
                         repo_label: None,
                         controller_terminal_key: None,
                     },

@@ -42,6 +42,8 @@ CREATE TABLE server_meta (
 INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');
 ";
 
+const MIN_EXISTING_SCHEMA_VERSION: usize = 17;
+
 /// Ordered, append-only schema steps; `PRAGMA user_version` equals the count applied.
 /// Later pieces append one step here without touching any version number.
 const SCHEMA_STEPS: &[SchemaStep] = &[
@@ -123,6 +125,14 @@ const SCHEMA_STEPS: &[SchemaStep] = &[
     SchemaStep {
         name: "flight_conditions_per_condition_key",
         ddl: &[crate::agents::FLIGHT_CONDITIONS_PER_CONDITION_KEY_DDL],
+        migrate: None,
+    },
+    SchemaStep {
+        name: "towers_permanent_id",
+        ddl: &[
+            "ALTER TABLE towers ADD COLUMN ended_at INTEGER;
+             CREATE UNIQUE INDEX idx_towers_active_place_key ON towers (place_key) WHERE ended_at IS NULL;",
+        ],
         migrate: None,
     },
 ];
@@ -273,6 +283,11 @@ fn schema_version(conn: &Connection) -> Result<usize, String> {
             "unsupported database user_version {version} (max supported {max_version})"
         ));
     }
+    if version > 0 && (version as usize) < MIN_EXISTING_SCHEMA_VERSION {
+        return Err(format!(
+            "database schema version {version} uses the old per-workspace tower layout and is not supported by this build (requires version {MIN_EXISTING_SCHEMA_VERSION}); move the old database and human-token aside to start fresh"
+        ));
+    }
     if version == 0 {
         let existing: i64 = conn
             .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
@@ -309,6 +324,19 @@ fn apply_schema_steps(conn: &mut Connection, from_version: usize) -> Result<(), 
 pub(crate) fn initialize_import_schema(conn: &mut Connection) -> Result<(), String> {
     let version = schema_version(conn)?;
     apply_schema_steps(conn, version)
+}
+
+fn mint_tower_id() -> Result<String, StoreError> {
+    use std::fmt::Write as _;
+
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes).map_err(internal)?;
+    let mut id = String::with_capacity(19);
+    id.push_str("tw_");
+    for byte in bytes {
+        let _ = write!(id, "{byte:02x}");
+    }
+    Ok(id)
 }
 
 impl Store {
@@ -397,7 +425,7 @@ impl Store {
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {TOWER_COLS} FROM towers ORDER BY created_at ASC, id ASC"
+                "SELECT {TOWER_COLS} FROM towers WHERE ended_at IS NULL ORDER BY created_at ASC, id ASC"
             ))
             .map_err(internal)?;
         let rows = stmt
@@ -427,9 +455,20 @@ impl Store {
         req: CreateTowerRequest,
         events_tx: &broadcast::Sender<ServerEvent>,
     ) -> Result<Tower, StoreError> {
-        crate::identifiers::validate_tower_identifier("tower id", &req.id)
-            .map_err(StoreError::BadRequest)?;
-        let id = req.id.trim().to_string();
+        let (id, controller_terminal_key) = match req.id {
+            Some(raw) => {
+                crate::identifiers::validate_tower_identifier("tower id", &raw)
+                    .map_err(StoreError::BadRequest)?;
+                (raw.trim().to_string(), req.controller_terminal_key)
+            }
+            None => {
+                let id = mint_tower_id()?;
+                let controller_terminal_key = req
+                    .controller_terminal_key
+                    .or_else(|| Some(format!("controller:{id}")));
+                (id, controller_terminal_key)
+            }
+        };
         let place_path = req.place_path.trim().to_string();
         if id.is_empty() || place_path.is_empty() {
             return Err(StoreError::BadRequest(
@@ -444,8 +483,8 @@ impl Store {
             place_key,
             place_path,
             repo_label: req.repo_label,
-            controller_terminal_key: req.controller_terminal_key,
-            taken_from: None,
+            controller_terminal_key,
+            ended_at: None,
             reports_enabled: false,
             created_at: at,
             label: None,
@@ -461,8 +500,8 @@ impl Store {
         let tx = conn.transaction().map_err(internal)?;
         let newest = crate::tickets::news::newest_update_id(&tx)?;
         if let Err(err) = tx.execute(
-            "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at, created_log_cursor)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6, ?7)",
+            "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, reports_enabled, created_at, created_log_cursor)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
             params![
                 tower.id,
                 tower.place_key,
@@ -473,10 +512,15 @@ impl Store {
                 newest
             ],
         ) {
-            if let rusqlite::Error::SqliteFailure(f, _) = &err
+            if let rusqlite::Error::SqliteFailure(f, detail) = &err
                 && matches!(f.code, ErrorCode::ConstraintViolation)
             {
-                return Err(StoreError::Conflict(format!("tower '{}' already exists", tower.id)));
+                let message = if detail.as_deref() == Some("UNIQUE constraint failed: towers.place_key") {
+                    format!("an active tower already exists for place '{}'", tower.place_key)
+                } else {
+                    format!("tower '{}' already exists", tower.id)
+                };
+                return Err(StoreError::Conflict(message));
             }
             return Err(internal(err));
         }
@@ -583,7 +627,7 @@ impl Store {
 pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
-pub(crate) const TOWER_COLS: &str = "id, place_key, place_path, repo_label, controller_terminal_key, taken_from, reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json";
+pub(crate) const TOWER_COLS: &str = "id, place_key, place_path, repo_label, controller_terminal_key, ended_at, reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
@@ -616,7 +660,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         place_path: r.get(2)?,
         repo_label: r.get(3)?,
         controller_terminal_key: r.get(4)?,
-        taken_from: r.get(5)?,
+        ended_at: r.get(5)?,
         reports_enabled: r.get::<_, i64>(6)? != 0,
         created_at: r.get(7)?,
         label: r.get(8)?,
@@ -740,42 +784,23 @@ mod tests {
     }
 
     #[test]
-    fn older_schema_step_upgrades_in_place_and_keeps_existing_rows() {
-        let home = temp_dir("upgrade");
+    fn older_schema_is_refused_without_modifying_file() {
+        let home = temp_dir("old");
         let db_path = home.join("airport.db");
-        {
-            let conn = Connection::open(&db_path).expect("open v1 db");
-            conn.execute_batch(CORE_DDL).expect("apply step 1");
-            conn.execute(
-                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params!["t1", "repo-1", "/tmp/r1", 1000_i64],
-            )
-            .expect("seed tower");
-            conn.execute_batch("PRAGMA user_version = 1;")
-                .expect("set v1");
-        }
+        let conn = Connection::open(&db_path).expect("open v1 db");
+        conn.execute_batch(CORE_DDL).expect("apply step 1");
+        conn.execute_batch("PRAGMA user_version = 1;")
+            .expect("set v1");
+        drop(conn);
 
-        let store = Store::open_for_test(&db_path, &home, StoreConfig::default())
-            .expect("upgrade v1 -> v2");
-        assert!(!store.database_created());
-        let towers = store.list_towers().expect("list towers");
-        assert_eq!(towers.len(), 1);
-        assert_eq!(towers[0].id, "t1");
-        assert_eq!(towers[0].place_key, "repo-1");
-
-        let conn = Connection::open(&db_path).expect("reopen upgraded db");
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .expect("read user_version");
-        assert_eq!(version, SCHEMA_STEPS.len() as i64);
-        let has_deliveries: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'deliveries'",
-                [],
-                |r| r.get(0),
-            )
-            .expect("check deliveries table");
-        assert_eq!(has_deliveries, 1);
+        let before = fs::read(&db_path).expect("read before");
+        let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
+            Ok(_) => panic!("old schema version must be refused"),
+            Err(err) => err,
+        };
+        assert!(err.contains("old per-workspace tower layout"), "{err}");
+        assert_eq!(fs::read(&db_path).expect("read after"), before);
+        assert!(!home.join("human-token").exists());
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -801,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn open_reports_created_on_fresh_database_and_existing_on_reopen() {
+    fn open_initializes_v17_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
         let first =
@@ -812,103 +837,9 @@ mod tests {
         let second =
             Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("reopen db");
         assert!(!second.database_created());
-        let _ = fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn unique_session_omp_id_step_deduplicates_keeping_newest_and_enforces_uniqueness() {
-        let home = temp_dir("dedup-sessions");
-        let db_path = home.join("airport.db");
-        let step_idx = SCHEMA_STEPS
-            .iter()
-            .position(|s| s.name == "unique_session_omp_id")
-            .expect("unique_session_omp_id step");
-        {
-            let conn = Connection::open(&db_path).expect("open pre-step db");
-            for step in &SCHEMA_STEPS[..step_idx] {
-                for sql in step.ddl {
-                    conn.execute_batch(sql).expect(step.name);
-                }
-            }
-            conn.execute_batch(&format!("PRAGMA user_version = {step_idx};"))
-                .expect("set pre-step version");
-            for id in ["t1", "t2"] {
-                conn.execute(
-                    "INSERT INTO towers (id, place_key, place_path, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, format!("/work/r-{id}"), format!("/work/r-{id}"), 1000_i64],
-                )
-                .expect("seed tower");
-            }
-            for (tower, key, term, wt, omp) in [
-                ("t1", "t1/f1@p1", "p1", Some("/wt/1"), Some("dup-1")),
-                ("t1", "t1/f2@p2", "p2", Some("/wt/2"), Some("dup-1")),
-                ("t1", "t1/f3@p3", "p3", Some("/wt/3"), Some("dup-2")),
-                ("t2", "t2/f1@p1", "p1", Some("/wt/4"), Some("dup-2")),
-                // Newer rowid has lexicographically smaller key to prove MAX(rowid), not MAX(key).
-                ("t1", "t1/f9@p9", "p9", Some("/wt/9"), Some("dup-3")),
-                ("t1", "t1/f0@p0", "p0", Some("/wt/0"), Some("dup-3")),
-                ("t1", "t1/f4@p4", "p4", Some("/wt/5"), Some("uniq-1")),
-                ("t1", "t1/f5@p5", "p5", None, None),
-                ("t2", "t2/f2@p2", "p2", None, None),
-            ] {
-                conn.execute(
-                    "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![tower, key, term, wt, omp],
-                )
-                .expect("seed session");
-            }
-        }
-
-        let _store = Store::open_for_test(&db_path, &home, StoreConfig::default())
-            .expect("upgrade through dedup");
-        let conn = Connection::open(&db_path).expect("reopen upgraded db");
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .expect("read user_version");
-        assert_eq!(version, SCHEMA_STEPS.len() as i64);
-
-        let read = |tower: &str, key: &str| -> (Option<String>, Option<String>) {
-            conn.query_row(
-                "SELECT worktree, omp_session_id FROM sessions WHERE tower_id = ?1 AND key = ?2",
-                params![tower, key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .expect("read session")
-        };
-        assert_eq!(read("t1", "t1/f1@p1"), (Some("/wt/1".into()), None));
-        assert_eq!(
-            read("t1", "t1/f2@p2"),
-            (Some("/wt/2".into()), Some("dup-1".into()))
-        );
-        assert_eq!(read("t1", "t1/f3@p3"), (Some("/wt/3".into()), None));
-        assert_eq!(
-            read("t2", "t2/f1@p1"),
-            (Some("/wt/4".into()), Some("dup-2".into()))
-        );
-        assert_eq!(read("t1", "t1/f9@p9"), (Some("/wt/9".into()), None));
-        assert_eq!(
-            read("t1", "t1/f0@p0"),
-            (Some("/wt/0".into()), Some("dup-3".into()))
-        );
-        assert_eq!(
-            read("t1", "t1/f4@p4"),
-            (Some("/wt/5".into()), Some("uniq-1".into()))
-        );
-
-        // Partial unique index rejects duplicate non-null omp_session_id but still allows NULL.
-        let dup_err = conn.execute(
-            "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id) VALUES ('t2', 't2/f9@p9', 'p9', NULL, 'dup-1')",
-            [],
-        );
-        assert!(
-            dup_err.is_err(),
-            "duplicate non-null omp_session_id must fail"
-        );
-        conn.execute(
-            "INSERT INTO sessions (tower_id, key, terminal, worktree, omp_session_id) VALUES ('t2', 't2/f10@p10', 'p10', NULL, NULL)",
-            [],
-        )
-        .expect("multiple NULL omp_session_id rows remain allowed");
+        let towers = second.list_towers().expect("list active towers");
+        assert_eq!(towers.len(), 1);
+        assert_eq!(towers[0].id, "active");
         let _ = fs::remove_dir_all(&home);
     }
 }

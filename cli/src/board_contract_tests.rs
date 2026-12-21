@@ -12,7 +12,7 @@ fn mk_tower(id: &str, place_key: &str, label: &str) -> Tower {
         place_path: place_key.into(),
         repo_label: Some(label.into()),
         controller_terminal_key: None,
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 0,
         label: None,

@@ -58,7 +58,7 @@ fn format_board_orders_done_and_closed_desc_scrubs_all_fields_and_uses_js_trim()
         place_path: "/p".into(),
         repo_label: Some("alpha\u{202e}".into()),
         controller_terminal_key: None,
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 0,
         label: None,

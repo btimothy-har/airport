@@ -395,7 +395,7 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message() {
         place_path: repo_s.clone(),
         repo_label: Some("alpha".into()),
         controller_terminal_key: Some("controller:sp1".into()),
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some("alpha".into()),

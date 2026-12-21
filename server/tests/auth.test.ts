@@ -493,7 +493,7 @@ describe("server sign-in tokens and role auth", () => {
 		const home = mkHome();
 		const { url, token } = await startServer(home);
 		for (const [id, place_key] of [
-			["t1-old", "/work/r-same"],
+			["t1-old", "/work/r-old"],
 			["t1", "/work/r-same"],
 			["t2", "/work/r-other"],
 		]) {

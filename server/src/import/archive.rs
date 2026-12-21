@@ -410,11 +410,24 @@ fn copy_towers_and_watch<'a>(
     place_map: &PlaceMap,
     summary: &mut ImportSummary,
 ) -> Result<HashSet<&'a str>, String> {
+    // Legacy towers have no recorded creation time; use controller `since`, or 0.
+    // Break timestamp ties by id so the active tower is deterministic.
+    let created_at = |t: &LegacyTower| t.controller.as_ref().map_or(0, |c| c.since);
+    let mut newest_by_place = HashMap::new();
+    for t in towers {
+        let place_key = place_map.tower_place(&t.id)?;
+        let key = (created_at(t), t.id.as_str());
+        newest_by_place
+            .entry(place_key)
+            .and_modify(|newest| *newest = key.max(*newest))
+            .or_insert(key);
+    }
+
     let mut insert_tower = tx
         .prepare(
             "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, \
-             taken_from, reports_enabled, created_at, label, folder, space_folder, repo_json, \
-             controller_json) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json, \
+             ended_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )
         .map_err(sql_err("preparing tower insert"))?;
     let mut tower_ids = HashSet::with_capacity(towers.len());
@@ -444,6 +457,7 @@ fn copy_towers_and_watch<'a>(
                 t.space_folder,
                 repo_json,
                 ctrl_json,
+                ended_at,
             ])
             .map_err(|e| sql_err(format_args!("inserting tower {}", t.id))(e))?;
         summary.imported.towers += 1;

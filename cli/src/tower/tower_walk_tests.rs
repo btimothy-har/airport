@@ -270,17 +270,18 @@ impl Transport for StatefulStore {
         }
         if m == "POST" && path == "/api/v1/towers" {
             let req: CreateTowerRequest = serde_json::from_str(body.unwrap()).unwrap();
+            let id = req.id.unwrap();
             let mut map = self.towers.lock().unwrap();
-            if map.contains_key(&req.id) {
+            if map.contains_key(&id) {
                 return resp(409, r#"{"error":"conflict","message":"exists"}"#.into());
             }
             let t = Tower {
-                id: req.id.clone(),
+                id: id.clone(),
                 place_key: req.place_key,
                 place_path: req.place_path,
                 repo_label: req.repo_label,
                 controller_terminal_key: req.controller_terminal_key,
-                taken_from: None,
+                ended_at: None,
                 reports_enabled: false,
                 created_at: 1_000,
                 label: None,
@@ -289,7 +290,7 @@ impl Transport for StatefulStore {
                 repo: None,
                 controller: None,
             };
-            map.insert(req.id, t.clone());
+            map.insert(id, t.clone());
             return resp(201, serde_json::to_string(&t).unwrap());
         }
         if let Some(id) = path.strip_prefix("/api/v1/towers/") {

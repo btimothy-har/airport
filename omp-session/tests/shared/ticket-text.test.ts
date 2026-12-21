@@ -2,6 +2,7 @@
  * How the ticket tool words what it reads: lists, tickets, parents, waits and labels.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as path from "node:path";
 import { createClient, type AirportClient } from "../../../client/index.ts";
 import { gitSandbox } from "../../../testing/world.ts";
@@ -28,6 +29,20 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const ensureTower = async (towerId: string) => {
 		if (towers!.has(towerId)) return;
 		towers!.add(towerId);
+		if (place === ALPHA.main) {
+			// Seed an ended earlier tower when reusing the active tower's place_key.
+			const db = new Database(path.join(srv.running.home, "airport.db"));
+			try {
+				db.run("PRAGMA busy_timeout = 5000");
+				db.run(
+					"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at, ended_at) VALUES (?, ?, ?, ?, 0, 1, 1)",
+					[towerId, place, place, path.basename(place)],
+				);
+			} finally {
+				db.close();
+			}
+			return;
+		}
 		await srv.admin.agents.createTower({ id: towerId, place_key: place, place_path: place, repo_label: path.basename(place) });
 	};
 	let minted;

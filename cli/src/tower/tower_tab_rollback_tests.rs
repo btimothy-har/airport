@@ -89,7 +89,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         place_path: folder.clone(),
         repo_label: Some("folder".into()),
         controller_terminal_key: Some("controller:sp1".into()),
-        taken_from: None,
+        ended_at: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some("folder".into()),

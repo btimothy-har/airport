@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -302,6 +303,14 @@ describeCli("flight safety: read-then-act race, exact matching, and close", targ
 			copy: { kind: "full", path: path.join(path.dirname(f.repo), "gone-wt"), branch: "wt/a", base: "main", subfolder: null, custom: null },
 		});
 
+		// End sp1 before seeding successor tower sp9 for the same place (at most one active tower per place_key).
+		const db = new Database(path.join(f.server!.home, "airport.db"));
+		try {
+			db.run("PRAGMA busy_timeout = 5000");
+			db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", ["sp1"]);
+		} finally {
+			db.close();
+		}
 		const { ctrlTerm: ctrl9 } = await seedTower(f, "sp9");
 		const liveN = f.world.shell(f.repo);
 		f.world.terminal(liveN).status = { app: "omp", state: "idle" };

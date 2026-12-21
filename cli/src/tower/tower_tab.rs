@@ -472,7 +472,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
                     place_path,
                     repo_label: Some(cf.label.clone()),
                     controller_terminal_key: Some(format!("controller:{}", space.id)),
-                    taken_from: None,
+                    ended_at: None,
                     reports_enabled: false,
                     created_at: ctx.clock.epoch_ms(),
                     label: Some(cf.label),
