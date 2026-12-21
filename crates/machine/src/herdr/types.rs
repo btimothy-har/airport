@@ -162,6 +162,16 @@ pub enum TerminalState {
     Other(String),
 }
 
+impl TerminalState {
+    pub(crate) fn from_wire(raw: String) -> Self {
+        match raw.as_str() {
+            "live" => Self::Live,
+            "finished" => Self::Finished,
+            _ => Self::Other(raw),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusState {
     Idle,
@@ -170,6 +180,19 @@ pub enum StatusState {
     Blocked,
     Error,
     Other(String),
+}
+
+impl StatusState {
+    pub(crate) fn from_wire(raw: String) -> Self {
+        match raw.as_str() {
+            "idle" => Self::Idle,
+            "working" => Self::Working,
+            "done" => Self::Done,
+            "blocked" => Self::Blocked,
+            "error" => Self::Error,
+            _ => Self::Other(raw),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +220,22 @@ pub enum FinishReason {
     StoppedByRestart,
     SpawnPending,
     Other(String),
+}
+
+impl FinishReason {
+    pub(crate) fn from_wire(raw: String) -> Self {
+        match raw.as_str() {
+            "exited" => Self::Exited,
+            "killed" => Self::Killed,
+            "server_stop" => Self::ServerStop,
+            "host_shutdown" => Self::HostShutdown,
+            "signaled" => Self::Signaled,
+            "holder_lost" => Self::HolderLost,
+            "stopped_by_restart" => Self::StoppedByRestart,
+            "spawn_pending" => Self::SpawnPending,
+            _ => Self::Other(raw),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,6 +312,20 @@ pub enum RpcErrorKind {
     MachineUnknown,
     Unavailable,
     Other(String),
+}
+
+impl RpcErrorKind {
+    pub(crate) fn from_wire(raw: Option<String>) -> Self {
+        match raw.as_deref() {
+            Some("not_found") => Self::NotFound,
+            Some("invalid_params") => Self::InvalidParams,
+            Some("unsupported_generation") => Self::UnsupportedGeneration,
+            Some("machine_unknown") => Self::MachineUnknown,
+            Some("unavailable") => Self::Unavailable,
+            Some(other) => Self::Other(other.to_owned()),
+            None => Self::Other(String::new()),
+        }
+    }
 }
 
 #[derive(Debug)]
