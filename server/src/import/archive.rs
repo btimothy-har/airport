@@ -439,8 +439,9 @@ fn copy_towers_and_watch<'a>(
             None => t.label.as_str(),
         };
         let ctrl_term = t.controller.as_ref().map(|c| c.terminal.as_str());
-        // Legacy towers store no creation time; use controller `since` when present, else 0.
-        let created_at = t.controller.as_ref().map_or(0, |c| c.since);
+        let created_at = created_at(t);
+        let ended_at =
+            (newest_by_place[place_key] != (created_at, t.id.as_str())).then_some(created_at);
         let repo_json = opt_json(&t.repo, &t.id)?;
         let ctrl_json = opt_json(&t.controller, &t.id)?;
         insert_tower

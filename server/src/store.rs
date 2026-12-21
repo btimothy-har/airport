@@ -832,6 +832,23 @@ mod tests {
         let first =
             Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("open fresh db");
         assert!(first.database_created());
+        let version: i64 = first
+            .with_conn(|conn| {
+                conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+                    .map_err(internal)
+            })
+            .expect("read user_version");
+        assert_eq!(version, 17);
+        first
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO towers (id, place_key, place_path, created_at, ended_at)
+                 VALUES ('old', '/work/project', '/work/project', 1000, 1000),
+                        ('active', '/work/project', '/work/project', 2000, NULL);",
+                )
+                .map_err(internal)
+            })
+            .expect("an ended tower does not occupy its place");
         drop(first);
 
         let second =
