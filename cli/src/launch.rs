@@ -2,37 +2,32 @@
 //! launch lock).
 
 use crate::AirportError;
-use crate::auth::{
-    airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
-};
+use crate::auth::{airport_home, is_flight_env, user_home_with_override};
 use crate::flight_state::{end_terminal, others_in_worktree};
 use crate::herdr::{hc_json, live_terminals};
-use crate::http::{
-    ADMIN_TOKEN_FILE_ENV, ClientError, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
-    ServerConfig, TOKEN_FILE_ENV, encode_segment,
-};
+use crate::http::{ClientError, HttpClient, ServerConfig};
 use airport_machine::copies::mkdir_0700;
 use airport_machine::flight_state::{flight_session_key, is_main, tower_session_prefix};
-use airport_machine::launch::{LaunchRestart, flight_charter, flight_role, terminal_name};
-use airport_machine::launch::{LockGuard, try_lock_at};
+use airport_machine::host::{atomic_symlink, user_shell, write_file_0600};
+use airport_machine::launch::{
+    FLIGHT_TEMPLATE, LAUNCH_GAP_MS, LAUNCH_LOCK_POLL_MS, LAUNCH_LOCK_STALE, LAUNCH_LOCK_WAIT_MS,
+    LaunchRestart, LockGuard, ServerUrlArg, flight_role, flight_role_path, flight_shell_argv,
+    flight_shell_line, flight_token_id_path, flight_token_path, launch_cwd, new_run_id,
+    settled_wait_ms, terminal_name, try_lock_at, write_settled_file,
+};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
-    FlightEffort, FlightRecord, MintTokenRequest, MintTokenResponse, ReleaseAllTicketsRequest,
+    FlightRecord, MintTokenRequest, MintTokenResponse, ReleaseAllTicketsRequest,
     ReleaseAllTicketsResponse, SessionListResponse, TokenRole, Tower,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-
-pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
-pub const LAUNCH_GAP_MS: i64 = 5_000;
-const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
-const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
-const LAUNCH_LOCK_POLL_MS: u64 = 50;
 
 #[derive(Debug, Clone, Copy)]
 pub struct LaunchSpec<'a> {
@@ -69,45 +64,6 @@ pub struct LaunchContext<'a> {
 
 pub(crate) fn io_err(op: &str, path: &Path, err: io::Error) -> AirportError {
     AirportError::new(format!("cannot {op} {}: {err}", path.display()))
-}
-
-fn new_run_id() -> Result<String, AirportError> {
-    let mut bytes = [0u8; 8];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|e| AirportError::new(format!("cannot generate run id: {e}")))?;
-    Ok(format!("run_{:016x}", u64::from_be_bytes(bytes)))
-}
-
-fn write_file_0600(path: &Path, content: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        mkdir_0700(parent)?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)?.write_all(content.as_bytes())
-}
-
-pub fn flight_token_path(home: &Path, space: &str, id: &str) -> PathBuf {
-    home.join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.token"))
-}
-
-fn flight_token_id_path(home: &Path, space: &str, id: &str) -> PathBuf {
-    home.join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.token-id"))
-}
-
-pub fn flight_role_path(home: &Path, space: &str, id: &str) -> PathBuf {
-    home.join("spaces")
-        .join(space)
-        .join(format!("flight-{id}.md"))
 }
 
 fn map_token_op_error(err: ClientError, cfg: &ServerConfig, env: &dyn Env) -> AirportError {
@@ -208,12 +164,7 @@ struct SettledGuard<'a> {
 
 impl Drop for SettledGuard<'_> {
     fn drop(&mut self) {
-        let temp = self
-            .settled_file
-            .with_extension(format!("{}.new", std::process::id()));
-        if write_file_0600(&temp, &format!("{}\n", self.clock.epoch_ms())).is_ok() {
-            let _ = fs::rename(&temp, &self.settled_file);
-        }
+        write_settled_file(&self.settled_file, self.clock.epoch_ms());
     }
 }
 
@@ -250,13 +201,13 @@ where
         settled_file: settled_file.clone(),
         _lock: guard,
     };
-    let settled = fs::read_to_string(&settled_file)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0) as i64;
-    let wait_ms = (settled + LAUNCH_GAP_MS - clock.epoch_ms()).min(LAUNCH_GAP_MS);
+    let wait_ms = settled_wait_ms(
+        &settled_file,
+        Duration::from_millis(LAUNCH_GAP_MS as u64),
+        clock.epoch_ms(),
+    );
     if wait_ms > 0 {
-        clock.sleep(Duration::from_millis(wait_ms as u64));
+        clock.sleep(Duration::from_millis(wait_ms));
     }
     launch()
 }
@@ -321,53 +272,28 @@ where
         .map_err(|e| io_err("write", &role_path, e))?;
 
     let term_name = terminal_name(&flight.id, &flight.title);
-    let pick = match flight.effort {
-        Some(FlightEffort::Lo) => Some(("smol", "low")),
-        Some(FlightEffort::Hi) => Some(("slow", "high")),
-        _ => None,
-    };
-    let choose = pick.map_or_else(String::new, |(r, t)| {
-        format!("case \"$(omp config get modelRoles --json 2> /dev/null)\" in *'\"{r}\":'*) effort_flag=--model=@{r} ;; *) effort_flag=--thinking={t} ;; esac; ")
-    });
     revoke_flight_token(ctx.cfg, ctx.env, &home, &tower.id, &flight.id)?;
-    let (url_var, url_val) = match &ctx.cfg.url_file {
-        Some(uf) => (SERVER_URL_FILE_ENV, uf.to_string_lossy().into_owned()),
-        None => (SERVER_URL_ENV, ctx.cfg.url.clone().unwrap_or_default()),
+    let url_arg = match &ctx.cfg.url_file {
+        Some(uf) => ServerUrlArg::File(uf),
+        None => ServerUrlArg::Url(ctx.cfg.url.as_deref().unwrap_or_default()),
     };
-    let cont = if matches!(spec.restart, Some(LaunchRestart::Continued)) {
-        " --continue"
-    } else {
-        ""
-    };
-    let eff = if pick.is_some() {
-        " \"$effort_flag\""
-    } else {
-        ""
-    };
-    let run_id = new_run_id()?;
-    let line = format!(
-        "{choose}unset {ADMIN_TOKEN_FILE_ENV}; {url_var}=\"${{12}}\" {TOKEN_FILE_ENV}=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
-    );
-    let cwd = match spec.worktree {
-        Some(wt) => match flight.copy.subfolder.as_deref().filter(|s| !s.is_empty()) {
-            Some(sub) if wt.join(sub).is_dir() => wt.join(sub),
-            _ => wt.to_path_buf(),
-        },
-        None => spec.main.to_path_buf(),
-    };
+    let run_id = new_run_id().map_err(AirportError::new)?;
+    let line = flight_shell_line(flight, spec.restart, &run_id, url_arg);
+    let cwd = launch_cwd(spec.main, spec.worktree, flight.copy.subfolder.as_deref());
     let shell = user_shell(ctx.env);
-    let charter = flight_charter(flight, spec.restart);
-    let ps = |p: PathBuf| p.to_string_lossy().into_owned();
-    let (yml, ext) = (
-        ps(install.join("omp-session/flight/flight.yml")),
-        ps(install.join("omp-session/shared/extension.ts")),
+    let shell_argv = flight_shell_argv(
+        &shell,
+        &line,
+        &home,
+        install,
+        tower,
+        flight,
+        spec.tower_label,
+        &role_path,
+        spec.restart,
+        url_arg,
     );
-    let (home_s, role_s, cwd_s, tok_s) = (
-        ps(home.clone()),
-        ps(role_path),
-        ps(cwd),
-        ps(flight_token_path(&home, &tower.id, &flight.id)),
-    );
+    let cwd_s = cwd.to_string_lossy().into_owned();
     let tower_label_arg = format!("airport.tower={}", tower.id);
     let flight_label_arg = format!("airport.flight={}", flight.id);
     let mut args = vec!["run", "--bg", "--json", "--outlive-parent", "--no-notify"];
@@ -382,26 +308,9 @@ where
         "airport.role=flight",
         "--label",
         &flight_label_arg,
+        "--",
     ]);
-    args.extend(["--", &shell, "-lic", &line, "flight"]);
-    args.extend([
-        charter.as_str(),
-        &flight.id,
-        &yml,
-        &home_s,
-        &tower.id,
-        &ext,
-        &tower.place_key,
-    ]);
-    args.extend([
-        spec.tower_label,
-        &flight.repo.main,
-        &role_s,
-        &flight.title,
-        &url_val,
-        &tok_s,
-    ]);
-
+    args.extend(shell_argv.iter().map(String::as_str));
     let reply: Value = spaced(ctx.clock, &uhome, &flight.id, || {
         hc_json(ctx.runner, &args).map_err(AirportError::from)
     })?;
@@ -576,16 +485,19 @@ mod tests {
             ),
             "hi {kestrel-10 on t{ {x}}{ %y}{ #z} in the alpha repository {{unknown}}"
         );
-        let plain = flight_charter(&f, None);
+        let plain = airport_machine::launch::flight_charter(&f, None);
         assert!(plain.contains("Fix parser") && plain.contains("Ship it"));
         assert!(!plain.starts_with(airport_machine::launch::REPO_RESTART));
         assert!(
-            flight_charter(&f, Some(&LaunchRestart::Continued))
+            airport_machine::launch::flight_charter(&f, Some(&LaunchRestart::Continued))
                 .starts_with(airport_machine::launch::REPO_RESTART)
         );
         assert!(
-            flight_charter(&f, Some(&LaunchRestart::Remade { was: "/old".into() }))
-                .contains("earlier working copy /old was gone")
+            airport_machine::launch::flight_charter(
+                &f,
+                Some(&LaunchRestart::Remade { was: "/old".into() })
+            )
+            .contains("earlier working copy /old was gone")
         );
     }
 
@@ -715,8 +627,8 @@ mod tests {
             (403, err_body.into()),
         ]);
         let env = env_of(&[
-            (SERVER_URL_ENV, &rec.url),
-            (TOKEN_FILE_ENV, ctrl_tok.to_str().unwrap()),
+            (crate::http::SERVER_URL_ENV, &rec.url),
+            (crate::http::TOKEN_FILE_ENV, ctrl_tok.to_str().unwrap()),
         ]);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
         let mint_err = mint_flight_token(&cfg, &env, &home, "sp1", "kestrel-10", "t1").unwrap_err();

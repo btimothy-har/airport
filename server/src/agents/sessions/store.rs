@@ -250,7 +250,7 @@ pub fn register_session(
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     req: RegisterSessionRequest,
-) -> Result<(SessionView, Option<String>), StoreError> {
+) -> Result<(SessionView, Option<String>, bool), StoreError> {
     if req.key.trim().is_empty() || req.terminal.trim().is_empty() {
         return Err(StoreError::BadRequest(
             "session key and terminal must be non-empty".into(),
@@ -451,10 +451,11 @@ pub fn register_session(
         Ok((view, replaced_run, ev))
     })?;
 
+    let started_run = event.is_some();
     if let Some(ev) = event {
         let _ = events_tx.send(ev);
     }
-    Ok((view, replaced_run))
+    Ok((view, replaced_run, started_run))
 }
 
 pub fn forget_sessions(

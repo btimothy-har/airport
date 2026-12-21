@@ -102,3 +102,38 @@ impl Clock for SystemClock {
             .unwrap_or(0)
     }
 }
+
+pub fn write_file_0600(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        crate::copies::mkdir_0700(parent)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    std::io::Write::write_all(&mut opts.open(path)?, content.as_bytes())
+}
+
+pub fn atomic_symlink(
+    target: &std::path::Path,
+    link_path: &std::path::Path,
+) -> std::io::Result<()> {
+    if let Some(parent) = link_path.parent() {
+        crate::copies::mkdir_0700(parent)?;
+    }
+    let tmp = link_path.with_extension(format!("token.tmp.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, &tmp)?;
+    std::fs::rename(&tmp, link_path)
+}
+
+/// Returns `SHELL` from `env`, falling back to `/bin/zsh` only when unset or empty.
+pub fn user_shell(env: &dyn Env) -> String {
+    env.get("SHELL")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/bin/zsh".to_string())
+}

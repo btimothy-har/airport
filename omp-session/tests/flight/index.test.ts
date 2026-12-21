@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
-import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { type Act, type NewStep, nextText, type Plan, type Who } from "../../../core/store/plans.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
@@ -22,7 +22,7 @@ mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
 	decodeInput: () => [],
 }));
 // Dynamic import so mock.module stand-ins register before flight/index.ts loads TUI view modules.
-const { default: flightplanEntry, flightplanEngine, sessionPlans } = await import("../../flight/index.ts");
+const { default: flightplanEntry, createPersonPlanAct, flightplanEngine, sessionPlans } = await import("../../flight/index.ts");
 
 type Hook = (event: unknown, ctx: ExtensionContext) => unknown;
 type RegisteredTool = { name: string; execute: (id: string, params: unknown, signal: unknown, onUpdate: unknown, ctx: ExtensionContext) => Promise<ToolOut> };
@@ -130,16 +130,7 @@ async function world(steps?: NewStep[], objective = OBJECTIVE) {
 	}
 	let clock: number | undefined;
 	const now = () => clock ?? Date.now();
-	const personAct: Flight["personAct"] = async ask => {
-		if (ask.op === "stop") {
-			const done = await personStore.planAct(SPACE, ask.session, { do: "stop", reason: ask.reason }, "person");
-			return "plan" in done ? { next: nextText(done.plan) } : done;
-		}
-		const cur = await personStore.planCurrent(SPACE, ask.session);
-		const action = cur?.hold?.reason === "failed" ? "continue" : "refuse";
-		const done = await personStore.planAct(SPACE, ask.session, { do: "answer", action, words: ask.words, holds: ask.holds }, "person");
-		return "plan" in done ? { next: nextText(done.plan) } : done;
-	};
+	const personAct = createPersonPlanAct({ [SERVER_URL_ENV]: server.url, [ADMIN_TOKEN_FILE_ENV]: server.humanTokenFile });
 	const pi = fakePi();
 	const shown: (Plan | undefined)[] = [];
 	flightplanEngine(pi.api, { plans: () => plans, kinds: loadKinds(KINDS_DIR), now, show: async (_ctx, read) => void shown.push(await read()), personAct });
@@ -371,7 +362,7 @@ test.each<[string, string, NewStep[], (w: World) => Promise<void>, string[]]>([
 });
 
 describe("the entry", () => {
-	const FLIGHT_ENV = ["AIRPORT_PID", "AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV];
+	const FLIGHT_ENV = ["AIRPORT_PID", "AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV, "XDG_CONFIG_HOME", "HOME"];
 
 	/** Loads the entry with exactly `env` of the airport's variables set, as omp does when it loads the extension. */
 	function loadEntry(env: Record<string, string>) {
@@ -406,4 +397,104 @@ describe("the entry", () => {
 		const pi = loadEntry(env);
 		expect([pi.tools.map(tool => tool.name), [...pi.commands.keys()], pi.hooks.size > 0]).toEqual(registered);
 	});
+
+	test("/flightplan resume and stop call the server with only the person token: pilot and controller tokens are refused with 403, missing token is refused, and person token succeeds via XDG fallback or explicit env", async () => {
+		const home = mkHome();
+		const srv = await startServer(home);
+		const space = "tw_fp_entry";
+		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+		await admin.agents.createTower({ id: space, place_key: home, place_path: home, repo_label: "r" });
+		const pilotMint = await mintTokenFile(srv, { role: "pilot", tower_id: space, flight_id: "a", terminal_key: "t1" });
+		const ctrlMint = await mintTokenFile(srv, { role: "controller", tower_id: space, terminal_key: `controller:${space}` });
+		const humanFile = path.join(tempDir("fp-human-"), "human-token");
+		fs.writeFileSync(humanFile, srv.humanToken);
+		const pilotClient = createClient({ baseUrl: srv.url, token: pilotMint.token });
+		const ompSession = "omp-entry-person-1";
+		await pilotClient.agents.registerSession(space, { key: `${space}/a@t1`, terminal: "t1" });
+		await pilotClient.agents.updateSession(space, `${space}/a@t1`, { terminal: "t1", omp_session_id: ompSession });
+		const plan = await pilotClient.plans.create({
+			omp_session_id: ompSession,
+			objectives: ["Ship entry"],
+			tickets: [1],
+			base: "main",
+			steps: [
+				{ kind: "build", id: "build", goal: "Build", criteria: ["passes"] },
+				{ kind: "review", id: "review", goal: "Review", criteria: [] },
+			],
+		});
+		await pilotClient.plans.act(plan.id, { by: "pilot", act: { op: "start", id: "build" } });
+		await pilotClient.plans.act(plan.id, { by: "pilot", act: { op: "drop", id: "build", reason: "not needed" } });
+
+		const baseEnv = {
+			AIRPORT_ROLE: "flight",
+			AIRPORT_HOME: home,
+			AIRPORT_SPACE: space,
+			AIRPORT_FLIGHT: "a",
+			HC_TERMINAL_ID: "t1",
+			[SERVER_URL_ENV]: srv.url,
+			[TOKEN_FILE_ENV]: pilotMint.tokenFile,
+		};
+		const runCmd = async (env: Record<string, string>, args: string) => {
+			const pi = loadEntry(env);
+			const notices: { text: string; level: string }[] = [];
+			const ctx = {
+				agent: { kind: "main", name: "main", id: "Main", depth: 0 },
+				cwd: home,
+				hasUI: true,
+				ui: { notify: (text: string, level: string) => notices.push({ text, level }), setWidget: () => {} },
+				sessionManager: { getSessionId: () => ompSession },
+			} as unknown as ExtensionContext;
+			await pi.commands.get("flightplan")!.handler(args, ctx);
+			return notices;
+		};
+
+		// Pilot and controller tokens are refused by the server with 403.
+		for (const badTokenFile of [pilotMint.tokenFile, ctrlMint.tokenFile]) {
+			expect(await runCmd({ ...baseEnv, [ADMIN_TOKEN_FILE_ENV]: badTokenFile }, "resume")).toEqual([
+				{ text: "role is not permitted to perform this plan action", level: "warning" },
+			]);
+			expect(await runCmd({ ...baseEnv, [ADMIN_TOKEN_FILE_ENV]: badTokenFile }, "stop nope")).toEqual([
+				{ text: "role is not permitted to perform this plan action", level: "warning" },
+			]);
+		}
+		expect((await admin.plans.getBySession(ompSession))?.state).toBe("held");
+
+		// Missing human token file refuses before calling the server.
+		const emptyXdg = tempDir("fp-xdg-empty-");
+		const missing = await runCmd({ ...baseEnv, XDG_CONFIG_HOME: emptyXdg }, "resume");
+		expect(missing).toEqual([
+			{ text: `${ADMIN_TOKEN_FILE_ENV} or ${path.join(emptyXdg, "airport", "human-token")} is required for host operations`, level: "warning" },
+		]);
+
+		// Invalid human token surfaces a message naming the person token file (not the session token).
+		const badHumanFile = path.join(tempDir("fp-bad-human-"), "human-token");
+		fs.writeFileSync(badHumanFile, "not-a-valid-token");
+		expect(await runCmd({ ...baseEnv, [ADMIN_TOKEN_FILE_ENV]: badHumanFile }, "resume")).toEqual([
+			{ text: `the airport server refused the person token in ${badHumanFile}`, level: "warning" },
+		]);
+
+		// Explicit AIRPORT_ADMIN_TOKEN_FILE takes precedence over $XDG_CONFIG_HOME/airport/human-token.
+		const badXdg = tempDir("fp-bad-xdg-");
+		fs.mkdirSync(path.join(badXdg, "airport"), { recursive: true });
+		fs.writeFileSync(path.join(badXdg, "airport", "human-token"), pilotMint.token);
+		expect(await runCmd({ ...baseEnv, [ADMIN_TOKEN_FILE_ENV]: humanFile, XDG_CONFIG_HOME: badXdg }, "resume")).toEqual([
+			{ text: "refused the request", level: "info" },
+		]);
+		expect((await admin.plans.getBySession(ompSession))?.state).toBe("active");
+
+		// Re-hold via pilot drop request, then prove $XDG_CONFIG_HOME/airport/human-token fallback works when explicit env is unset.
+		await pilotClient.plans.act(plan.id, { by: "pilot", act: { op: "drop", id: "build", reason: "try again" } });
+		const xdg = tempDir("fp-xdg-");
+		fs.mkdirSync(path.join(xdg, "airport"), { recursive: true });
+		fs.writeFileSync(path.join(xdg, "airport", "human-token"), srv.humanToken);
+		expect(await runCmd({ ...baseEnv, XDG_CONFIG_HOME: xdg }, "resume")).toEqual([{ text: "refused the request", level: "info" }]);
+		expect((await admin.plans.getBySession(ompSession))?.state).toBe("active");
+
+		// Re-hold again, then prove ~/.config/airport/human-token HOME fallback stops the plan when both explicit env and XDG are unset.
+		const fakeHome = tempDir("fp-home-cfg-");
+		fs.mkdirSync(path.join(fakeHome, ".config", "airport"), { recursive: true });
+		fs.writeFileSync(path.join(fakeHome, ".config", "airport", "human-token"), srv.humanToken);
+		expect(await runCmd({ ...baseEnv, HOME: fakeHome }, "stop enough")).toEqual([]);
+		expect((await admin.plans.getBySession(ompSession))?.state).toBe("ended");
+	}, 15_000);
 });
