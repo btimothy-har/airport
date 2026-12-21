@@ -313,6 +313,10 @@ pub enum RpcErrorKind {
     UnsupportedGeneration,
     MachineUnknown,
     Unavailable,
+    NameTaken,
+    SpawnFailed,
+    Live,
+    Finished,
     Other(String),
 }
 
@@ -324,6 +328,10 @@ impl RpcErrorKind {
             Some("unsupported_generation") => Self::UnsupportedGeneration,
             Some("machine_unknown") => Self::MachineUnknown,
             Some("unavailable") => Self::Unavailable,
+            Some("name_taken") => Self::NameTaken,
+            Some("spawn_failed") => Self::SpawnFailed,
+            Some("live") => Self::Live,
+            Some("finished") => Self::Finished,
             Some(other) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }

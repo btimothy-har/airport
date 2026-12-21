@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use airport_machine::{
-    EventStream, FinishReason, HerdrClient, HerdrEndpoint, ReconnectPolicy, StatusState,
-    StreamEvent, TerminalState,
+    EventStream, FinishReason, HerdrClient, HerdrEndpoint, ReconnectPolicy, RunTerminal,
+    StatusState, StreamEvent, TerminalState, WaitReason,
 };
 
 struct ScratchHerdr {
