@@ -42,7 +42,7 @@ fn flight_of_matches_exact_id_and_rejects_surrounding_blanks_and_prefixes() {
 }
 
 #[test]
-fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
+fn run_flight_op_resolves_capitalised_workspace_and_refuses_unattached_workspace() {
     struct SpaceRunner;
     impl CommandRunner for SpaceRunner {
         fn run(&self, prog: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
@@ -65,10 +65,9 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     let tok = base.join("tok");
     fs::write(&tok, "admin").unwrap();
 
-    // 1. Empty workspace query + 404 fallback -> "this workspace has no tower yet".
+    // 1. Empty workspace query -> "this workspace has no tower yet".
     let rec404 = RecordingHttp::with_responses(vec![
         (200, r#"{"towers":[]}"#.into()),
-        (404, r#"{"error":"not found"}"#.into()),
     ]);
     let env404 = env_of(&[
         ("HC_TERMINAL_ID", "t-ctrl"),
@@ -87,7 +86,6 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
         calls404,
         vec![
             ("GET".into(), "/api/v1/towers?workspace_id=Sp2".into()),
-            ("GET".into(), "/api/v1/towers/Sp2".into()),
         ]
     );
 
@@ -147,8 +145,7 @@ fn session_tower_id_workspace_of_and_resolution_rules() {
     for (id, ws, want) in [
         ("tw_1", Some("ws-1"), Some("ws-1")),
         ("tw_1", None, None),
-        ("sp1", Some("ws-1"), Some("ws-1")),
-        ("sp1", None, Some("sp1")),
+        ("sp1", None, None),
     ] {
         let t: Tower = serde_json::from_value(mk_tower(id, ws, None)).unwrap();
         assert_eq!(workspace_of(&t), want);
@@ -174,27 +171,4 @@ fn session_tower_id_workspace_of_and_resolution_rules() {
         ]
     );
 
-    let sp_none = mk_tower("sp1", None, None).to_string();
-    let (t, _) = with_ok(&[empty, &sp_none], |c| {
-        resolve_tower_for_workspace(c, "sp1").unwrap()
-    });
-    assert_eq!(t.unwrap().id, "sp1");
-    let (t, _) = with_ok(&[&tw_list, &sp_none], |c| {
-        resolve_tower_for_workspace(c, "sp1").unwrap()
-    });
-    assert_eq!(t.unwrap().id, "sp1");
-    for b in [
-        mk_tower("sp1", Some("ws-other"), None),
-        mk_tower("sp1", None, Some(1000)),
-    ] {
-        let (t, _) = with_ok(&[empty, &b.to_string()], |c| {
-            resolve_tower_for_workspace(c, "sp1").unwrap()
-        });
-        assert!(t.is_none());
-    }
-    let (t, p) = with_ok(&[empty], |c| {
-        resolve_tower_for_workspace(c, "tw_abc").unwrap()
-    });
-    assert!(t.is_none());
-    assert_eq!(p, ["/api/v1/towers?workspace_id=tw_abc"]);
 }

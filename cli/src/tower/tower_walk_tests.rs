@@ -270,8 +270,9 @@ impl Transport for StatefulStore {
         }
         if m == "POST" && path == "/api/v1/towers" {
             let req: CreateTowerRequest = serde_json::from_str(body.unwrap()).unwrap();
-            let id = req.id.unwrap();
+            assert!(req.id.is_none() && req.workspace_id.is_none());
             let mut map = self.towers.lock().unwrap();
+            let id = format!("tw_{:016x}", map.len() + 1);
             if map.contains_key(&id) {
                 return resp(409, r#"{"error":"conflict","message":"exists"}"#.into());
             }
@@ -324,6 +325,7 @@ impl Transport for StatefulStore {
                 let req: UpdateTowerRequest = serde_json::from_str(body.unwrap()).unwrap();
                 let mut map = self.towers.lock().unwrap();
                 let t = map.get_mut(id).unwrap();
+                t.workspace_id = req.workspace_id.unwrap();
                 if let Some(l) = req.label {
                     t.label = Some(l);
                 }
@@ -467,7 +469,7 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             );
         }
 
-        assert!(!towers.contains_key("sp-idle"), "{step}: unasked tower");
+        assert_eq!(towers.len(), asked.len(), "{step}: unasked tower");
         assert!(
             !SpacePaths::new(&home, "sp-idle").unwrap().role.exists(),
             "{step}: unasked role file"
@@ -478,8 +480,9 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             "{step}: unasked tower tab"
         );
 
-        for id in asked {
-            let tower = towers.get(*id).expect(step);
+        for (i, id) in asked.iter().enumerate() {
+            let tower = towers.get(&format!("tw_{:016x}", i + 1)).expect(step);
+            assert_eq!(tower.workspace_id.as_deref(), Some(*id));
             let ctrl = tower.controller.as_ref().expect(step);
             let sp = st.spaces.iter().find(|s| s.id == *id).unwrap();
             let tower_tabs: Vec<_> = sp.tabs.iter().filter(|t| t.name == "tower").collect();
@@ -492,7 +495,7 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
                     .any(|e| e.terminal == ctrl.terminal),
                 "{step}: recorded controller terminal in tower tab"
             );
-            let paths = SpacePaths::new(&home, id).unwrap();
+            let paths = SpacePaths::new(&home, &tower.id).unwrap();
             assert!(paths.role.exists(), "{step}: role file kept");
             let fg = st.terminals[&ctrl.terminal]["foreground"]["name"].as_str();
             assert_eq!(fg, Some("omp"), "{step}: controller terminal must run omp");
@@ -527,7 +530,7 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
         tab_news_after_split_fail,
         "retry after split failure must not open a second controller tab"
     );
-    let sp1_term_1 = store.towers.lock().unwrap()["sp1"]
+    let sp1_term_1 = store.towers.lock().unwrap()["tw_0000000000000001"]
         .controller
         .as_ref()
         .unwrap()
@@ -542,7 +545,7 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
     assert_eq!(store.patches.lock().unwrap().len(), patches_before_2);
     assert_eq!(tower_panes("sp1"), sp1_panes_1);
     assert_eq!(
-        store.towers.lock().unwrap()["sp1"]
+        store.towers.lock().unwrap()["tw_0000000000000001"]
             .controller
             .as_ref()
             .unwrap()
@@ -582,7 +585,7 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
         assert_eq!(send_calls.last().unwrap().1[2], sp1_term_1);
         assert_eq!(st.terminals[&sp1_term_1]["foreground"]["name"], "omp");
     }
-    let ctrl_after_4 = store.towers.lock().unwrap()["sp1"]
+    let ctrl_after_4 = store.towers.lock().unwrap()["tw_0000000000000001"]
         .controller
         .clone()
         .unwrap();

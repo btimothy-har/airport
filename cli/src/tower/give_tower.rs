@@ -150,9 +150,8 @@ where
         return Err(AirportError::new("a workspace on another machine gets no tower").into());
     }
 
-    let known = known_map(store.list_towers()?);
-    let existing = known.get(&space.id).and_then(|e| e.tower.as_ref());
-
+    let known = known_map(store.find_tower_by_place(&folder_place_key(Path::new(&space.folder)))?);
+    let existing = known.values().find_map(|entry| entry.tower.as_ref());
     if existing.is_none() {
         let cf = controller_folder(ctx.runner, ctx.user_home, space, None)?;
         if cf.repo.is_none() {
@@ -313,6 +312,6 @@ pub fn run_choose_give_tower(
 pub fn has_saved_controller(env: &dyn Env, space_id: &str) -> Result<bool, AirportError> {
     let cfg = ServerConfig::require_from_env(env)?;
     let store = TowerClient::from_config(&cfg, env)?;
-    let tower = store.load_tower(space_id).map_err(AirportError::from)?;
+    let tower = crate::ops::resolve_tower_for_workspace(store.admin_client(), space_id)?;
     Ok(tower.and_then(|t| t.controller).is_some())
 }

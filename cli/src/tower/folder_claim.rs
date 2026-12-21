@@ -133,7 +133,7 @@ pub fn is_claim_stale(
     // Fail closed: treat any workspace not explicitly on another machine as the holder's listing,
     // so a listing that omits `machine` still keeps the claim while its tab holds the terminal.
     let Some(space) = spaces.iter().find(|candidate| {
-        !matches!(candidate.machine, Some(Some(_))) && candidate.id == claim.tower_id
+        !matches!(candidate.machine, Some(Some(_))) && Some(candidate.id.as_str()) == ws_id
     }) else {
         return true;
     };
@@ -256,7 +256,7 @@ where
         return Ok(None);
     }
     Err(FolderClaimError::folder_claimed(folder_held_message(
-        &claim.tower_id,
+        holder_ws.unwrap_or(&claim.tower_id),
         &claim.place_key,
     )))
 }

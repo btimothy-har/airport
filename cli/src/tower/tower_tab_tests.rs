@@ -122,6 +122,10 @@ impl<F: Fn(&str, &[&str]) -> CommandOutput + Send + Sync> CommandRunner for Scri
     }
 }
 
+pub(super) fn listed(tower: &Tower) -> RawResponse {
+    raw(200, &serde_json::json!({"towers": [tower]}).to_string())
+}
+
 pub(super) fn raw(status: u16, body: &str) -> RawResponse {
     RawResponse {
         status,
@@ -145,7 +149,7 @@ pub(super) fn mk_tower(id: &str, folder: &str) -> Tower {
         repo_label: Some("alpha".into()),
         controller_terminal_key: Some(format!("controller:{id}")),
         ended_at: None,
-        workspace_id: None,
+        workspace_id: Some(id.into()),
         reports_enabled: false,
         created_at: 1_000,
         label: Some("alpha".into()),
@@ -160,12 +164,10 @@ pub(super) fn mk_tower(id: &str, folder: &str) -> Tower {
 fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim() {
     let f = TabFixture::new("claim", 10_000);
     let base = mk_tower("sp1", &f.folder);
-    let t_json = serde_json::to_string(&base).unwrap();
     let mint = f.mint_json("tok_1");
 
     // 1. Race lost to sp-other: never releases sp-other's claim, revokes own minted token.
     let http_race = FakeHttp::new(&[
-        raw(201, &t_json),
         raw(201, &mint),
         raw(409, &f.conflict_json("sp-other")),
         raw(200, &f.claims_json("sp-other", "tok_o")),
@@ -184,7 +186,6 @@ fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim
 
     // 2. Own-tower older-token conflict: CAS-releases old token and claims under new token.
     let http_own = FakeHttp::new(&[
-        raw(201, &t_json),
         raw(201, &mint),
         raw(409, &f.conflict_json("sp1")),
         raw(200, &f.claims_json("sp1", "tok_old")),
@@ -204,7 +205,6 @@ fn claim_before_open_retries_own_old_token_and_never_releases_other_towers_claim
 fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_reads_live_once() {
     let f = TabFixture::new("rb-ctx", 10_000);
     let base = mk_tower("sp1", &f.folder);
-    let t_json = serde_json::to_string(&base).unwrap();
     let known = HashMap::new();
 
     // 1. Lazy live reader runs 0 times when unclaimed and at most once across repeated foreign claims.
@@ -272,7 +272,7 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
             .any(|(m, path, _)| m == "DELETE" && path.starts_with("/api/v1/tokens/"))
     );
     assert!(link.exists());
-    let http_re = FakeHttp::new(&[raw(201, &t_json), raw(200, &f.claim_json("sp1", "tok_1"))]);
+    let http_re = FakeHttp::new(&[raw(200, &f.claim_json("sp1", "tok_1"))]);
     assert!(
         !claim_before_open(&http_re.store(&f.home), &f.p, &base)
             .unwrap()
@@ -400,7 +400,7 @@ fn open_controller_verifies_payload_writes_and_rollback() {
     // 2. Successful open: exact tab.new key order + --allow-home, PATCH controller record, companion split down.
     let home_t = mk_tower("sp1", &f.root.display().to_string());
     let home_json = serde_json::to_string(&home_t).unwrap();
-    let http_ok = FakeHttp::new(&[raw(201, &home_json), raw(200, &home_json)]);
+    let http_ok = FakeHttp::new(&[raw(200, &home_json)]);
     let ls_after = format!(
         r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#,
         f.folder
@@ -597,14 +597,12 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
 
     for (label, hc_body, now_ms, exp_out, exp_send) in cases {
         f.clock.0.set(*now_ms);
-        let mut resps = vec![raw(200, &t_json)];
+        let mut resps = vec![listed(&t)];
         if *exp_send {
             resps.extend([
                 raw(200, r#"{"claims":[]}"#),
-                raw(201, &t_json),
                 raw(201, &mint),
                 raw(200, &claim_ok),
-                raw(201, &t_json),
                 raw(200, &t_json),
             ]);
         }
@@ -681,9 +679,8 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
     home_t.controller = t.controller.clone();
     let home_json = serde_json::to_string(&home_t).unwrap();
     let http_home = FakeHttp::new(&[
-        raw(200, &home_json),
+        listed(&home_t),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &home_json),
         raw(200, &claim_ok),
         raw(201, &home_json),
         raw(200, &home_json),
@@ -732,7 +729,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
 
     // restore=false keeps closed tab closed (no HTTP after GET, no herdr) and leaves live tab at index 1 untouched.
     let noop = RecordingRunner::new(|_: &str, _: &[&str]| fail("unexpected"));
-    let http_closed = FakeHttp::new(&[raw(200, &t_json)]);
+    let http_closed = FakeHttp::new(&[listed(&with_ctrl)]);
     assert_eq!(
         ensure_controller(
             &f.ctx(&noop),
@@ -750,7 +747,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         &f.folder,
         vec![("tb0", "1", vec!["t0"]), ("tb-cur", "tower", vec!["t1"])],
     );
-    let http_live = FakeHttp::new(&[raw(200, &t_json)]);
+    let http_live = FakeHttp::new(&[listed(&with_ctrl)]);
     assert_eq!(
         ensure_controller(
             &f.ctx(&noop),
@@ -769,7 +766,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
     fs::create_dir_all(&old_p.omp_sessions).unwrap();
     fs::write(old_p.omp_sessions.join("s.jsonl"), "{}\n").unwrap();
     let http_race = FakeHttp::new(&[
-        raw(404, "m"),
+        raw(200, r#"{"towers":[]}"#),
         raw(200, r#"{"claims":[]}"#),
         raw(201, &base_json),
         raw(201, &mint),
@@ -800,12 +797,10 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
 
     // Even if both label attempts fail, create and record the controller without rolling back.
     let http_resume = FakeHttp::new(&[
-        raw(200, &base_json),
+        listed(&base),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &base_json),
         raw(201, &mint),
         raw(200, &claim_ok),
-        raw(201, &base_json),
         raw(200, &base_json),
     ]);
     let r_open = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
@@ -890,9 +885,8 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         assert_eq!(fs::read_link(&tok_link).ok(), link_before);
     }
     let http_ad_fail = FakeHttp::new(&[
-        raw(404, "m"),
+        listed(&base),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &base_json),
         raw(409, &f.conflict_json("sp-other")),
         raw(200, &f.claims_json("sp-other", "tok_o")),
     ]);
@@ -911,11 +905,9 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
     assert!(!http_ad_fail.has("PATCH", "/api/v1/towers/sp1"));
 
     let http_ad_ok = FakeHttp::new(&[
-        raw(404, "m"),
+        listed(&base),
         raw(200, r#"{"claims":[]}"#),
-        raw(201, &base_json),
         raw(200, &claim_ok),
-        raw(201, &base_json),
         raw(200, &t_json),
     ]);
     assert_eq!(
@@ -951,7 +943,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         ("hc", "get") => ok(r#"{"status":"idle","pid":100,"foreground":{"name":"omp","pid":101}}"#),
         _ => fail("unexpected"),
     });
-    let http_sync = FakeHttp::new(&[raw(200, &t_json), raw(201, &t_json), raw(200, &t_json)]);
+    let http_sync = FakeHttp::new(&[listed(&with_ctrl), raw(200, &t_json)]);
     assert_eq!(
         ensure_controller(
             &f.ctx(&r_sync),

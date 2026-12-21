@@ -53,6 +53,7 @@ pub struct FolderClaimContext<'a> {
     pub known: &'a HashMap<String, KnownTowerEntry>,
     live_cache: OnceCell<Option<HashMap<String, TerminalInfo>>>,
     read_live: &'a dyn Fn() -> Option<HashMap<String, TerminalInfo>>,
+    pub(crate) place_tower: Option<Option<&'a Tower>>,
 }
 
 impl<'a> FolderClaimContext<'a> {
@@ -66,6 +67,7 @@ impl<'a> FolderClaimContext<'a> {
             known,
             live_cache: OnceCell::new(),
             read_live,
+            place_tower: None,
         }
     }
 
@@ -132,7 +134,6 @@ fn claim_before_open_with_held<T: Transport + Clone, C: Clock + Clone>(
     let token_link = p.dir.join("controller.token");
     let link_before =
         read_link_target(&token_link).map_err(|e| FolderClaimError::other(e.to_string()))?;
-    store.ensure_tower_exists(base)?;
     let token_file = store.ensure_controller_token(&base.id)?;
     let link_after =
         read_link_target(&token_link).map_err(|e| FolderClaimError::other(e.to_string()))?;
@@ -365,7 +366,7 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
         Some(&server_env),
     );
     let payload = serde_json::to_string(&TabNewPayload {
-        space: &base.id,
+        space: workspace_id,
         name: "tower",
         folder,
         argv: &argv,
@@ -387,11 +388,11 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
         since: now,
         launched: now,
     };
-    store.save_controller(&base.id, base, &controller)?;
+    store.save_controller(workspace_id, base, &controller)?;
     let move_payload = serde_json::json!({ "id": made.tab, "index": 1 }).to_string();
     let _: serde_json::Value =
         app_json(ctx.runner, &["do", "tab.move", &move_payload]).map_err(AirportError::from)?;
-    let space = fresh_space(ctx.runner, &base.id)?;
+    let space = fresh_space(ctx.runner, workspace_id)?;
     ensure_tower_panes(ctx.runner, &controller, &space)?;
     Ok(())
 }
@@ -442,8 +443,11 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
     });
 
     if tower.is_none() || controller.is_none() || index.is_none() {
-        let found = find_controller_tab(ctx.runner, &p, space)?;
-        if tower.is_some() && !restore && found.is_none() {
+        let found = match &tower {
+            Some(t) => find_controller_tab(ctx.runner, &SpacePaths::new(ctx.home, &t.id)?, space)?,
+            None => None,
+        };
+        if controller.is_some() && !restore && found.is_none() {
             return Ok(EnsureOutcome::Kept);
         }
         let place_key = tower
@@ -451,27 +455,21 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
             .map(server_place_key)
             .unwrap_or_else(|| folder_place_key(Path::new(&space.folder)));
         let held_token = check_folder_available(ctx, store, &place_key, &space.id, claim_ctx)?;
-        let base = match tower {
+        let mut base = match tower {
             Some(t) => t,
             None => {
-                let cf = controller_folder(
-                    ctx.runner,
-                    ctx.user_home,
-                    space,
-                    found.as_ref().map(|(_, term)| term.as_str()),
-                )?;
-                let pk = folder_place_key(Path::new(&space.folder));
+                let cf = controller_folder(ctx.runner, ctx.user_home, space, None)?;
                 let place_path = cf
                     .repo
                     .as_ref()
                     .map(|r| r.main.clone())
                     .unwrap_or_else(|| cf.folder.clone());
-                Tower {
-                    id: space.id.clone(),
-                    place_key: pk,
+                let mut base = Tower {
+                    id: String::new(),
+                    place_key,
                     place_path,
                     repo_label: Some(cf.label.clone()),
-                    controller_terminal_key: Some(format!("controller:{}", space.id)),
+                    controller_terminal_key: None,
                     ended_at: None,
                     workspace_id: None,
                     reports_enabled: false,
@@ -481,9 +479,18 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
                     space_folder: Some(space.folder.clone()),
                     repo: cf.repo,
                     controller: None,
-                }
+                };
+                base.id = store.create_tower(&base)?.id;
+                base
             }
         };
+        if base.folder.is_none() {
+            let cf = controller_folder(ctx.runner, ctx.user_home, space, None)?;
+            (base.folder, base.repo) = (Some(cf.folder), cf.repo);
+        }
+        base.workspace_id = Some(space.id.clone());
+        base.space_folder = Some(space.folder.clone());
+        let p = SpacePaths::new(ctx.home, &base.id)?;
         let claimed = claim_before_open_with_held(store, &p, &base, held_token.as_deref())?;
         if let Some((tab, terminal)) = found {
             let label = tower_label(&base).unwrap_or(&base.place_path);
@@ -549,6 +556,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         }
         let held_token =
             check_folder_available(ctx, store, &server_place_key(&tower), &space.id, claim_ctx)?;
+        let p = SpacePaths::new(ctx.home, &tower.id)?;
         let claimed = claim_before_open_with_held(store, &p, &tower, held_token.as_deref())?;
         let label = tower_label(&tower).unwrap_or(&tower.place_path);
         if let Err(err) = write_role(ctx.install, &p, label, tower.repo.is_some()) {
@@ -561,7 +569,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         let line = shell_line(&controller_argv(
             ctx.install,
             ctx.home,
-            &space.id,
+            &tower.id,
             &p,
             at_home,
             Some(&server_env),
