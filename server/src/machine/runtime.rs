@@ -197,6 +197,21 @@ mod tests {
         assert_eq!(xdg.airport_home, PathBuf::from("/xdg/airport"));
         assert_eq!(xdg.install_dir, PathBuf::from("/tmp"));
 
+        let blank_xdg = env_of(&[("HOME", "/u/me"), ("XDG_STATE_HOME", "  ")]);
+        let blank = MachineRuntime::from_env(
+            &blank_xdg,
+            PathBuf::from("/srv"),
+            "http://127.0.0.1:9999".into(),
+            None,
+            None,
+        );
+        assert_eq!(
+            blank.airport_home,
+            PathBuf::from("/u/me/.local/state/airport")
+        );
+        assert_eq!(blank.install_dir, PathBuf::from("/srv"));
+    }
+
     #[test]
     fn tower_and_open_locks_reuse_per_key_and_isolate_across_towers() {
         let rt = MachineRuntime::for_tests();
