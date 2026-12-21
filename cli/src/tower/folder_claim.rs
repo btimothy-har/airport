@@ -1,4 +1,4 @@
-//! Folder claims, stale-claim release, and `airport tower release [<folder>]`.
+//! Folder claims, stale-claim release, and `airport tower release|end [<folder>]`.
 
 use crate::AirportError;
 use crate::auth::{airport_home, is_local_space_id};
@@ -8,10 +8,14 @@ use crate::http::{
     ClientError, HttpClient, ServerConfig, Transport, encode_segment, parse_error_response,
 };
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
+use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
 use crate::tower::types::AppSpace;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
-use airport_protocol::{FolderClaim, FolderClaimConflictResponse, FolderClaimListResponse, Tower};
+use airport_protocol::{
+    EndTowerResponse, FolderClaim, FolderClaimConflictResponse, FolderClaimListResponse, Tower,
+    TowerListResponse,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -312,15 +316,89 @@ pub fn release_folder_by_hand(
         claim.tower_id
     ))
 }
+fn remove_if_present(path: &Path) -> Result<(), AirportError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(AirportError::new(err.to_string())),
+    }
+}
+
+pub fn end_tower_by_hand(
+    env: &dyn Env,
+    cwd: Option<&Path>,
+    clock: &dyn Clock,
+    folder_arg: Option<&str>,
+) -> Result<String, AirportError> {
+    guards::refuse_as_agent(
+        env,
+        "airport tower end runs in a plain terminal, not in a controller's or flight's session",
+    )?;
+    let admin = ServerConfig::require_from_env(env)?.admin_client(env)?;
+    let home = airport_home(env)?;
+    let place_key = folder_place_key(&resolve_folder_arg(cwd, folder_arg)?);
+    with_tower_lock(
+        &home,
+        clock,
+        TOWER_LOCK_STALE_MS,
+        TOWER_LOCK_REFRESH_MS,
+        || {
+            let list: TowerListResponse = admin
+                .request_json(
+                    "GET",
+                    &format!("/api/v1/towers?place_key={}", encode_segment(&place_key)),
+                    true,
+                )
+                .map_err(|e| AirportError::new(e.message))?;
+            let Some(tower) = list.towers.into_iter().next() else {
+                return Err(AirportError::new(format!(
+                    "no active tower for {place_key}"
+                )));
+            };
+            let res: EndTowerResponse = admin
+                .request_json(
+                    "POST",
+                    &format!("/api/v1/towers/{}/end", encode_segment(&tower.id)),
+                    true,
+                )
+                .map_err(|e| AirportError::new(e.message))?;
+            if is_local_space_id(&res.tower.id) {
+                remove_if_present(
+                    &home
+                        .join("spaces")
+                        .join(&res.tower.id)
+                        .join("controller.token"),
+                )?;
+            }
+            if res.released_tickets.is_empty() {
+                Ok(format!("Ended tower {} for {place_key}.", res.tower.id))
+            } else {
+                let ids = res
+                    .released_tickets
+                    .iter()
+                    .map(|id| format!("#{id}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Ok(format!(
+                    "Ended tower {} for {place_key} (released tickets: {ids}).",
+                    res.tower.id
+                ))
+            }
+        },
+    )
+}
 
 pub fn run_tower(
     args: &[String],
     env: &dyn Env,
     cwd: Option<&Path>,
+    clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
-    if args.first().map(String::as_str) != Some("release") || args.len() > 2 {
-        return Err(AirportError::new("tower needs release [<folder>]"));
-    }
-    let out = release_folder_by_hand(env, cwd, args.get(1).map(String::as_str))?;
+    let folder = args.get(1).map(String::as_str);
+    let out = match (args.first().map(String::as_str), args.len()) {
+        (Some("release"), 1 | 2) => release_folder_by_hand(env, cwd, folder)?,
+        (Some("end"), 1 | 2) => end_tower_by_hand(env, cwd, clock, folder)?,
+        _ => return Err(AirportError::new("tower needs release | end [<folder>]")),
+    };
     Ok(vec![out])
 }
