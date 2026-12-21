@@ -1,15 +1,14 @@
 /**
- * The controller's `flight` tool: starts and steers flights through the airport program, and the answer to `updates`.
+ * The controller's `flight` tool: starts and steers flights through the airport server, and the answer to `updates`.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
 import { type Plan, PlanError } from "../../core/store/plans.ts";
 import { DELIVERY_MS } from "../../core/store/deliveries.ts";
-import { AirportError, DEFAULT_SESSIONS, EFFORTS, MAX_SESSIONS, type NewFlight } from "../../core/store/store.ts";
+import { AirportError, DEFAULT_SESSIONS, EFFORTS, MAX_SESSIONS } from "../../core/store/store.ts";
 import { DEFAULT_WATCH_SECONDS } from "../../core/store/tickets/limits.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
-import { runAirport } from "../shared/airport-process.ts";
 import { reply, needs } from "../shared/tool-reply.ts";
 import { formatControllerStatus } from "../shared/status-format.ts";
 import { type FlightParams, FLIGHT_NEEDS } from "../shared/flight-params.ts";
@@ -64,18 +63,18 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			);
 			return formatControllerStatus(view, { version: buildText(readBuild(install)), plans, now: Date.now() });
 		}
-		// A close ended midway after the flight left the store loses its answer and orphans its copy cleanup, so `closeFlight` takes no caller abort signal (120 s timeout in `client/machine.ts`).
+		// Launches and closes run to completion without a caller abort signal (120 s timeout in `client/machine.ts`) so no session or copy cleanup is left half done.
 		if (op === "close") return store.closeFlight(space, flight);
-		const args = {
-			new: ["new"],
-			start: ["start", flight],
-
-		}[op];
-		// A launch that is ended between its terminal and its record leaves a running session no store lists: `new` and `start` run to their end whatever happens to the call.
-		const signalFor = op === "new" || op === "start" ? undefined : signal;
-		const ran = await runAirport(args, op === "new" ? JSON.stringify({ id: flight || undefined, title, charter, repo: repo || undefined, effort } satisfies NewFlight) : undefined, signalFor);
-		if (ran.code !== 0) throw new AirportError(ran.text);
-		return ran.text;
+		if (op === "new") {
+			return store.newFlight(space, {
+				...(flight ? { id: flight } : {}),
+				title,
+				charter,
+				...(repo ? { repo } : {}),
+				...(effort === undefined ? {} : { effort }),
+			});
+		}
+		return store.startFlight(space, flight);
 	};
 
 	pi.registerTool({
