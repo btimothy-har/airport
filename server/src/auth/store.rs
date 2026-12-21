@@ -438,3 +438,39 @@ pub fn revoke_token(
         Err(outcome) => Ok(outcome),
     }
 }
+
+/// Revokes every active pilot token minted for `(tower_id, flight_id)` and unlinks its token file.
+pub fn revoke_flight_tokens(
+    store: &Store,
+    tower_id: &str,
+    flight_id: &str,
+) -> Result<usize, StoreError> {
+    let files: Vec<Option<String>> = store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let mut stmt = tx
+            .prepare(
+                "SELECT token_file FROM tokens
+                 WHERE role = 'pilot' AND tower_id = ?1 AND flight_id = ?2 AND revoked_at IS NULL",
+            )
+            .map_err(internal)?;
+        let files = stmt
+            .query_map(params![tower_id, flight_id], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<Vec<Option<String>>, _>>()
+            .map_err(internal)?;
+        drop(stmt);
+        tx.execute(
+            "UPDATE tokens SET revoked_at = ?1
+             WHERE role = 'pilot' AND tower_id = ?2 AND flight_id = ?3 AND revoked_at IS NULL",
+            params![now_ms(), tower_id, flight_id],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        Ok(files)
+    })?;
+    let count = files.len();
+    for path in files.into_iter().flatten() {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(count)
+}
