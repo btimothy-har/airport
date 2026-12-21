@@ -324,3 +324,37 @@ pub struct TowerStatusResponse {
     pub flights: Vec<TowerStatusFlight>,
     pub queue: TowerStatusQueue,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateTowerRequest;
+
+    #[test]
+    fn update_tower_workspace_id_omitted_vs_null_round_trips() {
+        let omitted = UpdateTowerRequest {
+            label: None,
+            folder: None,
+            space_folder: None,
+            repo: None,
+            controller: None,
+            workspace_id: None,
+            reports_enabled: None,
+        };
+        let omitted_val = serde_json::to_value(&omitted).unwrap();
+        assert!(omitted_val.get("workspace_id").is_none(), "{omitted_val}");
+        let back: UpdateTowerRequest = serde_json::from_value(omitted_val).unwrap();
+        assert_eq!(back.workspace_id, None);
+
+        let cleared = UpdateTowerRequest {
+            workspace_id: Some(None),
+            ..omitted
+        };
+        let cleared_val = serde_json::to_value(&cleared).unwrap();
+        assert_eq!(
+            cleared_val.get("workspace_id"),
+            Some(&serde_json::Value::Null)
+        );
+        let back: UpdateTowerRequest = serde_json::from_value(cleared_val).unwrap();
+        assert_eq!(back.workspace_id, Some(None));
+    }
+}
