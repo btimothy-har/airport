@@ -1,7 +1,8 @@
 //! Shared ticket option parsing, text/time/URL formatting, badges, and update mapping.
 
 use crate::AirportError;
-use crate::text::{scrub, trim_js};
+use crate::text::trim_js;
+use airport_machine::text::scrub;
 use airport_protocol::{
     CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
     TicketUpdateKind,
