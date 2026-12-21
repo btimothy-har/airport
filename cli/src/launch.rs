@@ -6,16 +6,15 @@ use crate::auth::{
     airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
 };
 use crate::extras::{LockGuard, try_lock_at};
-use crate::flight_state::{
-    end_terminal, flight_session_key, is_main, others_in_worktree, tower_session_prefix,
-};
+use crate::flight_state::{end_terminal, others_in_worktree};
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, ClientError, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
     ServerConfig, TOKEN_FILE_ENV, encode_segment,
 };
-use crate::text::escape_braces;
 use airport_machine::copies::mkdir_0700;
+use airport_machine::flight_state::{flight_session_key, is_main, tower_session_prefix};
+use airport_machine::launch::{LaunchRestart, flight_charter, flight_role, terminal_name};
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
@@ -34,13 +33,6 @@ pub const LAUNCH_GAP_MS: i64 = 5_000;
 const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
 const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
 const LAUNCH_LOCK_POLL_MS: u64 = 50;
-const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LaunchRestart {
-    Continued,
-    Remade { was: String },
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct LaunchSpec<'a> {
@@ -77,68 +69,6 @@ pub struct LaunchContext<'a> {
 
 pub(crate) fn io_err(op: &str, path: &Path, err: io::Error) -> AirportError {
     AirportError::new(format!("cannot {op} {}: {err}", path.display()))
-}
-
-/// Fills `{{flight}}`, `{{tower}}`, and `{{where}}` in one pass, pulling apart `{{`, `{%`, `{#`.
-pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> String {
-    let where_text = format!("in the {} repository", flight.repo.label);
-    let (mut out, mut rest) = (String::with_capacity(template.len()), template);
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some((key, tail)) = after.split_once("}}")
-            && let Some(v) = match key {
-                "flight" => Some(flight.id.as_str()),
-                "tower" => Some(tower_label),
-                "where" => Some(where_text.as_str()),
-                _ => None,
-            }
-        {
-            out.push_str(&escape_braces(v));
-            rest = tail;
-            continue;
-        }
-        // Advance one brace on a miss so `{{{flight}}` matches `{{flight}}` at offset 1, like the TS regex.
-        out.push('{');
-        rest = &rest[start + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-pub fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
-    let prefix = match restart {
-        Some(LaunchRestart::Continued) => format!("{REPO_RESTART}\n\n"),
-        Some(LaunchRestart::Remade { was }) => format!(
-            "Your session ended and was started again. Your earlier working copy {was} was gone: this is a new one, cut from the default branch as just fetched, so what was not committed and pushed from the old one is not here. The tickets you had claimed went back to the queue: wait for the controller.\n\n"
-        ),
-        None => String::new(),
-    };
-    format!(
-        "{prefix}# Assigned scope: {}\n\n{}",
-        flight.title, flight.charter
-    )
-}
-
-pub fn terminal_name(id: &str, title: &str) -> String {
-    let (mut slug, mut sep) = (String::with_capacity(title.len()), false);
-    for ch in title.chars().flat_map(char::to_lowercase) {
-        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
-            slug.push(ch);
-            sep = false;
-        } else if !sep {
-            slug.push('-');
-            sep = true;
-        }
-    }
-    let slug = slug.trim_matches('-');
-    let raw = if slug.is_empty() {
-        id.to_string()
-    } else {
-        format!("{id}-{slug}")
-    };
-    let cut = &raw[..raw.len().min(32)];
-    cut.strip_suffix('-').unwrap_or(cut).to_string()
 }
 
 fn new_run_id() -> Result<String, AirportError> {
@@ -655,8 +585,11 @@ mod tests {
         );
         let plain = flight_charter(&f, None);
         assert!(plain.contains("Fix parser") && plain.contains("Ship it"));
-        assert!(!plain.starts_with(REPO_RESTART));
-        assert!(flight_charter(&f, Some(&LaunchRestart::Continued)).starts_with(REPO_RESTART));
+        assert!(!plain.starts_with(airport_machine::launch::REPO_RESTART));
+        assert!(
+            flight_charter(&f, Some(&LaunchRestart::Continued))
+                .starts_with(airport_machine::launch::REPO_RESTART)
+        );
         assert!(
             flight_charter(&f, Some(&LaunchRestart::Remade { was: "/old".into() }))
                 .contains("earlier working copy /old was gone")

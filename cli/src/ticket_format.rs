@@ -1,8 +1,10 @@
 //! Shared ticket option parsing, text/time/URL formatting, badges, and update mapping.
 
 use crate::AirportError;
-use crate::text::trim_js;
+use airport_machine::flight_state::flight_of_session;
+use airport_machine::sessions_format::local_tm;
 use airport_machine::text::scrub;
+use airport_machine::text::trim_js;
 use airport_protocol::{
     CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
     TicketUpdateKind,
@@ -104,17 +106,6 @@ pub fn pull_text(pull: &str) -> String {
     "pull request".into()
 }
 
-pub(crate) fn flight_of_session(name: &str) -> &str {
-    match (name.find('/'), name.rfind('@')) {
-        (Some(s), Some(a)) if s < a => &name[s + 1..a],
-        _ => name,
-    }
-}
-
-pub fn terminal_of_session(name: &str) -> Option<&str> {
-    name.rfind('@').map(|at| &name[at + 1..])
-}
-
 pub fn who<'a>(name: &'a str, space: Option<&str>) -> &'a str {
     let Some(sp) = space else { return name };
     if name.strip_prefix("controller:") == Some(sp) {
@@ -140,28 +131,6 @@ pub fn holder_text(name: &str, space: Option<&str>, flights: &[FlightRecord]) ->
         return format!("{short} · {}", f.title);
     }
     short.into()
-}
-
-fn local_tm(at_ms: i64) -> libc::tm {
-    let secs = at_ms.div_euclid(1_000) as libc::time_t;
-    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
-    // SAFETY: `localtime_r` writes into stack-allocated `tm`; fallback zeroed `tm` is valid.
-    unsafe {
-        libc::localtime_r(&secs, tm.as_mut_ptr());
-        tm.assume_init()
-    }
-}
-
-pub fn stamp(at_ms: i64) -> String {
-    let tm = local_tm(at_ms);
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min
-    )
 }
 
 pub fn ago(at_ms: i64, now_ms: i64) -> String {

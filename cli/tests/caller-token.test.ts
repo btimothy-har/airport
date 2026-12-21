@@ -245,6 +245,7 @@ describeCli("caller-token selection", target => {
 			port: 0,
 			fetch(req) {
 				const pathname = new URL(req.url).pathname;
+				if (req.method === "GET" && pathname === "/api/v1/towers") return Response.json({ towers: [] });
 				if (req.method === "GET" && pathname === "/api/v1/towers/sp1") {
 					return Response.json({
 						id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha",

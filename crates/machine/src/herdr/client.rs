@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -94,12 +95,23 @@ impl HerdrClient {
         Ok(Terminal::from(raw).labels)
     }
 
-    async fn call<T: DeserializeOwned>(
+    pub(crate) async fn call<T: DeserializeOwned>(
         &self,
         method: &str,
         params: Value,
     ) -> Result<T, HerdrError> {
-        tokio::time::timeout(self.timeouts.effective_request(), async {
+        self.call_with_headroom(method, params, Duration::ZERO)
+            .await
+    }
+
+    pub(crate) async fn call_with_headroom<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+        extra: Duration,
+    ) -> Result<T, HerdrError> {
+        let deadline = extra.saturating_add(self.timeouts.effective_request());
+        tokio::time::timeout(deadline, async {
             let (mut r, mut w, _) = connect_and_hello(&self.endpoint).await?;
             rpc_call(&mut r, &mut w, 2, method, params).await
         })
@@ -124,7 +136,7 @@ impl EventStream {
     }
 }
 
-fn validate_terminal(terminal: &str) -> Result<(), HerdrError> {
+pub(crate) fn validate_terminal(terminal: &str) -> Result<(), HerdrError> {
     if terminal.trim().is_empty() {
         return Err(HerdrError::InvalidInput(
             "terminal must not be empty".into(),

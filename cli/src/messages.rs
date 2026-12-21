@@ -3,20 +3,23 @@
 use crate::AirportError;
 use crate::auth::is_flight_env;
 use crate::delivery::{
-    DELIVERY_MS, STOPPED_SEND, WaitCall, delivery_matches_assign, delivery_matches_send,
-    is_delivered, run_wait_interruptible, throw_for_stopped_delivery, throw_for_wait_outcome,
+    STOPPED_SEND, WaitCall, delivery_matches_assign, delivery_matches_send, run_wait_interruptible,
+    throw_for_stopped_delivery, throw_for_wait_outcome,
 };
-use crate::flight_state::{
-    SESSION_ENDED, STARTING_MS, SessionState, flight_session_key, flight_session_prefix, is_main,
-    others_in_worktree, session_state_of, tower_session_prefix,
-};
+use crate::flight_state::{SESSION_ENDED, others_in_worktree, session_state_of};
 use crate::herdr::{TerminalInfo, live_terminals};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::release_all_tickets;
 use crate::ops::{TowerContext, flight_of};
-use crate::text::{CONTROLLER_SENDER, check_text, trim_js, unfit_sender};
-use crate::ticket_format::{flight_of_session, parse_ticket_id, terminal_of_session};
+use crate::text::{check_text, unfit_sender};
+use crate::ticket_format::parse_ticket_id;
+use airport_machine::flight_state::{
+    DELIVERY_MS, STARTING_MS, SessionState, flight_of_session, flight_session_key,
+    flight_session_prefix, is_delivered, is_main, may_take, terminal_of_session,
+    tower_session_prefix,
+};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::{CONTROLLER_SENDER, trim_js};
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     AssignTicketRequest, AssignTicketResponse, CreateDeliveryRequest, CreateDeliveryResponse,
@@ -272,20 +275,6 @@ pub fn parse_assign_args(args: &[String]) -> Result<(String, i64, String), Airpo
     };
     let text = args.get(2..).unwrap_or(&[]).join(" ");
     Ok((flight.to_string(), ticket, text))
-}
-
-pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {
-    let part = match taker.rfind('@') {
-        Some(at) => &taker[..=at],
-        None => "",
-    };
-    if !part.is_empty() && holder.starts_with(part) {
-        return true;
-    }
-    let Some(slash) = taker.find('/') else {
-        return false;
-    };
-    holder.starts_with(&taker[..=slash]) && !flights.contains(&flight_of_session(holder))
 }
 
 pub fn check_ticket_holder(

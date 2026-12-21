@@ -1,3 +1,4 @@
+mod actions;
 mod client;
 mod table;
 mod types;
@@ -6,6 +7,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
+pub use actions::{ReadOutput, RunTerminal, SendOutcome, WaitOutcome, WaitReason};
 pub use client::{EventStream, HerdrClient};
 pub use table::{TOWER_LABEL_KEY, TerminalTable};
 pub use types::{

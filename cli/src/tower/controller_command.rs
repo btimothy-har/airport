@@ -7,14 +7,15 @@ use crate::herdr::hc_json;
 use crate::http::ADMIN_TOKEN_FILE_ENV;
 use crate::tower::types::AppSpace;
 use airport_machine::copies::real;
-use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::repo::{path_label, repo_for};
+use airport_machine::run::CommandRunner;
+use airport_machine::text::escape_braces;
 use airport_protocol::PlaceRef;
 use regex::Regex;
 use serde::Deserialize;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::{fs, io};
-
 pub const CONTROLLER_TEMPLATE: &str = "prompts/templates/CONTROLLER_TEMPLATE.md";
 
 const IN_REPO: &str = "Flights work in this repository's folder the tower is opened at; another repository needs a tower of its own.";
@@ -22,13 +23,6 @@ const NO_REPO: &str = "This tower is not in a repository: tickets filed without 
 
 static SHELL_SAFE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_@%+=:,./-]+$").expect("valid SHELL_SAFE"));
-
-static NOT_A_GIT_REPO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)not a git repository \(or any (of the parent directories|parent up to mount point)",
-    )
-    .expect("valid NOT_A_GIT_REPO")
-});
 
 /// Where one workspace keeps its role file, controller sessions and markers under `<home>/spaces/<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,10 +58,10 @@ pub fn controller_role(template: &str, label: &str, in_repo: bool) -> String {
         out.push_str(&rest[..idx]);
         let after = &rest[idx..];
         if let Some(tail) = after.strip_prefix("{{label}}") {
-            out.push_str(&crate::text::escape_braces(label));
+            out.push_str(&escape_braces(label));
             rest = tail;
         } else if let Some(tail) = after.strip_prefix("{{scope}}") {
-            out.push_str(&crate::text::escape_braces(scope));
+            out.push_str(&escape_braces(scope));
             rest = tail;
         } else {
             out.push('{');
@@ -149,118 +143,6 @@ pub fn shell_line(argv: &[String]) -> String {
         .join(" ")
 }
 
-fn path_label(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
-fn git_cannot_read(cwd: &Path, result: &CommandOutput) -> AirportError {
-    let first = result
-        .stderr
-        .trim()
-        .lines()
-        .next()
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .unwrap_or_else(|| format!("it ended with {}", result.code));
-    AirportError::new(format!("git cannot read {}: {first}", cwd.display()))
-}
-
-fn is_missing_dir_error(err: &io::Error) -> bool {
-    matches!(
-        err.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-    ) || matches!(
-        err.raw_os_error(),
-        Some(libc::ENOTDIR | libc::ELOOP | libc::ENAMETOOLONG | libc::EACCES | libc::EPERM)
-    )
-}
-
-/// The place `cwd` is in: the git repository named by its main checkout, else the folder itself
-/// labelled `~` when it is `user_home`.
-/// Returns `Ok(None)` when `cwd` is missing, not a directory, or a bare repository.
-pub fn repo_for(
-    cwd: &Path,
-    runner: &dyn CommandRunner,
-    user_home: &Path,
-) -> Result<Option<PlaceRef>, AirportError> {
-    let meta = match fs::metadata(cwd) {
-        Ok(m) => m,
-        Err(err) if is_missing_dir_error(&err) => return Ok(None),
-        Err(err) => return Err(AirportError::new(err.to_string())),
-    };
-    if !meta.is_dir() {
-        return Ok(None);
-    }
-
-    let c_locale = [("LC_ALL", "C".to_string())];
-    let common = runner.run(
-        "git",
-        &["rev-parse", "--git-common-dir"],
-        RunOptions {
-            cwd: Some(cwd),
-            env: &c_locale,
-            ..RunOptions::default()
-        },
-    );
-    if common.code != 0 {
-        if common.stderr.contains("cannot use bare repository") {
-            return Ok(None);
-        }
-        if !NOT_A_GIT_REPO.is_match(&common.stderr) {
-            return Err(git_cannot_read(cwd, &common));
-        }
-        let real = fs::canonicalize(cwd).map_err(|e| AirportError::new(e.to_string()))?;
-        let home_real = fs::canonicalize(user_home).ok();
-        let label = if home_real.as_deref() == Some(real.as_path()) {
-            "~".to_string()
-        } else {
-            path_label(&real)
-        };
-        let main = real.display().to_string();
-        return Ok(Some(PlaceRef {
-            key: format!("folder:{main}"),
-            label,
-            main,
-            folder: Some(true),
-        }));
-    }
-
-    let list = runner.run(
-        "git",
-        &["worktree", "list", "--porcelain"],
-        RunOptions {
-            cwd: Some(cwd),
-            ..RunOptions::default()
-        },
-    );
-    if list.code != 0 {
-        return Err(git_cannot_read(cwd, &list));
-    }
-    let first = list.stdout.split("\n\n").next().unwrap_or("");
-    let main = first
-        .lines()
-        .find_map(|line| line.strip_prefix("worktree "))
-        .filter(|s| !s.is_empty());
-    let is_bare = first.lines().any(|line| line == "bare");
-    let Some(main) = main.filter(|_| !is_bare) else {
-        return Ok(None);
-    };
-    let common_dir = cwd.join(common.stdout.trim());
-    let key = fs::canonicalize(&common_dir)
-        .map_err(|e| AirportError::new(e.to_string()))?
-        .display()
-        .to_string();
-    Ok(Some(PlaceRef {
-        key,
-        label: path_label(Path::new(main)),
-        main: main.to_string(),
-        folder: None,
-    }))
-}
-
 #[derive(Debug, Clone)]
 pub struct ControllerFolder {
     pub folder: String,
@@ -306,7 +188,7 @@ pub fn controller_folder(
             .filter(|s| !s.is_empty());
         start = fg.unwrap_or(info.cwd);
     }
-    if let Some(repo) = repo_for(Path::new(&start), runner, user_home)? {
+    if let Some(repo) = repo_for(Path::new(&start), runner, user_home).map_err(AirportError::new)? {
         if repo.folder == Some(true) {
             return Ok(ControllerFolder {
                 folder: repo.main,
