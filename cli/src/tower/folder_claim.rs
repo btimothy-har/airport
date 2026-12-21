@@ -234,7 +234,6 @@ pub fn ensure_folder_available<T: Transport, C: Clock, F>(
     spaces: &[AppSpace],
     known: &HashMap<String, KnownTowerEntry>,
     resolve_live: F,
-    earlier: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<String>, FolderClaimError>
 where
@@ -247,9 +246,7 @@ where
     if space_id == Some(claim.tower_id.as_str()) {
         return Ok(Some(claim.token_id.clone()));
     }
-    if earlier == Some(claim.tower_id.as_str())
-        || is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms)
-    {
+    if is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms) {
         release_folder_claim(admin, &claim.tower_id, Some(&claim.token_id))?;
         return Ok(None);
     }

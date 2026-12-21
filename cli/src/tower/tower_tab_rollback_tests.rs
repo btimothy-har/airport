@@ -8,7 +8,7 @@ use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_support::FakeHttp;
 use airport_protocol::{ControllerRecord, Tower};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -121,7 +121,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         "token_id": "tok_new", "token_file": tok_new.display().to_string(), "role": "controller", "terminal_key": null
     }))
     .unwrap();
-    let listed = HashSet::from(["sp1".to_string()]);
     let known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &known, &no_live);
@@ -151,7 +150,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_open_m.store(&home),
             &p,
             &base,
-            None,
             &t_minted
         )
         .is_err()
@@ -172,7 +170,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_open_h.store(&home),
             &p,
             &base,
-            None,
             &t_preheld
         )
         .is_err()
@@ -220,8 +217,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_ad_m.store(&home),
             &sp_ad,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -241,8 +236,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_ad_h.store(&home),
             &sp_ad,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -289,8 +282,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_rel_m.store(&home),
             &sp_rel,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -312,8 +303,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_rel_h.store(&home),
             &sp_rel,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -336,8 +325,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_ad_taken.store(&home),
             &sp_ad,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -365,7 +352,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_tab_preheld.store(&home),
             &p,
             &base,
-            None,
             &t_preheld
         )
         .is_err()

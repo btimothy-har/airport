@@ -1,25 +1,17 @@
-import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import * as path from "node:path";
 import { createClient, ScratchpadError } from "../index.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "./helpers.ts";
 
 afterEach(cleanupTestServers);
 
 describe("scratchpad client", () => {
-	test("create, list (search, standing_rule, ids, struck, all), strike, and takeUp work end to end against the real server", async () => {
+	test("create, list (search, standing_rule, ids, struck, all), and strike work end to end against the real server", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		await human.agents.createTower({ id: "t1", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
-		await human.agents.createTower({ id: "t2", place_key: "/work/repo-t1", place_path: "/tmp/t1" });
-		const db = new Database(path.join(home, "airport.db"));
-		db.query("UPDATE towers SET taken_from = ? WHERE id = ?").run("t1", "t2");
-		db.close();
 		const ctrl1 = await mintTokenFile(srv, { role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const ctrl2 = await mintTokenFile(srv, { role: "controller", tower_id: "t2", flight_id: null, terminal_key: "controller:t2" });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: ctrl1.tokenFile });
-		const c2 = createClient({ baseUrl: srv.url, tokenFile: ctrl2.tokenFile });
 
 		const rule = await c1.scratchpad.create("t1", {
 			text: "Always run server-check before push",
@@ -52,12 +44,6 @@ describe("scratchpad client", () => {
 
 		const allEntries = await c1.scratchpad.list("t1", { all: true });
 		expect(allEntries.entries.map(e => e.id)).toEqual([rule.id, note.id]);
-
-		// Move t1's entries into empty tower t2 via takeUp (controller of t2).
-		const moved = await c2.scratchpad.takeUp("t2", "t1");
-		expect(moved).toBe(2);
-		const afterTakeUp = await c2.scratchpad.list("t2", { all: true });
-		expect(afterTakeUp.entries.map(e => e.id)).toEqual([rule.id, note.id]);
 	});
 
 	test("role refusals and missing entries map to ScratchpadError with exact status and code", async () => {

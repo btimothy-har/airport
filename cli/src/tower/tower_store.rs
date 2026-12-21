@@ -1,4 +1,4 @@
-//! Concrete HTTP client for tower lifecycle, claims, and take-up.
+//! Concrete HTTP client for tower lifecycle and claims.
 
 use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
 use crate::flight_state::tower_label;
@@ -7,14 +7,31 @@ use crate::http::{
     TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
 };
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
-use crate::tower::take_up::{server_place_key, tower_folder, tower_space_folder};
+use crate::places::folder_place_key;
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::{
     ControllerRecord, CreateTowerRequest, FlightListResponse, FlightRecord, MintTokenRequest,
-    MintTokenResponse, TakeUpControllerRequest, TakeUpScratchpadRequest, TokenRole, Tower,
-    TowerListResponse, UpdateTowerRequest,
+    MintTokenResponse, TokenRole, Tower, TowerListResponse, UpdateTowerRequest,
 };
 use std::path::{Path, PathBuf};
+
+/// Canonical folder `place_key` for a tower.
+pub fn server_place_key(tower: &Tower) -> String {
+    if !tower.place_key.is_empty() {
+        return tower.place_key.clone();
+    }
+    folder_place_key(Path::new(tower_space_folder(tower)))
+}
+
+/// Resolved controller folder for a server tower, falling back to `place_path`.
+pub fn tower_folder(tower: &Tower) -> &str {
+    tower.folder.as_deref().unwrap_or(&tower.place_path)
+}
+
+/// Resolved workspace folder for a server tower, falling back to `place_path`.
+pub fn tower_space_folder(tower: &Tower) -> &str {
+    tower.space_folder.as_deref().unwrap_or(&tower.place_path)
+}
 
 /// Concrete HTTP client for server-mode tower operations, generic over `Transport` and `Clock`
 /// so unit tests inject a fake `Transport` without any extra trait layer.
@@ -23,17 +40,8 @@ pub struct TowerClient<T = UreqTransport, C = SystemClock> {
     home: PathBuf,
     launch_env: Vec<(String, String)>,
     caller_token: Option<PathBuf>,
-    caller_controller: Option<(String, PathBuf)>,
 }
 
-fn caller_controller_from_env(env: &dyn Env) -> Option<(String, PathBuf)> {
-    if crate::auth::is_flight_env(env) {
-        return None;
-    }
-    let space = trimmed_env(env, "AIRPORT_SPACE")?;
-    let tok = trimmed_env(env, crate::http::TOKEN_FILE_ENV)?;
-    Some((space, PathBuf::from(tok)))
-}
 
 impl TowerClient<UreqTransport, SystemClock> {
     pub fn from_config(cfg: &ServerConfig, env: &dyn Env) -> Result<Self, AirportError> {
@@ -61,7 +69,6 @@ impl TowerClient<UreqTransport, SystemClock> {
             home,
             launch_env,
             caller_token: trimmed_env(env, TOKEN_FILE_ENV).map(PathBuf::from),
-            caller_controller: caller_controller_from_env(env),
         })
     }
 }
@@ -79,14 +86,9 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             home,
             launch_env: Vec::new(),
             caller_token: None,
-            caller_controller: None,
         }
     }
 
-    pub fn with_caller_controller(mut self, space: String, token_file: PathBuf) -> Self {
-        self.caller_controller = Some((space, token_file));
-        self
-    }
     pub fn admin_client(&self) -> &HttpClient<T, C> {
         &self.admin
     }
@@ -204,27 +206,6 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         Ok(())
     }
 
-    pub fn take_up_tower(&self, to_space: &str, from_space: &str) -> Result<(), FolderClaimError> {
-        let ctrl = self
-            .admin
-            .with_token_file(self.ensure_controller_token(to_space)?);
-        let seg = encode_segment(to_space);
-        let _: () = ctrl.post_json(
-            &format!("/api/v1/towers/{seg}/controller/take-up"),
-            &TakeUpControllerRequest {
-                from_tower_id: from_space.to_string(),
-            },
-            true,
-        )?;
-        let _: serde_json::Value = ctrl.post_json(
-            &format!("/api/v1/towers/{seg}/scratchpad/take-up"),
-            &TakeUpScratchpadRequest {
-                from_tower_id: from_space.to_string(),
-            },
-            true,
-        )?;
-        Ok(())
-    }
 
     pub fn list_flights(&self, space: &str) -> Result<Vec<FlightRecord>, FolderClaimError> {
         let path = format!("/api/v1/towers/{}/flights", encode_segment(space));
@@ -247,32 +228,6 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         }
     }
 
-    pub fn start_news(&self, space: &str) -> Result<(), FolderClaimError> {
-        let token_file = if let Some(tok) = &self.caller_token {
-            tok.clone()
-        } else {
-            match &self.caller_controller {
-                Some((sp, tok)) if sp == space => tok.clone(),
-                _ => {
-                    let link =
-                        crate::tower::controller_command::SpacePaths::new(&self.home, space)?
-                            .dir
-                            .join("controller.token");
-                    if !link.exists() {
-                        return Err(FolderClaimError::other(format!(
-                            "no controller token for tower {space}"
-                        )));
-                    }
-                    link
-                }
-            }
-        };
-        let ctrl = self.admin.with_token_file(token_file);
-        let path = format!("/api/v1/towers/{}/controller", encode_segment(space));
-        let _: serde_json::Value =
-            ctrl.patch_json(&path, &serde_json::json!({ "start_news": true }), true)?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -283,8 +238,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn session_token_locks_start_news_ensure_controller_token_and_omits_server_home_from_launch_env()
-     {
+    fn session_token_locks_ensure_controller_token_and_omits_server_home_from_launch_env() {
         let dir = std::env::temp_dir().join(format!("airport-tower-store-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let home = dir.join("home");
@@ -295,9 +249,8 @@ mod tests {
         let session_tok = dir.join("session.token");
         fs::write(&session_tok, "session-secret").unwrap();
 
-        let rec = crate::test_support::RecordingHttp::with_responses(vec![(200, "{}".into())]);
         let env = env_of(&[
-            (SERVER_URL_ENV, &rec.url),
+            (SERVER_URL_ENV, "http://127.0.0.1:1"),
             (SERVER_HOME_ENV, dir.to_str().unwrap()),
             ("AIRPORT_HOME", home.to_str().unwrap()),
             ("AIRPORT_SPACE", "sp1"),
@@ -312,20 +265,6 @@ mod tests {
             "launch_env must not forward {SERVER_HOME_ENV}: {launch_env:?}"
         );
         assert_eq!(store.ensure_controller_token("other").unwrap(), session_tok);
-        store.start_news("other").unwrap();
-        let reqs: Vec<_> = rec
-            .finish_with_auth()
-            .into_iter()
-            .map(|r| (r.method, r.path, r.auth))
-            .collect();
-        assert_eq!(
-            reqs,
-            vec![(
-                "PATCH".into(),
-                "/api/v1/towers/other/controller".into(),
-                Some("Bearer session-secret".into()),
-            )]
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

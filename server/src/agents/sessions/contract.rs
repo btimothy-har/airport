@@ -3,7 +3,6 @@ use utoipa::ToSchema;
 
 pub use airport_protocol::{
     SessionActivity, SessionEndedReason, SessionListResponse, SessionPresence, SessionRecord,
-    TakeUpControllerRequest,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

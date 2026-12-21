@@ -12,7 +12,7 @@ use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_support::FakeHttp;
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -223,7 +223,6 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
         &f.folder,
         "sp1",
         Some(&cc),
-        None,
     )
     .unwrap();
     assert_eq!(live_reads.get(), 0);
@@ -235,7 +234,6 @@ fn rollback_claim_handles_minted_and_reused_tokens_and_folder_claim_context_read
             &f.folder,
             "sp1",
             Some(&cc),
-            None,
         )
         .unwrap_err();
         assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
@@ -344,7 +342,7 @@ pub(super) fn mk_space(id: &str, folder: &str, tabs: Vec<(&str, &str, Vec<&str>)
 }
 
 #[test]
-fn open_controller_verifies_payload_writes_and_take_up_rollback() {
+fn open_controller_verifies_payload_writes_and_rollback() {
     let f = TabFixture::new("open", 10_000);
     let base = mk_tower("sp1", &f.folder);
     let fail_r = RecordingRunner::new(|_: &str, _: &[&str]| fail("boom"));
@@ -364,7 +362,6 @@ fn open_controller_verifies_payload_writes_and_take_up_rollback() {
             &http_rb1.store(&f.home),
             &f.p,
             &base,
-            None,
             &minted_t
         )
         .is_err()
@@ -386,7 +383,6 @@ fn open_controller_verifies_payload_writes_and_take_up_rollback() {
             &http_rb2.store(&f.home),
             &f.p,
             &base,
-            None,
             &reused_t
         )
         .is_err()
@@ -400,16 +396,10 @@ fn open_controller_verifies_payload_writes_and_take_up_rollback() {
     );
     assert!(link.exists());
 
-    // 2. Successful open: exact tab.new key order + --allow-home, PATCH controller record, take-up POSTs after PATCH, companion split down.
+    // 2. Successful open: exact tab.new key order + --allow-home, PATCH controller record, companion split down.
     let home_t = mk_tower("sp1", &f.root.display().to_string());
     let home_json = serde_json::to_string(&home_t).unwrap();
-    fs::write(f.p.dir.join("taken-from"), "sp0").unwrap();
-    let http_ok = FakeHttp::new(&[
-        raw(201, &home_json),
-        raw(200, &home_json),
-        raw(204, ""),
-        raw(200, r#"{"moved":0}"#),
-    ]);
+    let http_ok = FakeHttp::new(&[raw(201, &home_json), raw(200, &home_json)]);
     let ls_after = format!(
         r#"{{"spaces":[{{"id":"sp1","folder":"{}","machine":null,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-ctrl","pane":"p-t-ctrl"}}]}}]}}]}}"#,
         f.folder
@@ -427,11 +417,9 @@ fn open_controller_verifies_payload_writes_and_take_up_rollback() {
         &http_ok.store(&f.home),
         &f.p,
         &home_t,
-        Some("sp0"),
         &reused_t,
     )
     .unwrap();
-    assert!(!f.p.dir.join("taken-from").exists());
 
     let do_calls = ok_r.ran("herdr-app", "do");
     let tab_new = do_calls
@@ -464,24 +452,7 @@ fn open_controller_verifies_payload_writes_and_take_up_rollback() {
         .collect();
     assert_eq!(
         seq,
-        vec![
-            ("POST", "/api/v1/towers"),
-            ("PATCH", "/api/v1/towers/sp1"),
-            ("POST", "/api/v1/towers/sp1/controller/take-up"),
-            ("POST", "/api/v1/towers/sp1/scratchpad/take-up")
-        ]
-    );
-    assert_eq!(
-        http_ok
-            .body_of("POST", "/api/v1/towers/sp1/controller/take-up")
-            .unwrap()["from_tower_id"],
-        "sp0"
-    );
-    assert_eq!(
-        http_ok
-            .body_of("POST", "/api/v1/towers/sp1/scratchpad/take-up")
-            .unwrap()["from_tower_id"],
-        "sp0"
+        vec![("POST", "/api/v1/towers"), ("PATCH", "/api/v1/towers/sp1")]
     );
 
     // Missing controller terminal in tower tab reports exact tower_tab error.
@@ -605,7 +576,6 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
             true,
         ),
     ];
-    let listed = HashSet::from(["sp1".to_string()]);
     let empty_known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &empty_known, &no_live);
@@ -636,8 +606,6 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
             &http.store(&f.home),
             &sp,
             true,
-            &listed,
-            None,
             Some(&cc),
         )
         .unwrap();
@@ -677,8 +645,6 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         &http_held.store(&f.home),
         &sp,
         true,
-        &listed,
-        None,
         Some(&cc),
     )
     .unwrap_err();
@@ -713,8 +679,6 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         &http_home.store(&f.home),
         &sp,
         true,
-        &listed,
-        None,
         Some(&cc),
     )
     .unwrap();
@@ -722,7 +686,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
 }
 
 #[test]
-fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_rules() {
+fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
     let f = TabFixture::new("ensure-all", 5_000);
     let base = mk_tower("sp1", &f.folder);
     let base_json = serde_json::to_string(&base).unwrap();
@@ -736,7 +700,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     let t_json = serde_json::to_string(&with_ctrl).unwrap();
     let mint = f.mint_json("tok_1");
     let claim_ok = f.claim_json("sp1", "tok_1");
-    let listed = HashSet::from(["sp1".to_string()]);
     let empty_known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &empty_known, &no_live);
@@ -757,8 +720,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_closed.store(&f.home),
             &plain_sp,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap(),
@@ -777,8 +738,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_live.store(&f.home),
             &sp_idx1,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap(),
@@ -809,8 +768,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_race.store(&f.home),
             &plain_sp,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap_err()
@@ -822,10 +779,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
     assert!(old_p.omp_sessions.join("s.jsonl").exists());
     assert!(fs::symlink_metadata(f.p.dir.join("controller.token")).is_err());
 
-    // Tower with no controller, non-empty sessions, and taken-from=sp0 resumes without GET /api/v1/towers, returns Created, posts take-up after PATCH.
-    fs::create_dir_all(&f.p.omp_sessions).unwrap();
-    fs::write(f.p.omp_sessions.join("s.jsonl"), "{}\n").unwrap();
-    fs::write(f.p.dir.join("taken-from"), "sp0").unwrap();
+    // Tower with no controller returns Created, opens controller tab without listing towers.
     let http_resume = FakeHttp::new(&[
         raw(200, &base_json),
         raw(200, r#"{"claims":[]}"#),
@@ -834,8 +788,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         raw(200, &claim_ok),
         raw(201, &base_json),
         raw(200, &base_json),
-        raw(204, ""),
-        raw(200, r#"{"moved":1}"#),
     ]);
     let r_open = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
         ("herdr-app", "do") if args[1] == "tab.new" => {
@@ -851,41 +803,12 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_resume.store(&f.home),
             &plain_sp,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap(),
         EnsureOutcome::Created
     );
     assert!(!http_resume.has("GET", "/api/v1/towers"));
-    let res_calls = http_resume.calls();
-    let tail: Vec<(&str, &str)> = res_calls[res_calls.len() - 4..]
-        .iter()
-        .map(|(m, path, _)| (m.as_str(), path.as_str()))
-        .collect();
-    assert_eq!(
-        tail,
-        vec![
-            ("POST", "/api/v1/towers"),
-            ("PATCH", "/api/v1/towers/sp1"),
-            ("POST", "/api/v1/towers/sp1/controller/take-up"),
-            ("POST", "/api/v1/towers/sp1/scratchpad/take-up"),
-        ]
-    );
-    assert_eq!(
-        http_resume
-            .body_of("POST", "/api/v1/towers/sp1/controller/take-up")
-            .unwrap()["from_tower_id"],
-        "sp0"
-    );
-    assert_eq!(
-        http_resume
-            .body_of("POST", "/api/v1/towers/sp1/scratchpad/take-up")
-            .unwrap()["from_tower_id"],
-        "sp0"
-    );
-    assert!(old_p.omp_sessions.join("s.jsonl").exists());
     assert_eq!(
         r_open
             .ran("herdr-app", "do")
@@ -920,8 +843,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_pre.store(&f.home),
             space_arg,
             restore_flag,
-            &listed,
-            None,
             Some(&cc),
         )
         .unwrap_err();
@@ -949,8 +870,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_ad_fail.store(&f.home),
             &sp_ad,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap_err()
@@ -973,8 +892,6 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
             &http_ad_ok.store(&f.home),
             &sp_ad,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap(),
@@ -985,95 +902,24 @@ fn ensure_controller_covers_created_race_restore_false_adoption_sync_and_marker_
         serde_json::json!({"terminal":"t-ad","tab":"tb-ad","since":5_000,"launched":5_000})
     );
 
-    // Stale-tab sync writes tab="tb-cur"; marker retry keeps marker on 500, removes on 409.
-    let marker = f.p.dir.join("taken-from");
+    // Stale-tab sync writes tab="tb-cur".
     let r_sync = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("herdr-app", "do") if args[1] == "tab.move" => ok("{}"),
         ("hc", "get") => ok(r#"{"status":"idle","pid":100,"foreground":{"name":"omp","pid":101}}"#),
         _ => fail("unexpected"),
     });
-    fs::write(&marker, "sp0").unwrap();
-    let http_500 = FakeHttp::new(&[
-        raw(200, &t_json),
-        raw(500, r#"{"error":"internal","message":"blip"}"#),
-    ]);
-    assert!(
-        ensure_controller(
-            &f.ctx(&r_sync),
-            &http_500.store(&f.home),
-            &sp_idx1,
-            true,
-            &listed,
-            None,
-            Some(&cc)
-        )
-        .is_err()
-    );
-    assert!(marker.exists());
-
-    let http_409 = FakeHttp::new(&[
-        raw(200, &t_json),
-        raw(409, r#"{"error":"conflict","message":"already taken"}"#),
-    ]);
-    assert_eq!(
-        ensure_controller(
-            &f.ctx(&r_sync),
-            &http_409.store(&f.home),
-            &sp_idx1,
-            true,
-            &listed,
-            None,
-            Some(&cc)
-        )
-        .unwrap_err()
-        .kind,
-        FolderClaimErrorKind::Conflict
-    );
-    assert!(!marker.exists());
-
-    fs::write(&marker, "sp0").unwrap();
-    let http_403 = FakeHttp::new(&[
-        raw(200, &t_json),
-        raw(403, r#"{"error":"forbidden","message":"wrong place"}"#),
-    ]);
-    assert_eq!(
-        ensure_controller(
-            &f.ctx(&r_sync),
-            &http_403.store(&f.home),
-            &sp_idx1,
-            true,
-            &listed,
-            None,
-            Some(&cc)
-        )
-        .unwrap_err()
-        .kind,
-        FolderClaimErrorKind::Forbidden
-    );
-    assert!(!marker.exists());
-
-    fs::write(&marker, "sp0").unwrap();
-    let http_sync = FakeHttp::new(&[
-        raw(200, &t_json),
-        raw(204, ""),
-        raw(200, r#"{"moved":1}"#),
-        raw(201, &t_json),
-        raw(200, &t_json),
-    ]);
+    let http_sync = FakeHttp::new(&[raw(200, &t_json), raw(201, &t_json), raw(200, &t_json)]);
     assert_eq!(
         ensure_controller(
             &f.ctx(&r_sync),
             &http_sync.store(&f.home),
             &sp_idx1,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .unwrap(),
         EnsureOutcome::Kept
     );
-    assert!(!marker.exists());
     assert_eq!(
         http_sync.body_of("PATCH", "/api/v1/towers/sp1").unwrap()["controller"]["tab"],
         "tb-cur"

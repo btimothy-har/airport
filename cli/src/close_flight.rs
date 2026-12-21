@@ -1,30 +1,20 @@
-//! `airport close <flight>` and `close_gone`.
+//! `airport close <flight>`.
 
 use crate::auth::{airport_home, user_home_with_override, user_shell};
 use crate::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
 use crate::flight_state::{
     assigned_line, assigned_tickets, end_terminal, flight_omp, flight_session_key, session_row,
 };
-use crate::herdr::{TerminalInfo, hc_json};
 use crate::http::{ServerConfig, encode_segment};
 use crate::launch::{release_all_tickets, revoke_flight_token};
 use crate::ops::{TowerContext, flight_of};
 use crate::run::CommandRunner;
 use crate::sessions::{omp_sessions_folder, session_files};
 use crate::{AirportError, Clock, Env};
-use airport_protocol::{FlightRecord, Tower, WorkingCopyRecord};
-use serde::Deserialize;
+use airport_protocol::WorkingCopyRecord;
 use serde::de::IgnoredAny;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub const WORKSPACE_GONE: &str = "its tower's workspace is gone";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseGoneOutcome {
-    Closed,
-    Left,
-}
 
 fn working_copy_of(record: &WorkingCopyRecord) -> WorkingCopy {
     WorkingCopy {
@@ -144,86 +134,8 @@ pub fn close(
     Ok(lines.join("\n"))
 }
 
-#[derive(Deserialize)]
-struct TerminalGet {
-    labels: Option<serde_json::Value>,
-    argv: Option<serde_json::Value>,
-}
-
-/// Closes one flight of an earlier tower whose workspace is gone: ends its terminal when it is
-/// still the flight's own, releases its claimed tickets, and removes the flight record. Leaves
-/// live terminals with no `flight` label (`CloseGoneOutcome::Left`); does not kill gone or reused
-/// terminal addresses. Never removes the working copy.
-///
-/// Precondition: the caller must already have established that the earlier tower's workspace is
-/// gone (not listed by `herdr-app ls`, no shown terminal, controller not live, a successor tower
-/// exists, and the gone-since confirmation window has elapsed); this function does not check that.
-pub fn close_gone(
-    cfg: &ServerConfig,
-    env: &dyn Env,
-    runner: &dyn CommandRunner,
-    tower: &Tower,
-    flight: &FlightRecord,
-    live: &HashMap<String, TerminalInfo>,
-    held: &HashSet<String>,
-) -> Result<CloseGoneOutcome, AirportError> {
-    let home = airport_home(env)?;
-    let home_str = home.to_string_lossy();
-    if live
-        .get(&flight.terminal)
-        .is_some_and(|i| i.state == "live")
-        && !held.contains(&flight.terminal)
-    {
-        let reading = match hc_json::<TerminalGet>(runner, &["get", &flight.terminal, "--json"]) {
-            Ok(v) => Some(v),
-            Err(e) if e.kind.as_deref() == Some("not_found") => None,
-            Err(e) => return Err(e.into()),
-        };
-        if let Some(info) = reading {
-            let Some(label) = info
-                .labels
-                .as_ref()
-                .and_then(|v| v.get("flight"))
-                .and_then(serde_json::Value::as_str)
-            else {
-                return Ok(CloseGoneOutcome::Left);
-            };
-            let reused = label != flight.id
-                || info
-                    .argv
-                    .as_ref()
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|argv| {
-                        !(argv.iter().any(|a| a.as_str() == Some(tower.id.as_str()))
-                            && argv.iter().any(|a| a.as_str() == Some(home_str.as_ref())))
-                    });
-            if !reused && let Some(left) = end_terminal(runner, &flight.terminal) {
-                return Err(AirportError::new(format!(
-                    "flight {}: terminal {} could not be ended ({left})",
-                    flight.id, flight.terminal
-                )));
-            }
-        }
-    }
-    revoke_flight_token(cfg, env, &home, &tower.id, &flight.id)?;
-    let session = flight_session_key(&tower.id, &flight.id, &flight.terminal);
-    let reason = format!(
-        "{WORKSPACE_GONE}: flight {} was closed; its working copy stays at {}",
-        flight.id, flight.copy.path
-    );
-    let _ = release_all_tickets(cfg, env, &tower.id, &session, &reason)?;
-    remove_flight(cfg, env, &tower.id, &flight.id, &flight.terminal)?;
-    Ok(CloseGoneOutcome::Closed)
-}
 
 #[cfg(test)]
 #[path = "close_flight_tests.rs"]
 mod tests;
 
-#[cfg(test)]
-#[path = "close_flight_safety_tests.rs"]
-mod safety_tests;
-
-#[cfg(test)]
-#[path = "close_flight_order_tests.rs"]
-mod order_tests;

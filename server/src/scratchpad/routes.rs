@@ -1,10 +1,8 @@
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
-use crate::scratchpad::contract::{
-    CreateScratchpadEntryRequest, StrikeScratchpadEntryRequest, TakeUpScratchpadRequest,
-};
-use crate::scratchpad::store::{self, DEFAULT_LIMIT, FindQuery, TakeUpOutcome};
+use crate::scratchpad::contract::{CreateScratchpadEntryRequest, StrikeScratchpadEntryRequest};
+use crate::scratchpad::store::{self, DEFAULT_LIMIT, FindQuery};
 use axum::{
     Json, Router,
     extract::{
@@ -26,10 +24,6 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
             post(strike_scratchpad_entry),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/scratchpad/take-up",
-            post(take_up_scratchpad),
         )
 }
 
@@ -179,31 +173,6 @@ async fn strike_scratchpad_entry(
             "not_found",
             format!("no entry S{entry_id}"),
         ),
-        Err(e) => map_err(e),
-    }
-}
-
-async fn take_up_scratchpad(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(tower_id): Path<String>,
-    payload: Result<Json<TakeUpScratchpadRequest>, JsonRejection>,
-) -> Response {
-    if let Err(resp) = require_tower_controller(&auth, &tower_id) {
-        return resp;
-    }
-    let Json(req) = match payload {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
-    };
-    match store::take_up(
-        &state.store,
-        &state.events_tx,
-        &tower_id,
-        &req.from_tower_id,
-    ) {
-        Ok(TakeUpOutcome::Moved(resp)) => (StatusCode::OK, Json(resp)).into_response(),
-        Ok(TakeUpOutcome::Forbidden(msg)) => api_error(StatusCode::FORBIDDEN, "forbidden", msg),
         Err(e) => map_err(e),
     }
 }
