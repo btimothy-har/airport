@@ -7,10 +7,10 @@ import { fixedServerErrorMessage } from "./index.ts";
 
 type MachineDomain = Pick<
 	SessionStore,
-	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight"
+	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight" | "newFlight" | "startFlight"
 >;
 
-/** Machine route JSON refusals (400/403/404/409 and Herdr failures) carry program refusal words with no other session's free text. */
+/** Machine route JSON refusals (400/403/404/409 and Herdr/worktree/launch failures) carry server refusal words passed through `scrub`. */
 function machineRefusalMessage(error: ClientError): string {
 	if (
 		error.code !== "http_error" &&
@@ -20,7 +20,9 @@ function machineRefusalMessage(error: ClientError): string {
 			error.status === 409 ||
 			error.code === "herdr_unavailable" ||
 			error.code === "herdr_app_error" ||
-			error.code === "herdr_error") &&
+			error.code === "herdr_error" ||
+			error.code === "worktree_failed" ||
+			error.code === "launch_failed") &&
 		error.message.trim() !== ""
 	) {
 		return scrub(error.message.trim());
@@ -85,6 +87,22 @@ export function serverMachine(client: AirportClient): MachineDomain {
 		async closeFlight(space, flightId) {
 			try {
 				const res = await client.machine.closeFlight(space, flightId);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error);
+			}
+		},
+		async newFlight(space, req) {
+			try {
+				const res = await client.machine.newFlight(space, req);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error);
+			}
+		},
+		async startFlight(space, flightId) {
+			try {
+				const res = await client.machine.startFlight(space, flightId);
 				return res.text;
 			} catch (error) {
 				throwMachineError(error);
