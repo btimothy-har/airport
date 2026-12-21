@@ -354,6 +354,12 @@ impl Store {
                 human_token_path.display()
             ));
         }
+        if existed_before {
+            let probe =
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(|e| format!("open db: {e}"))?;
+            let _ = schema_version(&probe)?;
+        }
         let mut conn = Connection::open(path).map_err(|e| format!("open db: {e}"))?;
         let version = schema_version(&conn)?;
         set_mode(path, 0o600)?;
