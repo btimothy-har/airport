@@ -187,10 +187,7 @@ impl ServerConfig {
 
 /// Looks up the user's home directory from `HOME` or the system passwd database.
 pub(crate) fn user_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
-    env.get("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(airport_machine::user_home_dir)
+    airport_machine::user_home_from_env(env)
         .ok_or_else(|| AirportError::new("cannot locate user home directory"))
 }
 

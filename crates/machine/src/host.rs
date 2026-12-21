@@ -46,6 +46,14 @@ pub fn user_home_dir() -> Option<PathBuf> {
     None
 }
 
+/// Looks up the user's home directory from `HOME` or the system passwd database.
+pub fn user_home_from_env(env: &dyn Env) -> Option<PathBuf> {
+    env.get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(user_home_dir)
+}
+
 /// Minimal clock seam so HTTP retries, flight liveness, and plan formatting can be unit-tested deterministically.
 pub trait Clock {
     fn now(&self) -> Instant;

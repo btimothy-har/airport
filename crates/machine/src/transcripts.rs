@@ -1,4 +1,4 @@
-use crate::{Env, user_home_dir};
+use crate::{Env, user_home_from_env};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -82,11 +82,7 @@ pub fn omp_sessions_folder(
     }
     let home = match override_home {
         Some(dir) => dir.to_path_buf(),
-        None => env
-            .get("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(user_home_dir)
+        None => user_home_from_env(env)
             .ok_or_else(|| TranscriptError::new("cannot locate user home directory"))?,
     };
     Ok(home.join(".omp/agent/sessions"))
