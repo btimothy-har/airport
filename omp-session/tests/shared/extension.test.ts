@@ -298,7 +298,6 @@ describe("what holds whatever the operation", () => {
 		expect(updates.text).not.toContain("SECRET");
 		controller.program({ out: "flight a is working" });
 		for (const params of [{ op: "status" }, { op: "start", flight: "a" }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
-		for (const params of [{ op: "send", flight: "a", text: "go" }, { op: "assign", flight: "a", ticket: id }]) expect((await controller.run("flight", params)).text).not.toContain("SECRET");
 		for (const params of [{ op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "merged" }, { op: "note", ticket: id, text: "ok" }]) expect((await controller.run("ticket", params)).text).not.toContain("SECRET");
 	});
 

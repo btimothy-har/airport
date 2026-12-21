@@ -104,9 +104,10 @@ describe("flight", () => {
 			expect({ text: result.content[0].text, isError: result.isError }).toEqual({ text: "launched a", isError: undefined });
 			expect(fs.existsSync(slept)).toBe(true);
 		}
-		for (const params of [{ op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "status" }]) {
+		for (const params of [{ op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "sessions" }, { op: "status" }]) {
 			const stopped = await tool.execute("call", params, AbortSignal.abort(), undefined, controller.ctx());
 			expect(stopped.content[0].text).toMatch(/abort/i);
+			if (params.op === "send" || params.op === "assign") expect(stopped.content[0].text).toContain("may have arrived");
 			expect(stopped.isError).toBe(true);
 		}
 	}, 20_000);
@@ -239,8 +240,8 @@ describe("flight", () => {
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight a's session has ended\u0007" }), { status: 409, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("flight a's session has ended\uFFFD"));
 
-			next = () => new Response(JSON.stringify({ error: "herdr_unavailable", message: "cannot reach Herdr core: try again shortly" }), { status: 503, headers: { "content-type": "application/json" } });
-			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("cannot reach Herdr core: try again shortly"));
+			next = () => new Response(null, { status: 404, statusText: "Not Found" });
+			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("not found on the airport server"));
 
 			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("the airport server returned an error"));

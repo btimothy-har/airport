@@ -813,9 +813,18 @@ describe("the flight tool of a flight", () => {
 		}
 	});
 
-	test("a flight's send to the controller posts to the real server without running the CLI", async () => {
+	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		expect(await flight.run("flight", { op: "send", flight: "controller", text: "before upsert" })).toEqual(
+			refused("send needs pilot token to name a flight of this tower"),
+		);
 		await upsertAlphaFlight(flight);
+		const tool = flight.tools.find(found => found.name === "flight")!;
+		const stopped = await tool.execute("call", { op: "send", flight: "controller", text: "never sent" }, AbortSignal.abort(), undefined, flight.ctx());
+		expect(stopped.isError).toBe(true);
+		expect(stopped.content[0].text).toMatch(/abort/i);
+		expect(stopped.content[0].text).toContain("may have arrived");
+		expect(await flight.server!.admin.messageBoard.listTopics(SPACE)).toEqual([]);
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "Which name should it have?" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
 		expect(flight.calls()).toEqual([]);
 	});
