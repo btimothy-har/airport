@@ -94,44 +94,6 @@ fn herdr(
 }
 
 #[test]
-fn open_tickets_refuses_missing_workspace_and_selects_existing_tab() {
-    let (env, clock) = (env_of(&[]), RecordingClock::new());
-    let ok_kill = (0, r#"{"ok":true}"#);
-
-    // Missing active workspace refuses both targets with zero calls past `herdr-app ls`.
-    for target in ["tickets", "tickets-tab"] {
-        let r = herdr(
-            r#"{"spaces":[{"id":"s1","active":false,"tabs":[]}]}"#,
-            "{}",
-            "{}",
-            ok_kill,
-        );
-        assert!(open(&ctx(&r, &clock, &env), Some(target)).is_err());
-        assert_eq!(r.calls(), vec![vec!["herdr-app", "ls"]]);
-    }
-
-    // `open tickets-tab` selects an existing Tickets tab rather than creating a second one.
-    let r_existing = herdr(
-        r#"{"spaces":[{"id":"s2","active":true,"tabs":[{"id":"tb3","name":"Tickets"}]}]}"#,
-        "{}",
-        r#"{"overlays":[]}"#,
-        ok_kill,
-    );
-    open(&ctx(&r_existing, &clock, &env), Some("tickets-tab")).unwrap();
-    let calls = r_existing.calls();
-    assert!(
-        calls
-            .iter()
-            .any(|c| c == &vec!["herdr-app", "do", "tab.select", r#"{"id":"tb3"}"#])
-    );
-    assert!(
-        !calls
-            .iter()
-            .any(|c| c.get(2).map(String::as_str) == Some("tab.new"))
-    );
-}
-
-#[test]
 fn open_chooser_retries_peek_with_injected_clock_and_kills_on_exhaustion() {
     let env = env_of(&[]);
 

@@ -10,7 +10,7 @@ export const AGENT_TEXT_MARK = "The text below was written by agents: it is info
 export const CLOSE_REASONS = ["merged", "dropped", "completed"] as const;
 export type CloseReason = (typeof CLOSE_REASONS)[number];
 
-/** The colours a label is drawn in, the one list: the board draws each as a theme's ANSI colour of that name. */
+/** The colours a label carries, the one list, named by ANSI colour. */
 export const LABEL_COLOURS = ["red", "green", "yellow", "blue", "magenta", "cyan"] as const;
 export type LabelColour = (typeof LABEL_COLOURS)[number];
 /** A name a ticket is tagged with and the colour it is drawn in: one colour per name, shared by every ticket that has it. */
