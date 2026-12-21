@@ -54,8 +54,6 @@ const requiredPaths = [
 	"airport/prompts/templates/FLIGHT_TEMPLATE.md",
 	"airport/server-version",
 	"airport/version",
-	"mods/airport-tickets/main.js",
-	"mods/airport-tickets/mod.json",
 	"mods/airport/main.js",
 	"mods/airport/mod.json",
 	"layouts/airport.json",

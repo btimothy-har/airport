@@ -5,7 +5,7 @@ use crate::http::{
 use crate::launch::{mint_flight_token, revoke_flight_token};
 use crate::new_flight::{NewFlightInput, create};
 use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
-use crate::{board, ops, scratchpad, ticket_views};
+use crate::{ops, scratchpad, ticket_views};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::text::encode_segment;
@@ -331,7 +331,6 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
     let tv = format!(
         r#"{{"ticket":{t},"updates":[],"labels":[],"waits_for":[],"waited_on_by":[],"sessions":[],"children":[]}}"#
     );
-    let tw1 = format!(r#"{{"towers":[{tj}]}}"#);
     let rq = format!("/api/v1/places/resolve?folder={enc}");
     let st_json = format!(
         r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
@@ -344,16 +343,11 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
     let s_ps = format!("GET /api/v1/towers/sp1; GET {rq}");
     f.ok("ctrl", "status", &r_st, s_st);
     f.ok("ctrl", "place show", &[&tj, PN], &s_ps);
-    // board, tickets, ticket, scratchpad
-    let s_b = format!(
-        "GET /api/v1/towers?workspace_id=sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/places; GET /api/v1/tickets?place={enc}"
-    );
+
+    // tickets, ticket, scratchpad
     let s_ts = format!("GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET {oq}");
     let s_t = "GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/99999";
     let s_p = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/scratchpad?all=true";
-    f.call("ctrl", &[&tw1, F0, P0, T0], &s_b, |e| {
-        board::run_board(&["sp1".into()], e)
-    });
     f.call("ctrl", &[&tj, F0, T0], &s_ts, |e| {
         ticket_views::run_tickets(&[], e, &f.1, None)
     });

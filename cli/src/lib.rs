@@ -1,5 +1,4 @@
 pub mod auth;
-pub mod board;
 pub mod cli;
 pub mod close_flight;
 pub mod extras;
@@ -12,7 +11,6 @@ pub mod keys;
 pub mod launch;
 pub mod new_flight;
 pub mod ops;
-pub mod page;
 pub mod park;
 pub mod places;
 pub mod plan_format;

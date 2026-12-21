@@ -81,7 +81,7 @@ describeCli("airport safety guards", target => {
 		const flightEnv = { AIRPORT_FLIGHT: "owl-1", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
 		const openRes = await f.run(target, ["open", "finder"], { env: flightEnv });
 		expect(openRes.code).toBe(1);
-		expect(openRes.stderr).toBe("open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower\n");
+		expect(openRes.stderr).toBe("open needs a chooser or the tower: yazi or lazygit or tower\n");
 
 		const installRes = await f.run(target, ["install"], { env: flightEnv });
 		expect(installRes.code).toBe(1);

@@ -6,7 +6,7 @@ import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing
 afterEach(cleanupCliFixtures);
 
 describeCli("airport read-only views, scrubbing, and place edge cases", target => {
-	test("read-only tickets, ticket, board, and ticket --json never release a claim whose terminal has ended", async () => {
+	test("read-only tickets and ticket never release a claim whose terminal has ended", async () => {
 		const f = await createCliFixture({ server: true });
 		const sp = f.world.space("sp1", f.repo);
 		const personTerm = sp.tabs[0].terminals[0];
@@ -14,8 +14,8 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		f.world.terminal(flightTerm).status = { app: "omp", state: "idle" };
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		const tower = await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.upsertFlight(tower.id, "owl-1", {
 			id: "owl-1",
 			title: "flight owl-1",
 			charter: "work",
@@ -26,12 +26,12 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		});
 		const pilotMint = await admin.http.mintToken({
 			role: "pilot",
-			tower_id: "sp1",
+			tower_id: tower.id,
 			flight_id: "owl-1",
 			terminal_key: flightTerm,
 		});
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotMint.token_file });
-		await pilot.agents.registerSession("sp1", { key: `sp1/owl-1@${flightTerm}`, terminal: flightTerm });
+		await pilot.agents.registerSession(tower.id, { key: `${tower.id}/owl-1@${flightTerm}`, terminal: flightTerm });
 
 		const created = await admin.tickets.create({
 			place_key: f.placeKey,
@@ -50,8 +50,6 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		for (const argv of [
 			["tickets"],
 			["ticket", String(created.id)],
-			["board", "sp1"],
-			["ticket", String(created.id), "--json"],
 		]) {
 			const res = await f.run(target, argv, { env: personEnv });
 			expect(res.stderr, argv.join(" ")).toBe("");
@@ -61,7 +59,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(f.world.ran("hc", "ls")).toEqual([]);
 		const after = await admin.tickets.get(created.id);
 		expect(after.ticket.state).toBe("claimed");
-		expect(after.ticket.holder).toBe(`sp1/owl-1@${flightTerm}`);
+		expect(after.ticket.holder).toBe(`${tower.id}/owl-1@${flightTerm}`);
 	}, 30_000);
 
 	test("tickets enforces workspace and tower guards, --Closed case sensitivity, and escape scrubbing", async () => {
@@ -84,7 +82,7 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		expect(noTower.stdout).toBe("");
 		expect(noTower.stderr).toBe("this workspace has no tower yet\n");
 
-		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		const closed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Closed item", body: "old" });
 		await admin.tickets.postUpdate(closed.id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(closed.id, { state: "closed", closed_as: "dropped", text: "done" });
@@ -121,19 +119,19 @@ describeCli("airport read-only views, scrubbing, and place edge cases", target =
 		const sp = f.world.space("sp1", f.repo);
 		const personTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", terminal_key: personTerm });
+		const tower = await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: tower.id, terminal_key: personTerm });
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: ctrlMint.token_file });
 
-		await ctrl.scratchpad.create("sp1", {
+		await ctrl.scratchpad.create(tower.id, {
 			text: "\u001b]0;title\u0007\u001b[31mred\u001b[0m\u202eevil",
 			standing_rule: false,
 		});
-		const struck = await ctrl.scratchpad.create("sp1", {
+		const struck = await ctrl.scratchpad.create(tower.id, {
 			text: "old note",
 			standing_rule: false,
 		});
-		await ctrl.scratchpad.strike("sp1", struck.id, "\u009bdone\u0001");
+		await ctrl.scratchpad.strike(tower.id, struck.id, "\u009bdone\u0001");
 		const res = await f.run(target, ["scratchpad", "--struck"], { env: { HC_TERMINAL_ID: personTerm } });
 		expect(res.code).toBe(0);
 		expect(res.stderr).toBe("");

@@ -55,6 +55,7 @@ export interface SessionStore {
 	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
+	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
 	serverCommit(): Promise<string | undefined>;
 
 	// Plans
@@ -113,6 +114,8 @@ export interface SessionStore {
 	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
 	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	answerPlan(space: string, flightId: string, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
+	parkFlight(space: string, flightId: string): Promise<string>;
+	closeFlight(space: string, flightId: string): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */

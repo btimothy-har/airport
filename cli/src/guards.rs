@@ -41,17 +41,6 @@ pub fn refuse_in_session(env: &dyn Env) -> Result<(), AirportError> {
     Ok(())
 }
 
-/// The board's JSON commands print agents' text with no marking line, so they are refused in a
-/// shell an omp agent started.
-pub fn refuse_in_agent_shell(env: &dyn Env) -> Result<(), AirportError> {
-    if non_empty(env, "OMPCODE") {
-        return Err(AirportError::new(
-            "the ticket board's data is for the board: in an agent's shell use airport tickets and airport ticket <n>, which mark agents' text",
-        ));
-    }
-    Ok(())
-}
-
 /// Person-only commands refused in an airport session or an omp agent's shell.
 pub fn refuse_as_agent(env: &dyn Env, refusal: &str) -> Result<(), AirportError> {
     if non_empty(env, "AIRPORT_ROLE") || non_empty(env, "OMPCODE") {
@@ -95,7 +84,7 @@ mod tests {
                 .message,
             "new is refused in an agent's shell: use the flight tool"
         );
-        assert!(refuse_in_agent_shell(&omp).is_err());
+
         let flight_role = env_of(&[("AIRPORT_ROLE", "flight")]);
         assert_eq!(
             refuse_in_session(&flight_role).unwrap_err().message,

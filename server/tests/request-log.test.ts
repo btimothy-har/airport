@@ -140,14 +140,15 @@ describe("airport-server request log", () => {
 		const towerRes = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ id: "t-1", place_key: "/work/repo", place_path: "/tmp/repo" }),
+			body: JSON.stringify({ place_key: "/work/repo", place_path: "/tmp/repo" }),
 		});
 		expect(towerRes.status).toBe(201);
+		const { id: towerId } = (await towerRes.json()) as { id: string };
 
-		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: "t-1", terminal_key: "controller:t-1" });
+		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
 		const pilotTok = await mintToken(url, auth, {
 			role: "pilot",
-			tower_id: "t-1",
+			tower_id: towerId,
 			flight_id: "avocet-24",
 			terminal_key: "flight:avocet-24",
 		});
@@ -165,9 +166,9 @@ describe("airport-server request log", () => {
 		await stopServer(proc);
 		const lines = readLogLines(home);
 		expect(lines.some((l) => / request method=POST path=\/api\/v1\/towers status=201 ms=\d+ role=human$/.test(l))).toBe(true);
-		expect(lines.some((l) => / request method=GET path=\/api\/v1\/tickets status=200 ms=\d+ role=controller tower=t-1$/.test(l))).toBe(true);
+		expect(lines.some((l) => new RegExp(` request method=GET path=/api/v1/tickets status=200 ms=\\d+ role=controller tower=${towerId}$`).test(l))).toBe(true);
 		expect(
-			lines.some((l) => / request method=GET path=\/api\/v1\/tickets status=200 ms=\d+ role=pilot tower=t-1 flight=avocet-24$/.test(l)),
+			lines.some((l) => new RegExp(` request method=GET path=/api/v1/tickets status=200 ms=\\d+ role=pilot tower=${towerId} flight=avocet-24$`).test(l)),
 		).toBe(true);
 	});
 
@@ -181,13 +182,14 @@ describe("airport-server request log", () => {
 		const towerRes = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ id: "t-1", place_key: "/work/repo", place_path: "/tmp/repo" }),
+			body: JSON.stringify({ place_key: "/work/repo", place_path: "/tmp/repo" }),
 		});
 		expect(towerRes.status).toBe(201);
+		const { id: towerId } = (await towerRes.json()) as { id: string };
 
 		const pilotTok = await mintToken(url, auth, {
 			role: "pilot",
-			tower_id: "t-1",
+			tower_id: towerId,
 			flight_id: "avocet-24",
 			terminal_key: "flight:avocet-24",
 		});
@@ -211,7 +213,7 @@ describe("airport-server request log", () => {
 		const lines = readLogLines(home);
 		expect(lines.some((l) => / request method=GET path=\/api\/v1\/tickets status=401 ms=\d+ role=anonymous$/.test(l))).toBe(true);
 		expect(
-			lines.some((l) => / request method=POST path=\/api\/v1\/tokens status=403 ms=\d+ role=pilot tower=t-1 flight=avocet-24$/.test(l)),
+			lines.some((l) => new RegExp(` request method=POST path=/api/v1/tokens status=403 ms=\\d+ role=pilot tower=${towerId} flight=avocet-24$`).test(l)),
 		).toBe(true);
 		expect(lines.some((l) => / request method=GET path=\/api\/v1\/health status=403 ms=\d+ role=anonymous$/.test(l))).toBe(true);
 		expect(lines.some((l) => / request method=GET path=\/api\/v1\/does-not-exist status=404 ms=\d+ role=anonymous$/.test(l))).toBe(true);
@@ -271,18 +273,21 @@ describe("airport-server request log", () => {
 		const dec = new TextDecoder();
 
 		// Trigger two live events while the SSE stream is open.
-		for (const id of ["t-a", "t-b"]) {
+		const towerIds: string[] = [];
+		for (const slug of ["t-a", "t-b"]) {
 			const r = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ id, place_key: `/work/${id}`, place_path: `/tmp/${id}` }),
+				body: JSON.stringify({ place_key: `/work/${slug}`, place_path: `/tmp/${slug}` }),
 			});
 			expect(r.status).toBe(201);
+			const { id } = (await r.json()) as { id: string };
+			towerIds.push(id);
 		}
 
 		// Read until both events have arrived on the stream.
 		let received = "";
-		while (!received.includes('"t-b"')) {
+		while (!received.includes(JSON.stringify(towerIds[1]))) {
 			const { value, done } = await reader.read();
 			if (done) break;
 			received += dec.decode(value, { stream: true });

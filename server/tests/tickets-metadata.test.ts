@@ -88,13 +88,13 @@ async function mintToken(url: string, adminTok: string, body: Record<string, unk
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
 
-async function mkTower(url: string, tok: string, id: string, placeKey = `/work/repo-${id}`) {
-	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), {
-		id,
+async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), {
 		place_key: placeKey,
-		place_path: `/tmp/${id}`,
+		place_path: placeKey,
 	});
 	expect(r.status).toBe(201);
+	return r.body.id;
 }
 
 async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
@@ -164,35 +164,35 @@ async function openSse(url: string, tok: string) {
 
 async function setupWorld() {
 	const s = await startServer();
-	await mkTower(s.url, s.humanToken, "t1", "/work/repo-t1");
-	await mkTower(s.url, s.humanToken, "t2", "/work/repo-t2");
-	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
+	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
+	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
+	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
 	const pilot1a = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: "f1",
 		terminal_key: "term1",
 	});
 	const pilot1a2 = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: "f1",
 		terminal_key: "term1b",
 	});
 	const pilot1b = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
-		tower_id: "t1",
+		tower_id: t1,
 		flight_id: "f2",
 		terminal_key: "term2",
 	});
-	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t2", terminal_key: "ctrl2" });
+	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	const pilot2 = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
-		tower_id: "t2",
+		tower_id: t2,
 		flight_id: "f9",
 		terminal_key: "term9",
 	});
-	return { ...s, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	return { ...s, t1, t2, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
 
 describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () => {
@@ -214,14 +214,14 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(first.status).toBe(200);
 			expect(first.body.ticket.parent).toBe(p1.id);
 			expect(first.body.ticket.state).toBe("claimed");
-			expect(first.body.ticket.holder).toBe("t1/f1@term1");
+			expect(first.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 			expect(first.body.parent_ref?.id).toBe(p1.id);
 			expect(first.body.waits_for.map(x => x.id)).toEqual([p1.id]);
 			expect(first.body.labels.map(l => l.name)).toEqual(["ops"]);
 			expect(first.body.updates).toHaveLength(3);
 			const ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_metadata_updated");
-			expect(ev.tower_id).toBe("t1");
+			expect(ev.tower_id).toBe(w.t1);
 			expect(ev.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
 
 			// Verify ListedTicket.under, open_waits_for, labels and parent's TicketView.children
@@ -253,7 +253,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			const sentinel = await mkTicket(w.url, w.humanToken, { title: "Human Sentinel" });
 			const nextEv = await sse.nextEvent();
 			expect(nextEv.type).toBe("ticket_created");
-			expect(nextEv.tower_id).toBe("t1");
+			expect(nextEv.tower_id).toBe(w.t1);
 			expect((nextEv.data as TicketCreatedEventData).ticket_id).toBe(sentinel.id);
 
 			const cleared = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
@@ -449,7 +449,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			const claimed = await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "claimed" });
 			expect(claimed.status).toBe(201);
 			expect(claimed.body.ticket.state).toBe("claimed");
-			expect(claimed.body.ticket.holder).toBe("t1/f1@term1");
+			expect(claimed.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 			expect(claimed.body.ticket.assigned_to).toBeNull();
 		} finally {
 			sse.close();
@@ -484,7 +484,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${t1.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ terminal_key: "term2", seen_holder: "t1/f1@term1" },
+			{ terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` },
 		);
 		expect(handoff.status).toBe(200);
 		expect(handoff.body.recorded).toBe(true);
@@ -630,7 +630,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 		const byHolder = await api<TicketListResponse>(
 			w.url,
-			"/api/v1/tickets?holder=t1%2Ff1%40term1",
+			`/api/v1/tickets?holder=${encodeURIComponent(`${w.t1}/f1@term1`)}`,
 			"GET",
 			bearer(w.ctrl1),
 		);
@@ -642,7 +642,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const byLabel = await api<TicketListResponse>(w.url, "/api/v1/tickets?label=Bug", "GET", bearer(w.ctrl1));
 		expect(byLabel.body.tickets.map(x => x.ticket.id)).toEqual([tNew.id]);
 
-		const byTower = await api<TicketListResponse>(w.url, "/api/v1/tickets?tower_id=t2", "GET", bearer(w.humanToken));
+		const byTower = await api<TicketListResponse>(w.url, `/api/v1/tickets?tower_id=${w.t2}`, "GET", bearer(w.humanToken));
 		expect(byTower.body.tickets.map(x => x.ticket.id)).toEqual([tOther.id]);
 
 		const byUnknownTower = await api<TicketListResponse>(w.url, "/api/v1/tickets?tower_id=nope", "GET", bearer(w.humanToken));
@@ -654,9 +654,9 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 	test("assignment refuses new tickets with 409 after 403 auth checks and derives sent_back from done history", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
-		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
-		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1b", flight_id: "f1", terminal_key: "term-t1b" });
+		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
+		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl1b" });
+		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1b, flight_id: "f1", terminal_key: "term-t1b" });
 
 		// 1. New ticket: 403 for cross-tower terminal runs before 409 for new state.
 		const tNew = await mkTicket(w.url, w.ctrl1, { title: "Still new" });
@@ -673,7 +673,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect((await api<TicketView>(w.url, `/api/v1/tickets/${tNew.id}`, "GET", bearer(w.ctrl1))).body.ticket.assigned_to).toBeNull();
 		const delivsAfterRefusal = await api<{ deliveries: Array<{ kind: string }> }>(
 			w.url,
-			"/api/v1/deliveries?tower_id=t1&terminal_key=term1",
+			`/api/v1/deliveries?tower_id=${w.t1}&terminal_key=term1`,
 			"GET",
 			bearer(w.ctrl1),
 		);
@@ -721,13 +721,13 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect(await assignAndReadSentBack(w.humanToken, tNew.id, { terminal_key: "term1" })).toBe(true);
 
 		// 5. Reused terminal key now owned by t1/f2: sent_back becomes false.
-		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "term1" });
+		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: w.t1, flight_id: "f2", terminal_key: "term1" });
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
 
 		// 6. Flights-table ownership check without pilot tokens:
 		//    register flight f3 on term-f3 (other owner -> false), and flight f1 on term-f1-live (same flight -> true).
 		const putFlight = async (flightId: string, terminal: string) => {
-			const r = await api(w.url, `/api/v1/towers/t1/flights/${flightId}`, "PUT", bearer(w.ctrl1), {
+			const r = await api(w.url, `/api/v1/towers/${w.t1}/flights/${flightId}`, "PUT", bearer(w.ctrl1), {
 				id: flightId,
 				title: flightId,
 				charter: "work",

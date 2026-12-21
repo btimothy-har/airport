@@ -87,7 +87,7 @@ impl CommandRunner for HerdrHomeRunner<'_> {
     }
 }
 
-/// Installs the airport mods, program, wrapper, server binary, layout, keys, and extras
+/// Installs the keeper mod, program, wrapper, server binary, layout, keys, and extras
 /// into `herdr_home` from a checkout `source`.
 pub fn install(
     herdr_home: &Path,
@@ -231,9 +231,7 @@ fn laydown(
         )));
     }
     let want_code = |file: &str| file.ends_with(".ts");
-    for rel in ["mods/airport", "mods/airport-tickets"] {
-        check_no_symlink_dir(&real_herdr_home, Path::new(rel))?;
-    }
+    check_no_symlink_dir(&real_herdr_home, Path::new("mods/airport"))?;
     for rel in ["bin", "prompts/templates"] {
         check_no_symlink_dir(&real_program, Path::new(rel))?;
     }
@@ -288,11 +286,6 @@ fn laydown(
         copy_file(
             &source.join("herdr-views/keeper").join(file),
             &herdr_home.join("mods/airport"),
-            &mut written,
-        )?;
-        copy_file(
-            &source.join("herdr-views/board").join(file),
-            &herdr_home.join("mods/airport-tickets"),
             &mut written,
         )?;
     }

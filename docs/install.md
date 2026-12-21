@@ -37,7 +37,7 @@ With the login agent enabled, the server restarts every four hours by default. I
 
 Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To rebuild the server binary too, use `make airport SERVER=1`, then run `airport server-agent restart` (or `airport server-agent on` to rewrite the launchd plist) in a plain terminal, or restart the server through your service manager. Copying a new binary does not restart a running server.
 
-After updating, restart the controllers and flights as described below, and close and reopen any open ticket board tab so it loads the new script.
+After updating, restart the controllers and flights as described below.
 
 ### Live sessions
 
@@ -52,9 +52,9 @@ Switch to another layout (`herdr-app do layout.switch --name main`) and close th
 Remove the following:
 
 - `<herdr home>/layouts/airport.json` and `<herdr home>/layouts/.state/airport.json`.
-- `<herdr home>/mods/airport/` and `<herdr home>/mods/airport-tickets/`.
+- `<herdr home>/mods/airport/`.
 - `<herdr home>/airport/`, including the wrapper and `bin/airport` and `bin/airport-server`.
-- The airport bindings (`airport.yazi`, `airport.lazygit`, `airport.tower`, `airport.tickets`) from `layout:airport` in `<herdr home>/keys.json`, or from the section you moved them to.
+- The airport bindings (`airport.yazi`, `airport.lazygit`, `airport.tower`) from `layout:airport` in `<herdr home>/keys.json`, or from the section you moved them to.
 - The `~/.local/bin/airport` (or `$XDG_BIN_HOME/airport`) link, only if it points to this install's wrapper.
 
 To delete your data too, remove the state folder, server home, and person token (`$XDG_CONFIG_HOME/airport/human-token` or `~/.config/airport/human-token`) listed in [Where files are kept](where-files-are-kept.md). This deletes server tickets, tokens, and backups in the server home, as well as any data in the state folder you remove. Flight working copies under `~/.airport/wt/` and their branches are not removed.
