@@ -318,7 +318,7 @@ export async function actOnServerPlan(
 }
 
 /** Maps a server controller-news ticket update to a local `LogEntry` with its id. */
-export function toNewsEntry(u: ServerTicketUpdate): LogEntry & { id: number } {
+export function toNewsEntry(u: ServerTicketUpdate): LogEntry<LogKind> & { id: number } {
 	const updateKind = requireUpdateKind(u);
 	const kind: LogKind =
 		updateKind === "done"
