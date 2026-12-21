@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ClientError, createClient } from "../../../client/index.ts";
-import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
@@ -371,6 +371,7 @@ describe("omp-session against the server", () => {
 			[SERVER_URL_ENV]: undefined,
 			[SERVER_URL_FILE_ENV]: flight.server!.running.urlFile,
 			[TOKEN_FILE_ENV]: flight.server!.tokenFile,
+			[ADMIN_TOKEN_FILE_ENV]: flight.server!.running.humanTokenFile,
 		};
 		for (const [k, v] of Object.entries(env)) {
 			saved.set(k, process.env[k]);
@@ -564,12 +565,11 @@ describe("omp-session against the server", () => {
 				place_path: BRAVO.main,
 				repo_label: BRAVO.label,
 			});
-			const wrongTower = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined });
+			const wrongTower = runRustResume(["flightplan", "resume", "omp-plan-1", "2", "nope"], { ...process.env, AIRPORT_SPACE: "other-space", OMPCODE: undefined, [ADMIN_TOKEN_FILE_ENV]: undefined });
 			expect(wrongTower.code).toBe(1);
 			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
 
-			// Person `/flightplan resume` slash command routes through `runAirport` -> `airport flightplan resume` using human-token.
-			process.env.AIRPORT_ADMIN_TOKEN_FILE = flight.server!.running.humanTokenFile;
+			// Person `/flightplan resume` slash command calls the server directly using the person token.
 			await commands.get("flightplan")!.handler("resume carry on", ctx);
 			expect(notifications).toContainEqual(["continued the plan", "info"]);
 			expect(sent.some(line => line.includes('continued the plan: "carry on"'))).toBe(true);
@@ -581,7 +581,7 @@ describe("omp-session against the server", () => {
 			expect(overlays).toHaveLength(1);
 			expect(overlays[0].component.render(120).join("\n")).toContain("Ship server plans");
 
-			// Person `/flightplan stop` slash command routes through `runAirport` -> `airport flightplan stop` while the screen is open, then tick refresh updates the view.
+			// Person `/flightplan stop` slash command calls the server directly using the person token while the screen is open, then tick refresh updates the view.
 			await commands.get("flightplan")!.handler("stop user halted", ctx);
 			expect(sent.some(line => line.includes('ended the plan: "user halted"'))).toBe(true);
 			const refreshed = Promise.withResolvers<void>();

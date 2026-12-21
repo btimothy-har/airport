@@ -148,9 +148,32 @@ pub fn fit(line: &str, width: usize) -> String {
     kept
 }
 
+pub fn encode_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            )
+        {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_segment_escapes_delimiters_and_preserves_unreserved() {
+        assert_eq!(encode_segment("sp1/owl-1@t9"), "sp1%2Fowl-1%40t9");
+        assert_eq!(encode_segment("a-b_c.d!~*'()"), "a-b_c.d!~*'()");
+    }
 
     #[test]
     fn scrub_strips_control_escape_and_bidi_characters() {
