@@ -214,12 +214,12 @@ const SECTIONS: { head: string; states: readonly TicketState[] }[] = [
 export const SHOWN = 3;
 /** `+N more`, the count after the names a short line shows; empty when nothing is left out. */
 export const moreText = (more: number): string => (more > 0 ? `+${more} more` : "");
-/** `waits for #4, #7`: the first three of `ids` and `+N more` after them, so a list line and the board's chip stay short; `ticket read` and the page name them all. */
+/** `waits for #4, #7`: the first three of `ids` and `+N more` after them, so a list line stays short; `ticket read` names them all. */
 export function waitsForText(ids: number[]): string {
 	return [`waits for ${ids.slice(0, SHOWN).map(id => `#${id}`).join(", ")}`, moreText(ids.length - SHOWN)].filter(Boolean).join(" ");
 }
 
-/** `labels bug, idea`: the first three labels by name and `+N more` after them, as `waitsForText` keeps a line short; `ticket read` and the page name them all. */
+/** `labels bug, idea`: the first three labels by name and `+N more` after them, as `waitsForText` keeps a line short; `ticket read` names them all. */
 export function labelsText(labels: Label[]): string {
 	return [`labels ${labels.slice(0, SHOWN).map(label => label.name).join(", ")}`, moreText(labels.length - SHOWN)].filter(Boolean).join(" ");
 }
