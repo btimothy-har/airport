@@ -843,6 +843,10 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(topicRes.status).toBe(201);
 		const topicView: { posts: { id: number }[] } = await topicRes.json();
 		const postId = topicView.posts[0].id;
+		// Per-tower isolation: advancing otherTowerId's cursor does not move towerId's cursor.
+		expect((await postJson(`/api/v1/towers/${otherTowerId}/inbox/read`, { cursor: 2 })).status).toBe(200);
+		expect(((await (await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: auth })).json()) as ControllerState).log_cursor).toBe(0);
+		expect(((await (await fetch(`${url}/api/v1/towers/${otherTowerId}/controller`, { headers: auth })).json()) as ControllerState).log_cursor).toBe(2);
 
 		// Mark read advances cursors forward only.
 		expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, { cursor: 2, post_cursor: postId })).status).toBe(200);
@@ -860,8 +864,6 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			post_cursor: postId,
 		});
 
-		// Per-tower isolation: marking on the other tower does not affect this tower.
-		expect((await postJson(`/api/v1/towers/${otherTowerId}/inbox/read`, { cursor: 1 })).status).toBe(200);
 		// Seed flight_conditions rows and verify cleared_conditions deletes only exact (flight_terminal, condition, hold_number) matches.
 		const seedDb = new Database(path.join(home, "airport.db"));
 		try {
