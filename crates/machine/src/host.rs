@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub trait Env {
@@ -24,6 +25,33 @@ pub fn env_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect()
+}
+
+#[cfg(unix)]
+pub fn user_home_dir() -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
+    unsafe {
+        let pw = libc::getpwuid(libc::geteuid());
+        if pw.is_null() || (*pw).pw_dir.is_null() {
+            return None;
+        }
+        let bytes = CStr::from_ptr((*pw).pw_dir).to_bytes();
+        (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+}
+
+#[cfg(not(unix))]
+pub fn user_home_dir() -> Option<PathBuf> {
+    None
+}
+
+/// Looks up the user's home directory from `HOME` or the system passwd database.
+pub fn user_home_from_env(env: &dyn Env) -> Option<PathBuf> {
+    env.get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(user_home_dir)
 }
 
 /// Minimal clock seam so HTTP retries, flight liveness, and plan formatting can be unit-tested deterministically.

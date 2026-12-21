@@ -8,7 +8,7 @@
 |---|---|
 | [layout-core.md](layout-core.md) | shared types and server-mapping helpers, `core/host/`, `core/format/` |
 | [`cli/src/`](../../cli/src/) | the tower, the ticket board's data, the flight operations, `airport sessions` |
-| [`crates/machine/src/`](../../crates/machine/src/) | Herdr core connection, host env/clock seams, text sanitizers, subprocess runner, git working copies |
+| [`crates/machine/src/`](../../crates/machine/src/) | Herdr core connection, host env/clock seams, text sanitizers, subprocess runner, git working copies, local omp transcript readers |
 | [layout-install.md](layout-install.md) | checkout install, server login agent, upgrades, extras |
 | [layout-omp-session.md](layout-omp-session.md) | the omp extensions, the flight plan engine, the reporter |
 | [layout-prompts.md](layout-prompts.md) | the role prompts and their builder, the plugin roots, skills and agents |

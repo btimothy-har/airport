@@ -185,31 +185,9 @@ impl ServerConfig {
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn user_home_dir() -> Option<PathBuf> {
-    use std::ffi::CStr;
-    use std::os::unix::ffi::OsStrExt;
-    unsafe {
-        let pw = libc::getpwuid(libc::geteuid());
-        if pw.is_null() || (*pw).pw_dir.is_null() {
-            return None;
-        }
-        let bytes = CStr::from_ptr((*pw).pw_dir).to_bytes();
-        (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn user_home_dir() -> Option<PathBuf> {
-    None
-}
-
 /// Looks up the user's home directory from `HOME` or the system passwd database.
 pub(crate) fn user_home(env: &dyn Env) -> Result<PathBuf, AirportError> {
-    env.get("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(user_home_dir)
+    airport_machine::user_home_from_env(env)
         .ok_or_else(|| AirportError::new("cannot locate user home directory"))
 }
 

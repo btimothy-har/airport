@@ -32,7 +32,6 @@ pub mod tower;
 pub mod upgrade;
 pub mod version;
 
-use airport_machine::Env;
 use std::io::{self, Write};
 use std::process::ExitCode;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +49,12 @@ impl AirportError {
 
 impl From<airport_machine::copies::CopyError> for AirportError {
     fn from(error: airport_machine::copies::CopyError) -> Self {
+        Self::new(error.message)
+    }
+}
+
+impl From<airport_machine::transcripts::TranscriptError> for AirportError {
+    fn from(error: airport_machine::transcripts::TranscriptError) -> Self {
         Self::new(error.message)
     }
 }
@@ -103,11 +108,7 @@ pub fn run_process() -> ExitCode {
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
     let cwd = std::env::current_dir().ok();
-    let user_home = env
-        .get("HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(auth::user_home_dir);
+    let user_home = airport_machine::user_home_from_env(&env);
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
