@@ -178,6 +178,12 @@ async fn waits_for_exit_and_timeout_and_grants_request_timeout_headroom() {
     assert_eq!(r1["method"], "terminal.wait");
     assert_eq!(r1["params"], json!({"terminal": "t1", "timeout": 5.0}));
     assert_eq!(r2["method"], "terminal.wait");
+    assert_eq!(r2["params"], json!({"terminal": "t1", "timeout": 0.08}));
+    let wr = |s: &str| WaitReason::from(s.to_owned());
+    assert_eq!(wr("status"), WaitReason::Status);
+    assert_eq!(wr("output"), WaitReason::Output);
+    assert_eq!(wr("not_started"), WaitReason::NotStarted);
+    assert_eq!(wr("x"), WaitReason::Other("x".into()));
 }
 
 #[tokio::test]

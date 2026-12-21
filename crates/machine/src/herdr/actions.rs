@@ -68,22 +68,25 @@ impl HerdrClient {
     /// Starts a terminal via `terminal.run` without waiting for it to finish.
     pub async fn run_terminal(&self, req: &RunTerminal) -> Result<Terminal, HerdrError> {
         if req.argv.is_empty() || req.argv[0].trim().is_empty() {
-            return Err(HerdrError::InvalidInput("argv must not be empty".into()));
+            return Err(HerdrError::InvalidInput(
+                "argv must start with a non-empty program".into(),
+            ));
         }
         if req.parent.is_some() && req.no_parent {
             return Err(HerdrError::InvalidInput(
-                "parent conflicts with no_parent".into(),
+                "parent and no_parent conflict".into(),
             ));
         }
         if req.parent.as_deref().is_some_and(|p| p.trim().is_empty()) {
             return Err(HerdrError::InvalidInput("parent must not be empty".into()));
         }
         let mut p = Map::from_iter([("argv".into(), json!(req.argv))]);
-        for (k, v) in [
+        let opts = [
             ("cwd", &req.cwd),
             ("name", &req.name),
             ("parent", &req.parent),
-        ] {
+        ];
+        for (k, v) in opts {
             if let Some(val) = v {
                 p.insert(k.into(), json!(val));
             }
