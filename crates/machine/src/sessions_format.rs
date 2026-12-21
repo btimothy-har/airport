@@ -41,9 +41,8 @@ fn stamp(at_ms: i64) -> String {
 }
 
 pub fn title_of(text: &str) -> String {
-    let read: String = prompt_line(text).chars().take(TITLE_CODE_POINTS).collect();
     let clean = INVISIBLE_RE
-        .replace_all(&read, "")
+        .replace_all(text, "")
         .replace(['\u{2028}', '\u{2029}'], " ");
     fit(&clean, TITLE_COLUMNS)
 }
