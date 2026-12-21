@@ -106,6 +106,14 @@ pub struct TowerListResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EndTowerResponse {
+    pub tower: Tower,
+    pub ended: bool,
+    pub released_tickets: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SessionRecord {
     pub key: String,
     pub terminal: String,

@@ -26,6 +26,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/towers/{tower_id}",
             get(get_tower).patch(update_tower),
         )
+        .route("/api/v1/towers/{tower_id}/end", post(end_tower))
         .route(
             "/api/v1/towers/{tower_id}/claim",
             post(claim_folder).delete(release_folder_claim),
@@ -180,6 +181,35 @@ pub async fn update_tower(
             Ok(view) => (StatusCode::OK, Json(view)).into_response(),
             Err(e) => map_err(e),
         },
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn end_tower(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+) -> Response {
+    if auth.identity.role != TokenRole::Human {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only human tokens can end towers",
+        );
+    }
+    match store::end_tower(&state.store, &state.events_tx, &tower_id) {
+        Ok(res) => {
+            for (token_id, token_file) in res.revoked_tokens {
+                state.connections.close_token(&token_id);
+                if let Some(path) = token_file {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            for key in res.ended_session_keys {
+                state.connections.cancel_timer(&tower_id, &key);
+            }
+            (StatusCode::OK, Json(res.response)).into_response()
+        }
         Err(e) => map_err(e),
     }
 }

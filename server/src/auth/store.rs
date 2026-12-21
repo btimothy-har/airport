@@ -351,6 +351,9 @@ pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenRespo
     let file_str = file_path.to_string_lossy().to_string();
 
     if let Err(err) = store.with_conn(|conn| {
+        if let Some(tid) = tower_id.as_deref() {
+            crate::agents::towers::store::require_tower_not_ended(conn, tid)?;
+        }
         conn.execute(
             "INSERT INTO tokens (token_id, token_hash, role, tower_id, flight_id, terminal_key, token_file, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

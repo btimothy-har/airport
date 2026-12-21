@@ -3,19 +3,22 @@ use crate::agents::flights::{
 };
 use crate::agents::sessions::{SessionActivity, SessionPresence};
 use crate::agents::towers::contract::{
-    ControllerInboxResponse, ControllerNewsResponse, ControllerState, FolderClaim,
-    FolderClaimHolder, InboxUnreadCounts, MarkControllerReadRequest, MarkInboxReadRequest,
-    ScrubContextResponse, Tower, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
-    TowerStatusResponse, TowerStatusTicketRef, UpdateControllerStateRequest, UpdateTowerRequest,
+    ControllerInboxResponse, ControllerNewsResponse, ControllerState, EndTowerResponse,
+    FolderClaim, FolderClaimHolder, InboxUnreadCounts, MarkControllerReadRequest,
+    MarkInboxReadRequest, ScrubContextResponse, Tower, TowerStatusFlight, TowerStatusPlanSummary,
+    TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef, UpdateControllerStateRequest,
+    UpdateTowerRequest,
 };
+use crate::contract::ServerEvent;
 use crate::message_board::store::unread_pilot_posts;
 use crate::store::{
     Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower, validate_workspace_id,
     workspace_conflict,
 };
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashSet;
+use tokio::sync::broadcast;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClockConfig {
@@ -79,6 +82,37 @@ pub(crate) fn require_tower(conn: &Connection, tower_id: &str) -> Result<(), Sto
     .optional()
     .map_err(internal)?
     .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
+    Ok(())
+}
+
+fn tower_ended_at(conn: &Connection, tower_id: &str) -> Result<Option<Option<i64>>, StoreError> {
+    conn.query_row(
+        "SELECT ended_at FROM towers WHERE id = ?1",
+        [tower_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(internal)
+}
+
+pub(crate) fn require_active_tower(conn: &Connection, tower_id: &str) -> Result<(), StoreError> {
+    match tower_ended_at(conn, tower_id)? {
+        None => Err(StoreError::NotFound(format!(
+            "tower '{tower_id}' not found"
+        ))),
+        Some(Some(_)) => Err(StoreError::Conflict(format!(
+            "tower '{tower_id}' has ended"
+        ))),
+        Some(None) => Ok(()),
+    }
+}
+
+pub(crate) fn require_tower_not_ended(conn: &Connection, tower_id: &str) -> Result<(), StoreError> {
+    if matches!(tower_ended_at(conn, tower_id)?, Some(Some(_))) {
+        return Err(StoreError::Conflict(format!(
+            "tower '{tower_id}' has ended"
+        )));
+    }
     Ok(())
 }
 
@@ -353,6 +387,11 @@ pub fn update_tower(
                 "tower '{tower_id}' not found"
             )));
         };
+        if existing.ended_at.is_some() {
+            return Err(StoreError::Conflict(format!(
+                "tower '{tower_id}' has ended"
+            )));
+        }
 
         if let (Some(prev), Some(next)) = (&existing.repo, &req.repo)
             && prev.key != next.key
@@ -418,6 +457,104 @@ pub fn update_tower(
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
         Ok(updated)
+    })
+}
+
+pub struct EndTowerResult {
+    pub response: EndTowerResponse,
+    pub revoked_tokens: Vec<(String, Option<String>)>,
+    pub ended_session_keys: Vec<String>,
+}
+
+pub fn end_tower(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    tower_id: &str,
+) -> Result<EndTowerResult, StoreError> {
+    let select_sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(internal)?;
+        let Some(existing) = tx
+            .query_row(&select_sql, params![tower_id], row_to_tower)
+            .optional()
+            .map_err(internal)?
+        else {
+            return Err(StoreError::NotFound(format!("tower '{tower_id}' not found")));
+        };
+        if existing.ended_at.is_some() {
+            return Ok(EndTowerResult {
+                response: EndTowerResponse { tower: existing, ended: false, released_tickets: Vec::new() },
+                revoked_tokens: Vec::new(),
+                ended_session_keys: Vec::new(),
+            });
+        }
+        let flight_count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM flights WHERE tower_id = ?1", params![tower_id], |r| r.get(0))
+            .map_err(internal)?;
+        if flight_count > 0 {
+            return Err(StoreError::Conflict(format!(
+                "tower '{tower_id}' still has {flight_count} flight(s): close them before ending the tower"
+            )));
+        }
+
+        let now = now_ms();
+        tx.execute("UPDATE towers SET ended_at = ?2, workspace_id = NULL, controller_json = NULL WHERE id = ?1", params![tower_id, now])
+            .map_err(internal)?;
+        tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
+        let revoked_tokens: Vec<(String, Option<String>)> = tx
+            .prepare("UPDATE tokens SET revoked_at = ?2 WHERE tower_id = ?1 AND revoked_at IS NULL RETURNING token_id, token_file")
+            .map_err(internal)?
+            .query_map(params![tower_id, now], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        let ended_session_keys: Vec<String> = tx
+            .prepare("UPDATE sessions SET presence = 'ended', presence_changed_at = ?2, grace_until = NULL, ended_reason = 'process_gone' WHERE tower_id = ?1 AND presence <> 'ended' RETURNING key")
+            .map_err(internal)?
+            .query_map(params![tower_id, now], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+
+        let (holder_prefix, ctrl_holder) =
+            (format!("{tower_id}/"), format!("controller:{tower_id}"));
+        let holders: Vec<String> = tx
+            .prepare("SELECT DISTINCT holder FROM tickets WHERE state IN ('claimed', 'blocked') AND holder IS NOT NULL ORDER BY holder ASC")
+            .map_err(internal)?
+            .query_map([], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        let (mut released_tickets, mut events) = (Vec::new(), Vec::new());
+        for holder in holders
+            .into_iter()
+            .filter(|h| h.starts_with(&holder_prefix) || h == &ctrl_holder)
+        {
+            let (tickets, evs) = crate::tickets::updates::release_tickets_for_holder_tx(
+                &tx,
+                cfg,
+                &holder,
+                "human",
+                "tower ended",
+                Some(tower_id),
+                now,
+            )?;
+            released_tickets.extend(tickets.into_iter().map(|t| t.id));
+            events.extend(evs);
+        }
+        released_tickets.sort_unstable();
+
+        let updated = tx.query_row(&select_sql, params![tower_id], row_to_tower).map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        for ev in events {
+            let _ = events_tx.send(ev);
+        }
+        Ok(EndTowerResult {
+            response: EndTowerResponse { tower: updated, ended: true, released_tickets },
+            revoked_tokens,
+            ended_session_keys,
+        })
     })
 }
 
@@ -1445,6 +1582,7 @@ pub fn claim_folder(
         if !active {
             return Ok(ClaimOutcome::TokenRevoked);
         }
+        require_active_tower(&tx, tower_id)?;
         let place_key = tower_place_key(&tx, tower_id)?;
         let existing = tx
             .query_row(

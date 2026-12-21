@@ -172,6 +172,9 @@ mod paths {
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn update_tower() {}
 
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/end", params(("tower_id" = String, Path)), responses((status = 200, body = EndTowerResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
+    pub async fn end_tower() {}
+
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), responses((status = 200, body = FlightViewListResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_flights() {}
 
@@ -331,7 +334,7 @@ impl Modify for SecurityAddon {
         paths::list_message_board_topics, paths::create_message_board_topic, paths::get_message_board_topic,
         paths::post_message_board_message, paths::subscribe_message_board_topic, paths::unsubscribe_message_board_topic,
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
-        paths::update_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
+        paths::update_tower, paths::end_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
         paths::goodbye_session, paths::ended_session, paths::report_session_activity,
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
@@ -345,7 +348,7 @@ impl Modify for SecurityAddon {
         paths::machine_answer_plan,
     ),
     components(schemas(
-        ErrorResponse, HealthResponse, Tower, TowerView, CreateTowerRequest, TowerListResponse, TowerViewListResponse,
+        ErrorResponse, HealthResponse, Tower, TowerView, CreateTowerRequest, EndTowerResponse, TowerListResponse, TowerViewListResponse,
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,
@@ -431,7 +434,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 88);
+        assert_eq!(op_count, 89);
     }
 
     #[tokio::test]
@@ -539,6 +542,7 @@ mod tests {
             ("delete", "/api/v1/towers/{tower_id}/sessions"),
             ("patch", "/api/v1/towers/{tower_id}/sessions/{session_key}"),
             ("patch", "/api/v1/towers/{tower_id}"),
+            ("post", "/api/v1/towers/{tower_id}/end"),
             ("get", "/api/v1/towers/{tower_id}/controller"),
             ("patch", "/api/v1/towers/{tower_id}/controller"),
             ("get", "/api/v1/towers/{tower_id}/controller/news"),

@@ -4,7 +4,7 @@ use crate::agents::sessions::contract::{
     SessionPresence, SessionPresenceEventData, SessionView, UpdateSessionRequest,
 };
 use crate::agents::towers::TowerView;
-use crate::agents::towers::store::require_tower;
+use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::auth::store::random_hex;
 use crate::connections::ConnectionRegistry;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
@@ -313,7 +313,7 @@ pub fn register_session(
     let now = now_ms();
     let (view, replaced_run, event) = store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
+        require_active_tower(&tx, tower_id)?;
         let existing: Option<(String, String)> = tx
             .query_row(
                 "SELECT run_id, presence FROM sessions WHERE tower_id = ?1 AND key = ?2",
