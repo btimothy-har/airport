@@ -1,9 +1,8 @@
 //! Read-only listing of earlier sessions of a tower's folder (`GET /api/v1/machine/towers/{tower_id}/sessions`).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use airport_machine::copies::real;
 use airport_machine::flight_state::{flight_of_session, flight_session_key, tower_session_prefix};
 use airport_machine::host::{Env, ProcessEnv, user_home_from_env};
 use airport_machine::sessions_format::{
@@ -13,7 +12,7 @@ use airport_machine::text::scrub;
 use airport_machine::transcripts::{
     controller_files, omp_sessions_folder, session_files, times_of,
 };
-use airport_protocol::{MachineSessionEntry, MachineSessionKind, MachineSessionsResponse, Tower};
+use airport_protocol::{MachineSessionEntry, MachineSessionKind, MachineSessionsResponse};
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -22,10 +21,11 @@ use serde::Deserialize;
 use crate::agents::flights::store::list_flights;
 use crate::agents::sessions::store::list_sessions as list_session_rows;
 use crate::contract::api_error;
+use crate::machine::live::tower_label;
 use crate::routes::{AppState, map_err};
 use crate::store::{Store, StoreError, internal};
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct MachineSessionsQuery {
     pub flight: Option<String>,
     pub limit: Option<String>,
@@ -53,11 +53,7 @@ pub async fn handle_list_sessions(
     {
         Ok(Ok(resp)) => Json(resp).into_response(),
         Ok(Err(err)) => map_err(err),
-        Err(err) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            err.to_string(),
-        ),
+        Err(err) => map_err(internal(err)),
     }
 }
 
@@ -79,21 +75,6 @@ fn airport_home(env: &dyn Env) -> Result<PathBuf, StoreError> {
     user_home_from_env(env)
         .map(|h| h.join(".local/state/airport"))
         .ok_or_else(|| StoreError::Internal("HOME is not set".into()))
-}
-
-fn tower_label(t: &Tower) -> &str {
-    t.label
-        .as_deref()
-        .or(t.repo_label.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            Path::new(&t.place_path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or(&t.place_path)
 }
 
 fn claimed_tickets_by_holder(store: &Store) -> Result<HashMap<String, Vec<i64>>, StoreError> {
@@ -124,15 +105,13 @@ fn build_sessions(
     let tower = store
         .get_tower(tower_id)?
         .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
-    let folder_of = |t: &Tower| real(Path::new(t.folder.as_deref().unwrap_or(&t.place_path)));
-    let target = folder_of(&tower);
     let home = airport_home(&ProcessEnv)?;
 
     let mut places = Vec::new();
     for t in store
         .list_all_towers()?
         .into_iter()
-        .filter(|t| folder_of(t) == target)
+        .filter(|t| t.place_key == tower.place_key)
     {
         let flights = list_flights(store, &t.id)?;
         let rows = list_session_rows(store, &t.id, Some(&tower_session_prefix(&t.id)))?;
@@ -158,7 +137,7 @@ fn build_sessions(
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         {
-            let label = title_of(tower_label(&listed));
+            let label = title_of(tower_label(&listed).unwrap_or(&listed.place_path));
             let dir = home.join("spaces").join(&listed.id).join("sessions");
             for (id, file) in controller_files(&dir).map_err(internal)? {
                 let times = times_of(&file).map_err(internal)?;
@@ -249,7 +228,7 @@ fn build_sessions(
     let held = claimed_tickets_by_holder(store)?;
     let mut lines = vec![format!(
         "Earlier sessions of the {} tower's folder, newest first {SESSIONS_MARK}:",
-        scrub(tower_label(&tower))
+        scrub(tower_label(&tower).unwrap_or(&tower.place_path))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
     for (mut entry, workspace, key, path) in entries {

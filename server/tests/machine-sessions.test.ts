@@ -67,6 +67,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		await client.agents.registerSession(otherTower.id, { key: `${otherTower.id}/fx@tx`, terminal: "tx", omp_session_id: "omp-other" });
 
 		const tClosed = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T08-00-00-000Z_omp-closed.jsonl", JSON.stringify({ type: "title", title: "Old\u200Bwork" }));
+		const tEarlier = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T09-00-00-000Z_omp-earlier.jsonl", JSON.stringify({ type: "title", title: "Earlier work" }));
 		const tListed = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T11-00-00-000Z_omp-listed.jsonl", JSON.stringify({ type: "title", title: "Ignored" }));
 		const tCtrl = writeTranscript(path.join(airportHome, "spaces", newTower.id, "sessions"), "2026-12-21T10-00-00-000Z_ctrl1.jsonl", JSON.stringify({ type: "session" }));
 
@@ -75,8 +76,16 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const tkClaimed = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Claimed", body: "b" });
 		await client.tickets.postUpdate(tkClaimed.id, { state: "ready", text: "ready" });
 		await pilotClient.tickets.postUpdate(tkClaimed.id, { state: "claimed", text: "taking" });
-		const tkReady = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Ready", body: "b" });
-		await client.tickets.postUpdate(tkReady.id, { state: "ready", text: "ready" });
+		const tkBlocked = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Blocked", body: "b" });
+		await client.tickets.postUpdate(tkBlocked.id, { state: "ready", text: "ready" });
+		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "claimed", text: "taking" });
+		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "blocked", text: "waiting" });
+
+		// A controller PATCHing its mutable folder to another tower's path cannot read that tower's sessions.
+		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: newTower.id, flight_id: null, terminal_key: `controller:${newTower.id}` });
+		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ownCtrl.tokenFile });
+		await ctrlClient.agents.updateTower(newTower.id, { folder: repoB });
+
 		const snapFs = () => [
 			fs.existsSync(path.join(home, "airport.db")) ? fs.readFileSync(path.join(home, "airport.db")) : null,
 			fs.existsSync(path.join(home, "airport.db-wal")) ? fs.readFileSync(path.join(home, "airport.db-wal")) : null,
@@ -84,24 +93,25 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 			fs.readdirSync(path.join(airportHome, "spaces", newTower.id, "sessions")).sort(),
 		];
 		const before = snapFs();
-		const res = await client.machine.listSessions(newTower.id);
+		const res = await ctrlClient.machine.listSessions(newTower.id);
 		expect(snapFs()).toEqual(before);
 		expect(res.more).toBe(0);
 		expect(res.sessions.map(s => [s.name, s.kind, s.tower_id, s.title, s.held_tickets])).toEqual([
 			["f1", "listed", newTower.id, "Active task", [tkClaimed.id]],
 			["controller", "controller", newTower.id, "repo-a", []],
+			["f1", "earlier", newTower.id, "Earlier work", []],
 			["f0", "closed", oldTower.id, "Oldwork", []],
-			["f1", "earlier", newTower.id, undefined, []],
 		]);
-		expect(res.sessions.slice(0, 3).map(s => s.session_file)).toEqual([tListed, tCtrl, tClosed]);
+		expect(res.sessions.map(s => s.session_file)).toEqual([tListed, tCtrl, tEarlier, tClosed]);
 		expect(res.text).toContain("Earlier sessions of the repo-a tower's folder, newest first");
 		expect(res.text).toContain(`- f1 [listed] Active task\n  workspace sp_attached, terminal t2, worktree ${repoA}-wt-f1`);
 		expect(res.text).toContain(`  omp session omp-listed\n  session file ${tListed}\n  holds #${tkClaimed.id} claimed`);
 		expect(res.text).toContain(`- controller [controller] repo-a\n  workspace sp_attached`);
 		expect(res.text).toContain(`- f0 [closed] Oldwork\n  workspace ${oldTower.id}, terminal t0, worktree ${repoA}-wt-f0`);
 		expect(res.text).toContain("  started ");
-		expect(res.text).not.toContain(`#${tkReady.id}`);
-		expect(res.text).not.toContain(otherTower.id);
+		expect(res.text).not.toContain(`#${tkBlocked.id}`);
+		expect((await client.machine.listSessions(newTower.id, { flight: "" })).sessions).toHaveLength(4);
+		expect((await client.machine.listSessions(newTower.id, { limit: 50 })).sessions).toHaveLength(4);
 		expect((await client.machine.listSessions(newTower.id, { flight: "controller" })).sessions.map(s => s.kind)).toEqual(["controller"]);
 		const limited = await client.machine.listSessions(newTower.id, { flight: "f1", limit: 1 });
 		expect(limited.sessions.map(s => s.kind)).toEqual(["listed"]);
