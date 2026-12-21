@@ -77,24 +77,6 @@ export const INSTALLED = "0.3.0 abcdef1234567890\n";
 export const AIRPORT_FACT = "- Airport: 0.2.0 (0123456)";
 export const NOTICE = "airport was updated: /restart this session when the input box is empty";
 
-// Records each call (arguments one per NUL-terminated record, input, and the variables a test looks at), then prints what the test scripted; with `hang` it then
-// starts a child in the background, which keeps the pipes open, records the child's pid in `child`, and never ends.
-const FAKE_AIRPORT = `#!/bin/sh
-here=\${0%/*}
-n=1
-while [ -e "$here/calls/$n.args" ]; do n=$((n + 1)); done
-: > "$here/calls/$n.args"
-for arg in "$@"; do printf '%s\\0' "$arg" >> "$here/calls/$n.args"; done
-printf 'OMPCODE=%s\\nAIRPORT_HOME=%s\\nHC_PROBE=%s\\nAIRPORT_FLIGHT=%s\\nAIRPORT_SPACE=%s\\nAIRPORT_ROLE=%s\\n' "\${OMPCODE-unset}" "\${AIRPORT_HOME-unset}" "\${HC_PROBE-unset}" "\${AIRPORT_FLIGHT-unset}" "\${AIRPORT_SPACE-unset}" "\${AIRPORT_ROLE-unset}" > "$here/calls/$n.env"
-cat > "$here/calls/$n.stdin"
-if [ -f "$here/sleep" ]; then sleep "$(cat "$here/sleep")"; : > "$here/slept"; fi
-if [ -f "$here/hang" ]; then cat "$here/out"; sleep 60 & echo $! > "$here/child"; exec sleep 60; fi
-if [ "$1" = status ] && [ "$#" -eq 1 ] && [ -f "$here/listing" ]; then cat "$here/listing"; elif [ -f "$here/out" ]; then cat "$here/out"; fi
-if [ -f "$here/err" ]; then cat "$here/err" >&2; fi
-code=0
-if [ -f "$here/exit" ]; then read -r code < "$here/exit"; fi
-exit "$code"
-`;
 const fakeGit = `#!/bin/sh
 here=\${0%/*}
 printf '%s\\t' "$@" >> "$here/../git.log"
@@ -187,10 +169,8 @@ export interface Tool {
 	execute: (id: string, params: object, signal: AbortSignal | undefined, onUpdate: undefined, ctx: Ctx) => Promise<{ content: { type: string; text: string }[]; isError?: boolean }>;
 }
 export interface Outcome { text: string; isError?: boolean }
-interface Call { args: string[]; stdin: string; env: Record<string, string> }
 /** One start of the scripted reporter: its arguments, the variables it saw, its folder and the report it was given. */
 interface Reporter { args: string[]; env: string[]; cwd: string; report: { title: string; happened: string; expected: string; evidence: string } }
-export interface FlightStatus { id: string; title?: string; terminal: string; session: string; condition?: string; planHolds?: number }
 
 export interface BootServerOptions {
 	/** An already-running test server (from `testing/server.ts`), or omit to start a fresh one on a temp home. */
@@ -248,9 +228,6 @@ export interface Rig {
 	run: (tool: "ticket" | "flight" | "flightplan" | "report" | "scratchpad" | "board", params: object, ctx?: Ctx) => Promise<Outcome>;
 	/** Runs the timer's callback once, which must hand back a promise, and waits for it: the round's. */
 	round: () => Promise<void>;
-	/** Scripts what the `airport` program prints and exits with; what is not given is removed. `listing` is what `status` with no `--json` prints, instead of `out`. With `hang` it prints `out`, starts a child and never ends. */
-	program: (reply: { out?: string; err?: string; exit?: number; listing?: string; hang?: boolean; sleep?: number }) => void;
-	calls: () => Call[];
 	/** The reporters the scripted omp was started as. */
 	reporters: () => Reporter[];
 	/** The extension's `REPORT_LIMITS`, which a test may change. */
@@ -280,8 +257,8 @@ export async function boot(
 	const bindings = await rigKeybindings();
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-omp-")));
 	const [home, userHome, bin] = ["home", "user", "bin"].map(name => path.join(dir, name));
-	for (const folder of [home, userHome, bin, path.join(dir, "calls")]) fs.mkdirSync(folder);
-	// The extension finds the program in the folder above its own, and its imports beside that folder.
+	for (const folder of [home, userHome, bin]) fs.mkdirSync(folder);
+	// The extension reads its templates and imports beside its folder.
 	fs.mkdirSync(path.join(dir, "prompts", "templates"), { recursive: true });
 	fs.writeFileSync(path.join(dir, "prompts", "templates", "CONTROLLER_TEMPLATE.md"), controllerTemplate());
 	for (const [folder, file] of [
@@ -298,7 +275,6 @@ export async function boot(
 		["shared/server", "board.ts"],
 		["shared/server", "machine.ts"],
 		["shared", "lifecycle.ts"],
-		["shared", "airport-process.ts"],
 		["shared", "tool-reply.ts"],
 		["shared", "status-format.ts"],
 		["shared", "turns.ts"],
@@ -331,7 +307,6 @@ export async function boot(
 	fs.symlinkSync(path.join(SOURCE, "core"), path.join(dir, "core"));
 	fs.symlinkSync(path.join(SOURCE, "client"), path.join(dir, "client"));
 	if (OMP_NODE_MODULES) fs.symlinkSync(OMP_NODE_MODULES, path.join(dir, "node_modules"));
-	fs.writeFileSync(path.join(dir, "airport"), FAKE_AIRPORT, { mode: 0o755 });
 	for (const [name, body] of [["git", fakeGit], ["omp", FAKE_OMP], ["hc", FORBIDDEN], ["herdr-app", FORBIDDEN], ["gh", FAKE_GH]]) fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
 
 	let serverHandle: Rig["server"];
@@ -473,21 +448,6 @@ export async function boot(
 			const returned = timer.run();
 			expect(returned).toBeInstanceOf(Promise);
 			await returned;
-		},
-		program: ({ out, err, exit, listing, hang, sleep }) => {
-			const files: [string, string | undefined][] = [["out", out], ["err", err], ["exit", exit === undefined ? undefined : String(exit)], ["listing", listing], ["hang", hang ? "" : undefined], ["sleep", sleep === undefined ? undefined : String(sleep)]];
-			for (const [name, value] of files) {
-				if (value === undefined) fs.rmSync(path.join(dir, name), { force: true });
-				else fs.writeFileSync(path.join(dir, name), value);
-			}
-		},
-		calls: () => {
-			const found: Call[] = [];
-			for (let n = 1; fs.existsSync(path.join(dir, "calls", `${n}.args`)); n++) {
-				const read = (extension: string): string => fs.readFileSync(path.join(dir, "calls", `${n}.${extension}`), "utf8");
-				found.push({ args: read("args").split("\0").slice(0, -1), stdin: read("stdin"), env: Object.fromEntries(read("env").trimEnd().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)])) });
-			}
-			return found;
 		},
 		gitCalls: () => (fs.existsSync(path.join(dir, "git.log")) ? fs.readFileSync(path.join(dir, "git.log"), "utf8").split("\n").slice(0, -1).map(line => line.split("\t").slice(0, -1)) : []),
 		gitProbes: () => (fs.existsSync(path.join(dir, "git.probe")) ? fs.readFileSync(path.join(dir, "git.probe"), "utf8").trimEnd().split("\n") : []),

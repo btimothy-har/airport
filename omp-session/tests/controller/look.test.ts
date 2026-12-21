@@ -60,7 +60,6 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitFor(() => controller.sent.length === 2);
 		expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
 		expect(controller.sent[1][0]).not.toContain("secret pilot body 999");
-		expect(controller.calls()).toEqual([]);
 	});
 
 	test("defers pushes received while busy until AFTER_TURN_MS after terminal agent_end, cancels when total drops to 0 or on shutdown, and ignores non-terminal agent_end", async () => {

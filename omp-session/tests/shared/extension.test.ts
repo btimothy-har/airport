@@ -179,7 +179,6 @@ describe("roles", () => {
 		for (const params of [{ op: "status" }, { op: "updates" }, { op: "watch", seconds: 10 }, { op: "new", flight: "a", title: "t", charter: "c" }, { op: "send" }]) {
 			expect(await controller.run("flight", params, sub)).toEqual(refused("Only the controller runs flights."));
 		}
-		expect(controller.calls()).toEqual([]);
 		expect(controller.timers).toEqual([]);
 	});
 
@@ -249,7 +248,6 @@ describe("the environment", () => {
 		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
 		expect(await controller.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("a controller cannot claim"));
 		expect((await controller.run("flight", { op: "start", flight: "a" })).isError).toBe(true);
-		expect(controller.calls()).toEqual([]);
 	});
 
 	test("git is started with the process's environment as it is at the call", async () => {
