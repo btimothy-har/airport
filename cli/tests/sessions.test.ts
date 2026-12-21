@@ -33,7 +33,7 @@ describeCli("airport sessions", target => {
 		fs.symlinkSync(f.repo, repoLink);
 		const oldPlaceKey = `${f.placeKey}-old`;
 		for (const [id, place_key, p, repo_label] of [["spA", oldPlaceKey, repoLink, "alpha-old"], ["spB", f.placeKey, f.repo, "alpha"], ["spC", otherDir, otherDir, "gamma"]] as const) {
-			await admin.agents.createTower({ id, place_key, place_path: p, repo_label });
+			await admin.agents.createTower({ id, workspace_id: id, place_key, place_path: p, repo_label });
 		}
 		await admin.agents.upsertFlight("spB", "f1", {
 			id: "f1",

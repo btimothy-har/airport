@@ -349,6 +349,24 @@ impl Store {
         Ok(rows)
     }
 
+    pub(crate) fn list_all_towers(&self) -> Result<Vec<Tower>, StoreError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| StoreError::Internal(e.to_string()))?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {TOWER_COLS} FROM towers ORDER BY created_at ASC, id ASC"
+            ))
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map([], row_to_tower)
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        Ok(rows)
+    }
+
     pub fn get_tower(&self, id: &str) -> Result<Option<Tower>, StoreError> {
         let conn = self
             .conn

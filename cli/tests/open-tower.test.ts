@@ -90,17 +90,18 @@ describeCli("airport open tower CLI specs", target => {
 		const towerTab = sp1.tabs[0];
 		expect(towerTab.name).toBe("tower");
 
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		const [{ id }] = await admin.agents.listTowers();
 		// Launch environment keeps admin token out and passes server URL file + controller token link.
 		const argv = f.world.did("tab.new")[0].argv as string[];
 		const uIdx = argv.indexOf("-u");
 		expect(uIdx).toBeGreaterThan(-1);
 		expect(argv[uIdx + 1]).toBe("AIRPORT_ADMIN_TOKEN_FILE");
 		expect(argv.some(w => w.startsWith("AIRPORT_SERVER_URL_FILE="))).toBe(true);
-		expect(argv.some(w => w.startsWith("AIRPORT_TOKEN_FILE=") && w.endsWith("spaces/sp1/controller.token"))).toBe(true);
+		expect(argv.some(w => w.startsWith("AIRPORT_TOKEN_FILE=") && w.endsWith(`spaces/${id}/controller.token`))).toBe(true);
 		expect(argv.some(w => w.includes(f.server!.humanTokenFile))).toBe(false);
 
-		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual(["sp1"]);
+		expect((await admin.agents.listFolderClaims(f.placeKey)).map(c => c.tower_id)).toEqual([id]);
 
 		const tabNewCount = f.world.did("tab.new").length;
 		f.world.shown = { space: "sp1", tab: sp1.tabs[1].id };
@@ -116,35 +117,54 @@ describeCli("airport open tower CLI specs", target => {
 		);
 		expect(f.world.did("tab.new")).toHaveLength(tabNewCount);
 		expect(() => fs.lstatSync(path.join(path.dirname(f.repo), "state", "spaces", "sp2", "controller.token"))).toThrow();
-		expect((await admin.agents.listTowers()).map(t => t.id)).toEqual(["sp1"]);
+		expect((await admin.agents.listTowers()).map(t => t.id)).toEqual([id]);
 		expect(sp2.tabs.some(t => t.name === "tower")).toBe(false);
 	});
 
-	test("opening a tower and launching a flight label both terminals with their Airport identities", async () => {
+	test("reopening a folder in a new workspace preserves its tower, flight, read markers and controller session", async () => {
 		const f = await createCliFixture({ server: true });
 		const runTarget = withTempInstall(target);
-		const space = f.world.space("sp1", f.repo);
-		f.world.shown = { space: "sp1", tab: space.tabs[0].id };
+		const space = f.world.space("ws-1", f.repo);
+		f.world.shown = { space: "ws-1", tab: space.tabs[0].id };
 
 		const opened = await f.run(runTarget, ["open", "tower"]);
 		expect(opened).toMatchObject({ code: 0, stderr: "" });
+		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
+		const [{ id }] = await admin.agents.listTowers({ workspace_id: "ws-1" });
+		expect(id).toMatch(/^tw_[0-9a-f]{16}$/);
+		expect(f.world.did("tab.new")[0].argv).toContain(`AIRPORT_SPACE=${id}`);
 		const controller = space.tabs[0].terminals[0];
 		expect(f.world.terminals.get(controller)?.labels).toEqual({
-			"airport.tower": "sp1",
+			"airport.tower": id,
 			"airport.role": "controller",
 		});
 
 		const launched = await f.run(runTarget, ["new"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: controller },
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: id, HC_TERMINAL_ID: controller },
 			stdin: JSON.stringify({ id: "kestrel-10", title: "Fix parser", charter: "Ship it" }),
 		});
 		expect(launched).toMatchObject({ code: 0, stderr: "" });
-		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const [flight] = await admin.agents.listFlights("sp1");
+		const [flight] = await admin.agents.listFlights(id);
 		expect(f.world.terminals.get(flight.terminal)?.labels).toEqual({
-			"airport.tower": "sp1",
+			"airport.tower": id,
 			"airport.role": "flight",
 			"airport.flight": "kestrel-10",
 		});
+		await admin.agents.markControllerRead(id, { cursor: 7, post_cursor: 4, conditions: [] });
+		f.world.spaces.splice(f.world.spaces.indexOf(space), 1);
+		f.world.terminals.delete(controller);
+		const [work] = f.world.space("ws-2", f.repo).tabs;
+		f.world.shown = { space: "ws-2", tab: work.id };
+
+		expect(await f.run(runTarget, ["open", "tower"])).toMatchObject({ code: 0, stderr: "" });
+		expect(await admin.agents.listTowers()).toMatchObject([{ id, workspace_id: "ws-2" }]);
+		expect(await admin.agents.listFlights(id)).toEqual([flight]);
+		expect(await admin.agents.getControllerNews(id)).toMatchObject({ cursor: 7, post_cursor: 4 });
+		expect(f.world.did("tab.new").at(-1)).toMatchObject({ space: "ws-2", argv: expect.arrayContaining([
+			`AIRPORT_SPACE=${id}`, `--session-dir=${path.join(path.dirname(f.repo), "state", "spaces", id, "sessions")}`, "--continue",
+		]) });
+		const status = await f.run(runTarget, ["status", "--json"], { env: { HC_TERMINAL_ID: work.terminals[0] } });
+		expect(status).toMatchObject({ code: 0, stderr: "" });
+		expect(JSON.parse(status.stdout).space).toBe(id);
 	}, 30_000);
 });

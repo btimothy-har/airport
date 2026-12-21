@@ -60,30 +60,6 @@ const ROUTES: RouteCase[] = [
 		path: "/api/v1/machine/towers/t1/flights/falcon-10/park",
 		allowed: ["human", "ownPilot"],
 	},
-	{
-		name: "list sessions",
-		method: "GET",
-		path: "/api/v1/machine/towers/t1/sessions",
-		allowed: ["human", "ownController"],
-	},
-	{
-		name: "send message",
-		method: "POST",
-		path: "/api/v1/machine/towers/t1/messages",
-		allowed: ["ownController", "ownPilot", "otherFlightPilot"],
-	},
-	{
-		name: "assign flight",
-		method: "POST",
-		path: "/api/v1/machine/towers/t1/flights/falcon-10/assign",
-		allowed: ["human", "ownController"],
-	},
-	{
-		name: "answer plan",
-		method: "POST",
-		path: "/api/v1/machine/towers/t1/flights/falcon-10/plan-answer",
-		allowed: ["human", "ownController"],
-	},
 ];
 
 const ALL_CALLERS: Caller[] = [

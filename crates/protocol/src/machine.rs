@@ -176,7 +176,7 @@ pub struct AnswerPlanRequest {
     pub action: PlanAnswerAction,
     pub holds: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
+    #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub words: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
