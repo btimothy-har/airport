@@ -1,7 +1,7 @@
 use super::launch_flight_tests::{Harness, ScriptedRunner, out};
 use super::*;
-use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, spawn_http};
+use airport_machine::env_of;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 

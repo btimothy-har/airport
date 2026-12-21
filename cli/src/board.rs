@@ -1,6 +1,7 @@
 //! Server-mode board output for `airport board <space id> [--scope ...] [--assignee ...] [--label ...] [--find ...]`.
 //! Transport faults (status 0) print the shared HTTP client's message.
 
+use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
 use crate::text::{scrub, trim_js};
@@ -8,7 +9,7 @@ use crate::ticket_format::{
     Badge, Chip, LatestItem, SHOWN, ago, chips_of, holder_text, https_url, latest_of, log_line,
     option_of, pull_text, state_badge, waits_for_text, who,
 };
-use crate::{AirportError, Clock, Env, SystemClock};
+use airport_machine::{Clock, Env, SystemClock};
 use airport_protocol::{
     FlightListResponse, FlightRecord, ListedTicket, TicketListResponse, TicketPlace,
     TicketPlaceListResponse, TicketState, Tower,

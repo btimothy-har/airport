@@ -9,8 +9,8 @@ use super::types::AppSpace;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
-use crate::{Clock, SystemClock};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::{Clock, SystemClock};
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;
 use std::fs;
@@ -470,7 +470,7 @@ fn give_tower_cli_exit_code_1_on_older_server() {
             let _ = std::io::Read::read(&mut s, &mut buf);
             let _ = std::io::Write::write_all(&mut s, resp_s.as_bytes());
         });
-        let env = crate::test_env::env_of(&[
+        let env = airport_machine::env_of(&[
             ("AIRPORT_HOME", &f.home.display().to_string()),
             ("AIRPORT_SERVER_URL", &format!("http://{addr}")),
             ("AIRPORT_ADMIN_TOKEN_FILE", &tok.display().to_string()),

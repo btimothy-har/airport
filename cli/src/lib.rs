@@ -33,9 +33,9 @@ pub mod tower;
 pub mod upgrade;
 pub mod version;
 
+use airport_machine::Env;
 use std::io::{self, Write};
 use std::process::ExitCode;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AirportError {
     pub message: String,
@@ -49,66 +49,6 @@ impl AirportError {
     }
 }
 
-pub trait Env {
-    fn get(&self, key: &str) -> Option<String>;
-}
-
-pub struct ProcessEnv;
-
-impl Env for ProcessEnv {
-    fn get(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok()
-    }
-}
-
-/// Minimal clock seam so HTTP retries, flight liveness, and plan formatting can be unit-tested deterministically.
-pub trait Clock {
-    fn now(&self) -> Instant;
-    fn sleep(&self, duration: Duration);
-    fn epoch_ms(&self) -> i64;
-    fn now_system(&self) -> SystemTime {
-        let ms = self.epoch_ms();
-        if ms >= 0 {
-            UNIX_EPOCH + Duration::from_millis(ms as u64)
-        } else {
-            UNIX_EPOCH - Duration::from_millis(ms.unsigned_abs())
-        }
-    }
-}
-
-impl<C: Clock + ?Sized> Clock for &C {
-    fn now(&self) -> Instant {
-        (*self).now()
-    }
-
-    fn sleep(&self, duration: Duration) {
-        (*self).sleep(duration);
-    }
-
-    fn epoch_ms(&self) -> i64 {
-        (*self).epoch_ms()
-    }
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    fn sleep(&self, duration: Duration) {
-        std::thread::sleep(duration);
-    }
-
-    fn epoch_ms(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0)
-    }
-}
 #[cfg(unix)]
 fn stdout_columns() -> Option<usize> {
     unsafe {
@@ -152,9 +92,9 @@ fn wait_any_key() {
 }
 
 pub fn run_process() -> ExitCode {
-    let env = ProcessEnv;
+    let env = airport_machine::ProcessEnv;
     let runner = airport_machine::run::SystemRunner;
-    let clock = SystemClock;
+    let clock = airport_machine::SystemClock;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());
     let cwd = std::env::current_dir().ok();
@@ -200,25 +140,6 @@ pub fn run_process() -> ExitCode {
         wait_any_key();
     }
     ExitCode::from(out.code)
-}
-
-#[cfg(test)]
-pub(crate) mod test_env {
-    use super::Env;
-    use std::collections::HashMap;
-
-    impl Env for HashMap<String, String> {
-        fn get(&self, key: &str) -> Option<String> {
-            HashMap::get(self, key).cloned()
-        }
-    }
-
-    pub(crate) fn env_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-            .collect()
-    }
 }
 
 #[cfg(test)]

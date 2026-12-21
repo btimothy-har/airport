@@ -1,7 +1,8 @@
 //! Folder choosers (`yazi` and `lazygit`).
 
+use crate::AirportError;
 use crate::copies::real;
-use crate::{AirportError, Env};
+use airport_machine::Env;
 use airport_machine::run::{CommandRunner, RunOptions};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -254,7 +255,7 @@ fn yazi_config(dir: &Path, env: &dyn Env, user_home: &Path) -> Result<PathBuf, A
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(tag: &str) -> PathBuf {

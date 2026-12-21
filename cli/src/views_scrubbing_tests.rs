@@ -1,7 +1,7 @@
 use crate::scratchpad::{run_scratchpad, scratchpad_text};
-use crate::test_env::env_of;
 use crate::test_support::spawn_http;
 use crate::ticket_views::{listing_text, run_tickets, ticket_text};
+use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{
     ListedTicket, ScratchpadEntry, Ticket, TicketState, TicketUpdate, TicketUpdateKind, TicketView,

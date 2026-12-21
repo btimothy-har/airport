@@ -1,6 +1,7 @@
 //! `airport flightplan` (controller `show`/`continue`/`approve`/`refuse` and person
 //! `resume`/`stop`).
 
+use crate::AirportError;
 use crate::delivery::{
     DELIVERY_MS, delivery_matches_send, is_delivered, run_wait_interruptible, stop_flag,
     throw_for_stopped_delivery, throw_for_wait_outcome,
@@ -12,8 +13,8 @@ use crate::messages::finish_wait;
 use crate::ops::{TowerContext, flight_of};
 use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
 use crate::text::{CONTROLLER_SENDER, check_text, scrub, trim_js};
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::CommandRunner;
+use airport_machine::{Clock, Env};
 use airport_protocol::{
     CreateDeliveryRequest, CreateDeliveryResponse, DeliveryKind, Plan, PlanAct, PlanActRequest,
     PlanActor, PlanAnswerAction, PlanHoldReason, PlanState, SessionListResponse,
@@ -348,7 +349,7 @@ pub fn run_flightplan_person(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
     use airport_machine::run::{CommandOutput, RunOptions};
 
     fn sv(items: &[&str]) -> Vec<String> {

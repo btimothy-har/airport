@@ -1,5 +1,6 @@
 //! Server `api_version` preflight, install-folder check, and seams for `airport open tower`.
 
+use crate::AirportError;
 use crate::auth::{airport_home, user_home_with_override};
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, app_json};
@@ -14,8 +15,8 @@ use crate::tower::tower_tab::{
     fresh_space, known_map, tower_tab,
 };
 use crate::tower::types::SpacesResponse;
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::CommandRunner;
+use airport_machine::{Clock, Env};
 use airport_protocol::{API_VERSION, HealthResponse};
 use serde::Serialize;
 use std::cell::OnceCell;

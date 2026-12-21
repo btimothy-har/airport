@@ -1,10 +1,11 @@
 //! Server-mode authentication and token-file lookup.
 
+use crate::AirportError;
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, ServerConfig, TOKEN_FILE_ENV, trimmed_env,
 };
 use crate::server_agent::resolve_path;
-use crate::{AirportError, Env};
+use airport_machine::Env;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -262,7 +263,7 @@ pub(crate) fn atomic_symlink(target: &Path, link_path: &Path) -> io::Result<()> 
 mod tests {
     use super::*;
     use crate::http::{SERVER_URL_ENV, SERVER_URL_FILE_ENV};
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
     fn pick(pairs: &[(&str, &str)], role: &str) -> PathBuf {
         let e = env_of(pairs);
         let c = ServerConfig::require_from_env(&e).unwrap();

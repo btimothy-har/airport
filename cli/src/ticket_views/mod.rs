@@ -1,3 +1,4 @@
+use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::herdr::space_of;
 use crate::http::{ServerConfig, encode_segment, get_json};
@@ -6,7 +7,7 @@ use crate::ticket_format::{
     SHOWN, TimelineItem, build_timeline, close_reason_str, holder_text, log_line, parse_ticket_id,
     stamp, waits_for_text, who,
 };
-use crate::{AirportError, Env};
+use airport_machine::Env;
 use airport_machine::run::CommandRunner;
 use airport_protocol::{
     FlightListResponse, FlightRecord, ListedTicket, TicketLabel, TicketListResponse, TicketState,

@@ -6,8 +6,9 @@ use crate::cli::CliIo;
 use crate::server_agent::resolve_path;
 use crate::ticket_format::option_of;
 use crate::version::{Build, build_text};
-use crate::{AirportError, Clock, Env, auth};
+use crate::{AirportError, auth};
 use airport_machine::run::{CommandRunner, RunOptions};
+use airport_machine::{Clock, Env};
 
 use super::support::{resolve_checkout_source, which_in_path};
 use super::{InstallTools, install};
@@ -277,8 +278,8 @@ pub fn run_install_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SystemClock;
     use crate::install::tests::{FakeHerdr, Sandbox, default_build, stub_which};
+    use airport_machine::SystemClock;
 
     #[test]
     fn cli_refuses_local_and_formats_old_files_seam_and_errors() {
@@ -505,7 +506,7 @@ mod tests {
             role_opt: format!("--system-prompt-template={}", role.display()),
             saw_herdr_home: std::sync::Mutex::new(None),
         };
-        let env_none = crate::test_env::env_of(&[]);
+        let env_none = airport_machine::env_of(&[]);
         let req_none = OldSessionsRequest {
             herdr_home: &sb.home,
             state_folder: &state,
@@ -537,7 +538,7 @@ mod tests {
                 );
             }
         });
-        let env = crate::test_env::env_of(&[
+        let env = airport_machine::env_of(&[
             ("AIRPORT_SERVER_URL", "http://127.0.0.1:1"),
             ("AIRPORT_ADMIN_TOKEN_FILE", &tok.display().to_string()),
         ]);
