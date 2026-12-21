@@ -465,8 +465,8 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
         airport_protocol::API_VERSION
     );
     let towers_403 = r#"403:{"error":"forbidden","message":"only human tokens can list towers"}"#;
-    let s_open_bypass = "GET /api/v1/health NONE; GET /api/v1/towers";
-    let open_bypass = f.cli("bypass", "open tower", &[&hl_v, towers_403], s_open_bypass);
+    let s_open_bypass = format!("GET /api/v1/health NONE; GET /api/v1/towers?place_key={enc_repo}");
+    let open_bypass = f.cli("bypass", "open tower", &[&hl_v, towers_403], &s_open_bypass);
     assert_eq!(open_bypass.code, 1);
     assert!(
         open_bypass
@@ -477,7 +477,7 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
 
     // plain terminal: place list and open tower read XDG_CONFIG_HOME/airport/human-token (ignoring decoy server-home/human-token)
     f.ok("plain", "place list", &[P0], "GET /api/v1/places");
-    let open_plain = f.cli("plain", "open tower", &[&hl_v, towers_403], s_open_bypass);
+    let open_plain = f.cli("plain", "open tower", &[&hl_v, towers_403], &s_open_bypass);
     assert_eq!(open_plain.code, 1);
 }
 
