@@ -1,17 +1,19 @@
 use std::collections::BTreeMap;
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use airport_machine::{
-    CoreInfo, EventStream, FinishReason, Foreground, HerdrClient, HerdrEndpoint, ReconnectPolicy,
-    StatusState, StreamEvent, Terminal, TerminalEnd, TerminalState, TerminalStatus, Timeouts,
+    CoreInfo, EventStream, FinishReason, Foreground, HerdrClient, HerdrEndpoint, HerdrError,
+    ReconnectPolicy, RpcErrorKind, StatusState, StreamEvent, Terminal, TerminalEnd, TerminalState,
+    TerminalStatus, Timeouts,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixListener;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -512,7 +514,8 @@ async fn reconnects_with_bounded_backoff_floor_and_resets_sequence_after_disconn
 }
 
 #[tokio::test]
-async fn timeouts_bound_handshakes_and_idle_feeds_while_heartbeats_keep_feed_alive() {
+async fn timeouts_bound_silent_label_calls_handshakes_and_idle_feeds_while_heartbeats_keep_feed_alive()
+ {
     let tmp = TempDir::new("timeout");
     let sock = tmp.path("h.sock");
     let listener = UnixListener::bind(&sock).unwrap();
@@ -527,6 +530,12 @@ async fn timeouts_bound_handshakes_and_idle_feeds_while_heartbeats_keep_feed_ali
             request: Duration::from_millis(50),
             feed_idle: Duration::from_millis(70),
         });
+
+    let (res, _) = tokio::join!(client.read_labels("t1"), async {
+        let (_s, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    });
+    assert!(matches!(res, Err(HerdrError::Io(e)) if e.kind() == io::ErrorKind::TimedOut));
 
     let server = tokio::spawn(async move {
         // Attempt 1: silent handshake past request timeout (50ms).
@@ -620,4 +629,204 @@ async fn waits_until_socket_appears_closes_socket_on_drop_and_opens_no_more() {
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!(accepts.load(Ordering::SeqCst), before_drop);
     server.abort();
+}
+
+#[tokio::test]
+async fn reads_sets_and_removes_terminal_labels_without_disturbing_live_stream() {
+    let tmp = TempDir::new("labels");
+    let sock = tmp.path("h.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+
+    let server = tokio::spawn(async move {
+        let mut labels =
+            BTreeMap::from([("a".to_string(), "1".to_string()), ("b".into(), "2".into())]);
+        for _ in 0..3 {
+            let (s, _) = listener.accept().await.unwrap();
+            let (r, mut w) = s.into_split();
+            let mut r = BufReader::new(r);
+            let r1 = read_req(&mut r).await.unwrap();
+            send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
+            let r2 = read_req(&mut r).await.unwrap();
+            let id2 = r2["id"].as_u64().unwrap();
+            match r2["method"].as_str().unwrap() {
+                "events.subscribe" => {
+                    send_line(&mut w, &subscribe_ok(id2, 0, "[]")).await;
+                    tokio::spawn(async move {
+                        let _ = read_req(&mut r).await;
+                        drop(w);
+                    });
+                }
+                "terminal.get" => {
+                    assert_eq!(r2["params"]["terminal"], "t1");
+                    let t = term_raw("t1", "starting", &json!(labels).to_string());
+                    send_line(
+                        &mut w,
+                        &format!(r#"{{"jsonrpc":"2.0","id":{id2},"result":{t}}}"#),
+                    )
+                    .await;
+                }
+                "terminal.label" => {
+                    assert_eq!(r2["params"]["terminal"], "t1");
+                    for (k, v) in r2["params"]["labels"].as_object().unwrap() {
+                        match v.as_str().unwrap() {
+                            "" => {
+                                labels.remove(k);
+                            }
+                            val => {
+                                labels.insert(k.clone(), val.into());
+                            }
+                        }
+                    }
+                    let t = term_raw("t1", "live", &json!(labels).to_string());
+                    send_line(
+                        &mut w,
+                        &format!(r#"{{"jsonrpc":"2.0","id":{id2},"result":{t}}}"#),
+                    )
+                    .await;
+                }
+                other => panic!("unexpected: {other}"),
+            }
+        }
+    });
+
+    let client = HerdrClient::new(HerdrEndpoint::from_socket(&sock));
+    let mut stream = client.subscribe();
+    assert!(matches!(
+        next_ev(&mut stream).await,
+        StreamEvent::Connected(_)
+    ));
+    assert_eq!(
+        client.read_labels("t1").await.unwrap(),
+        BTreeMap::from([("a".into(), "1".into()), ("b".into(), "2".into())])
+    );
+    assert_eq!(
+        client
+            .set_labels("t1", [("a", "9"), ("b", "")])
+            .await
+            .unwrap(),
+        BTreeMap::from([("a".into(), "9".into())])
+    );
+    drop(stream);
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn rejects_empty_terminal_names_and_maps_connect_io_protocol_and_rpc_errors() {
+    let tmp = TempDir::new("errs");
+    let missing = tmp.path("missing.sock");
+    let missing_client = HerdrClient::new(HerdrEndpoint::from_socket(&missing));
+    for bad in ["", "   "] {
+        assert!(matches!(
+            missing_client.read_labels(bad).await,
+            Err(HerdrError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            missing_client.set_labels(bad, [("a", "1")]).await,
+            Err(HerdrError::InvalidInput(_))
+        ));
+    }
+    assert!(
+        matches!(missing_client.read_labels("t1").await, Err(HerdrError::Connect { path, .. }) if path == missing)
+    );
+
+    let sock = tmp.path("err.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let client = HerdrClient::new(HerdrEndpoint::from_socket(&sock));
+
+    async fn once(l: &UnixListener, f: impl FnOnce(UnixStream) -> tokio::task::JoinHandle<()>) {
+        f(l.accept().await.unwrap().0).await.unwrap();
+    }
+
+    let (res, _) = tokio::join!(
+        client.read_labels("t1"),
+        once(&listener, |s| tokio::spawn(async move {
+            let (r, mut w) = s.into_split();
+            let mut r = BufReader::new(r);
+            let r1 = read_req(&mut r).await.unwrap();
+            send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
+            let _ = read_req(&mut r).await;
+        }))
+    );
+    assert!(matches!(res, Err(HerdrError::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof));
+
+    for raw in [
+        hello_ok(1, 2),
+        hello_ok(99, 1),
+        r#"{"jsonrpc":"2.0","id":1}"#.into(),
+        "{not-json".into(),
+    ] {
+        let raw_send = raw.clone();
+        let (res, _) = tokio::join!(
+            client.read_labels("t1"),
+            once(&listener, move |s| tokio::spawn(async move {
+                let (r, mut w) = s.into_split();
+                let _ = read_req(&mut BufReader::new(r)).await;
+                send_line(&mut w, &raw_send).await;
+            }))
+        );
+        assert!(
+            matches!(res, Err(HerdrError::Protocol(_))),
+            "for {raw}: {res:?}"
+        );
+    }
+
+    for (data, msg, expected) in [
+        (
+            json!({"kind": "not_found"}),
+            "no terminal \"t9\"",
+            RpcErrorKind::NotFound,
+        ),
+        (
+            json!({"kind": "invalid_params"}),
+            "bad params",
+            RpcErrorKind::InvalidParams,
+        ),
+        (
+            json!({"kind": "unsupported_generation"}),
+            "old gen",
+            RpcErrorKind::UnsupportedGeneration,
+        ),
+        (
+            json!({"kind": "machine_unknown"}),
+            "no box",
+            RpcErrorKind::MachineUnknown,
+        ),
+        (
+            json!({"kind": "unavailable"}),
+            "busy",
+            RpcErrorKind::Unavailable,
+        ),
+        (
+            json!({"kind": "rate_limited"}),
+            "slow",
+            RpcErrorKind::Other("rate_limited".into()),
+        ),
+        (
+            json!("non-object-data"),
+            "scalar",
+            RpcErrorKind::Other(String::new()),
+        ),
+        (Value::Null, "opaque", RpcErrorKind::Other(String::new())),
+    ] {
+        let reply = if data.is_null() {
+            json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":msg}}).to_string()
+        } else {
+            json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"data":data,"message":msg}})
+                .to_string()
+        };
+        let (res, _) = tokio::join!(
+            client.read_labels("t9"),
+            once(&listener, move |s| tokio::spawn(async move {
+                let (r, mut w) = s.into_split();
+                let mut r = BufReader::new(r);
+                let r1 = read_req(&mut r).await.unwrap();
+                send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
+                let _ = read_req(&mut r).await;
+                send_line(&mut w, &reply).await;
+            }))
+        );
+        assert!(
+            matches!(res, Err(HerdrError::Rpc { kind, message }) if kind == expected && message == msg)
+        );
+    }
 }
