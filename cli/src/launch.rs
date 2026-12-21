@@ -452,8 +452,12 @@ where
     }
     args.extend(["--name", &term_name, "--cwd", &cwd_s]);
     args.extend([
-        "--name", &term_name, "--cwd", &cwd_s, "--label", &label_arg, "--", &shell, "-lic", &line,
-        "flight",
+        "--label",
+        &tower_label_arg,
+        "--label",
+        "airport.role=flight",
+        "--label",
+        &flight_label_arg,
     ]);
     args.extend(["--", &shell, "-lic", &line, "flight"]);
     args.extend([

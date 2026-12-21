@@ -421,6 +421,17 @@ fn open_controller_verifies_payload_writes_and_rollback() {
         &reused_t,
     )
     .unwrap();
+    assert_eq!(
+        ok_r.ran("hc", "label"),
+        [[
+            "hc",
+            "label",
+            "--json",
+            "t-ctrl",
+            "airport.tower=sp1",
+            "airport.role=controller"
+        ]]
+    );
 
     let do_calls = ok_r.ran("herdr-app", "do");
     let tab_new = do_calls
@@ -608,6 +619,17 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         let sends = r.ran("hc", "send");
         assert_eq!(!sends.is_empty(), *exp_send, "send: {label}");
         if *exp_send {
+            assert_eq!(
+                r.ran("hc", "label"),
+                [[
+                    "hc",
+                    "label",
+                    "--json",
+                    "t1",
+                    "airport.tower=sp1",
+                    "airport.role=controller"
+                ]]
+            );
             let tok_link = f.p.dir.join("controller.token").display().to_string();
             let want_line = shell_line(&controller_argv(
                 &f.install,
@@ -804,6 +826,17 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         .unwrap(),
         EnsureOutcome::Created
     );
+    let stamp = [
+        "hc",
+        "label",
+        "--json",
+        "t-ctrl",
+        "airport.tower=sp1",
+        "airport.role=controller",
+    ];
+    assert_eq!(r_open.ran("hc", "label"), [stamp, stamp]);
+    assert!(http_resume.has("PATCH", "/api/v1/towers/sp1"));
+    assert!(f.p.dir.join("controller.token").exists());
     assert!(!http_resume.has("GET", "/api/v1/towers"));
     assert_eq!(
         r_open

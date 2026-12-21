@@ -209,6 +209,30 @@ mod tests {
     }
 
     #[test]
+    fn labels_a_terminal_with_multiple_assignments() {
+        let r = Fake(|prog: &str, args: &[&str]| {
+            assert_eq!(prog, "hc");
+            assert_eq!(
+                args,
+                [
+                    "label",
+                    "--json",
+                    "t1",
+                    "airport.tower=sp1",
+                    "airport.role=controller"
+                ]
+            );
+            out(0, r#"{"address":"t1"}"#, "")
+        });
+        label_terminal(
+            &r,
+            "t1",
+            &[("airport.tower", "sp1"), ("airport.role", "controller")],
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn parses_hc_and_app_json_and_space_of() {
         let ls_json = r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":"busy"},{"address":"t2","status":42},{"odd":true}]}"#;
         let r = Fake(|p: &str, a: &[&str]| match (p, a[0]) {

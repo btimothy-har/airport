@@ -162,13 +162,29 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             )),
             "get" if args[1] == "t-ctrl-shell" => ok(&format!(r#"{{"argv":["omp","{opt3}"]}}"#)),
             "get" if args[1] == "t-ctrl-exited" => ok(&format!(r#"{{"argv":["omp","{opt4}"]}}"#)),
-            "get" if args[1] == "t-f1" => {
-                ok(r#"{"argv":null,"labels":{"flight":"f1","extra":99}}"#)
-            }
+            "get" if args[1] == "t-f1" => ok(
+                r#"{"argv":null,"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f1","extra":99}}"#,
+            ),
             // Readable status-null or non-live terminals would match if queried; must not be named.
-            "get" if args[1] == "t-shell" => ok(r#"{"labels":{"flight":"f2"}}"#),
-            "get" if args[1] == "t-exited" => ok(r#"{"labels":{"flight":"f3"}}"#),
-            "get" if args[1] == "t-numlbl" => ok(r#"{"labels":{"flight":42}}"#),
+            "get" if args[1] == "t-shell" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f2"}}"#,
+            ),
+            "get" if args[1] == "t-exited" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f3"}}"#,
+            ),
+            "get" if args[1] == "t-numlbl" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":42}}"#,
+            ),
+            "get" if args[1] == "t-wrong-tower" => ok(
+                r#"{"labels":{"airport.tower":"sp2","airport.role":"flight","airport.flight":"f6"}}"#,
+            ),
+            "get" if args[1] == "t-wrong-role" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"controller","airport.flight":"f7"}}"#,
+            ),
+            "get" if args[1] == "t-wrong-flight" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f1"}}"#,
+            ),
+            "get" if args[1] == "t-legacy" => ok(r#"{"labels":{"flight":"f9"}}"#),
             _ => fail("gone"),
         },
     };

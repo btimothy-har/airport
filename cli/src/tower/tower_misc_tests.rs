@@ -274,9 +274,15 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
                 "t-c1" => ok(&serde_json::json!({"argv":["omp", opt1]}).to_string()),
                 "t-c2-norole" => ok(r#"{"argv":["omp","--other-flag"]}"#),
                 "t-c3-getfail" => fail("hc get error"),
-                "t-f1" => ok(r#"{"labels":{"flight":"f-first"}}"#),
-                "t-f-other" => ok(r#"{"labels":{"flight":"some-other-flight"}}"#),
-                "t-f2" => ok(r#"{"labels":{"flight":"f-second"}}"#),
+                "t-f1" => ok(
+                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f-first"}}"#,
+                ),
+                "t-f-other" => ok(
+                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"some-other-flight"}}"#,
+                ),
+                "t-f2" => ok(
+                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f-second"}}"#,
+                ),
                 other => panic!("unexpected hc get {other}"),
             },
             other => panic!("only hc ls and hc get may run, saw hc {other}"),
