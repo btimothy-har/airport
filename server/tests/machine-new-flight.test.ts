@@ -350,6 +350,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(exitBody.message).toBe("flight falcon-99 did not start (exit 1)");
 		expect(exitBody.message).not.toContain("boom");
 		const logText = fs.readdirSync(home).filter(f => f.startsWith("requests.log")).map(f => fs.readFileSync(path.join(home, f), "utf8")).join("\n");
+		expect(logText).toContain('reason="launch_failed"');
 		expect(logText).not.toContain("boom");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("falcon-99");
 		expect(listWts()).toEqual(beforeWts);
