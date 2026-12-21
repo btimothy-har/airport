@@ -2,7 +2,7 @@ import { describe, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AirportClient, createClient } from "../client/index.ts";
+import { createClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../core/host/server-env.ts";
 import { type HerdrStandIn, startHerdrStandIn } from "./herdr-standin.ts";
 import { cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
