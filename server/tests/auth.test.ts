@@ -649,23 +649,22 @@ describe("server sign-in tokens and role auth", () => {
 	test("does not mint a second person token when database has a bootstrap row and target file is missing", async () => {
 		const home = mkHome();
 		const cfgDir = mkHome();
-		const oldFile = path.join(home, "human-token");
-		const newFile = path.join(cfgDir, "airport", "human-token");
-		// Bootstrap once at oldFile, simulating an existing machine before migration.
-		const first = await startServer(home, { AIRPORT_ADMIN_TOKEN_FILE: oldFile });
+		const origFile = path.join(home, "human-token");
+		const missingFile = path.join(cfgDir, "airport", "human-token");
+		const first = await startServer(home, { AIRPORT_ADMIN_TOKEN_FILE: origFile });
 		const firstToken = first.token;
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
-		expect(fs.existsSync(oldFile)).toBe(true);
-		expect(fs.existsSync(newFile)).toBe(false);
+		expect(fs.existsSync(origFile)).toBe(true);
+		expect(fs.existsSync(missingFile)).toBe(false);
 
-		// Restart pointing at newFile (install has not moved the file yet).
+		// Restart pointing at a missing target path; must not mint a second bootstrap token.
 		fs.rmSync(path.join(home, "server.url"), { force: true });
 		const proc = Bun.spawn([BIN, "serve"], {
 			env: {
 				...process.env,
 				AIRPORT_SERVER_HOME: home,
-				AIRPORT_ADMIN_TOKEN_FILE: newFile,
+				AIRPORT_ADMIN_TOKEN_FILE: missingFile,
 				AIRPORT_BIND: "127.0.0.1:0",
 			},
 			stdout: "pipe",
@@ -673,18 +672,14 @@ describe("server sign-in tokens and role auth", () => {
 		});
 		procs.push(proc);
 		const url = await waitForServerUrl(home, proc);
-		expect(fs.existsSync(newFile)).toBe(false);
-		// Old token still works and only one human bootstrap token exists.
+		expect(fs.existsSync(missingFile)).toBe(false);
+		// Existing token still works and only one human bootstrap token exists.
 		const listed = await fetch(`${url}/api/v1/tokens`, { headers: bearer(firstToken) });
 		expect(listed.status).toBe(200);
 		const body: { tokens: { role: string }[] } = await listed.json();
 		expect(body.tokens.filter((t) => t.role === "human").length).toBe(1);
 		proc.kill("SIGTERM");
 		await proc.exited;
-		const stderr = await new Response(proc.stderr as ReadableStream).text();
-		expect(stderr).toContain(newFile);
-		expect(stderr).toContain(oldFile);
-		expect(stderr).toContain("airport install");
 	});
 
 	test("writes bootstrap human-token to $HOME/.config/airport/human-token when using the default server home", async () => {

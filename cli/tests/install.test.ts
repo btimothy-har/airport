@@ -142,44 +142,21 @@ describeCli("airport install", target => {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome }),
 		});
 		expect([third.code, third.stderr]).toEqual([0, ""]);
-		expect(third.stdout).toContain(`State folder changed: was ${sb.state}, now ${newState}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`);
+		expect(third.stdout).toContain(`State folder changed: was ${sb.state}, now ${newState}: running sessions stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`);
 		const tokenFile = path.join(srvHome, "human-token");
 		expect(third.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
 
-		// Changing AIRPORT_SERVER_HOME on a --server reinstall prints the Mode changed advice.
+		// Changing AIRPORT_SERVER_HOME on a --server reinstall prints the server-address-changed advice.
 		const srvHome2 = path.join(sb.root, "srv-home-2");
 		const fourth = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome2 }),
 		});
 		expect([fourth.code, fourth.stderr]).toEqual([0, ""]);
 		expect(fourth.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
-		expect(fourth.stdout).toContain("Mode changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`).");
+		expect(fourth.stdout).toContain("Server address changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`).");
 	});
 
-	test("install with --server over a local-mode wrapper warns that running sessions must restart", async () => {
-		const f = await createCliFixture({ server: true });
-		const t = checkoutTarget(target);
-		const sb = makeSandbox();
-		const srvHome = path.dirname(f.server!.urlFile);
-		const program = path.join(sb.herdrHome, "airport");
-		const wrapperPath = path.join(program, "airport");
-		fs.mkdirSync(program, { recursive: true });
-		const localWrapper = [
-			"#!/bin/sh",
-			"unset AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_SERVER_HOME",
-			`export HERDR_APP_HOME='${sb.herdrHome}' AIRPORT_HOME='${sb.state}'`,
-			`PATH='${path.dirname(process.execPath)}:${path.join(sb.root, "stub-bin")}:/usr/bin':"$PATH" exec '${process.execPath}' '${path.join(program, "program", "cli", "cli.ts")}' "$@"`,
-			"",
-		].join("\n");
-		fs.writeFileSync(wrapperPath, localWrapper, { mode: 0o755 });
-		const res = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
-			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
-		});
-		expect([res.code, res.stderr]).toEqual([0, ""]);
-		expect(res.stdout).toContain("Mode changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`).");
-	});
-
-	test("refuses first install without --server and refuses --local without writing", async () => {
+	test("refuses first install without --server without writing", async () => {
 		const f = await createCliFixture();
 		const t = checkoutTarget(target);
 		const sb = makeSandbox();
@@ -189,13 +166,6 @@ describeCli("airport install", target => {
 			code: 1,
 			stdout: "",
 			stderr: "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)\n",
-		});
-		expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
-
-		expect(await f.run(t, ["install", sb.herdrHome, "--local"], { env: sb.env() })).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: "airport install: --local is not supported: pass --server <path>\n",
 		});
 		expect(listTree(sb.root).filter(p => p !== "herdr.log")).toEqual(before);
 	});

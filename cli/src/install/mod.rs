@@ -55,7 +55,6 @@ pub struct InstallResult {
     pub written: Vec<PathBuf>,
     pub notes: Vec<String>,
     pub keys: Vec<String>,
-    pub previous_wrapper: bool,
     pub previous_server_url_file: Option<PathBuf>,
     pub kept_server: bool,
     pub replaced_server: bool,
@@ -173,7 +172,6 @@ fn laydown(
     let program = herdr_home.join("airport");
     let wrapper = program.join("airport");
     let earlier_wrapper = read_wrapper(&wrapper)?;
-    let previous_wrapper = earlier_wrapper.is_some();
     let previous_server_url_file = earlier_wrapper
         .as_ref()
         .and_then(|(u, _)| u.as_ref().map(PathBuf::from));
@@ -248,18 +246,7 @@ fn laydown(
         Some(cwd),
         Some(&resolved_server_home),
     )?;
-    let mut old_token_paths = vec![resolved_server_home.join("human-token")];
-    if let Some(prev_parent) = previous_server_url_file.as_deref().and_then(Path::parent)
-        && prev_parent != resolved_server_home
-    {
-        old_token_paths.push(prev_parent.join("human-token"));
-    }
-    migrate_human_token(
-        &old_token_paths,
-        &human_token.path,
-        !human_token.is_explicit_override,
-        &server_url_file,
-    )?;
+    prepare_human_token_path(&human_token.path, !human_token.is_explicit_override)?;
     fs::create_dir_all(&program).map_err(|e| io_err_at("mkdir", &program, e))?;
     mkdir_0700(state).map_err(|e| io_err_at("mkdir", state, e))?;
     {
@@ -448,7 +435,6 @@ fn laydown(
         written,
         notes,
         keys,
-        previous_wrapper,
         previous_server_url_file,
         kept_server,
         replaced_server,
@@ -460,15 +446,9 @@ fn laydown(
     })
 }
 
-/// Moves any old `human-token` file from `old_paths` into `target` with mode `0600`
-/// inside a `0700` parent directory (when canonical or newly created), failing cleanly before
-/// install modifies any files.
-pub fn migrate_human_token(
-    old_paths: &[PathBuf],
-    target: &Path,
-    tighten_parent: bool,
-    server_url_file: &Path,
-) -> Result<(), AirportError> {
+/// Ensures `target`'s parent directory exists with mode `0700` (when canonical or newly created)
+/// and tightens an existing regular `target` file to mode `0600`.
+fn prepare_human_token_path(target: &Path, tighten_parent: bool) -> Result<(), AirportError> {
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -484,110 +464,19 @@ pub fn migrate_human_token(
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
             .map_err(|e| io_err_at("chmod", parent, e))?;
     }
-    if let Ok(entries) = fs::read_dir(parent) {
-        for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(".human-token.tmp."))
-            {
-                let _ = fs::remove_file(entry.path());
-            }
+    match fs::metadata(target) {
+        Ok(meta) if meta.is_file() => {
+            fs::set_permissions(target, fs::Permissions::from_mode(0o600))
+                .map_err(|e| io_err_at("chmod", target, e))?;
         }
-    }
-
-    let mut saw_old = false;
-    for old_path in old_paths {
-        if old_path == target || real(old_path) == real(target) {
-            continue;
-        }
-        let old_meta = match fs::metadata(old_path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(io_err_at("stat", old_path, e)),
-        };
-        if !old_meta.is_file() {
+        Ok(_) => {
             return Err(AirportError::new(format!(
-                "airport install: old human-token path is not a regular file: {}",
-                old_path.display()
+                "airport install: human-token target is not a regular file: {}",
+                target.display()
             )));
         }
-        saw_old = true;
-        let old_bytes = fs::read(old_path).map_err(|e| io_err_at("read", old_path, e))?;
-
-        match fs::metadata(target) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                write_temp_and_rename(parent, target, &old_bytes)?;
-                fs::remove_file(old_path).map_err(|e| io_err_at("unlink", old_path, e))?;
-            }
-            Ok(meta) if meta.is_file() => {
-                let target_bytes = fs::read(target).map_err(|e| io_err_at("read", target, e))?;
-                if target_bytes == old_bytes {
-                    fs::set_permissions(target, fs::Permissions::from_mode(0o600))
-                        .map_err(|e| io_err_at("chmod", target, e))?;
-                    fs::remove_file(old_path).map_err(|e| io_err_at("unlink", old_path, e))?;
-                } else {
-                    let q_old = quote_shell(&old_path.to_string_lossy());
-                    let q_target = quote_shell(&target.to_string_lossy());
-                    let q_url = quote_shell(&server_url_file.to_string_lossy());
-                    return Err(AirportError::new(format!(
-                        "airport install: conflicting human-token files at {} and {}; check which token is live with:\n  printf 'Authorization: Bearer %s\\n' \"$(cat {q_old})\" | curl -H @- \"$(cat {q_url})/api/v1/auth/me\"\n  printf 'Authorization: Bearer %s\\n' \"$(cat {q_target})\" | curl -H @- \"$(cat {q_url})/api/v1/auth/me\"\n(200 = live, 401 = stale; remove the stale file and re-run airport install)",
-                        old_path.display(),
-                        target.display(),
-                    )));
-                }
-            }
-            Ok(_) => {
-                return Err(AirportError::new(format!(
-                    "airport install: human-token target is not a regular file: {}",
-                    target.display()
-                )));
-            }
-            Err(e) => return Err(io_err_at("stat", target, e)),
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(io_err_at("stat", target, e)),
     }
-
-    if !saw_old {
-        match fs::metadata(target) {
-            Ok(meta) if meta.is_file() => {
-                fs::set_permissions(target, fs::Permissions::from_mode(0o600))
-                    .map_err(|e| io_err_at("chmod", target, e))?;
-            }
-            Ok(_) => {
-                return Err(AirportError::new(format!(
-                    "airport install: human-token target is not a regular file: {}",
-                    target.display()
-                )));
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(io_err_at("stat", target, e)),
-        }
-    }
-
     Ok(())
-}
-
-fn write_temp_and_rename(parent: &Path, target: &Path, bytes: &[u8]) -> Result<(), AirportError> {
-    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let pid = std::process::id();
-    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = parent.join(format!(".human-token.tmp.{pid}.{seq}"));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| io_err_at("open", &tmp, e))?;
-    let res = file
-        .write_all(bytes)
-        .map_err(|e| io_err_at("write", &tmp, e))
-        .and_then(|()| file.sync_all().map_err(|e| io_err_at("fsync", &tmp, e)))
-        .and_then(|()| {
-            drop(file);
-            fs::rename(&tmp, target).map_err(|e| io_err_at("rename", target, e))
-        });
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
 }

@@ -748,7 +748,7 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
     env.insert("XDG_CONFIG_HOME".into(), xdg_cfg.to_string_lossy().into());
 
     let first = sb.run_default(&herdr, &env).unwrap();
-    assert!(!first.previous_wrapper && !first.kept_server && !first.replaced_server);
+    assert!(!first.kept_server && !first.replaced_server);
     assert_eq!(first.previous_server_url_file, None);
     let first_wrapper_bytes = fs::read(program.join("airport")).unwrap();
     let first_sver_bytes = fs::read(program.join("server-version")).unwrap();
@@ -780,7 +780,7 @@ fn keep_and_replace_server_mode_and_wrapper_server_home_cases() {
         &sb.root,
     )
     .unwrap();
-    assert!(keep.previous_wrapper && keep.kept_server && !keep.replaced_server);
+    assert!(keep.kept_server && !keep.replaced_server);
     assert_eq!(
         keep.previous_server_url_file,
         Some(custom_srv.join("server.url"))
@@ -873,27 +873,10 @@ fn enforces_pre_mkdir_server_refusals_unreadable_wrapper_herdr_home_marker_and_i
     );
     assert!(!program.exists() && !sb.state.exists());
 
-    // Existing local-mode wrapper without --server is refused without creating state folder.
+    // Unreadable earlier wrapper stops install with the open error naming the wrapper path.
     fs::create_dir_all(&program).unwrap();
     let wrapper = program.join("airport");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nexport HERDR_APP_HOME='{}' AIRPORT_HOME='{}'\n",
-            sb.home.display(),
-            sb.state.display()
-        ),
-    )
-    .unwrap();
-    assert_eq!(
-        sb.run_at(&sb.home, &w, None, &herdr, &env, &SystemClock)
-            .unwrap_err()
-            .message,
-        "airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)"
-    );
-    assert!(!sb.state.exists());
-
-    // Unreadable earlier wrapper stops install with the open error naming the wrapper path.
+    fs::write(&wrapper, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o000)).unwrap();
     let err = sb.run_default(&herdr, &env).unwrap_err();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o644)).unwrap();
@@ -1129,55 +1112,19 @@ fn fresh_install_creates_human_token_parent_dir_0700_without_token_file() {
 }
 
 #[test]
-fn install_migrates_old_server_home_human_token_to_canonical_path_0600_and_removes_old() {
+fn install_tightens_human_token_permissions_and_preflights_errors_without_touching_install() {
     let sb = Sandbox::new("herdr");
     let herdr = FakeHerdr::new(&sb.home);
-    let xdg = sb.root.join("xdg-move");
-    let old_dir = sb.user_home.join(".local/state/airport-server");
-    let old_token = old_dir.join("human-token");
-    fs::create_dir_all(&old_dir).unwrap();
-    fs::write(&old_token, "tok-1\n").unwrap();
-
-    let mut env = sb.base_env();
-    env.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into());
-
-    sb.run_default(&herdr, &env).unwrap();
-
+    let xdg = sb.root.join("xdg-tighten");
     let parent = xdg.join("airport");
     let target = parent.join("human-token");
-    assert_eq!(
-        fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
-    assert_eq!(
-        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    assert_eq!(fs::read_to_string(&target).unwrap(), "tok-1\n");
-    assert!(!old_token.exists());
-}
-
-#[test]
-fn install_human_token_migration_is_idempotent_and_cleans_identical_old_file() {
-    let sb = Sandbox::new("herdr");
-    let herdr = FakeHerdr::new(&sb.home);
-    let xdg = sb.root.join("xdg-idem");
-    let old_dir = sb.user_home.join(".local/state/airport-server");
-    let old_token = old_dir.join("human-token");
-    fs::create_dir_all(&old_dir).unwrap();
-    fs::write(&old_token, "tok-1\n").unwrap();
-
-    let mut env = sb.base_env();
-    env.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into());
-
-    sb.run_default(&herdr, &env).unwrap();
-    let parent = xdg.join("airport");
-    let target = parent.join("human-token");
-    assert!(!old_token.exists());
-
-    // Second run with no old file restores permissions and keeps content.
+    fs::create_dir_all(&parent).unwrap();
+    fs::write(&target, "tok-1\n").unwrap();
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let mut env = sb.base_env();
+    env.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into());
     sb.run_default(&herdr, &env).unwrap();
     assert_eq!(
         fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
@@ -1188,40 +1135,12 @@ fn install_human_token_migration_is_idempotent_and_cleans_identical_old_file() {
         0o600
     );
     assert_eq!(fs::read_to_string(&target).unwrap(), "tok-1\n");
-    assert!(!old_token.exists());
-
-    // Re-creating old file with identical bytes removes the old copy cleanly.
-    fs::write(&old_token, "tok-1\n").unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-    sb.run_default(&herdr, &env).unwrap();
-    assert_eq!(
-        fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
-    assert_eq!(
-        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    assert_eq!(fs::read_to_string(&target).unwrap(), "tok-1\n");
-    assert!(!old_token.exists());
-}
-
-#[test]
-fn install_human_token_migration_failure_preflights_without_touching_install_or_old_token() {
-    let sb = Sandbox::new("herdr");
-    let herdr = FakeHerdr::new(&sb.home);
-    sb.run_default(&herdr, &sb.base_env()).unwrap();
 
     let program = sb.home.join("airport");
     let version_path = program.join("version");
     let cli_bin_path = program.join("bin/airport");
     let version_before = fs::read(&version_path).unwrap();
     let bin_before = fs::read(&cli_bin_path).unwrap();
-
-    let old_dir = sb.user_home.join(".local/state/airport-server");
-    let old_token = old_dir.join("human-token");
-    fs::create_dir_all(&old_dir).unwrap();
-    fs::write(&old_token, "tok-keep\n").unwrap();
 
     // 1. Unwritable parent ancestor fails before deleting version or touching binaries.
     let ro_xdg = sb.root.join("xdg-readonly");
@@ -1234,74 +1153,16 @@ fn install_human_token_migration_failure_preflights_without_touching_install_or_
     assert!(ro_res.is_err());
     assert_eq!(fs::read(&version_path).unwrap(), version_before);
     assert_eq!(fs::read(&cli_bin_path).unwrap(), bin_before);
-    assert_eq!(fs::read_to_string(&old_token).unwrap(), "tok-keep\n");
 
-    // 2. Directory at target path fails cleanly with no stray temp files.
+    // 2. Directory at target path fails cleanly before touching the install.
     let dir_xdg = sb.root.join("xdg-target-dir");
-    let dir_parent = dir_xdg.join("airport");
-    fs::create_dir_all(dir_parent.join("human-token")).unwrap();
+    fs::create_dir_all(dir_xdg.join("airport/human-token")).unwrap();
     let mut dir_env = sb.base_env();
     dir_env.insert("XDG_CONFIG_HOME".into(), dir_xdg.to_string_lossy().into());
     assert!(sb.run_default(&herdr, &dir_env).is_err());
     assert_eq!(fs::read(&version_path).unwrap(), version_before);
     assert_eq!(fs::read(&cli_bin_path).unwrap(), bin_before);
-    assert_eq!(fs::read_to_string(&old_token).unwrap(), "tok-keep\n");
-    let entries: Vec<String> = fs::read_dir(&dir_parent)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(entries, vec!["human-token"]);
 }
-
-#[test]
-fn install_human_token_conflict_refuses_in_preflight_with_auth_me_guidance() {
-    let sb = Sandbox::new("herdr");
-    let herdr = FakeHerdr::new(&sb.home);
-    sb.run_default(&herdr, &sb.base_env()).unwrap();
-
-    let program = sb.home.join("airport");
-    let version_path = program.join("version");
-    let cli_bin_path = program.join("bin/airport");
-    let version_before = fs::read(&version_path).unwrap();
-    let bin_before = fs::read(&cli_bin_path).unwrap();
-
-    let old_dir = sb.user_home.join(".local/state/airport-server");
-    let old_token = old_dir.join("human-token");
-    fs::create_dir_all(&old_dir).unwrap();
-    fs::write(&old_token, "old\n").unwrap();
-
-    let xdg = sb.root.join("xdg-conflict");
-    let target = xdg.join("airport/human-token");
-    fs::create_dir_all(target.parent().unwrap()).unwrap();
-    fs::write(&target, "new\n").unwrap();
-
-    let mut env = sb.base_env();
-    env.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into());
-    let err = sb.run_default(&herdr, &env).unwrap_err();
-
-    assert_eq!(fs::read(&version_path).unwrap(), version_before);
-    assert_eq!(fs::read(&cli_bin_path).unwrap(), bin_before);
-    assert_eq!(fs::read_to_string(&old_token).unwrap(), "old\n");
-    assert_eq!(fs::read_to_string(&target).unwrap(), "new\n");
-    assert!(
-        err.message.contains(&old_token.display().to_string()),
-        "{}",
-        err.message
-    );
-    assert!(
-        err.message.contains(&target.display().to_string()),
-        "{}",
-        err.message
-    );
-    assert!(err.message.contains("/api/v1/auth/me"), "{}", err.message);
-    assert!(
-        err.message
-            .contains(&old_dir.join("server.url").display().to_string()),
-        "{}",
-        err.message
-    );
-}
-
 #[test]
 fn install_wrapper_exports_resolved_xdg_config_home_and_never_admin_token_file() {
     let sb = Sandbox::new("herdr");
@@ -1326,39 +1187,6 @@ fn install_wrapper_exports_resolved_xdg_config_home_and_never_admin_token_file()
     sb.run_default(&herdr, &sb.base_env()).unwrap();
     let default_wrapper = fs::read_to_string(sb.home.join("airport/airport")).unwrap();
     assert!(!default_wrapper.contains("XDG_CONFIG_HOME"));
-}
-
-#[test]
-fn install_migrates_human_token_from_previous_wrapper_server_home() {
-    let sb = Sandbox::new("herdr");
-    let herdr = FakeHerdr::new(&sb.home);
-    let srv_a = sb.root.join("srv-a");
-    let srv_b = sb.root.join("srv-b");
-    let xdg_cfg = sb.root.join("xdg-cfg");
-    fs::create_dir_all(&srv_a).unwrap();
-    fs::create_dir_all(&srv_b).unwrap();
-    let mut env_a = sb.base_env();
-    env_a.insert("AIRPORT_SERVER_HOME".into(), srv_a.to_string_lossy().into());
-    env_a.insert("XDG_CONFIG_HOME".into(), xdg_cfg.to_string_lossy().into());
-    sb.run_default(&herdr, &env_a).unwrap();
-
-    // Place an old human-token in srv-a (the previous wrapper's server home).
-    let old_a = srv_a.join("human-token");
-    fs::write(&old_a, "from-srv-a\n").unwrap();
-
-    // Reinstall pointing at srv-b: laydown must still migrate srv-a/human-token.
-    let mut env_b = sb.base_env();
-    env_b.insert("AIRPORT_SERVER_HOME".into(), srv_b.to_string_lossy().into());
-    env_b.insert("XDG_CONFIG_HOME".into(), xdg_cfg.to_string_lossy().into());
-    sb.run_default(&herdr, &env_b).unwrap();
-
-    let target = xdg_cfg.join("airport/human-token");
-    assert!(!old_a.exists());
-    assert_eq!(fs::read_to_string(&target).unwrap(), "from-srv-a\n");
-    assert_eq!(
-        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
 }
 
 #[test]
@@ -1437,44 +1265,15 @@ fn install_with_target_symlink_to_server_home_token_keeps_token_intact() {
 }
 
 #[test]
-fn migrate_human_token_leaves_old_path_intact_when_readonly_parent_fails_write() {
-    let sb = Sandbox::new("herdr");
-    let old_dir = sb.root.join("old-srv");
-    fs::create_dir_all(&old_dir).unwrap();
-    let old_path = old_dir.join("human-token");
-    fs::write(&old_path, "do-not-lose\n").unwrap();
-
-    let ro_dir = sb.root.join("ro-parent");
-    fs::create_dir_all(&ro_dir).unwrap();
-    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o500)).unwrap();
-    let target = ro_dir.join("human-token");
-
-    let res = migrate_human_token(
-        std::slice::from_ref(&old_path),
-        &target,
-        false,
-        &old_dir.join("server.url"),
-    );
-    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o700)).unwrap();
-
-    assert!(res.is_err());
-    assert_eq!(fs::read_to_string(&old_path).unwrap(), "do-not-lose\n");
-    assert!(!target.exists());
-}
-
-#[test]
 fn install_with_explicit_admin_token_file_preserves_existing_parent_mode() {
     let sb = Sandbox::new("herdr");
     let herdr = FakeHerdr::new(&sb.home);
-    let old_dir = sb.user_home.join(".local/state/airport-server");
-    fs::create_dir_all(&old_dir).unwrap();
-    let old_token = old_dir.join("human-token");
-    fs::write(&old_token, "migrated-token\n").unwrap();
-
     let existing_dir = sb.root.join("existing-0755");
     fs::create_dir_all(&existing_dir).unwrap();
     fs::set_permissions(&existing_dir, fs::Permissions::from_mode(0o755)).unwrap();
     let target = existing_dir.join("my-token");
+    fs::write(&target, "existing-token\n").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
 
     let mut env = sb.base_env();
     env.insert(
@@ -1492,26 +1291,7 @@ fn install_with_explicit_admin_token_file_preserves_existing_parent_mode() {
         fs::metadata(&target).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    assert_eq!(fs::read_to_string(&target).unwrap(), "migrated-token\n");
-    assert!(!old_token.exists());
-}
-
-#[test]
-fn install_removes_stale_human_token_temp_file() {
-    let sb = Sandbox::new("herdr");
-    let herdr = FakeHerdr::new(&sb.home);
-    let xdg = sb.root.join("xdg-stale-tmp");
-    let dir = xdg.join("airport");
-    fs::create_dir_all(&dir).unwrap();
-    let stale = dir.join(".human-token.tmp.99999.1");
-    fs::write(&stale, "partial\n").unwrap();
-
-    let mut env = sb.base_env();
-    env.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into());
-
-    sb.run_default(&herdr, &env).unwrap();
-
-    assert!(!stale.exists());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "existing-token\n");
 }
 
 pub(crate) fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {

@@ -269,12 +269,9 @@ impl Store {
         if needs_init {
             apply_fresh_schema(&mut conn)?;
         }
-        if let Err(err) = crate::auth::ensure_bootstrap_human_token(
-            &conn,
-            home_dir,
-            human_token_path,
-            tighten_token_parent,
-        ) {
+        if let Err(err) =
+            crate::auth::ensure_bootstrap_human_token(&conn, human_token_path, tighten_token_parent)
+        {
             drop(conn);
             if !existed_before {
                 let _ = std::fs::remove_file(path);
