@@ -122,6 +122,18 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
     ));
     assert!(is_claim_stale(&c, &empty_k, &[], Some(&empty_l), at_30s));
     assert!(!is_claim_stale(&c, &ctrl, &[], Some(&live_t1), 100_000));
+    let tw_c = FolderClaim {
+        tower_id: "tw_0000000000000001".into(),
+        ..c.clone()
+    };
+    let mut tw_ctrl = known_ctrl("tw_0000000000000001", "t1");
+    tw_ctrl
+        .get_mut("tw_0000000000000001")
+        .unwrap()
+        .tower
+        .as_mut()
+        .unwrap()
+        .workspace_id = Some("sp1".into());
     assert!(!is_claim_stale(
         &c,
         &ctrl,

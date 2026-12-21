@@ -736,6 +736,19 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         EnsureOutcome::Kept
     );
     assert_eq!(http_closed.calls().len(), 1);
+    let other_ws = mk_space("sp2", &f.folder, vec![]);
+    let http_reattach = FakeHttp::new(&[listed(&with_ctrl), raw(500, r#"{"message":"stop"}"#)]);
+    assert!(
+        ensure_controller(
+            &f.ctx(&noop),
+            &http_reattach.store(&f.home),
+            &other_ws,
+            false,
+            Some(&cc)
+        )
+        .is_err()
+    );
+    assert!(http_reattach.calls().len() > 1);
     let sp_idx1 = mk_space(
         "sp1",
         &f.folder,
