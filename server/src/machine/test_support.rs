@@ -280,3 +280,16 @@ impl Drop for LaunchHarness {
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
+
+#[test]
+fn unique_temp_dir_keeps_herdr_socket_path_under_sun_len() {
+    let dir = unique_temp_dir("ap-ml-exited-kill-0");
+    let sock = dir.join("h-999.sock");
+    let len = sock.to_string_lossy().len();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        len < 80,
+        "socket path too long for macOS SUN_LEN (104): {len} bytes ({})",
+        sock.display()
+    );
+}
