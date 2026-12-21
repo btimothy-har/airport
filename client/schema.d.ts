@@ -1296,6 +1296,7 @@ export interface components {
             place_key: string;
             place_path: string;
             repo_label?: string | null;
+            workspace_id?: string | null;
         };
         CreateWorkspaceChannelRequest: {
             ask?: boolean | null;
@@ -1399,6 +1400,7 @@ export interface components {
         FolderClaimHolder: {
             place_key: string;
             tower_id: string;
+            workspace_id?: string | null;
         };
         FolderClaimListResponse: {
             claims: components["schemas"]["FolderClaim"][];
@@ -2149,6 +2151,7 @@ export interface components {
             repo_label?: string | null;
             reports_enabled: boolean;
             space_folder?: string | null;
+            workspace_id?: string | null;
         };
         TowerListResponse: {
             towers: components["schemas"]["Tower"][];
@@ -2238,6 +2241,7 @@ export interface components {
             repo?: null | components["schemas"]["PlaceRef"];
             reports_enabled?: boolean | null;
             space_folder?: string | null;
+            workspace_id?: string | null;
         };
         UpdateWorkspaceChannelRequest: {
             answered?: boolean | null;
@@ -4558,7 +4562,10 @@ export interface operations {
     };
     list_towers: {
         parameters: {
-            query?: never;
+            query?: {
+                place_key?: string;
+                workspace_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4691,6 +4698,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

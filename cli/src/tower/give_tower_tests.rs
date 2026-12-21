@@ -396,6 +396,7 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message() {
         repo_label: Some("alpha".into()),
         controller_terminal_key: Some("controller:sp1".into()),
         ended_at: None,
+        workspace_id: None,
         reports_enabled: false,
         created_at: 1_000,
         label: Some("alpha".into()),

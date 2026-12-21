@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -26,9 +26,11 @@ CREATE TABLE towers (
     repo_json TEXT,
     controller_json TEXT,
     created_log_cursor INTEGER,
+    workspace_id TEXT,
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX idx_towers_active_place_key ON towers (place_key) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX idx_towers_active_workspace_id ON towers (workspace_id) WHERE workspace_id IS NOT NULL AND ended_at IS NULL;
 CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_type TEXT NOT NULL,
@@ -323,18 +325,24 @@ impl Store {
         f(&mut conn)
     }
 
-    pub fn list_towers(&self) -> Result<Vec<Tower>, StoreError> {
+    pub fn list_towers(
+        &self,
+        place_key: Option<&str>,
+        workspace_id: Option<&str>,
+    ) -> Result<Vec<Tower>, StoreError> {
         let conn = self
             .conn
             .lock()
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {TOWER_COLS} FROM towers WHERE ended_at IS NULL ORDER BY created_at ASC, id ASC"
+                "SELECT {TOWER_COLS} FROM towers WHERE ended_at IS NULL
+                 AND (?1 IS NULL OR place_key = ?1) AND (?2 IS NULL OR workspace_id = ?2)
+                 ORDER BY created_at ASC, id ASC"
             ))
             .map_err(internal)?;
         let rows = stmt
-            .query_map([], row_to_tower)
+            .query_map(params![place_key, workspace_id], row_to_tower)
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
@@ -382,6 +390,11 @@ impl Store {
         }
         let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
             .map_err(StoreError::BadRequest)?;
+        let workspace_id = req
+            .workspace_id
+            .as_deref()
+            .map(validate_workspace_id)
+            .transpose()?;
         let at = now_ms();
         let tower = Tower {
             id,
@@ -397,6 +410,7 @@ impl Store {
             space_folder: None,
             repo: None,
             controller: None,
+            workspace_id: workspace_id.map(str::to_owned),
         };
         let mut conn = self
             .conn
@@ -405,8 +419,8 @@ impl Store {
         let tx = conn.transaction().map_err(internal)?;
         let newest = crate::tickets::news::newest_update_id(&tx)?;
         if let Err(err) = tx.execute(
-            "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, reports_enabled, created_at, created_log_cursor)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+            "INSERT INTO towers (id, place_key, place_path, repo_label, controller_terminal_key, reports_enabled, created_at, created_log_cursor, workspace_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
             params![
                 tower.id,
                 tower.place_key,
@@ -414,9 +428,13 @@ impl Store {
                 tower.repo_label,
                 tower.controller_terminal_key,
                 tower.created_at,
-                newest
+                newest,
+                tower.workspace_id,
             ],
         ) {
+            if let Some(conflict) = workspace_conflict(&err, tower.workspace_id.as_deref()) {
+                return Err(conflict);
+            }
             if let rusqlite::Error::SqliteFailure(f, detail) = &err
                 && matches!(f.code, ErrorCode::ConstraintViolation)
             {
@@ -532,7 +550,37 @@ impl Store {
 pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
-pub(crate) const TOWER_COLS: &str = "id, place_key, place_path, repo_label, controller_terminal_key, ended_at, reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json";
+
+pub(crate) fn validate_workspace_id(raw: &str) -> Result<&str, StoreError> {
+    crate::identifiers::validate_tower_identifier("workspace_id", raw)
+        .map_err(StoreError::BadRequest)?;
+    let workspace_id = raw.trim();
+    if workspace_id.is_empty() {
+        return Err(StoreError::BadRequest(
+            "workspace_id must be non-empty".into(),
+        ));
+    }
+    Ok(workspace_id)
+}
+
+pub(crate) fn workspace_conflict(
+    err: &rusqlite::Error,
+    workspace_id: Option<&str>,
+) -> Option<StoreError> {
+    match (err, workspace_id) {
+        (rusqlite::Error::SqliteFailure(f, Some(detail)), Some(ws))
+            if f.code == ErrorCode::ConstraintViolation
+                && detail == "UNIQUE constraint failed: towers.workspace_id" =>
+        {
+            Some(StoreError::Conflict(format!(
+                "an active tower is already attached to workspace '{ws}'"
+            )))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) const TOWER_COLS: &str = "id, place_key, place_path, repo_label, controller_terminal_key, ended_at, reports_enabled, created_at, label, folder, space_folder, repo_json, controller_json, workspace_id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
@@ -573,6 +621,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         space_folder: r.get(10)?,
         repo,
         controller,
+        workspace_id: r.get(13)?,
     })
 }
 
@@ -774,7 +823,7 @@ mod tests {
         let second =
             Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("reopen db");
         assert!(!second.database_created());
-        let towers = second.list_towers().expect("list active towers");
+        let towers = second.list_towers(None, None).expect("list active towers");
         assert_eq!(towers.len(), 1);
         assert_eq!(towers[0].id, "active");
         let _ = fs::remove_dir_all(&home);

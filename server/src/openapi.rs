@@ -1,5 +1,6 @@
 use crate::agents::flights::*;
 use crate::agents::sessions::*;
+use crate::agents::towers::routes::ListTowersQuery;
 use crate::agents::towers::*;
 use crate::auth::*;
 use crate::contract::*;
@@ -24,7 +25,7 @@ mod paths {
     #[utoipa::path(get, path = "/api/v1/health", responses((status = 200, body = HealthResponse)))]
     pub async fn health() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers", responses((status = 200, body = TowerViewListResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers", params(ListTowersQuery), responses((status = 200, body = TowerViewListResponse)))]
     pub async fn list_towers() {}
 
     #[utoipa::path(post, path = "/api/v1/towers", request_body = CreateTowerRequest, responses((status = 201, body = TowerView), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
@@ -168,7 +169,7 @@ mod paths {
 
     // --- Flights, Sessions, Tower & Controller State ---
 
-    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn update_tower() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), responses((status = 200, body = FlightViewListResponse), (status = 501, body = ErrorResponse)))]

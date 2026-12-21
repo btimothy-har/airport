@@ -27,6 +27,7 @@ mod tests {
                     place_path: "/tmp/repo".into(),
                     repo_label: None,
                     controller_terminal_key: Some("controller:t1".into()),
+                    workspace_id: None,
                 },
                 &tx,
             )
