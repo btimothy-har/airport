@@ -16,6 +16,7 @@ use airport_machine::copies::{
     make_copy,
 };
 use airport_machine::flight_state::{SessionState, flight_session_key, is_main};
+use airport_machine::launch::LaunchRestart;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::WorkingCopyRecord;

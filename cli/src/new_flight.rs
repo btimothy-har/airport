@@ -61,7 +61,6 @@ pub fn parse_new_flight(text: &str) -> Result<NewFlightInput, AirportError> {
     })
 }
 
-
 fn random_unit() -> f64 {
     let mut buf = [0u8; 8];
     getrandom::getrandom(&mut buf).expect("getrandom");

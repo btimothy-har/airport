@@ -71,7 +71,6 @@ pub(crate) fn io_err(op: &str, path: &Path, err: io::Error) -> AirportError {
     AirportError::new(format!("cannot {op} {}: {err}", path.display()))
 }
 
-
 fn new_run_id() -> Result<String, AirportError> {
     let mut bytes = [0u8; 8];
     getrandom::getrandom(&mut bytes)

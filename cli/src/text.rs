@@ -17,4 +17,3 @@ pub fn unfit_sender(sender: &str) -> bool {
 pub fn check_text(op: &str, text: &str, blank: bool, limited: bool) -> Result<(), AirportError> {
     airport_machine::text::check_text(op, text, blank, limited).map_err(AirportError::new)
 }
-
