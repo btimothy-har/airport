@@ -2,7 +2,7 @@
 
 use crate::AirportError;
 use crate::auth::{user_home_with_override, user_shell};
-use crate::http::{ServerConfig, encode_segment};
+use crate::http::ServerConfig;
 use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
 use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_place_text};
@@ -17,6 +17,7 @@ use airport_machine::flight_state::{
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::repo::repo_for;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::text::encode_segment;
 use airport_machine::text::trim_js;
 use airport_machine::{Clock, Env};
 use airport_protocol::{

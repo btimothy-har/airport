@@ -2,20 +2,20 @@
 //! launch lock).
 
 use crate::AirportError;
-use crate::auth::{
-    airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
-};
+use crate::auth::{airport_home, is_flight_env, user_home_with_override, user_shell};
 use crate::extras::{LockGuard, try_lock_at};
 use crate::flight_state::{end_terminal, others_in_worktree};
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, ClientError, HttpClient, SERVER_URL_ENV, SERVER_URL_FILE_ENV,
-    ServerConfig, TOKEN_FILE_ENV, encode_segment,
+    ServerConfig, TOKEN_FILE_ENV,
 };
 use airport_machine::copies::mkdir_0700;
 use airport_machine::flight_state::{flight_session_key, is_main, tower_session_prefix};
+use airport_machine::host::{atomic_symlink, write_file_0600};
 use airport_machine::launch::{LaunchRestart, flight_charter, flight_role, terminal_name};
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightRecord, MintTokenRequest, MintTokenResponse, ReleaseAllTicketsRequest,
@@ -23,8 +23,8 @@ use airport_protocol::{
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -76,20 +76,6 @@ fn new_run_id() -> Result<String, AirportError> {
     getrandom::getrandom(&mut bytes)
         .map_err(|e| AirportError::new(format!("cannot generate run id: {e}")))?;
     Ok(format!("run_{:016x}", u64::from_be_bytes(bytes)))
-}
-
-fn write_file_0600(path: &Path, content: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        mkdir_0700(parent)?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)?.write_all(content.as_bytes())
 }
 
 pub fn flight_token_path(home: &Path, space: &str, id: &str) -> PathBuf {

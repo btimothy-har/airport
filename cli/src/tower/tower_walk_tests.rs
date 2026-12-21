@@ -270,7 +270,7 @@ impl Transport for StatefulStore {
             let list: Vec<_> = towers
                 .values()
                 .filter(|t| match field {
-                    "place_key" => crate::http::encode_segment(&t.place_key) == value,
+                    "place_key" => airport_machine::text::encode_segment(&t.place_key) == value,
                     "workspace_id" => t.workspace_id.as_deref() == Some(value),
                     _ => panic!("unexpected query: {query}"),
                 })

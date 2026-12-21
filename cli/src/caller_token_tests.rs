@@ -1,7 +1,6 @@
 use crate::cli::{CliIo, CliOutput, run_cli_with_io};
 use crate::http::{
     ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig, TOKEN_FILE_ENV,
-    encode_segment,
 };
 use crate::launch::{mint_flight_token, revoke_flight_token};
 use crate::new_flight::{NewFlightInput, create};
@@ -9,6 +8,7 @@ use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isola
 use crate::{board, ops, scratchpad, ticket_views};
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::text::encode_segment;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};

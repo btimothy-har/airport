@@ -1,9 +1,10 @@
 //! Signal-safe delivery wait and clean withdrawal on SIGTERM/SIGINT, shared by `send` and `assign`.
 
 use crate::AirportError;
-use crate::http::{ClientError, HttpClient, Transport, encode_segment};
+use crate::http::{ClientError, HttpClient, Transport};
 use airport_machine::Clock;
 use airport_machine::flight_state::{may_have_arrived_message, wait_outcome_error};
+use airport_machine::text::encode_segment;
 use airport_protocol::{Delivery, DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome};
 use serde::de::IgnoredAny;
 use serde_json::Value;

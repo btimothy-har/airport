@@ -1,13 +1,14 @@
 //! `airport status [--json [--with-text]]` read-only server status view.
 
 use crate::AirportError;
-use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::http::{HttpClient, ServerConfig, Transport};
 use crate::ops::resolve_tower_target;
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::plan_format::plan_line;
 use crate::version::{build_text, read_build, short_commit};
 use airport_machine::flight_state::flight_of_session;
 use airport_machine::run::CommandRunner;
+use airport_machine::text::encode_segment;
 use airport_machine::text::scrub;
 use airport_machine::transcripts::{omp_sessions_folder, session_files};
 use airport_machine::{Clock, Env};
