@@ -259,24 +259,13 @@ where
             exited =
                 waited.ended || matches!(waited.reason, WaitReason::Exit | WaitReason::NotStarted);
             if exited {
-                let tail = client_owned
-                    .read_terminal(&address, 20)
-                    .await
-                    .ok()
-                    .map(|r| {
-                        let lines: Vec<&str> = r.text.trim().split('\n').collect();
-                        lines[lines.len().saturating_sub(20)..].join("\n")
-                    })
-                    .filter(|s| !s.is_empty())
-                    .map(|p| format!(": {p}"))
-                    .unwrap_or_default();
                 let code = waited
                     .exit_code
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "null".into());
                 return Err((
                     LaunchErrorKind::Launch,
-                    format!("flight {} did not start (exit {code}){tail}", flight_owned.id),
+                    format!("flight {} did not start (exit {code})", flight_owned.id),
                 ));
             }
             if is_continued {
