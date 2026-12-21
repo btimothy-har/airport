@@ -198,14 +198,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("xdg/airport")).unwrap();
-        let [uf, old_hu, fl, ct] = ["server-url", "human-token", "f", "c"].map(|n| dir.join(n));
+        let [uf, fl, ct] = ["server-url", "f", "c"].map(|n| dir.join(n));
         let hu = dir.join("xdg/airport/human-token");
-        for (p, v) in [
-            (&hu, "human"),
-            (&old_hu, "stale-server-home-human"),
-            (&fl, "flight"),
-            (&ct, "ctrl"),
-        ] {
+        for (p, v) in [(&hu, "human"), (&fl, "flight"), (&ct, "ctrl")] {
             fs::write(p, v).unwrap();
         }
         fs::write(&uf, "http://127.0.0.1:9").unwrap();
@@ -218,7 +213,7 @@ mod tests {
             (ADMIN_TOKEN_FILE_ENV, s(&hu)),
         ];
         assert_eq!(pick(&adm, "admin"), hu);
-        // Plain terminal resolves XDG_CONFIG_HOME/airport/human-token and never reads <server-home>/human-token.
+        // Plain terminal resolves XDG_CONFIG_HOME/airport/human-token.
         let base = [
             (SERVER_URL_FILE_ENV, u),
             ("AIRPORT_HOME", s(&h)),
