@@ -1,4 +1,3 @@
-use crate::AirportError;
 use airport_machine::{Clock, Env, SystemClock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -413,15 +412,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
         };
         serde_json::from_str(text).map_err(|e| ClientError::new(0, "network_error", e.to_string()))
     }
-}
-
-pub(crate) fn get_json<T: DeserializeOwned>(
-    client: &HttpClient,
-    path: &str,
-) -> Result<T, AirportError> {
-    client
-        .request_json("GET", path, true)
-        .map_err(|e| AirportError::new(e.message))
 }
 
 fn classify_transport_error(err: ureq::Error) -> TransportError {
