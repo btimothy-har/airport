@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use super::types::{StreamEvent, Terminal, TerminalState};
 
-const TOWER_LABEL: &str = "airport.tower";
+/// Herdr terminal label key carrying the tower id that owns the terminal.
+pub const TOWER_LABEL_KEY: &str = "airport.tower";
 
 /// In-memory view of the terminals reported by Herdr core's live feed.
 ///
@@ -30,6 +31,9 @@ impl TerminalTable {
     pub fn is_empty(&self) -> bool {
         self.terminals.is_empty()
     }
+    /// Applies one feed event: snapshots replace the table and mark it connected; `Disconnected`
+    /// clears it; started/restarted terminals insert only while connected; ended/lost mark
+    /// `Finished` with `end`; deltas for unknown addresses are ignored.
     pub fn apply(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::Connected(snap)
@@ -92,10 +96,11 @@ impl TerminalTable {
         self.terminals.values()
     }
 
+    /// Terminals whose `airport.tower` label equals `tower_id`, in ascending address order.
     pub fn by_tower<'a>(&'a self, tower_id: &'a str) -> impl Iterator<Item = &'a Terminal> {
         self.terminals
             .values()
-            .filter(move |t| t.labels.get(TOWER_LABEL).map(String::as_str) == Some(tower_id))
+            .filter(move |t| t.labels.get(TOWER_LABEL_KEY).map(String::as_str) == Some(tower_id))
     }
 }
 
@@ -127,13 +132,13 @@ mod tests {
         }
     }
 
-    fn snap(seq: u64, terminals: Vec<Terminal>) -> Snapshot {
+    fn snap(terminals: Vec<Terminal>) -> Snapshot {
         Snapshot {
             core: CoreInfo {
                 id: "c1".into(),
                 name: "host".into(),
             },
-            seq,
+            seq: 0,
             terminals,
         }
     }
@@ -161,10 +166,10 @@ mod tests {
     fn snapshots_replace_table_whole_and_disconnected_clears_it() {
         let mut table = TerminalTable::new();
         let t1 = term("t1", &[("airport.tower", "tw_a")]);
-        table.apply(StreamEvent::Connected(snap(
-            1,
-            vec![t1.clone(), term("t2", &[("airport.tower", "tw_a")])],
-        )));
+        table.apply(StreamEvent::Connected(snap(vec![
+            t1.clone(),
+            term("t2", &[("airport.tower", "tw_a")]),
+        ])));
         assert!(table.is_connected() && table.len() == 2 && table.get("t1") == Some(&t1));
 
         let mut t2_new = term("t2", &[("airport.tower", "tw_b")]);
@@ -173,24 +178,32 @@ mod tests {
             state: StatusState::Working,
         });
         let t3 = term("t3", &[]);
-        table.apply(StreamEvent::Reconnected(snap(
-            2,
-            vec![t2_new.clone(), t3.clone()],
-        )));
+        table.apply(StreamEvent::Reconnected(snap(vec![
+            t2_new.clone(),
+            t3.clone(),
+        ])));
         assert!(table.is_connected() && table.len() == 2);
         assert_eq!(
             (table.get("t1"), table.get("t2"), table.get("t3")),
             (None, Some(&t2_new), Some(&t3))
         );
 
-        table.apply(StreamEvent::Missed(snap(3, vec![])));
+        table.apply(StreamEvent::Connected(snap(vec![])));
         assert!(table.is_connected() && table.is_empty());
         assert_eq!(table.len(), 0);
 
-        table.apply(StreamEvent::Connected(snap(4, vec![t1])));
+        table.apply(StreamEvent::Missed(snap(vec![t1.clone()])));
+        assert!(table.is_connected() && table.get("t1") == Some(&t1));
+
         table.apply(StreamEvent::Disconnected);
         assert!(!table.is_connected() && table.is_empty() && table.get("t1").is_none());
         assert_eq!(table.by_tower("tw_a").count(), 0);
+
+        table.apply(StreamEvent::Reconnected(snap(vec![t3.clone()])));
+        assert!(table.is_connected() && table.get("t3") == Some(&t3) && table.get("t1").is_none());
+        let t4 = term("t4", &[]);
+        table.apply(StreamEvent::TerminalStarted(t4.clone()));
+        assert_eq!(table.get("t4"), Some(&t4));
     }
 
     #[test]
@@ -200,10 +213,10 @@ mod tests {
         table.apply(StreamEvent::TerminalRestarted(term("t0", &[])));
         assert!(!table.is_connected() && table.is_empty());
 
-        table.apply(StreamEvent::Connected(snap(
-            1,
-            vec![term("t1", &[("old", "1")])],
-        )));
+        table.apply(StreamEvent::Connected(snap(vec![term(
+            "t1",
+            &[("old", "1")],
+        )])));
 
         let t2 = term("t2", &[]);
         table.apply(StreamEvent::TerminalStarted(t2.clone()));
@@ -333,15 +346,12 @@ mod tests {
     #[test]
     fn by_tower_filters_exact_tower_label_in_address_order() {
         let mut table = TerminalTable::new();
-        table.apply(StreamEvent::Connected(snap(
-            1,
-            vec![
-                term("t4", &[("airport.tower", "tw_a")]),
-                term("t2", &[("airport.tower", "tw_b")]),
-                term("t3", &[]),
-                term("t1", &[("airport.tower", "tw_a")]),
-            ],
-        )));
+        table.apply(StreamEvent::Connected(snap(vec![
+            term("t4", &[("airport.tower", "tw_a")]),
+            term("t2", &[("airport.tower", "tw_b")]),
+            term("t3", &[]),
+            term("t1", &[("airport.tower", "tw_a")]),
+        ])));
         let addrs: Vec<&str> = table.by_tower("tw_a").map(|t| t.address.as_str()).collect();
         let all: Vec<&str> = table.terminals().map(|t| t.address.as_str()).collect();
         assert_eq!(

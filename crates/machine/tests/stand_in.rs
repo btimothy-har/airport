@@ -637,6 +637,37 @@ async fn waits_until_socket_appears_closes_socket_on_drop_and_opens_no_more() {
 }
 
 #[tokio::test]
+async fn emits_disconnected_while_herdr_is_still_down_before_reconnect() {
+    let tmp = TempDir::new("down");
+    let sock = tmp.path("h.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let (resume_tx, resume_rx) = oneshot::channel::<()>();
+    let sock_bg = sock.clone();
+    let server = tokio::spawn(async move {
+        drop(accept_sub(&listener, 1, "[]").await);
+        drop(listener);
+        let _ = std::fs::remove_file(&sock_bg);
+        let _ = resume_rx.await;
+        let listener2 = UnixListener::bind(&sock_bg).unwrap();
+        let (mut r2, _w2) = accept_sub(&listener2, 2, "[]").await;
+        let _ = read_req(&mut r2).await;
+    });
+    let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(15),
+            max_delay: Duration::from_millis(30),
+            multiplier: 2,
+        })
+        .subscribe();
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 1));
+    assert_eq!(next_ev(&mut stream).await, StreamEvent::Disconnected);
+    let _ = resume_tx.send(());
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 2));
+    drop(stream);
+    let _ = server.await;
+}
+
+#[tokio::test]
 async fn reads_sets_and_removes_terminal_labels_without_disturbing_live_stream() {
     let tmp = TempDir::new("labels");
     let sock = tmp.path("h.sock");
