@@ -285,15 +285,47 @@ mod tests {
         let tk_other_suffix = seed_ticket(&deps, "t1/f4@p9", Some("p9"));
         while rx.try_recv().is_ok() {}
 
-        // Guard table: disconnected, live terminal, stale run_id all no-op.
-        for (name, ev, run_id) in [
-            ("disconnected", StreamEvent::Disconnected, "r1"),
-            ("live", snap("p1", TerminalState::Live), "r1"),
-            ("stale run_id", snap("p1", TerminalState::Finished), "r_old"),
+        // Guard table: disconnected, live, Other("starting"), controller: placeholder, stale run_id.
+        for (name, ev, key, term, run_id) in [
+            (
+                "disconnected",
+                StreamEvent::Disconnected,
+                "t1/f1@p1",
+                "p1",
+                "r1",
+            ),
+            (
+                "live",
+                snap("p1", TerminalState::Live),
+                "t1/f1@p1",
+                "p1",
+                "r1",
+            ),
+            (
+                "other state",
+                snap("p1", TerminalState::Other("starting".into())),
+                "t1/f1@p1",
+                "p1",
+                "r1",
+            ),
+            (
+                "controller placeholder",
+                snap("p1", TerminalState::Finished),
+                "controller:t1",
+                "controller:t1",
+                "rc",
+            ),
+            (
+                "stale run_id",
+                snap("p1", TerminalState::Finished),
+                "t1/f1@p1",
+                "p1",
+                "r_old",
+            ),
         ] {
             deps.feed.apply_for_test(ev);
             assert!(
-                end_session_and_release(&deps, "t1", "t1/f1@p1", "p1", run_id)
+                end_session_and_release(&deps, "t1", key, term, run_id)
                     .unwrap()
                     .is_none(),
                 "guard case {name} must not settle"
@@ -305,6 +337,17 @@ mod tests {
             .unwrap()
             .expect("matching run settles");
         assert_eq!(released, vec![tk_same, tk_other_assign]);
+        let ended_row = &list_sessions(&deps.store, "t1", Some("t1/f1@p1")).unwrap()[0];
+        assert_eq!(ended_row.presence, SessionPresence::Ended);
+        assert_eq!(
+            ended_row.ended_reason,
+            Some(SessionEndedReason::ProcessGone)
+        );
+        assert_eq!(ended_row.grace_until, None);
+        assert!(matches!(
+            &rx.try_recv().unwrap().data,
+            ServerEventData::SessionPresenceUpdated(d) if d.presence == SessionPresence::Ended
+        ));
         assert_eq!(ticket_state(&deps, tk_same), ("ready".into(), None, None));
         assert_eq!(
             ticket_state(&deps, tk_other_assign),
@@ -315,7 +358,13 @@ mod tests {
         reg(&deps, "t2/f1@p9", "p9", "r1");
         reg(&deps, "t1/f4@p9", "p4", "r4");
         assert!(
-            end_session_and_release(&deps, "t1", "t2/f1@p9", "ghost", "r1")
+            end_session_and_release(&deps, "t1", "t2/f1@p9", "p9", "r1")
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            end_session_and_release(&deps, "t1", "t1/f4@p9", "p4", "r4")
                 .unwrap()
                 .unwrap()
                 .is_empty()
@@ -323,7 +372,12 @@ mod tests {
         assert_eq!(ticket_state(&deps, tk_other_tower).0, "claimed");
         assert_eq!(ticket_state(&deps, tk_other_suffix).0, "claimed");
 
-        // Orphan holder: disconnected, live terminal, live session terminal, and newer-session skip; then gone settles.
+        // Orphan holder: cross-tower, disconnected, live holder term, live session term, newer-session skip; then gone settles.
+        assert!(
+            release_orphan_holder(&deps, "t1", "t2/f1@p9", None)
+                .unwrap()
+                .is_empty()
+        );
         reg(&deps, "t1/f2@p2", "p_active", "r2");
         let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
         for (ev, snap_at) in [
@@ -334,13 +388,13 @@ mod tests {
         ] {
             deps.feed.apply_for_test(ev);
             assert!(
-                release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", snap_at)
+                release_orphan_holder(&deps, "t1", "t1/f2@p2", snap_at)
                     .unwrap()
                     .is_empty()
             );
         }
         assert_eq!(
-            release_orphan_holder(&deps, "t1", "t1/f2@p2", "p2", Some(now_ms() + 60_000)).unwrap(),
+            release_orphan_holder(&deps, "t1", "t1/f2@p2", Some(now_ms() + 60_000)).unwrap(),
             vec![tk_orphan]
         );
 
@@ -359,7 +413,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            release_orphan_holder(&deps, "t1", "t1/f3@p3", "p3", None)
+            release_orphan_holder(&deps, "t1", "t1/f3@p3", None)
                 .unwrap()
                 .is_empty()
         );
