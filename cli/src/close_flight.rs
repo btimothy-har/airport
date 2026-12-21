@@ -15,7 +15,6 @@ use airport_protocol::WorkingCopyRecord;
 use serde::de::IgnoredAny;
 use std::path::{Path, PathBuf};
 
-
 fn working_copy_of(record: &WorkingCopyRecord) -> WorkingCopy {
     WorkingCopy {
         kind: record.kind,
@@ -134,8 +133,6 @@ pub fn close(
     Ok(lines.join("\n"))
 }
 
-
 #[cfg(test)]
 #[path = "close_flight_tests.rs"]
 mod tests;
-

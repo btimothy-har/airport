@@ -265,4 +265,3 @@ fn close_refuses_unendable_terminal_without_side_effects_and_maps_delete_409() {
     assert_eq!(b3.join().unwrap().len(), 5);
     let _ = fs::remove_dir_all(&base);
 }
-

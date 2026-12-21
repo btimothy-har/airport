@@ -536,13 +536,8 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         if ctx.clock.epoch_ms() - ctrl.launched < CONTROLLER_STARTING_MS {
             return Ok(EnsureOutcome::Starting);
         }
-        let held_token = check_folder_available(
-            ctx,
-            store,
-            &server_place_key(&tower),
-            &space.id,
-            claim_ctx,
-        )?;
+        let held_token =
+            check_folder_available(ctx, store, &server_place_key(&tower), &space.id, claim_ctx)?;
         let claimed = claim_before_open_with_held(store, &p, &tower, held_token.as_deref())?;
         let label = tower_label(&tower).unwrap_or(&tower.place_path);
         if let Err(err) = write_role(ctx.install, &p, label, tower.repo.is_some()) {

@@ -378,14 +378,7 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
             raw(200, &t_json),
         ]);
         let sp = mk_space("sp1", sp_folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
-        ensure_controller(
-            &ctx,
-            &http.store(&f.home),
-            &sp,
-            true,
-            Some(&claim_ctx),
-        )
-        .unwrap();
+        ensure_controller(&ctx, &http.store(&f.home), &sp, true, Some(&claim_ctx)).unwrap();
         let send_calls = runner.ran("hc", "send");
         assert_eq!(send_calls.len(), 1);
         assert_eq!(

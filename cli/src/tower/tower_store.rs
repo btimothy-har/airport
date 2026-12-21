@@ -6,8 +6,8 @@ use crate::http::{
     BaseUrl, HttpClient, RetryPolicy, SERVER_URL_ENV, SERVER_URL_FILE_ENV, ServerConfig,
     TOKEN_FILE_ENV, Transport, UreqTransport, encode_segment, trimmed_env,
 };
-use crate::tower::folder_claim::{FolderClaimError, claim_folder};
 use crate::places::folder_place_key;
+use crate::tower::folder_claim::{FolderClaimError, claim_folder};
 use crate::{AirportError, Clock, Env, SystemClock};
 use airport_protocol::{
     ControllerRecord, CreateTowerRequest, FlightListResponse, FlightRecord, MintTokenRequest,
@@ -41,7 +41,6 @@ pub struct TowerClient<T = UreqTransport, C = SystemClock> {
     launch_env: Vec<(String, String)>,
     caller_token: Option<PathBuf>,
 }
-
 
 impl TowerClient<UreqTransport, SystemClock> {
     pub fn from_config(cfg: &ServerConfig, env: &dyn Env) -> Result<Self, AirportError> {
@@ -206,7 +205,6 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         Ok(())
     }
 
-
     pub fn list_flights(&self, space: &str) -> Result<Vec<FlightRecord>, FolderClaimError> {
         let path = format!("/api/v1/towers/{}/flights", encode_segment(space));
         let resp: FlightListResponse = self.admin.request_json("GET", &path, true)?;
@@ -227,7 +225,6 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             Err(err) => Err(err.into()),
         }
     }
-
 }
 
 #[cfg(test)]

@@ -601,14 +601,8 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
             ("hc", "send") => ok("{}"),
             _ => fail("unexpected"),
         });
-        let out = ensure_controller(
-            &f.ctx(&r),
-            &http.store(&f.home),
-            &sp,
-            true,
-            Some(&cc),
-        )
-        .unwrap();
+        let out =
+            ensure_controller(&f.ctx(&r), &http.store(&f.home), &sp, true, Some(&cc)).unwrap();
         assert_eq!(out, *exp_out, "case: {label}");
         let sends = r.ran("hc", "send");
         assert_eq!(!sends.is_empty(), *exp_send, "send: {label}");
