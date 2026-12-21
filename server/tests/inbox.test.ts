@@ -306,59 +306,6 @@ describe("controller inbox read and mark", () => {
 		).toBe(400);
 	});
 
-	test("old controller/read and new inbox coexist on shared flight_conditions without re-announcing or losing shared marks", async () => {
-		const home = mkHome();
-		const { url, humanToken, standIn } = await startWithPilot(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", t1);
-
-		await putFlight(url, humanToken, t1, "f1", "ended flight");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
-			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
-		});
-		await finishPilotAndWait(standIn, url, t1, ctrl);
-
-		// Old caller marks both ended and machine-only shared condition.
-		const oldRead = await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({
-				cursor: 0,
-				conditions: [
-					{ flight_terminal: "f1@p1", condition: "ended" },
-					{ flight_terminal: "f2@p2", condition: "shared" },
-				],
-			}),
-		});
-		expect(oldRead.status).toBe(204);
-
-		// New inbox must not re-announce f1@p1's ended condition.
-		const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(inbox.status).toBe(200);
-		expect(inbox.body.conditions).toEqual([]);
-
-		// A stale held acknowledgement must not add a mark or disturb existing marks.
-		const staleMark = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({
-				conditions: [{ flight_terminal: "f3@p3", condition: "held", hold_number: 1 }],
-			}),
-		});
-		expect(staleMark.status).toBe(200);
-
-		const oldNews = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/${t1}/controller/news`, ctrl);
-		expect(oldNews.status).toBe(200);
-		expect(oldNews.body.conditions).toContainEqual({ flight_terminal: "f2@p2", condition: "shared" });
-		expect(oldNews.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "ended" });
-		expect(oldNews.body.conditions.some((c) => c.flight_terminal === "f3@p3")).toBe(false);
-
-		const oldState = await req<{ conditions: ConditionEntry[] }>(`${url}/api/v1/towers/${t1}/controller`, ctrl);
-		expect(oldState.status).toBe(200);
-		expect(oldState.body.conditions).toContainEqual({ flight_terminal: "f2@p2", condition: "shared" });
-		expect(oldState.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "ended" });
-		expect(oldState.body.conditions.some((c) => c.flight_terminal === "f3@p3")).toBe(false);
-	});
-
 	test("marking only post_cursor without cursor leaves unread ticket updates unread", async () => {
 		const home = mkHome("airport-inbox-nolog-");
 		const { url, humanToken } = await startServer(home);

@@ -14,7 +14,7 @@ import {
 
 type ErrBody = components["schemas"]["ErrorResponse"];
 type TicketView = components["schemas"]["TicketView"];
-type ControllerNewsResponse = components["schemas"]["ControllerNewsResponse"];
+type ControllerInboxResponse = components["schemas"]["ControllerInboxResponse"];
 type ControllerState = components["schemas"]["ControllerState"];
 type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 
@@ -81,19 +81,14 @@ async function setupNewsHistory() {
 	} finally {
 		db.close();
 	}
-	expect((await markRead(w.url, w.ctrl1, { cursor: 10 }, w.t1)).status).toBe(204);
+	expect((await markRead(w.url, w.ctrl1, { cursor: 10 }, w.t1)).status).toBe(200);
 	return w;
 }
 
-const getNews = (url: string, tok: string, tower: string, place?: string) =>
-	api<ControllerNewsResponse>(
-		url,
-		`/api/v1/towers/${tower}/controller/news${place === undefined ? "" : `?place=${encodeURIComponent(place)}`}`,
-		"GET",
-		bearer(tok),
-	);
+const getInbox = (url: string, tok: string, tower: string) =>
+	api<ControllerInboxResponse>(url, `/api/v1/towers/${tower}/inbox`, "GET", bearer(tok));
 const markRead = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
-	api<ErrBody>(url, `/api/v1/towers/${tower}/controller/read`, "POST", bearer(tok), body);
+	api<ErrBody>(url, `/api/v1/towers/${tower}/inbox/read`, "POST", bearer(tok), body);
 const patchCtrl = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
 	api<ControllerState>(url, `/api/v1/towers/${tower}/controller`, "PATCH", bearer(tok), body);
 const getScrub = (url: string, tok: string, tower: string) =>
@@ -101,7 +96,7 @@ const getScrub = (url: string, tok: string, tower: string) =>
 const firstUpdateId = async (url: string, tok: string, ticketId: number) =>
 	(await api<TicketView>(url, `/api/v1/tickets/${ticketId}`, "GET", bearer(tok))).body.updates[0]!.id;
 
-describe("controller news and scrub context HTTP behaviour", () => {
+describe("controller inbox and scrub context HTTP behaviour", () => {
 	test("controllers of prefix-sharing towers hear only updates in their own place", async () => {
 		const { url, humanToken } = await startServer();
 		const holders: { tower: string; controller: string; pilot: string; ticketId: number }[] = [];
@@ -115,7 +110,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			holders.push({ tower, controller, pilot, ticketId: ticket.id });
 		}
 		for (const { tower, controller } of holders) {
-			expect((await getNews(url, controller, tower)).body.updates).toEqual([]);
+			expect((await getInbox(url, controller, tower)).body.updates).toEqual([]);
 		}
 		const reports: { tower: string; controller: string; updateId: number }[] = [];
 		for (const { tower, controller, pilot, ticketId } of holders) {
@@ -124,33 +119,26 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			reports.push({ tower, controller, updateId: done.body.update.id });
 		}
 		for (const { tower, controller, updateId } of reports) {
-			const news = await getNews(url, controller, tower);
+			const news = await getInbox(url, controller, tower);
 			expect(news.status).toBe(200);
 			expect(news.body.updates.map(update => update.id)).toEqual([updateId]);
 		}
 	});
 
-	const homeUpdates = [11];
-	test.each([
-		["omitted", undefined, homeUpdates],
-		["home", "/work/repo-t1", homeUpdates],
-		["empty", "", homeUpdates],
-		["whitespace", " ", homeUpdates],
-		["away", "/work/repo-t2", []],
-	] as const)("news returns only eligible home updates with place filter %s", async (_label, place, expected) => {
+	test("inbox returns only eligible home updates", async () => {
 		const w = await setupNewsHistory();
-		const news = await getNews(w.url, w.ctrl1, w.t1, place);
+		const news = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(news.status).toBe(200);
-		expect(news.body.updates.map(u => u.id)).toEqual([...expected]);
+		expect(news.body.updates.map(u => u.id)).toEqual([11]);
 		expect(news.body.cursor).toBe(23);
-		expect(news.body.conditions).toEqual([]);
+		expect(news.body.conditions).toEqual([{ flight_terminal: "falcon-1@term-falcon-1", condition: "unregistered" }]);
 	});
 
 	test("a flight repository and controller filing history do not bring in away pilot filings", async () => {
 		const w = await setupNewsHistory();
-		expect((await markRead(w.url, w.ctrl1, { cursor: 23 }, w.t1)).status).toBe(204);
+		expect((await markRead(w.url, w.ctrl1, { cursor: 23 }, w.t1)).status).toBe(200);
 		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Away filing" });
-		const news = await getNews(w.url, w.ctrl1, w.t1);
+		const news = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates).toEqual([]);
 		expect(news.body.cursor).toBe(24);
@@ -159,12 +147,12 @@ describe("controller news and scrub context HTTP behaviour", () => {
 	test("notes and promotion stay out of news while a human's release-all reaches the holding tower", async () => {
 		const w = await setupWorld();
 		const ticket = await mkTicket(w.url, w.ctrl1);
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.cursor).toBe(1);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.cursor).toBe(1);
 		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "new", text: "note" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "ready", text: "promote" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.ctrl1, ticket.id, { state: "ready", text: "ready note" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.humanToken, ticket.id, { state: "ready", text: "human note" })).status).toBe(201);
-		const news = await getNews(w.url, w.ctrl1, w.t1);
+		const news = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates).toEqual([]);
 		expect(news.body.cursor).toBe(5);
@@ -178,88 +166,23 @@ describe("controller news and scrub context HTTP behaviour", () => {
 				})
 			).status,
 		).toBe(200);
-		const afterHumanRelease = await getNews(w.url, w.ctrl1, w.t1);
+		const afterHumanRelease = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(afterHumanRelease.status).toBe(200);
 		expect(afterHumanRelease.body.updates.map(u => [u.author, u.kind])).toEqual([
 			["human", "release_session_end"],
 		]);
 	});
 
-	test("seeding sets first pull and explicit start_news to newest update id while repeated start leaves initialized cursor alone", async () => {
+	test("inbox does not implicitly acknowledge, read marks advance monotonically, and future cursor clamps to newest update", async () => {
 		const w = await setupWorld();
-		const t3 = await mkTower(w.url, w.humanToken, "/work/repo-t3");
-		const ctrl3 = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t3, terminal_key: "ctrl3" });
-		const pilot3 = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t3, flight_id: "f3", terminal_key: "term3" });
-
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body).toEqual({
-			updates: [],
-			cursor: 0,
-			posts: [],
-			post_cursor: 0,
-			conditions: [],
-		});
-
-		// Create eligible historical news for both t2 (repo-t2) and t3 (repo-t3) before either initializes.
-		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "History t2" });
-		const histT3 = await mkTicket(w.url, pilot3, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "History t3" });
-		const histCursor = await firstUpdateId(w.url, ctrl3, histT3.id);
-
-		// Untouched tower t2 seeds to newest update id on first GET, skipping eligible history; second pull stays seeded.
-		expect((await getNews(w.url, w.ctrl2, w.t2)).body).toEqual({
-			updates: [],
-			cursor: histCursor,
-			posts: [],
-			post_cursor: 0,
-			conditions: [],
-		});
-		expect((await getNews(w.url, w.ctrl2, w.t2)).body).toEqual({
-			updates: [],
-			cursor: histCursor,
-			posts: [],
-			post_cursor: 0,
-			conditions: [],
-		});
-
-		// Uninitialized tower t3 with prior watch_seconds seeds to newest update id on explicit start_news.
-		expect((await patchCtrl(w.url, ctrl3, { watch_seconds: 60 }, t3)).status).toBe(200);
-		const started = await patchCtrl(w.url, ctrl3, { start_news: true }, t3);
-		expect(started.status).toBe(200);
-		expect(started.body).toEqual({
-			tower_id: t3,
-			watch_seconds: 60,
-			log_cursor: histCursor,
-			post_cursor: 0,
-			conditions: [],
-		});
-		// Further eligible updates arrive; t2 sees only post-seed news, and repeated start_news leaves t3's cursor alone.
-		const t2After = await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "After seed" });
-		const t2AfterId = await firstUpdateId(w.url, w.ctrl2, t2After.id);
-		const t3After = await mkTicket(w.url, pilot3, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "After start" });
-		const t3AfterId = await firstUpdateId(w.url, ctrl3, t3After.id);
-
-		const t2Next = await getNews(w.url, w.ctrl2, w.t2);
-		expect(t2Next.body.updates.map(u => u.id)).toEqual([t2AfterId]);
-		expect(t2Next.body.cursor).toBe(t3AfterId);
-		expect(t2Next.body.conditions).toEqual([]);
-
-		const repeated = await patchCtrl(w.url, ctrl3, { start_news: true }, t3);
-		expect(repeated.status).toBe(200);
-		expect(repeated.body.log_cursor).toBe(histCursor);
-		const t3Next = await getNews(w.url, ctrl3, t3);
-		expect(t3Next.body.updates.map(u => u.id)).toEqual([t3AfterId]);
-		expect(t3Next.body.cursor).toBe(t3AfterId);
-	});
-
-	test("news does not implicitly acknowledge, read marks advance monotonically, and future cursor stays unchanged", async () => {
-		const w = await setupWorld();
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body.cursor).toBe(0);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.cursor).toBe(0);
 
 		const t1 = await mkTicket(w.url, w.pilot1a, { title: "First filing" });
 		const u1 = await firstUpdateId(w.url, w.ctrl1, t1.id);
 
 		// Repeated GET before read mark returns the same updates and cursor.
-		const pull1 = await getNews(w.url, w.ctrl1, w.t1);
-		const pull2 = await getNews(w.url, w.ctrl1, w.t1);
+		const pull1 = await getInbox(w.url, w.ctrl1, w.t1);
+		const pull2 = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(pull1.body.updates.map(u => u.id)).toEqual([u1]);
 		expect(pull2.body).toEqual(pull1.body);
 
@@ -267,28 +190,30 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const t2 = await mkTicket(w.url, w.pilot1a, { title: "Interleaved filing" });
 		const u2 = await firstUpdateId(w.url, w.ctrl1, t2.id);
 
-		expect((await markRead(w.url, w.ctrl1, { cursor: u1 }, w.t1)).status).toBe(204);
-		const afterAck1 = await getNews(w.url, w.ctrl1, w.t1);
+		expect((await markRead(w.url, w.ctrl1, { cursor: u1 }, w.t1)).status).toBe(200);
+		const afterAck1 = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(afterAck1.body.updates.map(u => u.id)).toEqual([u2]);
 		expect(afterAck1.body.cursor).toBe(u2);
 
 		// Acknowledge u2; lower cursor must not move back or replay u2.
-		expect((await markRead(w.url, w.ctrl1, { cursor: u2 }, w.t1)).status).toBe(204);
-		expect((await markRead(w.url, w.ctrl1, { cursor: u1 }, w.t1)).status).toBe(204);
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body).toEqual({
+		expect((await markRead(w.url, w.ctrl1, { cursor: u2 }, w.t1)).status).toBe(200);
+		expect((await markRead(w.url, w.ctrl1, { cursor: u1 }, w.t1)).status).toBe(200);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body).toEqual({
+			counts: { total: 0, updates: 0, messages: 0, conditions: 0 },
 			updates: [],
 			cursor: u2,
-			posts: [],
+			messages: [],
 			post_cursor: 0,
 			conditions: [],
 		});
 
-		// Future cursor stays unchanged on subsequent news reads.
-		expect((await markRead(w.url, w.ctrl1, { cursor: u2 + 50 }, w.t1)).status).toBe(204);
-		expect((await getNews(w.url, w.ctrl1, w.t1)).body).toEqual({
+		// Future cursor clamps to newest existing update id on inbox/read.
+		expect((await markRead(w.url, w.ctrl1, { cursor: u2 + 50 }, w.t1)).status).toBe(200);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).body).toEqual({
+			counts: { total: 0, updates: 0, messages: 0, conditions: 0 },
 			updates: [],
-			cursor: u2 + 50,
-			posts: [],
+			cursor: u2,
+			messages: [],
 			post_cursor: 0,
 			conditions: [],
 		});
@@ -317,16 +242,16 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		expect(scrub.body.ticket_titles).toEqual([...expected]);
 	});
 
-	test("controller news, read, and start_news endpoints return 404 for a missing tower", async () => {
+	test("controller inbox, inbox read, and controller patch endpoints return 404 for a missing tower", async () => {
 		const s = await startServer();
-		expect((await getNews(s.url, s.humanToken, "missing")).status).toBe(404);
+		expect((await getInbox(s.url, s.humanToken, "missing")).status).toBe(404);
 		expect((await markRead(s.url, s.humanToken, { cursor: 1 }, "missing")).status).toBe(404);
-		expect((await patchCtrl(s.url, s.humanToken, { start_news: true }, "missing")).status).toBe(404);
+		expect((await patchCtrl(s.url, s.humanToken, { watch_seconds: 30 }, "missing")).status).toBe(404);
 	});
 
 	test("pilot same-state note on a blocked ticket produces no news while blocking itself does", async () => {
 		const w = await setupWorld();
-		expect((await getNews(w.url, w.ctrl1, w.t1)).status).toBe(200);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).status).toBe(200);
 		const t = await mkTicket(w.url, w.ctrl1, { title: "Blocked note test" });
 		expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "ready" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "start" })).status).toBe(201);
@@ -335,7 +260,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		const note = await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "still waiting" });
 		expect(note.status).toBe(201);
 
-		const news = await getNews(w.url, w.ctrl1, w.t1);
+		const news = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates.map(u => u.id)).toEqual([blocked.body.update.id]);
 	});
@@ -350,8 +275,8 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			flight_id: "fb",
 			terminal_key: "term-1b",
 		});
-		expect((await getNews(w.url, w.ctrl1, w.t1)).status).toBe(200);
-		expect((await getNews(w.url, ctrl1b, t1b)).status).toBe(200);
+		expect((await getInbox(w.url, w.ctrl1, w.t1)).status).toBe(200);
+		expect((await getInbox(w.url, ctrl1b, t1b)).status).toBe(200);
 
 		// 1. Controller promote (new -> ready) stays silent.
 		const tCtrlRel = await mkTicket(w.url, w.ctrl1, { title: "Controller release-all" });
@@ -430,7 +355,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 		).toBe(200);
 		const takeoverRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tSelf.id}`, "GET", bearer(w.ctrl1))).body.updates.at(-1)!.id;
 
-		const newsT1 = await getNews(w.url, w.ctrl1, w.t1);
+		const newsT1 = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(newsT1.status).toBe(200);
 		expect(newsT1.body.updates.map(u => u.id)).toEqual([
 			ctrlRelId,
@@ -439,7 +364,7 @@ describe("controller news and scrub context HTTP behaviour", () => {
 			pilotDone.body.update.id,
 			takeoverRelId,
 		]);
-		const newsT1b = await getNews(w.url, ctrl1b, t1b);
+		const newsT1b = await getInbox(w.url, ctrl1b, t1b);
 		expect(newsT1b.status).toBe(200);
 		expect(newsT1b.body.updates.map(u => u.id)).toEqual([otherRelId]);
 	});

@@ -708,38 +708,6 @@ export interface paths {
         patch: operations["update_controller_state"];
         trace?: never;
     };
-    "/api/v1/towers/{tower_id}/controller/news": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_controller_news"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/towers/{tower_id}/controller/read": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["mark_controller_read"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/towers/{tower_id}/end": {
         parameters: {
             query?: never;
@@ -1160,15 +1128,6 @@ export interface components {
             status?: null | components["schemas"]["TowerStatusResponse"];
             updates: components["schemas"]["TicketUpdate"][];
         };
-        ControllerNewsResponse: {
-            conditions: components["schemas"]["ConditionEntry"][];
-            /** Format: int64 */
-            cursor: number;
-            /** Format: int64 */
-            post_cursor: number;
-            posts: components["schemas"]["MessageBoardPost"][];
-            updates: components["schemas"]["TicketUpdate"][];
-        };
         ControllerRecord: {
             /** Format: int64 */
             launched: number;
@@ -1430,14 +1389,6 @@ export interface components {
             more: number;
             sessions: components["schemas"]["MachineSessionEntry"][];
             text: string;
-        };
-        MarkControllerReadRequest: {
-            cleared_conditions?: components["schemas"]["ConditionEntry"][];
-            conditions?: components["schemas"]["ConditionEntry"][];
-            /** Format: int64 */
-            cursor: number;
-            /** Format: int64 */
-            post_cursor?: number | null;
         };
         MarkInboxReadRequest: {
             cleared_conditions?: components["schemas"]["InboxConditionEntry"][];
@@ -2151,7 +2102,6 @@ export interface components {
             towers: components["schemas"]["TowerView"][];
         };
         UpdateControllerStateRequest: {
-            start_news?: boolean | null;
             /** Format: int64 */
             watch_seconds?: number | null;
         };
@@ -4821,92 +4771,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ControllerState"];
                 };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_controller_news: {
-        parameters: {
-            query?: {
-                place?: string;
-            };
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControllerNewsResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    mark_controller_read: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MarkControllerReadRequest"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             400: {
                 headers: {

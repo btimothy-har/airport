@@ -3495,127 +3495,6 @@
         }
       }
     },
-    "/api/v1/towers/{tower_id}/controller/news": {
-      "get": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "get_controller_news",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "place",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ControllerNewsResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/controller/read": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "mark_controller_read",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MarkControllerReadRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/towers/{tower_id}/end": {
       "post": {
         "tags": [
@@ -5824,44 +5703,6 @@
           }
         }
       },
-      "ControllerNewsResponse": {
-        "type": "object",
-        "required": [
-          "updates",
-          "cursor",
-          "posts",
-          "post_cursor",
-          "conditions"
-        ],
-        "properties": {
-          "conditions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ConditionEntry"
-            }
-          },
-          "cursor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "post_cursor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "posts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MessageBoardPost"
-            }
-          },
-          "updates": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketUpdate"
-            }
-          }
-        }
-      },
       "ControllerRecord": {
         "type": "object",
         "required": [
@@ -6982,37 +6823,6 @@
           },
           "text": {
             "type": "string"
-          }
-        }
-      },
-      "MarkControllerReadRequest": {
-        "type": "object",
-        "required": [
-          "cursor"
-        ],
-        "properties": {
-          "cleared_conditions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ConditionEntry"
-            }
-          },
-          "conditions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ConditionEntry"
-            }
-          },
-          "cursor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "post_cursor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
           }
         }
       },
@@ -10156,12 +9966,6 @@
       "UpdateControllerStateRequest": {
         "type": "object",
         "properties": {
-          "start_news": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "watch_seconds": {
             "type": [
               "integer",
