@@ -33,30 +33,30 @@ async function setupTower(f: CliFixture) {
 	const sp = f.world.space("sp1", f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-	await admin.agents.updateTower("sp1", {
+	const towerId = (await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" })).id;
+	await admin.agents.updateTower(towerId, {
 		label: "alpha", folder: f.repo, space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo },
 		controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
 	});
-	return { sp, ctrlTerm, admin };
+	return { sp, ctrlTerm, admin, towerId };
 }
 
 describeCli("caller-token selection", target => {
 	test("controller session runs place show with human-token unreadable and admin token unset", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await setupTower(f);
+		const { ctrlTerm, admin, towerId } = await setupTower(f);
 		const customWt = mkTempDir("airport-caller-wt-");
 		await admin.places.set({ folder: f.placeKey, worktree_folder: customWt });
 
-		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: ctrlTerm });
+		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: towerId, flight_id: null, terminal_key: ctrlTerm });
 		const ctrlTokenFile = path.join(mkTempDir("airport-caller-ctrl-"), "controller.token");
 		fs.copyFileSync(ctrlMint.token_file, ctrlTokenFile);
 		fs.chmodSync(ctrlTokenFile, 0o600);
 		const emptyXdg = mkTempDir("airport-caller-xdg-");
 
 		const ctrlEnv = {
-			AIRPORT_TOKEN_FILE: ctrlTokenFile, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1",
+			AIRPORT_TOKEN_FILE: ctrlTokenFile, AIRPORT_ROLE: "controller", AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: ctrlTerm, AIRPORT_ADMIN_TOKEN_FILE: "", XDG_CONFIG_HOME: emptyXdg,
 		};
 
@@ -73,18 +73,18 @@ describeCli("caller-token selection", target => {
 
 	test("pilot session cannot mint or run human-only commands even with env guards cleared", async () => {
 		const f = await createCliFixture({ server: true });
-		const { ctrlTerm, admin } = await setupTower(f);
+		const { ctrlTerm, admin, towerId } = await setupTower(f);
 		const owlTerm = f.world.shell(f.repo);
 		f.world.setState(owlTerm, "finished", "idle");
-		await admin.agents.upsertFlight("sp1", "owl-1", {
+		await admin.agents.upsertFlight(towerId, "owl-1", {
 			id: "owl-1", title: "Existing flight", charter: "Work",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo }, terminal: owlTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/owl-1", base: "refs/heads/main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "owl-1", terminal_key: owlTerm });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: owlTerm });
 
 		const pilotEnv = {
-			AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: "sp1",
+			AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: ctrlTerm, AIRPORT_FLIGHT: "", AIRPORT_ROLE: "", OMPCODE: "",
 		};
 		const wrapped = withTempInstall(target);
@@ -107,7 +107,7 @@ describeCli("caller-token selection", target => {
 		const mintResp = await fetch(`${f.server!.url}/api/v1/tokens`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${pilotTok}`, "content-type": "application/json" },
-			body: JSON.stringify({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-99999", terminal_key: "t9" }),
+			body: JSON.stringify({ role: "pilot", tower_id: towerId, flight_id: "kestrel-99999", terminal_key: "t9" }),
 		});
 		expect(mintResp.status).toBe(403);
 		expect(await mintResp.text()).toContain("pilots cannot mint tokens");

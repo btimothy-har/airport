@@ -1486,7 +1486,6 @@ mod tests {
         let tower = store
             .create_tower(
                 CreateTowerRequest {
-                    id: None,
                     place_key: "/work/repo".into(),
                     place_path: "/work/repo".into(),
                     repo_label: None,

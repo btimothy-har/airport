@@ -321,7 +321,6 @@ pub(super) async fn ensure_controller(
                     .unwrap_or_else(|| cf.folder.clone());
                 let mut created = state.store.create_tower(
                     CreateTowerRequest {
-                        id: None,
                         place_key,
                         place_path,
                         repo_label: Some(cf.label.clone()),

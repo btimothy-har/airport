@@ -1203,7 +1203,6 @@ export interface components {
         };
         CreateTowerRequest: {
             controller_terminal_key?: string | null;
-            id?: string | null;
             place_key: string;
             place_path: string;
             repo_label?: string | null;
