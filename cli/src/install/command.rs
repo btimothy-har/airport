@@ -13,7 +13,7 @@ use super::support::{resolve_checkout_source, which_in_path};
 use super::{InstallTools, install};
 
 const SESSIONS_INTRO: &str = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and ask its tower's controller to start the flight again with `flight start`):";
-const MODE_ADVICE: &str = "Mode changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`)";
+const SERVER_CHANGE_ADVICE: &str = "Server address changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`)";
 
 /// Inputs for refreshing tower roles after installation and listing live sessions on old files.
 /// Each controller's role file must be rewritten before listing sessions on `listing_url_file`.
@@ -22,7 +22,7 @@ pub struct OldSessionsRequest<'a> {
     pub herdr_home: &'a Path,
     pub state_folder: &'a Path,
     pub install_dir: &'a Path,
-    pub listing_url_file: Option<&'a Path>,
+    pub listing_url_file: &'a Path,
 }
 fn option_of(args: &[String], name: &str, from: usize) -> Result<Option<String>, AirportError> {
     let mut at = from;
@@ -46,11 +46,6 @@ fn parse_install_args(args: &[String]) -> Result<(PathBuf, Option<PathBuf>), Air
     else {
         return Err(AirportError::new("install needs <herdr home>"));
     };
-    if args.iter().any(|a| a == "--local") {
-        return Err(AirportError::new(
-            "airport install: --local is not supported: pass --server <path>",
-        ));
-    }
     let server = option_of(args, "--server", 1)?.map(PathBuf::from);
     Ok((PathBuf::from(herdr_home), server))
 }
@@ -125,13 +120,10 @@ pub(crate) fn refresh_and_list_old_sessions(
     env: &dyn Env,
     runner: &dyn CommandRunner,
 ) -> Result<Vec<String>, AirportError> {
-    let Some(url_file) = req.listing_url_file else {
-        return Ok(Vec::new());
-    };
     let overlay = InstallSessionEnv {
         base: env,
         home: req.state_folder.to_string_lossy().into_owned(),
-        url_file: url_file.to_string_lossy().into_owned(),
+        url_file: req.listing_url_file.to_string_lossy().into_owned(),
     };
     let cfg = crate::http::ServerConfig::require_from_env(&overlay)?;
     let store = crate::tower::tower_store::TowerClient::from_config_or_caller(&cfg, &overlay)?;
@@ -210,7 +202,7 @@ pub fn run_install_with(
         && let Some(prev) = &res.previous_state_folder
     {
         out.push(format!(
-            "State folder changed: was {}, now {}: running sessions and the tickets of local mode stay in the old folder; install again with AIRPORT_HOME={} to keep it.",
+            "State folder changed: was {}, now {}: running sessions stay in the old folder; install again with AIRPORT_HOME={} to keep it.",
             prev.display(),
             res.state_folder.display(),
             prev.display()
@@ -232,13 +224,14 @@ pub fn run_install_with(
     out.extend(res.notes);
     out.extend(res.keys);
 
-    let server_url_changed = res.previous_wrapper
-        && res.previous_server_url_file.as_deref() != Some(res.server_url_file.as_path());
-    let listing_url_file = if res.previous_wrapper {
-        res.previous_server_url_file.as_deref()
-    } else {
-        Some(res.server_url_file.as_path())
-    };
+    let server_url_changed = res
+        .previous_server_url_file
+        .as_deref()
+        .is_some_and(|prev| prev != res.server_url_file.as_path());
+    let listing_url_file = res
+        .previous_server_url_file
+        .as_deref()
+        .unwrap_or(res.server_url_file.as_path());
     let req = OldSessionsRequest {
         herdr_home: &home,
         state_folder: &res.state_folder,
@@ -248,9 +241,9 @@ pub fn run_install_with(
     match refresh_and_list_old_sessions(&req) {
         Ok(old) if server_url_changed => {
             if old.is_empty() {
-                out.push(format!("{MODE_ADVICE}."));
+                out.push(format!("{SERVER_CHANGE_ADVICE}."));
             } else {
-                let mut lines = vec![format!("{MODE_ADVICE}:")];
+                let mut lines = vec![format!("{SERVER_CHANGE_ADVICE}:")];
                 lines.extend(old.into_iter().map(|name| format!("- {name}")));
                 out.push(lines.join("\n"));
             }
@@ -263,7 +256,7 @@ pub fn run_install_with(
         Ok(_) => {}
         Err(err) if server_url_changed => {
             out.push(format!(
-                "Could not list the live sessions ({}). {MODE_ADVICE}.",
+                "Could not list the live sessions ({}). {SERVER_CHANGE_ADVICE}.",
                 err.message
             ));
         }
@@ -284,7 +277,7 @@ mod tests {
     use airport_machine::SystemClock;
 
     #[test]
-    fn cli_refuses_local_and_formats_old_files_seam_and_errors() {
+    fn formats_old_files_seam_and_errors() {
         let sb = Sandbox::new("herdr");
         let w = stub_which(None);
         let herdr = FakeHerdr::new(&sb.home);
@@ -312,18 +305,12 @@ mod tests {
             )
         };
 
-        assert_eq!(
-            parse_install_args(&[sb.home.to_string_lossy().into(), "--local".into()])
-                .unwrap_err()
-                .message,
-            "airport install: --local is not supported: pass --server <path>"
-        );
         let expected_url = sb.user_home.join(".local/state/airport-server/server.url");
         let out_sessions = run(Some(&sb.server_bin), &|req| {
             assert_eq!(req.herdr_home, sb.home.as_path());
             assert_eq!(req.state_folder, sb.state.as_path());
             assert_eq!(req.install_dir, sb.home.join("airport").as_path());
-            assert_eq!(req.listing_url_file, Some(expected_url.as_path()));
+            assert_eq!(req.listing_url_file, expected_url.as_path());
             Ok(vec!["repo's controller (terminal t1)".into()])
         })
         .unwrap();
@@ -337,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn server_to_server_url_change_prints_mode_advice_and_lists_against_previous_url() {
+    fn server_to_server_url_change_prints_server_change_advice_and_lists_against_previous_url() {
         let sb = Sandbox::new("herdr");
         let w = stub_which(None);
         let herdr = FakeHerdr::new(&sb.home);
@@ -380,78 +367,30 @@ mod tests {
         run_with_srv_home(&srv_a, &|_| Ok(Vec::new())).unwrap();
 
         let out_empty = run_with_srv_home(&srv_b, &|req| {
-            assert_eq!(
-                req.listing_url_file,
-                Some(srv_a.join("server.url").as_path())
-            );
+            assert_eq!(req.listing_url_file, srv_a.join("server.url").as_path());
             Ok(Vec::new())
         })
         .unwrap();
         let empty_text = out_empty.join("\n");
-        assert!(empty_text.contains(MODE_ADVICE));
+        assert!(empty_text.contains(SERVER_CHANGE_ADVICE));
 
         let out_listed = run_with_srv_home(&srv_c, &|req| {
-            assert_eq!(
-                req.listing_url_file,
-                Some(srv_b.join("server.url").as_path())
-            );
+            assert_eq!(req.listing_url_file, srv_b.join("server.url").as_path());
             Ok(vec!["repo's controller (terminal t1)".into()])
         })
         .unwrap();
         let listed_text = out_listed.join("\n");
-        assert!(listed_text.contains(MODE_ADVICE));
+        assert!(listed_text.contains(SERVER_CHANGE_ADVICE));
         assert!(listed_text.contains("repo's controller (terminal t1)"));
 
         let out_err = run_with_srv_home(&srv_d, &|_| Err(AirportError::new("down"))).unwrap();
         let err_text = out_err.join("\n");
         assert!(err_text.contains("down"));
-        assert!(err_text.contains(MODE_ADVICE));
+        assert!(err_text.contains(SERVER_CHANGE_ADVICE));
     }
 
     #[test]
-    fn listing_url_file_is_none_when_installing_over_local_mode_wrapper() {
-        let sb = Sandbox::new("herdr");
-        let w = stub_which(None);
-        let herdr = FakeHerdr::new(&sb.home);
-        let program = sb.home.join("airport");
-        std::fs::create_dir_all(&program).unwrap();
-        std::fs::write(
-            program.join("airport"),
-            format!(
-                "#!/bin/sh\nexport HERDR_APP_HOME='{}' AIRPORT_HOME='{}'\n",
-                sb.home.display(),
-                sb.state.display()
-            ),
-        )
-        .unwrap();
-        let env = sb.base_env();
-        let io = CliIo {
-            cwd: Some(&sb.root),
-            user_home: Some(&sb.user_home),
-        };
-        let out = run_install_with(
-            &sb.home,
-            Some(&sb.server_bin),
-            &sb.source,
-            sb.cli_bin.clone(),
-            default_build(),
-            &w,
-            &env,
-            &herdr,
-            &SystemClock,
-            io,
-            &|req| {
-                assert_eq!(req.listing_url_file, None);
-                Ok(Vec::new())
-            },
-        )
-        .unwrap();
-        let text = out.join("\n");
-        assert!(text.contains(MODE_ADVICE));
-    }
-
-    #[test]
-    fn refresh_and_list_old_sessions_handles_none_and_wires_herdr_home_url_file_and_role_refresh() {
+    fn refresh_and_list_old_sessions_wires_herdr_home_url_file_and_role_refresh() {
         let sb = Sandbox::new("old-sessions");
         let install_dir = sb.home.join("airport");
         let tpl = install_dir.join(airport_machine::controller::CONTROLLER_TEMPLATE);
@@ -496,19 +435,6 @@ mod tests {
             role_opt: format!("--system-prompt-template={}", role.display()),
             saw_herdr_home: std::sync::Mutex::new(None),
         };
-        let env_none = airport_machine::env_of(&[]);
-        let req_none = OldSessionsRequest {
-            herdr_home: &sb.home,
-            state_folder: &state,
-            install_dir: &install_dir,
-            listing_url_file: None,
-        };
-        assert!(
-            refresh_and_list_old_sessions(&req_none, &env_none, &cap)
-                .unwrap()
-                .is_empty()
-        );
-
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::fs::write(&url_file, format!("http://{addr}\n")).unwrap();
@@ -536,7 +462,7 @@ mod tests {
             herdr_home: &sb.home,
             state_folder: &state,
             install_dir: &install_dir,
-            listing_url_file: Some(&url_file),
+            listing_url_file: &url_file,
         };
         let named = refresh_and_list_old_sessions(&req, &env, &cap).unwrap();
         srv.join().unwrap();

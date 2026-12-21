@@ -271,7 +271,6 @@ impl Store {
         }
         if let Err(err) = crate::auth::ensure_bootstrap_human_token(
             &conn,
-            home_dir,
             human_token_path,
             tighten_token_parent,
         ) {

@@ -109,7 +109,6 @@ fn write_secret_file(path: &Path, secret: &str, atomic_replace: bool) -> Result<
 
 pub fn ensure_bootstrap_human_token(
     conn: &Connection,
-    home_dir: &Path,
     human_token_path: &Path,
     tighten_parent: bool,
 ) -> Result<(), String> {
@@ -122,21 +121,6 @@ pub fn ensure_bootstrap_human_token(
         .optional()
         .map_err(|e| format!("check bootstrap token: {e}"))?;
     if exists.is_some() {
-        if !human_token_path.exists() {
-            let old_path = home_dir.join("human-token");
-            if old_path != human_token_path && old_path.exists() {
-                eprintln!(
-                    "airport-server: person token file missing at {} (found old file at {}); run `airport install` to move it",
-                    human_token_path.display(),
-                    old_path.display()
-                );
-            } else {
-                eprintln!(
-                    "airport-server: person token file missing at {}; run `airport install` to move it from the server home",
-                    human_token_path.display()
-                );
-            }
-        }
         return Ok(());
     }
     if let Some(parent) = human_token_path.parent()
