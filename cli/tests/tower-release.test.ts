@@ -16,11 +16,11 @@ describeCli("airport tower release CLI specs", target => {
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
 		await ctrl.agents.claimFolder("sp1");
 
-		for (const badArgs of [["tower"], ["tower", "other"], ["tower", "release", "a", "b"]]) {
+		for (const badArgs of [["tower"], ["tower", "other"], ["tower", "release", "a", "b"], ["tower", "end", "a", "b"]]) {
 			expect(await f.run(target, badArgs)).toEqual({
 				code: 1,
 				stdout: "",
-				stderr: "tower needs release [<folder>]\n",
+				stderr: "tower needs release | end [<folder>]\n",
 			});
 		}
 
