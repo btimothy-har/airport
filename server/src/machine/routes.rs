@@ -55,7 +55,6 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-
 pub(super) fn require_human_or_own_flight(
     auth: &AuthUser,
     tower_id: &str,
