@@ -31,8 +31,8 @@ export function registerFlight(s: AirportSession): void {
 	let ended = false;
 	let refusedReason: string | undefined;
 	const repoKey = value("AIRPORT_REPO");
-	const plainOrCustom = repoKey.startsWith("place:") || repoKey.startsWith("folder:");
-	const worktreeOf = (cwd: string): string => (plainOrCustom ? real(cwd) : worktreeRoot(cwd));
+	const plainFolder = repoKey.startsWith("folder:");
+	const worktreeOf = (cwd: string): string => (plainFolder ? real(cwd) : worktreeRoot(cwd));
 	let placed: string | undefined;
 	let identified: string | undefined;
 	const ensureRegistered = async (): Promise<void> => {
