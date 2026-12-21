@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn wait_outcome_error_maps_all_outcomes_and_both_tails() {
-        let may_have_arrived = may_have_arrived_message("a");
+        let may_have_arrived = "flight a took the message but did not confirm it: it may have arrived; check its status before you send it again";
         assert!(is_delivered(Some(WaitOutcome::IdleStarted)));
         assert!(is_delivered(Some(WaitOutcome::QueuedAside)));
         assert!(!is_delivered(Some(WaitOutcome::Withdrawn)));
