@@ -64,6 +64,10 @@ describe("flight terminal label ownership guard", () => {
 				await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }),
 			);
 			expect(tkView.ticket.state).toBe("ready");
+			const flightsAfter = await readJson<{ flights: Array<{ id: string }> }>(
+				await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }),
+			);
+			expect(flightsAfter.flights).toEqual([]);
 			expect(tkView.updates.at(-1)?.text).toBe("the flight was closed");
 		},
 		15_000,
