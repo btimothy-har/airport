@@ -51,10 +51,6 @@ async function createClaimedTicket(ctrl: AirportClient, pilot: AirportClient, pl
 }
 
 async function connectLiveSession(client: AirportClient, space: string, id: string, term: string, opts: { worktree?: string; omp?: string; activity?: "working" | "idle" | "blocked" | "error"; herdr?: HerdrStandIn } = {}) {
-	if (opts.herdr) {
-		opts.herdr.sendStarted(term, opts.activity ? { state: opts.activity } : null);
-		await Bun.sleep(40);
-	}
 	const key = `${space}/${id}@${term}`;
 	await client.agents.registerSession(space, { key, terminal: term });
 	const stream = client.events({
@@ -70,6 +66,10 @@ async function connectLiveSession(client: AirportClient, space: string, id: stri
 			worktree: opts.worktree,
 			omp_session_id: opts.omp,
 		});
+	}
+	if (opts.herdr) {
+		opts.herdr.sendStarted(term, opts.activity ? { state: opts.activity } : null);
+		await Bun.sleep(40);
 	}
 	return stream;
 }

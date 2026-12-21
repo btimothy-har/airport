@@ -76,7 +76,7 @@ pub async fn register_session(
                     .connections
                     .close_session_run(&tower_id, &session.key, &old_run);
             }
-            if started_run && state.herdr.is_terminal_gone(&session.terminal) {
+            if started_run && state.herdr.is_terminal_finished(&session.terminal) {
                 let deps = ReconcileDeps {
                     store: Arc::clone(&state.store),
                     events_tx: state.events_tx.clone(),
@@ -84,12 +84,23 @@ pub async fn register_session(
                     feed: Arc::clone(&state.herdr),
                     machine: Arc::clone(&state.machine),
                 };
-                match reconcile_terminal_ended(&deps, &session.terminal) {
-                    Ok(()) => {
-                        if let Ok(rows) =
-                            store::list_sessions(&state.store, &tower_id, Some(&session.key))
-                            && let Some(settled) = rows.into_iter().find(|r| r.key == session.key)
-                        {
+                let terminal = session.terminal.clone();
+                match tokio::task::spawn_blocking(move || {
+                    reconcile_terminal_ended(&deps, &terminal)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => state
+                        .request_log
+                        .log_job_error("herdr_reconcile", crate::log::classify_store_error(&err)),
+                    Err(_) => state
+                        .request_log
+                        .log_job_error("herdr_reconcile", "task_failed"),
+                }
+                match store::list_sessions(&state.store, &tower_id, Some(&session.key)) {
+                    Ok(rows) => {
+                        if let Some(settled) = rows.into_iter().find(|r| r.key == session.key) {
                             session = settled;
                         }
                     }
