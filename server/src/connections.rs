@@ -177,14 +177,6 @@ impl ConnectionRegistry {
         closed
     }
 
-    pub fn session_connection_count(&self, tower_id: &str, session_key: &str) -> usize {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner
-            .by_session
-            .get(&(tower_id.to_string(), session_key.to_string()))
-            .map_or(0, HashSet::len)
-    }
-
     pub fn list_for_tower(&self, tower_id: &str) -> Vec<ConnectionRecord> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut out: Vec<ConnectionRecord> = inner
