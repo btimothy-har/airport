@@ -1,15 +1,11 @@
 pub mod choosers;
-pub mod controller_command;
 pub mod folder_claim;
 pub mod give_tower;
 pub mod old_files;
 pub mod open;
 pub mod tower_lock;
 pub mod tower_store;
-pub mod tower_tab;
 
-#[cfg(test)]
-mod controller_command_tests;
 #[cfg(test)]
 mod folder_claim_tests;
 #[cfg(test)]
@@ -20,16 +16,6 @@ mod old_files_tests;
 mod open_tests;
 #[cfg(test)]
 mod tower_misc_tests;
-#[cfg(test)]
-mod tower_reattach_tests;
-#[cfg(test)]
-mod tower_tab_rollback_tests;
-#[cfg(test)]
-mod tower_tab_safety_tests;
-#[cfg(test)]
-mod tower_tab_tests;
-#[cfg(test)]
-mod tower_walk_tests;
 
 pub use folder_claim::run_tower;
 pub use give_tower::run_open_tower;

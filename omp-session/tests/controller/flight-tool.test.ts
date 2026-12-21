@@ -83,7 +83,6 @@ describe("flight", () => {
 			reply(() => jsonResponse({ error: "internal_error", message: "SECRET-RAW-500" }, 500));
 			expect(await controller.run("flight", { op: "new", title: "t", charter: "c" })).toEqual(refused("the airport server returned an error"));
 
-			expect(controller.calls()).toEqual([]);
 		});
 	});
 
@@ -106,14 +105,12 @@ describe("flight", () => {
 			reply(() => jsonResponse({ error: "internal_error", message: "SECRET-RAW-500" }, 500));
 			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(refused("the airport server returned an error"));
 
-			expect(controller.calls()).toEqual([]);
 		});
 	});
 
 	test("a call that is already stopped ends abortable operations", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
-		controller.program({ out: "launched a", sleep: 1 });
 		for (const params of [{ op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "sessions" }, { op: "status" }]) {
 			const stopped = await tool.execute("call", params, AbortSignal.abort(), undefined, controller.ctx());
 			expect(stopped.content[0].text).toMatch(/abort/i);
@@ -149,7 +146,6 @@ describe("flight", () => {
 		expect(await controller.run("flight", { op: "watch", seconds: 86_400 })).toEqual({ text: "pushed notices are on" });
 		expect(await watchOf(SPACE)).toBe(86_400);
 		expect(await watchOf("sp2")).toBe(33);
-		expect(controller.calls()).toEqual([]);
 	});
 
 	test("sessions queries the machine sessions route with optional flight and limit, returns its text, and refuses invalid limits without spawning the CLI", async () => {
@@ -180,7 +176,6 @@ describe("flight", () => {
 			for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" });
 			expect(seen).toEqual(asked.map(([, search]) => search));
 			expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -213,7 +208,6 @@ describe("flight", () => {
 			]);
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "ticket #7 is held by flight b" }), { status: 409, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 7 })).toEqual(refused("ticket #7 is held by flight b"));
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -246,7 +240,6 @@ describe("flight", () => {
 			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("the airport server returned an error"));
 
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -288,7 +281,6 @@ describe("flight", () => {
 			expect(out.text).toContain("  session file /tmp/sessions/omp-a.jsonl");
 			expect(out.text).toContain("  working copy /tmp/wt-a, branch wt/a");
 			expect(out.text).toContain("Queue of alpha\nready: #1\nnew: none\ndone: none");
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -390,7 +382,6 @@ describe("flight", () => {
 			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(refused("the airport server returned an error"));
 
-			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
