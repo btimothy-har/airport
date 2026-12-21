@@ -3,6 +3,9 @@
 use crate::AirportError;
 use crate::http::{ClientError, HttpClient, Transport, encode_segment};
 use airport_machine::Clock;
+pub use airport_machine::flight_state::{
+    DELIVERY_MS, is_delivered, may_have_arrived_message, wait_outcome_error,
+};
 use airport_protocol::{Delivery, DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome};
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -10,7 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-pub const DELIVERY_MS: i64 = 5_000;
 pub const STOPPED_SEND: &str = "the send was stopped: nothing was delivered";
 
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(15);
@@ -69,42 +71,13 @@ impl Drop for StopGuard {
     }
 }
 
-fn may_have_arrived_message(flight_id: &str) -> String {
-    format!(
-        "flight {flight_id} took the message but did not confirm it: it may have arrived; check its status before you send it again"
-    )
-}
-
-pub fn is_delivered(outcome: Option<WaitOutcome>) -> bool {
-    matches!(
-        outcome,
-        Some(WaitOutcome::IdleStarted | WaitOutcome::QueuedAside)
-    )
-}
 
 pub fn throw_for_wait_outcome(
     outcome: Option<WaitOutcome>,
     flight_id: &str,
     from_flight: bool,
 ) -> Result<(), AirportError> {
-    if is_delivered(outcome) {
-        return Ok(());
-    }
-    let tail = if from_flight {
-        "send it to the controller instead"
-    } else {
-        "try again shortly, or bring it to the user"
-    };
-    match outcome {
-        Some(WaitOutcome::Withdrawn) => Err(AirportError::new(format!(
-            "flight {flight_id} did not take the message within {} s: it was withdrawn and will not arrive; {tail}",
-            DELIVERY_MS / 1000
-        ))),
-        Some(WaitOutcome::Failed) => Err(AirportError::new(format!(
-            "flight {flight_id}'s session could not take the message: not delivered; {tail}"
-        ))),
-        _ => Err(AirportError::new(may_have_arrived_message(flight_id))),
-    }
+    wait_outcome_error(outcome, flight_id, from_flight).map_err(AirportError::new)
 }
 
 pub fn delivery_matches_send(d: &Delivery, kind: DeliveryKind, sender: &str, text: &str) -> bool {

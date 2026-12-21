@@ -274,19 +274,7 @@ pub fn parse_assign_args(args: &[String]) -> Result<(String, i64, String), Airpo
     Ok((flight.to_string(), ticket, text))
 }
 
-pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {
-    let part = match taker.rfind('@') {
-        Some(at) => &taker[..=at],
-        None => "",
-    };
-    if !part.is_empty() && holder.starts_with(part) {
-        return true;
-    }
-    let Some(slash) = taker.find('/') else {
-        return false;
-    };
-    holder.starts_with(&taker[..=slash]) && !flights.contains(&flight_of_session(holder))
-}
+pub use airport_machine::flight_state::may_take;
 
 pub fn check_ticket_holder(
     ctx: &TowerContext,
