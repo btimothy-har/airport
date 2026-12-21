@@ -31,8 +31,9 @@ describeCli("airport sessions", target => {
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		const repoLink = path.join(root, "alpha-link");
 		fs.symlinkSync(f.repo, repoLink);
-		for (const [id, p, repo_label] of [["spA", repoLink, "alpha-old"], ["spB", f.repo, "alpha"], ["spC", otherDir, "gamma"]] as const) {
-			await admin.agents.createTower({ id, place_key: p === otherDir ? p : f.placeKey, place_path: p, repo_label });
+		const oldPlaceKey = `${f.placeKey}-old`;
+		for (const [id, place_key, p, repo_label] of [["spA", oldPlaceKey, repoLink, "alpha-old"], ["spB", f.placeKey, f.repo, "alpha"], ["spC", otherDir, otherDir, "gamma"]] as const) {
+			await admin.agents.createTower({ id, place_key, place_path: p, repo_label });
 		}
 		await admin.agents.upsertFlight("spB", "f1", {
 			id: "f1",
@@ -60,8 +61,8 @@ describeCli("airport sessions", target => {
 		};
 		const [f1Pilot, gonePilot] = await Promise.all([pilotFor("spB", "f1", "t2"), pilotFor("spA", "gone", "t3")]);
 		const [t1, t2, t3] = await Promise.all(
-			["SECRET-T1", "SECRET-T2", "SECRET-T3"].map(title =>
-				admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title, body: "SECRET-BODY" }),
+			([["SECRET-T1", f.placeKey], ["SECRET-T2", oldPlaceKey], ["SECRET-T3", f.placeKey]] as const).map(([title, place_key]) =>
+				admin.tickets.create({ place_key, place_label: "alpha", title, body: "SECRET-BODY" }),
 			),
 		);
 		for (const id of [t1.id, t2.id, t3.id]) await admin.tickets.postUpdate(id, { state: "ready", text: "" });

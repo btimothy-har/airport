@@ -440,8 +440,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 	test("release-all rejects another tower whose ID shares a prefix and releases only its own holder", async () => {
 		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "a", "/work/demo");
-		await mkTower(s.url, s.humanToken, "ab", "/work/demo");
+		await mkTower(s.url, s.humanToken, "a", "/work/demo-a");
+		await mkTower(s.url, s.humanToken, "ab", "/work/demo-ab");
 		const ctrlA = await mintToken(s.url, s.humanToken, {
 			role: "controller",
 			tower_id: "a",
@@ -460,10 +460,10 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			terminal_key: "p",
 		});
 
-		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "/work/demo", place_label: "Demo", title: "Tower a work" });
-		const ticketAB = await mkTicket(s.url, ctrlA, { place_key: "/work/demo", place_label: "Demo", title: "Tower ab work" });
+		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "/work/demo-a", place_label: "Demo A", title: "Tower a work" });
+		const ticketAB = await mkTicket(s.url, s.humanToken, { place_key: "/work/demo-ab", place_label: "Demo AB", title: "Tower ab work" });
 		await postUpdate(s.url, ctrlA, ticketA.id, { state: "ready", text: "ready" });
-		await postUpdate(s.url, ctrlA, ticketAB.id, { state: "ready", text: "ready" });
+		await postUpdate(s.url, s.humanToken, ticketAB.id, { state: "ready", text: "ready" });
 		await postUpdate(s.url, pilotA, ticketA.id, { state: "claimed", text: "claim a" });
 		await postUpdate(s.url, pilotAB, ticketAB.id, { state: "claimed", text: "claim ab" });
 
@@ -739,8 +739,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			(
 				await api(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
 					id: "t1b",
-					place_key: "/work/repo-t1",
-					place_label: "Repo T1",
+					place_key: "/work/repo-t1b",
+					place_label: "Repo T1B",
 					place_path: "/tmp/t1b",
 				})
 			).status,

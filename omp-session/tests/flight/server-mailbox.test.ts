@@ -601,7 +601,7 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 	test("drain claims only rows addressed to this tower and terminal, leaving other towers and terminals pending", async () => {
 		const rig = await startedServer();
 		const admin = rig.server!.admin;
-		await admin.agents.createTower({ id: "sp2", place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+		await admin.agents.createTower({ id: "sp2", place_key: `${ALPHA.main}-other`, place_path: ALPHA.main, repo_label: ALPHA.label });
 
 		const foreign = [
 			insertDirectRow(rig.server!.running.home, { towerId: "sp2", terminal: "t7", payload: "other tower" }),

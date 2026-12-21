@@ -143,7 +143,8 @@ describeCli("airport check", target => {
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		await admin.agents.updateTower("sp1", { label: "alpha" });
-		await admin.agents.createTower({ id: "sp2", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const otherPlaceKey = `${f.placeKey}-other`;
+		await admin.agents.createTower({ id: "sp2", place_key: otherPlaceKey, place_path: f.repo, repo_label: "alpha" });
 
 		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: "controller:sp1" });
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: ctrlMint.token_file });
@@ -156,7 +157,7 @@ describeCli("airport check", target => {
 		await ctrl.tickets.postUpdate(ownTicket.id, { state: "ready", text: "" });
 		await oldPilot.tickets.postUpdate(ownTicket.id, { state: "claimed", text: "" });
 
-		const foreignTicket = await ctrl.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Foreign held", body: "b" });
+		const foreignTicket = await ctrl.tickets.create({ place_key: otherPlaceKey, place_label: "alpha", title: "Foreign held", body: "b" });
 		await ctrl.tickets.postUpdate(foreignTicket.id, { state: "ready", text: "" });
 		await foreignPilot.tickets.postUpdate(foreignTicket.id, { state: "claimed", text: "" });
 
