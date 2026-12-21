@@ -1,11 +1,12 @@
 //! Shared flight-operations dispatcher.
 
 use crate::AirportError;
+use crate::auth::is_flight_env;
 use crate::herdr::space_of;
-use crate::http::{HttpClient, ServerConfig, encode_segment};
-use airport_machine::Env;
+use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use airport_machine::run::CommandRunner;
-use airport_protocol::{FlightListResponse, FlightRecord, Tower};
+use airport_machine::{Clock, Env};
+use airport_protocol::{FlightListResponse, FlightRecord, Tower, TowerListResponse};
 
 pub struct TowerContext {
     pub space: String,
@@ -23,7 +24,7 @@ pub fn flight_of<'a>(
         .ok_or_else(|| AirportError::new(format!("no flight {id}")))
 }
 
-/// Resolves the workspace via `space_of`, checks the tower exists, and loads its flights.
+/// Resolves the tower, checks it exists, and loads its flights.
 /// Callers run the flight/agent-shell/outside-session guards before invoking this.
 pub fn run_flight_op<F>(
     runner: &dyn CommandRunner,
@@ -33,17 +34,12 @@ pub fn run_flight_op<F>(
 where
     F: FnOnce(&ServerConfig, &TowerContext) -> Result<String, AirportError>,
 {
-    let space = space_of(runner, env)?;
+    let target = resolve_tower_target(runner, env)?;
     let cfg = ServerConfig::require_from_env(env)?;
-    let caller = cfg.caller_client(env, &space)?;
+    let caller = cfg.caller_client(env, "")?;
+    let tower = target.tower(&caller)?;
+    let space = tower.id.clone();
     let tower_path = format!("/api/v1/towers/{}", encode_segment(&space));
-    let tower: Tower = match caller.request_json("GET", &tower_path, true) {
-        Ok(t) => t,
-        Err(err) if err.status == 404 => {
-            return Err(AirportError::new("this workspace has no tower yet"));
-        }
-        Err(err) => return Err(AirportError::new(err.message)),
-    };
     let listed: FlightListResponse = caller
         .request_json("GET", &format!("{tower_path}/flights"), true)
         .map_err(|e| AirportError::new(e.message))?;

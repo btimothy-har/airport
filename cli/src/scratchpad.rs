@@ -1,12 +1,12 @@
 use crate::AirportError;
 use crate::flight_state::tower_label;
-use crate::herdr::space_of;
 use crate::http::{ServerConfig, encode_segment};
+use crate::ops::{resolve_tower_by_ref, resolve_tower_target, workspace_of};
 use crate::ticket_format::{option_of, stamp};
 use crate::ticket_views::{lines_of, push_wrapped};
 use airport_machine::Env;
 use airport_machine::run::CommandRunner;
-use airport_protocol::{ScratchpadEntry, ScratchpadListResponse, Tower};
+use airport_protocol::{ScratchpadEntry, ScratchpadListResponse};
 
 pub fn scratchpad_text(
     space: &str,
@@ -97,33 +97,29 @@ pub fn run_scratchpad(
 ) -> Result<Vec<String>, AirportError> {
     let explicit_space = option_of(args, "--space", 0)?;
     let struck = args.iter().any(|a| a == "--struck");
-    let space = match explicit_space {
-        Some(s) => s,
-        None => space_of(runner, env)?,
+    let target = match explicit_space {
+        Some(_) => None,
+        None => Some(resolve_tower_target(runner, env)?),
     };
     let cfg = ServerConfig::require_from_env(env)?;
-    let ctrl = cfg.controller_client(env, &space)?;
-    let label = cfg
-        .caller_client(env, &space)
-        .ok()
-        .and_then(|c| {
-            c.request_json::<Tower>(
-                "GET",
-                &format!("/api/v1/towers/{}", encode_segment(&space)),
-                true,
-            )
-            .ok()
-        })
-        .map(|t| tower_label(&t).unwrap_or(&t.place_path).to_string());
+    let caller = cfg.caller_client(env, "")?;
+    let tower = match (&explicit_space, &target) {
+        (Some(id), _) => resolve_tower_by_ref(&caller, id)?,
+        (None, Some(t)) => t.tower(&caller)?,
+        _ => unreachable!(),
+    };
+    let ctrl = cfg.controller_client(env, &tower.id)?;
+    let label = Some(tower_label(&tower).unwrap_or(&tower.place_path).to_string());
     let query = format!(
         "/api/v1/towers/{}/scratchpad?all=true",
-        encode_segment(&space)
+        encode_segment(&tower.id)
     );
     let listed: ScratchpadListResponse = ctrl
         .request_json("GET", &query, true)
         .map_err(|e| AirportError::new(e.message))?;
+    let shown = workspace_of(&tower).unwrap_or(&tower.id);
     Ok(vec![scratchpad_text(
-        &space,
+        shown,
         label.as_deref(),
         &listed.entries,
         struck,

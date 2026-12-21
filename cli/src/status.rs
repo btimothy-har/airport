@@ -1,8 +1,8 @@
 //! `airport status [--json [--with-text]]` read-only server status view.
 
 use crate::AirportError;
-use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
+use crate::ops::resolve_tower_target;
 use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::plan_format::plan_line;
 use crate::ticket_format::flight_of_session;
@@ -476,17 +476,10 @@ pub fn run_status(
     override_home: Option<&Path>,
 ) -> Result<String, AirportError> {
     let parsed = parse_status_args(args);
-    let is_session = env.get("AIRPORT_FLIGHT").is_some_and(|v| !v.is_empty())
-        || env.get("AIRPORT_ROLE").is_some_and(|v| !v.is_empty());
-    let space = match env
-        .get("AIRPORT_SPACE")
-        .filter(|v| is_session && !v.is_empty())
-    {
-        Some(sp) => sp,
-        None => space_of(runner, env)?,
-    };
+    let target = resolve_tower_target(runner, env)?;
     let cfg = ServerConfig::require_from_env(env)?;
-    let caller = cfg.caller_client(env, &space)?;
+    let caller = cfg.caller_client(env, "")?;
+    let space = target.tower_id(&caller)?;
     let status_path = format!("/api/v1/towers/{}/status", encode_segment(&space));
     let resp: TowerStatusResponse = match caller.request_json("GET", &status_path, true) {
         Ok(r) => r,

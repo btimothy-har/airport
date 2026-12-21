@@ -7,10 +7,9 @@ use crate::delivery::{
     throw_for_stopped_delivery, throw_for_wait_outcome,
 };
 use crate::flight_state::flight_session_key;
-use crate::herdr::space_of;
 use crate::http::{HttpClient, ServerConfig, Transport, encode_segment};
 use crate::messages::finish_wait;
-use crate::ops::{TowerContext, flight_of};
+use crate::ops::{TowerContext, flight_of, resolve_tower_target};
 use crate::plan_format::{continued_text, declined_section, next_text, plan_show_text};
 use crate::text::{CONTROLLER_SENDER, check_text, trim_js};
 use airport_machine::run::CommandRunner;
@@ -298,16 +297,17 @@ pub fn run_flightplan_person(
         (false, 0, reason)
     };
 
-    let space = space_of(runner, env)?;
+    let target = resolve_tower_target(runner, env)?;
     if ServerConfig::from_env(env).is_none() {
         return Err(AirportError::new(
             "flightplan resume and stop need an airport server: set AIRPORT_SERVER_URL or AIRPORT_SERVER_URL_FILE",
         ));
     }
     let cfg = ServerConfig::require_from_env(env)?;
+    let caller = cfg.caller_client(env, "")?;
+    let space = target.tower_id(&caller)?;
 
     if is_resume {
-        let caller = cfg.caller_client(env, &space)?;
         let Some(plan) = fetch_plan_by_session(&caller, session)?.filter(is_open) else {
             return Err(AirportError::new("no open flight plan"));
         };

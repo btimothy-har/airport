@@ -65,8 +65,11 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     let tok = base.join("tok");
     fs::write(&tok, "admin").unwrap();
 
-    // 1. 404 on GET /api/v1/towers/Sp2 -> "this workspace has no tower yet".
-    let rec404 = RecordingHttp::with_responses(vec![(404, r#"{"error":"not found"}"#.into())]);
+    // 1. Empty workspace query + 404 fallback -> "this workspace has no tower yet".
+    let rec404 = RecordingHttp::with_responses(vec![
+        (200, r#"{"towers":[]}"#.into()),
+        (404, r#"{"error":"not found"}"#.into()),
+    ]);
     let env404 = env_of(&[
         ("HC_TERMINAL_ID", "t-ctrl"),
         (SERVER_URL_ENV, &rec404.url),
@@ -80,7 +83,13 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
         .into_iter()
         .map(|(m, p, _)| (m, p))
         .collect();
-    assert_eq!(calls404, vec![("GET".into(), "/api/v1/towers/Sp2".into())]);
+    assert_eq!(
+        calls404,
+        vec![
+            ("GET".into(), "/api/v1/towers?workspace_id=Sp2".into()),
+            ("GET".into(), "/api/v1/towers/Sp2".into()),
+        ]
+    );
 
     // 2. Capitalised workspace Sp2 is preserved in both tower and flights requests.
     let tower_json = serde_json::json!({
@@ -91,8 +100,8 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
     })
     .to_string();
     let (u_ok, h_ok) = spawn_http(2, move |m, p| match (m, p) {
-        ("GET", "/api/v1/towers/Sp2") => (200, tower_json.clone()),
-        ("GET", "/api/v1/towers/Sp2/flights") => (200, r#"{"flights":[]}"#.into()),
+        ("GET", "/api/v1/towers?workspace_id=Sp2") => (200, tower_json.clone()),
+        ("GET", "/api/v1/towers/tw_abc/flights") => (200, r#"{"flights":[]}"#.into()),
         other => panic!("unexpected HTTP {other:?}"),
     });
     let env_ok = env_of(&[
@@ -102,7 +111,7 @@ fn run_flight_op_preserves_capitalised_workspace_and_maps_404_to_no_tower() {
         (ADMIN_TOKEN_FILE_ENV, tok.to_str().unwrap()),
     ]);
     let res = run_flight_op(&SpaceRunner, &env_ok, |_, ctx| Ok(ctx.space.clone())).unwrap();
-    assert_eq!(res, "Sp2");
+    assert_eq!(res, "tw_abc");
     assert_eq!(h_ok.join().unwrap().len(), 2);
     let _ = fs::remove_dir_all(&base);
 }

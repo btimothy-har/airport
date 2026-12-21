@@ -382,12 +382,12 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
 
     // board, tickets, ticket, scratchpad
     let s_b = format!(
-        "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/places; GET /api/v1/tickets?place={enc}"
+        "GET /api/v1/towers?workspace_id=sp1; GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/places; GET /api/v1/tickets?place={enc}"
     );
     let s_ts = format!("GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET {oq}");
     let s_t = "GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/99999";
     let s_p = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/scratchpad?all=true";
-    f.call("ctrl", &[&tj, F0, P0, T0], &s_b, |e| {
+    f.call("ctrl", &[&tw1, F0, P0, T0], &s_b, |e| {
         board::run_board(&["sp1".into()], e)
     });
     f.call("ctrl", &[&tj, F0, T0], &s_ts, |e| {

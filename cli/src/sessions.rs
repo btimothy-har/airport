@@ -4,7 +4,7 @@ use crate::AirportError;
 use crate::auth::{airport_home, is_local_space_id};
 use crate::flight_state::{flight_session_key, tower_label, tower_session_prefix};
 use crate::http::{ServerConfig, encode_segment, get_json};
-use crate::ops::TowerContext;
+use crate::ops::{TowerContext, workspace_of};
 use crate::text::{fit, trim_js};
 use crate::ticket_format::{flight_of_session, stamp};
 use airport_machine::Env;
@@ -169,6 +169,7 @@ pub fn run_sessions(
                 listed.id
             )));
         }
+        let shown_space = workspace_of(&listed).unwrap_or(&listed.id);
         let label_title = title_of(tower_label(&listed).unwrap_or(&listed.place_path));
         for (id, file) in controller_files(&home.join("spaces").join(&listed.id).join("sessions"))?
         {
@@ -176,7 +177,7 @@ pub fn run_sessions(
             entries.push(Entry {
                 name: "controller".into(),
                 state: "controller",
-                space: listed.id.clone(),
+                space: shown_space.to_string(),
                 omp: Some(id),
                 file: Some(file),
                 times,
@@ -200,7 +201,7 @@ pub fn run_sessions(
             entries.push(Entry {
                 name,
                 state,
-                space: listed.id.clone(),
+                space: shown_space.to_string(),
                 terminal: Some(row.terminal),
                 worktree: row.worktree.filter(|s| !s.is_empty()),
                 omp,

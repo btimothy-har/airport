@@ -4,6 +4,7 @@
 use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
+use crate::ops::resolve_tower_by_ref;
 use crate::text::trim_js;
 use crate::ticket_format::{
     Badge, Chip, LatestItem, SHOWN, ago, chips_of, holder_text, https_url, latest_of, log_line,
@@ -528,10 +529,8 @@ pub fn run_board_with<T: Transport>(
             AirportError::new(e.message)
         }
     };
-    let enc = encode_segment(space);
-    let tower: Tower = http
-        .request_json("GET", &format!("/api/v1/towers/{enc}"), true)
-        .map_err(map_tower_err)?;
+    let tower = resolve_tower_by_ref(http, space)?;
+    let enc = encode_segment(&tower.id);
     let flights: FlightListResponse = http
         .request_json("GET", &format!("/api/v1/towers/{enc}/flights"), true)
         .map_err(map_tower_err)?;
