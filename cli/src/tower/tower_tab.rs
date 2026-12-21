@@ -3,7 +3,7 @@
 
 use crate::copies::real;
 use crate::flight_state::tower_label;
-use crate::herdr::{TerminalInfo, app_json, hc_json};
+use crate::herdr::{TerminalInfo, app_json, hc_json, label_terminal};
 use crate::http::Transport;
 use crate::places::folder_place_key;
 use crate::run::CommandRunner;
@@ -333,6 +333,13 @@ struct TabNewResponse {
     terminal: String,
 }
 
+fn stamp_controller_labels(runner: &dyn CommandRunner, terminal: &str, tower_id: &str) {
+    let labels = [("airport.tower", tower_id), ("airport.role", "controller")];
+    if label_terminal(runner, terminal, &labels).is_err() {
+        let _ = label_terminal(runner, terminal, &labels);
+    }
+}
+
 pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
     ctx: &TowerTabContext<'_>,
     store: &TowerClient<T, C>,
@@ -371,6 +378,7 @@ pub fn open_controller<T: Transport + Clone, C: Clock + Clone>(
             return Err(AirportError::from(err).into());
         }
     };
+    stamp_controller_labels(ctx.runner, &made.terminal, &base.id);
     let now = ctx.clock.epoch_ms();
     let controller = ControllerRecord {
         terminal: made.terminal,
@@ -481,6 +489,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
                 rollback_claim(store, &p, &base.id, &claimed, true);
                 return Err(err.into());
             }
+            stamp_controller_labels(ctx.runner, &terminal, &base.id);
             let now = ctx.clock.epoch_ms();
             let rec = ControllerRecord {
                 terminal,
@@ -557,6 +566,7 @@ pub fn ensure_controller<T: Transport + Clone, C: Clock + Clone>(
         ));
         let _: serde_json::Value = hc_json(ctx.runner, &["send", "--json", &ctrl.terminal, &line])
             .map_err(AirportError::from)?;
+        stamp_controller_labels(ctx.runner, &ctrl.terminal, &tower.id);
         let relaunched = ControllerRecord {
             launched: ctx.clock.epoch_ms(),
             ..current

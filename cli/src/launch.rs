@@ -444,15 +444,22 @@ where
         ps(cwd),
         ps(flight_token_path(&home, &tower.id, &flight.id)),
     );
-    let label_arg = format!("flight={}", flight.id);
+    let tower_label_arg = format!("airport.tower={}", tower.id);
+    let flight_label_arg = format!("airport.flight={}", flight.id);
     let mut args = vec!["run", "--bg", "--json", "--outlive-parent", "--no-notify"];
     if let Some(p) = nested_parent {
         args.extend(["--parent", p]);
     }
+    args.extend(["--name", &term_name, "--cwd", &cwd_s]);
     args.extend([
-        "--name", &term_name, "--cwd", &cwd_s, "--label", &label_arg, "--", &shell, "-lic", &line,
-        "flight",
+        "--label",
+        &tower_label_arg,
+        "--label",
+        "airport.role=flight",
+        "--label",
+        &flight_label_arg,
     ]);
+    args.extend(["--", &shell, "-lic", &line, "flight"]);
     args.extend([
         charter.as_str(),
         &flight.id,

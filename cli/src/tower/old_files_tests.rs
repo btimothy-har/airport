@@ -121,7 +121,11 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             mk_fl("f2", "t-shell"),
             mk_fl("f3", "t-exited"),
             mk_fl("f4", "t-bad"),
-            mk_fl("f5", "t-numlbl")
+            mk_fl("f5", "t-numlbl"),
+            mk_fl("f6", "t-wrong-tower"),
+            mk_fl("f7", "t-wrong-role"),
+            mk_fl("f8", "t-wrong-flight"),
+            mk_fl("f9", "t-legacy")
         ]
     }))
     .unwrap();
@@ -142,7 +146,11 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
                     {"address":"t-shell","state":"live","status":null},
                     {"address":"t-exited","state":"exited","status":"idle"},
                     {"address":"t-bad","state":"live","status":"idle"},
-                    {"address":"t-numlbl","state":"live","status":"idle"}
+                    {"address":"t-numlbl","state":"live","status":"idle"},
+                    {"address":"t-wrong-tower","state":"live","status":"idle"},
+                    {"address":"t-wrong-role","state":"live","status":"idle"},
+                    {"address":"t-wrong-flight","state":"live","status":"idle"},
+                    {"address":"t-legacy","state":"live","status":"idle"}
                 ]}"#),
             // Non-string extra label must not hide controller or flight terminals.
             "get" if args[1] == "t-ctrl" => ok(&format!(
@@ -154,13 +162,29 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             )),
             "get" if args[1] == "t-ctrl-shell" => ok(&format!(r#"{{"argv":["omp","{opt3}"]}}"#)),
             "get" if args[1] == "t-ctrl-exited" => ok(&format!(r#"{{"argv":["omp","{opt4}"]}}"#)),
-            "get" if args[1] == "t-f1" => {
-                ok(r#"{"argv":null,"labels":{"flight":"f1","extra":99}}"#)
-            }
+            "get" if args[1] == "t-f1" => ok(
+                r#"{"argv":null,"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f1","extra":99}}"#,
+            ),
             // Readable status-null or non-live terminals would match if queried; must not be named.
-            "get" if args[1] == "t-shell" => ok(r#"{"labels":{"flight":"f2"}}"#),
-            "get" if args[1] == "t-exited" => ok(r#"{"labels":{"flight":"f3"}}"#),
-            "get" if args[1] == "t-numlbl" => ok(r#"{"labels":{"flight":42}}"#),
+            "get" if args[1] == "t-shell" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f2"}}"#,
+            ),
+            "get" if args[1] == "t-exited" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f3"}}"#,
+            ),
+            "get" if args[1] == "t-numlbl" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":42}}"#,
+            ),
+            "get" if args[1] == "t-wrong-tower" => ok(
+                r#"{"labels":{"airport.tower":"sp2","airport.role":"flight","airport.flight":"f6"}}"#,
+            ),
+            "get" if args[1] == "t-wrong-role" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"controller","airport.flight":"f7"}}"#,
+            ),
+            "get" if args[1] == "t-wrong-flight" => ok(
+                r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f1"}}"#,
+            ),
+            "get" if args[1] == "t-legacy" => ok(r#"{"labels":{"flight":"f9"}}"#),
             _ => fail("gone"),
         },
     };

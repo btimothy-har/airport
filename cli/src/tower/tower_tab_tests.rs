@@ -408,6 +408,7 @@ fn open_controller_verifies_payload_writes_and_rollback() {
         ("herdr-app", "do") if args[1] == "tab.new" => {
             ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
         }
+        ("hc", "label") => ok("{}"),
         ("herdr-app", "do") if args[1] == "tab.move" || args[1] == "pane.split" => ok("{}"),
         ("herdr-app", "ls") => ok(&ls_after),
         _ => fail("unexpected"),
@@ -420,6 +421,17 @@ fn open_controller_verifies_payload_writes_and_rollback() {
         &reused_t,
     )
     .unwrap();
+    assert_eq!(
+        ok_r.ran("hc", "label"),
+        [[
+            "hc",
+            "label",
+            "--json",
+            "t-ctrl",
+            "airport.tower=sp1",
+            "airport.role=controller"
+        ]]
+    );
 
     let do_calls = ok_r.ran("herdr-app", "do");
     let tab_new = do_calls
@@ -598,7 +610,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         let body = (*hc_body).to_string();
         let r = RecordingRunner::new(move |prog: &str, args: &[&str]| match (prog, args[0]) {
             ("hc", "get") => ok(&body),
-            ("hc", "send") => ok("{}"),
+            ("hc", "send" | "label") => ok("{}"),
             _ => fail("unexpected"),
         });
         let out =
@@ -607,6 +619,17 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
         let sends = r.ran("hc", "send");
         assert_eq!(!sends.is_empty(), *exp_send, "send: {label}");
         if *exp_send {
+            assert_eq!(
+                r.ran("hc", "label"),
+                [[
+                    "hc",
+                    "label",
+                    "--json",
+                    "t1",
+                    "airport.tower=sp1",
+                    "airport.role=controller"
+                ]]
+            );
             let tok_link = f.p.dir.join("controller.token").display().to_string();
             let want_line = shell_line(&controller_argv(
                 &f.install,
@@ -665,7 +688,7 @@ fn own_shell_guards_check_pid_null_status_send_line_launched_stamp_and_held_fold
     ]);
     let r_home = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
         ("hc", "get") => ok(r#"{"status":null,"pid":100,"foreground":{"name":"-zsh","pid":100}}"#),
-        ("hc", "send") => ok("{}"),
+        ("hc", "send" | "label") => ok("{}"),
         _ => fail("unexpected"),
     });
     ensure_controller(
@@ -773,7 +796,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
     assert!(old_p.omp_sessions.join("s.jsonl").exists());
     assert!(fs::symlink_metadata(f.p.dir.join("controller.token")).is_err());
 
-    // Tower with no controller returns Created, opens controller tab without listing towers.
+    // Even if both label attempts fail, create and record the controller without rolling back.
     let http_resume = FakeHttp::new(&[
         raw(200, &base_json),
         raw(200, r#"{"claims":[]}"#),
@@ -787,6 +810,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         ("herdr-app", "do") if args[1] == "tab.new" => {
             ok(r#"{"tab":"tb-new","terminal":"t-ctrl"}"#)
         }
+        ("hc", "label") => fail("label unavailable"),
         ("herdr-app", "do") if args[1] == "tab.move" || args[1] == "pane.split" => ok("{}"),
         ("herdr-app", "ls") => ok(&ls_after),
         _ => fail("unexpected"),
@@ -802,6 +826,17 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         .unwrap(),
         EnsureOutcome::Created
     );
+    let stamp = [
+        "hc",
+        "label",
+        "--json",
+        "t-ctrl",
+        "airport.tower=sp1",
+        "airport.role=controller",
+    ];
+    assert_eq!(r_open.ran("hc", "label"), [stamp, stamp]);
+    assert!(http_resume.has("PATCH", "/api/v1/towers/sp1"));
+    assert!(f.p.dir.join("controller.token").exists());
     assert!(!http_resume.has("GET", "/api/v1/towers"));
     assert_eq!(
         r_open
@@ -818,6 +853,7 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         ("hc", "get") => ok(&format!(
             r#"{{"cwd":"{ad_folder}","argv":["omp","--system-prompt-template={role}"]}}"#
         )),
+        ("hc", "label") => ok("{}"),
         ("git", "rev-parse") => fail(not_git),
         _ => fail("unexpected"),
     });
@@ -890,6 +926,17 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         )
         .unwrap(),
         EnsureOutcome::Kept
+    );
+    assert_eq!(
+        r_ad.ran("hc", "label"),
+        [[
+            "hc",
+            "label",
+            "--json",
+            "t-ad",
+            "airport.tower=sp1",
+            "airport.role=controller"
+        ]]
     );
     assert_eq!(
         http_ad_ok.body_of("PATCH", "/api/v1/towers/sp1").unwrap()["controller"],
