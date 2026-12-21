@@ -5,9 +5,12 @@ import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";
 
-type MachineDomain = Pick<SessionStore, "sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan">;
+type MachineDomain = Pick<
+	SessionStore,
+	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight"
+>;
 
-/** Machine route JSON refusals (400/403/404/409 and Herdr unavailability) carry program refusal words with no other session's free text. */
+/** Machine route JSON refusals (400/403/404/409 and Herdr failures) carry program refusal words with no other session's free text. */
 function machineRefusalMessage(error: ClientError): string {
 	if (
 		error.code !== "http_error" &&
@@ -15,7 +18,9 @@ function machineRefusalMessage(error: ClientError): string {
 			error.status === 403 ||
 			error.status === 404 ||
 			error.status === 409 ||
-			error.code === "herdr_unavailable") &&
+			error.code === "herdr_unavailable" ||
+			error.code === "herdr_app_error" ||
+			error.code === "herdr_error") &&
 		error.message.trim() !== ""
 	) {
 		return scrub(error.message.trim());
@@ -67,6 +72,22 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				return res.text;
 			} catch (error) {
 				throwMachineError(error, opts?.signal, PLAN_ANSWER_ABORTED);
+			}
+		},
+		async parkFlight(space, flightId) {
+			try {
+				const res = await client.machine.parkFlight(space, flightId);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error);
+			}
+		},
+		async closeFlight(space, flightId) {
+			try {
+				const res = await client.machine.closeFlight(space, flightId);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error);
 			}
 		},
 	};

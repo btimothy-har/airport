@@ -5,7 +5,6 @@ import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { type Build, readBuild, readServerBuild } from "../../core/host/build.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { type AirportSession } from "./session.ts";
-import { runAirport } from "./airport-process.ts";
 
 /**
  * What a tower's omp sessions are called, in the shape of omp's own titles (an icon, a tag in capitals, a colon, words): the
@@ -104,13 +103,25 @@ export function registerLifecycle(s: AirportSession): void {
 		await nameSession(ctx);
 	});
 
-	// A person keeps a flight as a tab with Herdr's own command; this is the way back. The airport program says what it did or why it could not, a controller's refusal included.
+	// A person keeps a flight as a tab with Herdr's own command; this is the way back.
 	pi.registerCommand("park", {
 		description: "Take this flight's tab away: it shows under its tower in the sidebar again",
 		handler: async (_args, ctx) => {
 			if (ctx.agent.kind !== "main") return;
-			const ran = await runAirport(["park"], undefined, undefined, 30_000);
-			ctx.ui.notify(ran.text, ran.code === 0 ? "info" : "warning");
+			if (controller) {
+				ctx.ui.notify("park is a flight's command: a tower's terminal is a tab", "warning");
+				return;
+			}
+			try {
+				const text = await store.parkFlight(space, value("AIRPORT_FLIGHT"));
+				ctx.ui.notify(text, "info");
+			} catch (error) {
+				if (error instanceof AirportError) {
+					ctx.ui.notify(error.message, "warning");
+					return;
+				}
+				throw error;
+			}
 		},
 	});
 }
