@@ -137,6 +137,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		expect((await api<Topics>(srv, srv.humanToken, "GET", `/api/v1/towers/${towerId}/message-board/topics`)).body.topics[0]?.title).toBe("flight owl-1");
 
 		const disc = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "owl-1", text: "ping" });
+		expect(disc.status).toBe(503);
 		expect(disc.body.error).toBe("herdr_unavailable");
 	});
 

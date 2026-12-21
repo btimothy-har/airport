@@ -100,6 +100,7 @@ describe("server folder claims", () => {
 		const claim1 = (await first.json()) as ClaimBody;
 
 		const second = await fetch(`${srv.url}/api/v1/towers/${sp1}/claim`, { method: "POST", headers: bearer(ctrl1.token) });
+		expect(second.status).toBe(200);
 		expect((await second.json()) as ClaimBody).toEqual(claim1);
 	});
 
